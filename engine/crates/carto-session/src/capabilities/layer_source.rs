@@ -47,7 +47,7 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "Every layer added from the catalog, depth first in drawing order, with provider, dataset, release, retrieval date, attribution and completeness, and the project's credit lines: each distinct attribution once, in layer order.",
         arguments: &[],
         result: ValueType::Object {
-            doc: "LayerSourcesReport: sources[] ({layer_id, layer_name, source: {provider_id, provider_name, dataset_id, release_id, retrieved_on, attribution, completeness}}) and credits[] (strings).",
+            doc: "LayerSourcesReport: sources[] ({layer_id, layer_name, source: {provider_id, provider_name, dataset_id, release_id, retrieved_on, attribution, completeness}}) credits[] (strings) and unreadable[] ({layer_id, layer_name, reason}: a source record this build cannot read, whose credit is therefore missing from credits).",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,

@@ -11692,5 +11692,6 @@ pub use proposal::{
 mod layer_source;
 pub use carto_catalog::{Completeness, ResolvedAsset};
 pub use layer_source::{
-    LayerSourceEntry, LayerSourceReport, LayerSourceSummary, LayerSourcesReport, project_credits,
+    LayerSourceEntry, LayerSourceReport, LayerSourceSummary, LayerSourcesReport,
+    UnreadableLayerSource, project_credits,
 };

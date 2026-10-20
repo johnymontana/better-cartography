@@ -14,7 +14,7 @@ use anyhow::{Context, Result, bail};
 use carto_session::{
     AcquisitionOptions, AcquisitionPlan, AreaKind, Bbox, CatalogSearchPage, CatalogSearchRequest,
     DatasetDescriptor, JobEvent, JobObserver, JobRequest, Licence, PlanRequest, Release, Session,
-    Started,
+    SessionError, Started,
 };
 use clap::{Subcommand, ValueEnum};
 
@@ -415,10 +415,11 @@ pub(crate) fn lines(
             json,
         } => {
             let session = open(&package)?;
-            let Some(report) = session
-                .layer_source(&layer)
-                .context("reading the layer's source")?
-            else {
+            let report = match session.layer_source(&layer) {
+                Err(SessionError::LayerNotFound(_)) => bail!("no layer {layer}"),
+                other => other.context("reading the layer's source")?,
+            };
+            let Some(report) = report else {
                 bail!("{} has no catalog source", session.layer(&layer)?.name);
             };
             if json {
@@ -542,10 +543,22 @@ fn sources_lines(r: &carto_session::LayerSourcesReport) -> Vec<String> {
             )
         })
         .collect();
-    if r.sources.is_empty() {
+    out.extend(r.unreadable.iter().map(|u| {
+        format!(
+            "{}  {}  unreadable source: {}",
+            u.layer_id, u.layer_name, u.reason
+        )
+    }));
+    if r.sources.is_empty() && r.unreadable.is_empty() {
         out.push("no layers from the catalog".into());
     }
     out.extend(r.credits.iter().map(|c| format!("credit {c}")));
+    if !r.unreadable.is_empty() {
+        out.push(format!(
+            "credits incomplete: {} source record(s) not readable by this build",
+            r.unreadable.len()
+        ));
+    }
     out
 }
 
@@ -927,6 +940,7 @@ mod tests {
             "{error:#}"
         );
         assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
+        assert!(open(&package).unwrap().list_layers().is_empty());
         assert!(server.requests().is_empty());
 
         // The fixture: plan lines, the job, its stages, the layer; saved.
@@ -1214,7 +1228,8 @@ mod tests {
             crate::layer_line(&row)
         );
         // An unknown layer, and one without a source, exit 1.
-        assert!(lines(action(&["source", p, "nope"]), open).is_err());
+        let error = lines(action(&["source", p, "nope"]), open).unwrap_err();
+        assert_eq!(format!("{error:#}"), "no layer nope");
         let mut s = open(&package).unwrap();
         let local = dir.path().join("square.geojson");
         std::fs::write(
@@ -1227,6 +1242,28 @@ mod tests {
         s.save_package(&package).unwrap();
         let error = lines(action(&["source", p, &square]), open).unwrap_err();
         assert_eq!(format!("{error:#}"), "square has no catalog source");
+    }
+
+    /// A source record this build cannot read is listed, and the credits
+    /// say they are incomplete, rather than dropping it (#57).
+    #[test]
+    fn catalog_cli_sources_lists_an_unreadable_record() {
+        let report = carto_session::LayerSourcesReport {
+            sources: Vec::new(),
+            credits: Vec::new(),
+            unreadable: vec![carto_session::UnreadableLayerSource {
+                layer_id: "L1".into(),
+                layer_name: "Future".into(),
+                reason: "its source record is not readable by this build: missing field".into(),
+            }],
+        };
+        assert_eq!(
+            sources_lines(&report),
+            [
+                "L1  Future  unreadable source: its source record is not readable by this build: missing field",
+                "credits incomplete: 1 source record(s) not readable by this build",
+            ]
+        );
     }
 
     /// With a journal, as the real CLI has, an earlier run's job is listed

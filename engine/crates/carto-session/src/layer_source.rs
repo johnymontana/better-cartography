@@ -61,6 +61,17 @@ pub struct LayerSourceEntry {
     pub source: LayerSourceSummary,
 }
 
+/// A layer whose source record this build cannot read (a newer engine
+/// wrote it): it has a source, and its credit is not in
+/// [`LayerSourcesReport::credits`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnreadableLayerSource {
+    pub layer_id: String,
+    pub layer_name: String,
+    /// Why the record does not parse.
+    pub reason: String,
+}
+
 /// Every layer with a source record, and the project's credits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayerSourcesReport {
@@ -68,22 +79,30 @@ pub struct LayerSourcesReport {
     pub sources: Vec<LayerSourceEntry>,
     /// [`project_credits`]: one line per distinct credit.
     pub credits: Vec<String>,
+    /// Layers that have a source record this build cannot read, depth first
+    /// in drawing order. When it is not empty, `credits` is incomplete: a
+    /// credit line must say so rather than drop them silently.
+    #[serde(default)]
+    pub unreadable: Vec<UnreadableLayerSource>,
 }
 
 /// A layer's catalog snapshot, typed. `Ok(None)` when it has none; an error
 /// when the stored record does not parse in this build (a newer engine
 /// wrote it), which is reported rather than shown as no source.
 fn snapshot_of(layer: &Layer) -> Result<Option<SourceSnapshot>, SessionError> {
+    parse_snapshot(layer).map_err(|e| {
+        SessionError::Other(format!(
+            "layer {}: its source record is not readable by this build: {e}",
+            layer.id
+        ))
+    })
+}
+
+/// [`snapshot_of`] with the bare parse error.
+fn parse_snapshot(layer: &Layer) -> Result<Option<SourceSnapshot>, serde_json::Error> {
     match &layer.source {
         None => Ok(None),
-        Some(LayerSource::Catalog { snapshot }) => SourceSnapshot::deserialize(snapshot)
-            .map(Some)
-            .map_err(|e| {
-                SessionError::Other(format!(
-                    "layer {}: its source record is not readable by this build: {e}",
-                    layer.id
-                ))
-            }),
+        Some(LayerSource::Catalog { snapshot }) => SourceSnapshot::deserialize(snapshot).map(Some),
     }
 }
 
@@ -131,7 +150,10 @@ fn walk<'a>(layers: &'a [Layer], out: &mut Vec<&'a Layer>) {
 /// The project's credit lines: the distinct [`SourceSnapshot::attribution_text`]s
 /// of the layers in `layers` (groups' children included), depth first in
 /// drawing order, an exact repeat listed once. Two sources with different
-/// credits keep both. What a legend or export credit line shows.
+/// credits keep both. What a legend or export credit line shows. A record
+/// this build cannot read has no credit text to show: callers that show
+/// credits use [`Session::list_layer_sources`], whose `unreadable` names
+/// those layers so the credit line can say it is incomplete.
 pub fn project_credits(layers: &[Layer]) -> Vec<String> {
     let mut all = Vec::new();
     walk(layers, &mut all);
@@ -173,23 +195,36 @@ impl Session {
     }
 
     /// Every layer with a source record, depth first in drawing order, and
-    /// the project's credits ([`project_credits`]).
+    /// the project's credits ([`project_credits`]). A record this build
+    /// cannot read is listed in `unreadable`, never dropped.
     pub fn list_layer_sources(&self) -> LayerSourcesReport {
         let mut all = Vec::new();
         walk(&self.project.layers, &mut all);
-        let sources = all
-            .into_iter()
-            .filter_map(|layer| {
-                Some(LayerSourceEntry {
+        let mut sources = Vec::new();
+        let mut unreadable = Vec::new();
+        for layer in all {
+            match parse_snapshot(layer) {
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    if let Some(source) = summary_of(self.catalog(), layer) {
+                        sources.push(LayerSourceEntry {
+                            layer_id: layer.id.to_string(),
+                            layer_name: layer.name.clone(),
+                            source,
+                        });
+                    }
+                }
+                Err(e) => unreadable.push(UnreadableLayerSource {
                     layer_id: layer.id.to_string(),
                     layer_name: layer.name.clone(),
-                    source: summary_of(self.catalog(), layer)?,
-                })
-            })
-            .collect();
+                    reason: format!("its source record is not readable by this build: {e}"),
+                }),
+            }
+        }
         LayerSourcesReport {
             sources,
             credits: project_credits(&self.project.layers),
+            unreadable,
         }
     }
 }
@@ -370,6 +405,7 @@ mod tests {
         assert_eq!(s.layer(&local).unwrap().source, None);
         let listed = s.list_layer_sources();
         assert!(listed.sources.is_empty() && listed.credits.is_empty());
+        assert!(listed.unreadable.is_empty());
         assert!(matches!(
             s.layer_source("00000000-0000-0000-0000-000000000000"),
             Err(SessionError::LayerNotFound(_))
@@ -400,7 +436,20 @@ mod tests {
             error.contains("its source record is not readable by this build"),
             "{error}"
         );
-        assert!(s.list_layer_sources().sources.is_empty());
+        // The list does not drop it: it says a source exists and could not
+        // be read, so the credits are known to be incomplete.
+        let listed = s.list_layer_sources();
+        assert!(listed.sources.is_empty() && listed.credits.is_empty());
+        assert_eq!(listed.unreadable.len(), 1, "{listed:?}");
+        assert_eq!(listed.unreadable[0].layer_id, outcome.layer.id);
+        assert_eq!(listed.unreadable[0].layer_name, "Fixture Places");
+        assert!(
+            listed.unreadable[0]
+                .reason
+                .starts_with("its source record is not readable by this build: "),
+            "{}",
+            listed.unreadable[0].reason
+        );
     }
 
     #[test]
