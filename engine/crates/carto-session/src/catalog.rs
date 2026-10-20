@@ -20,7 +20,7 @@
 //! map extent gives a plan blocked with `Blocker::AreaUnsupported` and the
 //! remedy (split areas are #778).
 
-use carto_catalog::{Area, AreaKind, CatalogError, GeographicBounds, SearchRequest};
+use carto_catalog::{Area, AreaKind, CatalogError, CredentialRef, GeographicBounds, SearchRequest};
 use carto_data::Database;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -135,6 +135,7 @@ impl Session {
             Frozen::Area(area) => (area, None),
             Frozen::Unsupported { envelope, reason } => (envelope, Some(reason)),
         };
+        let request = self.with_connected_profile(request);
         let plan = self.catalog().plan(&request, area).map_err(|e| match e {
             CatalogError::UnknownDataset(id) => {
                 SessionError::Other(format!("no catalog dataset {id}"))
@@ -145,6 +146,27 @@ impl Session {
             Some(reason) => plan.with_area_unsupported(reason),
             None => plan,
         })
+    }
+
+    /// `request` with the connected profile for its dataset (#338): when it
+    /// offers no credential and the dataset needs provider profile P, the
+    /// profile the store lists for P (the one named P first). Only names
+    /// are read: planning stays offline and never resolves a secret. An
+    /// explicit profile is kept as given; with none connected the plan
+    /// reports `required` and `CredentialMissing`, as before.
+    fn with_connected_profile(&self, mut request: PlanRequest) -> PlanRequest {
+        if request.credential != CredentialRef::None {
+            return request;
+        }
+        let profile = self
+            .catalog()
+            .describe(&request.dataset_id)
+            .and_then(crate::credentials::needed_profile)
+            .and_then(|needed| self.connected_profile_for(needed));
+        if let Some(profile_id) = profile {
+            request.credential = CredentialRef::Profile { profile_id };
+        }
+        request
     }
 
     /// `kind` read in the map CRS now and frozen in lon/lat; see

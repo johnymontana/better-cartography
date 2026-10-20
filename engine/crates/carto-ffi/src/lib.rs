@@ -955,7 +955,10 @@ impl Engine {
 impl Engine {
     #[uniffi::constructor]
     pub fn new() -> std::sync::Arc<Self> {
-        let session = Session::new("Untitled Map");
+        let mut session = Session::new("Untitled Map");
+        // The process's connection profiles (#338); kept by every session
+        // that replaces this one (`Session::replace_document`).
+        session.set_credential_store(Some(catalog::credential_store()));
         let jobs = session.jobs();
         let native_document = session.agent_document_control();
         std::sync::Arc::new(Engine {

@@ -25,6 +25,7 @@
 
 mod area;
 mod catalog;
+mod connection;
 mod descriptor;
 mod natural_earth;
 mod plan;
@@ -38,6 +39,7 @@ pub use catalog::{
     BUNDLED_DESCRIPTORS, Catalog, DEFAULT_SEARCH_LIMIT, DescriptorBundle, MAX_SEARCH_LIMIT,
     MatchReason, SearchHit, SearchPage, SearchRequest,
 };
+pub use connection::{CatalogConnections, ConnectionProfile, is_profile_id};
 pub use descriptor::{
     Column, Coverage, CredentialNeed, DATASET_ID_PATTERN, DatasetDescriptor, ElevationFacts,
     FeatureKey, Geometry, Licence, LicenceStatus, NetworkDisclosure, Release, Surface,
@@ -55,7 +57,8 @@ pub use snapshot::{Completeness, KEPT_INTERSECTING_AREA, ResolvedAsset, SourceSn
 mod fixture;
 pub use fixture::{
     FIXTURE_ASSET_BYTES, FIXTURE_ASSET_PATH, FIXTURE_ASSET_SHA256, FIXTURE_DATASET_ID,
-    FIXTURE_FEATURE_COUNT, FIXTURE_PROVIDER_ID, FixtureProvider,
+    FIXTURE_FEATURE_COUNT, FIXTURE_KEYED_ASSET_PATH, FIXTURE_KEYED_DATASET_ID, FIXTURE_PROVIDER_ID,
+    FIXTURE_PROVIDER_PROFILE, FixtureProvider,
 };
 
 /// The version of `assets/descriptors.json`'s shape.
@@ -103,13 +106,15 @@ struct CatalogSchemas {
     blocker: Blocker,
     credential: CredentialRef,
     licence: Licence,
+    connections: CatalogConnections,
 }
 
 /// `schemas/catalog.schema.json`: the draft 2020-12 JSON Schema whose
 /// `$defs` hold the catalog's types (`DatasetDescriptor`, `Area`,
 /// `AreaKind`, `PlanRequest`, `AcquisitionPlan`, `SourceSnapshot`,
 /// `SearchRequest`, `SearchPage`, `Estimates`, `Stage`, `Blocker`,
-/// `CredentialRef`, `Licence` and their parts). The capability rows'
+/// `CredentialRef`, `Licence`, `CatalogConnections` (#338) and their
+/// parts). The capability rows'
 /// results refer into it; Swift (#52) decodes against it.
 pub fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()

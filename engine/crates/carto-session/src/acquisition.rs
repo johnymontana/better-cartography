@@ -55,6 +55,8 @@ use crate::{
 };
 
 #[cfg(test)]
+mod credential_tests;
+#[cfg(test)]
 mod natural_earth_tests;
 mod pinned_files;
 mod runner;
@@ -126,8 +128,14 @@ pub enum AcquisitionFailure {
     ProviderUnavailable { owner: String },
     #[error("throttled: retry after {}", retry_text(.retry_after_s))]
     Throttled { retry_after_s: Option<u64> },
-    #[error("credential required: {}", credential_text(.credential))]
-    AuthRequired { credential: CredentialRef },
+    /// Sign-in, not quota: no secret for the plan's profile on this Mac
+    /// (refused before any request), or the server refused the one sent
+    /// (401/403: expired or revoked). Separate from [`Self::Throttled`].
+    #[error("sign-in required: {}", credential_text(.credential, *.reason))]
+    AuthRequired {
+        credential: CredentialRef,
+        reason: AuthReason,
+    },
     #[error("the download is larger than the {cap}-byte limit ({bytes} bytes)")]
     SizeCap { bytes: u64, cap: u64 },
     #[error("timed out waiting for {location}")]
@@ -163,14 +171,51 @@ fn retry_text(seconds: &Option<u64>) -> String {
     )
 }
 
-fn credential_text(credential: &CredentialRef) -> String {
-    match credential {
-        CredentialRef::None => "the server asked for a credential and none was given".into(),
-        CredentialRef::Required { provider_profile } => {
-            format!("a {provider_profile} connection profile")
+/// Why sign-in is required (#338); #347 and #356 build on the names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthReason {
+    /// The plan's profile has no secret on this Mac: refused before any
+    /// request was sent.
+    NotConnected,
+    /// The server refused the request (401/403): the key expired, was
+    /// revoked, or none was sent to a server that wants one.
+    Refused,
+}
+
+fn credential_text(credential: &CredentialRef, reason: AuthReason) -> String {
+    match (credential, reason) {
+        (CredentialRef::None, _) => "the server asked for a credential and none was given".into(),
+        (CredentialRef::Required { provider_profile }, _) => {
+            format!("connect a {provider_profile} profile")
         }
-        CredentialRef::Profile { profile_id } => {
-            format!("profile “{profile_id}” was refused; check it")
+        (CredentialRef::Profile { profile_id }, AuthReason::Refused) => format!(
+            "profile “{profile_id}” was refused (expired or revoked); reconnect it in Catalog > \
+             Connections"
+        ),
+        (CredentialRef::Profile { profile_id }, AuthReason::NotConnected) => {
+            format!("profile “{profile_id}” is not connected on this Mac")
+        }
+    }
+}
+
+impl AcquisitionFailure {
+    /// A stable code for the failure, for callers that branch on it (the
+    /// app's card, #347, #356): `auth_required` (sign-in) is never
+    /// `throttled` (quota).
+    pub fn code(&self) -> &'static str {
+        match self {
+            AcquisitionFailure::StalePlan { .. } => "stale_plan",
+            AcquisitionFailure::NotAcquirable { .. } => "not_acquirable",
+            AcquisitionFailure::ProviderUnavailable { .. } => "provider_unavailable",
+            AcquisitionFailure::Throttled { .. } => "throttled",
+            AcquisitionFailure::AuthRequired { .. } => "auth_required",
+            AcquisitionFailure::SizeCap { .. } => "size_cap",
+            AcquisitionFailure::Timeout { .. } => "timeout",
+            AcquisitionFailure::Transport { .. } => "transport",
+            AcquisitionFailure::Changed { .. } => "changed",
+            AcquisitionFailure::Verify { .. } => "verify",
+            AcquisitionFailure::NoFeatures => "no_features",
         }
     }
 }
@@ -191,6 +236,19 @@ pub struct AcquisitionSnapshot {
     vector: VectorImportSnapshot,
     options: AcquisitionOptions,
     basis: Basis,
+    /// The plan's profile's secret, resolved at begin (#338); only
+    /// `StageContext::bearer_for` hands it out.
+    credential: Option<crate::Secret>,
+}
+
+impl std::fmt::Debug for AcquisitionSnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AcquisitionSnapshot")
+            .field("job", self.job.id())
+            .field("plan_id", &self.plan.plan_id)
+            .field("credential", &self.credential)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A downloaded, verified and area-filtered working copy, not yet published.
@@ -406,6 +464,7 @@ impl Session {
             return Ok(Started::Existing(record));
         }
         let (descriptor, runner) = self.check_plan(&plan)?;
+        let credential = self.plan_credential(&plan, &descriptor)?;
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let mut spec = JobSpec::import(ACQUISITION_OPERATION, request)
@@ -432,7 +491,38 @@ impl Session {
                 instance: self.terrain_instance(),
             },
             plan,
+            credential,
         }))
+    }
+
+    /// The secret of the plan's profile, resolved now, under the lock and
+    /// before a job is registered or anything is sent (#338). Only for a
+    /// dataset that needs a credential, and only from a stored profile of
+    /// the provider profile it needs; otherwise `AuthRequired` with
+    /// `NotConnected`.
+    fn plan_credential(
+        &self,
+        plan: &AcquisitionPlan,
+        descriptor: &DatasetDescriptor,
+    ) -> Result<Option<crate::Secret>, SessionError> {
+        let (Some(needed), CredentialRef::Profile { profile_id }) = (
+            crate::credentials::needed_profile(descriptor),
+            &plan.credential,
+        ) else {
+            return Ok(None);
+        };
+        let refused = || AcquisitionFailure::AuthRequired {
+            credential: plan.credential.clone(),
+            reason: AuthReason::NotConnected,
+        };
+        if self
+            .connected_profile(profile_id)
+            .is_none_or(|p| p.provider_profile != needed)
+        {
+            return Err(refused().into());
+        }
+        let secret = self.resolve_credential(profile_id).map_err(|_| refused())?;
+        Ok(Some(secret))
     }
 
     /// The checks [`begin_acquisition`](Self::begin_acquisition) makes, in
@@ -618,6 +708,7 @@ impl AcquisitionSnapshot {
             vector,
             options,
             basis,
+            credential,
         } = self;
         let flag = cancel.clone();
         if let Err(error) = job.start_unless_cancelled(&move || flag.load(Ordering::Acquire)) {
@@ -651,6 +742,8 @@ impl AcquisitionSnapshot {
             hook: options.stage_hook.as_deref(),
             stage: Stage::ResolveRelease,
             reached: Vec::new(),
+            credential: credential.as_ref(),
+            credential_host: &descriptor.network.destination_host,
         };
         let result = (|| {
             let delivered = runner.run(&plan, &descriptor, &mut cx)?;

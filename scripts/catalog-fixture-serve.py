@@ -8,12 +8,17 @@ takes its normal path, and it sends each body at `--rate` bytes per second
 so the toolbar pill and the job card can be seen and cancelled mid-download.
 Standard library only; it binds 127.0.0.1 and serves only the pack.
 
+With `--require-key TOKEN` (#338) the keyed dataset `fixture.places_keyed`
+(the same file under `/keyed/`) answers 401 unless the request carries
+`Authorization: Bearer TOKEN`; the token is never printed or logged.
+
 Usage (from the repository root):
 
-    python3 scripts/catalog-fixture-serve.py [--port 8765] [--rate 100]
+    python3 scripts/catalog-fixture-serve.py [--port 8765] [--rate 100] [--require-key TOKEN]
 """
 import argparse
 import hashlib
+import hmac
 import http.server
 import re
 import time
@@ -22,12 +27,25 @@ from pathlib import Path
 PACK = Path(__file__).resolve().parent.parent / "testdata" / "catalog-fixtures"
 
 
-def handler(rate: int):
+KEYED = "/keyed/"
+
+
+def handler(rate: int, key):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def resolve(self):
-            path = (PACK / self.path.split("?", 1)[0].lstrip("/")).resolve()
+            route = self.path.split("?", 1)[0]
+            if route.startswith(KEYED):
+                sent = self.headers.get("Authorization", "")
+                if key is None or not hmac.compare_digest(sent.encode(), f"Bearer {key}".encode()):
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Bearer realm="fixture"')
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
+                route = "/" + route[len(KEYED):]
+            path = (PACK / route.lstrip("/")).resolve()
             if PACK not in path.parents or not path.is_file():
                 self.send_error(404)
                 return None
@@ -85,9 +103,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--rate", type=int, default=100, help="bytes per second")
+    parser.add_argument("--require-key", metavar="TOKEN",
+                        help="serve /keyed/ only with Authorization: Bearer TOKEN")
     args = parser.parse_args()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler(args.rate))
-    print(f"serving {PACK} on http://127.0.0.1:{args.port} at {args.rate} B/s")
+    server = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", args.port), handler(args.rate, args.require_key))
+    keyed = "; /keyed/ needs the key" if args.require_key else "; /keyed/ refused (no --require-key)"
+    print(f"serving {PACK} on http://127.0.0.1:{args.port} at {args.rate} B/s{keyed}")
     server.serve_forever()
 
 

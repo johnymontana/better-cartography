@@ -6,6 +6,11 @@
 //! first (`policy.download`); it runs the plan the caller reviewed as one
 //! cancellable import job and one Undo step.
 //!
+//! Connections (#338): `catalog.connection.list` names the stored profiles;
+//! setting and removing one is host-only (the app's Connect sheet and the
+//! Keychain, or `carto catalog connect|disconnect`), with no key argument,
+//! so the assistant sees that a key is needed but never handles one.
+//!
 //! The issue's working names map onto ADR 0012's `domain.object.verb` ids
 //! and its fixed verb vocabulary: `catalog.search` is
 //! `catalog.dataset.query`, `catalog.describe` is
@@ -249,6 +254,116 @@ pub(super) const ROWS: &[Capability] = &[
             ],
             cli: &["catalog add"],
             native: &["CatalogJobModel", "CatalogJobCard"],
+        },
+    },
+    Capability {
+        id: "catalog.connection.list",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "The provider connections stored on this Mac, by name only: each profile id and the provider profile it serves. Never a key: a plan names the profile it will use, and a dataset that needs a key no profile provides is blocked with credential_missing until the user connects one in the app or the CLI.",
+        arguments: &[],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/CatalogConnections",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#338",
+        tests: &[
+            "catalog_connection_list_matches_session_without_secrets",
+            "memory_store_lists_names_only",
+            "secret_absent_everywhere",
+            "catalog_ffi_connections_round_trip_without_secret",
+            "catalog_cli_connect_reads_env_and_plans_with_profile",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_connections"],
+            ffi: &["Engine.catalog_connections"],
+            cli: &["catalog connections"],
+            native: &["CatalogConnections"],
+        },
+    },
+    Capability {
+        id: "catalog.connection.set",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Action,
+        summary: "Connect a provider that needs an API key: the user enters the key in the app's Connect sheet (saved in the Keychain) or gives it to `carto catalog connect` through the environment or standard input. There is no key argument: the assistant can see that a key is needed and ask the user to connect, but never sets, reads or receives a key.",
+        arguments: &[
+            arg(
+                "profile_id",
+                ValueType::String,
+                Unit::None,
+                "The profile's id, ^[a-z0-9][a-z0-9_-]{0,63}$; by default the provider profile's name.",
+            ),
+            arg(
+                "provider_profile",
+                ValueType::String,
+                Unit::None,
+                "The provider profile the dataset's credential need names (credential_missing.provider_profile).",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "Nothing; the profile is listed by catalog.connection.list and later plans name it.",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::HostMediated,
+        prerequisites: &[Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#338",
+        tests: &[
+            "debug_is_redacted",
+            "secret_rejects_header_injection",
+            "file_store_writes_0600_atomically",
+            "file_store_refuses_group_readable_file",
+            "connected_plan_names_the_profile",
+            "bearer_reaches_only_the_declared_host",
+            "expired_key_is_sign_in_not_quota",
+            "catalog_ffi_connections_round_trip_without_secret",
+            "catalog_cli_connect_reads_env_and_plans_with_profile",
+        ],
+        bindings: Bindings {
+            session: &["Session.set_credential_store"],
+            ffi: &["Engine.set_catalog_credential"],
+            cli: &["catalog connect"],
+            native: &["CatalogConnectSheet", "CatalogKeychain"],
+        },
+    },
+    Capability {
+        id: "catalog.connection.remove",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Action,
+        summary: "Disconnect a provider: forget the profile's key (the app also deletes its Keychain item). Layers already added stay as they are; a later plan that needs the profile is blocked with credential_missing again.",
+        arguments: &[arg(
+            "profile_id",
+            ValueType::String,
+            Unit::None,
+            "The profile to forget, as catalog.connection.list names it.",
+        )],
+        result: ValueType::Object {
+            doc: "Whether a profile of that id was stored.",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::HostMediated,
+        prerequisites: &[Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#338",
+        tests: &[
+            "unconnected_profile_is_refused_before_any_request",
+            "catalog_ffi_connections_round_trip_without_secret",
+            "catalog_cli_connect_reads_env_and_plans_with_profile",
+        ],
+        bindings: Bindings {
+            session: &[],
+            ffi: &["Engine.remove_catalog_credential"],
+            cli: &["catalog disconnect"],
+            native: &["CatalogConnections"],
         },
     },
 ];

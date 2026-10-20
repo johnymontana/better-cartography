@@ -275,6 +275,7 @@ impl Client<'_> {
                 401 | 403 => {
                     return Err(AcquisitionFailure::AuthRequired {
                         credential: self.credential.clone(),
+                        reason: super::AuthReason::Refused,
                     }
                     .into());
                 }
@@ -283,13 +284,12 @@ impl Client<'_> {
         }
     }
 
-    fn request<'u>(&self, cx: &StageContext<'_>, url: &'u str, limit: usize) -> HttpRequest<'u> {
+    fn request<'u>(&self, cx: &'u StageContext<'_>, url: &'u str, limit: usize) -> HttpRequest<'u> {
         HttpRequest {
             url,
             range: None,
             if_match: None,
-            // #338 resolves profiles; this build sends no credential.
-            bearer: None,
+            bearer: cx.bearer_for(url),
             limit,
             timeout: cx.limits().request_timeout,
         }
@@ -369,6 +369,7 @@ impl Client<'_> {
             401 | 403 => {
                 return Err(AcquisitionFailure::AuthRequired {
                     credential: self.credential.clone(),
+                    reason: super::AuthReason::Refused,
                 }
                 .into());
             }

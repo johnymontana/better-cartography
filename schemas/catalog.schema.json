@@ -45,6 +45,9 @@
     },
     "licence": {
       "$ref": "#/$defs/Licence"
+    },
+    "connections": {
+      "$ref": "#/$defs/CatalogConnections"
     }
   },
   "required": [
@@ -61,7 +64,8 @@
     "stage",
     "blocker",
     "credential",
-    "licence"
+    "licence",
+    "connections"
   ],
   "$defs": {
     "DescriptorBundle": {
@@ -1397,6 +1401,41 @@
       "required": [
         "field",
         "term"
+      ]
+    },
+    "CatalogConnections": {
+      "description": "The connected profiles, names only, sorted by `profile_id`:\n`{\"profiles\":[{\"profile_id\":\"opentopography\",\"provider_profile\":\"opentopography\"}]}`.",
+      "type": "object",
+      "properties": {
+        "profiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConnectionProfile"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "profiles"
+      ]
+    },
+    "ConnectionProfile": {
+      "description": "One stored credential, by name only. In M4 a provider has one profile,\nwhose id is the provider profile's name (`opentopography`).",
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "description": "`^[a-z0-9][a-z0-9_-]{0,63}$`; what a plan's\n[`crate::CredentialRef::Profile`] names.",
+          "type": "string"
+        },
+        "provider_profile": {
+          "description": "The descriptor's `CredentialNeed::ApiKey.provider_profile` it serves.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "profile_id",
+        "provider_profile"
       ]
     }
   }
