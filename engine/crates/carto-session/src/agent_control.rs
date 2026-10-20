@@ -882,6 +882,8 @@ impl Session {
         self.proposals = Default::default();
         self.label_visual = Default::default();
         self.close_terrain_authoring();
+        // #336: a catalog download does not outlive its window.
+        self.cancel_acquisitions();
         true
     }
 

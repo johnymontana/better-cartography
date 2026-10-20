@@ -11553,6 +11553,8 @@ impl Drop for Session {
     /// Every job the session still knows gets a terminal record (#497).
     fn drop(&mut self) {
         self.agent_epoch.invalidate();
+        // An acquisition preparing off the lock stops downloading (#336).
+        self.cancel_acquisitions();
         self.close_jobs();
     }
 }

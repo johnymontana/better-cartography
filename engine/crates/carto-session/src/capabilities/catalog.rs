@@ -223,10 +223,13 @@ pub(super) const ROWS: &[Capability] = &[
             "size_cap_timeout_and_changed_etag_fail_without_publishing",
             "catalog_ffi_runs_a_fixture_acquisition_off_lock",
             "catalog_cli_add_runs_a_fixture_and_saves_once",
+            "an_area_without_features_adds_nothing",
+            "closing_the_document_cancels_its_acquisition",
         ],
         bindings: Bindings {
             session: &[
                 "Session.acquisition_retry_request",
+                "Session.cancel_acquisitions",
                 "Session.begin_acquisition",
                 "Session.commit_acquisition",
                 "Session.run_acquisition",

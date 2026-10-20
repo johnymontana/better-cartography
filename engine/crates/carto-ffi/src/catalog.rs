@@ -88,13 +88,19 @@ impl Engine {
             Started::Existing(record) => return Ok(record.id.to_string()),
         };
         let id = snapshot.job_id().to_string();
-        let engine = self.clone();
+        // The thread holds the engine weakly: a closed document's engine is
+        // not kept alive by its download. Closing cancels the job
+        // (`close_agent_document_resources`, `Session`'s drop), and a
+        // prepared copy whose engine is gone is dropped, publishing nothing.
+        let engine = Arc::downgrade(&self);
         let spawned = std::thread::Builder::new()
             .name("carto-acquisition".into())
             .spawn(move || {
                 // Failure and cancel end the job inside prepare/commit; the
                 // record carries the diagnostic.
-                if let Ok(prepared) = snapshot.prepare() {
+                if let Ok(prepared) = snapshot.prepare()
+                    && let Some(engine) = engine.upgrade()
+                {
                     let _ = engine.with(|s| s.commit_acquisition(prepared));
                 }
             });
@@ -356,6 +362,49 @@ mod tests {
                 .unwrap(),
             second
         );
+    }
+
+    /// Closing the window (`close_agent_document_resources`, as
+    /// `MapDocument.close` calls it) cancels a running download; the
+    /// thread does not keep the engine alive.
+    #[test]
+    fn closing_the_document_cancels_its_acquisition() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Gate, Resource};
+        let server = FaultServer::start();
+        let bytes = carto_testkit::catalog::fixtures::read("vector/places-v1.geojson");
+        let gate = Gate::new();
+        let route = carto_catalog::FIXTURE_ASSET_PATH;
+        server.script(
+            route,
+            vec![Fault::PauseBody {
+                resource: Resource::new(bytes, "\"v1\"", "application/geo+json"),
+                after_bytes: 600,
+                gate: gate.clone(),
+            }],
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, plan) = fixture(&server, dir.path());
+        let before = engine.project_json().unwrap();
+        let id = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+        assert!(server.wait_for_sent(route, 600, std::time::Duration::from_secs(20)));
+        let control = engine.document_lifecycle_control();
+        control.invalidate();
+        assert!(engine.close_agent_document_resources(control));
+        let done = wait_for(&engine, &id);
+        gate.release();
+        assert_eq!(done.state, crate::jobs::JobState::Cancelled, "{done:?}");
+        assert_eq!(engine.project_json().unwrap(), before);
+        // Only the test holds the engine: the thread's reference is weak.
+        let weak = std::sync::Arc::downgrade(&engine);
+        drop(engine);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while weak.upgrade().is_some() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the engine outlived its owner"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]
