@@ -225,6 +225,12 @@ pub(super) const ROWS: &[Capability] = &[
             "catalog_cli_add_runs_a_fixture_and_saves_once",
             "an_area_without_features_adds_nothing",
             "closing_the_document_cancels_its_acquisition",
+            "natural_earth_add_is_one_undo_step_with_snapshot",
+            "natural_earth_current_view_keeps_the_intersecting_countries",
+            "natural_earth_cancel_at_each_stage_commits_nothing",
+            "natural_earth_changed_bytes_fail_verify",
+            "natural_earth_base_url_override_is_explicit_and_reversible",
+            "catalog_cli_add_runs_natural_earth_on_loopback",
         ],
         bindings: Bindings {
             session: &[
@@ -235,6 +241,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.run_acquisition",
                 "Session.set_acquisition_catalog",
                 "Session.set_catalog_fixture_base_url",
+                "Session.set_catalog_natural_earth_base_url",
             ],
             ffi: &[
                 "Engine.catalog_acquisition_run",

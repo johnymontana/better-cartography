@@ -80,8 +80,14 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         assert!(!d.estimate_basis.trim().is_empty(), "{}", d.id);
         // A pinned release names immutable content; an unpinned one says so.
         assert_eq!(d.release.pinned, d.release.id != "unpinned", "{}", d.id);
-        // Nothing in the bundle is claimed to be verified live.
-        assert_eq!(d.release.verified_on, None, "{}", d.id);
+        // Only Natural Earth's release was checked live (#339, 2026-10-20:
+        // every pinned file's SHA-256 matched); nothing else is claimed.
+        if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-20"));
+            assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-20"));
+        } else {
+            assert_eq!(d.release.verified_on, None, "{}", d.id);
+        }
     }
     // The pinned Natural Earth facts are the ones testdata/fetch.sh verifies.
     let ne = catalog
@@ -831,4 +837,218 @@ fn fixture_provider_plans_a_runnable_pinned_file() {
     let e = bare.estimate(&bare.descriptors()[0], Some(&area));
     assert_eq!(e.download_bytes.value, None);
     assert!(e.all_explained());
+}
+
+/// The committed `testdata/natural-earth.sha256`: file name → SHA-256.
+fn natural_earth_sums() -> std::collections::BTreeMap<String, String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/natural-earth.sha256");
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .lines()
+        .filter_map(|line| line.split_once("  "))
+        .map(|(sum, name)| (name.trim().to_string(), sum.to_string()))
+        .collect()
+}
+
+fn natural_earth_descriptors() -> Vec<&'static DatasetDescriptor> {
+    Catalog::bundled()
+        .descriptors()
+        .filter(|d| d.provider_id == NATURAL_EARTH_PROVIDER_ID)
+        .collect()
+}
+
+/// Every Natural Earth descriptor reads its pinned file at the pinned
+/// commit; its digest is the committed one; its licence, attribution,
+/// credential and network disclosure are the reviewed ones (#339).
+#[test]
+fn natural_earth_descriptors_pin_the_release_and_its_digests() {
+    let sums = natural_earth_sums();
+    let ne = natural_earth_descriptors();
+    let ids: Vec<&str> = ne.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "natural-earth.ne_10m_admin_0_countries",
+            "natural-earth.ne_10m_populated_places",
+            "natural-earth.ne_10m_rivers_lake_centerlines",
+            "natural-earth.ne_110m_admin_0_countries",
+            "natural-earth.ne_110m_lakes",
+            "natural-earth.ne_110m_populated_places",
+            "natural-earth.ne_110m_rivers_lake_centerlines",
+        ]
+    );
+    assert!(NATURAL_EARTH_RAW_BASE.contains(NATURAL_EARTH_REV));
+    for d in ne {
+        let location = format!("{NATURAL_EARTH_RAW_BASE}/{}.geojson", d.product);
+        assert_eq!(d.source_location, location, "{}", d.id);
+        assert_eq!(d.release.id, NATURAL_EARTH_REV, "{}", d.id);
+        assert_eq!(d.release.date.as_deref(), Some("2022-06-02"));
+        assert!(d.release.pinned);
+        assert_eq!(d.pinned_assets.len(), 1, "{}", d.id);
+        let asset = &d.pinned_assets[0];
+        assert_eq!(asset.location, location, "{}", d.id);
+        assert!(asset.bytes.is_some(), "{}: unmeasured bytes", d.id);
+        if let Some(sha) = &asset.sha256 {
+            assert_eq!(
+                Some(sha),
+                sums.get(&format!("{}.geojson", d.product)),
+                "{}: not the committed digest",
+                d.id
+            );
+        }
+        assert!(d.feature_count.is_some(), "{}", d.id);
+        // Public domain, credit suggested, no credential.
+        assert_eq!(d.licence.status, LicenceStatus::Known);
+        assert_eq!(d.licence.name.as_deref(), Some("Public domain"));
+        assert_eq!(
+            d.licence.url.as_deref(),
+            Some("https://www.naturalearthdata.com/about/terms-of-use/")
+        );
+        assert_eq!(
+            d.licence.attribution.as_deref(),
+            Some("Made with Natural Earth")
+        );
+        assert!(!d.attribution_required);
+        assert_eq!(d.credential, CredentialNeed::None);
+        assert_eq!(
+            d.network,
+            NetworkDisclosure {
+                destination_host: "raw.githubusercontent.com".into(),
+                sends: "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer \
+                        from raw.githubusercontent.com; the file name reveals the layer, not \
+                        the area; no project data is sent"
+                    .into(),
+                can_reveal_area: false,
+            },
+            "{}",
+            d.id
+        );
+        let detail = d.detail.as_deref().unwrap();
+        assert!(detail == "1:10m" || detail == "1:110m", "{}", d.id);
+        let scale = detail.trim_start_matches("1:");
+        assert!(d.product.starts_with(&format!("ne_{scale}_")), "{}", d.id);
+        if let Some(key) = &d.feature_key {
+            assert_eq!(key.scope, "this Natural Earth release");
+            assert!(d.columns.iter().any(|c| c.name == key.column), "{}", d.id);
+        }
+        assert!(
+            d.columns
+                .iter()
+                .any(|c| c.data_type == "GEOMETRY('EPSG:4326')"),
+            "{}",
+            d.id
+        );
+    }
+}
+
+/// Where `testdata/fetch.sh` has fetched a pinned file, the descriptor's
+/// measured numbers are the file's: its size, its features, its columns
+/// (the key column's exact case, which Verify looks up) and its sample
+/// rows. Skipped when the file is absent.
+#[test]
+fn natural_earth_descriptors_match_the_fetched_files() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth");
+    for d in natural_earth_descriptors() {
+        let file = dir.join(format!("{}.geojson", d.product));
+        let Ok(bytes) = std::fs::read(&file) else {
+            eprintln!("skipped {}: {} is absent", d.id, file.display());
+            continue;
+        };
+        assert_eq!(
+            Some(bytes.len() as u64),
+            d.pinned_assets[0].bytes,
+            "{}",
+            d.id
+        );
+        let geojson: Value = serde_json::from_slice(&bytes).unwrap();
+        let features = geojson["features"].as_array().unwrap();
+        assert_eq!(Some(features.len() as u64), d.feature_count, "{}", d.id);
+        let properties = features[0]["properties"].as_object().unwrap();
+        for column in d.columns.iter().filter(|c| c.name != "geometry") {
+            assert!(
+                properties.contains_key(&column.name),
+                "{}: no column {}",
+                d.id,
+                column.name
+            );
+        }
+        match &d.feature_key {
+            Some(key) => assert!(
+                features
+                    .iter()
+                    .all(|f| !f["properties"][&key.column].is_null()),
+                "{}: a feature without {}",
+                d.id,
+                key.column
+            ),
+            None => assert!(
+                !properties.keys().any(|k| k.eq_ignore_ascii_case("ne_id")),
+                "{}: has an ne_id but no feature key",
+                d.id
+            ),
+        }
+        for row in &d.sample_rows {
+            assert!(
+                features
+                    .iter()
+                    .any(|f| row.iter().all(|(k, v)| &f["properties"][k] == v)),
+                "{}: sample row {row:?} is not in the file",
+                d.id
+            );
+        }
+    }
+}
+
+/// A Natural Earth plan's requests are counted from the measured file: one
+/// HEAD, then one 256 KiB byte-range GET per chunk, as an upper bound.
+#[test]
+fn natural_earth_requests_are_counted_in_chunks() {
+    let catalog = Catalog::bundled();
+    let world = area(-180.0, -90.0, 180.0, 90.0);
+    assert_eq!(DOWNLOAD_CHUNK_BYTES, 262_144);
+    for (id, requests) in [
+        // 838726 bytes: 4 chunks.
+        ("natural-earth.ne_110m_admin_0_countries", 1 + 4),
+        // 13287234 bytes: 51 chunks.
+        ("natural-earth.ne_10m_admin_0_countries", 1 + 51),
+        // 36648 bytes: 1 chunk.
+        ("natural-earth.ne_110m_lakes", 1 + 1),
+    ] {
+        let estimates = catalog.plan(&request(id), world.clone()).unwrap().estimates;
+        let bytes = estimates.download_bytes.value.unwrap();
+        assert_eq!(1 + bytes.div_ceil(DOWNLOAD_CHUNK_BYTES), requests, "{id}");
+        assert_eq!(estimates.requests.value, Some(requests), "{id}");
+        let reason = estimates.requests.reason.as_deref().unwrap();
+        assert!(reason.starts_with("at most"), "{id}: {reason}");
+        assert_eq!(estimates.disk_bytes.value, None);
+        assert!(estimates.all_explained());
+    }
+}
+
+/// Rebased onto a loopback server: every location and the destination host
+/// move; release, licence, bytes and digests stay, so Verify still checks
+/// the pinned file.
+#[test]
+fn natural_earth_rebased_keeps_the_pinned_facts() {
+    let rebased = natural_earth_rebased("http://127.0.0.1:8123/").unwrap();
+    assert_eq!(rebased.id(), NATURAL_EARTH_PROVIDER_ID);
+    let bundled = natural_earth_descriptors();
+    assert_eq!(rebased.descriptors().len(), bundled.len());
+    for (d, original) in rebased.descriptors().iter().zip(bundled) {
+        assert_eq!(d.id, original.id);
+        let location = format!("http://127.0.0.1:8123/{}.geojson", d.product);
+        assert_eq!(d.source_location, location);
+        assert_eq!(d.pinned_assets[0].location, location);
+        assert_eq!(d.network.destination_host, "127.0.0.1:8123");
+        assert_eq!(d.pinned_assets[0].bytes, original.pinned_assets[0].bytes);
+        assert_eq!(d.pinned_assets[0].sha256, original.pinned_assets[0].sha256);
+        assert_eq!(d.release, original.release);
+        assert_eq!(d.licence, original.licence);
+        assert_eq!(d.feature_key, original.feature_key);
+    }
+    for bad in ["ftp://host", "127.0.0.1:80", "http://", "http://h/x?k=1"] {
+        assert!(natural_earth_rebased(bad).is_err(), "{bad}");
+    }
 }

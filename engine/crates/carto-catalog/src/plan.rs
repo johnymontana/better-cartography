@@ -20,6 +20,11 @@ use crate::descriptor::{Licence, NetworkDisclosure, Release};
 /// The only result kind of M4: a clipped, editable working copy.
 pub const RESULT_CLIPPED_WORKING_COPY: &str = "clipped_working_copy";
 
+/// The size of one byte-range request of a download (256 KiB): what #336's
+/// job keeps in memory at once, and the unit a pinned file's request
+/// estimate is counted in.
+pub const DOWNLOAD_CHUNK_BYTES: u64 = 256 * 1024;
+
 /// A number that may be unknown. `value: null` always carries a `reason`;
 /// a known value may carry one too (an upper bound, say). An estimate is
 /// derived only from numbers measured from pinned files or computed from the

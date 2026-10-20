@@ -560,11 +560,7 @@ fn plans_are_checked_before_anything_is_sent() {
             .starts_with("the plan cannot be acquired: licence to check")
     );
     // The bundled providers wait for their adapters.
-    for (id, owner) in [
-        ("natural-earth.ne_110m_admin_0_countries", "#339"),
-        ("overture.places", "#340"),
-        ("copernicus.glo-30", "#353"),
-    ] {
+    for (id, owner) in [("overture.places", "#340"), ("copernicus.glo-30", "#353")] {
         let plan = s
             .catalog_plan(PlanRequest {
                 dataset_id: id.into(),

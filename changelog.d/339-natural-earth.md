@@ -1,0 +1,1 @@
+- Natural Earth in the catalog: Add to Map runs 1:10m and 1:110m countries, populated places, rivers and 1:110m lakes from the pinned v5.1.2 commit, verified by SHA-256, as one undoable layer with its source snapshot; the plan discloses the HEAD and byte-range requests it sends (#339).
