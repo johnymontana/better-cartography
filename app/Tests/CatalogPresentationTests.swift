@@ -112,7 +112,7 @@ struct CatalogPresentationTests {
         _ = try render(CatalogPlanForm(plan: plan, layerName: .constant(nil), attributionRequired: true),
                        width: 340, name: "plan-credential-fixture")
         let fixtureText = CatalogPlanForm.lines(plan, attributionRequired: true).joined(separator: "\n")
-        #expect(fixtureText.contains("Profile “opentopo-main” · key never shown"))
+        #expect(fixtureText.contains("Profile “opentopo-main” · key hidden"))
         #expect(fixtureText.contains("credential missing: a opentopography connection profile"))
         for secret in ["api_key=", "apikey=", "token=", "Bearer ", "secret"] {
             #expect(!fixtureText.localizedCaseInsensitiveContains(secret))
