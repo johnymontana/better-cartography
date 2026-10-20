@@ -51,6 +51,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private var shell: MapShellContainer?
     private var layersContext: InspectorPresentationContext?
     private(set) var inspector: MapInspectorController?
+    var catalogWorkspace: CatalogWorkspaceController?
     private var preferencesStore = MapShellPreferencesStore(defaults: .standard)
     private(set) var shellPreferences = MapShellPreferences()
     private(set) var overlay: MapShellOverlay?
@@ -79,8 +80,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let shell = MapShellContainer(); shell.loadViewIfNeeded(); self.shell = shell
         let layersContext = InspectorPresentationContext(document: document)
         self.layersContext = layersContext
-        let layers = NSHostingController(rootView: LayerListView(state: document.state, document: document, initialRenameID: initialRenameID)
-            .environment(\.inspectorPresentationContext, layersContext))
+        let catalogWorkspace = CatalogWorkspaceController(document: document); self.catalogWorkspace = catalogWorkspace
+        let layers = MapSidebarController(layerList: NSHostingController(rootView: LayerListView(state: document.state, document: document, initialRenameID: initialRenameID)
+            .environment(\.inspectorPresentationContext, layersContext)), catalog: catalogWorkspace.collections)
+        layers.onChoose = { [weak self] workspace in if workspace == .catalog { self?.showCatalog() } else { self?.showMap() } }
+        catalogWorkspace.sidebar = layers
         shell.addChild(layers); self.layersHost = layers
         layersContext.dismissFocus = { [weak window] in if let window { window.makeFirstResponder(window) } }
         let layersDock = NSViewController(); layersDock.view = NSView(); self.layersDock = layersDock
@@ -95,7 +99,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document)))
         table.minimumThickness = 160; table.canCollapse = true; table.isCollapsed = true
         center.addSplitViewItem(table); attributeTable = table
-        let content = NSSplitViewItem(viewController: center); content.minimumThickness = 160
+        let mapCenter = MapCenterController(map: center, catalog: catalogWorkspace.center); catalogWorkspace.mapCenter = mapCenter
+        let content = NSSplitViewItem(viewController: mapCenter); content.minimumThickness = 160
         shell.split.addSplitViewItem(content)
         let inspector = MapInspectorController(document: document, tab: shellPreferences.tab)
         shell.addChild(inspector); inspector.loadViewIfNeeded(); self.inspector = inspector
@@ -160,7 +165,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         shell?.showRefusal(transitionRefusal)
     }
     private func clearRefusal() { transitionRefusal = nil; shell?.showRefusal(nil) }
-    private func preparePanelFocusMove() {
+    func preparePanelFocusMove() {
         // Either panel may hold the focused unaccepted field; resigning it
         // under both guards keeps its draft pending instead of committing it.
         guard let layersContext else { inspector?.prepareFocusMove(); return }
@@ -455,7 +460,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     @IBAction func zoomIn(_ sender: Any?) { canvas?.zoomIn(sender) }
     @IBAction func zoomOut(_ sender: Any?) { canvas?.zoomOut(sender) }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(askAssistant(_:)) { return window?.attachedSheet == nil && inspector?.document.engine.documentLifecycleControl().isClosed() == false }
+        if item.action == #selector(askAssistant(_:)) { return !isCatalogVisible && window?.attachedSheet == nil && inspector?.document.engine.documentLifecycleControl().isClosed() == false }
         if item.action == #selector(stopAssistant(_:)) { return inspector?.document.chatModel.canStop == true }
         if item.action == #selector(applyAssistantProposal(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.canApply == true }
         if item.action == #selector(toggleAssistantComparison(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.hasComparison == true && inspector?.document.proposalModel.isBusy == false }
@@ -465,17 +470,19 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         else if item.action == #selector(toggleInspector(_:)) { item.state = layoutState.inspectorDocked || overlay == .inspector ? .on : .off }
         else if item.action == #selector(toggleLayersSidebar(_:)) { item.state = isLayersVisible ? .on : .off }
         else if item.action == #selector(toggleAttributeTable(_:)) { item.state = attributeTable?.isCollapsed == false ? .on : .off }
+        else if item.action == #selector(toggleCatalog(_:)) { item.state = isCatalogVisible ? .on : .off }
         return true
     }
 }
 
 extension MapWindowController: NSToolbarDelegate {
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.layersToolbar, Self.canvasTools, .flexibleSpace, Self.assistantToolbar, Self.inspectorToolbar]
+        [Self.layersToolbar, Self.addDataToolbar, Self.canvasTools, .flexibleSpace, Self.assistantToolbar, Self.inspectorToolbar]
     }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarAllowedItemIdentifiers(toolbar) }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if identifier == Self.addDataToolbar { return makeAddDataToolbarItem() }
         let item = NSToolbarItem(itemIdentifier: identifier)
         if identifier == Self.canvasTools {
             item.label = "Canvas Tool"

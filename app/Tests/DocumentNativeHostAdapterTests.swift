@@ -135,7 +135,9 @@ struct DocumentNativeHostAdapterTests {
         let window = try #require(document.windowControllers.first?.window)
         let container = try #require(window.contentViewController as? MapShellContainer)
         let shell = container.split
-        let content = try #require(shell.splitViewItems[1].viewController as? NSSplitViewController)
+        // #52 wraps the map's center in MapCenterController (map | catalog).
+        let center = try #require(shell.splitViewItems[1].viewController as? MapCenterController)
+        let content = try #require(center.map as? NSSplitViewController)
         let canvas = try #require(content.splitViewItems[0].viewController as? MapCanvasViewController)
         return (shell.splitViewItems[0], content.splitViewItems[1], canvas)
     }

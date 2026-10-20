@@ -93,6 +93,8 @@ enum MainMenu {
         let sidebar = m.addItem(withTitle: "Toggle Layers Sidebar",
                                 action: #selector(MapWindowController.toggleLayersSidebar(_:)), keyEquivalent: "l")
         sidebar.keyEquivalentModifierMask = [.command, .control]
+        let catalog = m.addItem(withTitle: "Catalog", action: #selector(MapWindowController.toggleCatalog(_:)), keyEquivalent: "D")
+        catalog.keyEquivalentModifierMask = [.command, .shift]
         let table = m.addItem(withTitle: "Attribute Table",
                               action: #selector(MapWindowController.toggleAttributeTable(_:)), keyEquivalent: "t")
         table.keyEquivalentModifierMask = [.command, .option]

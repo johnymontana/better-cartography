@@ -83,7 +83,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.catalog_search"],
             ffi: &["Engine.catalog_search"],
             cli: &["catalog search"],
-            native: &[],
+            native: &["CatalogSearchModel", "CatalogWorkspaceView"],
         },
     },
     Capability {
@@ -117,7 +117,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.catalog_describe"],
             ffi: &["Engine.catalog_describe"],
             cli: &["catalog describe"],
-            native: &[],
+            native: &["CatalogSearchModel", "CatalogDetailView"],
         },
     },
     Capability {
@@ -178,7 +178,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.catalog_plan"],
             ffi: &["Engine.catalog_plan"],
             cli: &["catalog plan"],
-            native: &[],
+            native: &["CatalogSearchModel", "CatalogPlanInspector"],
         },
     },
 ];

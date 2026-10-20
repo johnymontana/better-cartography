@@ -1,0 +1,167 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Synchronization
+import Testing
+
+/// Records every catalog call and forwards it to a real engine: the catalog
+/// may call only the three offline inspections.
+final class RecordingCatalogClient: CatalogEngineClient {
+    enum Call: Equatable { case search(String), describe(String), plan(String) }
+    private let engine: Engine
+    private let recorded = Mutex<[Call]>([])
+    private let failPlans: Bool
+    init(engine: Engine = Engine(), failPlans: Bool = false) { self.engine = engine; self.failPlans = failPlans }
+    var calls: [Call] { recorded.withLock { $0 } }
+
+    func catalogSearch(requestJson: String) throws -> String {
+        recorded.withLock { $0.append(.search(requestJson)) }
+        return try engine.catalogSearch(requestJson: requestJson)
+    }
+    func catalogDescribe(datasetId: String) throws -> String {
+        recorded.withLock { $0.append(.describe(datasetId)) }
+        return try engine.catalogDescribe(datasetId: datasetId)
+    }
+    func catalogPlan(requestJson: String) throws -> String {
+        recorded.withLock { $0.append(.plan(requestJson)) }
+        if failPlans { throw EngineError.Failed(message: "/view_extent: the view is not one lon/lat rectangle") }
+        return try engine.catalogPlan(requestJson: requestJson)
+    }
+}
+
+struct NotInThisBuildLauncher: CatalogAcquisitionLauncher {
+    var availability: CatalogAcquisitionAvailability { .notInThisBuild(EngineCatalogAcquisitionLauncher.notInThisBuildReason) }
+    func run(planJson: String) throws -> String { throw EngineError.Failed(message: "not in this build") }
+}
+
+final class RecordingLauncher: CatalogAcquisitionLauncher {
+    private let runs = Mutex<[String]>([])
+    var availability: CatalogAcquisitionAvailability { .available }
+    var planJSONs: [String] { runs.withLock { $0 } }
+    func run(planJson: String) throws -> String { runs.withLock { $0.append(planJson) }; return "job-1" }
+}
+
+@MainActor
+struct CatalogSearchModelTests {
+    private func model(_ client: RecordingCatalogClient, launcher: any CatalogAcquisitionLauncher = NotInThisBuildLauncher())
+        -> (CatalogSearchModel, MapDocument) {
+        let document = MapDocument()
+        return (CatalogSearchModel(document: document, client: client, launcher: launcher), document)
+    }
+
+    @Test func searchSelectDescribesAndPlansOnceWithoutAnythingElse() async throws {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client)
+        defer { document.close() }
+        let revision = document.engine.revision()
+        model.query = "buildings"
+        model.search()
+        await model.settle()
+        #expect(model.visibleHits.first?.datasetId == "overture.buildings")
+        model.select("overture.buildings")
+        await model.settle()
+        #expect(model.descriptor?.id == "overture.buildings")
+        #expect(model.plan?.datasetId == "overture.buildings")
+        #expect(model.plan?.area.frozenAtRevision == revision)
+        let calls = client.calls
+        #expect(calls.count == 3)
+        guard calls.count == 3 else { return }
+        if case .search(let json) = calls[0] { #expect(json.contains(#""text":"buildings""#)) } else { Issue.record("\(calls[0])") }
+        #expect(calls[1] == .describe("overture.buildings"))
+        if case .plan(let json) = calls[2] { #expect(json.contains(#""kind":"map_extent""#)) } else { Issue.record("\(calls[2])") }
+        // An inspection commits nothing.
+        #expect(document.engine.revision() == revision)
+
+        // No blocker: Add is disabled by this build, with the launcher's words.
+        #expect(!model.canAdd)
+        #expect(model.addDisabledReason == EngineCatalogAcquisitionLauncher.notInThisBuildReason)
+        #expect(model.add() == nil)
+
+        // Choosing another area plans once more (and searches for its estimates).
+        model.chooseCurrentView()
+        await model.settle()
+        let after = client.calls.dropFirst(3)
+        #expect(after.filter { if case .plan = $0 { true } else { false } }.count == 1)
+        #expect(after.allSatisfy { if case .describe = $0 { false } else { true } })
+        if case .currentView = model.plan?.area.kind {} else { Issue.record("expected a current view plan") }
+    }
+
+    @Test func blockerIsTheDisabledReason() async throws {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client)
+        defer { document.close() }
+        model.select("overture.land_cover")
+        await model.settle()
+        let reason = try #require(model.plan?.blockers.first?.reason)
+        #expect(reason.hasPrefix("licence to check"))
+        #expect(model.addDisabledReason == reason)
+        #expect(!model.canAdd)
+        model.select("aws.terrain-tiles")
+        await model.settle()
+        #expect(model.addDisabledReason?.hasPrefix("licence varies") == true)
+        #expect(!model.canAdd)
+    }
+
+    @Test func refusedPlanIsShownAndAddStaysDisabled() async throws {
+        let client = RecordingCatalogClient(failPlans: true)
+        let (model, document) = model(client)
+        defer { document.close() }
+        model.select("overture.places")
+        await model.settle()
+        #expect(model.plan == nil)
+        #expect(model.planError == "/view_extent: the view is not one lon/lat rectangle")
+        #expect(model.addDisabledReason == model.planError)
+        #expect(!model.canAdd)
+    }
+
+    /// The single Add call site hands on the plan exactly as the engine sent it.
+    @Test func addPassesThePlanBytesToTheLauncher() async throws {
+        let client = RecordingCatalogClient(), launcher = RecordingLauncher()
+        let (model, document) = model(client, launcher: launcher)
+        defer { document.close() }
+        model.select("natural-earth.ne_110m_admin_0_countries")
+        await model.settle()
+        #expect(model.canAdd && model.addDisabledReason == nil)
+        #expect(model.add() == "job-1")
+        #expect(launcher.planJSONs == [try #require(model.planJSON)])
+    }
+
+    @Test func collectionsFilterTheEnginePageAndChipsEdit() async throws {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client)
+        defer { document.close() }
+        model.search()
+        await model.settle()
+        let all = model.visibleHits.map(\.datasetId)
+        #expect(all == model.page?.hits.map(\.datasetId))
+        #expect(model.overtureProducts.contains { $0.product == "buildings" })
+        model.collection = .elevation
+        #expect(Set(model.visibleHits.map(\.datasetId)) == ["aws.terrain-tiles", "copernicus.glo-30"])
+        model.collection = .naturalEarth
+        #expect(model.visibleHits.allSatisfy { $0.datasetId.hasPrefix("natural-earth.") } && !model.visibleHits.isEmpty)
+        model.collection = .overture(product: "places")
+        #expect(model.visibleHits.map(\.datasetId) == ["overture.places"])
+        model.collection = .projectFolder
+        #expect(model.visibleHits.isEmpty)
+        // Chips: data names a collection, category adds search words.
+        var chips = model.chips
+        #expect(chips.map(\.kind) == [.data, .category, .area, .release])
+        #expect(chips.last?.editable == false)
+        chips[0].value = "Natural Earth"
+        chips[1].value = "countries"
+        model.chips = chips
+        await model.settle()
+        #expect(model.collection == .naturalEarth)
+        if case .search(let json) = client.calls.last { #expect(json.contains(#""text":"countries""#)) }
+        else { Issue.record("expected a search for the category words") }
+        #expect(client.calls.allSatisfy { if case .describe = $0 { false } else { true } })
+
+        // A sidebar collection browses all of it, whatever was searched.
+        model.query = "buildings"; model.search()
+        await model.settle()
+        model.browse(.overture(product: "land_cover"))
+        await model.settle()
+        #expect(model.query.isEmpty && model.visibleHits.map(\.datasetId) == ["overture.land_cover"])
+        #expect(model.selectedDatasetId == "overture.land_cover" && model.plan?.datasetId == "overture.land_cover")
+    }
+}

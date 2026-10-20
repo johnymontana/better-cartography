@@ -1283,6 +1283,10 @@ fn menu_actions_have_rows() {
             ]
             .contains(&s.as_str())
         })
+        // #52: switching to the Catalog workspace is a human-owned
+        // presentation switch; it invokes no engine capability (the catalog
+        // rows cite their own native views).
+        .filter(|s| s != "MapWindowController.toggleCatalog")
         .collect();
     assert!(
         missing.is_empty(),

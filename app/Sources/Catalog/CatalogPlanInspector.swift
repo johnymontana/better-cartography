@@ -1,0 +1,121 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import SwiftUI
+
+/// The inspector while the Catalog workspace is shown (board 04, callout 7;
+/// CAT-03): the engine's AcquisitionPlan, nothing computed here. Destination
+/// and what is sent come from the plan's NetworkDisclosure; credentials are a
+/// profile name, never a secret; unknown estimates say why.
+@MainActor
+struct CatalogPlanInspector: View {
+    @Bindable var model: CatalogSearchModel
+
+    var body: some View {
+        if let plan = model.plan {
+            CatalogPlanForm(plan: plan, layerName: $model.layerName,
+                            attributionRequired: model.descriptor?.attributionRequired, isPlanning: model.isPlanning)
+        } else if let error = model.planError {
+            ContentUnavailableView {
+                Label("No Plan for This Area", systemImage: "exclamationmark.triangle")
+            } description: { Text(error) }
+        } else if model.selectedDatasetId != nil {
+            ProgressView("Planning…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ContentUnavailableView("No Dataset", systemImage: "books.vertical",
+                                   description: Text("Choose a dataset to see what adding it would send, cost and require."))
+        }
+    }
+}
+
+/// The plan's sections; separate from the model so it renders from a fixture.
+@MainActor
+struct CatalogPlanForm: View {
+    let plan: CatalogAcquisitionPlan
+    @Binding var layerName: String?
+    /// The descriptor's `attribution_required`; the plan's attribution text
+    /// decides when the descriptor is not loaded.
+    var attributionRequired: Bool?
+    var isPlanning = false
+    @State private var draftName = ""
+
+    var body: some View {
+        Form {
+            Section("Acquisition Plan") {
+                LabeledContent("Source", value: plan.title)
+                LabeledContent("Release", value: CatalogText.release(plan.release))
+                LabeledContent("Area", value: plan.area.kind.title)
+                Text(CatalogText.area(plan.area))
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Text("Frozen at revision \(plan.area.frozenAtRevision); panning later does not change it.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let detail = plan.requestedDetail {
+                    LabeledContent("Requested", value: detail)
+                }
+                LabeledContent("Result", value: CatalogText.result(plan.result, clip: plan.clip))
+                LabeledContent("New layer") {
+                    TextField("New layer", text: $draftName, prompt: Text(plan.layerName))
+                        .labelsHidden().multilineTextAlignment(.trailing)
+                        .onSubmit { layerName = draftName.isEmpty ? nil : draftName }
+                }
+            }
+            Section("Network") {
+                ForEach(Self.networkRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }
+                Label(Self.networkNote(plan), systemImage: "info.circle")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Estimates") {
+                ForEach(Self.estimateRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }
+            }
+            Section("Usage") {
+                CatalogLicenceBadge(plan.licence)
+                LabeledContent("Attribution", value: (attributionRequired ?? (plan.attribution != nil)) ? "Required on the map" : "Not required")
+                if let attribution = plan.attribution {
+                    Text(attribution).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                ForEach(plan.licence.restrictions, id: \.self) { restriction in
+                    Text(restriction).font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(Array(plan.blockers.enumerated()), id: \.offset) { _, blocker in
+                    Label(blocker.reason, systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .opacity(isPlanning ? 0.6 : 1)
+        .onAppear { draftName = layerName ?? "" }
+        .onChange(of: plan.datasetId) { draftName = layerName ?? "" }
+    }
+
+    static func networkRows(_ plan: CatalogAcquisitionPlan) -> [(title: String, value: String)] {
+        [("Destination", plan.destination.destinationHost), ("Sends", plan.destination.sends),
+         ("Credentials", CatalogText.credential(plan.credential))]
+    }
+
+    static func networkNote(_ plan: CatalogAcquisitionPlan) -> String {
+        plan.destination.canRevealArea
+            ? "The files requested can reveal the approximate area. No project data or prompts are sent, and the on-device assistant is not involved."
+            : "The requests do not depend on your area. No project data or prompts are sent, and the on-device assistant is not involved."
+    }
+
+    static func estimateRows(_ plan: CatalogAcquisitionPlan) -> [(title: String, value: String)] {
+        [("Features", CatalogText.features(plan.estimates.features)),
+         ("Download", CatalogText.estimate(plan.estimates.downloadBytes, unit: CatalogText.bytes)),
+         ("Project disk", CatalogText.estimate(plan.estimates.diskBytes, unit: CatalogText.bytes)),
+         ("Requests", CatalogText.estimate(plan.estimates.requests))]
+    }
+
+    /// Every line the form shows, for tests and #362's summaries.
+    static func lines(_ plan: CatalogAcquisitionPlan, attributionRequired: Bool?) -> [String] {
+        var out = ["Source: \(plan.title)", "Release: \(CatalogText.release(plan.release))",
+                   "Area: \(plan.area.kind.title)", CatalogText.area(plan.area)]
+        if let detail = plan.requestedDetail { out.append("Requested: \(detail)") }
+        out.append("Result: \(CatalogText.result(plan.result, clip: plan.clip))")
+        out.append("New layer: \(plan.layerName)")
+        out += networkRows(plan).map { "\($0.title): \($0.value)" } + [networkNote(plan)]
+        out += estimateRows(plan).map { "\($0.title): \($0.value)" }
+        out.append(CatalogText.licence(plan.licence))
+        out.append("Attribution: " + ((attributionRequired ?? (plan.attribution != nil)) ? "Required on the map" : "Not required"))
+        out += plan.licence.restrictions + plan.blockers.map(\.reason)
+        return out
+    }
+}

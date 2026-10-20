@@ -1,0 +1,325 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Observation
+
+/// A collection in the catalog sidebar: a client-side filter over the
+/// engine's search page, never a ranking of its own.
+enum CatalogCollection: Hashable, Sendable {
+    case suggested
+    case overture(product: String)
+    case naturalEarth
+    case elevation
+    case projectFolder
+
+    var title: String {
+        switch self {
+        case .suggested: "Suggested for This Map"
+        case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
+        case .naturalEarth: "Natural Earth"
+        case .elevation: "Elevation"
+        case .projectFolder: "Project Folder"
+        }
+    }
+
+    /// Whether `hit` belongs here. Suggested is the page as the engine
+    /// ordered it; the project folder lists no catalog dataset (board 17).
+    func contains(_ hit: CatalogSearchHit) -> Bool {
+        switch self {
+        case .suggested: true
+        case .overture(let product): hit.datasetId == "overture.\(product)"
+        case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
+        case .elevation: hit.geometry.isRaster
+        case .projectFolder: false
+        }
+    }
+}
+
+/// One editable search chip (data, category, area, release). #777 fills
+/// them from an interpretation; #778 adds area values. Here they are plain
+/// filters the user edits: nothing interprets them.
+struct CatalogFilterChip: Identifiable, Equatable, Sendable {
+    enum Kind: String, Sendable, CaseIterable { case data, category, area, release }
+    let kind: Kind
+    var value: String
+    var editable: Bool
+    var id: Kind { kind }
+
+    var label: String {
+        switch kind {
+        case .data: "Data"
+        case .category: "Category"
+        case .area: "Area"
+        case .release: "Release"
+        }
+    }
+    var symbol: String {
+        switch kind {
+        case .data: "square.stack.3d.up"
+        case .category: "tag"
+        case .area: "viewfinder"
+        case .release: "clock"
+        }
+    }
+}
+
+/// The catalog workspace's state: search, selection, descriptor and plan.
+/// Every value shown comes from the engine's three offline inspections
+/// through `client`; the model adds no catalog logic (ADR 0014). It commits
+/// nothing and starts nothing: Add goes to `launcher`, the single call site.
+@MainActor @Observable
+final class CatalogSearchModel {
+    let document: MapDocument
+    @ObservationIgnored private let client: any CatalogEngineClient
+    @ObservationIgnored private let launcher: any CatalogAcquisitionLauncher
+
+    var query = ""
+    /// Extra words from the category chip, appended to the search text.
+    var categoryWords = ""
+    var collection: CatalogCollection = .suggested
+    var selectedDatasetId: String?
+    private(set) var areaKind: CatalogAreaKind = .mapExtent
+    var clip = true { didSet { if clip != oldValue { replan() } } }
+    var layerName: String? { didSet { if layerName != oldValue { replan() } } }
+
+    private(set) var page: CatalogSearchPage?
+    /// Every bundled dataset, from the first search with no words: the
+    /// sidebar's Overture products and the release chip read it.
+    private(set) var index: [CatalogSearchHit] = []
+    private(set) var searchError: String?
+    private(set) var descriptor: CatalogDatasetDescriptor?
+    private(set) var describeError: String?
+    private(set) var plan: CatalogAcquisitionPlan?
+    /// The plan exactly as the engine returned it: what Add hands on.
+    private(set) var planJSON: String?
+    private(set) var planError: String?
+    private(set) var addError: String?
+    private(set) var isPlanning = false
+    /// Bumped when the workspace is shown: the search field takes focus.
+    private(set) var focusRequest: UInt64 = 0
+    func requestSearchFocus() { focusRequest &+= 1 }
+
+    @ObservationIgnored private var searchSequence: UInt64 = 0
+    @ObservationIgnored private var selectSequence: UInt64 = 0
+    @ObservationIgnored private var planSequence: UInt64 = 0
+    @ObservationIgnored private var inFlight: [UInt64: Task<Void, Never>] = [:]
+    @ObservationIgnored private var taskCounter: UInt64 = 0
+
+    init(document: MapDocument, client: any CatalogEngineClient, launcher: any CatalogAcquisitionLauncher) {
+        self.document = document; self.client = client; self.launcher = launcher
+    }
+
+    // MARK: Derived presentation
+
+    /// The page's hits in the chosen collection, in the engine's order.
+    var visibleHits: [CatalogSearchHit] { (page?.hits ?? []).filter(collection.contains) }
+
+    /// The Overture products of the bundle, for the sidebar.
+    var overtureProducts: [(product: String, title: String)] {
+        index.filter { $0.datasetId.hasPrefix("overture.") }
+            .map { (String($0.datasetId.dropFirst("overture.".count)), $0.title) }
+    }
+
+    var chips: [CatalogFilterChip] {
+        get {
+            let release = descriptor.map { CatalogText.release($0.release) } ?? "Choose a dataset"
+            return [
+                CatalogFilterChip(kind: .data, value: collection.title, editable: true),
+                CatalogFilterChip(kind: .category, value: categoryWords, editable: true),
+                CatalogFilterChip(kind: .area, value: areaKind.title, editable: true),
+                CatalogFilterChip(kind: .release, value: release, editable: false),
+            ]
+        }
+        set {
+            for chip in newValue where chip.editable { apply(chip) }
+        }
+    }
+
+    /// An edited chip. Data names a collection (by title, or `Suggested`
+    /// when cleared); category is extra search words; area is a kind by
+    /// title. The release is the engine's pinned release and not editable.
+    func apply(_ chip: CatalogFilterChip) {
+        let value = chip.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch chip.kind {
+        case .data:
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .projectFolder]
+                + overtureProducts.map { .overture(product: $0.product) }
+            let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
+            if value.isEmpty { collection = .suggested } else if let match { collection = match }
+        case .category:
+            guard value != categoryWords else { return }
+            categoryWords = value; search()
+        case .area:
+            if value.localizedCaseInsensitiveCompare(CatalogAreaKind.mapExtent.title) == .orderedSame {
+                chooseArea(.mapExtent)
+            } else if value.localizedCaseInsensitiveCompare("Current view") == .orderedSame {
+                chooseCurrentView()
+            }
+        case .release: break
+        }
+    }
+
+    var canAdd: Bool {
+        guard let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
+        return launcher.availability == .available
+    }
+
+    /// Why Add is disabled: the plan's refusal, its first blocker, or this
+    /// build's missing acquisition job; `nil` when Add is enabled or nothing
+    /// is selected.
+    var addDisabledReason: String? {
+        if let planError { return planError }
+        guard let plan else { return nil }
+        if let blocker = plan.blockers.first { return blocker.reason }
+        if case .notInThisBuild(let reason) = launcher.availability { return reason }
+        return nil
+    }
+
+    // MARK: Inspections
+
+    /// A sidebar collection: browse all of it (the search words are
+    /// cleared, so a collection is never emptied by an earlier query), then
+    /// select its first dataset as the engine ordered them.
+    func browse(_ collection: CatalogCollection) {
+        self.collection = collection
+        query = ""; categoryWords = ""
+        track { [weak self] in
+            guard let self, await self.performSearch(), self.collection == collection,
+                  let first = self.visibleHits.first else { return }
+            self.select(first.datasetId)
+        }
+    }
+
+    func search() {
+        track { [weak self] in _ = await self?.performSearch() }
+    }
+
+    /// Search with the current words and area; `true` when this search's
+    /// reply was applied (no newer search started meanwhile).
+    private func performSearch() async -> Bool {
+        searchSequence &+= 1
+        let sequence = searchSequence
+        let words = [query, categoryWords].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        let request = CatalogSearchRequest(text: words, area: areaKind, limit: 50, offset: 0)
+        let client = client
+        let reply: Result<String, Error>
+        do {
+            let json = try CatalogJSON.encodeText(request)
+            reply = .success(try await Task.detached { try client.catalogSearch(requestJson: json) }.value)
+        } catch { reply = .failure(error) }
+        guard sequence == searchSequence else { return false }
+        switch reply.flatMap({ text in Result { try CatalogJSON.decode(CatalogSearchPage.self, from: text) } }) {
+        case .success(let page):
+            self.page = page; searchError = nil
+            if page.text.isEmpty && index.isEmpty { index = page.hits }
+        case .failure(let error):
+            searchError = CatalogText.message(error)
+        }
+        return true
+    }
+
+    /// Select a dataset: describe it, then plan it for the chosen area.
+    func select(_ datasetId: String?) {
+        guard datasetId != selectedDatasetId || (datasetId != nil && descriptor?.id != datasetId) else { return }
+        selectedDatasetId = datasetId
+        selectSequence &+= 1
+        let sequence = selectSequence
+        descriptor = nil; describeError = nil
+        plan = nil; planJSON = nil; planError = nil; addError = nil
+        layerName = nil
+        guard let datasetId else { planSequence &+= 1; isPlanning = false; return }
+        let client = client
+        track { [weak self] in
+            let reply: Result<CatalogDatasetDescriptor, Error>
+            do {
+                let text = try await Task.detached { try client.catalogDescribe(datasetId: datasetId) }.value
+                reply = .success(try CatalogJSON.decode(CatalogDatasetDescriptor.self, from: text))
+            } catch { reply = .failure(error) }
+            guard let self, sequence == self.selectSequence else { return }
+            switch reply {
+            case .success(let descriptor): self.descriptor = descriptor
+            case .failure(let error): self.describeError = CatalogText.message(error)
+            }
+            await self.performPlan()
+        }
+    }
+
+    func chooseArea(_ kind: CatalogAreaKind) {
+        guard kind != areaKind else { return }
+        areaKind = kind
+        search()
+        replan()
+    }
+
+    /// Current view: a snapshot of what the map shows now, kept until chosen
+    /// again; panning later never changes it.
+    func chooseCurrentView() {
+        let e = document.state.extent
+        areaKind = .currentView(extent: CatalogBbox(minX: e.minX, minY: e.minY, maxX: e.maxX, maxY: e.maxY))
+        search()
+        replan()
+    }
+
+    /// The document moved on: a plan is frozen at a revision, so plan again
+    /// (the map extent follows the document; a view snapshot is resent).
+    func documentChanged() {
+        let revision = UInt64(clamping: document.state.revision)
+        if let plan, plan.area.frozenAtRevision == revision { return }
+        if page != nil { search() }
+        replan()
+    }
+
+    func replan() {
+        guard selectedDatasetId != nil else { return }
+        track { [weak self] in await self?.performPlan() }
+    }
+
+    private func performPlan() async {
+        guard let datasetId = selectedDatasetId else { return }
+        planSequence &+= 1
+        let sequence = planSequence
+        isPlanning = true
+        let name = layerName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = CatalogPlanRequest(datasetId: datasetId, area: areaKind, clip: clip,
+                                         layerName: name?.isEmpty == false ? name : nil)
+        let client = client
+        let reply: Result<(String, CatalogAcquisitionPlan), Error>
+        do {
+            let json = try CatalogJSON.encodeText(request)
+            let text = try await Task.detached { try client.catalogPlan(requestJson: json) }.value
+            reply = .success((text, try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: text)))
+        } catch { reply = .failure(error) }
+        guard sequence == planSequence else { return }
+        isPlanning = false
+        switch reply {
+        case .success(let (text, plan)): self.plan = plan; planJSON = text; planError = nil
+        case .failure(let error): plan = nil; planJSON = nil; planError = CatalogText.message(error)
+        }
+    }
+
+    /// Add to Map: the plan the user reviewed, byte for byte, to the single
+    /// launcher. Disabled (and a no-op) while `canAdd` is false.
+    @discardableResult
+    func add() -> String? {
+        guard canAdd, let planJSON else { return nil }
+        do { addError = nil; return try launcher.run(planJson: planJSON) }
+        catch { addError = CatalogText.message(error); return nil }
+    }
+
+    // MARK: Tasks
+
+    private func track(_ work: @escaping @MainActor () async -> Void) {
+        taskCounter &+= 1
+        let key = taskCounter
+        inFlight[key] = Task { @MainActor [weak self] in
+            await work()
+            self?.inFlight[key] = nil
+        }
+    }
+
+    /// Wait until every inspection started so far has applied its reply.
+    func settle() async {
+        while let task = inFlight.values.first { await task.value }
+    }
+}

@@ -1,0 +1,59 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+
+/// The Catalog workspace switch (#52, D4): View › Catalog (⇧⌘D), the Add
+/// Data toolbar button and the sidebar's "Layers | Catalog" control. Switching
+/// is presentation only: it never changes the document's layer selection,
+/// is not saved in MapShellPreferences, and Escape never leaves the catalog
+/// (D2).
+extension MapWindowController {
+    static let addDataToolbar = NSToolbarItem.Identifier("AddData")
+
+    var isCatalogVisible: Bool { catalogWorkspace?.mapCenter?.workspace == .catalog }
+
+    @IBAction func toggleCatalog(_ sender: Any?) {
+        if isCatalogVisible { showMap() } else { showCatalog() }
+    }
+
+    func showCatalog() {
+        guard let catalogWorkspace, !isCatalogVisible else { return }
+        preparePanelFocusMove()
+        catalogWorkspace.activate()
+        catalogWorkspace.sidebar?.show(.catalog)
+        catalogWorkspace.mapCenter?.show(.catalog)
+        inspector?.setWorkspaceOverride(catalogWorkspace.plan)
+        composerPresentation.hide()
+        updateAddDataItem()
+    }
+
+    func showMap() {
+        guard isCatalogVisible else { return }
+        preparePanelFocusMove()
+        catalogWorkspace?.sidebar?.show(.map)
+        catalogWorkspace?.mapCenter?.show(.map)
+        inspector?.setWorkspaceOverride(nil)
+        updateAddDataItem()
+        if let canvas = canvas?.view, canvas.window != nil { window?.makeFirstResponder(canvas) }
+    }
+
+    func makeAddDataToolbarItem() -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: Self.addDataToolbar)
+        let button = NSButton(image: NSImage(), target: self, action: #selector(toggleCatalog(_:)))
+        button.bezelStyle = .texturedRounded
+        item.view = button
+        catalogWorkspace?.addDataButton = button
+        catalogWorkspace?.addDataItem = item
+        updateAddDataItem()
+        return item
+    }
+
+    private func updateAddDataItem() {
+        let visible = isCatalogVisible
+        let addDataItem = catalogWorkspace?.addDataItem, addDataButton = catalogWorkspace?.addDataButton
+        let title = visible ? "Show Map" : "Add Data"
+        let symbol = visible ? "map" : "plus.rectangle.on.folder"
+        addDataItem?.label = title; addDataItem?.toolTip = visible ? "Show Map" : "Add Data from the Catalog"
+        addDataButton?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        addDataButton?.setAccessibilityLabel(title); addDataButton?.toolTip = addDataItem?.toolTip
+    }
+}
