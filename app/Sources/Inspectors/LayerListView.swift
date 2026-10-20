@@ -62,6 +62,11 @@ struct LayerListView: View {
                     description: Text("Import data with File › Import Data… (⌘I)"))
             }
         }
+        // Layers added from the catalog (#57), under the tree.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            LayerSourcesList(state: state, document: document)
+                .background(.bar)
+        }
         .navigationTitle("Layers")
         .id(presentation?.incarnation)
         .onChange(of: presentation?.incarnation) { _, _ in renamingID = nil }
@@ -323,7 +328,8 @@ private struct LayerRow: View {
                     isAssistantProtected: node.isAssistantProtected)
                     .modifier(OutOfScale(help: outOfScale))
             }
-            if layer.opacity < 1 || layer.blend != "normal" || layer.minScale != nil || layer.maxScale != nil {
+            if layer.opacity < 1 || layer.blend != "normal" || layer.minScale != nil || layer.maxScale != nil
+                || layer.source != nil {
                 HStack { Spacer(); badges }.font(.caption)
             }
         }
@@ -335,9 +341,16 @@ private struct LayerRow: View {
         .overlay { dropIndicator }
     }
 
-    /// Opacity, blend mode, scale range and lock, where not the defaults.
+    /// Catalog source, opacity, blend mode, scale range and lock, where not
+    /// the defaults.
     @ViewBuilder
     private var badges: some View {
+        if let source = layer.source {
+            Image(systemName: "arrow.down.circle")
+                .foregroundStyle(.secondary)
+                .help("Added from the catalog: \(source.datasetId) \(source.releaseId)")
+                .accessibilityLabel("Added from the catalog: \(source.datasetId) \(source.releaseId)")
+        }
         if layer.opacity < 1 {
             Text("\(Int((layer.opacity * 100).rounded())) %")
                 .font(.caption)

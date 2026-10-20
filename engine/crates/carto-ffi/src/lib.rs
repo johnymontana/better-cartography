@@ -101,6 +101,39 @@ pub struct LayerSummary {
     /// between 1 : `min_scale` (zoomed in) and 1 : `max_scale` (zoomed out).
     pub min_scale: Option<f64>,
     pub max_scale: Option<f64>,
+    /// Where a catalog layer's data came from (#57); `None` for other
+    /// layers. `Engine.layer_source` gives the whole record.
+    pub source: Option<LayerSourceSummary>,
+}
+
+/// The short form of a catalog layer's source record (#57).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LayerSourceSummary {
+    pub provider_id: String,
+    /// `None` when the dataset's descriptor is not bundled.
+    pub provider_name: Option<String>,
+    pub dataset_id: String,
+    pub release_id: String,
+    /// `YYYY-MM-DD`.
+    pub retrieved_on: String,
+    /// The exact credit text; `None` when none is given.
+    pub attribution: Option<String>,
+    /// `complete`, `partial` or `unknown`.
+    pub completeness: String,
+}
+
+impl From<carto_session::LayerSourceSummary> for LayerSourceSummary {
+    fn from(s: carto_session::LayerSourceSummary) -> Self {
+        LayerSourceSummary {
+            provider_id: s.provider_id,
+            provider_name: s.provider_name,
+            dataset_id: s.dataset_id,
+            release_id: s.release_id,
+            retrieved_on: s.retrieved_on,
+            attribution: s.attribution,
+            completeness: s.completeness,
+        }
+    }
 }
 
 impl From<carto_session::LayerSummary> for LayerSummary {
@@ -119,6 +152,7 @@ impl From<carto_session::LayerSummary> for LayerSummary {
             assistant_protected: l.assistant_protected,
             min_scale: l.min_scale,
             max_scale: l.max_scale,
+            source: l.source.map(Into::into),
         }
     }
 }
@@ -3537,3 +3571,6 @@ mod proposal;
 
 #[cfg(test)]
 mod label_visual_tests;
+
+// A catalog layer's source record, as JSON text (#57).
+mod layer_source;

@@ -353,6 +353,9 @@ pub struct LayerSummary {
     /// `min_scale` and 1 : `max_scale`; `None` leaves that end open.
     pub min_scale: Option<f64>,
     pub max_scale: Option<f64>,
+    /// Where a catalog layer's data came from (#57); `None` for other
+    /// layers. [`Session::layer_source`] gives the whole record.
+    pub source: Option<LayerSourceSummary>,
 }
 
 /// What [`Session::describe_layer`] tells about a vector layer's table:
@@ -2103,14 +2106,20 @@ impl Session {
     /// [`LayerSummary`].
     pub fn list_layers(&self) -> Vec<LayerSummary> {
         fn walk(
+            catalog: &carto_catalog::Catalog,
             layers: &[Layer],
             parent: Option<LayerId>,
             depth: u32,
             out: &mut Vec<LayerSummary>,
         ) {
             for l in layers {
+                let source = layer_source::summary_of(catalog, l);
                 out.push(LayerSummary {
                     attribution: match &l.kind {
+                        // A catalog layer's credit (#57).
+                        _ if source.is_some() => {
+                            source.as_ref().and_then(|s| s.attribution.clone())
+                        }
                         LayerKind::Raster { source, .. } => source.attribution().map(str::to_owned),
                         LayerKind::Vector {
                             source: VectorSource::Tiles { attribution, .. },
@@ -2130,14 +2139,15 @@ impl Session {
                     assistant_protected: l.assistant_protected,
                     min_scale: l.min_scale,
                     max_scale: l.max_scale,
+                    source,
                 });
                 if let Some(children) = l.children() {
-                    walk(children, Some(l.id), depth + 1, out);
+                    walk(catalog, children, Some(l.id), depth + 1, out);
                 }
             }
         }
         let mut out = Vec::new();
-        walk(&self.project.layers, None, 0, &mut out);
+        walk(self.catalog(), &self.project.layers, None, 0, &mut out);
         out
     }
 
@@ -11675,4 +11685,12 @@ pub use proposal::{
     ProposalPreviewInvocation, ProposalPreviewOptions, ProposalRecord, ProposalRetryInvocation,
     ProposalRetrySpec, ProposalRowRevertSpec, ProposalRowRevertState, ProposalSession,
     ProposalSpec, ProposalState, ProposalStatus, ProposalValidity,
+};
+
+// Every catalog layer shows its source (#57): the record an acquisition
+// stores on its layer, read back for the inspector, the CLI and credits.
+mod layer_source;
+pub use carto_catalog::{Completeness, ResolvedAsset};
+pub use layer_source::{
+    LayerSourceEntry, LayerSourceReport, LayerSourceSummary, LayerSourcesReport, project_credits,
 };

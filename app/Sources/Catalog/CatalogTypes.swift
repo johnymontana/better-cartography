@@ -607,3 +607,71 @@ struct CatalogAcquisitionPlan: Codable, Equatable, Sendable {
     var blockers: [CatalogBlocker]
     var cachedOn: String
 }
+
+// MARK: Source records (#57)
+
+/// Whether an acquisition delivered all the plan asked for.
+enum CatalogCompleteness: Codable, Equatable, Sendable {
+    case complete
+    case partial(missing: String)
+    case unknown(reason: String)
+    case other(String)
+
+    private enum Keys: String, CodingKey { case kind, missing, reason }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let kind = try c.decode(String.self, forKey: .kind)
+        switch kind {
+        case "complete": self = .complete
+        case "partial":
+            if let missing = try? c.decode(String.self, forKey: .missing) { self = .partial(missing: missing) }
+            else { self = .other(kind) }
+        case "unknown":
+            if let reason = try? c.decode(String.self, forKey: .reason) { self = .unknown(reason: reason) }
+            else { self = .other(kind) }
+        default: self = .other(kind)
+        }
+    }
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .complete: try c.encode("complete", forKey: .kind)
+        case .partial(let missing): try c.encode("partial", forKey: .kind); try c.encode(missing, forKey: .missing)
+        case .unknown(let reason): try c.encode("unknown", forKey: .kind); try c.encode(reason, forKey: .reason)
+        case .other(let kind): try c.encode(kind, forKey: .kind)
+        }
+    }
+}
+
+/// What an acquisition delivered (`catalog.schema.json#/$defs/SourceSnapshot`),
+/// stored with the layer it added.
+struct CatalogSourceSnapshot: Codable, Equatable, Sendable {
+    var datasetId: String
+    var providerId: String
+    var release: CatalogRelease
+    var planId: String
+    var requestedArea: CatalogArea
+    var deliveredArea: CatalogGeographicBounds?
+    var requestedDetail: String?
+    var deliveredDetail: String?
+    var deliveredCount: UInt64?
+    var completeness: CatalogCompleteness
+    var resolvedAssets: [CatalogResolvedAsset]
+    var transformations: [String]
+    var featureKey: CatalogFeatureKey?
+    var licence: CatalogLicence
+    var attribution: String?
+    var retrievedOn: String
+    var credential: CatalogCredentialRef
+}
+
+/// `Engine.layerSource(layerId:)`'s reply: a layer's source record, with
+/// the provider's name read now and the exact credit the engine composed.
+struct CatalogLayerSourceReport: Codable, Equatable, Sendable {
+    var layerId: String
+    var layerName: String
+    var providerName: String?
+    var attributionText: String?
+    var snapshot: CatalogSourceSnapshot
+}

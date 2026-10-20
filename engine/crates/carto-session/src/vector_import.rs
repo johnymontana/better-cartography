@@ -254,6 +254,12 @@ impl PreparedVectorImport {
             _ => None,
         }
     }
+
+    /// Record where the layer's data came from (#57): the layer carries it
+    /// in the same `AddLayer`, so one Undo removes layer and record.
+    pub(crate) fn set_layer_source(&mut self, source: carto_core::LayerSource) {
+        self.layer.source = Some(source);
+    }
 }
 
 impl Session {

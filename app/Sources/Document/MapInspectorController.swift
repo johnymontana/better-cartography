@@ -165,6 +165,7 @@ private struct InspectorStyleContent: View {
                 LayerInspectorView(state: document.state, document: document, selectedLayerID: selected)
                 StyleInspectorView(state: document.state, document: document, selectedLayerID: selected)
                 RasterInspectorView(state: document.state, document: document, selectedLayerID: selected)
+                LayerSourceSection(document: document, selectedLayerID: selected)
             }
         }.id(presentation?.incarnation)
     }

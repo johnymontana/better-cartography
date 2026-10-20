@@ -111,6 +111,28 @@ pub(crate) enum CatalogAction {
         #[arg(long, hide = true)]
         natural_earth_base_url: Option<String>,
     },
+    /// The source record of a layer added from the catalog (#57): `layer`,
+    /// `provider`, `dataset`, `release`, `plan`, `requested area`,
+    /// `delivered area`, `requested detail`, `delivered detail`,
+    /// `delivered <n> features`, `completeness`, `transformations`,
+    /// `licence`, `attribution` (the exact text to credit), `retrieved` and
+    /// one `asset <location> <bytes> sha256 <hex>` line per file read.
+    /// Exits 1 for an unknown layer or one without a catalog source.
+    Source {
+        package: PathBuf,
+        layer: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Every layer added from the catalog, one per line:
+    /// `<layer_id>  <name>  <dataset_id>  release <id>  retrieved <date>
+    /// attribution <text|none>`, then one `credit <text>` line per distinct
+    /// credit, in layer order.
+    Sources {
+        package: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -387,7 +409,144 @@ pub(crate) fn lines(
             )?;
             Ok(std::mem::take(&mut *collected.lock().unwrap()))
         }
+        CatalogAction::Source {
+            package,
+            layer,
+            json,
+        } => {
+            let session = open(&package)?;
+            let Some(report) = session
+                .layer_source(&layer)
+                .context("reading the layer's source")?
+            else {
+                bail!("{} has no catalog source", session.layer(&layer)?.name);
+            };
+            if json {
+                return Ok(vec![serde_json::to_string(&report)?]);
+            }
+            Ok(source_lines(&report))
+        }
+        CatalogAction::Sources { package, json } => {
+            let report = open(&package)?.list_layer_sources();
+            if json {
+                return Ok(vec![serde_json::to_string(&report)?]);
+            }
+            Ok(sources_lines(&report))
+        }
     }
+}
+
+/// `map_extent 10.000000,50.000000,10.100000,50.080000 EPSG:4326 lon_lat,
+/// read in EPSG:4326 at revision 2`.
+fn area_text(a: &carto_session::Area) -> String {
+    let b = &a.bounds;
+    format!(
+        "{} {:.6},{:.6},{:.6},{:.6} {} {}, read in {} at revision {}",
+        a.kind.name(),
+        b.west,
+        b.south,
+        b.east,
+        b.north,
+        a.crs,
+        a.axis_order,
+        a.source_crs,
+        a.frozen_at_revision
+    )
+}
+
+fn completeness_text(c: &carto_session::Completeness) -> String {
+    match c {
+        carto_session::Completeness::Complete => "complete".into(),
+        carto_session::Completeness::Partial { missing } => format!("partial: {missing}"),
+        carto_session::Completeness::Unknown { reason } => format!("unknown: {reason}"),
+    }
+}
+
+fn source_lines(r: &carto_session::LayerSourceReport) -> Vec<String> {
+    let s = &r.snapshot;
+    let delivered_area = s.delivered_area.map_or_else(
+        || "unknown".to_string(),
+        |b| {
+            format!(
+                "{:.6},{:.6},{:.6},{:.6} EPSG:4326 lon_lat",
+                b.west, b.south, b.east, b.north
+            )
+        },
+    );
+    let mut out = vec![
+        format!("layer {}  {}", r.layer_id, r.layer_name),
+        format!(
+            "provider {} ({})",
+            r.provider_name.as_deref().unwrap_or(&s.provider_id),
+            s.provider_id
+        ),
+        format!("dataset {}", s.dataset_id),
+        format!("release {}", release_text(&s.release)),
+        format!("plan {}", s.plan_id),
+        format!("requested area {}", area_text(&s.requested_area)),
+        format!("delivered area {delivered_area}"),
+        format!(
+            "requested detail {}",
+            s.requested_detail.as_deref().unwrap_or("unknown")
+        ),
+        format!(
+            "delivered detail {}",
+            s.delivered_detail.as_deref().unwrap_or("unknown")
+        ),
+        format!(
+            "delivered {} features",
+            s.delivered_count
+                .map_or_else(|| "an uncounted number of".into(), |n| n.to_string())
+        ),
+        format!("completeness {}", completeness_text(&s.completeness)),
+        format!(
+            "transformations {}",
+            if s.transformations.is_empty() {
+                "none".to_string()
+            } else {
+                s.transformations.join("; ")
+            }
+        ),
+        format!("licence {}", licence_checked_text(&s.licence)),
+        format!(
+            "attribution {}",
+            r.attribution_text.as_deref().unwrap_or("none given")
+        ),
+        format!("retrieved {}", s.retrieved_on),
+    ];
+    for a in &s.resolved_assets {
+        out.push(format!(
+            "asset {} {} sha256 {}",
+            a.location,
+            a.bytes
+                .map_or_else(|| "unknown bytes".into(), |n| format!("{n} bytes")),
+            a.sha256.as_deref().unwrap_or("unknown")
+        ));
+    }
+    out
+}
+
+fn sources_lines(r: &carto_session::LayerSourcesReport) -> Vec<String> {
+    let mut out: Vec<String> = r
+        .sources
+        .iter()
+        .map(|e| {
+            format!(
+                "{}  {}  {}  release {}  retrieved {}  attribution {}",
+                e.layer_id,
+                e.layer_name,
+                e.source.dataset_id,
+                e.source.release_id,
+                e.source.retrieved_on,
+                e.source.attribution.as_deref().unwrap_or("none")
+            )
+        })
+        .collect();
+    if r.sources.is_empty() {
+        out.push("no layers from the catalog".into());
+    }
+    out.extend(r.credits.iter().map(|c| format!("credit {c}")));
+    out
 }
 
 /// [`add`] without change-event lines, collecting what it prints.
@@ -505,7 +664,6 @@ fn describe_lines(d: &DatasetDescriptor) -> Vec<String> {
 }
 
 fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
-    let b = &p.area.bounds;
     let e = &p.estimates;
     let credentials = match &p.credential {
         carto_session::CredentialRef::None => "none".to_string(),
@@ -518,18 +676,7 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
     let mut out = vec![
         format!("source {} ({})", p.title, p.dataset_id),
         format!("release {}", release_text(&p.release)),
-        format!(
-            "area {} {:.6},{:.6},{:.6},{:.6} {} {}, read in {} at revision {}",
-            p.area.kind.name(),
-            b.west,
-            b.south,
-            b.east,
-            b.north,
-            p.area.crs,
-            p.area.axis_order,
-            p.area.source_crs,
-            p.area.frozen_at_revision
-        ),
+        format!("area {}", area_text(&p.area)),
         format!(
             "destination {}{}",
             p.destination.destination_host,
@@ -945,6 +1092,141 @@ mod tests {
         assert_eq!(log.len(), 5, "one HEAD and four 256 KiB ranges");
         // Only loopback was contacted.
         assert_eq!(server.requests().len(), 5);
+    }
+
+    /// `carto catalog source` and `sources` print the stored record of an
+    /// added layer after a save and reopen, `--json` the engine's JSON, and
+    /// `carto layers` the layer's credit (#57).
+    #[test]
+    fn catalog_cli_source_prints_the_snapshot_and_credits() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        server.set_resource(
+            carto_session::FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("m.bcarto");
+        let mut s = Session::new("Catalog");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let base = server.base_url();
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+        assert_eq!(run_lines(&["sources", p]), ["no layers from the catalog"]);
+        let out = lines(
+            action(&["add", p, "fixture.places", "--fixture-base-url", &base]),
+            open,
+        )
+        .unwrap();
+        let id = out
+            .iter()
+            .find_map(|l| l.strip_prefix("added "))
+            .unwrap()
+            .to_string();
+
+        let out = run_lines(&["source", p, &id]);
+        let keys = [
+            "layer ",
+            "provider ",
+            "dataset ",
+            "release ",
+            "plan ",
+            "requested area ",
+            "delivered area ",
+            "requested detail ",
+            "delivered detail ",
+            "delivered ",
+            "completeness ",
+            "transformations ",
+            "licence ",
+            "attribution ",
+            "retrieved ",
+            "asset ",
+        ];
+        assert_eq!(out.len(), keys.len(), "{out:?}");
+        for (line, key) in out.iter().zip(keys) {
+            assert!(line.starts_with(key), "{line:?} is not {key:?}");
+        }
+        assert_eq!(out[0], format!("layer {id}  Fixture Places"));
+        // Reopened without the fixture provider: its descriptor is not
+        // bundled, so the provider is its id.
+        assert_eq!(out[1], "provider fixture (fixture)");
+        assert_eq!(out[2], "dataset fixture.places");
+        assert_eq!(out[3], "release v1 (pinned, not verified live)");
+        assert!(
+            out[5].starts_with(
+                "requested area map_extent 10.000000,50.000000,10.100000,50.080000 EPSG:4326 lon_lat, read in EPSG:4326 at revision "
+            ),
+            "{}",
+            out[5]
+        );
+        assert!(out[6].ends_with(" EPSG:4326 lon_lat"), "{}", out[6]);
+        assert_eq!(out[9], "delivered 7 features");
+        assert_eq!(out[10], "completeness complete");
+        assert_eq!(
+            out[11],
+            "transformations kept features intersecting the area"
+        );
+        assert_eq!(out[13], "attribution Catalog fixture pack (synthetic)");
+        assert!(
+            out[15].starts_with(&format!(
+                "asset {} 1230 bytes sha256 ",
+                server.url(carto_session::FIXTURE_ASSET_PATH)
+            )),
+            "{}",
+            out[15]
+        );
+
+        // --json is the engine's report, exactly.
+        let session = open(&package).unwrap();
+        let direct = session.layer_source(&id).unwrap().unwrap();
+        assert_eq!(
+            run_lines(&["source", p, &id, "--json"]),
+            [serde_json::to_string(&direct).unwrap()]
+        );
+        assert_eq!(
+            run_lines(&["sources", p, "--json"]),
+            [serde_json::to_string(&session.list_layer_sources()).unwrap()]
+        );
+        let out = run_lines(&["sources", p]);
+        assert_eq!(
+            out,
+            [
+                format!(
+                    "{id}  Fixture Places  fixture.places  release v1  retrieved {}  attribution Catalog fixture pack (synthetic)",
+                    direct.snapshot.retrieved_on
+                ),
+                "credit Catalog fixture pack (synthetic)".to_string(),
+            ]
+        );
+        // `carto layers` shows the credit.
+        let row = session.layer(&id).unwrap();
+        assert!(
+            crate::layer_line(&row).contains(r#"attribution="Catalog fixture pack (synthetic)""#),
+            "{}",
+            crate::layer_line(&row)
+        );
+        // An unknown layer, and one without a source, exit 1.
+        assert!(lines(action(&["source", p, "nope"]), open).is_err());
+        let mut s = open(&package).unwrap();
+        let local = dir.path().join("square.geojson");
+        std::fs::write(
+            &local,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+            "geometry":{"type":"Polygon","coordinates":[[[9,49],[11,49],[11,51],[9,51],[9,49]]]}}]}"#,
+        )
+        .unwrap();
+        let square = s.import_vector(&local, None).unwrap().id;
+        s.save_package(&package).unwrap();
+        let error = lines(action(&["source", p, &square]), open).unwrap_err();
+        assert_eq!(format!("{error:#}"), "square has no catalog source");
     }
 
     /// With a journal, as the real CLI has, an earlier run's job is listed

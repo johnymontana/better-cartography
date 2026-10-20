@@ -555,6 +555,12 @@ impl Session {
             drop(vector);
             return job.finish(Err(error), Vec::new(), None);
         }
+        // The layer carries its source record (#57) in the same Undo step.
+        let mut vector = vector;
+        match serde_json::to_value(&snapshot) {
+            Ok(snapshot) => vector.set_layer_source(carto_core::LayerSource::Catalog { snapshot }),
+            Err(error) => return job.finish(Err(error.into()), Vec::new(), None),
+        }
         let label = format!("Add “{}”", plan.layer_name);
         let result = self.commit_vector_import_as(vector, label);
         drop(_staging);

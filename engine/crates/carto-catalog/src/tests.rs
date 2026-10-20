@@ -1052,3 +1052,48 @@ fn natural_earth_rebased_keeps_the_pinned_facts() {
         assert!(natural_earth_rebased(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn attribution_text_prefers_the_snapshot_then_the_licence() {
+    let plan = Catalog::bundled()
+        .plan(&request("overture.places"), area(7.0, 46.0, 7.5, 46.5))
+        .unwrap();
+    let mut snapshot = SourceSnapshot {
+        dataset_id: plan.dataset_id.clone(),
+        provider_id: plan.provider_id.clone(),
+        release: plan.release.clone(),
+        plan_id: plan.plan_id.clone(),
+        requested_area: plan.area.clone(),
+        delivered_area: None,
+        requested_detail: None,
+        delivered_detail: None,
+        delivered_count: None,
+        completeness: Completeness::Complete,
+        resolved_assets: Vec::new(),
+        transformations: Vec::new(),
+        feature_key: None,
+        licence: plan.licence.clone(),
+        attribution: Some("  © Snapshot credit \n".into()),
+        retrieved_on: "2026-10-20".into(),
+        credential: CredentialRef::None,
+    };
+    assert_eq!(
+        snapshot.attribution_text().as_deref(),
+        Some("© Snapshot credit")
+    );
+    snapshot.licence.attribution = Some(" © Licence credit ".into());
+    snapshot.attribution = Some("   ".into());
+    assert_eq!(
+        snapshot.attribution_text().as_deref(),
+        Some("© Licence credit")
+    );
+    snapshot.attribution = None;
+    assert_eq!(
+        snapshot.attribution_text().as_deref(),
+        Some("© Licence credit")
+    );
+    snapshot.licence.attribution = Some(String::new());
+    assert_eq!(snapshot.attribution_text(), None);
+    snapshot.licence.attribution = None;
+    assert_eq!(snapshot.attribution_text(), None);
+}

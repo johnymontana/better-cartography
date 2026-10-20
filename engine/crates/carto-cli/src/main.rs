@@ -3119,6 +3119,7 @@ mod tests {
             assistant_protected: false,
             min_scale: None,
             max_scale: None,
+            source: None,
         };
         assert_eq!(layer_line(&l), "  ● Lakes [vector] id");
         l.attribution = Some("© Fixture".into());

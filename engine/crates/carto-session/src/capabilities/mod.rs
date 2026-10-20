@@ -52,6 +52,7 @@ pub(crate) mod fake;
 mod host;
 mod label;
 mod layer;
+mod layer_source;
 mod meta;
 mod model;
 mod proposal;
@@ -525,6 +526,7 @@ pub fn manifest() -> &'static [Capability] {
             tile::ROWS,
             view::ROWS,
             catalog::ROWS,
+            layer_source::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));
