@@ -362,6 +362,12 @@ impl TerrainImportSnapshot {
     pub fn job_id(&self) -> Option<&JobId> {
         self.job.as_ref().map(JobHandle::id)
     }
+    /// Replace the sources (#353): a catalog acquisition captures the
+    /// snapshot under the lock before its tiles are downloaded, and fills
+    /// them in off the lock.
+    pub(crate) fn set_sources(&mut self, sources: Vec<TerrainSourceRequest>) {
+        self.spec.sources = sources;
+    }
     /// Starts the import's job (stage `prepare`); a failure ends it.
     pub fn prepare(mut self) -> Result<PreparedTerrainImport, SessionError> {
         let job = self.job.take();
@@ -808,7 +814,7 @@ impl Session {
             Err(error) => handle.finish(Err(error), Vec::new(), None),
         }
     }
-    fn snapshot_terrain_import_unrecorded(
+    pub(crate) fn snapshot_terrain_import_unrecorded(
         &self,
         spec: TerrainImportSpec,
         control: TerrainReadControl,
@@ -852,20 +858,34 @@ impl Session {
         name: &str,
     ) -> Result<LayerSummary, SessionError> {
         let Some(job) = prepared.job.take() else {
-            return self.commit_terrain_import_unrecorded(prepared, name);
+            return self.commit_terrain_import_unrecorded(prepared, name, "Add terrain", None);
         };
         job.progress("commit", 0, None);
-        let result = self.commit_terrain_import_unrecorded(prepared, name);
+        let result = self.commit_terrain_import_unrecorded(prepared, name, "Add terrain", None);
         let value = result
             .as_ref()
             .ok()
             .map(|layer| serde_json::json!({ "layer_id": layer.id }));
         job.finish(result, Vec::new(), value)
     }
+    /// Commit `prepared` as one Undo step named `label`, the new layer
+    /// carrying `source` (#57; a catalog acquisition's snapshot, #353) in
+    /// the same step. The caller ends any job itself.
+    pub(crate) fn commit_terrain_import_as(
+        &mut self,
+        prepared: PreparedTerrainImport,
+        name: &str,
+        label: &str,
+        source: Option<carto_core::LayerSource>,
+    ) -> Result<LayerSummary, SessionError> {
+        self.commit_terrain_import_unrecorded(prepared, name, label, source)
+    }
     fn commit_terrain_import_unrecorded(
         &mut self,
         prepared: PreparedTerrainImport,
         name: &str,
+        label: &str,
+        source: Option<carto_core::LayerSource>,
     ) -> Result<LayerSummary, SessionError> {
         self.terrain_writable()?;
         prepared.lifecycle.check()?;
@@ -886,19 +906,20 @@ impl Session {
             self.terrain_assets
                 .prepare_adoption(&prepared._store, &prepared.document.managed_files)?,
         );
-        let layer = Layer::new(
+        let mut layer = Layer::new(
             name,
             LayerKind::Terrain {
                 document: prepared.document,
             },
         );
+        layer.source = source;
         let id = layer.id;
         #[cfg(test)]
         let gate = self.terrain_job_before_publication.take();
         let current_assets = &mut self.terrain_assets;
         let result = self.history.transaction_for_with_publication(
             &mut self.project,
-            "Add terrain",
+            label,
             None,
             |h, p| {
                 h.execute(

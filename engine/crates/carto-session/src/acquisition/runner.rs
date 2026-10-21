@@ -65,6 +65,13 @@ pub(crate) struct StageContext<'a> {
     /// The descriptor's `network.destination_host`: the one authority the
     /// credential is sent to.
     pub(super) credential_host: &'a str,
+    /// Added to every later `done` (#353): cumulative progress across
+    /// several files. Reset when a stage is entered.
+    pub(super) progress_offset: u64,
+    /// Replaces every later `total` while set (`Some(None)`: unknown).
+    pub(super) progress_total: Option<Option<u64>>,
+    /// The tile index the plan's provider planned from (#353).
+    pub(super) tile_index: Option<std::sync::Arc<carto_catalog::CopernicusTileIndex>>,
 }
 
 impl StageContext<'_> {
@@ -86,6 +93,8 @@ impl StageContext<'_> {
     pub(crate) fn enter(&mut self, stage: Stage) -> Result<(), SessionError> {
         self.stage = stage;
         self.reached.push(stage);
+        self.progress_offset = 0;
+        self.progress_total = None;
         if let Some(hook) = self.hook {
             hook(stage);
         }
@@ -98,10 +107,18 @@ impl StageContext<'_> {
     /// Report `done` of `total` units of the current stage (bytes while
     /// downloading, features while verifying).
     pub(crate) fn bytes(&mut self, done: u64, total: Option<u64>) -> Result<(), SessionError> {
+        let done = self.progress_offset.saturating_add(done);
+        let total = self.progress_total.unwrap_or(total);
         if !self.job.progress(self.stage.as_str(), done, total) {
             return Err(SessionError::Cancelled);
         }
         self.check()
+    }
+
+    /// Later bytes()/progress calls report done_before + done of total (cumulative across several files).
+    pub(crate) fn set_progress_offset(&mut self, done_before: u64, total: Option<u64>) {
+        self.progress_offset = done_before;
+        self.progress_total = Some(total);
     }
 
     /// One bounded GET, cancelled with the job.
@@ -173,6 +190,12 @@ impl StageContext<'_> {
     pub(crate) fn bearer_for(&self, url: &str) -> Option<&str> {
         let secret = self.credential?;
         authority_matches(url, self.credential_host).then(|| secret.expose())
+    }
+
+    /// The 1° tile index the plan was made from; `None` for a provider
+    /// without one.
+    pub(crate) fn tile_index(&self) -> Option<&carto_catalog::CopernicusTileIndex> {
+        self.tile_index.as_deref()
     }
 
     pub(crate) fn staging(&self) -> &Path {

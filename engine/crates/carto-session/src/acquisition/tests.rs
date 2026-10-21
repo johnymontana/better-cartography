@@ -560,7 +560,8 @@ fn plans_are_checked_before_anything_is_sent() {
             .starts_with("the plan cannot be acquired: licence to check")
     );
     // The bundled providers wait for their adapters.
-    for (id, owner) in [("overture.places", "#340"), ("copernicus.glo-30", "#353")] {
+    #[allow(clippy::single_element_loop)] // #340 and #352 remove their rows.
+    for (id, owner) in [("overture.places", "#340")] {
         let plan = s
             .catalog_plan(PlanRequest {
                 dataset_id: id.into(),
@@ -1019,9 +1020,11 @@ impl ConformanceSubject for Subject {
             .collect();
         match result {
             Ok(prepared) => {
-                let (table, _) = prepared.vector.table().unwrap();
-                let ids = prepared
-                    .vector
+                let PreparedWorking::Vector(vector) = &prepared.working else {
+                    panic!("the fixture writes a vector working copy");
+                };
+                let (table, _) = vector.table().unwrap();
+                let ids = vector
                     .candidate()
                     .query_json(&format!(
                         "SELECT id FROM {} WHERE id IS NOT NULL ORDER BY rowid",
