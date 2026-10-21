@@ -142,6 +142,7 @@ impl TerrainRunner for TerrainTilesRunner {
                     sha256: None,
                     etag: response.header("etag").map(str::to_owned),
                     last_modified: response.header("last-modified").map(str::to_owned),
+                    bbox: None,
                 },
                 png,
             });

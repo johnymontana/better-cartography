@@ -153,6 +153,13 @@ pub(crate) enum CatalogAction {
         /// other base URLs, the last one applied wins.
         #[arg(long, hide = true)]
         terrain_tiles_base_url: Option<String>,
+        /// Read Overture from this URL instead of S3: Places from the
+        /// fixture pack's two GeoParquet parts at
+        /// `<url>/release/<release>/theme=places/type=place/part-{0,1}.parquet`;
+        /// for testing acquisition on loopback. The last of the base-URL
+        /// flags applied wins (fixture, Natural Earth, then Overture).
+        #[arg(long, hide = true)]
+        overture_base_url: Option<String>,
     },
     /// The source record of a layer added from the catalog (#57): `layer`,
     /// `provider`, `dataset`, `release`, `plan`, `requested area`,
@@ -250,7 +257,7 @@ fn plan_area(area: PlanArea, view_extent: Option<Bbox>) -> Result<AreaKind> {
 
 /// Prints one line per stage of the acquisition job: when the next stage
 /// begins, or the job ends, the stage it was in (`download` with its byte
-/// count). Inline jobs report on the calling thread. The first event of
+/// count, and Overture's `read_footers`, #340). Inline jobs report on the calling thread. The first event of
 /// this process's acquisition job prints `job <id>`: the registry's list
 /// would also hold journaled jobs of earlier runs on the same package.
 struct StageLines {
@@ -261,7 +268,7 @@ struct StageLines {
 
 impl StageLines {
     fn line(stage: &str, done: u64, total: Option<u64>) -> String {
-        if stage == "download" {
+        if stage == "download" || stage == "read_footers" {
             let total = total.map_or_else(|| "unknown".to_string(), |t| t.to_string());
             format!("stage {stage} {done}/{total} bytes")
         } else if stage == "list_tiles" {
@@ -339,6 +346,7 @@ pub(crate) fn add(
         copernicus_base_url,
         zoom,
         terrain_tiles_base_url,
+        overture_base_url,
     } = action
     else {
         unreachable!("add runs CatalogAction::Add")
@@ -363,6 +371,11 @@ pub(crate) fn add(
         session
             .set_catalog_terrain_tiles_base_url(Some(url))
             .context("rebasing AWS Terrain Tiles")?;
+    }
+    if let Some(url) = &overture_base_url {
+        session
+            .set_catalog_overture_base_url(Some(url))
+            .context("rebasing Overture")?;
     }
     load_credentials(&mut session)?;
     let plan: AcquisitionPlan = match (plan, dataset_id) {
@@ -813,7 +826,7 @@ fn estimate(value: Option<u64>, reason: Option<&str>, unit: &str) -> String {
     }
 }
 
-/// `2025-01-22.0 (pinned, not verified live)`: whether a live check has
+/// `2026-09-23.1 (pinned, verified 2026-10-21)`: whether a live check has
 /// confirmed the release; `none fixed (unpinned)` when the data has no
 /// fixed release (never an invented date).
 fn release_text(r: &Release) -> String {
@@ -1098,11 +1111,11 @@ mod tests {
         assert!(out[6].starts_with("features unknown: Overture publishes no per-area counts"));
         assert!(out[9].starts_with("project disk unknown: "));
         assert!(
-            out[1].starts_with("release 2025-01-22.0 (pinned, not verified live)"),
+            out[1].starts_with("release 2026-09-23.1 (pinned, verified 2026-10-21)"),
             "{}",
             out[1]
         );
-        assert_eq!(out[10], "licence known: ODbL-1.0 (not checked live)");
+        assert_eq!(out[10], "licence known: ODbL-1.0 (checked 2026-10-21)");
         assert_eq!(
             out.last().unwrap(),
             "acquirable yes: no blockers; nothing was sent (carto catalog add runs it)"
@@ -1203,10 +1216,21 @@ mod tests {
         let base = server.base_url();
         let open = |p: &Path| crate::open_cli_session_in(p, None);
 
-        // A provider without a runner: refused, nothing saved, no request.
-        let error = lines(action(&["add", p, "overture.places"]), open).unwrap_err();
+        // Overture on a closed loopback port: a transport failure, exit 1,
+        // nothing saved (the real S3 is never contacted by a test).
+        let error = lines(
+            action(&[
+                "add",
+                p,
+                "overture.places",
+                "--overture-base-url",
+                "http://127.0.0.1:1",
+            ]),
+            open,
+        )
+        .unwrap_err();
         assert!(
-            format!("{error:#}").contains("not in this build (#340)"),
+            format!("{error:#}").contains("download failed"),
             "{error:#}"
         );
         // A blocked plan: its blockers, no job.
@@ -1255,15 +1279,19 @@ mod tests {
         // --plan runs the given plan JSON byte for byte: `carto catalog plan
         // --json`'s; one planned before the add above is stale.
         let plan_file = dir.path().join("plan.json");
-        let planned = lines(action(&["plan", p, "overture.places", "--json"]), open).unwrap();
+        let planned = lines(action(&["plan", p, "overture.land_cover", "--json"]), open).unwrap();
         std::fs::write(&plan_file, &planned[0]).unwrap();
         let error = lines(
             action(&["add", p, "--plan", plan_file.to_str().unwrap()]),
             open,
         )
         .unwrap_err();
-        assert!(format!("{error:#}").contains("(#340)"), "{error:#}");
-        let mut stale: serde_json::Value = serde_json::from_str(&planned[0]).unwrap();
+        assert!(
+            format!("{error:#}").contains("licence to check"),
+            "{error:#}"
+        );
+        let places = lines(action(&["plan", p, "overture.places", "--json"]), open).unwrap();
+        let mut stale: serde_json::Value = serde_json::from_str(&places[0]).unwrap();
         stale["area"]["frozen_at_revision"] = json!(0);
         stale["plan_id"] = json!(carto_session::plan_id(
             stale["dataset_id"].as_str().unwrap(),
@@ -1586,6 +1614,97 @@ mod tests {
         );
         assert!(format!("{:#}", refused.unwrap_err()).contains("outside 0–15"));
         assert_eq!(server.requests().len(), 4, "planning sends nothing");
+    }
+
+    /// Overture on loopback (#340): `--overture-base-url` serves the fixture
+    /// pack's two GeoParquet parts; the plan discloses byte ranges that can
+    /// reveal the area and no credentials, the six stages print their byte
+    /// counts, only part 0 is read and the layer is saved once. Skipped where
+    /// DuckDB's httpfs is unavailable.
+    #[test]
+    fn catalog_cli_add_runs_overture_on_loopback() {
+        use carto_testkit::catalog::fixtures;
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        if let Err(e) = carto_data::provider_connection::ProviderConnection::open(
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            std::time::Duration::from_secs(5),
+        ) {
+            eprintln!("skipped: DuckDB httpfs is not available here: {e}");
+            return;
+        }
+        let server = FaultServer::start();
+        for n in [0, 1] {
+            server.set_resource(
+                &format!("/{}", carto_session::overture_fixture_key(n)),
+                Resource::new(
+                    fixtures::read(&format!("vector/overture/part-{n}.parquet")),
+                    &format!("\"part-{n}\""),
+                    "application/vnd.apache.parquet",
+                ),
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("town.bcarto");
+        let mut s = Session::new("Town");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let base = server.base_url();
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+        let out = lines(
+            action(&["add", p, "overture.places", "--overture-base-url", &base]),
+            open,
+        )
+        .unwrap();
+        let has = |prefix: &str| out.iter().any(|l| l.starts_with(prefix));
+        assert!(has("source Places (overture.places)"), "{out:?}");
+        assert!(
+            has("release 2026-09-23.1 (pinned, verified 2026-10-21)"),
+            "{out:?}"
+        );
+        assert!(has("destination 127.0.0.1:"), "{out:?}");
+        assert!(
+            out.iter()
+                .any(|l| l.ends_with("(requests can reveal the area)")),
+            "{out:?}"
+        );
+        assert!(has("credentials none"), "{out:?}");
+        assert!(
+            out.iter()
+                .any(|l| l.starts_with("licence") && l.contains("CDLA-Permissive-2.0")),
+            "{out:?}"
+        );
+        let job = out.iter().position(|l| l.starts_with("job ")).unwrap();
+        let footer = 1652 + 8;
+        assert_eq!(
+            out[job + 1..job + 7],
+            [
+                "stage resolve_release".to_string(),
+                format!("stage read_footers {footer}/{footer} bytes"),
+                "stage download 596/596 bytes".to_string(),
+                "stage verify".to_string(),
+                "stage clip_write".to_string(),
+                "stage add_layer".to_string(),
+            ],
+            "{out:?}"
+        );
+        assert!(out[job + 7].starts_with("added "), "{out:?}");
+        let reopened = crate::open_cli_session_in(&package, None).unwrap();
+        let layers = reopened.list_layers();
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].name, "Places");
+        let source = lines(action(&["source", p, &layers[0].id]), open).unwrap();
+        assert!(
+            source.iter().any(|l| l.starts_with("release 2026-09-23.1")),
+            "{source:?}"
+        );
+        assert!(
+            server
+                .requests_for(&format!("/{}", carto_session::overture_fixture_key(1)))
+                .is_empty()
+        );
     }
 
     /// `carto catalog source` and `sources` print the stored record of an

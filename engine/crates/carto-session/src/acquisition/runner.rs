@@ -5,9 +5,10 @@
 //! document. It runs the stages up to and including `verify` and returns
 //! what it delivered; [`super`] then writes the working copy
 //! (`clip_write`) and publishes it (`add_layer`) as one Undo step. Natural
-//! Earth (#339) runs on [`PinnedFilesRunner`](super::pinned_files), listed
-//! in [`super::RUNNABLE_PROVIDERS`]; #340, #353 and #352 add runners for
-//! their stage shapes.
+//! Earth (#339) runs on [`PinnedFilesRunner`](super::pinned_files) and
+//! Overture (#340) on [`OvertureRunner`](super::overture), listed in
+//! [`super::RUNNABLE_PROVIDERS`]; #353 and #352 add runners for their
+//! stage shapes.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -53,6 +54,7 @@ pub(crate) struct Delivered {
 /// Every stage boundary and every chunk checks for cancel.
 pub(crate) struct StageContext<'a> {
     pub(super) job: &'a JobHandle,
+    /// Shared, so a provider connection can interrupt DuckDB with it (#340).
     pub(super) cancel: &'a Arc<AtomicBool>,
     pub(super) staging: &'a Path,
     pub(super) limits: &'a AcquisitionLimits,

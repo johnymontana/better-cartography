@@ -2185,7 +2185,19 @@
         "terrain_tiles_cancel_at_each_stage_commits_nothing",
         "terrain_tiles_missing_tile_and_size_cap_fail_without_publishing",
         "terrain_tiles_z1_tiles_mosaic_across_the_seam",
-        "catalog_cli_add_runs_terrain_tiles_on_loopback"
+        "catalog_cli_add_runs_terrain_tiles_on_loopback",
+        "runner_for_matches_each_stage_shape",
+        "overture_fixture_constants_match_the_manifest",
+        "overture_add_is_one_undo_step_with_snapshot",
+        "overture_cancel_at_each_stage_commits_nothing",
+        "overture_area_outside_every_part_sends_nothing",
+        "overture_retired_release_and_changed_part_fail_before_download",
+        "overture_size_cap_refuses_before_download",
+        "overture_probe_reuses_the_pinned_client_rules",
+        "overture_base_url_override_is_explicit_and_reversible",
+        "catalog_cli_add_runs_overture_on_loopback",
+        "provider_connection_loads_httpfs_but_project_connections_do_not",
+        "provider_connection_reads_only_the_row_groups_whose_bbox_statistics_intersect"
       ],
       "bindings": {
         "session": [
@@ -2198,7 +2210,8 @@
           "Session.set_catalog_fixture_base_url",
           "Session.set_catalog_natural_earth_base_url",
           "Session.set_catalog_copernicus_base_url",
-          "Session.set_catalog_terrain_tiles_base_url"
+          "Session.set_catalog_terrain_tiles_base_url",
+          "Session.set_catalog_overture_base_url"
         ],
         "ffi": [
           "Engine.catalog_acquisition_run",

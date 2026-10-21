@@ -20,8 +20,10 @@ protocol CatalogAcquisitionLauncher: Sendable {
 /// plan's id, so a second click while the job runs (or after it completed)
 /// returns that job, and Add after Cancel or a failure starts a new one
 /// (the engine's `acquisition_retry_request`). Which providers run is the
-/// engine's decision: a plan of a provider without a runner yet is refused
-/// with the engine's reason ("not in this build (#340)") and starts nothing.
+/// engine's decision: Natural Earth (#339) and Overture (#340) run; a plan of
+/// a provider without a runner yet (Copernicus #353, AWS Terrain Tiles #352)
+/// is refused with the engine's reason ("not in this build (#353)") and
+/// starts nothing.
 struct EngineCatalogAcquisitionLauncher: CatalogAcquisitionLauncher {
     let engine: Engine
 

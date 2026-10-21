@@ -523,6 +523,56 @@ fn stale_plan_is_refused_at_start_and_at_publish() {
     assert!(staged(staging.path()).is_empty());
 }
 
+/// Each runner owns one stage shape (ADR 0014's table): pinned files (5
+/// stages), Overture's GeoParquet (6, with read_footers) and the tiled
+/// terrain shape (Copernicus, #353; AWS Terrain Tiles, #352), picked by the
+/// plan's dataset and checked against its stage list.
+#[test]
+fn runner_for_matches_each_stage_shape() {
+    use Stage::*;
+    let catalog = Catalog::bundled();
+    let d = |id: &str| catalog.describe(id).unwrap();
+    let pinned = runner_for(
+        d("natural-earth.ne_10m_admin_0_countries"),
+        &[ResolveRelease, Download, Verify, ClipWrite, AddLayer],
+    )
+    .unwrap();
+    assert_eq!(pinned.stages().len(), 5);
+    let footers = [
+        ResolveRelease,
+        ReadFooters,
+        Download,
+        Verify,
+        ClipWrite,
+        AddLayer,
+    ];
+    let overture = runner_for(d("overture.places"), &footers).unwrap();
+    assert_eq!(overture.stages()[1], ReadFooters);
+    let tiles = [
+        ResolveRelease,
+        ListTiles,
+        Download,
+        Verify,
+        ClipWrite,
+        AddLayer,
+    ];
+    for id in ["copernicus.glo-30", "aws.terrain-tiles"] {
+        let runner = runner_for(d(id), &tiles).unwrap();
+        assert!(matches!(runner, Runner::Terrain(_)), "{id}");
+    }
+    // A stage list that is not the dataset's runner's is refused.
+    assert!(runner_for(d("overture.places"), &tiles).is_none());
+    assert!(runner_for(d("copernicus.glo-30"), &footers).is_none());
+    assert!(
+        runner_for(
+            d("natural-earth.ne_10m_admin_0_countries"),
+            &[ResolveRelease, Download]
+        )
+        .is_none()
+    );
+    assert!(RUNNABLE_PROVIDERS.contains(&"overture"));
+}
+
 #[test]
 fn plans_are_checked_before_anything_is_sent() {
     let server = FaultServer::start();
@@ -562,29 +612,34 @@ fn plans_are_checked_before_anything_is_sent() {
             .to_string()
             .starts_with("the plan cannot be acquired: licence to check")
     );
-    // The bundled providers wait for their adapters.
-    #[allow(clippy::single_element_loop)] // #340 and #352 remove their rows.
-    for (id, owner) in [("overture.places", "#340")] {
-        let plan = s
-            .catalog_plan(PlanRequest {
-                dataset_id: id.into(),
-                area: AreaKind::CurrentView {
-                    extent: Bbox::new(VIEW[0], VIEW[1], VIEW[2], VIEW[3]),
-                },
-                clip: true,
-                layer_name: None,
-                credential: CredentialRef::None,
-                zoom: None,
-            })
-            .unwrap();
-        assert!(plan.acquirable, "{id}");
-        match begin(plan) {
-            SessionError::Acquisition(AcquisitionFailure::ProviderUnavailable { owner: o }) => {
-                assert_eq!(o, owner, "{id}")
-            }
-            other => panic!("{id}: {other}"),
-        }
-    }
+    // A hand-edited plan whose request still hashes to its id: the
+    // catalog plans the same request again and refuses what differs
+    // (#731, from #808): a dropped blocker, another licence or attribution.
+    let mut edited = s
+        .catalog_plan(PlanRequest {
+            dataset_id: "overture.land_cover".into(),
+            area: AreaKind::MapExtent,
+            clip: true,
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+        })
+        .unwrap();
+    edited.blockers.clear();
+    edited.acquirable = true;
+    assert_eq!(problem(begin(edited)), ("/plan".into(), "mismatch".into()));
+    let mut edited = plan(&s);
+    edited.licence.name = Some("Proprietary".into());
+    edited.attribution = Some("nobody".into());
+    let error = begin(edited);
+    assert!(
+        error.to_string().contains("licence, attribution"),
+        "{error}"
+    );
+    assert_eq!(problem(error), ("/plan".into(), "mismatch".into()));
+    let mut edited = plan(&s);
+    edited.destination.destination_host = "elsewhere.example".into();
+    assert_eq!(problem(begin(edited)), ("/plan".into(), "mismatch".into()));
     // A dataset this session's catalog does not hold.
     let fixture = plan(&s);
     let mut bundled_only = Session::new("Bundled");
@@ -632,6 +687,7 @@ fn size_cap_timeout_and_changed_etag_fail_without_publishing() {
             sha256: None,
             etag: None,
             last_modified: None,
+            bbox: None,
         }],
         None,
     );
@@ -912,6 +968,7 @@ impl ConformanceSubject for Subject {
                 sha256: None,
                 etag: None,
                 last_modified: None,
+                bbox: None,
             }],
             None,
         );

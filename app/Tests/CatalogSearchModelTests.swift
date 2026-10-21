@@ -160,22 +160,34 @@ struct CatalogSearchModelTests {
     }
 
     /// The app's launcher runs the engine's job: Add is enabled for every
-    /// unblocked plan, and a provider without a runner yet is refused by the
-    /// engine, its words shown, nothing started and nothing sent.
-    @Test func engineLauncherShowsTheEnginesRefusalForAProviderWithoutARunner() async throws {
-        let client = RecordingCatalogClient()
+    /// unblocked plan and starts it, returning the job id. Served from a
+    /// closed loopback port (never a real provider), the job fails with a
+    /// transport diagnostic and adds nothing.
+    @Test func engineLauncherStartsTheJobAndAFailedJobAddsNothing() async throws {
         let document = MapDocument()
         defer { document.close() }
+        try document.engine.setCatalogFixtureBaseUrl(url: "http://127.0.0.1:1")
+        let client = RecordingCatalogClient(engine: document.engine)
         let model = CatalogSearchModel(document: document, client: client,
                                        launcher: EngineCatalogAcquisitionLauncher(engine: document.engine))
         let revision = document.engine.revision()
-        model.select("overture.places")
+        let layers = document.engine.listLayers().count
+        model.select("fixture.places")
         await model.settle()
         #expect(model.canAdd && model.addDisabledReason == nil)
-        #expect(model.add() == nil)
-        #expect(model.addError?.contains("not in this build (#340)") == true)
+        let jobId = try #require(model.add())
+        #expect(model.addError == nil)
+        let deadline = Date().addingTimeInterval(5)
+        var record = document.engine.jobRecord(jobId: jobId)
+        while record.map({ $0.state != .failed && $0.state != .completed && $0.state != .cancelled }) ?? true,
+              Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            record = document.engine.jobRecord(jobId: jobId)
+        }
+        #expect(record?.state == .failed)
+        #expect(record?.diagnostic?.contains("download failed") == true)
         #expect(document.engine.revision() == revision)
-        #expect(document.engine.jobList().isEmpty)
+        #expect(document.engine.listLayers().count == layers)
     }
 
     @Test func collectionsFilterTheEnginePageAndChipsEdit() async throws {

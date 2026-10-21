@@ -11515,7 +11515,9 @@ pub use acquisition::{
     ACQUISITION_OPERATION, AcquisitionFailure, AcquisitionLimits, AcquisitionOptions,
     AcquisitionOutcome, AcquisitionSnapshot, AuthReason, PreparedAcquisition, Sleeper,
 };
-pub use carto_catalog::{FIXTURE_ASSET_PATH, FixtureProvider, plan_id};
+pub use carto_catalog::{
+    FIXTURE_ASSET_PATH, FixtureProvider, OVERTURE_RELEASE, overture_fixture_key, plan_id,
+};
 // Connection profiles and their secrets (#338).
 mod credentials;
 pub use credentials::{

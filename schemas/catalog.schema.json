@@ -651,6 +651,17 @@
             "string",
             "null"
           ]
+        },
+        "bbox": {
+          "description": "The lon/lat extent the object covers, when its metadata says\n(an Overture part's GeoParquet `geo` bbox, #340); omitted otherwise.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,

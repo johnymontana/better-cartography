@@ -31,10 +31,11 @@
 //!
 //! Only the providers in [`RUNNABLE_PROVIDERS`] run in this build: the
 //! loopback `fixture` provider, Natural Earth (#339), whose pinned files
-//! are read from raw.githubusercontent.com, Copernicus GLO-30 (#353),
-//! whose 1° tiles become a terrain layer ([`terrain`]), and AWS Terrain
-//! Tiles (#352), whose Terrarium tiles become one managed terrain layer
-//! through the same seam. Overture (#340) is refused with
+//! are read from raw.githubusercontent.com, Overture (#340), whose
+//! GeoParquet row groups are read from S3, Copernicus GLO-30 (#353), whose
+//! 1° tiles become a terrain layer ([`terrain`]), and AWS Terrain Tiles
+//! (#352), whose Terrarium tiles become one managed terrain layer through
+//! the same seam. A provider without a runner is refused with
 //! [`AcquisitionFailure::ProviderUnavailable`] naming the issue that adds
 //! it, before any request is sent.
 //!
@@ -72,6 +73,9 @@ mod copernicus_tests;
 mod credential_tests;
 #[cfg(test)]
 mod natural_earth_tests;
+mod overture;
+#[cfg(test)]
+mod overture_tests;
 mod pinned_files;
 mod runner;
 mod terrain;
@@ -88,16 +92,17 @@ use terrain::TerrainRunner;
 pub const ACQUISITION_OPERATION: &str = "catalog.acquisition.run";
 
 /// The providers whose plans run in this build: the loopback fixture and
-/// Natural Earth (#339), both on the pinned-files runner, Copernicus
-/// (#353) on the terrain runner and AWS Terrain Tiles (#352) on the
-/// terrain-tiles runner. The others add a runner of their own and their id
-/// here, one per line.
+/// Natural Earth (#339) on the pinned-files runner, Overture (#340) on its
+/// GeoParquet runner, Copernicus (#353) on the terrain runner and AWS
+/// Terrain Tiles (#352) on the terrain-tiles runner. The others add a
+/// runner of their own and their id here, one per line.
 #[rustfmt::skip]
 pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "fixture",
     "natural-earth",
     "copernicus",
     "aws",
+    "overture",
 ];
 
 /// The terrain import budget of an elevation acquisition (as
@@ -370,6 +375,7 @@ impl Runner {
 fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner> {
     let runner = match descriptor.provider_id.as_str() {
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
+        "overture" => Runner::Vector(&overture::OvertureRunner),
         _ if descriptor.xyz.is_some() => Runner::Terrain(&terrain_tiles::TerrainTilesRunner),
         _ => Runner::Vector(&pinned_files::PinnedFilesRunner),
     };
@@ -488,6 +494,32 @@ impl Session {
             return Ok(());
         };
         let rebased = carto_catalog::terrain_tiles_rebased(base_url, tile_size)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        self.replace_catalog_provider(Box::new(rebased))
+    }
+
+    /// The bundled catalog with Overture read from `base_url`
+    /// (`http://127.0.0.1:PORT`) instead of S3, through
+    /// [`carto_catalog::overture_rebased`]: Places gets the fixture pack's
+    /// two GeoParquet parts at `<base>/release/<release>/theme=places/
+    /// type=place/part-{0,1}.parquet`; release, licence and stages are kept.
+    /// `None` restores the bundled catalog. Tests and `carto catalog add
+    /// --overture-base-url` only; never a default. Like the other overrides
+    /// it rebuilds from the bundled catalog, so the last call wins.
+    pub fn set_catalog_overture_base_url(
+        &mut self,
+        base_url: Option<&str>,
+    ) -> Result<(), SessionError> {
+        let Some(base_url) = base_url else {
+            self.acquisition_catalog = None;
+            return Ok(());
+        };
+        if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+            return Err(SessionError::Other(
+                "the Overture base URL must be http(s)".into(),
+            ));
+        }
+        let rebased = carto_catalog::overture_rebased(base_url)
             .map_err(|e| SessionError::Other(e.to_string()))?;
         self.replace_catalog_provider(Box::new(rebased))
     }
@@ -787,6 +819,7 @@ impl Session {
                 ),
             ));
         }
+        self.check_plan_matches_catalog(plan)?;
         let owner = pending_owner(&plan.provider_id, &plan.stages);
         if !RUNNABLE_PROVIDERS.contains(&plan.provider_id.as_str()) {
             return Err(AcquisitionFailure::ProviderUnavailable {
@@ -800,6 +833,56 @@ impl Session {
             })
         })?;
         Ok((descriptor.clone(), runner))
+    }
+
+    /// The catalog's own plan for `plan`'s request (dataset, area, clip,
+    /// layer name, credential, zoom), compared with what the caller sent: the
+    /// plan id covers only the request, so a hand-edited plan could
+    /// otherwise drop a blocker or record a licence, attribution,
+    /// destination or stage list the catalog never gave (#731, from #808).
+    /// Estimates and `cached_on` may differ and are not compared.
+    fn check_plan_matches_catalog(&self, plan: &AcquisitionPlan) -> Result<(), SessionError> {
+        let request = carto_catalog::PlanRequest {
+            dataset_id: plan.dataset_id.clone(),
+            area: plan.area.kind,
+            clip: plan.clip,
+            layer_name: Some(plan.layer_name.clone()),
+            credential: plan.credential.clone(),
+            // A tiled plan is re-planned at its own zoom (#352).
+            zoom: plan.zoom,
+        };
+        let Ok(expected) = self.catalog().plan(&request, plan.area.clone()) else {
+            return Ok(());
+        };
+        let differs = [
+            (expected.blockers != plan.blockers, "blockers"),
+            (expected.acquirable != plan.acquirable, "acquirable"),
+            (expected.licence != plan.licence, "licence"),
+            (expected.attribution != plan.attribution, "attribution"),
+            (expected.destination != plan.destination, "destination"),
+            (expected.stages != plan.stages, "stages"),
+            (expected.release != plan.release, "release"),
+            (expected.provider_id != plan.provider_id, "provider"),
+            (expected.credential != plan.credential, "credential"),
+            (expected.zoom != plan.zoom, "zoom"),
+        ];
+        let fields: Vec<&str> = differs
+            .iter()
+            .filter(|(d, _)| *d)
+            .map(|(_, f)| *f)
+            .collect();
+        if fields.is_empty() {
+            return Ok(());
+        }
+        Err(problem(
+            "/plan",
+            "mismatch",
+            format!(
+                "the plan's {} differ from the catalog's plan for the same request; use the plan \
+                 exactly as catalog.acquisition.preview returned it",
+                fields.join(", ")
+            ),
+        ))
     }
 
     /// Publish a prepared acquisition: `add_layer`. Refused, publishing
