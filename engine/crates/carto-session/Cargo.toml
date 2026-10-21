@@ -28,6 +28,11 @@ libc = "0.2"
 # so no resolver feature is needed.
 jsonschema = { workspace = true }
 uuid = { workspace = true }
+# Clears a connection profile's secret from memory when it is dropped (#338).
+zeroize = "1"
+# The authority of a request URL, compared with the descriptor's host before a
+# credential is attached (#338).
+url = "2"
 
 [features]
 # Per-session native read instrumentation for cross-crate correctness tests only.
@@ -38,6 +43,8 @@ test-support = []
 offscreen = ["carto-render/offscreen"]
 
 [dev-dependencies]
+# Captures log output in the credential redaction test (#338).
+tracing-subscriber = { workspace = true }
 # The #335 loopback fault server, fixture pack and conformance suite (#336).
 carto-testkit = { workspace = true, features = ["catalog"] }
 # Reads exported JPEGs and TIFFs back in tests; carto-data's revision.

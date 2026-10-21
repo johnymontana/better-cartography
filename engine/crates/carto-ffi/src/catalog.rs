@@ -4,13 +4,15 @@
 //! mirroring `schemas/catalog.schema.json`, so no UniFFI record mirrors them.
 //! All three are offline inspections: nothing is sent and nothing commits.
 //! `catalog_acquisition_run` (#336) runs a reviewed plan as a cancellable
-//! network job off the engine lock.
+//! network job off the engine lock. `set_catalog_credential`,
+//! `remove_catalog_credential` and `catalog_connections` (#338) manage the
+//! process's connection profiles.
 
 use std::sync::Arc;
 
 use carto_session::{
-    AcquisitionOptions, AcquisitionPlan, CatalogSearchRequest, JobRequest, PlanRequest,
-    SessionError, Started,
+    AcquisitionOptions, AcquisitionPlan, CatalogSearchRequest, ConnectionProfile, JobRequest,
+    MemoryCredentialStore, PlanRequest, SessionError, Started,
 };
 
 use crate::{Engine, EngineError};
@@ -118,6 +120,66 @@ impl Engine {
     /// (`None`). Kept when another document is opened.
     pub fn set_catalog_fixture_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
         self.with(|s| s.set_catalog_fixture_base_url(url.as_deref()))
+    }
+}
+
+/// The one credential store of the process (#338): every `Engine` installs
+/// it in its session, so a provider connected in one window works in every
+/// document. It holds secrets in memory only; the app's Keychain is the
+/// store of record and fills it (`set_catalog_credential`) at launch and on
+/// Connect. No secret crosses the FFI on a job thread: the acquisition
+/// resolves it from here, under the engine lock, when it begins.
+pub(crate) static CREDENTIALS: std::sync::LazyLock<Arc<MemoryCredentialStore>> =
+    std::sync::LazyLock::new(|| Arc::new(MemoryCredentialStore::default()));
+
+/// The process store, as a session's [`carto_session::CredentialStore`].
+pub(crate) fn credential_store() -> Arc<dyn carto_session::CredentialStore> {
+    CREDENTIALS.clone()
+}
+
+fn credential_error(error: carto_session::CredentialError) -> EngineError {
+    EngineError::Failed(error.to_string())
+}
+
+#[uniffi::export]
+impl Engine {
+    /// Connect `provider_profile` (#338): keep `secret` in this process's
+    /// memory as profile `profile_id` (`^[a-z0-9][a-z0-9_-]{0,63}$`), for
+    /// every document. The app saves it in the Keychain first and calls this
+    /// at launch for each stored profile. Later plans for a dataset needing
+    /// `provider_profile` name the profile (never the secret). An empty
+    /// secret, one with a line break or control character, or one over
+    /// 4096 bytes is refused; the error never contains it.
+    pub fn set_catalog_credential(
+        &self,
+        profile_id: String,
+        provider_profile: String,
+        secret: String,
+    ) -> Result<(), EngineError> {
+        let secret = carto_session::Secret::new(secret).map_err(credential_error)?;
+        CREDENTIALS
+            .set(
+                ConnectionProfile {
+                    profile_id,
+                    provider_profile,
+                },
+                secret,
+            )
+            .map_err(credential_error)
+    }
+
+    /// Disconnect: forget `profile_id`'s secret (the app also deletes its
+    /// Keychain item). Whether it was connected.
+    pub fn remove_catalog_credential(&self, profile_id: String) -> Result<bool, EngineError> {
+        Ok(CREDENTIALS.remove(&profile_id))
+    }
+
+    /// The connected profiles, names only: `CatalogConnections` JSON,
+    /// `{"profiles":[{"profile_id","provider_profile"}]}`, exactly what
+    /// `catalog.connection.list` returns.
+    pub fn catalog_connections(&self) -> Result<String, EngineError> {
+        let listed = self.with(|s| Ok(s.catalog_connections()))?;
+        encoded(serde_json::to_string(&listed))
     }
 }
 
@@ -432,5 +494,53 @@ mod tests {
         gate.release();
         assert_eq!(done.state, crate::jobs::JobState::Cancelled, "{done:?}");
         assert_eq!(engine.project_json().unwrap(), before);
+    }
+
+    /// #338: a profile set through one engine is listed (names only) and
+    /// planned by another; the secret never comes back out; a refused
+    /// secret's error does not echo it; removing it blocks the plan again.
+    #[test]
+    fn catalog_ffi_connections_round_trip_without_secret() {
+        let secret = "ffi-secret-338-5e1a9c";
+        let profile = "ffi-test-338";
+        let first = Engine::new();
+        let second = Engine::new();
+        second.new_project("Other".into()).unwrap();
+        let error = first
+            .set_catalog_credential(profile.into(), profile.into(), format!("{secret}\r\nX: 1"))
+            .unwrap_err();
+        assert!(!error.to_string().contains(secret), "{error}");
+        assert!(
+            first
+                .set_catalog_credential("Bad Id".into(), profile.into(), secret.into())
+                .is_err()
+        );
+        first
+            .set_catalog_credential(profile.into(), profile.into(), secret.into())
+            .unwrap();
+        let listed = second.catalog_connections().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&listed).unwrap();
+        assert!(
+            v["profiles"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"profile_id": profile, "provider_profile": profile})),
+            "{listed}"
+        );
+        assert!(!listed.contains(secret));
+        // The other engine's session resolves it (a keyed dataset's plan
+        // would name it), and the agent's row lists the same names.
+        let resolved = second
+            .with(|s| {
+                Ok(s.catalog_connections()
+                    .profiles
+                    .iter()
+                    .any(|p| p.profile_id == profile))
+            })
+            .unwrap();
+        assert!(resolved);
+        assert!(first.remove_catalog_credential(profile.into()).unwrap());
+        assert!(!first.remove_catalog_credential(profile.into()).unwrap());
+        assert!(!second.catalog_connections().unwrap().contains(profile));
     }
 }

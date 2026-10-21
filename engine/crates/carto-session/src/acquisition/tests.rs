@@ -810,6 +810,22 @@ impl Subject {
     fn new() -> Self {
         let mut session = Session::new("Conformance");
         session.set_crs("EPSG:4326").unwrap();
+        // Every case carries FIXTURE_CREDENTIAL_REF (#338): resolved to
+        // fixture_secret, sent as a bearer token to the fixture's host only.
+        let store = crate::MemoryCredentialStore::default();
+        store
+            .set(
+                crate::ConnectionProfile {
+                    profile_id: conformance::FIXTURE_CREDENTIAL_REF.into(),
+                    provider_profile: "fixture".into(),
+                },
+                crate::Secret::new(conformance::fixture_secret(
+                    conformance::FIXTURE_CREDENTIAL_REF,
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+        session.set_credential_store(Some(Arc::new(store)));
         Subject {
             session,
             plan: None,
@@ -896,6 +912,9 @@ impl ConformanceSubject for Subject {
         );
         let mut descriptor = fixture.descriptors()[0].clone();
         descriptor.detail = Some(case.requested_detail.clone());
+        descriptor.credential = carto_catalog::CredentialNeed::ApiKey {
+            provider_profile: "fixture".into(),
+        };
         descriptor.licence.status = match case.licence.as_str() {
             "check" => LicenceStatus::Check,
             "varies" => LicenceStatus::Varies,
@@ -944,7 +963,10 @@ impl ConformanceSubject for Subject {
             requested_detail: plan.requested_detail.clone().unwrap_or_default(),
             destinations: vec![plan.destination.destination_host.clone()],
             sends: vec![plan.destination.sends.clone()],
-            credential_ref: None,
+            credential_ref: match &plan.credential {
+                CredentialRef::Profile { profile_id } => Some(profile_id.clone()),
+                _ => None,
+            },
             download: estimate(&plan.estimates.download_bytes),
             disk: estimate(&plan.estimates.disk_bytes),
             licence: plan.licence.status.as_str().into(),
@@ -1037,6 +1059,12 @@ impl ConformanceSubject for Subject {
                     SessionError::Acquisition(AcquisitionFailure::Throttled { retry_after_s }) => {
                         conformance::Completeness::Throttled { retry_after_s }
                     }
+                    SessionError::Acquisition(AcquisitionFailure::AuthRequired {
+                        credential: CredentialRef::Profile { profile_id },
+                        ..
+                    }) => conformance::Completeness::AuthRequired {
+                        credential_ref: Some(profile_id),
+                    },
                     SessionError::Acquisition(AcquisitionFailure::AuthRequired { .. }) => {
                         conformance::Completeness::AuthRequired {
                             credential_ref: None,

@@ -1,0 +1,77 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Testing
+
+/// Provider connections (#338) against the real engine and an in-memory
+/// secret store: the user's Keychain is never touched by a test.
+@MainActor
+struct CatalogConnectionsTests {
+    /// Stands in for the Keychain.
+    final class MemoryStore: CatalogSecretStore, @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [String: (CatalogConnectionProfile, String)] = [:]
+
+        func save(_ profile: CatalogConnectionProfile, secret: String) throws {
+            lock.withLock { items[profile.profileId] = (profile, secret) }
+        }
+        func secret(profileId: String) throws -> String? { lock.withLock { items[profileId]?.1 } }
+        func remove(profileId: String) throws { _ = lock.withLock { items.removeValue(forKey: profileId) } }
+        func profiles() throws -> [CatalogConnectionProfile] {
+            lock.withLock { items.values.map(\.0).sorted { $0.profileId < $1.profileId } }
+        }
+    }
+
+    @Test func connectPrimesEngineAndListsNamesOnly() async throws {
+        let secret = "swift-key-338-a41f"
+        let profile = "swift-test-338"
+        let engine = Engine()
+        let store = MemoryStore()
+        try store.save(CatalogConnectionProfile(profileId: profile, providerProfile: profile), secret: secret)
+        let connections = CatalogConnections(store: store)
+        await connections.primeOnce(engine: engine)
+        #expect(connections.primeError == nil)
+        #expect(connections.isConnected(providerProfile: profile))
+        let listed = try engine.catalogConnections()
+        #expect(listed.contains(profile) && !listed.contains(secret))
+
+        // A key with a line break is refused by the engine and not kept.
+        #expect(throws: (any Error).self) {
+            try connections.connect(providerProfile: "swift-bad-338", secret: "a\nb", engine: engine)
+        }
+        #expect(try store.secret(profileId: "swift-bad-338") == nil)
+
+        try connections.disconnect(profileId: profile, engine: engine)
+        #expect(!connections.isConnected(providerProfile: profile))
+        #expect(try store.secret(profileId: profile) == nil)
+        #expect(!(try engine.catalogConnections()).contains(profile))
+    }
+
+    /// The keyed fixture: blocked until connected, then the plan names the
+    /// profile with the key hidden (nothing is sent while planning).
+    @Test func keyedPlanNamesTheProfileOnceConnected() throws {
+        let engine = Engine()
+        try engine.setCatalogFixtureBaseUrl(url: "http://127.0.0.1:9")
+        let request = try CatalogJSON.encodeText(CatalogPlanRequest(datasetId: "fixture.places_keyed", area: .mapExtent))
+        _ = try? engine.removeCatalogCredential(profileId: "fixture")
+        let blocked = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: try engine.catalogPlan(requestJson: request))
+        #expect(blocked.blockers.contains(.credentialMissing(providerProfile: "fixture")))
+        #expect(CatalogText.credential(blocked.credential) == "Requires a fixture connection profile · not connected")
+
+        let connections = CatalogConnections(store: MemoryStore())
+        try connections.connect(providerProfile: "fixture", secret: "fixture-key", engine: engine)
+        defer { _ = try? engine.removeCatalogCredential(profileId: "fixture") }
+        let text = try engine.catalogPlan(requestJson: request)
+        #expect(!text.contains("fixture-key"))
+        let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: text)
+        #expect(plan.credential == .profile(profileId: "fixture"))
+        #expect(CatalogText.credential(plan.credential) == "Profile “fixture” · key hidden")
+        #expect(!plan.blockers.contains(.credentialMissing(providerProfile: "fixture")))
+    }
+
+    @Test func sheetTextsFollowTheBoard() {
+        #expect(CatalogConnectSheet.savedAs("opentopography") == "Profile “opentopography” in your Keychain")
+        #expect(CatalogConnectSheet.sentTo("portal.opentopography.org") == "portal.opentopography.org only")
+        #expect(CatalogConnectSheet.note.contains("never shown in the acquisition plan"))
+    }
+}

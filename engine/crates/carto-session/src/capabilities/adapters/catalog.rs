@@ -217,7 +217,26 @@ fn run_refusal(error: SessionError) -> Result<Reply, SessionError> {
     Ok(Reply::Outcome(outcome))
 }
 
+/// `catalog.connection.list` (#338): profile names, never a secret.
+fn connections(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    let listed = s.catalog_connections();
+    let summary = match listed.profiles.len() {
+        0 => "No provider connection on this Mac".to_string(),
+        n => format!(
+            "{n} provider connection(s): {}",
+            listed
+                .profiles
+                .iter()
+                .map(|p| p.profile_id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    Ok(Reply::value(result_json(&listed)?, summary))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.connection.list", connections),
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
     ("catalog.acquisition.preview", preview),
@@ -767,5 +786,61 @@ mod tests {
                 .iter()
                 .any(|j| j.operation_id.as_deref() == Some(RUN))
         );
+    }
+
+    /// `catalog.connection.list` is the session's list, names only; the
+    /// rows that set or remove a key are host-only and take no key, so the
+    /// assistant can neither set, read nor remove one (#338).
+    #[test]
+    fn catalog_connection_list_matches_session_without_secrets() {
+        let secret = "sk-adapter-0123456789";
+        let mut s = Session::new("Connections");
+        let empty = s.invoke(InvokeRequest::new("catalog.connection.list", json!({})));
+        let Outcome::Success {
+            result, summary, ..
+        } = empty
+        else {
+            panic!("{}", empty.to_json());
+        };
+        assert_eq!(result, json!({"profiles": []}));
+        assert_eq!(summary, "No provider connection on this Mac");
+        let store = std::sync::Arc::new(crate::MemoryCredentialStore::default());
+        store
+            .set(
+                crate::ConnectionProfile {
+                    profile_id: "opentopography".into(),
+                    provider_profile: "opentopography".into(),
+                },
+                crate::Secret::new(secret.into()).unwrap(),
+            )
+            .unwrap();
+        s.set_credential_store(Some(store));
+        let direct = result_json(&s.catalog_connections()).unwrap();
+        assert_eq!(
+            direct,
+            json!({"profiles":[{"profile_id":"opentopography","provider_profile":"opentopography"}]})
+        );
+        assert_inspect_matches(&mut s, "catalog.connection.list", json!({}), direct);
+        let listed = s.invoke(InvokeRequest::new("catalog.connection.list", json!({})));
+        assert!(!listed.to_json().to_string().contains(secret));
+        let row = find("catalog.connection.list").unwrap();
+        assert_eq!(rule_for(row), Rule::Allow);
+        for id in ["catalog.connection.set", "catalog.connection.remove"] {
+            let row = find(id).unwrap();
+            assert!(row.arguments.iter().all(|a| !a.name.contains("secret")
+                && !a.name.contains("key")
+                && !a.name.contains("token")));
+            let outcome = s.invoke(InvokeRequest::new(
+                id,
+                json!({"profile_id":"opentopography","provider_profile":"opentopography"}),
+            ));
+            assert!(
+                matches!(&outcome, Outcome::Unavailable { state, .. } if state == "host-only"),
+                "{id}: {}",
+                outcome.to_json()
+            );
+        }
+        // Nothing was removed.
+        assert_eq!(s.catalog_connections().profiles.len(), 1);
     }
 }

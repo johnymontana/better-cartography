@@ -2172,6 +2172,157 @@
       }
     },
     {
+      "id": "catalog.connection.list",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "The provider connections stored on this Mac, by name only: each profile id and the provider profile it serves. Never a key: a plan names the profile it will use, and a dataset that needs a key no profile provides is blocked with credential_missing until the user connects one in the app or the CLI.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/CatalogConnections"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#338",
+      "tests": [
+        "catalog_connection_list_matches_session_without_secrets",
+        "memory_store_lists_names_only",
+        "secret_absent_everywhere",
+        "catalog_ffi_connections_round_trip_without_secret",
+        "catalog_cli_connect_reads_env_and_plans_with_profile"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_connections"
+        ],
+        "ffi": [
+          "Engine.catalog_connections"
+        ],
+        "cli": [
+          "catalog connections"
+        ],
+        "native": [
+          "CatalogConnections"
+        ]
+      }
+    },
+    {
+      "id": "catalog.connection.remove",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Disconnect a provider: forget the profile's key (the app also deletes its Keychain item). Layers already added stay as they are; a later plan that needs the profile is blocked with credential_missing again.",
+      "arguments": [
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The profile to forget, as catalog.connection.list names it."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Whether a profile of that id was stored."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#338",
+      "tests": [
+        "unconnected_profile_is_refused_before_any_request",
+        "catalog_ffi_connections_round_trip_without_secret",
+        "catalog_cli_connect_reads_env_and_plans_with_profile"
+      ],
+      "bindings": {
+        "session": [],
+        "ffi": [
+          "Engine.remove_catalog_credential"
+        ],
+        "cli": [
+          "catalog disconnect"
+        ],
+        "native": [
+          "CatalogConnections"
+        ]
+      }
+    },
+    {
+      "id": "catalog.connection.set",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Connect a provider that needs an API key: the user enters the key in the app's Connect sheet (saved in the Keychain) or gives it to `carto catalog connect` through the environment or standard input. There is no key argument: the assistant can see that a key is needed and ask the user to connect, but never sets, reads or receives a key.",
+      "arguments": [
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The profile's id, ^[a-z0-9][a-z0-9_-]{0,63}$; by default the provider profile's name."
+        },
+        {
+          "name": "provider_profile",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The provider profile the dataset's credential need names (credential_missing.provider_profile)."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Nothing; the profile is listed by catalog.connection.list and later plans name it."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#338",
+      "tests": [
+        "debug_is_redacted",
+        "secret_rejects_header_injection",
+        "file_store_writes_0600_atomically",
+        "file_store_refuses_group_readable_file",
+        "connected_plan_names_the_profile",
+        "bearer_reaches_only_the_declared_host",
+        "expired_key_is_sign_in_not_quota",
+        "catalog_ffi_connections_round_trip_without_secret",
+        "catalog_cli_connect_reads_env_and_plans_with_profile"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_credential_store"
+        ],
+        "ffi": [
+          "Engine.set_catalog_credential"
+        ],
+        "cli": [
+          "catalog connect"
+        ],
+        "native": [
+          "CatalogConnectSheet",
+          "CatalogKeychain"
+        ]
+      }
+    },
+    {
       "id": "catalog.dataset.describe",
       "version": 1,
       "domain": "catalog",

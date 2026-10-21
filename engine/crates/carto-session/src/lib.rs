@@ -1647,6 +1647,9 @@ pub struct Session {
     /// The catalog search, plan and acquisition read instead of the bundled
     /// one (#336: the loopback fixture provider); `None`: the bundled one.
     acquisition_catalog: Option<std::sync::Arc<carto_catalog::Catalog>>,
+    /// Where connection profiles' secrets are resolved (#338); `None`: no
+    /// profile is connected.
+    credential_store: Option<std::sync::Arc<dyn credentials::CredentialStore>>,
 }
 
 impl Session {
@@ -1713,6 +1716,7 @@ impl Session {
             #[cfg(any(test, feature = "test-support"))]
             database_query_test_configuration: None,
             acquisition_catalog: None,
+            credential_store: None,
         }
     }
 
@@ -1805,6 +1809,9 @@ impl Session {
         let journal_root = self.job_journal_root.clone();
         if replacement.acquisition_catalog.is_none() {
             replacement.acquisition_catalog = self.acquisition_catalog.clone();
+        }
+        if replacement.credential_store.is_none() {
+            replacement.credential_store = self.credential_store.clone();
         }
         let same_document = replacement.document_id() == self.document_id();
         replacement.set_change_origin(self.change_origin());
@@ -11506,9 +11513,15 @@ pub use catalog::CatalogSearchRequest;
 mod acquisition;
 pub use acquisition::{
     ACQUISITION_OPERATION, AcquisitionFailure, AcquisitionLimits, AcquisitionOptions,
-    AcquisitionOutcome, AcquisitionSnapshot, PreparedAcquisition, Sleeper,
+    AcquisitionOutcome, AcquisitionSnapshot, AuthReason, PreparedAcquisition, Sleeper,
 };
 pub use carto_catalog::{FIXTURE_ASSET_PATH, FixtureProvider, plan_id};
+// Connection profiles and their secrets (#338).
+mod credentials;
+pub use credentials::{
+    CatalogConnections, ConnectionProfile, CredentialError, CredentialStore, FileCredentialStore,
+    MemoryCredentialStore, Secret,
+};
 pub mod style_patch;
 
 mod jobs;

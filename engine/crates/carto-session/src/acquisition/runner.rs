@@ -59,6 +59,12 @@ pub(crate) struct StageContext<'a> {
     pub(super) hook: Option<&'a (dyn Fn(Stage) + Send + Sync)>,
     pub(super) stage: Stage,
     pub(super) reached: Vec<Stage>,
+    /// The plan's profile's secret (#338), resolved at begin; reached only
+    /// through [`bearer_for`](Self::bearer_for).
+    pub(super) credential: Option<&'a crate::Secret>,
+    /// The descriptor's `network.destination_host`: the one authority the
+    /// credential is sent to.
+    pub(super) credential_host: &'a str,
 }
 
 impl StageContext<'_> {
@@ -156,6 +162,19 @@ impl StageContext<'_> {
         }
     }
 
+    /// The bearer token for a request to `url`: the plan's secret only
+    /// when `url`'s authority (host and port, lower-case, no user
+    /// information) is the descriptor's declared host and its scheme is
+    /// https; plain http only to a loopback host (the fixture). Every
+    /// runner builds `HttpRequest.bearer` through this and never reads a
+    /// store itself; a redirect to another origin is not followed with it
+    /// (libcurl drops a custom Authorization header on a cross-host
+    /// redirect; `credential_tests` proves it).
+    pub(crate) fn bearer_for(&self, url: &str) -> Option<&str> {
+        let secret = self.credential?;
+        authority_matches(url, self.credential_host).then(|| secret.expose())
+    }
+
     pub(crate) fn staging(&self) -> &Path {
         self.staging
     }
@@ -169,6 +188,37 @@ impl StageContext<'_> {
     pub(crate) fn sleep(&self, d: Duration) {
         self.sleeper.sleep(d);
     }
+}
+
+/// Whether `url` is https (or http to a loopback host) with exactly the
+/// authority `host` (`example.org`, `127.0.0.1:8765`; compared lower-case,
+/// the scheme's default port implied when `host` names none).
+pub(crate) fn authority_matches(url: &str, host: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    let Some(url_host) = parsed.host_str() else {
+        return false;
+    };
+    let url_host = url_host.to_ascii_lowercase();
+    let loopback = matches!(url_host.as_str(), "127.0.0.1" | "localhost" | "[::1]");
+    match parsed.scheme() {
+        "https" => {}
+        "http" if loopback => {}
+        _ => return false,
+    }
+    let authority = match parsed.port() {
+        Some(port) => format!("{url_host}:{port}"),
+        None => url_host.clone(),
+    };
+    let declared = host.trim().to_ascii_lowercase();
+    let default_port = parsed
+        .port_or_known_default()
+        .map(|p| format!("{url_host}:{p}"));
+    !declared.is_empty() && (declared == authority || Some(&declared) == default_port.as_ref())
 }
 
 /// `url` without its query and fragment: what a snapshot records, so a

@@ -58,7 +58,7 @@ enum CatalogText {
         switch credential {
         case .none: "None · public source"
         case .required(let profile): "Requires a \(profile) connection profile · not connected"
-        case .profile(let id): "Profile “\(id)” · key never shown"
+        case .profile(let id): "Profile “\(id)” · key hidden"
         case .other(let kind): "Unknown credential (\(kind))"
         }
     }
@@ -67,7 +67,7 @@ enum CatalogText {
         switch need {
         case .none: nil
         case .account: "Requires an account"
-        case .apiKey(let profile): "Requires a \(profile) connection profile"
+        case .apiKey: "Requires API key"
         case .other(let word): "Requires \(word)"
         }
     }

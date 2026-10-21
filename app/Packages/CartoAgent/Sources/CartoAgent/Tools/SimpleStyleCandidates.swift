@@ -42,8 +42,12 @@ extension PhaseRanking {
         }
         let naturalHints = Self.literalTokens(of: request.text)
             .filter { !$0.contains(".") && !$0.contains("_") }.joined(separator: " ")
+        // Word overlap alone never keeps a host-only row (#338: "Set … width"
+        // matched catalog.connection.set by its verb): the user's native flow
+        // runs it, not this turn. Cited and hinted rows are kept as before.
+        let callable = rows.filter { $0.availability.state != "host-only" }
         var kept = explicit.union(hintedRows(in: naturalHints).map(\.id)).union(required)
-            .union(Self.matchingRows(rows, words: Self.words(of: naturalHints).subtracting(Self.filler)))
+            .union(Self.matchingRows(callable, words: Self.words(of: naturalHints).subtracting(Self.filler)))
         kept.subtract(wholeStyle)
         return candidates.filter { kept.contains($0.id) }
     }

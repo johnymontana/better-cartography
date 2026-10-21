@@ -1,4 +1,5 @@
-//! `carto catalog search|describe|plan|add` (#51, #336, ADR 0014): the data
+//! `carto catalog search|describe|plan|add|connect|connections|disconnect`
+//! (#51, #336, #338, ADR 0014): the data
 //! catalog over the descriptors bundled with the engine. Search, describe
 //! and plan are offline inspections: nothing is sent, nothing is saved, and
 //! `plan` exits 0 whether or not the plan can be acquired. `add` runs a plan
@@ -6,6 +7,13 @@
 //! saves the package only when the layer was added. `--json` prints the
 //! engine's JSON exactly, as `Engine.catalog_*` and the `catalog.*`
 //! capability rows return it (CAT-07).
+//!
+//! Keyed providers (#338): `connect` stores a provider's API key in the
+//! CLI's credential file (`FileCredentialStore::default_path()`, mode 0600,
+//! refused when anyone else can read it), read from `CARTO_CATALOG_SECRET`
+//! or one line of standard input, never from an argument. `plan` and `add`
+//! load the file when it exists, so a plan names the connected profile
+//! ("key hidden") and the job sends the key to the dataset's host only.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -13,9 +21,13 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result, bail};
 use carto_session::{
     AcquisitionOptions, AcquisitionPlan, AreaKind, Bbox, CatalogSearchPage, CatalogSearchRequest,
-    DatasetDescriptor, JobEvent, JobObserver, JobRequest, Licence, PlanRequest, Release, Session,
-    SessionError, Started,
+    ConnectionProfile, CredentialRef, DatasetDescriptor, FileCredentialStore, JobEvent,
+    JobObserver, JobRequest, Licence, PlanRequest, Release, Secret, Session, SessionError, Started,
 };
+
+/// Where `carto catalog connect` reads the key from when `--stdin` is not
+/// given. Never an argument: argv is visible to every process.
+pub(crate) const SECRET_ENV: &str = "CARTO_CATALOG_SECRET";
 use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Debug)]
@@ -66,8 +78,16 @@ pub(crate) enum CatalogAction {
         /// The new layer's name; default the dataset's title.
         #[arg(long)]
         name: Option<String>,
+        /// The connection profile to use for a dataset that needs a key;
+        /// default the one `carto catalog connect` stored for its provider.
+        #[arg(long)]
+        profile: Option<String>,
         #[arg(long)]
         json: bool,
+        /// Plan from the loopback fixture pack served at this URL as well;
+        /// for testing acquisition.
+        #[arg(long, hide = true)]
+        fixture_base_url: Option<String>,
     },
     /// Add to Map: run an acquisition plan as a cancellable network job and
     /// save the package once the layer is added. With <DATASET_ID> the plan
@@ -96,6 +116,10 @@ pub(crate) enum CatalogAction {
         /// The new layer's name; default the dataset's title.
         #[arg(long, conflicts_with = "plan")]
         name: Option<String>,
+        /// The connection profile to use for a dataset that needs a key;
+        /// default the one `carto catalog connect` stored for its provider.
+        #[arg(long, conflicts_with = "plan")]
+        profile: Option<String>,
         /// Print `{"job": <JobRecord>, "outcome": <AcquisitionOutcome>}`
         /// instead of the lines.
         #[arg(long)]
@@ -132,6 +156,37 @@ pub(crate) enum CatalogAction {
         package: PathBuf,
         #[arg(long)]
         json: bool,
+    },
+    /// Connect a provider that needs an API key: store the key as a
+    /// connection profile in this user's credential file (mode 0600, in
+    /// `$CARTO_CONFIG_DIR`, `$XDG_CONFIG_HOME/better-cartography` or
+    /// `~/.config/better-cartography`). The key is read from
+    /// CARTO_CATALOG_SECRET, or from one line of standard input with
+    /// --stdin; it is never an argument and is never printed. Prints
+    /// `connected <profile> (<provider profile>) · key hidden`.
+    Connect {
+        /// The provider profile a dataset's plan asks for
+        /// (`credential_missing: a <provider profile> connection profile`).
+        provider_profile: String,
+        /// The profile's id; default the provider profile's name.
+        #[arg(long)]
+        profile: Option<String>,
+        /// Read the key from one line of standard input instead of
+        /// CARTO_CATALOG_SECRET.
+        #[arg(long)]
+        stdin: bool,
+    },
+    /// The connected profiles, names only: `<profile>  <provider profile>`
+    /// per line, then `store <path>`. --json prints the CatalogConnections
+    /// JSON `catalog.connection.list` returns.
+    Connections {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Forget a connection profile's key. Layers already added are kept.
+    Disconnect {
+        #[arg(long)]
+        profile: String,
     },
 }
 
@@ -255,6 +310,7 @@ pub(crate) fn add(
         view_extent,
         no_clip,
         name,
+        profile,
         json,
         fixture_base_url,
         natural_earth_base_url,
@@ -273,6 +329,7 @@ pub(crate) fn add(
             .set_catalog_natural_earth_base_url(Some(url))
             .context("rebasing Natural Earth")?;
     }
+    load_credentials(&mut session)?;
     let plan: AcquisitionPlan = match (plan, dataset_id) {
         (Some(file), _) => {
             let text = if file == "-" {
@@ -289,7 +346,7 @@ pub(crate) fn add(
                     area: plan_area(area, view_extent)?,
                     clip: !no_clip,
                     layer_name: name,
-                    credential: Default::default(),
+                    credential: credential_ref(profile),
                 })
                 .context("planning an acquisition")?;
             if !json {
@@ -381,17 +438,25 @@ pub(crate) fn lines(
             view_extent,
             no_clip,
             name,
+            profile,
             json,
+            fixture_base_url,
         } => {
             let area = plan_area(area, view_extent)?;
-            let session = open(&package)?;
+            let mut session = open(&package)?;
+            if let Some(url) = &fixture_base_url {
+                session
+                    .set_catalog_fixture_base_url(Some(url))
+                    .context("adding the fixture provider")?;
+            }
+            load_credentials(&mut session)?;
             let plan = session
                 .catalog_plan(PlanRequest {
                     dataset_id,
                     area,
                     clip: !no_clip,
                     layer_name: name,
-                    credential: Default::default(),
+                    credential: credential_ref(profile),
                 })
                 .context("planning an acquisition")?;
             if json {
@@ -433,6 +498,31 @@ pub(crate) fn lines(
                 return Ok(vec![serde_json::to_string(&report)?]);
             }
             Ok(sources_lines(&report))
+        }
+        CatalogAction::Connect {
+            provider_profile,
+            profile,
+            stdin,
+        } => {
+            let secret = read_secret(stdin, std::env::var_os(SECRET_ENV), || {
+                let mut line = String::new();
+                std::io::stdin()
+                    .read_line(&mut line)
+                    .context("reading the key from standard input")?;
+                Ok(line)
+            })?;
+            connect(
+                &FileCredentialStore::default_path(),
+                provider_profile,
+                profile,
+                secret,
+            )
+        }
+        CatalogAction::Connections { json } => {
+            connections_lines(&FileCredentialStore::default_path(), json)
+        }
+        CatalogAction::Disconnect { profile } => {
+            disconnect(&FileCredentialStore::default_path(), &profile)
         }
     }
 }
@@ -562,6 +652,109 @@ fn sources_lines(r: &carto_session::LayerSourcesReport) -> Vec<String> {
     out
 }
 
+/// `--profile <id>` as the plan request's credential (none: the connected
+/// profile for the dataset's provider, filled in by `catalog_plan`).
+fn credential_ref(profile: Option<String>) -> CredentialRef {
+    profile.map_or(CredentialRef::None, |profile_id| CredentialRef::Profile {
+        profile_id,
+    })
+}
+
+/// The CLI's credential file for `session`, when it exists. A file other
+/// users could read is refused with how to fix it, not used.
+pub(crate) fn load_credentials(session: &mut Session) -> Result<()> {
+    let path = FileCredentialStore::default_path();
+    if !path.exists() {
+        return Ok(());
+    }
+    let store = FileCredentialStore::open(path).context("loading the catalog connections")?;
+    session.set_credential_store(Some(Arc::new(store)));
+    Ok(())
+}
+
+/// The key for `connect`: one line of standard input with `--stdin`
+/// (`read_line`), else the environment variable's value. Its line ending
+/// is removed; anything else is checked by [`Secret::new`].
+fn read_secret(
+    stdin: bool,
+    env: Option<std::ffi::OsString>,
+    read_line: impl FnOnce() -> Result<String>,
+) -> Result<Secret> {
+    let text = if stdin {
+        let mut line = read_line()?;
+        while line.ends_with(['\n', '\r']) {
+            line.pop();
+        }
+        line
+    } else {
+        match env {
+            Some(value) => value
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("{SECRET_ENV} is not UTF-8"))?,
+            None => bail!(
+                "give the key in {SECRET_ENV} or on standard input with --stdin; it is never \
+                 an argument"
+            ),
+        }
+    };
+    Ok(Secret::new(text)?)
+}
+
+/// `carto catalog connect`, storing into the file at `path`.
+fn connect(
+    path: &Path,
+    provider_profile: String,
+    profile: Option<String>,
+    secret: Secret,
+) -> Result<Vec<String>> {
+    let profile_id = profile.unwrap_or_else(|| provider_profile.clone());
+    let store = FileCredentialStore::open(path.to_path_buf())?;
+    store.set(
+        ConnectionProfile {
+            profile_id: profile_id.clone(),
+            provider_profile: provider_profile.clone(),
+        },
+        secret,
+    )?;
+    Ok(vec![
+        format!("connected {profile_id} ({provider_profile}) · key hidden"),
+        format!("store {}", path.display()),
+    ])
+}
+
+/// `carto catalog connections`, from the file at `path`: the session's
+/// list, as `catalog.connection.list` returns it.
+fn connections_lines(path: &Path, json: bool) -> Result<Vec<String>> {
+    let mut session = Session::new("Connections");
+    if path.exists() {
+        let store = FileCredentialStore::open(path.to_path_buf())?;
+        session.set_credential_store(Some(Arc::new(store)));
+    }
+    let listed = session.catalog_connections();
+    if json {
+        return Ok(vec![serde_json::to_string(&listed)?]);
+    }
+    let mut out: Vec<String> = listed
+        .profiles
+        .iter()
+        .map(|p| format!("{}  {}", p.profile_id, p.provider_profile))
+        .collect();
+    if out.is_empty() {
+        out.push("no connections".into());
+    }
+    out.push(format!("store {}", path.display()));
+    Ok(out)
+}
+
+/// `carto catalog disconnect`, from the file at `path`.
+fn disconnect(path: &Path, profile: &str) -> Result<Vec<String>> {
+    let store = FileCredentialStore::open(path.to_path_buf())?;
+    if !path.exists() || !store.remove(profile)? {
+        bail!("no connection profile {profile}");
+    }
+    Ok(vec![format!("disconnected {profile}")])
+}
+
 /// [`add`] without change-event lines, collecting what it prints.
 fn add_into(
     action: CatalogAction,
@@ -680,10 +873,13 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
     let e = &p.estimates;
     let credentials = match &p.credential {
         carto_session::CredentialRef::None => "none".to_string(),
-        carto_session::CredentialRef::Required { provider_profile } => {
-            format!("required: a {provider_profile} connection profile")
+        carto_session::CredentialRef::Required { provider_profile } => format!(
+            "required: a {provider_profile} connection profile (carto catalog connect \
+             {provider_profile})"
+        ),
+        carto_session::CredentialRef::Profile { profile_id } => {
+            format!("profile {profile_id} · key hidden")
         }
-        carto_session::CredentialRef::Profile { profile_id } => format!("profile {profile_id}"),
     };
     let stages: Vec<&str> = p.stages.iter().map(|s| s.as_str()).collect();
     let mut out = vec![

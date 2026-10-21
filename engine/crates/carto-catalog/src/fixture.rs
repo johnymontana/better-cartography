@@ -5,7 +5,10 @@
 //!
 //! It is pure data, like every provider: one descriptor, `fixture.places`,
 //! whose source is `<base_url>/vector/places-v1.geojson`, with Natural
-//! Earth's stages (one pinned file). Its estimates are the measured numbers
+//! Earth's stages (one pinned file). [`FixtureProvider::pack`] adds a
+//! second, `fixture.places_keyed` (#338): the same file under `/keyed`,
+//! needing an API key of the `fixture` provider profile, so a keyed
+//! provider's Connect… and bearer token run end to end on loopback. Its estimates are the measured numbers
 //! it is given, or unknown with a reason; nothing is derived from a design
 //! board. It is never bundled: a caller adds it with
 //! [`Catalog::from_providers`](crate::Catalog::from_providers).
@@ -24,6 +27,11 @@ pub const FIXTURE_PROVIDER_ID: &str = "fixture";
 pub const FIXTURE_DATASET_ID: &str = "fixture.places";
 /// The path of its one file under the base URL.
 pub const FIXTURE_ASSET_PATH: &str = "/vector/places-v1.geojson";
+/// The keyed dataset of [`FixtureProvider::pack`] (#338), its file's path
+/// (`/keyed` + [`FIXTURE_ASSET_PATH`]) and the provider profile it needs.
+pub const FIXTURE_KEYED_DATASET_ID: &str = "fixture.places_keyed";
+pub const FIXTURE_KEYED_ASSET_PATH: &str = "/keyed/vector/places-v1.geojson";
+pub const FIXTURE_PROVIDER_PROFILE: &str = "fixture";
 
 /// `places-v1.geojson` as measured from the committed file
 /// (`testdata/catalog-fixtures/manifest.json`; carto-session's tests check
@@ -141,6 +149,31 @@ impl FixtureProvider {
             }],
             Some(FIXTURE_FEATURE_COUNT),
         )
+        .with_keyed(base)
+    }
+
+    /// Append `fixture.places_keyed`: the first descriptor's file under
+    /// `/keyed`, needing a `fixture` API key, sent to the same host.
+    fn with_keyed(mut self, base: &str) -> FixtureProvider {
+        let mut keyed = self.descriptors[0].clone();
+        keyed.id = FIXTURE_KEYED_DATASET_ID.into();
+        keyed.product = "places_keyed".into();
+        keyed.title = "Fixture Places (keyed)".into();
+        keyed.summary = "The fixture places behind an API key (#338), served from a local test \
+                         server; for testing connections only."
+            .into();
+        keyed.source_location = format!("{base}{FIXTURE_KEYED_ASSET_PATH}");
+        for asset in &mut keyed.pinned_assets {
+            asset.location = format!("{base}{FIXTURE_KEYED_ASSET_PATH}");
+        }
+        keyed.network.sends =
+            "HTTP GET byte-range requests for one file, with the fixture API key".into();
+        keyed.credential = CredentialNeed::ApiKey {
+            provider_profile: FIXTURE_PROVIDER_PROFILE.into(),
+        };
+        keyed.keywords.push("keyed".into());
+        self.descriptors.push(keyed);
+        self
     }
 }
 
