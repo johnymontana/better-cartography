@@ -208,7 +208,7 @@
           "type": "string"
         },
         "pinned_assets": {
-          "description": "The exact files of a pinned release, as measured from them (bytes and\nSHA-256); empty when the release is not a fixed set of files. An\nadditive field beyond the #51 contract (ADR 0014): estimates are only\never derived from these measured numbers.",
+          "description": "The exact files of a pinned release, as measured from them (bytes and\nSHA-256); empty when the release is not a fixed set of files. An\nadditive field beyond the #51 contract (ADR 0014): estimates are only\never derived from these measured numbers. Empty for a partitioned\nrelease (Overture, #340): its objects are in\n[`part_index`](Self::part_index), which refresh and relink read\ninstead.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/ResolvedAsset"

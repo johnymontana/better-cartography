@@ -62,7 +62,10 @@ pub struct DatasetDescriptor {
     /// The exact files of a pinned release, as measured from them (bytes and
     /// SHA-256); empty when the release is not a fixed set of files. An
     /// additive field beyond the #51 contract (ADR 0014): estimates are only
-    /// ever derived from these measured numbers.
+    /// ever derived from these measured numbers. Empty for a partitioned
+    /// release (Overture, #340): its objects are in
+    /// [`part_index`](Self::part_index), which refresh and relink read
+    /// instead.
     #[serde(default)]
     pub pinned_assets: Vec<ResolvedAsset>,
     /// Features in the whole pinned release, counted from its files; `None`
