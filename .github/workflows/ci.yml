@@ -164,8 +164,15 @@ jobs:
       - name: Capability manifest complete
         working-directory: engine
         run: cargo test -p carto-session -p carto-ffi -p carto-cli -- capabilit
+      # The Overture tests (#340) need DuckDB's httpfs, which the provider connection
+      # loads but never installs; install it explicitly, then fail rather than skip them.
+      - name: DuckDB extensions
+        working-directory: engine
+        run: cargo run -p carto-data --example duckdb_extensions
       - name: Test
         working-directory: engine
+        env:
+          CARTO_REQUIRE_HTTPFS: "1"
         run: cargo test --workspace
       # PLAN §4.7's label budget for its placement step: the bench asserts that 5 000
       # candidates place in under 100 ms, then criterion runs each benchmark once

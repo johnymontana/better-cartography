@@ -126,6 +126,8 @@ impl FixtureProvider {
             pinned_assets,
             feature_count,
             xyz: None,
+            parts: None,
+            part_index: Vec::new(),
         };
         FixtureProvider {
             descriptors: vec![descriptor],

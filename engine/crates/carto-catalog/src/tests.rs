@@ -393,7 +393,7 @@ fn unknown_estimates_carry_reasons() {
     let meeting = catalog
         .describe("overture.places")
         .unwrap()
-        .pinned_assets
+        .part_index
         .iter()
         .filter(|a| a.bbox.unwrap().intersects(&alps.bounds))
         .count();
@@ -488,7 +488,10 @@ fn descriptor_plan_snapshot_round_trip_json() {
         let json = serde_json::to_value(d).unwrap();
         validate("DatasetDescriptor", &json);
         let back: DatasetDescriptor = serde_json::from_value(json).unwrap();
-        assert_eq!(&back, d);
+        // The part index is never serialized; its summary is.
+        let mut indexless = d.clone();
+        indexless.part_index.clear();
+        assert_eq!(back, indexless);
     }
     let bundle: Value = serde_json::from_str(BUNDLED_DESCRIPTORS).unwrap();
     validate("DescriptorBundle", &bundle);
@@ -1642,13 +1645,23 @@ fn overture_descriptors_pin_parts_with_bboxes() {
             d.source_location,
             format!("s3://overturemaps-us-west-2/release/{OVERTURE_RELEASE}/{theme}/")
         );
-        assert_eq!(d.pinned_assets.len(), parts, "{id}");
+        assert!(
+            d.pinned_assets.is_empty(),
+            "{id}: parts live in the part index"
+        );
+        assert_eq!(d.part_index.len(), parts, "{id}");
+        let summary = d.parts.unwrap();
+        assert_eq!(summary.count, parts as u64, "{id}");
+        assert_eq!(
+            summary.bytes,
+            d.part_index.iter().map(|a| a.bytes).sum::<Option<u64>>()
+        );
         assert!(d.network.can_reveal_area, "{id}");
         assert_eq!(d.credential, CredentialNeed::None);
         assert_eq!(d.feature_key.as_ref().unwrap().column, "id");
         let prefix = format!("{OVERTURE_HTTPS_BASE}/release/{OVERTURE_RELEASE}/{theme}/part-");
         let mut seen = BTreeSet::new();
-        for asset in &d.pinned_assets {
+        for asset in &d.part_index {
             assert!(asset.location.starts_with(&prefix), "{}", asset.location);
             assert!(asset.location.ends_with(".parquet") && !asset.location.contains('?'));
             assert!(seen.insert(asset.location.clone()), "duplicate part");
@@ -1705,7 +1718,7 @@ fn overture_rebased_serves_the_fixture_parts() {
         .find(|d| d.id == "overture.places")
         .unwrap();
     let locations: Vec<&str> = places
-        .pinned_assets
+        .part_index
         .iter()
         .map(|a| a.location.as_str())
         .collect();
@@ -1724,7 +1737,7 @@ fn overture_rebased_serves_the_fixture_parts() {
         .find(|d| d.id == "overture.buildings")
         .unwrap();
     assert!(
-        buildings.pinned_assets[0]
+        buildings.part_index[0]
             .location
             .starts_with("http://127.0.0.1:8124/release/2026-09-23.1/theme=buildings/")
     );
@@ -1732,7 +1745,47 @@ fn overture_rebased_serves_the_fixture_parts() {
         overture_part_url("https://h/", "/release/x/part-0.parquet"),
         "https://h/release/x/part-0.parquet"
     );
+    assert_eq!(places.parts.unwrap().count, 2);
+    assert_eq!(buildings.parts.unwrap().count, 512);
     for bad in ["ftp://host", "127.0.0.1:80", "http://", "http://h/x?k=1"] {
         assert!(overture_rebased(bad).is_err(), "{bad}");
     }
+}
+
+/// The assistant presents a result of at most 8192 bytes
+/// (`ResultDelivery.resultLimit`; fence escaping only grows it), so every
+/// bundled descriptor, as `catalog.dataset.describe` returns it, must fit:
+/// a partitioned release's parts stay in the never-serialized part index
+/// and `describe` shows their summary.
+#[test]
+fn every_bundled_descriptor_describes_within_the_result_limit() {
+    const RESULT_LIMIT: usize = 8192;
+    for d in Catalog::bundled().descriptors() {
+        let json = serde_json::to_string(d).unwrap();
+        assert!(
+            json.len() <= RESULT_LIMIT,
+            "{}: {} bytes described",
+            d.id,
+            json.len()
+        );
+        assert!(!json.contains("part_index"), "{}", d.id);
+        // The serialized descriptor reads back, its summary included.
+        let back: DatasetDescriptor = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.parts, d.parts, "{}", d.id);
+        assert!(back.part_index.is_empty());
+    }
+    let summary = Catalog::bundled()
+        .describe("overture.buildings")
+        .unwrap()
+        .parts
+        .unwrap();
+    assert_eq!(summary.count, 512);
+    let bbox = summary.bbox.unwrap();
+    assert!(bbox.west < -170.0 && bbox.east > 170.0, "{bbox:?}");
+    // The index is for the pinned release only.
+    assert!(overture_bundled_parts("overture.places", "2025-01-01.0").is_empty());
+    assert_eq!(
+        overture_bundled_parts("overture.places", OVERTURE_RELEASE).len(),
+        16
+    );
 }

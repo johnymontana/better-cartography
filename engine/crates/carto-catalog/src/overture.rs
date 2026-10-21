@@ -1,15 +1,23 @@
 //! Overture Maps (#340): Places, Buildings and Transportation as
 //! partitioned GeoParquet on S3, at one pinned release.
 //!
-//! The descriptors are data in `assets/descriptors.json`. Each lists its
-//! release's parts in `pinned_assets` with their size, ETag, Last-Modified
-//! and the bbox of the part's GeoParquet `geo` metadata, written by
-//! `scripts/overture-parts.py` from a live listing (the release's
-//! `verified_on`). Plans stay offline: the bundled parts say which ones can
+//! The descriptors are data in `assets/descriptors.json`. Their release's
+//! parts, with size, ETag, Last-Modified and the bbox of each part's
+//! GeoParquet `geo` metadata, are in `assets/overture-parts.json`, written
+//! by `scripts/overture-parts.py` from a live listing (the release's
+//! `verified_on`). The catalog attaches them as each descriptor's
+//! `part_index`, which is never serialized: `describe` shows only its
+//! summary (`parts`), so a descriptor stays within the assistant's result
+//! limit (Buildings has 512 parts). Plans stay offline: the bundled parts say which ones can
 //! meet an area. The job (`carto-session`'s acquisition) asks S3 about those
 //! parts only, reads their footers and downloads the row groups whose bbox
 //! statistics meet the area: `resolve_release → read_footers → download →
 //! verify → clip_write → add_layer`.
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
 
 use crate::CatalogError;
 use crate::area::GeographicBounds;
@@ -26,6 +34,43 @@ pub const OVERTURE_RELEASE: &str = "2026-09-23.1";
 
 /// Anonymous HTTPS to Overture's us-west-2 bucket: `<base>/<key>`.
 pub const OVERTURE_HTTPS_BASE: &str = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com";
+
+/// The bundled part index, as embedded.
+pub const BUNDLED_OVERTURE_PARTS: &str = include_str!("../assets/overture-parts.json");
+
+/// `assets/overture-parts.json`: the pinned release's parts per dataset id.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartIndexFile {
+    release: String,
+    parts: BTreeMap<String, Vec<ResolvedAsset>>,
+}
+
+fn bundled_index() -> &'static PartIndexFile {
+    static INDEX: OnceLock<PartIndexFile> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        serde_json::from_str(BUNDLED_OVERTURE_PARTS)
+            .unwrap_or_else(|e| panic!("assets/overture-parts.json: {e}"))
+    })
+}
+
+/// The bundled parts of `dataset_id` at `release`; empty when the index has
+/// none for that dataset or is for another release.
+pub fn overture_bundled_parts(dataset_id: &str, release: &str) -> Vec<ResolvedAsset> {
+    let index = bundled_index();
+    if index.release != release {
+        return Vec::new();
+    }
+    index.parts.get(dataset_id).cloned().unwrap_or_default()
+}
+
+/// Attaches the bundled part index to an Overture descriptor that has
+/// none; anything else is left alone.
+pub(crate) fn attach_bundled_parts(d: &mut DatasetDescriptor) {
+    if d.provider_id == OVERTURE_PROVIDER_ID && d.part_index.is_empty() {
+        d.set_part_index(overture_bundled_parts(&d.id, &d.release.id));
+    }
+}
 
 /// `<base>/<key>`, without a query.
 pub fn overture_part_url(base: &str, key: &str) -> String {
@@ -91,18 +136,22 @@ pub fn overture_rebased(base_url: &str) -> Result<BundledProvider, CatalogError>
         .filter(|d| d.provider_id == OVERTURE_PROVIDER_ID)
         .cloned()
         .map(|mut d| {
-            if d.product == "places" {
-                d.pinned_assets = overture_fixture_parts();
-                for asset in &mut d.pinned_assets {
+            let parts = if d.product == "places" {
+                let mut parts = overture_fixture_parts();
+                for asset in &mut parts {
                     asset.location = overture_part_url(base, &asset.location);
                 }
+                parts
             } else {
-                for asset in &mut d.pinned_assets {
+                let mut parts = std::mem::take(&mut d.part_index);
+                for asset in &mut parts {
                     if let Some(key) = asset.location.strip_prefix(OVERTURE_HTTPS_BASE) {
                         asset.location = overture_part_url(base, key);
                     }
                 }
-            }
+                parts
+            };
+            d.set_part_index(parts);
             d.network.destination_host = host.to_string();
             d
         })

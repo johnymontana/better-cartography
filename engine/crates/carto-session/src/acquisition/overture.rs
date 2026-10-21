@@ -161,11 +161,11 @@ impl AcquisitionRunner for OvertureRunner {
         // resolve_release: the pinned parts that can hold the area.
         cx.enter(Stage::ResolveRelease)?;
         let candidates: Vec<&ResolvedAsset> = descriptor
-            .pinned_assets
+            .part_index
             .iter()
             .filter(|a| a.bbox.is_none_or(|b| meets(&b, &bounds)))
             .collect();
-        let total_parts = descriptor.pinned_assets.len();
+        let total_parts = descriptor.part_index.len();
         if candidates.is_empty() {
             return Err(AcquisitionFailure::NoFeatures.into());
         }
@@ -282,11 +282,23 @@ impl AcquisitionRunner for OvertureRunner {
         let read_parts = parts.len();
         let selected_groups: usize = parts.iter().map(|p| p.selected_groups).sum();
         let groups: usize = parts.iter().map(|p| p.groups).sum();
+        // What was read is a detail of the delivery; each asset records the
+        // object's size as resolve_release checked it, which with the ETag
+        // identifies the part (as a pinned asset does), so a refresh or
+        // relink compares like with like.
+        let read_bytes: u64 = parts
+            .iter()
+            .map(|p| p.footer_bytes + 8 + p.selected_bytes)
+            .sum();
+        let delivered_detail = format!(
+            "source features as published, not generalized; {read_bytes} bytes read \
+             (the footers and the chosen row groups, as declared)"
+        );
         let assets = parts
             .into_iter()
             .map(|p| ResolvedAsset {
                 location: without_query(&p.url),
-                bytes: Some(p.footer_bytes + 8 + p.selected_bytes),
+                bytes: Some(p.bytes),
                 sha256: None,
                 etag: p.etag,
                 last_modified: p.last_modified,
@@ -296,7 +308,7 @@ impl AcquisitionRunner for OvertureRunner {
         Ok(Delivered {
             file,
             assets,
-            delivered_detail: None,
+            delivered_detail: Some(delivered_detail),
             delivered_count: Some(written),
             duplicate_ids: Vec::new(),
             transformations: vec![

@@ -935,6 +935,13 @@ fn describe_lines(d: &DatasetDescriptor) -> Vec<String> {
             levels.join(", ")
         ));
     }
+    if let Some(p) = &d.parts {
+        out.push(format!(
+            "parts {} pinned{}",
+            p.count,
+            p.bytes.map_or(String::new(), |b| format!(", {b} bytes"))
+        ));
+    }
     out.push(format!("estimates {}", d.estimate_basis));
     out
 }
@@ -1620,16 +1627,17 @@ mod tests {
     /// pack's two GeoParquet parts; the plan discloses byte ranges that can
     /// reveal the area and no credentials, the six stages print their byte
     /// counts, only part 0 is read and the layer is saved once. Skipped where
-    /// DuckDB's httpfs is unavailable.
+    /// DuckDB's httpfs is unavailable, unless `CARTO_REQUIRE_HTTPFS=1`.
     #[test]
     fn catalog_cli_add_runs_overture_on_loopback() {
         use carto_testkit::catalog::fixtures;
         use carto_testkit::catalog::server::{FaultServer, Resource};
-        if let Err(e) = carto_data::provider_connection::ProviderConnection::open(
+        if carto_data::provider_connection::for_test(
+            "catalog_cli_add_runs_overture_on_loopback",
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            std::time::Duration::from_secs(5),
-        ) {
-            eprintln!("skipped: DuckDB httpfs is not available here: {e}");
+        )
+        .is_none()
+        {
             return;
         }
         let server = FaultServer::start();

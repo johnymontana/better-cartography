@@ -7,14 +7,20 @@ descriptors.json whose `source_location` is
 the release's parts with anonymous S3 ListObjectsV2 over HTTPS (XML,
 paged), then for each part read its size, ETag and Last-Modified and the
 GeoParquet `geo` bbox from its footer (an 8-byte trailer range GET, then
-the footer range). The parts go into the descriptor's `pinned_assets` as
+the footer range). The parts go into the part index beside the bundle,
+engine/crates/carto-catalog/assets/overture-parts.json, keyed by
+descriptor id, as
 
     {"location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/<key>",
      "bytes": N, "sha256": null, "etag": "\\"…-N\\"", "last_modified": "…",
      "bbox": {"west": …, "south": …, "east": …, "north": …}}
 
 so the app's resolve_release knows every part and its extent offline and
-asks S3 only about the parts whose bbox meets the area. `sha256` stays
+asks S3 only about the parts whose bbox meets the area. The index is kept
+out of descriptors.json because the descriptor is what
+catalog.dataset.describe returns, and the assistant presents at most
+8192 bytes of a result; the catalog attaches the index as each
+descriptor's never-serialized `part_index` and shows only its summary. `sha256` stays
 null: S3 ETags of multipart objects are not content digests, and nothing
 downloads a whole part. The bbox is the part's own `geo` metadata, never
 computed here.
@@ -22,7 +28,7 @@ computed here.
 Standard library only. Network; never run by tests.
 
     python3 scripts/overture-parts.py --check   # the committed parts are what S3 lists now
-    python3 scripts/overture-parts.py --write   # rewrite pinned_assets (review the diff)
+    python3 scripts/overture-parts.py --write   # rewrite the part index (review the diff)
 """
 import argparse
 import concurrent.futures
@@ -37,6 +43,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "engine/crates/carto-catalog/assets/descriptors.json"
+INDEX = ROOT / "engine/crates/carto-catalog/assets/overture-parts.json"
 BUCKET = "overturemaps-us-west-2"
 BASE = f"https://{BUCKET}.s3.us-west-2.amazonaws.com"
 S3_NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
@@ -114,7 +121,7 @@ def prefix_of(descriptor):
 
 
 def pinned(bundle, only=None):
-    """Fresh pinned_assets per Overture descriptor id."""
+    """Fresh parts per Overture descriptor id."""
     out = {}
     for d in bundle["descriptors"]:
         if d["provider_id"] != "overture" or (only and d["id"] not in only):
@@ -140,26 +147,31 @@ def main(argv=None):
     mode.add_argument("--write", action="store_true")
     parser.add_argument("--dataset", action="append", help="only this descriptor id")
     args = parser.parse_args(argv)
-    text = BUNDLE.read_text()
-    bundle = json.loads(text)
-    if dump(bundle) != text:
-        raise SystemExit(f"{BUNDLE} is not in the canonical layout")
+    bundle = json.loads(BUNDLE.read_text())
+    text = INDEX.read_text()
+    index = json.loads(text)
+    if dump(index) != text:
+        raise SystemExit(f"{INDEX} is not in the canonical layout")
+    releases = {d["release"]["id"] for d in bundle["descriptors"] if d["provider_id"] == "overture"}
+    if releases != {index["release"]}:
+        raise SystemExit(f"{INDEX} is for release {index['release']}, the descriptors for {releases}")
     fresh = pinned(bundle, args.dataset)
     problems = []
     for d in bundle["descriptors"]:
         if d["id"] not in fresh:
             continue
+        committed_parts = index["parts"].get(d["id"], [])
         if args.write:
-            d["pinned_assets"] = fresh[d["id"]]
-        elif d["pinned_assets"] != fresh[d["id"]]:
-            committed = {a["location"] for a in d["pinned_assets"]}
+            index["parts"][d["id"]] = fresh[d["id"]]
+        elif committed_parts != fresh[d["id"]]:
+            committed = {a["location"] for a in committed_parts}
             live = {a["location"] for a in fresh[d["id"]]}
             problems.append(f"{d['id']}: committed parts differ from S3 "
                             f"({len(committed - live)} gone, {len(live - committed)} new, "
                             f"{len(committed & live)} listed in both)")
     if args.write:
-        BUNDLE.write_text(dump(bundle))
-        print(f"wrote {sum(len(v) for v in fresh.values())} parts into {BUNDLE}")
+        INDEX.write_text(dump(index))
+        print(f"wrote {sum(len(v) for v in fresh.values())} parts into {INDEX}")
         return 0
     for problem in problems:
         print(f"overture parts: {problem}", file=sys.stderr)

@@ -236,6 +236,17 @@
             }
           ],
           "default": null
+        },
+        "parts": {
+          "description": "A summary of [`part_index`](Self::part_index): what `describe`\nshows of a partitioned release instead of every part. `None` when\nthe descriptor has no part index. Derived when the catalog loads;\nnever read from `descriptors.json`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartIndexSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -759,6 +770,42 @@
       "required": [
         "zoom",
         "metres_per_pixel"
+      ]
+    },
+    "PartIndexSummary": {
+      "description": "What a descriptor's part index holds, in a few numbers.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "description": "Objects in the pinned release.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bytes": {
+          "description": "Their sizes summed; `None` when one is unknown.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bbox": {
+          "description": "The union of the parts' bboxes; `None` when one has none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "count"
       ]
     },
     "Area": {

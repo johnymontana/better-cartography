@@ -28,18 +28,11 @@ fn route(n: u32) -> String {
     format!("/{}", overture_fixture_key(n))
 }
 
-/// Whether DuckDB's httpfs can be loaded here; prints why not.
+/// Whether DuckDB's httpfs can be loaded here; reports a skip, or fails
+/// with `CARTO_REQUIRE_HTTPFS=1` (`make test`, CI).
 fn httpfs_available() -> bool {
-    match carto_data::provider_connection::ProviderConnection::open(
-        Arc::new(AtomicBool::new(false)),
-        Duration::from_secs(5),
-    ) {
-        Ok(_) => true,
-        Err(e) => {
-            eprintln!("skipped: DuckDB httpfs is not available here: {e}");
-            false
-        }
-    }
+    carto_data::provider_connection::for_test("overture", Arc::new(AtomicBool::new(false)))
+        .is_some()
 }
 
 fn manifest_groups(name: &str) -> Vec<serde_json::Value> {
@@ -304,7 +297,19 @@ fn overture_add_is_one_undo_step_with_snapshot() {
     assert_eq!(snapshot.resolved_assets.len(), 1);
     let asset = &snapshot.resolved_assets[0];
     assert_eq!(asset.location, server.url(&route(0)));
-    assert_eq!(asset.bytes, Some(footer + selected));
+    // The object's size identifies the part; what was read is the detail.
+    assert_eq!(asset.bytes, Some(fixtures::manifest().outputs[PART0].bytes));
+    assert_eq!(
+        snapshot.delivered_detail.as_deref(),
+        Some(
+            format!(
+                "source features as published, not generalized; {} bytes read \
+                 (the footers and the chosen row groups, as declared)",
+                footer + selected
+            )
+            .as_str()
+        )
+    );
     assert_eq!(asset.sha256, None);
     assert_eq!(asset.etag.as_deref(), Some(ETAG0));
     assert!(asset.bbox.is_some());
@@ -590,9 +595,10 @@ fn overture_base_url_override_is_explicit_and_reversible() {
     s.set_catalog_overture_base_url(Some("http://127.0.0.1:9"))
         .unwrap();
     let d = s.catalog().describe(DATASET).unwrap();
-    assert_eq!(d.pinned_assets.len(), 2);
+    assert_eq!(d.part_index.len(), 2);
+    assert_eq!(d.parts.unwrap().count, 2);
     assert!(
-        d.pinned_assets[0]
+        d.part_index[0]
             .location
             .starts_with("http://127.0.0.1:9/release/2026-09-23.1/")
     );
@@ -600,16 +606,13 @@ fn overture_base_url_override_is_explicit_and_reversible() {
     s.set_catalog_natural_earth_base_url(Some("http://127.0.0.1:9"))
         .unwrap();
     // Natural Earth's override rebuilds from the bundled catalog.
-    assert_eq!(
-        s.catalog().describe(DATASET).unwrap().pinned_assets.len(),
-        16
-    );
+    assert_eq!(s.catalog().describe(DATASET).unwrap().part_index.len(), 16);
     s.set_catalog_overture_base_url(Some("http://127.0.0.1:9"))
         .unwrap();
     s.set_catalog_overture_base_url(None).unwrap();
     let d = s.catalog().describe(DATASET).unwrap();
     assert!(
-        d.pinned_assets[0]
+        d.part_index[0]
             .location
             .starts_with(carto_catalog::OVERTURE_HTTPS_BASE)
     );

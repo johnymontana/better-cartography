@@ -14,7 +14,11 @@
 //! The extension is the bundle's (`Contents/Resources/duckdb/<version>/
 //! <platform>/httpfs.duckdb_extension`, loaded by absolute path with
 //! unsigned extensions refused) or, in development and CI, DuckDB's per-user
-//! install, as spatial is.
+//! install. Opening never installs anything: a development build without
+//! the per-user extensions is refused with the remedy (`make
+//! duckdb-extensions`), so an acquisition contacts only the host its plan
+//! discloses. Tests that need httpfs use [`for_test`], which skips without
+//! it unless `CARTO_REQUIRE_HTTPFS=1` (`make test` and CI set it).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -118,6 +122,33 @@ impl std::fmt::Debug for ProviderConnection {
     }
 }
 
+/// Set to `1` to make tests that need httpfs fail, rather than skip, where
+/// it cannot be loaded.
+pub const REQUIRE_HTTPFS: &str = "CARTO_REQUIRE_HTTPFS";
+
+/// A provider connection for the test `name`, or `None` (reported as
+/// skipped on stderr) where httpfs cannot be loaded. With
+/// `CARTO_REQUIRE_HTTPFS=1` a missing httpfs fails the test instead, so a
+/// skip is never counted as a pass where the extension is expected.
+#[doc(hidden)]
+pub fn for_test(name: &str, cancel: Arc<AtomicBool>) -> Option<ProviderConnection> {
+    match ProviderConnection::open(cancel, Duration::from_secs(10)) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            if std::env::var_os(REQUIRE_HTTPFS).is_some_and(|v| v == "1") {
+                panic!("{name}: DuckDB httpfs is not available, and {REQUIRE_HTTPFS}=1: {e}");
+            }
+            use std::io::Write as _;
+            let _ = writeln!(
+                std::io::stderr(),
+                "skipped {name}: DuckDB httpfs is not available here (set \
+                 {REQUIRE_HTTPFS}=1 to fail instead): {e}"
+            );
+            None
+        }
+    }
+}
+
 /// Whether `httpfs` is loaded in `conn`'s database.
 pub fn httpfs_loaded(conn: &Connection) -> bool {
     conn.query_row(
@@ -145,17 +176,17 @@ impl ProviderConnection {
                 resources.load_httpfs(&conn)?;
             }
             None => {
-                // Development and CI: DuckDB's per-user install, as for
-                // spatial in `Database::open_in_memory`.
+                // Development and CI: DuckDB's per-user install, loaded but
+                // never installed here (no request to extensions.duckdb.org
+                // on an acquisition's path).
                 for extension in ["spatial", "httpfs"] {
-                    if conn.execute_batch(&format!("LOAD {extension};")).is_err() {
-                        conn.execute_batch(&format!("INSTALL {extension}; LOAD {extension};"))
-                            .map_err(|e| {
-                                DataError::Other(format!(
-                                    "could not load the DuckDB {extension} extension: {e}"
-                                ))
-                            })?;
-                    }
+                    conn.execute_batch(&format!("LOAD {extension};"))
+                        .map_err(|e| {
+                            DataError::Other(format!(
+                                "the DuckDB {extension} extension is not installed for this \
+                                 development build; run `make duckdb-extensions` once: {e}"
+                            ))
+                        })?;
                 }
             }
         }
@@ -446,17 +477,10 @@ mod tests {
     use carto_testkit::catalog::fixtures;
     use carto_testkit::catalog::server::{FaultServer, Resource};
 
-    /// The provider connection, or `None` (with a note) where httpfs is not
-    /// installed and cannot be: CI runners without access to
-    /// extensions.duckdb.org skip rather than pass by pretending.
+    /// The provider connection, or `None` where httpfs is not installed
+    /// ([`for_test`]: a failure with `CARTO_REQUIRE_HTTPFS=1`).
     fn open() -> Option<ProviderConnection> {
-        match ProviderConnection::open(Arc::new(AtomicBool::new(false)), Duration::from_secs(10)) {
-            Ok(c) => Some(c),
-            Err(e) => {
-                eprintln!("skipped: DuckDB httpfs is not available here: {e}");
-                None
-            }
-        }
+        for_test("provider_connection", Arc::new(AtomicBool::new(false)))
     }
 
     const ROUTE0: &str = "/release/2026-09-23.1/theme=places/type=place/part-0.parquet";
@@ -603,8 +627,7 @@ mod tests {
     #[test]
     fn cancel_stops_provider_reads() {
         let cancel = Arc::new(AtomicBool::new(false));
-        let Ok(provider) = ProviderConnection::open(cancel.clone(), Duration::from_secs(5)) else {
-            eprintln!("skipped: DuckDB httpfs is not available here");
+        let Some(provider) = for_test("cancel_stops_provider_reads", cancel.clone()) else {
             return;
         };
         cancel.store(true, Ordering::Release);

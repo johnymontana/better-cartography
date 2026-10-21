@@ -300,9 +300,9 @@ impl Provider for BundledProvider {
             Family::Overture => {
                 // Only the pinned parts' bboxes are known offline: they
                 // bound which parts the job reads, not how much of them.
-                let parts = descriptor.pinned_assets.len();
+                let parts = descriptor.part_index.len();
                 let meeting = descriptor
-                    .pinned_assets
+                    .part_index
                     .iter()
                     .filter(|a| a.bbox.is_none_or(|b| b.intersects(&area.bounds)))
                     .count();
