@@ -30,11 +30,17 @@
 //! what was delivered (#57 stores it on the layer).
 //!
 //! Only the providers in [`RUNNABLE_PROVIDERS`] run in this build: the
-//! loopback `fixture` provider and Natural Earth (#339), whose pinned files
-//! are read from raw.githubusercontent.com. Overture (#340), Copernicus
-//! (#353) and AWS Terrain Tiles (#352) are refused with
+//! loopback `fixture` provider, Natural Earth (#339), whose pinned files
+//! are read from raw.githubusercontent.com, and Copernicus GLO-30 (#353),
+//! whose 1° tiles become a terrain layer ([`terrain`]). Overture (#340) and
+//! AWS Terrain Tiles (#352) are refused with
 //! [`AcquisitionFailure::ProviderUnavailable`] naming the issue that adds
 //! them, before any request is sent.
+//!
+//! An elevation dataset's working copy is a terrain import instead of a
+//! vector one ([`Working::Terrain`]): captured at begin with the same
+//! checks, prepared off the lock at `clip_write` as a managed copy of the
+//! area's tiles, and committed as the same one Undo step.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -49,29 +55,43 @@ use carto_catalog::{
 use serde::Serialize;
 
 use crate::jobs::{JobRequest, JobSpec, JobTicket, Started};
+use crate::terrain::{
+    INITIAL_MAP_SCALE_DENOMINATOR, PreparedTerrainImport, TerrainGridRequest,
+    TerrainImportSnapshot, TerrainImportSpec, TerrainReadControl, initial_preprocessing,
+};
 use crate::{
-    JobHandle, JobId, LayerSummary, PreparedVectorImport, Session, SessionError, ValidationProblem,
-    VectorImportSnapshot,
+    JobHandle, JobId, LayerSummary, PreparedVectorImport, Session, SessionError,
+    TerrainSourceOwnership, ValidationProblem, VectorImportSnapshot,
 };
 
+mod copernicus;
+#[cfg(test)]
+mod copernicus_tests;
 #[cfg(test)]
 mod credential_tests;
 #[cfg(test)]
 mod natural_earth_tests;
 mod pinned_files;
 mod runner;
+mod terrain;
 #[cfg(test)]
 mod tests;
 
 use runner::{AcquisitionRunner, Delivered, StageContext};
+use terrain::TerrainRunner;
 
 /// The capability row and job operation id.
 pub const ACQUISITION_OPERATION: &str = "catalog.acquisition.run";
 
 /// The providers whose plans run in this build: the loopback fixture and
-/// Natural Earth (#339), both on the pinned-files runner. The others add a
-/// runner of their own and their id here.
-pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &["fixture", "natural-earth"];
+/// Natural Earth (#339), both on the pinned-files runner, and Copernicus
+/// (#353) on the terrain runner. The others add a runner of their own and
+/// their id here, one per line.
+pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &["fixture", "natural-earth", "copernicus"];
+
+/// The terrain import budget of an elevation acquisition (as
+/// `terrain.layer.import`'s).
+const TERRAIN_BUDGET: u64 = 128 * 1024 * 1024;
 
 /// Bounds on one acquisition.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,13 +252,30 @@ pub struct AcquisitionSnapshot {
     cancel: Arc<AtomicBool>,
     plan: AcquisitionPlan,
     descriptor: DatasetDescriptor,
-    runner: &'static dyn AcquisitionRunner,
-    vector: VectorImportSnapshot,
+    runner: Runner,
+    working: Working,
     options: AcquisitionOptions,
     basis: Basis,
     /// The plan's profile's secret, resolved at begin (#338); only
     /// `StageContext::bearer_for` hands it out.
     credential: Option<crate::Secret>,
+    /// The tile index the plan's provider planned from (#353).
+    tile_index: Option<Arc<carto_catalog::CopernicusTileIndex>>,
+}
+
+/// The working copy an acquisition writes: a vector import, or a terrain
+/// import for an elevation dataset (#353).
+enum Working {
+    Vector(VectorImportSnapshot),
+    Terrain(TerrainImportSnapshot),
+}
+
+/// [`Working`], prepared. One per job and moved, not stored in bulk, so
+/// the size difference of its variants does not matter.
+#[allow(clippy::large_enum_variant)]
+enum PreparedWorking {
+    Vector(PreparedVectorImport),
+    Terrain(PreparedTerrainImport),
 }
 
 impl std::fmt::Debug for AcquisitionSnapshot {
@@ -258,7 +295,7 @@ pub struct PreparedAcquisition {
     job: JobHandle,
     cancel: Arc<AtomicBool>,
     plan: AcquisitionPlan,
-    vector: PreparedVectorImport,
+    working: PreparedWorking,
     snapshot: SourceSnapshot,
     duplicate_ids: Vec<String>,
     hook: Option<Arc<dyn Fn(Stage) + Send + Sync>>,
@@ -298,10 +335,31 @@ fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
     }
 }
 
-/// The runner for a plan's stage list (ADR 0014's table).
-fn runner_for(stages: &[Stage]) -> Option<&'static dyn AcquisitionRunner> {
-    let pinned: &'static dyn AcquisitionRunner = &pinned_files::PinnedFilesRunner;
-    (stages == pinned.stages()).then_some(pinned)
+/// A runner: one that writes a vector working copy, or a terrain one.
+#[derive(Clone, Copy)]
+enum Runner {
+    Vector(&'static dyn AcquisitionRunner),
+    Terrain(&'static dyn TerrainRunner),
+}
+
+impl Runner {
+    fn stages(&self) -> &'static [Stage] {
+        match self {
+            Runner::Vector(r) => r.stages(),
+            Runner::Terrain(r) => r.stages(),
+        }
+    }
+}
+
+/// The runner for a plan (ADR 0014's table): by provider, one arm each,
+/// then checked against the plan's stage list; `None` when the stages are
+/// not the runner's.
+fn runner_for(provider_id: &str, stages: &[Stage]) -> Option<Runner> {
+    let runner = match provider_id {
+        "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
+        _ => Runner::Vector(&pinned_files::PinnedFilesRunner),
+    };
+    (stages == runner.stages()).then_some(runner)
 }
 
 impl Session {
@@ -391,6 +449,53 @@ impl Session {
         Ok(())
     }
 
+    /// The bundled catalog with Copernicus GLO-30's tiles read from
+    /// `base_url` (`http://127.0.0.1:PORT`, serving `<name>/<name>.tif`)
+    /// instead of copernicus-dem-30m.s3.amazonaws.com, through
+    /// [`carto_catalog::copernicus_rebased`]: release, licence, elevation
+    /// facts and the tile index are kept. `None` restores the bundled
+    /// catalog. Tests and `carto catalog add --copernicus-base-url` only;
+    /// never a default. Like the other overrides it rebuilds from the
+    /// bundled catalog, so the last call wins.
+    pub fn set_catalog_copernicus_base_url(
+        &mut self,
+        base_url: Option<&str>,
+    ) -> Result<(), SessionError> {
+        let Some(base_url) = base_url else {
+            self.acquisition_catalog = None;
+            return Ok(());
+        };
+        if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+            return Err(SessionError::Other(
+                "the Copernicus base URL must be http(s)".into(),
+            ));
+        }
+        let rebased = carto_catalog::copernicus_rebased(base_url)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        self.replace_catalog_provider(Box::new(rebased))
+    }
+
+    /// The bundled catalog with the provider of `provider`'s id replaced
+    /// (tests: a rebased provider with its own tile index).
+    pub(crate) fn replace_catalog_provider(
+        &mut self,
+        provider: Box<dyn carto_catalog::Provider>,
+    ) -> Result<(), SessionError> {
+        let bundled = Catalog::from_json(carto_catalog::BUNDLED_DESCRIPTORS)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        let cached_on = bundled.cached_on().to_string();
+        let mut providers: Vec<_> = bundled
+            .into_providers()
+            .into_iter()
+            .filter(|p| p.id() != provider.id())
+            .collect();
+        providers.push(provider);
+        let catalog = Catalog::from_providers(providers, cached_on)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        self.acquisition_catalog = Some(Arc::new(catalog));
+        Ok(())
+    }
+
     /// Ask every live `catalog.acquisition.run` job to stop, as Cancel
     /// does: its download stops at the next chunk or callback and nothing
     /// is published. Called when the document closes (the window's close
@@ -465,7 +570,27 @@ impl Session {
         }
         let (descriptor, runner) = self.check_plan(&plan)?;
         let credential = self.plan_credential(&plan, &descriptor)?;
-        let cancel = Arc::new(AtomicBool::new(false));
+        let (working, cancel) = match runner {
+            Runner::Vector(_) => (
+                Working::Vector(self.snapshot_vector_import(
+                    std::path::Path::new("acquisition"),
+                    Some(&plan.layer_name),
+                )?),
+                Arc::new(AtomicBool::new(false)),
+            ),
+            Runner::Terrain(_) => {
+                let control = TerrainReadControl::new(TERRAIN_BUDGET)?;
+                // One flag: Cancel reaches the download and the terrain read.
+                let cancel = control.cancellation_token().clone();
+                let snapshot =
+                    self.snapshot_terrain_import_unrecorded(self.terrain_spec(&plan)?, control)?;
+                (Working::Terrain(snapshot), cancel)
+            }
+        };
+        let tile_index = self
+            .catalog()
+            .provider(&plan.provider_id)
+            .and_then(|p| p.tile_index());
         let flag = cancel.clone();
         let mut spec = JobSpec::import(ACQUISITION_OPERATION, request)
             .labelled(format!("Adding {}", plan.layer_name))
@@ -473,8 +598,6 @@ impl Session {
         if inline {
             spec = spec.run_inline();
         }
-        let vector = self
-            .snapshot_vector_import(std::path::Path::new("acquisition"), Some(&plan.layer_name))?;
         let job = match self.register_job_with_read_cancellation(spec, &cancel)? {
             JobTicket::New(handle) => handle,
             JobTicket::Existing(record) => return Ok(Started::Existing(record)),
@@ -484,7 +607,7 @@ impl Session {
             cancel,
             descriptor,
             runner,
-            vector,
+            working,
             options,
             basis: Basis {
                 document_id: self.document_id(),
@@ -492,7 +615,50 @@ impl Session {
             },
             plan,
             credential,
+            tile_index,
         }))
+    }
+
+    /// The terrain import an elevation acquisition prepares (#353): a
+    /// managed copy, gridded at the source's native resolution in the first
+    /// projected metric CRS the projection suggestions give for the area
+    /// (refused when there is none), at the map's scale now; its sources
+    /// are the tiles, filled in after the download.
+    fn terrain_spec(&self, plan: &AcquisitionPlan) -> Result<TerrainImportSpec, SessionError> {
+        let crs = terrain::processing_crs_for(&plan.area.bounds).ok_or_else(|| {
+            problem(
+                "/plan/area",
+                "unsupported",
+                "no projected metric CRS suits this area for terrain processing; choose a \
+                 smaller area",
+            )
+        })?;
+        let resolution_m = self
+            .catalog()
+            .describe(&plan.dataset_id)
+            .and_then(|d| d.elevation.as_ref())
+            .and_then(|e| e.native_resolution_m)
+            .unwrap_or(30.0);
+        let map_scale_denominator = self
+            .host_context()
+            .map(|h| h.canvas_size)
+            .filter(|(w, h)| *w > 0 && *h > 0)
+            .map(|(w, h)| self.view_scale_denominator(w, h))
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .unwrap_or(INITIAL_MAP_SCALE_DENOMINATOR);
+        Ok(TerrainImportSpec {
+            sources: Vec::new(),
+            ownership: TerrainSourceOwnership::ManagedCopy,
+            processing: TerrainGridRequest::SourceExtent {
+                crs: carto_core::Crs::parse_auth_string(&crs),
+                resolution_m,
+            },
+            preprocessing: initial_preprocessing(),
+            map_scale_denominator,
+            pipeline: None,
+            parent: None,
+            index: None,
+        })
     }
 
     /// The secret of the plan's profile, resolved now, under the lock and
@@ -531,7 +697,7 @@ impl Session {
     fn check_plan(
         &self,
         plan: &AcquisitionPlan,
-    ) -> Result<(DatasetDescriptor, &'static dyn AcquisitionRunner), SessionError> {
+    ) -> Result<(DatasetDescriptor, Runner), SessionError> {
         let recomputed = carto_catalog::plan_id(
             &plan.dataset_id,
             &plan.release.id,
@@ -591,7 +757,7 @@ impl Session {
             }
             .into());
         }
-        let runner = runner_for(&plan.stages).ok_or_else(|| {
+        let runner = runner_for(&plan.provider_id, &plan.stages).ok_or_else(|| {
             SessionError::from(AcquisitionFailure::ProviderUnavailable {
                 owner: owner.into(),
             })
@@ -611,7 +777,7 @@ impl Session {
             job,
             cancel,
             plan,
-            vector,
+            working,
             snapshot,
             duplicate_ids,
             hook,
@@ -642,17 +808,25 @@ impl Session {
             Ok(())
         };
         if let Err(error) = checked {
-            drop(vector);
+            drop(working);
             return job.finish(Err(error), Vec::new(), None);
         }
         // The layer carries its source record (#57) in the same Undo step.
-        let mut vector = vector;
-        match serde_json::to_value(&snapshot) {
-            Ok(snapshot) => vector.set_layer_source(carto_core::LayerSource::Catalog { snapshot }),
-            Err(error) => return job.finish(Err(error.into()), Vec::new(), None),
-        }
-        let label = format!("Add “{}”", plan.layer_name);
-        let result = self.commit_vector_import_as(vector, label);
+        let result = match working {
+            PreparedWorking::Vector(mut vector) => match serde_json::to_value(&snapshot) {
+                Ok(value) => {
+                    vector.set_layer_source(carto_core::LayerSource::Catalog { snapshot: value });
+                    let label = format!("Add “{}”", plan.layer_name);
+                    self.commit_vector_import_as(vector, label)
+                }
+                Err(error) => Err(error.into()),
+            },
+            // The terrain store holds its own copy of every tile; the staged
+            // downloads are dropped only after the commit.
+            PreparedWorking::Terrain(prepared) => {
+                terrain::commit_terrain_acquisition(self, prepared, &snapshot, &plan.layer_name)
+            }
+        };
         drop(_staging);
         let outcome = result.map(|layer| AcquisitionOutcome {
             job_id: job.id().clone(),
@@ -705,10 +879,11 @@ impl AcquisitionSnapshot {
             plan,
             descriptor,
             runner,
-            vector,
+            working,
             options,
             basis,
             credential,
+            tile_index,
         } = self;
         let flag = cancel.clone();
         if let Err(error) = job.start_unless_cancelled(&move || flag.load(Ordering::Acquire)) {
@@ -744,11 +919,37 @@ impl AcquisitionSnapshot {
             reached: Vec::new(),
             credential: credential.as_ref(),
             credential_host: &descriptor.network.destination_host,
+            progress_offset: 0,
+            progress_total: None,
+            tile_index,
         };
         let result = (|| {
-            let delivered = runner.run(&plan, &descriptor, &mut cx)?;
-            cx.enter(Stage::ClipWrite)?;
-            let written = write_working_copy(&plan, &descriptor, vector, delivered, &cx)?;
+            let written = match (runner, working) {
+                (Runner::Vector(runner), Working::Vector(vector)) => {
+                    let delivered = runner.run(&plan, &descriptor, &mut cx)?;
+                    cx.enter(Stage::ClipWrite)?;
+                    let (prepared, snapshot, duplicate_ids) =
+                        write_working_copy(&plan, &descriptor, vector, delivered, &cx)?;
+                    (PreparedWorking::Vector(prepared), snapshot, duplicate_ids)
+                }
+                (Runner::Terrain(runner), Working::Terrain(terrain)) => {
+                    let delivered = runner.run(&plan, &descriptor, &mut cx)?;
+                    cx.enter(Stage::ClipWrite)?;
+                    let (prepared, snapshot) = terrain::prepare_terrain_working_copy(
+                        &plan,
+                        &descriptor,
+                        terrain,
+                        delivered,
+                        &cx,
+                    )?;
+                    (PreparedWorking::Terrain(prepared), snapshot, Vec::new())
+                }
+                _ => {
+                    return Err(SessionError::Other(
+                        "the acquisition's runner and working copy disagree".into(),
+                    ));
+                }
+            };
             if cx.cancelled() {
                 return Err(SessionError::Cancelled);
             }
@@ -756,11 +957,11 @@ impl AcquisitionSnapshot {
         })();
         drop(cx);
         match result {
-            Ok((prepared, snapshot, duplicate_ids)) => Ok(PreparedAcquisition {
+            Ok((working, snapshot, duplicate_ids)) => Ok(PreparedAcquisition {
                 job,
                 cancel,
                 plan,
-                vector: prepared,
+                working,
                 snapshot,
                 duplicate_ids,
                 hook: options.stage_hook.clone(),
@@ -916,7 +1117,7 @@ pub(crate) fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
 }
 
 /// Today in UTC, `YYYY-MM-DD`.
-fn utc_today() -> String {
+pub(crate) fn utc_today() -> String {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());

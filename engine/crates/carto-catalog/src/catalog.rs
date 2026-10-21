@@ -251,6 +251,14 @@ impl Catalog {
         })
     }
 
+    /// The provider of `id`.
+    pub fn provider(&self, id: &str) -> Option<&dyn Provider> {
+        self.providers
+            .iter()
+            .find(|p| p.id() == id)
+            .map(|p| p.as_ref())
+    }
+
     pub fn describe(&self, id: &str) -> Option<&DatasetDescriptor> {
         self.find(id).map(|(_, d)| d)
     }

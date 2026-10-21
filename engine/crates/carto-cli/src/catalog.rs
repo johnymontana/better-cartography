@@ -134,6 +134,12 @@ pub(crate) enum CatalogAction {
         /// --fixture-base-url's catalog when both are given.
         #[arg(long, hide = true)]
         natural_earth_base_url: Option<String>,
+        /// Read Copernicus GLO-30's tiles from this URL
+        /// (`<url>/<name>/<name>.tif`) instead of
+        /// copernicus-dem-30m.s3.amazonaws.com; for testing acquisition on
+        /// loopback. The last of the --*-base-url catalogs wins.
+        #[arg(long, hide = true)]
+        copernicus_base_url: Option<String>,
     },
     /// The source record of a layer added from the catalog (#57): `layer`,
     /// `provider`, `dataset`, `release`, `plan`, `requested area`,
@@ -245,6 +251,9 @@ impl StageLines {
         if stage == "download" {
             let total = total.map_or_else(|| "unknown".to_string(), |t| t.to_string());
             format!("stage {stage} {done}/{total} bytes")
+        } else if stage == "list_tiles" {
+            let total = total.map_or_else(|| "unknown".to_string(), |t| t.to_string());
+            format!("stage {stage} {done}/{total} tiles")
         } else {
             format!("stage {stage}")
         }
@@ -314,6 +323,7 @@ pub(crate) fn add(
         json,
         fixture_base_url,
         natural_earth_base_url,
+        copernicus_base_url,
     } = action
     else {
         unreachable!("add runs CatalogAction::Add")
@@ -328,6 +338,11 @@ pub(crate) fn add(
         session
             .set_catalog_natural_earth_base_url(Some(url))
             .context("rebasing Natural Earth")?;
+    }
+    if let Some(url) = &copernicus_base_url {
+        session
+            .set_catalog_copernicus_base_url(Some(url))
+            .context("rebasing Copernicus")?;
     }
     load_credentials(&mut session)?;
     let plan: AcquisitionPlan = match (plan, dataset_id) {
@@ -924,6 +939,20 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
         ),
         format!("stages {}", stages.join(", ")),
     ];
+    // A tiled source's tile count (#353), after the other estimates.
+    if let Some(tiles) = &e.tiles {
+        let at = out
+            .iter()
+            .position(|l| l.starts_with("requests "))
+            .map_or(out.len(), |i| i + 1);
+        out.insert(
+            at,
+            format!(
+                "tiles {}",
+                estimate(tiles.value, tiles.reason.as_deref(), "")
+            ),
+        );
+    }
     // No blockers is not an acquisition: `carto catalog add` runs the plan
     // (a provider without a runner in this build refuses it, naming the
     // issue that adds it).
@@ -1302,6 +1331,89 @@ mod tests {
         assert_eq!(log.len(), 5, "one HEAD and four 256 KiB ranges");
         // Only loopback was contacted.
         assert_eq!(server.requests().len(), 5);
+    }
+
+    /// Copernicus GLO-30 on loopback (#353): `--copernicus-base-url` serves
+    /// the committed window of the pinned N46 E007 tile; the plan lists one
+    /// tile and no credentials, the job counts tiles then bytes, and one
+    /// terrain layer with its source is saved. Skipped when the window is
+    /// not fetched.
+    #[test]
+    fn catalog_cli_add_runs_copernicus_on_loopback() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/downloads/terrain/alps-mattertal.tif");
+        let Ok(bytes) = std::fs::read(&file) else {
+            eprintln!("skipped: {} is absent", file.display());
+            return;
+        };
+        let size = bytes.len();
+        let route = "/Copernicus_DSM_COG_10_N46_00_E007_00_DEM/\
+                     Copernicus_DSM_COG_10_N46_00_E007_00_DEM.tif";
+        let server = FaultServer::start();
+        server.set_resource(route, Resource::new(bytes, "\"glo30\"", "image/tiff"));
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("zermatt.bcarto");
+        let mut s = Session::new("Zermatt");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(7.52, 46.10, 7.62, 46.22))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let base = server.base_url();
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+        let out = lines(
+            action(&[
+                "add",
+                p,
+                "copernicus.glo-30",
+                "--copernicus-base-url",
+                &base,
+            ]),
+            open,
+        )
+        .unwrap();
+        let has = |prefix: &str| out.iter().any(|l| l.starts_with(prefix));
+        assert!(
+            has("source Copernicus DEM GLO-30 (copernicus.glo-30)"),
+            "{out:?}"
+        );
+        assert!(has("credentials none"), "{out:?}");
+        assert!(
+            has("tiles 1 (1° tiles the 2021 release has in the area)"),
+            "{out:?}"
+        );
+        assert!(has("download unknown: "), "{out:?}");
+        let job = out.iter().position(|l| l.starts_with("job ")).unwrap();
+        assert_eq!(
+            out[job + 1..job + 7],
+            [
+                "stage resolve_release".to_string(),
+                "stage list_tiles 1/1 tiles".to_string(),
+                format!("stage download {size}/{size} bytes"),
+                "stage verify".to_string(),
+                "stage clip_write".to_string(),
+                "stage add_layer".to_string(),
+            ],
+            "{out:?}"
+        );
+        assert!(out[job + 7].starts_with("added "), "{out:?}");
+        let reopened = crate::open_cli_session_in(&package, None).unwrap();
+        let layers = reopened.list_layers();
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].name, "Copernicus DEM GLO-30");
+        assert_eq!(layers[0].kind, "terrain");
+        let source = reopened.layer_source(&layers[0].id).unwrap().unwrap();
+        assert!(
+            source
+                .attribution_text
+                .unwrap()
+                .starts_with("produced using Copernicus WorldDEM-30")
+        );
+        // Only loopback was contacted: one HEAD, then 256 KiB ranges.
+        let log = server.requests();
+        assert_eq!(log[0].method, "HEAD");
+        assert_eq!(log.len(), 1 + size.div_ceil(256 * 1024));
     }
 
     /// `carto catalog source` and `sources` print the stored record of an

@@ -151,25 +151,25 @@ impl AcquisitionRunner for PinnedFilesRunner {
 }
 
 /// A file's size and validators, from its HEAD.
-struct Probe {
-    length: Option<u64>,
-    etag: Option<String>,
-    last_modified: Option<String>,
+pub(super) struct Probe {
+    pub(super) length: Option<u64>,
+    pub(super) etag: Option<String>,
+    pub(super) last_modified: Option<String>,
 }
 
-struct Downloaded {
-    asset: ResolvedAsset,
+pub(super) struct Downloaded {
+    pub(super) asset: ResolvedAsset,
 }
 
 /// Why a download stopped.
-enum Fetch {
+pub(super) enum Fetch {
     /// The file changed (a 412, another ETag or length): restart it.
     Changed,
     Failed(SessionError),
 }
 
 impl Fetch {
-    fn into_error(self) -> SessionError {
+    pub(super) fn into_error(self) -> SessionError {
         match self {
             Fetch::Failed(error) => error,
             Fetch::Changed => AcquisitionFailure::Transport {
@@ -193,13 +193,13 @@ impl From<AcquisitionFailure> for Fetch {
     }
 }
 
-struct Client<'a> {
-    credential: &'a CredentialRef,
+pub(super) struct Client<'a> {
+    pub(super) credential: &'a CredentialRef,
 }
 
 /// The name a downloaded file is staged under: the URL's last path
 /// segment, reduced to safe characters (GDAL and the table name read it).
-fn file_name(location: &str) -> String {
+pub(super) fn file_name(location: &str) -> String {
     let path = without_query(location);
     let last = path.rsplit('/').next().unwrap_or("");
     let safe: String = last
@@ -295,7 +295,7 @@ impl Client<'_> {
         }
     }
 
-    fn failed(location: &str, response: &HttpResponse) -> AcquisitionFailure {
+    pub(super) fn failed(location: &str, response: &HttpResponse) -> AcquisitionFailure {
         let what = match response.status {
             404 | 410 => "not found",
             500..=599 => "the server failed",
@@ -312,7 +312,11 @@ impl Client<'_> {
     /// 405, 501) is asked again with a one-byte range GET, the length read
     /// from its Content-Range; a 401/403 to that GET asks for the
     /// credential.
-    fn probe(&self, cx: &StageContext<'_>, location: &str) -> Result<Probe, SessionError> {
+    pub(super) fn probe(
+        &self,
+        cx: &StageContext<'_>,
+        location: &str,
+    ) -> Result<Probe, SessionError> {
         let response = self.send(cx, self.request(cx, location, 0), true)?;
         let (response, length) = if matches!(response.status, 403 | 405 | 501) {
             self.range_probe(cx, location)?
@@ -383,7 +387,7 @@ impl Client<'_> {
     }
 
     /// `download`: the whole file into `path`, in byte ranges.
-    fn download(
+    pub(super) fn download(
         &self,
         cx: &mut StageContext<'_>,
         location: &str,

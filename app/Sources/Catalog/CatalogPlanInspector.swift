@@ -98,10 +98,14 @@ struct CatalogPlanForm: View {
     }
 
     static func estimateRows(_ plan: CatalogAcquisitionPlan) -> [(title: String, value: String)] {
-        [("Features", CatalogText.features(plan.estimates.features)),
-         ("Download", CatalogText.estimate(plan.estimates.downloadBytes, unit: CatalogText.bytes)),
-         ("Project disk", CatalogText.estimate(plan.estimates.diskBytes, unit: CatalogText.bytes)),
-         ("Requests", CatalogText.estimate(plan.estimates.requests))]
+        var rows: [(title: String, value: String)] = []
+        // A tiled source (#353, #352) counts tiles first: board 14's "1 tile".
+        if let tiles = plan.estimates.tiles { rows.append(("Tiles", CatalogText.tiles(tiles))) }
+        rows += [("Features", CatalogText.features(plan.estimates.features)),
+                 ("Download", CatalogText.estimate(plan.estimates.downloadBytes, unit: CatalogText.bytes)),
+                 ("Project disk", CatalogText.estimate(plan.estimates.diskBytes, unit: CatalogText.bytes)),
+                 ("Requests", CatalogText.estimate(plan.estimates.requests))]
+        return rows
     }
 
     /// Every line the form shows, for tests and #362's summaries.

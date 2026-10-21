@@ -27,6 +27,19 @@ enum CatalogText {
         Self.estimate(estimate, suffix: estimate.value == 1 ? " feature" : " features")
     }
 
+    /// `1 tile · <reason>` (exact: a tile count is computed, not estimated).
+    static func tiles(_ estimate: CatalogEstimate) -> String {
+        guard let value = estimate.value else { return Self.estimate(estimate) }
+        let known = "\(value.formatted(.number)) \(value == 1 ? "tile" : "tiles")"
+        return nonEmpty(estimate.reason).map { "\(known) · \($0)" } ?? known
+    }
+
+    /// What a dataset delivers in the area: tiles for a tiled source,
+    /// else features.
+    static func inArea(_ estimates: CatalogEstimates) -> String {
+        estimates.tiles.map(tiles) ?? features(estimates.features)
+    }
+
     /// `checkedOn` is `.some(nil)` when the descriptor says the terms were
     /// not checked live, and `nil` when the caller does not know (a search
     /// hit carries no date), so nothing is claimed either way.

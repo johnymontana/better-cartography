@@ -1,0 +1,1 @@
+- Catalog: Copernicus DEM GLO-30 can be added for the map extent. The plan counts the area's 1° tiles offline from a bundled tile index and names open-ocean cells. The job lists, downloads and verifies the tiles, and adds one undoable terrain layer: a managed copy of the tiles cropped to the area, carrying its source record and attribution (#353).

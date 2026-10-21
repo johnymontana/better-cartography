@@ -74,6 +74,9 @@ pub struct Estimates {
     /// The working copy's size in the project.
     pub disk_bytes: Estimate<u64>,
     pub requests: Estimate<u64>,
+    /// 1° cells or zoom tiles the job will request; present only for tiled families.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiles: Option<Estimate<u64>>,
 }
 
 impl Estimates {
@@ -84,6 +87,7 @@ impl Estimates {
             download_bytes: Estimate::unknown(reason),
             disk_bytes: Estimate::unknown(reason),
             requests: Estimate::unknown(reason),
+            tiles: None,
         }
     }
 
@@ -92,6 +96,7 @@ impl Estimates {
             && self.download_bytes.is_explained()
             && self.disk_bytes.is_explained()
             && self.requests.is_explained()
+            && self.tiles.as_ref().is_none_or(Estimate::is_explained)
     }
 }
 

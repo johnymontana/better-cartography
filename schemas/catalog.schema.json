@@ -955,6 +955,17 @@
         },
         "requests": {
           "$ref": "#/$defs/Estimate"
+        },
+        "tiles": {
+          "description": "1° cells or zoom tiles the job will request; present only for tiled families.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Estimate"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,

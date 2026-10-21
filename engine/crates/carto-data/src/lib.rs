@@ -18,6 +18,7 @@ mod interrupt_guard;
 pub use import_diagnostics::{ImportDiagnostics, ImportWarning, ImportedGeometryFacts};
 pub mod pmtiles;
 pub mod raster;
+pub mod raster_crop;
 mod raster_pmtiles;
 pub mod runtime;
 mod sql_functions;

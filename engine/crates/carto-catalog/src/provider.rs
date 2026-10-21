@@ -21,7 +21,10 @@
 //! outside a bounded coverage is unsupported. Nothing here touches the
 //! network: plans are inspections.
 
+use std::sync::Arc;
+
 use crate::area::Area;
+use crate::copernicus::{COPERNICUS_MAX_TILES, CopernicusTileIndex, TileCell};
 use crate::descriptor::{Coverage, CredentialNeed, DatasetDescriptor, LicenceStatus};
 use crate::plan::{
     AcquisitionPlan, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,
@@ -46,6 +49,18 @@ pub trait Provider: Send + Sync {
     /// known offline; every estimate unknown with [`NO_AREA`] when `area` is
     /// `None`.
     fn estimate(&self, descriptor: &DatasetDescriptor, area: Option<&Area>) -> Estimates;
+
+    /// The 1° tile index a tiled provider plans from (Copernicus, #353),
+    /// so that its job requests exactly the tiles its plan listed; `None`
+    /// for a provider without one.
+    fn tile_index(&self) -> Option<Arc<CopernicusTileIndex>> {
+        None
+    }
+
+    /// Blockers specific to the family (tile caps, all-ocean areas); appended by the default plan.
+    fn extra_blockers(&self, _descriptor: &DatasetDescriptor, _area: &Area) -> Vec<Blocker> {
+        Vec::new()
+    }
 
     /// The plan for `request`, with `area` already frozen. The default sets
     /// the blockers from the licence, the credential and the coverage; a
@@ -91,6 +106,7 @@ pub trait Provider: Send + Sync {
                 reason: "the area is outside the dataset's coverage".into(),
             });
         }
+        blockers.extend(self.extra_blockers(descriptor, &area));
         let layer_name = request
             .layer_name
             .clone()
@@ -160,6 +176,8 @@ pub struct BundledProvider {
     id: String,
     family: Family,
     descriptors: Vec<DatasetDescriptor>,
+    /// The Copernicus tile index planned from; the bundled one when `None`.
+    tile_index: Option<Arc<CopernicusTileIndex>>,
 }
 
 impl BundledProvider {
@@ -171,8 +189,35 @@ impl BundledProvider {
             id,
             family,
             descriptors,
+            tile_index: None,
         })
     }
+
+    /// Plan Copernicus tiles from `index` instead of the bundled one.
+    pub(crate) fn set_tile_index(&mut self, index: Option<Arc<CopernicusTileIndex>>) {
+        self.tile_index = index;
+    }
+
+    fn tile_index(&self) -> &CopernicusTileIndex {
+        self.tile_index
+            .as_deref()
+            .unwrap_or_else(|| CopernicusTileIndex::bundled())
+    }
+}
+
+/// `N45_00_W030_00, N45_00_W029_00` for at most eight cells, then `+k more`.
+fn cell_names(cells: &[TileCell]) -> String {
+    const SHOWN: usize = 8;
+    let mut text = cells
+        .iter()
+        .take(SHOWN)
+        .map(TileCell::short_name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if cells.len() > SHOWN {
+        text.push_str(&format!(" +{} more", cells.len() - SHOWN));
+    }
+    text
 }
 
 impl Provider for BundledProvider {
@@ -264,28 +309,76 @@ impl Provider for BundledProvider {
                              cannot be counted",
                         ),
                     },
+                    tiles: None,
                 }
             }
-            Family::Copernicus => Estimates {
-                features: Estimate::unknown(
-                    "a raster has cells, not features; see requests for the tile count",
-                ),
-                download_bytes: Estimate::unknown(
-                    "tile sizes vary with the terrain; COG headers are read during the job",
-                ),
-                disk_bytes: Estimate::unknown(WORKING_COPY_UNKNOWN),
-                // The cell count bounds the tiles, not the requests: each
-                // tile is read with a header request and more for its data
-                // blocks, so the request count is unknown until the job.
-                requests: Estimate::unknown(format!(
-                    "at most {} 1° tiles touch the area (open-ocean cells have none); each is \
-                     read with several HTTPS byte-range requests, counted during the job",
-                    area.bounds.degree_cells()
-                )),
-            },
+            Family::Copernicus => {
+                let (present, no_tile) = self.tile_index().tiles_for(&area.bounds);
+                let release = &descriptor.release.id;
+                let mut tiles_reason = format!("1° tiles the {release} release has in the area");
+                if !no_tile.is_empty() {
+                    tiles_reason.push_str(&format!(
+                        "; no tile for {} (open ocean)",
+                        cell_names(&no_tile)
+                    ));
+                }
+                Estimates {
+                    features: Estimate::unknown(
+                        "a raster has cells, not features; see tiles for the tile count",
+                    ),
+                    // Only the job's HEADs measure the tiles; no size is
+                    // guessed here.
+                    download_bytes: Estimate::unknown(
+                        "tile sizes vary with the terrain (a full mountain tile is about 40 MB); \
+                         list_tiles measures each with a HEAD, and an add over the 256 MiB \
+                         download limit stops there, before any tile is downloaded",
+                    ),
+                    disk_bytes: Estimate::unknown(
+                        "the managed copy holds each tile cropped to the area; its size is \
+                         measured during the job",
+                    ),
+                    requests: Estimate::unknown(
+                        "one HEAD per tile, then one ranged GET per 256 KiB; sizes are measured \
+                         in list_tiles",
+                    ),
+                    tiles: Some(Estimate::known_with(present.len() as u64, tiles_reason)),
+                }
+            }
             Family::AwsTerrain => Estimates::unknown(
                 "the tile count depends on the zoom level, which #352 adds; no zoom is chosen",
             ),
+        }
+    }
+
+    fn tile_index(&self) -> Option<Arc<CopernicusTileIndex>> {
+        (self.family == Family::Copernicus).then(|| {
+            self.tile_index
+                .clone()
+                .unwrap_or_else(|| CopernicusTileIndex::shared().clone())
+        })
+    }
+
+    fn extra_blockers(&self, _descriptor: &DatasetDescriptor, area: &Area) -> Vec<Blocker> {
+        match self.family {
+            Family::Copernicus => {
+                let (present, _) = self.tile_index().tiles_for(&area.bounds);
+                let n = present.len() as u64;
+                if n == 0 {
+                    vec![Blocker::AreaUnsupported {
+                        reason: "no GLO-30 tile covers the area (open ocean)".into(),
+                    }]
+                } else if n > COPERNICUS_MAX_TILES {
+                    vec![Blocker::AreaUnsupported {
+                        reason: format!(
+                            "the area touches {n} tiles; this build adds at most \
+                             {COPERNICUS_MAX_TILES}"
+                        ),
+                    }]
+                } else {
+                    Vec::new()
+                }
+            }
+            Family::Overture | Family::NaturalEarth | Family::AwsTerrain => Vec::new(),
         }
     }
 }
