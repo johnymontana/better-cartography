@@ -168,6 +168,9 @@ struct CatalogDescriptorFacts: View {
             ("Geometry", d.geometry.title), ("Coverage", CatalogText.coverage(d.coverage)),
             ("Release", CatalogText.release(d.release)), ("Detail", d.detail ?? "Unknown · not in the descriptor"),
         ]
+        if let xyz = d.xyz, let row = CatalogText.resolutionByZoom(xyz) {
+            facts.append(("Resolution by zoom", row))
+        }
         if let e = d.elevation {
             facts += [
                 ("Surface", CatalogText.surface(e.surface)), ("Vertical", "\(e.verticalUnit) · \(e.verticalReference)"),

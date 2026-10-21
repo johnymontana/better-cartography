@@ -125,9 +125,12 @@ struct CatalogSearchModelTests {
         #expect(reason.hasPrefix("licence to check"))
         #expect(model.addDisabledReason == reason)
         #expect(!model.canAdd)
+        // A whole-world map extent at z13 is far more than 1024 tiles: the
+        // remedy is the reason, not a licence (#352 recorded its evidence).
         model.select("aws.terrain-tiles")
         await model.settle()
-        #expect(model.addDisabledReason?.hasPrefix("licence varies") == true)
+        #expect(model.addDisabledReason?.hasPrefix("area unsupported: the area needs") == true)
+        #expect(model.addDisabledReason?.contains("choose a smaller area or a lower zoom") == true)
         #expect(!model.canAdd)
     }
 

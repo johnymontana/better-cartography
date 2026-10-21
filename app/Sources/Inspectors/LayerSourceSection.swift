@@ -123,10 +123,11 @@ enum LayerSourceText {
     }
 
     /// `7 features · complete`, `… · partial: <missing>`, `… · unknown: <reason>`.
+    /// A raster has no feature count: its delivered detail stands instead.
     static func delivered(_ s: CatalogSourceSnapshot) -> String {
         let count = s.deliveredCount.map {
             "\(CatalogText.count($0)) \($0 == 1 ? "feature" : "features")"
-        } ?? "Uncounted features"
+        } ?? s.deliveredDetail ?? "Uncounted features"
         let completeness = switch s.completeness {
         case .complete: "complete"
         case .partial(let missing): "partial: \(missing)"

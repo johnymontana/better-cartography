@@ -59,12 +59,22 @@ enum CatalogText {
         Self.licence(status: licence.status, name: licence.name, checkedOn: .some(licence.checkedOn))
     }
 
-    /// `<id> (pinned)` or `<id> (unpinned)`, then `not verified live` when no
-    /// live check confirmed it.
+    /// `<id> (pinned)`, then `not verified live` when no live check confirmed
+    /// it; `No fixed release` when the data has none (#352), never a date.
     static func release(_ release: CatalogRelease) -> String {
-        var text = "\(release.id) (\(release.pinned ? "pinned" : "unpinned"))"
+        guard release.pinned else { return "No fixed release" }
+        var text = "\(release.id) (pinned)"
         if release.verifiedOn == nil { text += " · not verified live" }
         return text
+    }
+
+    /// `z10 152.87 m · … · z15 4.78 m per pixel at the equator`: the finest
+    /// six zooms of a tiled dataset (board 14's resolution row).
+    static func resolutionByZoom(_ xyz: CatalogXyzTiles) -> String? {
+        let levels = xyz.levels.sorted { $0.zoom < $1.zoom }.suffix(6)
+        guard !levels.isEmpty else { return nil }
+        let text = levels.map { "z\($0.zoom) \(String(format: "%.2f", $0.metresPerPixel)) m" }
+        return text.joined(separator: " · ") + " per pixel at the equator"
     }
 
     static func credential(_ credential: CatalogCredentialRef) -> String {
