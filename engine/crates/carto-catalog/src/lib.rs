@@ -29,6 +29,7 @@ mod connection;
 mod copernicus;
 mod descriptor;
 mod natural_earth;
+mod overture;
 mod plan;
 mod provider;
 mod snapshot;
@@ -53,6 +54,10 @@ pub use descriptor::{
 };
 pub use natural_earth::{
     NATURAL_EARTH_PROVIDER_ID, NATURAL_EARTH_RAW_BASE, NATURAL_EARTH_REV, natural_earth_rebased,
+};
+pub use overture::{
+    OVERTURE_HTTPS_BASE, OVERTURE_PROVIDER_ID, OVERTURE_RELEASE, overture_fixture_key,
+    overture_fixture_parts, overture_part_url, overture_rebased,
 };
 pub use plan::{
     AcquisitionPlan, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,

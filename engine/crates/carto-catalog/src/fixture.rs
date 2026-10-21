@@ -147,6 +147,7 @@ impl FixtureProvider {
                 sha256: Some(FIXTURE_ASSET_SHA256.into()),
                 etag: None,
                 last_modified: None,
+                bbox: None,
             }],
             Some(FIXTURE_FEATURE_COUNT),
         )

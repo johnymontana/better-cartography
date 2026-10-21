@@ -40,6 +40,10 @@ pub struct ResolvedAsset {
     pub sha256: Option<String>,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+    /// The lon/lat extent the object covers, when its metadata says
+    /// (an Overture part's GeoParquet `geo` bbox, #340); omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox: Option<GeographicBounds>,
 }
 
 /// The source record of one acquired layer.
