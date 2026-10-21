@@ -63,6 +63,7 @@ fn plan(s: &Session) -> AcquisitionPlan {
         clip: true,
         layer_name: None,
         credential: CredentialRef::None,
+        zoom: None,
     })
     .unwrap()
 }
@@ -227,6 +228,7 @@ fn an_area_without_features_adds_nothing() {
             clip: true,
             layer_name: None,
             credential: CredentialRef::None,
+            zoom: None,
         })
         .unwrap();
     assert!(plan.acquirable, "{:?}", plan.blockers);
@@ -552,6 +554,7 @@ fn plans_are_checked_before_anything_is_sent() {
             clip: true,
             layer_name: None,
             credential: CredentialRef::None,
+            zoom: None,
         })
         .unwrap();
     assert!(
@@ -571,6 +574,7 @@ fn plans_are_checked_before_anything_is_sent() {
                 clip: true,
                 layer_name: None,
                 credential: CredentialRef::None,
+                zoom: None,
             })
             .unwrap();
         assert!(plan.acquirable, "{id}");
@@ -946,6 +950,7 @@ impl ConformanceSubject for Subject {
                 clip: true,
                 layer_name: None,
                 credential: CredentialRef::None,
+                zoom: None,
             })
             .map_err(|e| Refusal {
                 reason: e.to_string(),

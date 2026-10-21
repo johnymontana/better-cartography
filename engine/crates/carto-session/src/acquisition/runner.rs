@@ -10,6 +10,7 @@
 //! their stage shapes.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -48,11 +49,12 @@ pub(crate) struct Delivered {
     pub completeness: Completeness,
 }
 
+
 /// The job, cancel flag, staging directory and limits a runner works with.
 /// Every stage boundary and every chunk checks for cancel.
 pub(crate) struct StageContext<'a> {
     pub(super) job: &'a JobHandle,
-    pub(super) cancel: &'a AtomicBool,
+    pub(super) cancel: &'a Arc<AtomicBool>,
     pub(super) staging: &'a Path,
     pub(super) limits: &'a AcquisitionLimits,
     pub(super) sleeper: &'a dyn Sleeper,
@@ -196,6 +198,12 @@ impl StageContext<'_> {
     /// without one.
     pub(crate) fn tile_index(&self) -> Option<&carto_catalog::CopernicusTileIndex> {
         self.tile_index.as_deref()
+    }
+
+    /// The job's cancel flag, for work that polls one of its own (the
+    /// terrain decoder's `TerrainReadControl`).
+    pub(crate) fn cancel_flag(&self) -> &Arc<AtomicBool> {
+        self.cancel
     }
 
     pub(crate) fn staging(&self) -> &Path {

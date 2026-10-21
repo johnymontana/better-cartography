@@ -31,11 +31,12 @@
 //!
 //! Only the providers in [`RUNNABLE_PROVIDERS`] run in this build: the
 //! loopback `fixture` provider, Natural Earth (#339), whose pinned files
-//! are read from raw.githubusercontent.com, and Copernicus GLO-30 (#353),
-//! whose 1° tiles become a terrain layer ([`terrain`]). Overture (#340) and
-//! AWS Terrain Tiles (#352) are refused with
+//! are read from raw.githubusercontent.com, Copernicus GLO-30 (#353),
+//! whose 1° tiles become a terrain layer ([`terrain`]), and AWS Terrain
+//! Tiles (#352), whose Terrarium tiles become one managed terrain layer
+//! through the same seam. Overture (#340) is refused with
 //! [`AcquisitionFailure::ProviderUnavailable`] naming the issue that adds
-//! them, before any request is sent.
+//! it, before any request is sent.
 //!
 //! An elevation dataset's working copy is a terrain import instead of a
 //! vector one ([`Working::Terrain`]): captured at begin with the same
@@ -74,6 +75,9 @@ mod natural_earth_tests;
 mod pinned_files;
 mod runner;
 mod terrain;
+mod terrain_tiles;
+#[cfg(test)]
+mod terrain_tiles_tests;
 #[cfg(test)]
 mod tests;
 
@@ -84,10 +88,16 @@ use terrain::TerrainRunner;
 pub const ACQUISITION_OPERATION: &str = "catalog.acquisition.run";
 
 /// The providers whose plans run in this build: the loopback fixture and
-/// Natural Earth (#339), both on the pinned-files runner, and Copernicus
-/// (#353) on the terrain runner. The others add a runner of their own and
-/// their id here, one per line.
-pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &["fixture", "natural-earth", "copernicus"];
+/// Natural Earth (#339), both on the pinned-files runner, Copernicus
+/// (#353) on the terrain runner and AWS Terrain Tiles (#352) on the
+/// terrain-tiles runner. The others add a runner of their own and their id
+/// here, one per line.
+pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
+    "fixture",
+    "natural-earth",
+    "copernicus",
+    "aws",
+];
 
 /// The terrain import budget of an elevation acquisition (as
 /// `terrain.layer.import`'s).
@@ -351,12 +361,15 @@ impl Runner {
     }
 }
 
-/// The runner for a plan (ADR 0014's table): by provider, one arm each,
-/// then checked against the plan's stage list; `None` when the stages are
-/// not the runner's.
-fn runner_for(provider_id: &str, stages: &[Stage]) -> Option<Runner> {
-    let runner = match provider_id {
+/// The runner for a plan's dataset (ADR 0014's table): by provider, one arm
+/// each, then checked against the plan's stage list; `None` when the stages
+/// are not the runner's. A tiled dataset (`xyz`, #352) runs on the
+/// terrain-tiles runner: Copernicus and AWS share a stage list, so dispatch
+/// cannot be by stages alone.
+fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner> {
+    let runner = match descriptor.provider_id.as_str() {
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
+        _ if descriptor.xyz.is_some() => Runner::Terrain(&terrain_tiles::TerrainTilesRunner),
         _ => Runner::Vector(&pinned_files::PinnedFilesRunner),
     };
     (stages == runner.stages()).then_some(runner)
@@ -447,6 +460,35 @@ impl Session {
             .map_err(|e| SessionError::Other(e.to_string()))?;
         self.acquisition_catalog = Some(Arc::new(catalog));
         Ok(())
+    }
+
+    /// The bundled catalog with AWS Terrain Tiles read from `base_url`
+    /// (`http://127.0.0.1:PORT`, serving `<z>/<x>/<y>.png`) instead of S3,
+    /// through [`carto_catalog::terrain_tiles_rebased`]; release, licence
+    /// and zoom range are kept. `None` restores the bundled catalog. Tests
+    /// and `carto catalog add --terrain-tiles-base-url` only; never a
+    /// default. Like the other overrides, the last call wins.
+    pub fn set_catalog_terrain_tiles_base_url(
+        &mut self,
+        base_url: Option<&str>,
+    ) -> Result<(), SessionError> {
+        self.set_catalog_terrain_tiles(base_url, None)
+    }
+
+    /// [`set_catalog_terrain_tiles_base_url`](Self::set_catalog_terrain_tiles_base_url)
+    /// with tiles of `tile_size` pixels (the committed fixture tiles are 16).
+    pub(crate) fn set_catalog_terrain_tiles(
+        &mut self,
+        base_url: Option<&str>,
+        tile_size: Option<u32>,
+    ) -> Result<(), SessionError> {
+        let Some(base_url) = base_url else {
+            self.acquisition_catalog = None;
+            return Ok(());
+        };
+        let rebased = carto_catalog::terrain_tiles_rebased(base_url, tile_size)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        self.replace_catalog_provider(Box::new(rebased))
     }
 
     /// The bundled catalog with Copernicus GLO-30's tiles read from
@@ -698,13 +740,7 @@ impl Session {
         &self,
         plan: &AcquisitionPlan,
     ) -> Result<(DatasetDescriptor, Runner), SessionError> {
-        let recomputed = carto_catalog::plan_id(
-            &plan.dataset_id,
-            &plan.release.id,
-            &plan.area,
-            plan.clip,
-            &plan.layer_name,
-        );
+        let recomputed = plan.expected_id();
         if plan.plan_id != recomputed {
             return Err(problem(
                 "/plan_id",
@@ -757,7 +793,7 @@ impl Session {
             }
             .into());
         }
-        let runner = runner_for(&plan.provider_id, &plan.stages).ok_or_else(|| {
+        let runner = runner_for(descriptor, &plan.stages).ok_or_else(|| {
             SessionError::from(AcquisitionFailure::ProviderUnavailable {
                 owner: owner.into(),
             })

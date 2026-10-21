@@ -13,6 +13,11 @@
 //! sources. The import copies each cropped file into the document's managed
 //! terrain store, so the layer works offline after save and Undo only
 //! removes the layer.
+//!
+//! A runner that decodes and mosaics its tiles itself (#352's Terrarium
+//! tiles) delivers one staged GeoTIFF with its grid
+//! ([`TerrainDelivered::mosaic`]); it is imported as one managed source on a
+//! processing grid of exactly its pixels.
 
 use std::path::PathBuf;
 
@@ -24,7 +29,9 @@ use carto_core::terrain::{TerrainAssumption, TerrainEncoding, TerrainProvenance,
 
 use super::runner::StageContext;
 use super::{AcquisitionFailure, utc_today};
-use crate::terrain::{PreparedTerrainImport, TerrainImportSnapshot, TerrainSourceRequest};
+use crate::terrain::{
+    PreparedTerrainImport, TerrainGridRequest, TerrainImportSnapshot, TerrainSourceRequest,
+};
 use crate::{LayerSummary, Session, SessionError};
 
 /// Source cells kept around the area on every side of a cropped tile: what
@@ -68,6 +75,24 @@ pub(crate) struct TerrainDelivered {
     pub completeness: Completeness,
     /// None for GeoTIFF (#353); Some(Terrarium) for #352.
     pub encoding: Option<TerrainEncoding>,
+    /// A runner that mosaicked and cropped its tiles itself (#352's
+    /// Terrarium tiles, decoded to one Float32 GeoTIFF): its one staged tile
+    /// is that file, imported on a processing grid of exactly its pixels so
+    /// nothing is resampled. `None` for per-tile sources (#353).
+    pub mosaic: Option<TerrainMosaic>,
+}
+
+/// The grid of a staged elevation mosaic (#352).
+pub(crate) struct TerrainMosaic {
+    pub horizontal_crs: carto_core::Crs,
+    /// The delivered pixel size, in metres of `horizontal_crs`.
+    pub resolution_m: f64,
+    /// `[min_x, min_y, max_x, max_y]` of the file's pixels.
+    pub bounds: [f64; 4],
+    /// Pixels across and down.
+    pub size: [u64; 2],
+    /// The lon/lat bounds of the pixels: the snapshot's delivered area.
+    pub lonlat: GeographicBounds,
 }
 
 fn verify(reason: impl Into<String>) -> SessionError {
@@ -115,6 +140,9 @@ pub(crate) fn prepare_terrain_working_copy(
     if delivered.tiles.is_empty() {
         return Err(verify("no elevation tile was delivered"));
     }
+    if delivered.mosaic.is_some() && delivered.tiles.len() != 1 {
+        return Err(verify("a mosaic is delivered as one staged file"));
+    }
     let crop_dir = cx.staging().join("cropped");
     std::fs::create_dir_all(&crop_dir).map_err(|error| SessionError::Write {
         path: crop_dir.clone(),
@@ -135,7 +163,14 @@ pub(crate) fn prepare_terrain_working_copy(
         if cx.cancelled() {
             return Err(SessionError::Cancelled);
         }
-        let (path, extent) = if plan.clip {
+        let (path, extent) = if let Some(mosaic) = &delivered.mosaic {
+            // Already cropped (with clip) to whole pixels by the runner.
+            let l = &mosaic.lonlat;
+            (
+                tile.path.clone(),
+                carto_core::Bbox::new(l.west, l.south, l.east, l.north),
+            )
+        } else if plan.clip {
             let a = &plan.area.bounds;
             let c = &tile.cell_bounds;
             let bounds = carto_core::Bbox::new(
@@ -179,6 +214,9 @@ pub(crate) fn prepare_terrain_working_copy(
         if metres {
             source.vertical_unit = Some(VerticalUnit::Metres);
         }
+        if let Some(mosaic) = &delivered.mosaic {
+            source.horizontal_crs = Some(mosaic.horizontal_crs.clone());
+        }
         source.provenance = TerrainProvenance {
             dataset: descriptor.id.clone(),
             provider: descriptor.provider_name.clone(),
@@ -204,12 +242,24 @@ pub(crate) fn prepare_terrain_working_copy(
         sources.push(source);
     }
     terrain.set_sources(sources);
+    if let Some(mosaic) = &delivered.mosaic {
+        terrain.set_processing(TerrainGridRequest::Explicit {
+            grid: carto_core::terrain::ProcessingGrid {
+                crs: mosaic.horizontal_crs.clone(),
+                origin: [mosaic.bounds[0], mosaic.bounds[3]],
+                resolution_m: mosaic.resolution_m,
+                width: mosaic.size[0],
+                height: mosaic.size[1],
+            },
+        });
+    }
     let prepared = terrain.prepare().map_err(|e| preparation_error(e, cx))?;
     if cx.cancelled() {
         return Err(SessionError::Cancelled);
     }
     let mut transformations = Vec::new();
-    if plan.clip {
+    // A mosaic's runner records its own crop.
+    if plan.clip && delivered.mosaic.is_none() {
         transformations.push(CROPPED_TO_AREA.to_string());
     }
     if !delivered.no_tile.is_empty() {

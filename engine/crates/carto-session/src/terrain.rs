@@ -368,6 +368,11 @@ impl TerrainImportSnapshot {
     pub(crate) fn set_sources(&mut self, sources: Vec<TerrainSourceRequest>) {
         self.spec.sources = sources;
     }
+    /// Replace the processing grid request (#352): a tiled acquisition
+    /// knows its exact pixel grid only after the mosaic is written.
+    pub(crate) fn set_processing(&mut self, processing: TerrainGridRequest) {
+        self.spec.processing = processing;
+    }
     /// Starts the import's job (stage `prepare`); a failure ends it.
     pub fn prepare(mut self) -> Result<PreparedTerrainImport, SessionError> {
         let job = self.job.take();

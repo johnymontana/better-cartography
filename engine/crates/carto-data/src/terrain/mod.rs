@@ -18,6 +18,9 @@ mod projection;
 mod provider;
 mod range_vsi;
 mod terrain_png;
+pub use terrain_png::{
+    TerrariumMosaic, TerrariumTile, decode_terrarium_tile, write_terrarium_mosaic,
+};
 mod util;
 pub mod vector_masks;
 

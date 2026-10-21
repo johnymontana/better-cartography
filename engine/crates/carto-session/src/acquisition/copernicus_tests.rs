@@ -64,6 +64,7 @@ fn plan_for(s: &Session, area: AreaKind) -> AcquisitionPlan {
         clip: true,
         layer_name: None,
         credential: CredentialRef::None,
+        zoom: None,
     })
     .unwrap()
 }
@@ -520,6 +521,7 @@ fn copernicus_without_clip_keeps_the_whole_tile() {
             clip: false,
             layer_name: Some("DEM".into()),
             credential: CredentialRef::None,
+            zoom: None,
         })
         .unwrap();
     let outcome = s

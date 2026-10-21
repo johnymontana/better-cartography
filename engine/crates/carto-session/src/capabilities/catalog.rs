@@ -161,6 +161,12 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::None,
                 "The new layer's name; default the dataset's title.",
             ),
+            opt(
+                "zoom",
+                ValueType::Integer,
+                Unit::None,
+                "Tile zoom of a tiled dataset (aws.terrain-tiles 0–15, default 13); refused for others.",
+            ),
         ],
         result: ValueType::Json {
             schema: "catalog.schema.json#/$defs/AcquisitionPlan",
@@ -184,6 +190,14 @@ pub(super) const ROWS: &[Capability] = &[
             "copernicus_all_ocean_area_is_blocked",
             "copernicus_tile_cap_is_a_blocker",
             "copernicus_index_lists_the_release",
+            "terrain_tile_levels_match_web_mercator",
+            "aws_terrain_tiles_card_says_no_fixed_release",
+            "xyz_range_counts_tiles_and_clamps_latitude",
+            "zoom_outside_range_or_on_untiled_dataset_is_invalid",
+            "plan_id_is_unchanged_without_zoom_and_changes_with_it",
+            "aws_plan_at_z13_counts_requests_and_bounds_bytes",
+            "too_many_tiles_blocks_with_remedy",
+            "catalog_acquisition_preview_passes_the_zoom",
         ],
         bindings: Bindings {
             session: &["Session.catalog_plan"],
@@ -256,6 +270,12 @@ pub(super) const ROWS: &[Capability] = &[
             "copernicus_fixture_tile_cancel_at_each_stage_commits_nothing",
             "copernicus_full_size_tiles_prepare_within_the_terrain_budget",
             "terrain_processing_crs_is_wgs84_utm_or_polar",
+            "terrain_tiles_add_is_one_undo_step_with_snapshot",
+            "terrain_tiles_corrupt_tile_fails_verify_and_adds_nothing",
+            "terrain_tiles_cancel_at_each_stage_commits_nothing",
+            "terrain_tiles_missing_tile_and_size_cap_fail_without_publishing",
+            "terrain_tiles_z1_tiles_mosaic_across_the_seam",
+            "catalog_cli_add_runs_terrain_tiles_on_loopback",
         ],
         bindings: Bindings {
             session: &[
@@ -268,6 +288,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.set_catalog_fixture_base_url",
                 "Session.set_catalog_natural_earth_base_url",
                 "Session.set_catalog_copernicus_base_url",
+                "Session.set_catalog_terrain_tiles_base_url",
             ],
             ffi: &[
                 "Engine.catalog_acquisition_run",
