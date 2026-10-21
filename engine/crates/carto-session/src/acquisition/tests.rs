@@ -640,6 +640,29 @@ fn plans_are_checked_before_anything_is_sent() {
     let mut edited = plan(&s);
     edited.destination.destination_host = "elsewhere.example".into();
     assert_eq!(problem(begin(edited)), ("/plan".into(), "mismatch".into()));
+    // A bundled provider still waiting for its runner is refused at begin,
+    // before anything is sent (the terrain lane updates this when #353 lands).
+    #[allow(clippy::single_element_loop)] // the terrain lanes append and remove rows
+    for (id, owner) in [("copernicus.glo-30", "#353")] {
+        let plan = s
+            .catalog_plan(PlanRequest {
+                dataset_id: id.into(),
+                area: AreaKind::CurrentView {
+                    extent: Bbox::new(VIEW[0], VIEW[1], VIEW[2], VIEW[3]),
+                },
+                clip: true,
+                layer_name: None,
+                credential: CredentialRef::None,
+            })
+            .unwrap();
+        assert!(plan.acquirable, "{id}");
+        match begin(plan) {
+            SessionError::Acquisition(AcquisitionFailure::ProviderUnavailable { owner: o }) => {
+                assert_eq!(o, owner, "{id}")
+            }
+            other => panic!("{id}: {other}"),
+        }
+    }
     // A dataset this session's catalog does not hold.
     let fixture = plan(&s);
     let mut bundled_only = Session::new("Bundled");

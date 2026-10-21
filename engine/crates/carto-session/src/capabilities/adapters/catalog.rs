@@ -679,23 +679,27 @@ mod tests {
             ("/plan", "blocked")
         );
         assert!(errors[0].message.contains("licence to check"));
-        // A provider whose runner is still to come is unavailable: the
-        // refusal the row maps (Natural Earth and Overture run since #339
-        // and #340; the terrain lane's providers name their issues).
-        let super::Reply::Outcome(outcome) = super::run_refusal(
-            crate::AcquisitionFailure::ProviderUnavailable {
-                owner: "#58".into(),
-            }
-            .into(),
-        )
-        .unwrap() else {
-            panic!("a refusal is an outcome")
+        // A provider whose runner is still to come is unavailable, and
+        // nothing is sent (Natural Earth and Overture run since #339 and
+        // #340; the terrain lane updates this when #353 lands).
+        let glo30 = {
+            let Outcome::Success { result, .. } = s.invoke(InvokeRequest::new(
+                "catalog.acquisition.preview",
+                json!({"dataset_id":"copernicus.glo-30","area":"map_extent"}),
+            )) else {
+                panic!("copernicus glo-30")
+            };
+            result
         };
+        let outcome = crate::capabilities::conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new(RUN, json!({"plan_id": glo30["plan_id"], "plan": glo30})),
+        );
         assert_eq!(
             outcome,
             Outcome::Unavailable {
                 state: "pending-adapter".into(),
-                owner: Some("#58".into()),
+                owner: Some("#353".into()),
                 milestone: None,
             }
         );
