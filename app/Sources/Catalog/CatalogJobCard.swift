@@ -48,7 +48,7 @@ struct CatalogJobCard: View {
                             Text(NetworkJobPresentation.stageTitle(stage)).font(.callout)
                                 .foregroundStyle(index <= job.currentStageIndex ? .primary : .tertiary)
                         }
-                        if stage == "download" && index == job.currentStageIndex && job.isLive {
+                        if (stage == "download" || stage == "list_tiles") && index == job.currentStageIndex && job.isLive {
                             Group {
                                 if let fraction = job.progress {
                                     ProgressView(value: fraction) { Text(job.detail).font(.caption).monospacedDigit() }

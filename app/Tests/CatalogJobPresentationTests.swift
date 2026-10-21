@@ -61,6 +61,18 @@ struct CatalogJobPresentationTests {
         #expect(failed.systemImage == "exclamationmark.triangle")
     }
 
+    @Test func listTilesShowsTilesThenDownloadShowsBytes() throws {
+        let tiled = ["resolve_release", "list_tiles", "download", "verify", "clip_write", "add_layer"]
+        let listing = try #require(NetworkJobPresentation(
+            record: record(.running, stage: "list_tiles", done: 1, total: 2), stages: tiled))
+        #expect(listing.detail == "Listing tiles · 1 of 2 tiles")
+        #expect(listing.currentStageIndex == 1 && listing.progress == 0.5)
+        let download = try #require(NetworkJobPresentation(
+            record: record(.running, stage: "download", done: 1_000, total: 41_776_750), stages: tiled))
+        #expect(download.detail.hasSuffix("of \(NetworkJobPresentation.bytes(41_776_750))"))
+        #expect(download.currentStageIndex == 2)
+    }
+
     @Test func everyEngineStageHasACardLine() {
         for stage in ["resolve_release", "read_footers", "list_tiles", "download", "verify", "clip_write", "add_layer"] {
             #expect(NetworkJobPresentation.stageTitle(stage) != stage, "\(stage)")

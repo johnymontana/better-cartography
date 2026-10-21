@@ -176,7 +176,7 @@ struct CatalogDescriptorFacts: View {
             ]
         }
         facts += [
-            ("In your area", plan.map { CatalogText.features($0.estimates.features) } ?? "Planning…"),
+            ("In your area", plan.map { CatalogText.inArea($0.estimates) } ?? "Planning…"),
             ("Download", plan.map { CatalogText.estimate($0.estimates.downloadBytes, unit: CatalogText.bytes) } ?? "Planning…"),
         ]
         return facts

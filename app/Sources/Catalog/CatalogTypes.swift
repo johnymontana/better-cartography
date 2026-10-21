@@ -437,6 +437,11 @@ struct CatalogEstimates: Codable, Equatable, Sendable {
     var downloadBytes: CatalogEstimate
     var diskBytes: CatalogEstimate
     var requests: CatalogEstimate
+    /// 1° cells or zoom tiles the job will request; only tiled sources
+    /// (#353, #352) have it.
+    /// Absent from the JSON for other sources (synthesized decoding reads
+    /// an optional with `decodeIfPresent`).
+    var tiles: CatalogEstimate?
 }
 
 struct CatalogSearchHit: Codable, Equatable, Identifiable, Sendable {

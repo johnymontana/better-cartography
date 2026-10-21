@@ -61,11 +61,14 @@ struct NetworkJobPresentation: Equatable {
             } else if stage == "download", let progress = record.progress {
                 let total = progress.total.map(Self.bytes) ?? "an unknown size"
                 detail = "\(name) · \(progress.done.formatted(.number)) of \(total)"
+            } else if stage == "list_tiles", let progress = record.progress, let total = progress.total {
+                // #353: one HEAD per tile; board 14's job shows tiles, then MB.
+                detail = "\(name) · \(progress.done.formatted(.number)) of \(total.formatted(.number)) tiles"
             } else {
                 detail = name
             }
             systemImage = "arrow.down.circle"
-            if stage == "download", let p = record.progress, let total = p.total, total > 0 {
+            if stage == "download" || stage == "list_tiles", let p = record.progress, let total = p.total, total > 0 {
                 progress = min(1, Double(p.done) / Double(total))
             } else {
                 progress = nil

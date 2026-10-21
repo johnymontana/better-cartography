@@ -73,9 +73,17 @@ struct CatalogPresentationTests {
         #expect(text.contains("Surface model (DSM): includes buildings and trees"))
         #expect(text.contains("metres · EGM2008"))
         #expect(text.contains("30 m"))
-        #expect(text.contains("2021 (pinned) · not verified live"))
-        #expect(text.contains("Unknown · a raster has cells, not features"))
+        // #353 verified the release live; the area's tiles come from the
+        // bundled index, not a feature count.
+        #expect(text.contains("Release: 2021 (pinned)\n"))
+        #expect(!text.contains("not verified live"))
+        let tiles = try #require(plan.estimates.tiles)
+        #expect(text.contains("In your area: \(CatalogText.tiles(tiles))"))
+        #expect(CatalogText.tiles(tiles).contains("1° tiles the 2021 release has in the area"))
         #expect(text.contains("s3://copernicus-dem-30m/"))
+        // Download bytes stay unknown: only the job's HEADs measure them.
+        #expect(text.contains("Download: Unknown · tile sizes vary with the terrain"))
+        #expect(!text.contains("14.8"))
         let ne = try CatalogJSON.decode(CatalogDatasetDescriptor.self,
             from: try engine.catalogDescribe(datasetId: "natural-earth.ne_110m_admin_0_countries"))
         let nePlan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: try engine.catalogPlan(
@@ -117,6 +125,40 @@ struct CatalogPresentationTests {
         for secret in ["api_key=", "apikey=", "token=", "Bearer ", "secret"] {
             #expect(!fixtureText.localizedCaseInsensitiveContains(secret))
         }
+    }
+
+    /// #353: a tiled source's plan leads its estimates with the tile count
+    /// (board 14's "1 tile"); an untiled one has no Tiles row, and an
+    /// unknown estimate keeps its reason.
+    @Test func estimateRowsShowTilesForATiledSource() throws {
+        let engine = Engine()
+        _ = try engine.setCrs(crs: "EPSG:4326")
+        try engine.setViewExtent(extent: ViewExtent(minX: 7.52, minY: 46.10, maxX: 7.62, maxY: 46.22))
+        let glo = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: try engine.catalogPlan(
+            requestJson: CatalogJSON.encodeText(CatalogPlanRequest(datasetId: "copernicus.glo-30", area: .mapExtent))))
+        let rows = CatalogPlanForm.estimateRows(glo)
+        #expect(rows.map(\.title) == ["Tiles", "Features", "Download", "Project disk", "Requests"])
+        #expect(rows[0].value.hasPrefix("1 tile · 1° tiles the 2021 release has in the area"))
+        #expect(rows[2].value.hasPrefix("Unknown · tile sizes vary with the terrain"))
+        #expect(rows[4].value.hasPrefix("Unknown · one HEAD per tile"))
+        _ = try render(CatalogPlanForm(plan: glo, layerName: .constant(nil), attributionRequired: true),
+                       width: 340, name: "plan-glo30")
+        let ne = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: try engine.catalogPlan(
+            requestJson: CatalogJSON.encodeText(CatalogPlanRequest(
+                datasetId: "natural-earth.ne_110m_admin_0_countries", area: .mapExtent))))
+        #expect(ne.estimates.tiles == nil)
+        #expect(CatalogPlanForm.estimateRows(ne).map(\.title) == ["Features", "Download", "Project disk", "Requests"])
+        // A plan from before #353 has no tiles field and still decodes.
+        var json = try JSONSerialization.jsonObject(with: Data(try engine.catalogPlan(
+            requestJson: CatalogJSON.encodeText(CatalogPlanRequest(datasetId: "copernicus.glo-30", area: .mapExtent))).utf8))
+            as? [String: Any] ?? [:]
+        var estimates = json["estimates"] as? [String: Any] ?? [:]
+        estimates.removeValue(forKey: "tiles")
+        json["estimates"] = estimates
+        let old = try CatalogJSON.decode(CatalogAcquisitionPlan.self,
+            from: String(decoding: try JSONSerialization.data(withJSONObject: json), as: UTF8.self))
+        #expect(old.estimates.tiles == nil)
+        #expect(CatalogText.inArea(old.estimates) == CatalogText.features(old.estimates.features))
     }
 
     @Test func footerSaysDescriptorsCachedWithTheBundleDate() throws {
