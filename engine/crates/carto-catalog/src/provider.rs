@@ -329,8 +329,9 @@ impl Provider for BundledProvider {
                     // Only the job's HEADs measure the tiles; no size is
                     // guessed here.
                     download_bytes: Estimate::unknown(
-                        "tile sizes vary with the terrain; each tile's size is measured by a \
-                         HEAD in list_tiles",
+                        "tile sizes vary with the terrain (a full mountain tile is about 40 MB); \
+                         list_tiles measures each with a HEAD, and an add over the 256 MiB \
+                         download limit stops there, before any tile is downloaded",
                     ),
                     disk_bytes: Estimate::unknown(
                         "the managed copy holds each tile cropped to the area; its size is \

@@ -24,9 +24,14 @@ pub const COPERNICUS_PROVIDER_ID: &str = "copernicus";
 /// Where the GLO-30 tiles are read from: `<base>/<name>/<name>.tif`.
 pub const COPERNICUS_GLO30_BASE: &str = "https://copernicus-dem-30m.s3.amazonaws.com";
 
-/// The most tiles one add downloads in this build. A full tile is about
-/// 40 MB, so the download cap (256 MiB) usually stops a large area first,
-/// from the sizes `list_tiles` measures.
+/// The most tiles one add downloads in this build. A full mountain tile is
+/// about 40 MB, so for such terrain the download cap (256 MiB, about six
+/// full tiles) stops a large area first, from the sizes `list_tiles`
+/// measures with HEADs and before any body is read; flatter and coastal
+/// tiles are far smaller, so no fixed tile count states that limit
+/// honestly. The terrain preparation itself is not the limit: sixteen
+/// full 3600 × 3600 tiles prepare within the 128 MiB terrain budget
+/// (`copernicus_full_size_tiles_prepare_within_the_terrain_budget`).
 pub const COPERNICUS_MAX_TILES: u64 = 16;
 
 /// The release the bundled index lists.

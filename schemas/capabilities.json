@@ -2072,7 +2072,11 @@
         "unknown_estimates_carry_reasons",
         "area_is_frozen_with_crs_and_axis_order",
         "catalog_cli_parses_and_prints_plan_fields",
-        "catalog_ffi_round_trips_engine_json"
+        "catalog_ffi_round_trips_engine_json",
+        "copernicus_plan_lists_tiles_offline",
+        "copernicus_all_ocean_area_is_blocked",
+        "copernicus_tile_cap_is_a_blocker",
+        "copernicus_index_lists_the_release"
       ],
       "bindings": {
         "session": [
@@ -2156,7 +2160,11 @@
         "copernicus_without_clip_keeps_the_whole_tile",
         "copernicus_base_url_override_is_explicit_and_reversible",
         "copernicus_crop_keeps_whole_source_pixels_and_their_values",
-        "catalog_cli_add_runs_copernicus_on_loopback"
+        "catalog_cli_add_runs_copernicus_on_loopback",
+        "copernicus_fixture_tile_add_undo_redo_and_reopen",
+        "copernicus_fixture_tile_cancel_at_each_stage_commits_nothing",
+        "copernicus_full_size_tiles_prepare_within_the_terrain_budget",
+        "terrain_processing_crs_is_wgs84_utm_or_polar"
       ],
       "bindings": {
         "session": [
@@ -2453,10 +2461,6 @@
         "search_explains_matches_and_lists_all_on_empty_text",
         "catalog_cli_parses_and_prints_plan_fields",
         "catalog_ffi_round_trips_engine_json",
-        "copernicus_plan_lists_tiles_offline",
-        "copernicus_all_ocean_area_is_blocked",
-        "copernicus_tile_cap_is_a_blocker",
-        "copernicus_index_lists_the_release",
         "copernicus_tile_names_at_the_edges"
       ],
       "bindings": {

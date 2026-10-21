@@ -258,16 +258,69 @@ pub(crate) fn commit_terrain_acquisition(
     )
 }
 
-/// The processing CRS of a terrain acquisition over `bounds`: the first
-/// projected CRS in metres that the projection suggestions offer for the
-/// area. `None` (refused, never a silent fallback) when there is none.
+/// The processing CRS of a terrain acquisition over `bounds`: the WGS 84
+/// UTM zone of the area's centre (EPSG:326zz north, 327zz south), or WGS 84
+/// polar stereographic (EPSG:3995, EPSG:3031) beyond UTM's ±84°. The tiles
+/// are WGS 84 lon/lat, so this is a projection with no datum shift and one
+/// coordinate operation. A national CRS on another datum (DHDN Gauss-Krüger
+/// around 10° E 50° N, the first local suggestion there) needs a datum
+/// transformation with several candidates, which terrain preparation
+/// refuses. `None` for invalid bounds (refused, never a silent fallback).
 pub(crate) fn processing_crs_for(bounds: &GeographicBounds) -> Option<String> {
-    let extent = carto_core::Bbox::new(bounds.west, bounds.south, bounds.east, bounds.north);
-    crate::projection::suggestions_for(Some(extent))
-        .into_iter()
-        .map(|s| s.crs)
-        .find(|crs| {
-            carto_data::generalization::linear_metres_per_unit(crs)
-                .is_some_and(|m| (m - 1.0).abs() < 1e-9)
+    let lon = (bounds.west + bounds.east) / 2.0;
+    let lat = (bounds.south + bounds.north) / 2.0;
+    if !(lon.is_finite() && lat.is_finite()) || !(-180.0..=180.0).contains(&lon) {
+        return None;
+    }
+    if lat > 84.0 {
+        return Some("EPSG:3995".into());
+    }
+    if lat < -80.0 {
+        return Some("EPSG:3031".into());
+    }
+    let zone = (((lon + 180.0) / 6.0).floor() as u32).min(59) + 1;
+    let hemisphere = if lat >= 0.0 { 326 } else { 327 };
+    Some(format!("EPSG:{hemisphere}{zone:02}"))
+}
+
+#[cfg(test)]
+mod processing_crs_tests {
+    use super::*;
+
+    fn crs(w: f64, s: f64, e: f64, n: f64) -> Option<String> {
+        processing_crs_for(&GeographicBounds {
+            west: w,
+            south: s,
+            east: e,
+            north: n,
         })
+    }
+
+    /// One WGS 84 projection per area, never a CRS on another datum.
+    #[test]
+    fn terrain_processing_crs_is_wgs84_utm_or_polar() {
+        // Germany: UTM 32N, not DHDN / 3-degree Gauss-Krüger (EPSG:5677).
+        assert_eq!(
+            crs(10.02, 50.02, 10.06, 50.06).as_deref(),
+            Some("EPSG:32632")
+        );
+        // Zermatt: UTM 32N, not CH1903+ / LV95.
+        assert_eq!(crs(7.52, 46.10, 7.62, 46.22).as_deref(), Some("EPSG:32632"));
+        assert_eq!(
+            crs(-122.5, 37.5, -122.0, 38.0).as_deref(),
+            Some("EPSG:32610")
+        );
+        assert_eq!(
+            crs(-70.0, -33.5, -69.5, -33.0).as_deref(),
+            Some("EPSG:32719")
+        );
+        assert_eq!(crs(179.5, 10.0, 180.0, 10.5).as_deref(), Some("EPSG:32660"));
+        assert_eq!(
+            crs(-180.0, 10.0, -179.5, 10.5).as_deref(),
+            Some("EPSG:32601")
+        );
+        assert_eq!(crs(10.0, 84.5, 11.0, 85.0).as_deref(), Some("EPSG:3995"));
+        assert_eq!(crs(10.0, -82.0, 11.0, -81.0).as_deref(), Some("EPSG:3031"));
+        assert_eq!(crs(f64::NAN, 0.0, 1.0, 1.0), None);
+    }
 }
