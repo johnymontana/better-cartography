@@ -168,7 +168,12 @@ impl ProviderConnection {
         let config = match &resources {
             Some(resources) => resources.config()?,
             None => crate::runtime::offline_config()?,
-        };
+        }
+        // A user's stored DuckDB secrets (~/.duckdb/stored_secrets) must
+        // never reach a provider: an unscoped `http` secret would add its
+        // bearer token or headers to every request, against the plan's
+        // "credentials: none" disclosure.
+        .with("allow_persistent_secrets", "false")?;
         let conn = Connection::open_in_memory_with_flags(config)?;
         match &resources {
             Some(resources) => {
@@ -450,6 +455,16 @@ impl ProviderConnection {
     pub fn has_httpfs(&self) -> bool {
         httpfs_loaded(&self.conn)
     }
+
+    /// A DuckDB setting's current value, for tests.
+    #[cfg(test)]
+    fn setting(&self, name: &str) -> String {
+        self.conn
+            .query_row("SELECT current_setting(?)::VARCHAR", [name], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    }
 }
 
 fn non_negative(url: &str, value: i64) -> Result<u64, DataError> {
@@ -489,6 +504,8 @@ mod tests {
     fn provider_connection_loads_httpfs_but_project_connections_do_not() {
         let Some(provider) = open() else { return };
         assert!(provider.has_httpfs());
+        // No stored secret can attach headers to a provider request.
+        assert_eq!(provider.setting("allow_persistent_secrets"), "false");
         let db = crate::Database::open_in_memory().unwrap();
         assert!(!httpfs_loaded(db.conn()), "a project connection has httpfs");
         for sql in [
