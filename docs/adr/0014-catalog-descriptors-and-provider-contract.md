@@ -149,7 +149,13 @@ required negative case), `natural-earth.ne_10m_admin_0_countries` and
 `ca96624a56bd078437bca8184e78163e5039ad19` with the SHA-256 `testdata/fetch.sh`
 verifies), `copernicus.glo-30` (DSM, metres, EGM2008, 30 m, 2021 release; licence and
 attribution from the 2026-10-11 review in `testdata/terrain/sources.json`) and
-`aws.terrain-tiles` (licence `varies`, no fixed release; #352 owns the evidence). The
+`aws.terrain-tiles` (no fixed release; Terrarium tiles z0–z15 by `xyz`, z13 by default).
+Its licence was `varies` until #352 recorded the evidence: the AWS Open Data Registry's
+`terrain-tiles.yaml` names the tilezen/joerd attribution page as the licence, the page
+pinned at commit `0b86765` matched master byte for byte on 2026-10-21, and its "Required
+attribution when using Mapzen's hosted service" block is the dataset's attribution, so
+the licence is `known` ("Mixed open sources (Terrain Tiles attribution)"). `varies`
+still blocks with `Blocker::LicenceVaries` for any dataset that has it. The
 Overture release id is a published one recorded offline with `verified_on: null`; #340's
 live smoke verifies it and the per-theme licence text.
 

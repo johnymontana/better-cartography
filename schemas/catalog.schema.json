@@ -48,6 +48,9 @@
     },
     "connections": {
       "$ref": "#/$defs/CatalogConnections"
+    },
+    "xyz": {
+      "$ref": "#/$defs/XyzTiles"
     }
   },
   "required": [
@@ -65,7 +68,8 @@
     "blocker",
     "credential",
     "licence",
-    "connections"
+    "connections",
+    "xyz"
   ],
   "$defs": {
     "DescriptorBundle": {
@@ -219,6 +223,18 @@
           ],
           "format": "uint64",
           "minimum": 0,
+          "default": null
+        },
+        "xyz": {
+          "description": "How a tiled dataset is addressed (`{z}/{x}/{y}`, encoding, zoom\nrange and the pixel size per zoom); `None` for anything else.\nAdditive, like `pinned_assets` (#352).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/XyzTiles"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null
         }
       },
@@ -642,6 +658,98 @@
         "location"
       ]
     },
+    "XyzTiles": {
+      "description": "A dataset served as `{z}/{x}/{y}` tiles.",
+      "type": "object",
+      "properties": {
+        "template": {
+          "description": "`https://…/{z}/{x}/{y}.png`, without a query.",
+          "type": "string"
+        },
+        "encoding": {
+          "$ref": "#/$defs/XyzEncoding"
+        },
+        "tile_size": {
+          "description": "Pixels per tile side.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "min_zoom": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "max_zoom": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "default_zoom": {
+          "description": "The zoom a plan uses when the request names none.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "crs": {
+          "description": "`EPSG:3857`.",
+          "type": "string"
+        },
+        "levels": {
+          "description": "The pixel size of every zoom from `min_zoom` to `max_zoom`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/XyzLevel"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "template",
+        "encoding",
+        "tile_size",
+        "min_zoom",
+        "max_zoom",
+        "default_zoom",
+        "crs",
+        "levels"
+      ]
+    },
+    "XyzEncoding": {
+      "description": "How a tile's pixels encode height.",
+      "oneOf": [
+        {
+          "description": "Mapzen Terrarium: `R·256 + G + B/256 − 32768` metres.",
+          "type": "string",
+          "const": "terrarium"
+        }
+      ]
+    },
+    "XyzLevel": {
+      "description": "The ground size of one pixel at one zoom.",
+      "type": "object",
+      "properties": {
+        "zoom": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "metres_per_pixel": {
+          "description": "Metres per pixel at the equator, rounded to 0.01; smaller by the\ncosine of the latitude elsewhere.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "zoom",
+        "metres_per_pixel"
+      ]
+    },
     "Area": {
       "description": "An area frozen at plan time.",
       "type": "object",
@@ -779,6 +887,17 @@
           "default": {
             "kind": "none"
           }
+        },
+        "zoom": {
+          "description": "The tile zoom of a tiled dataset (`aws.terrain-tiles`: 0–15, default\nits `xyz.default_zoom`); refused for a dataset without tiles.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -844,7 +963,7 @@
       "type": "object",
       "properties": {
         "plan_id": {
-          "description": "Lowercase hex SHA-256 of the canonical JSON of `{area, clip,\ndataset_id, layer_name, release_id}` ([`plan_id`]); #336 binds its\njob to it.",
+          "description": "Lowercase hex SHA-256 of the canonical JSON of `{area, clip,\ndataset_id, layer_name, release_id}`, plus `zoom` when the plan has\none ([`plan_id_with`]); #336 binds its job to it.",
           "type": "string"
         },
         "dataset_id": {
@@ -916,6 +1035,17 @@
         "cached_on": {
           "description": "The bundle date of the descriptor the plan was made from.",
           "type": "string"
+        },
+        "zoom": {
+          "description": "The tile zoom a tiled dataset is acquired at; `None` for any other.\nPart of the plan id when present.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
         }
       },
       "additionalProperties": false,

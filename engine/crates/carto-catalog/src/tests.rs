@@ -32,6 +32,7 @@ fn request(id: &str) -> PlanRequest {
         clip: true,
         layer_name: None,
         credential: CredentialRef::None,
+        zoom: None,
     }
 }
 
@@ -291,7 +292,19 @@ fn check_licence_plan_is_not_acquirable_with_reason() {
 
 #[test]
 fn varies_licence_plan_needs_evidence() {
-    let plan = Catalog::bundled()
+    // No bundled dataset has a licence that varies since #352 recorded the
+    // Terrain Tiles evidence, so a copy of the bundle sets one: `varies`
+    // blocks with the note as the evidence needed, whatever is offered.
+    let mut bundle: DescriptorBundle = serde_json::from_str(BUNDLED_DESCRIPTORS).unwrap();
+    let aws = bundle
+        .descriptors
+        .iter_mut()
+        .find(|d| d.id == "aws.terrain-tiles")
+        .unwrap();
+    aws.licence.status = LicenceStatus::Varies;
+    aws.licence.note = Some("per-tile source and licence evidence".into());
+    let varies = Catalog::from_bundle(bundle).unwrap();
+    let plan = varies
         .plan(&request("aws.terrain-tiles"), area(7.0, 46.0, 7.5, 46.5))
         .unwrap();
     assert!(!plan.acquirable);
@@ -300,6 +313,11 @@ fn varies_licence_plan_needs_evidence() {
     };
     assert!(evidence_needed.contains("per-tile"));
     assert!(!plan.release.pinned);
+    // The bundled descriptor carries the evidence and is acquirable.
+    let bundled = Catalog::bundled()
+        .plan(&request("aws.terrain-tiles"), area(7.0, 46.0, 7.5, 46.5))
+        .unwrap();
+    assert!(bundled.acquirable, "{:?}", bundled.blockers);
     // A credential need blocks until a profile is offered, by reference only.
     let mut bundle: DescriptorBundle = serde_json::from_str(BUNDLED_DESCRIPTORS).unwrap();
     let d = bundle
@@ -811,6 +829,7 @@ fn fixture_provider_plans_a_runnable_pinned_file() {
         clip: true,
         layer_name: None,
         credential: CredentialRef::None,
+        zoom: None,
     };
     let plan = catalog.plan(&request, area.clone()).unwrap();
     assert!(plan.acquirable && plan.is_consistent());
@@ -1257,4 +1276,307 @@ fn copernicus_rebased_keeps_the_facts() {
         reason.ends_with("no tile for N45_00_E007_00, N45_00_E008_00, N46_00_E008_00 (open ocean)"),
         "{reason}"
     );
+}
+
+/// Every bundled zoom level is the Web Mercator formula, rounded to 0.01.
+#[test]
+fn terrain_tile_levels_match_web_mercator() {
+    let d = Catalog::bundled().describe("aws.terrain-tiles").unwrap();
+    let xyz = d.xyz.as_ref().expect("aws.terrain-tiles is tiled");
+    assert_eq!(xyz.encoding, XyzEncoding::Terrarium);
+    assert_eq!((xyz.min_zoom, xyz.max_zoom, xyz.default_zoom), (0, 15, 13));
+    assert_eq!(xyz.tile_size, 256);
+    assert_eq!(xyz.crs, "EPSG:3857");
+    assert!(xyz.template.starts_with("https://") && !xyz.template.contains('?'));
+    assert!(xyz.template.ends_with("/{z}/{x}/{y}.png"));
+    let zooms: Vec<u8> = xyz.levels.iter().map(|l| l.zoom).collect();
+    assert_eq!(zooms, (0..=15).collect::<Vec<u8>>());
+    for level in &xyz.levels {
+        let formula = metres_per_pixel_at_equator(level.zoom, 256);
+        assert_eq!(
+            level.metres_per_pixel,
+            (formula * 100.0).round() / 100.0,
+            "z{}",
+            level.zoom
+        );
+    }
+    assert_eq!(xyz.levels[0].metres_per_pixel, 156_543.03);
+    assert_eq!(xyz.levels[13].metres_per_pixel, 19.11);
+    assert_eq!(xyz.levels[15].metres_per_pixel, 4.78);
+    assert!((metres_per_pixel_at_equator(0, 256) - 156_543.033_928_041).abs() < 1e-6);
+}
+
+/// The card's release and detail: no fixed release and no invented date,
+/// the resolution per zoom, the network disclosure without credentials.
+#[test]
+fn aws_terrain_tiles_card_says_no_fixed_release() {
+    let d = Catalog::bundled().describe("aws.terrain-tiles").unwrap();
+    assert_eq!(d.release.id, "unpinned");
+    assert!(!d.release.pinned);
+    assert_eq!(d.release.date, None);
+    assert!(
+        d.release
+            .note
+            .as_deref()
+            .unwrap()
+            .starts_with("No fixed release")
+    );
+    assert!(d.detail.as_deref().unwrap().contains("z13 = 19.1 m"));
+    assert_eq!(d.credential, CredentialNeed::None);
+    assert!(d.network.can_reveal_area);
+    assert!(d.network.sends.contains("no credentials"));
+    assert_eq!(d.licence.status, LicenceStatus::Known);
+    assert!(d.licence.checked_on.is_some());
+    let attribution = d.licence.attribution.as_deref().unwrap();
+    assert!(attribution.starts_with("Mapzen; ArcticDEM"));
+    assert!(attribution.contains("GMTED2010 and SRTM"));
+    assert!(d.attribution_required);
+    // The pinned evidence: the tilezen/joerd attribution page at a commit.
+    assert!(
+        d.licence
+            .url
+            .as_deref()
+            .unwrap()
+            .contains("tilezen/joerd/0b86765156d0612d837548c2cf70376c43b3405c")
+    );
+}
+
+#[test]
+fn xyz_range_counts_tiles_and_clamps_latitude() {
+    let b = |west, south, east, north| GeographicBounds {
+        west,
+        south,
+        east,
+        north,
+    };
+    // The world at z0 is one tile, at z2 sixteen; past ±85.05° is clamped.
+    let world = b(-180.0, -90.0, 180.0, 90.0);
+    assert_eq!(xyz_range(&world, 0).count(), 1);
+    let z2 = xyz_range(&world, 2);
+    assert_eq!((z2.min_x, z2.min_y, z2.max_x, z2.max_y), (0, 0, 3, 3));
+    assert_eq!(z2.count(), 16);
+    // The fixture's north-western quarter at z2: x 0–1, y 0–1.
+    let nw = xyz_range(&b(-170.0, 5.0, -10.0, 80.0), 2);
+    assert_eq!((nw.min_x, nw.min_y, nw.max_x, nw.max_y), (0, 0, 1, 1));
+    let tiles: Vec<(u32, u32)> = nw.tiles().collect();
+    assert_eq!(
+        tiles,
+        [(0, 0), (1, 0), (0, 1), (1, 1)],
+        "row-major from the north"
+    );
+    // A bound on a tile edge touches only the inner tile.
+    let east = xyz_range(&b(0.0, 0.0, 90.0, 40.0), 2);
+    assert_eq!(
+        (east.min_x, east.max_x, east.min_y, east.max_y),
+        (2, 2, 1, 1)
+    );
+    // Matterhorn at z13: the standard slippy-map tile.
+    let m = xyz_range(&b(7.658, 45.976, 7.659, 45.977), 13);
+    assert_eq!((m.min_x, m.min_y), (4270, 2915));
+    assert_eq!(m.count(), 1);
+    // The southern edge of the square world.
+    let south = xyz_range(&b(-1.0, -89.0, 1.0, -86.0), 3);
+    assert_eq!((south.min_y, south.max_y), (7, 7));
+}
+
+#[test]
+fn zoom_outside_range_or_on_untiled_dataset_is_invalid() {
+    let catalog = Catalog::bundled();
+    let a = area(7.0, 46.0, 7.5, 46.5);
+    let mut r = request("aws.terrain-tiles");
+    r.zoom = Some(16);
+    assert!(matches!(
+        catalog.plan(&r, a.clone()),
+        Err(CatalogError::InvalidRequest(m)) if m.contains("outside 0–15")
+    ));
+    let mut untiled = request("copernicus.glo-30");
+    untiled.zoom = Some(10);
+    assert_eq!(
+        catalog.plan(&untiled, a.clone()),
+        Err(CatalogError::InvalidRequest(
+            "zoom applies only to tiled datasets".into()
+        ))
+    );
+    let untiled = catalog.plan(&request("copernicus.glo-30"), a).unwrap();
+    assert_eq!(untiled.zoom, None);
+    assert!(serde_json::to_value(&untiled).unwrap()["zoom"].is_null());
+}
+
+#[test]
+fn plan_id_is_unchanged_without_zoom_and_changes_with_it() {
+    let a = area(7.0, 46.0, 7.5, 46.5);
+    let id = plan_id("x.y", "r", &a, true, "L");
+    assert_eq!(id, plan_id_with("x.y", "r", &a, true, "L", None));
+    assert_ne!(id, plan_id_with("x.y", "r", &a, true, "L", Some(13)));
+    assert_ne!(
+        plan_id_with("x.y", "r", &a, true, "L", Some(12)),
+        plan_id_with("x.y", "r", &a, true, "L", Some(13))
+    );
+    // A vector plan's id is the one #51 defined; a tiled plan's covers its zoom.
+    let catalog = Catalog::bundled();
+    let places = catalog
+        .plan(&request("overture.places"), a.clone())
+        .unwrap();
+    assert_eq!(
+        places.plan_id,
+        plan_id(
+            "overture.places",
+            &places.release.id,
+            &a,
+            true,
+            &places.layer_name
+        )
+    );
+    let aws = catalog
+        .plan(&request("aws.terrain-tiles"), a.clone())
+        .unwrap();
+    assert_eq!(aws.zoom, Some(13));
+    assert_eq!(aws.plan_id, aws.expected_id());
+    assert!(aws.is_consistent());
+    let mut moved = aws.clone();
+    moved.zoom = Some(12);
+    assert!(!moved.is_consistent(), "the zoom is part of the id");
+    let mut z12 = request("aws.terrain-tiles");
+    z12.zoom = Some(12);
+    let z12 = catalog.plan(&z12, a).unwrap();
+    assert_ne!(z12.plan_id, aws.plan_id);
+    // Without a zoom key, the JSON of an old plan still parses.
+    let mut old = serde_json::to_value(&places).unwrap();
+    old.as_object_mut().unwrap().remove("zoom");
+    let parsed: AcquisitionPlan = serde_json::from_value(old).unwrap();
+    assert!(parsed.is_consistent());
+}
+
+#[test]
+fn aws_plan_at_z13_counts_requests_and_bounds_bytes() {
+    let catalog = Catalog::bundled();
+    // Around the Matterhorn: 0.1° × 0.1° at 46° N.
+    let a = area(7.6, 45.95, 7.7, 46.05);
+    let plan = catalog
+        .plan(&request("aws.terrain-tiles"), a.clone())
+        .unwrap();
+    assert!(plan.acquirable, "{:?}", plan.blockers);
+    assert_eq!(plan.zoom, Some(13));
+    assert_eq!(plan.credential, CredentialRef::None);
+    let range = xyz_range(&a.bounds, 13);
+    let n = range.count();
+    assert_eq!(n, 20, "{range:?}");
+    let e = &plan.estimates;
+    assert_eq!(e.requests.value, Some(n));
+    assert_eq!(
+        e.requests.reason.as_deref(),
+        Some("one HTTPS GET per Terrarium tile at z13")
+    );
+    assert_eq!(e.download_bytes.value, Some(n * 262_144));
+    assert!(
+        e.download_bytes
+            .reason
+            .as_deref()
+            .unwrap()
+            .starts_with("at most: 20 tiles × 256 KiB")
+    );
+    let (w, h) = xyz_area_pixels(&a.bounds, 13, 256);
+    assert_eq!(e.disk_bytes.value, Some(w * h * 4));
+    assert!(
+        e.disk_bytes
+            .reason
+            .as_deref()
+            .unwrap()
+            .starts_with("at most:")
+    );
+    assert_eq!(e.features.value, None);
+    assert!(
+        e.features
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("cells, not features")
+    );
+    let detail = plan.requested_detail.as_deref().unwrap();
+    assert_eq!(
+        detail,
+        "z13 · 19.11 m per pixel at the equator, ≈13.3 m at 46.0° N (Web Mercator, 256-px \
+         tiles); source data resolution varies by region"
+    );
+    let stages: Vec<&str> = plan.stages.iter().map(Stage::as_str).collect();
+    assert_eq!(
+        stages,
+        [
+            "resolve_release",
+            "list_tiles",
+            "download",
+            "verify",
+            "clip_write",
+            "add_layer"
+        ]
+    );
+    let json = serde_json::to_value(&plan).unwrap();
+    assert_eq!(json["zoom"], 13);
+    assert_eq!(json["credential"], json!({"kind": "none"}));
+    // A coarser zoom needs fewer tiles; the search card estimates at z13.
+    let mut z10 = request("aws.terrain-tiles");
+    z10.zoom = Some(10);
+    let z10 = catalog.plan(&z10, a.clone()).unwrap();
+    assert_eq!(z10.estimates.requests.value, Some(1));
+    assert!(
+        z10.requested_detail
+            .as_deref()
+            .unwrap()
+            .starts_with("z10 · 152.87 m")
+    );
+    let hit = catalog.search(
+        &SearchRequest {
+            text: "terrarium".into(),
+            area: None,
+            limit: 5,
+            offset: 0,
+        },
+        Some(&a),
+    );
+    assert_eq!(hit.hits[0].estimates.requests.value, Some(n));
+}
+
+#[test]
+fn too_many_tiles_blocks_with_remedy() {
+    let catalog = Catalog::bundled();
+    // All of the Alps at z13 is far more than 1024 tiles.
+    let alps = area(5.0, 43.5, 16.0, 48.5);
+    let plan = catalog
+        .plan(&request("aws.terrain-tiles"), alps.clone())
+        .unwrap();
+    assert!(!plan.acquirable);
+    let n = xyz_range(&alps.bounds, 13).count();
+    assert!(n > MAX_XYZ_TILES);
+    assert_eq!(
+        plan.blockers,
+        [Blocker::AreaUnsupported {
+            reason: format!(
+                "the area needs {n} tiles at z13; at most 1024 — choose a smaller area or a \
+                 lower zoom"
+            )
+        }]
+    );
+    assert!(plan.is_consistent());
+    // At z8 the same area fits.
+    let mut z8 = request("aws.terrain-tiles");
+    z8.zoom = Some(8);
+    assert!(catalog.plan(&z8, alps).unwrap().acquirable);
+    // The bounds are coherent: the tile cap times the per-tile limit is the
+    // job's 256 MiB download cap.
+    assert_eq!(MAX_XYZ_TILES * XYZ_TILE_BYTE_LIMIT, 256 * 1024 * 1024);
+}
+
+#[test]
+fn terrain_tiles_rebased_reads_tiles_from_the_base_url() {
+    let p = terrain_tiles_rebased("http://127.0.0.1:8765/", Some(16)).unwrap();
+    let d = &p.descriptors()[0];
+    let xyz = d.xyz.as_ref().unwrap();
+    assert_eq!(xyz.template, "http://127.0.0.1:8765/{z}/{x}/{y}.png");
+    assert_eq!(xyz.tile_size, 16);
+    assert_eq!(xyz.levels[2].metres_per_pixel, 626_172.14);
+    assert_eq!(d.network.destination_host, "127.0.0.1:8765");
+    assert_eq!(d.release.id, "unpinned");
+    assert!(terrain_tiles_rebased("ftp://x", None).is_err());
+    assert!(terrain_tiles_rebased("http://x/?q", None).is_err());
+    assert!(terrain_tiles_rebased("http://x", Some(17)).is_err());
 }

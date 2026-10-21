@@ -69,6 +69,11 @@ pub struct DatasetDescriptor {
     /// when not counted. Additive, like `pinned_assets`.
     #[serde(default)]
     pub feature_count: Option<u64>,
+    /// How a tiled dataset is addressed (`{z}/{x}/{y}`, encoding, zoom
+    /// range and the pixel size per zoom); `None` for anything else.
+    /// Additive, like `pinned_assets` (#352).
+    #[serde(default)]
+    pub xyz: Option<crate::xyz::XyzTiles>,
 }
 
 /// What a dataset holds.

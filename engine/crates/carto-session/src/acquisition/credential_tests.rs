@@ -94,6 +94,7 @@ fn request(credential: CredentialRef) -> PlanRequest {
         clip: true,
         layer_name: None,
         credential,
+        zoom: None,
     }
 }
 

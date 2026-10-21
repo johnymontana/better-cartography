@@ -28,8 +28,9 @@ use crate::copernicus::{COPERNICUS_MAX_TILES, CopernicusTileIndex, TileCell};
 use crate::descriptor::{Coverage, CredentialNeed, DatasetDescriptor, LicenceStatus};
 use crate::plan::{
     AcquisitionPlan, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,
-    PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id,
+    PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id_with,
 };
+use crate::xyz::{MAX_XYZ_TILES, XYZ_TILE_BYTE_LIMIT, xyz_area_pixels, xyz_range};
 
 /// The reason every estimate gives when no area was chosen.
 pub const NO_AREA: &str = "no area";
@@ -60,6 +61,18 @@ pub trait Provider: Send + Sync {
     /// Blockers specific to the family (tile caps, all-ocean areas); appended by the default plan.
     fn extra_blockers(&self, _descriptor: &DatasetDescriptor, _area: &Area) -> Vec<Blocker> {
         Vec::new()
+    }
+
+    /// [`estimate`](Self::estimate) at a tile zoom, for a tiled dataset's
+    /// plan; the default ignores the zoom.
+    fn estimate_at(
+        &self,
+        descriptor: &DatasetDescriptor,
+        area: Option<&Area>,
+        zoom: Option<u8>,
+    ) -> Estimates {
+        let _ = zoom;
+        self.estimate(descriptor, area)
     }
 
     /// The plan for `request`, with `area` already frozen. The default sets
@@ -111,34 +124,59 @@ pub trait Provider: Send + Sync {
             .layer_name
             .clone()
             .unwrap_or_else(|| descriptor.title.clone());
+        let zoom = descriptor
+            .xyz
+            .as_ref()
+            .map(|t| request.zoom.unwrap_or(t.default_zoom));
+        let requested_detail = match (&descriptor.xyz, zoom) {
+            (Some(xyz), Some(z)) => {
+                blockers.extend(xyz_blocker(&area, z));
+                Some(xyz.detail_at(z, (area.bounds.south + area.bounds.north) / 2.0))
+            }
+            _ => descriptor.detail.clone(),
+        };
         AcquisitionPlan {
-            plan_id: plan_id(
+            plan_id: plan_id_with(
                 &descriptor.id,
                 &descriptor.release.id,
                 &area,
                 request.clip,
                 &layer_name,
+                zoom,
             ),
             dataset_id: descriptor.id.clone(),
             title: descriptor.title.clone(),
             provider_id: descriptor.provider_id.clone(),
             release: descriptor.release.clone(),
-            estimates: self.estimate(descriptor, Some(&area)),
+            estimates: self.estimate_at(descriptor, Some(&area), zoom),
             area,
             clip: request.clip,
             result: RESULT_CLIPPED_WORKING_COPY.into(),
             layer_name,
             destination: descriptor.network.clone(),
             credential,
-            requested_detail: descriptor.detail.clone(),
+            requested_detail,
             licence: descriptor.licence.clone(),
             attribution: descriptor.licence.attribution.clone(),
             stages: self.stages(descriptor),
             acquirable: blockers.is_empty(),
             blockers,
             cached_on: cached_on.into(),
+            zoom,
         }
     }
+}
+
+/// [`Blocker::AreaUnsupported`] when the area needs more than
+/// [`MAX_XYZ_TILES`] tiles at `zoom`, with the remedy.
+fn xyz_blocker(area: &Area, zoom: u8) -> Option<Blocker> {
+    let n = xyz_range(&area.bounds, zoom).count();
+    (n > MAX_XYZ_TILES).then(|| Blocker::AreaUnsupported {
+        reason: format!(
+            "the area needs {n} tiles at z{zoom}; at most {MAX_XYZ_TILES} — choose a smaller \
+             area or a lower zoom"
+        ),
+    })
 }
 
 /// How a bundled provider acquires, which fixes its stages and estimates.
@@ -344,9 +382,54 @@ impl Provider for BundledProvider {
                     tiles: Some(Estimate::known_with(present.len() as u64, tiles_reason)),
                 }
             }
-            Family::AwsTerrain => Estimates::unknown(
-                "the tile count depends on the zoom level, which #352 adds; no zoom is chosen",
+            Family::AwsTerrain => {
+                let zoom = descriptor.xyz.as_ref().map(|t| t.default_zoom);
+                self.estimate_at(descriptor, Some(area), zoom)
+            }
+        }
+    }
+
+    fn estimate_at(
+        &self,
+        descriptor: &DatasetDescriptor,
+        area: Option<&Area>,
+        zoom: Option<u8>,
+    ) -> Estimates {
+        if self.family != Family::AwsTerrain {
+            return self.estimate(descriptor, area);
+        }
+        let Some(area) = area else {
+            return Estimates::unknown(NO_AREA);
+        };
+        let (Some(xyz), Some(zoom)) = (&descriptor.xyz, zoom) else {
+            return Estimates::unknown("the dataset declares no tiles to count");
+        };
+        let n = xyz_range(&area.bounds, zoom).count();
+        let (w, h) = xyz_area_pixels(&area.bounds, zoom, xyz.tile_size);
+        let disk = w.checked_mul(h).and_then(|c| c.checked_mul(4));
+        Estimates {
+            features: Estimate::unknown(
+                "a raster has cells, not features; see requests for the tile count",
             ),
+            download_bytes: Estimate::known_with(
+                n * XYZ_TILE_BYTE_LIMIT,
+                format!(
+                    "at most: {n} tiles × 256 KiB, the per-tile limit the job enforces; real \
+                     tiles are usually smaller"
+                ),
+            ),
+            disk_bytes: match disk {
+                Some(bytes) => Estimate::known_with(
+                    bytes,
+                    format!("at most: uncompressed Float32 cells of the area at z{zoom}"),
+                ),
+                None => Estimate::unknown("the area's cells overflow a count"),
+            },
+            requests: Estimate::known_with(
+                n,
+                format!("one HTTPS GET per Terrarium tile at z{zoom}"),
+            ),
+            tiles: None,
         }
     }
 

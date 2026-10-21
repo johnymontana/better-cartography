@@ -366,6 +366,19 @@ impl Catalog {
                 "the layer name is empty".into(),
             ));
         }
+        if let Some(zoom) = request.zoom {
+            let Some(xyz) = &descriptor.xyz else {
+                return Err(CatalogError::InvalidRequest(
+                    "zoom applies only to tiled datasets".into(),
+                ));
+            };
+            if !(xyz.min_zoom..=xyz.max_zoom).contains(&zoom) {
+                return Err(CatalogError::InvalidRequest(format!(
+                    "zoom {zoom} is outside {}–{} for {}",
+                    xyz.min_zoom, xyz.max_zoom, descriptor.id
+                )));
+            }
+        }
         Ok(provider.plan(descriptor, area, request, &self.cached_on))
     }
 }

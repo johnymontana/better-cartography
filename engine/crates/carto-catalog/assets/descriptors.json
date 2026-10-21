@@ -20,16 +20,16 @@
         "date": null,
         "pinned": false,
         "verified_on": null,
-        "note": "No fixed release: tiles are served as they are and may change; a job records each tile's identity."
+        "note": "No fixed release: tiles are served as they are and may change; the job records each tile's SHA-256, ETag and Last-Modified."
       },
       "licence": {
-        "status": "varies",
-        "name": null,
+        "status": "known",
+        "name": "Mixed open sources (Terrain Tiles attribution)",
         "url": "https://raw.githubusercontent.com/tilezen/joerd/0b86765156d0612d837548c2cf70376c43b3405c/docs/attribution.md",
-        "attribution": null,
-        "checked_on": null,
+        "attribution": "Mapzen; ArcticDEM terrain data DEM(s) were created from DigitalGlobe, Inc., imagery and funded under National Science Foundation awards 1043681, 1559691, and 1542736; Australia terrain data © Commonwealth of Australia (Geoscience Australia) 2017; Austria terrain data © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich; Canada terrain data contains information licensed under the Open Government Licence – Canada; Europe terrain data produced using Copernicus data and information funded by the European Union - EU-DEM layers; Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration; Mexico terrain data source: INEGI, Continental relief, 2016; New Zealand terrain data Copyright 2011 Crown copyright (c) Land Information New Zealand and the New Zealand Government (All rights reserved); Norway terrain data © Kartverket; United Kingdom terrain data © Environment Agency copyright and/or database right 2015. All rights reserved; United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey.",
+        "checked_on": "2026-10-21",
         "restrictions": [],
-        "note": "per-tile source and licence evidence (#352 owns it): each tile mixes sources with their own terms and credits"
+        "note": "Each tile mixes open sources (public domain, CC BY, open government licences) with their own credits; the AWS Open Data Registry (terrain-tiles.yaml) names this attribution page as the licence, and the required hosted-service credit above covers them all. The job records each tile it fetched."
       },
       "attribution_required": true,
       "columns": [
@@ -47,11 +47,11 @@
         "native_resolution_m": null,
         "nodata": null
       },
-      "detail": "Varies by zoom level and source",
+      "detail": "z0–z15: 156 km to 4.8 m per pixel at the equator; z13 = 19.1 m. Source data resolution varies by region",
       "source_location": "s3://elevation-tiles-prod/terrarium/",
       "network": {
         "destination_host": "elevation-tiles-prod.s3.amazonaws.com",
-        "sends": "One HTTPS GET per Terrarium tile that intersects the area at the chosen zoom",
+        "sends": "One HTTPS GET per Terrarium tile intersecting the area at the chosen zoom; no credentials. Tile z/x/y in the URLs reveal the area",
         "can_reveal_area": true
       },
       "credential": "none",
@@ -66,9 +66,84 @@
         "relief",
         "mapzen"
       ],
-      "estimate_basis": "The tile count depends on the zoom level, which #352 adds; nothing is estimated until a zoom is chosen.",
+      "estimate_basis": "Requests are the Terrarium tiles the area touches at the zoom (z13 by default); download is at most 256 KiB per tile, the limit the job enforces; disk is at most the area's Float32 cells at that zoom.",
       "pinned_assets": [],
-      "feature_count": null
+      "feature_count": null,
+      "xyz": {
+        "template": "https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png",
+        "encoding": "terrarium",
+        "tile_size": 256,
+        "min_zoom": 0,
+        "max_zoom": 15,
+        "default_zoom": 13,
+        "crs": "EPSG:3857",
+        "levels": [
+          {
+            "zoom": 0,
+            "metres_per_pixel": 156543.03
+          },
+          {
+            "zoom": 1,
+            "metres_per_pixel": 78271.52
+          },
+          {
+            "zoom": 2,
+            "metres_per_pixel": 39135.76
+          },
+          {
+            "zoom": 3,
+            "metres_per_pixel": 19567.88
+          },
+          {
+            "zoom": 4,
+            "metres_per_pixel": 9783.94
+          },
+          {
+            "zoom": 5,
+            "metres_per_pixel": 4891.97
+          },
+          {
+            "zoom": 6,
+            "metres_per_pixel": 2445.98
+          },
+          {
+            "zoom": 7,
+            "metres_per_pixel": 1222.99
+          },
+          {
+            "zoom": 8,
+            "metres_per_pixel": 611.5
+          },
+          {
+            "zoom": 9,
+            "metres_per_pixel": 305.75
+          },
+          {
+            "zoom": 10,
+            "metres_per_pixel": 152.87
+          },
+          {
+            "zoom": 11,
+            "metres_per_pixel": 76.44
+          },
+          {
+            "zoom": 12,
+            "metres_per_pixel": 38.22
+          },
+          {
+            "zoom": 13,
+            "metres_per_pixel": 19.11
+          },
+          {
+            "zoom": 14,
+            "metres_per_pixel": 9.55
+          },
+          {
+            "zoom": 15,
+            "metres_per_pixel": 4.78
+          }
+        ]
+      }
     },
     {
       "id": "copernicus.glo-30",

@@ -278,6 +278,7 @@ mod tests {
             clip: true,
             layer_name: layer_name.map(str::to_owned),
             credential: CredentialRef::None,
+            zoom: None,
         })
         .unwrap()
     }
@@ -463,6 +464,7 @@ mod tests {
                 clip: true,
                 layer_name: None,
                 credential: CredentialRef::None,
+                zoom: None,
             })
             .unwrap();
         assert!(!plan.acquirable);

@@ -224,6 +224,7 @@ mod tests {
                     clip: true,
                     layer_name: None,
                     credential: Default::default(),
+                    zoom: None,
                 })
             })
             .unwrap();

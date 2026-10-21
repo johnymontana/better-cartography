@@ -210,6 +210,10 @@ pub struct PlanRequest {
     /// The credential offered, by reference (default none).
     #[serde(default)]
     pub credential: CredentialRef,
+    /// The tile zoom of a tiled dataset (`aws.terrain-tiles`: 0–15, default
+    /// its `xyz.default_zoom`); refused for a dataset without tiles.
+    #[serde(default)]
+    pub zoom: Option<u8>,
 }
 
 /// A prepared plan. `acquirable == blockers.is_empty()`.
@@ -217,8 +221,8 @@ pub struct PlanRequest {
 #[serde(deny_unknown_fields)]
 pub struct AcquisitionPlan {
     /// Lowercase hex SHA-256 of the canonical JSON of `{area, clip,
-    /// dataset_id, layer_name, release_id}` ([`plan_id`]); #336 binds its
-    /// job to it.
+    /// dataset_id, layer_name, release_id}`, plus `zoom` when the plan has
+    /// one ([`plan_id_with`]); #336 binds its job to it.
     pub plan_id: String,
     pub dataset_id: String,
     pub title: String,
@@ -243,6 +247,10 @@ pub struct AcquisitionPlan {
     pub blockers: Vec<Blocker>,
     /// The bundle date of the descriptor the plan was made from.
     pub cached_on: String,
+    /// The tile zoom a tiled dataset is acquired at; `None` for any other.
+    /// Part of the plan id when present.
+    #[serde(default)]
+    pub zoom: Option<u8>,
 }
 
 /// The id of a plan: the lowercase hex SHA-256 of the compact JSON of
@@ -255,6 +263,20 @@ pub fn plan_id(
     clip: bool,
     layer_name: &str,
 ) -> String {
+    plan_id_with(dataset_id, release_id, area, clip, layer_name, None)
+}
+
+/// [`plan_id`] of a plan with a tile zoom: the canonical JSON gains a
+/// `"zoom"` key (sorted last) only when `zoom` is `Some`, so a plan without
+/// one keeps its id.
+pub fn plan_id_with(
+    dataset_id: &str,
+    release_id: &str,
+    area: &Area,
+    clip: bool,
+    layer_name: &str,
+    zoom: Option<u8>,
+) -> String {
     let mut canonical = serde_json::Map::new();
     canonical.insert(
         "area".into(),
@@ -264,6 +286,9 @@ pub fn plan_id(
     canonical.insert("dataset_id".into(), dataset_id.into());
     canonical.insert("layer_name".into(), layer_name.into());
     canonical.insert("release_id".into(), release_id.into());
+    if let Some(zoom) = zoom {
+        canonical.insert("zoom".into(), zoom.into());
+    }
     let text = serde_json::to_string(&serde_json::Value::Object(canonical))
         .expect("canonical JSON serializes");
     Sha256::digest(text.as_bytes())
@@ -278,14 +303,20 @@ impl AcquisitionPlan {
     pub fn is_consistent(&self) -> bool {
         self.acquirable == self.blockers.is_empty()
             && self.area.is_canonical()
-            && self.plan_id
-                == plan_id(
-                    &self.dataset_id,
-                    &self.release.id,
-                    &self.area,
-                    self.clip,
-                    &self.layer_name,
-                )
+            && self.plan_id == self.expected_id()
+    }
+
+    /// The id the plan's contents give ([`plan_id_with`]): what every
+    /// caller that recomputes an id compares with.
+    pub fn expected_id(&self) -> String {
+        plan_id_with(
+            &self.dataset_id,
+            &self.release.id,
+            &self.area,
+            self.clip,
+            &self.layer_name,
+            self.zoom,
+        )
     }
 
     /// The plan with [`Blocker::AreaUnsupported`] for `reason`, not
