@@ -29,6 +29,7 @@ mod connection;
 mod copernicus;
 mod descriptor;
 mod natural_earth;
+mod overture;
 mod plan;
 mod provider;
 mod snapshot;
@@ -49,10 +50,16 @@ pub use copernicus::{
 };
 pub use descriptor::{
     Column, Coverage, CredentialNeed, DATASET_ID_PATTERN, DatasetDescriptor, ElevationFacts,
-    FeatureKey, Geometry, Licence, LicenceStatus, NetworkDisclosure, Release, Surface,
+    FeatureKey, Geometry, Licence, LicenceStatus, NetworkDisclosure, PartIndexSummary, Release,
+    Surface,
 };
 pub use natural_earth::{
     NATURAL_EARTH_PROVIDER_ID, NATURAL_EARTH_RAW_BASE, NATURAL_EARTH_REV, natural_earth_rebased,
+};
+pub use overture::{
+    BUNDLED_OVERTURE_PARTS, OVERTURE_HTTPS_BASE, OVERTURE_PROVIDER_ID, OVERTURE_RELEASE,
+    overture_bundled_parts, overture_fixture_key, overture_fixture_parts, overture_part_url,
+    overture_rebased,
 };
 pub use plan::{
     AcquisitionPlan, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,

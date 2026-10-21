@@ -23,11 +23,15 @@ for library in "$PROBE_APP/Contents/Frameworks/"*.dylib; do
 done
 codesign --force --sign - "$PROBE_APP/Contents/MacOS/native-smoke"
 "$PROBE_APP/Contents/MacOS/native-smoke" "$PROBE_APP/Contents/Resources"
-# The optional argument is the official extension; copying must leave its own
-# Mach-O/DuckDB signatures unchanged. It has an @rpath identity, not dependency.
-if [ "$#" -eq 1 ]; then
+# The optional arguments are the official spatial and httpfs (#340)
+# extensions; copying must leave their own Mach-O/DuckDB signatures unchanged.
+# Each has an @rpath identity, not dependency.
+if [ "$#" -ge 1 ]; then
   mkdir -p "$PROBE_APP/Contents/Resources/duckdb/v1.5.6/osx_arm64"
   cp "$1" "$PROBE_APP/Contents/Resources/duckdb/v1.5.6/osx_arm64/spatial.duckdb_extension"
+fi
+if [ "$#" -ge 2 ]; then
+  cp "$2" "$PROBE_APP/Contents/Resources/duckdb/v1.5.6/osx_arm64/httpfs.duckdb_extension"
 fi
 python3 "$ROOT/scripts/bundle-preview-native.py" --app "$PROBE_APP" --verify-only
 

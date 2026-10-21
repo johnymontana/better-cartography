@@ -221,7 +221,7 @@ pub(super) fn file_name(location: &str) -> String {
 }
 
 /// A single strong, quoted ETag; anything else is not sent as `If-Match`.
-fn strong(etag: Option<&str>) -> Option<&str> {
+pub(super) fn strong(etag: Option<&str>) -> Option<&str> {
     etag.filter(|e| {
         e.len() >= 2
             && e.starts_with('"')
@@ -239,7 +239,7 @@ impl Client<'_> {
     /// Send `request`, waiting out one 429 (`Retry-After`, at most
     /// [`MAX_RETRY_WAIT`]) on the job's sleeper; 401/403 end the job
     /// asking for the credential.
-    fn send(
+    pub(super) fn send(
         &self,
         cx: &StageContext<'_>,
         request: HttpRequest<'_>,
@@ -284,7 +284,12 @@ impl Client<'_> {
         }
     }
 
-    fn request<'u>(&self, cx: &'u StageContext<'_>, url: &'u str, limit: usize) -> HttpRequest<'u> {
+    pub(super) fn request<'u>(
+        &self,
+        cx: &'u StageContext<'_>,
+        url: &'u str,
+        limit: usize,
+    ) -> HttpRequest<'u> {
         HttpRequest {
             url,
             range: None,
@@ -526,6 +531,7 @@ impl Client<'_> {
                 sha256: None,
                 etag,
                 last_modified,
+                bbox: None,
             },
         })
     }

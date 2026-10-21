@@ -1,7 +1,7 @@
 # Common tasks. Tabs are required by make.
 ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures schemas bindings app app-test agent-runner run deps-static duckdb clean
+.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures schemas bindings app app-test agent-runner run deps-static duckdb duckdb-extensions clean
 
 help:
 	@echo "engine      build the Rust workspace"
@@ -21,14 +21,16 @@ help:
 	@echo "run         build the app (ad-hoc signed) and launch it"
 	@echo "deps-static build static GDAL/PROJ/GEOS with vcpkg (slow)"
 	@echo "duckdb      fetch pinned libduckdb + extensions for packaging"
+	@echo "duckdb-extensions install spatial + httpfs into ~/.duckdb for development"
 
 engine:
 	cd $(ROOT)engine && cargo build --workspace
 
-# A Mac has a GPU: fail rather than skip the Metal tests if none is found.
+# A Mac has a GPU: fail rather than skip the Metal tests if none is found. Likewise
+# the Overture tests need DuckDB's httpfs (`make duckdb-extensions` installs it).
 test:
 	$(ROOT)scripts/check-deployment-target.sh
-	cd $(ROOT)engine && CARTO_REQUIRE_GPU=1 cargo test --workspace
+	cd $(ROOT)engine && CARTO_REQUIRE_GPU=1 CARTO_REQUIRE_HTTPFS=1 cargo test --workspace
 	$(ROOT)scripts/check-agent-local-only.sh
 
 # Label placement regression gate (PLAN §7), on one machine: save a baseline on the commit
@@ -96,6 +98,11 @@ deps-static:
 
 duckdb:
 	$(ROOT)deps/fetch-duckdb.sh
+
+# Development builds load DuckDB's per-user spatial and httpfs; the provider
+# connection never installs them itself (#340).
+duckdb-extensions:
+	cd $(ROOT)engine && cargo run -p carto-data --example duckdb_extensions
 
 clean:
 	cd $(ROOT)engine && cargo clean

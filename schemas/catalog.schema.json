@@ -208,7 +208,7 @@
           "type": "string"
         },
         "pinned_assets": {
-          "description": "The exact files of a pinned release, as measured from them (bytes and\nSHA-256); empty when the release is not a fixed set of files. An\nadditive field beyond the #51 contract (ADR 0014): estimates are only\never derived from these measured numbers.",
+          "description": "The exact files of a pinned release, as measured from them (bytes and\nSHA-256); empty when the release is not a fixed set of files. An\nadditive field beyond the #51 contract (ADR 0014): estimates are only\never derived from these measured numbers. Empty for a partitioned\nrelease (Overture, #340): its objects are in\n[`part_index`](Self::part_index), which refresh and relink read\ninstead.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/ResolvedAsset"
@@ -236,6 +236,17 @@
             }
           ],
           "default": null
+        },
+        "parts": {
+          "description": "A summary of [`part_index`](Self::part_index): what `describe`\nshows of a partitioned release instead of every part. `None` when\nthe descriptor has no part index. Derived when the catalog loads;\nnever read from `descriptors.json`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartIndexSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -651,6 +662,17 @@
             "string",
             "null"
           ]
+        },
+        "bbox": {
+          "description": "The lon/lat extent the object covers, when its metadata says\n(an Overture part's GeoParquet `geo` bbox, #340); omitted otherwise.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -748,6 +770,42 @@
       "required": [
         "zoom",
         "metres_per_pixel"
+      ]
+    },
+    "PartIndexSummary": {
+      "description": "What a descriptor's part index holds, in a few numbers.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "description": "Objects in the pinned release.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bytes": {
+          "description": "Their sizes summed; `None` when one is unknown.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bbox": {
+          "description": "The union of the parts' bboxes; `None` when one has none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "count"
       ]
     },
     "Area": {

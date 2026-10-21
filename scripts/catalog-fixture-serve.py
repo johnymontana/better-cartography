@@ -8,6 +8,11 @@ takes its normal path, and it sends each body at `--rate` bytes per second
 so the toolbar pill and the job card can be seen and cancelled mid-download.
 Standard library only; it binds 127.0.0.1 and serves only the pack.
 
+Overture's release keys (#340),
+`/release/<release>/theme=places/type=place/part-<n>.parquet`, serve the
+pack's `vector/overture/part-<n>.parquet`, so `carto catalog add
+--overture-base-url` runs on loopback too.
+
 With `--require-key TOKEN` (#338) the keyed dataset `fixture.places_keyed`
 (the same file under `/keyed/`) answers 401 unless the request carries
 `Authorization: Bearer TOKEN`; the token is never printed or logged.
@@ -28,6 +33,7 @@ PACK = Path(__file__).resolve().parent.parent / "testdata" / "catalog-fixtures"
 
 
 KEYED = "/keyed/"
+OVERTURE = re.compile(r"/release/[0-9.-]+/theme=places/type=place/(part-\d+\.parquet)")
 
 
 def handler(rate: int, key):
@@ -45,6 +51,9 @@ def handler(rate: int, key):
                     self.end_headers()
                     return None
                 route = "/" + route[len(KEYED):]
+            overture = OVERTURE.fullmatch(route)
+            if overture:
+                route = "/vector/overture/" + overture.group(1)
             path = (PACK / route.lstrip("/")).resolve()
             if PACK not in path.parents or not path.is_file():
                 self.send_error(404)

@@ -297,7 +297,32 @@ impl Provider for BundledProvider {
             return Estimates::unknown(NO_AREA);
         };
         match self.family {
-            Family::Overture => Estimates::unknown(OVERTURE_UNKNOWN),
+            Family::Overture => {
+                // Only the pinned parts' bboxes are known offline: they
+                // bound which parts the job reads, not how much of them.
+                let parts = descriptor.part_index.len();
+                let meeting = descriptor
+                    .part_index
+                    .iter()
+                    .filter(|a| a.bbox.is_none_or(|b| b.meets(&area.bounds)))
+                    .count();
+                let which = if parts == 0 {
+                    "the release's parts are not pinned in this build".to_string()
+                } else {
+                    format!("{meeting} of the release's {parts} pinned parts meet the area")
+                };
+                Estimates {
+                    download_bytes: Estimate::unknown(format!(
+                        "{which}; the row groups to download are chosen from their footers \
+                         during the job"
+                    )),
+                    requests: Estimate::unknown(format!(
+                        "{which}; each is probed and its footer read, then one or more \
+                         byte-range requests per row group that meets the area"
+                    )),
+                    ..Estimates::unknown(OVERTURE_UNKNOWN)
+                }
+            }
             Family::NaturalEarth => {
                 // The whole pinned file is downloaded whatever the area, so
                 // its measured size is the download; only numbers measured

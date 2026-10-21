@@ -62,7 +62,10 @@ pub struct DatasetDescriptor {
     /// The exact files of a pinned release, as measured from them (bytes and
     /// SHA-256); empty when the release is not a fixed set of files. An
     /// additive field beyond the #51 contract (ADR 0014): estimates are only
-    /// ever derived from these measured numbers.
+    /// ever derived from these measured numbers. Empty for a partitioned
+    /// release (Overture, #340): its objects are in
+    /// [`part_index`](Self::part_index), which refresh and relink read
+    /// instead.
     #[serde(default)]
     pub pinned_assets: Vec<ResolvedAsset>,
     /// Features in the whole pinned release, counted from its files; `None`
@@ -74,6 +77,71 @@ pub struct DatasetDescriptor {
     /// Additive, like `pinned_assets` (#352).
     #[serde(default)]
     pub xyz: Option<crate::xyz::XyzTiles>,
+    /// A summary of [`part_index`](Self::part_index): what `describe`
+    /// shows of a partitioned release instead of every part. `None` when
+    /// the descriptor has no part index. Derived when the catalog loads;
+    /// never read from `descriptors.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<PartIndexSummary>,
+    /// Every object of a partitioned release (Overture's GeoParquet parts,
+    /// #340), with size, ETag, Last-Modified and bbox: what the plan and
+    /// the job read to choose parts offline. Loaded from its own bundled
+    /// asset (`assets/overture-parts.json`) and never serialized, so a
+    /// descriptor stays small enough to describe (the assistant's 8 KiB
+    /// result limit); [`parts`](Self::parts) summarises it.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub part_index: Vec<ResolvedAsset>,
+}
+
+/// What a descriptor's part index holds, in a few numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PartIndexSummary {
+    /// Objects in the pinned release.
+    pub count: u64,
+    /// Their sizes summed; `None` when one is unknown.
+    pub bytes: Option<u64>,
+    /// The union of the parts' bboxes; `None` when one has none.
+    pub bbox: Option<GeographicBounds>,
+}
+
+impl PartIndexSummary {
+    /// The summary of `parts`; `None` for no parts.
+    pub fn of(parts: &[ResolvedAsset]) -> Option<PartIndexSummary> {
+        if parts.is_empty() {
+            return None;
+        }
+        let bytes = parts.iter().map(|p| p.bytes).sum();
+        let bbox = parts
+            .iter()
+            .map(|p| p.bbox)
+            .try_fold(None::<GeographicBounds>, |acc, b| {
+                let b = b?;
+                Some(Some(match acc {
+                    None => b,
+                    Some(a) => GeographicBounds {
+                        west: a.west.min(b.west),
+                        south: a.south.min(b.south),
+                        east: a.east.max(b.east),
+                        north: a.north.max(b.north),
+                    },
+                }))
+            });
+        Some(PartIndexSummary {
+            count: parts.len() as u64,
+            bytes,
+            bbox: bbox.flatten(),
+        })
+    }
+}
+
+impl DatasetDescriptor {
+    /// Replaces the part index and its summary together.
+    pub fn set_part_index(&mut self, parts: Vec<ResolvedAsset>) {
+        self.parts = PartIndexSummary::of(&parts);
+        self.part_index = parts;
+    }
 }
 
 /// What a dataset holds.

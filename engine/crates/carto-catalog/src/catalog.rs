@@ -166,6 +166,10 @@ impl Catalog {
                     d.id
                 )));
             }
+            // The summary is derived, whatever the file says.
+            let mut d = d;
+            crate::overture::attach_bundled_parts(&mut d);
+            d.parts = crate::descriptor::PartIndexSummary::of(&d.part_index);
             by_provider
                 .entry(d.provider_id.clone())
                 .or_default()

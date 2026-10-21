@@ -1,0 +1,161 @@
+//! Overture Maps (#340): Places, Buildings and Transportation as
+//! partitioned GeoParquet on S3, at one pinned release.
+//!
+//! The descriptors are data in `assets/descriptors.json`. Their release's
+//! parts, with size, ETag, Last-Modified and the bbox of each part's
+//! GeoParquet `geo` metadata, are in `assets/overture-parts.json`, written
+//! by `scripts/overture-parts.py` from a live listing (the release's
+//! `verified_on`). The catalog attaches them as each descriptor's
+//! `part_index`, which is never serialized: `describe` shows only its
+//! summary (`parts`), so a descriptor stays within the assistant's result
+//! limit (Buildings has 512 parts). Plans stay offline: the bundled parts say which ones can
+//! meet an area. The job (`carto-session`'s acquisition) asks S3 about those
+//! parts only, reads their footers and downloads the row groups whose bbox
+//! statistics meet the area: `resolve_release → read_footers → download →
+//! verify → clip_write → add_layer`.
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+use crate::CatalogError;
+use crate::area::GeographicBounds;
+use crate::catalog::Catalog;
+use crate::descriptor::DatasetDescriptor;
+use crate::provider::BundledProvider;
+use crate::snapshot::ResolvedAsset;
+
+/// The provider id, the first segment of every Overture dataset id.
+pub const OVERTURE_PROVIDER_ID: &str = "overture";
+
+/// The pinned release (checked live 2026-10-21).
+pub const OVERTURE_RELEASE: &str = "2026-09-23.1";
+
+/// Anonymous HTTPS to Overture's us-west-2 bucket: `<base>/<key>`.
+pub const OVERTURE_HTTPS_BASE: &str = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com";
+
+/// The bundled part index, as embedded.
+pub const BUNDLED_OVERTURE_PARTS: &str = include_str!("../assets/overture-parts.json");
+
+/// `assets/overture-parts.json`: the pinned release's parts per dataset id.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartIndexFile {
+    release: String,
+    parts: BTreeMap<String, Vec<ResolvedAsset>>,
+}
+
+fn bundled_index() -> &'static PartIndexFile {
+    static INDEX: OnceLock<PartIndexFile> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        serde_json::from_str(BUNDLED_OVERTURE_PARTS)
+            .unwrap_or_else(|e| panic!("assets/overture-parts.json: {e}"))
+    })
+}
+
+/// The bundled parts of `dataset_id` at `release`; empty when the index has
+/// none for that dataset or is for another release.
+pub fn overture_bundled_parts(dataset_id: &str, release: &str) -> Vec<ResolvedAsset> {
+    let index = bundled_index();
+    if index.release != release {
+        return Vec::new();
+    }
+    index.parts.get(dataset_id).cloned().unwrap_or_default()
+}
+
+/// Attaches the bundled part index to an Overture descriptor that has
+/// none; anything else is left alone.
+pub(crate) fn attach_bundled_parts(d: &mut DatasetDescriptor) {
+    if d.provider_id == OVERTURE_PROVIDER_ID && d.part_index.is_empty() {
+        d.set_part_index(overture_bundled_parts(&d.id, &d.release.id));
+    }
+}
+
+/// `<base>/<key>`, without a query.
+pub fn overture_part_url(base: &str, key: &str) -> String {
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        key.trim_start_matches('/')
+    )
+}
+
+/// The object key of the fixture pack's part `n` (`testdata/catalog-
+/// fixtures/vector/overture/part-<n>.parquet`), as tests serve it.
+pub fn overture_fixture_key(n: u32) -> String {
+    format!("release/{OVERTURE_RELEASE}/theme=places/type=place/part-{n}.parquet")
+}
+
+/// The two fixture parts as pinned assets, relative to no host (their
+/// `location` is the key; [`overture_rebased`] prefixes the base URL):
+/// sizes and bboxes are the fixture manifest's literals. No ETag is pinned,
+/// as for a part the job has not seen.
+pub fn overture_fixture_parts() -> Vec<ResolvedAsset> {
+    let part = |n: u32, bytes: u64, bbox: [f64; 4]| ResolvedAsset {
+        location: overture_fixture_key(n),
+        bytes: Some(bytes),
+        sha256: None,
+        etag: None,
+        last_modified: None,
+        bbox: Some(GeographicBounds {
+            west: bbox[0],
+            south: bbox[1],
+            east: bbox[2],
+            north: bbox[3],
+        }),
+    };
+    vec![
+        part(0, 68_220, [10.01, 50.01, 10.19, 50.07]),
+        part(1, 34_184, [20.01, 60.01, 20.02, 60.02]),
+    ]
+}
+
+/// The bundled Overture provider read from `base_url`
+/// (`http://127.0.0.1:PORT`) instead of S3: tests and `carto catalog add
+/// --overture-base-url` serve the fixture pack's two parts at their
+/// [`overture_fixture_key`]s. Places gets the fixture parts; the other
+/// datasets keep their pinned parts, rehosted. The release, licence and
+/// stages are kept; the network disclosure names the base URL's host.
+/// Never a default.
+pub fn overture_rebased(base_url: &str) -> Result<BundledProvider, CatalogError> {
+    let base = base_url.trim_end_matches('/');
+    let Some((scheme, rest)) = base.split_once("://") else {
+        return Err(CatalogError::InvalidRequest(format!(
+            "the Overture base URL {base_url:?} is not an http(s) URL"
+        )));
+    };
+    let host = rest.split('/').next().unwrap_or_default();
+    if !matches!(scheme, "http" | "https") || host.is_empty() || base.contains(['?', '#']) {
+        return Err(CatalogError::InvalidRequest(format!(
+            "the Overture base URL {base_url:?} is not an http(s) URL without a query"
+        )));
+    }
+    let descriptors: Vec<DatasetDescriptor> = Catalog::bundled()
+        .descriptors()
+        .filter(|d| d.provider_id == OVERTURE_PROVIDER_ID)
+        .cloned()
+        .map(|mut d| {
+            let parts = if d.product == "places" {
+                let mut parts = overture_fixture_parts();
+                for asset in &mut parts {
+                    asset.location = overture_part_url(base, &asset.location);
+                }
+                parts
+            } else {
+                let mut parts = std::mem::take(&mut d.part_index);
+                for asset in &mut parts {
+                    if let Some(key) = asset.location.strip_prefix(OVERTURE_HTTPS_BASE) {
+                        asset.location = overture_part_url(base, key);
+                    }
+                }
+                parts
+            };
+            d.set_part_index(parts);
+            d.network.destination_host = host.to_string();
+            d
+        })
+        .collect();
+    BundledProvider::new(OVERTURE_PROVIDER_ID.into(), descriptors)
+        .ok_or_else(|| CatalogError::InvalidRequest("no Overture provider in this build".into()))
+}

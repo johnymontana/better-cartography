@@ -19,6 +19,10 @@ the South Pacific; they describe no real geography.
 coordinates. PNG tiles use stored (level 0) deflate blocks, the GeoTIFFs are
 hand-written uncompressed single-strip TIFFs, and the vector tile is
 hand-encoded protobuf, so the bytes depend on no zlib, GDAL or PROJ version.
+The GeoParquet parts are written by a stdlib Parquet writer (Thrift compact
+footer, PLAIN, uncompressed, data page v1, required columns only), and the
+generator re-reads their footers to check row-group offsets, sizes and the
+packed FLOAT bbox statistics against `SPEC`.
 
 **Expectations are not derived from the output.** Counts, unique and
 duplicate ids, missing ids, extents, nodata, vertical units, clip counts and
@@ -52,6 +56,8 @@ sha256 and the 256 KiB cap) and `carto-data/tests/catalog_fixtures.rs`
 | `tiles/terrarium/1/{0,1}/0.png` | 16×16 Terrarium tiles (100 m and −12.5 m). |
 | `tiles/terrarium/2/{0,1}/{0,1}.png` | z2 tiles overlapping the z1 tile `1/0/0` (200.25, 210, 220, 230 m). |
 | `tiles/vector/0/0/0.mvt` | One `places` layer with three points and `provider_id` properties. |
+| `vector/overture/part-0.parquet` | Overture-shaped GeoParquet (#340): 8 places in two row groups, the first inside 10.0–10.1 E / 50.0–50.08 N, the second at 10.15–10.19 E, 32 KiB apart and 32 KiB before the footer. Columns `id`, WKB `geometry`, `bbox{xmin,xmax,ymin,ymax}` (FLOAT), `names.primary`, `taxonomy.primary`, `confidence`; `geo` metadata with `covering.bbox`; min/max statistics on every leaf. |
+| `vector/overture/part-1.parquet` | A second part: one row group of 2 places near 20 E 60 N, outside the first part's area. |
 | `manifest.json` | Size, sha256, kind, CRS, axis order and expected facts of each file. |
 
 ## Live provider suites

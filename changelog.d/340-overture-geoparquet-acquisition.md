@@ -1,0 +1,1 @@
+Overture Places, Buildings and Transportation in the catalog: Add to Map reads the pinned 2026-09-23.1 GeoParquet parts on S3, only the row groups whose bbox statistics meet the area, through DuckDB httpfs in an isolated provider connection bundled beside spatial (#340).

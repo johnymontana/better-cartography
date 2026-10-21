@@ -680,25 +680,32 @@ mod tests {
         );
         assert!(errors[0].message.contains("licence to check"));
         // A provider whose runner is still to come is unavailable, and
-        // nothing is sent (Natural Earth runs since #339).
-        let places = {
-            let Outcome::Success { result, .. } = s.invoke(InvokeRequest::new(
+        // nothing is sent. Every bundled provider runs since #339, #340,
+        // #352 and #353, so a test provider outside RUNNABLE_PROVIDERS (its
+        // tiled stages name the terrain issue) stands in.
+        let mut pending = Session::new("Pending");
+        pending.set_crs("EPSG:4326").unwrap();
+        pending
+            .replace_catalog_provider(Box::new(crate::acquisition::PendingProvider::new()))
+            .unwrap();
+        let glo30 = {
+            let Outcome::Success { result, .. } = pending.invoke(InvokeRequest::new(
                 "catalog.acquisition.preview",
-                json!({"dataset_id":"overture.places","area":"map_extent"}),
+                json!({"dataset_id": crate::acquisition::PendingProvider::DATASET, "area":"map_extent"}),
             )) else {
-                panic!("overture places")
+                panic!("pending provider")
             };
             result
         };
         let outcome = crate::capabilities::conformance::invoke_approved(
-            &mut s,
-            InvokeRequest::new(RUN, json!({"plan_id": places["plan_id"], "plan": places})),
+            &mut pending,
+            InvokeRequest::new(RUN, json!({"plan_id": glo30["plan_id"], "plan": glo30})),
         );
         assert_eq!(
             outcome,
             Outcome::Unavailable {
                 state: "pending-adapter".into(),
-                owner: Some("#340".into()),
+                owner: Some("#353".into()),
                 milestone: None,
             }
         );

@@ -21,6 +21,15 @@ DUCKDB_CRATE_VERSION = "1.10506.0"
 SPATIAL_GZ_SHA256 = "a5f5ee0e73379ce7dcc7a8745cf199a0aea56726f82998af4386132fd1147249"
 SPATIAL_SHA256 = "e326286e0ff4651680bfa2918fb22990fed50cb7d27d79dd21143ac7e74b0da9"
 SPATIAL_URL = f"https://extensions.duckdb.org/v{DUCKDB_VERSION}/osx_arm64/spatial.duckdb_extension.gz"
+# httpfs is loaded only by the isolated catalog provider connection (#340).
+HTTPFS_GZ_SHA256 = "b9f9ca8e64d913a80d6666a370e0e518ee4cc8ecb9990a2b9d2273204d8caad4"
+HTTPFS_SHA256 = "0cde1f5acd1970bfd414b11f5e945a1eddd8425e96e273f6411538d8fe3d951d"
+HTTPFS_URL = f"https://extensions.duckdb.org/v{DUCKDB_VERSION}/osx_arm64/httpfs.duckdb_extension.gz"
+# The official extensions the bundle ships, byte-identical: name -> (url, gz sha256, sha256).
+EXTENSIONS = {
+    "spatial": (SPATIAL_URL, SPATIAL_GZ_SHA256, SPATIAL_SHA256),
+    "httpfs": (HTTPFS_URL, HTTPFS_GZ_SHA256, HTTPFS_SHA256),
+}
 
 
 def run(*args, **kwargs):
@@ -73,32 +82,42 @@ def write_model_bundle(module, catalog, pins, source_store, destination):
     return module.bundle_record(destination.name, destination, catalog)
 
 
-def spatial_extension(existing=None):
-    """Pin the official bytes, including DuckDB's own extension signature."""
+def official_extension(name, existing=None):
+    """Pin the official bytes of extension `name` (spatial, httpfs),
+    including DuckDB's own extension signature."""
     import tomllib
+    url, gz_sha256, expected = EXTENSIONS[name]
     lock = tomllib.loads((ROOT / "engine/Cargo.lock").read_text())
     actual = next(p["version"] for p in lock["package"] if p["name"] == "libduckdb-sys")
-    require(actual == DUCKDB_CRATE_VERSION, "Update and validate the spatial extension pin for this DuckDB version")
+    require(actual == DUCKDB_CRATE_VERSION, f"Update and validate the {name} extension pin for this DuckDB version")
     if existing is not None:
-        require(existing.is_file() and sha256(existing) == SPATIAL_SHA256,
-                "Supplied spatial extension checksum mismatch")
+        require(existing.is_file() and sha256(existing) == expected,
+                f"Supplied {name} extension checksum mismatch")
         return existing.resolve()
     cache = ROOT / "deps/downloads" / f"duckdb-{DUCKDB_VERSION}" / "extensions"
     cache.mkdir(parents=True, exist_ok=True)
-    extension = cache / "spatial.duckdb_extension"
+    extension = cache / f"{name}.duckdb_extension"
     if extension.exists():
-        require(sha256(extension) == SPATIAL_SHA256, "Cached spatial extension checksum mismatch")
+        require(sha256(extension) == expected, f"Cached {name} extension checksum mismatch")
         return extension
-    with tempfile.TemporaryDirectory(prefix="spatial-", dir=cache) as directory:
-        archive = Path(directory) / "spatial.gz"
-        run("curl", "--fail", "--location", "--retry", "3", SPATIAL_URL, "--output", archive)
-        require(sha256(archive) == SPATIAL_GZ_SHA256, "Downloaded spatial extension checksum mismatch")
-        expanded = Path(directory) / "spatial.duckdb_extension"
+    with tempfile.TemporaryDirectory(prefix=f"{name}-", dir=cache) as directory:
+        archive = Path(directory) / f"{name}.gz"
+        run("curl", "--fail", "--location", "--retry", "3", url, "--output", archive)
+        require(sha256(archive) == gz_sha256, f"Downloaded {name} extension checksum mismatch")
+        expanded = Path(directory) / f"{name}.duckdb_extension"
         with gzip.open(archive, "rb") as source, expanded.open("wb") as target:
             shutil.copyfileobj(source, target)
-        require(sha256(expanded) == SPATIAL_SHA256, "Expanded spatial extension checksum mismatch")
+        require(sha256(expanded) == expected, f"Expanded {name} extension checksum mismatch")
         expanded.replace(extension)
     return extension
+
+
+def spatial_extension(existing=None):
+    return official_extension("spatial", existing)
+
+
+def httpfs_extension(existing=None):
+    return official_extension("httpfs", existing)
 
 
 def package(args):
@@ -155,6 +174,8 @@ def package(args):
         duckdb.mkdir(parents=True)
         bundled_extension = duckdb / "spatial.duckdb_extension"
         shutil.copy2(spatial_extension(args.spatial_extension), bundled_extension)
+        bundled_httpfs = duckdb / "httpfs.duckdb_extension"
+        shutil.copy2(httpfs_extension(args.httpfs_extension), bundled_httpfs)
         notices = resources / "licenses"
         notices.mkdir(exist_ok=True)
         for source, name in ((ROOT / "LICENSE", "Engine-APACHE-2.0.txt"),
@@ -173,11 +194,12 @@ def package(args):
                         notarized=False, built_at=datetime.now(timezone.utc).isoformat(),
                         toolchain=dict(xcode=build["xcode"], rustc=build["rustc"]),
                         swift_packages=build["swift_packages"], cargo_lock_sha256=build["cargo_lock_sha256"],
-                        spatial=dict(version=DUCKDB_VERSION, url=SPATIAL_URL, sha256=SPATIAL_SHA256))
+                        spatial=dict(version=DUCKDB_VERSION, url=SPATIAL_URL, sha256=SPATIAL_SHA256),
+                        httpfs=dict(version=DUCKDB_VERSION, url=HTTPFS_URL, sha256=HTTPFS_SHA256))
         metadata["readme_sha256"] = sha256(resources / "Preview-Readme.md")
         (resources / "ReleaseMetadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
         # Sign individual relocated dylibs before sealing the app. The official
-        # DuckDB extension stays byte-identical; never use codesign --deep to sign.
+        # DuckDB extensions stay byte-identical; never use codesign --deep to sign.
         for library in sorted((staged_app / "Contents/Frameworks").glob("*.dylib")):
             if not library.is_symlink():
                 run("codesign", "--force", "--sign", "-", "--timestamp=none", library)
@@ -186,6 +208,7 @@ def package(args):
         run("codesign", "--force", "--sign", "-", "--timestamp=none", staged_app)
         run("codesign", "--verify", "--deep", "--strict", staged_app)
         require(sha256(bundled_extension) == SPATIAL_SHA256, "Packaging changed DuckDB's signed extension")
+        require(sha256(bundled_httpfs) == HTTPFS_SHA256, "Packaging changed DuckDB's signed httpfs extension")
         run("python3", ROOT / "scripts/bundle-preview-native.py", "--app", staged_app, "--verify-only")
         pending_archive = staging / archive.name
         run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", staged_app, pending_archive)
@@ -215,6 +238,8 @@ def main():
     parser.add_argument("--notice-cache", type=Path, default=ROOT / "deps/downloads/preview/license-sources")
     parser.add_argument("--spatial-extension", type=Path,
                         help="Use existing exact official bytes without downloading or changing their cache")
+    parser.add_argument("--httpfs-extension", type=Path,
+                        help="Use existing exact official httpfs bytes without downloading")
     parser.add_argument("--output", type=Path, default=ROOT / "dist/0.2.0-m2")
     parser.add_argument("--readme", type=Path,
                         help="Installation guide to embed; defaults to the matching M1 or M2 guide")

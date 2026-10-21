@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "cached_on": "2026-10-18",
+  "cached_on": "2026-10-21",
   "descriptors": [
     {
       "id": "aws.terrain-tiles",
@@ -1322,22 +1322,22 @@
       "geometry": "polygons",
       "coverage": "global",
       "release": {
-        "id": "2025-01-22.0",
-        "date": "2025-01-22",
+        "id": "2026-09-23.1",
+        "date": "2026-09-23",
         "pinned": true,
-        "verified_on": null,
-        "note": "A published Overture release id recorded offline; not verified live (verified_on stays null until #340's live smoke confirms it). Overture keeps only recent releases on S3, so the job's resolve_release stage may find it retired and must then ask for a new plan."
+        "verified_on": "2026-10-21",
+        "note": "Checked live on 2026-10-21: the bucket lists releases 2026-09-23.0 and 2026-09-23.1 (2025-01-22.0 is gone). The parts below were listed and their footers read then. Overture keeps only recent releases on S3; when this one is retired, resolve_release fails and asks for a new plan."
       },
       "licence": {
         "status": "known",
         "name": "ODbL-1.0",
         "url": "https://opendatacommons.org/licenses/odbl/1-0/",
         "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
-        "checked_on": null,
+        "checked_on": "2026-10-21",
         "restrictions": [
           "Share-alike: a database derived from it must be offered under ODbL."
         ],
-        "note": "Per-theme licence as Overture documents it; the text is not checked against the live release (#340)."
+        "note": "docs.overturemaps.org/attribution, read 2026-10-21: “License for theme: ODbL © OpenStreetMap contributors”, with further sources credited per theme."
       },
       "attribution_required": true,
       "columns": [
@@ -1375,7 +1375,7 @@
       "sample_rows": [],
       "elevation": null,
       "detail": "Source features as published; no generalization",
-      "source_location": "s3://overturemaps-us-west-2/release/2025-01-22.0/theme=buildings/type=building/",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-09-23.1/theme=buildings/type=building/",
       "network": {
         "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
         "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
@@ -1394,7 +1394,7 @@
         "houses",
         "urban"
       ],
-      "estimate_basis": "Overture publishes no per-area counts or sizes; the job reads GeoParquet footers to learn them, so every estimate is unknown until then.",
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
       "pinned_assets": [],
       "feature_count": null
     },
@@ -1408,11 +1408,11 @@
       "geometry": "polygons",
       "coverage": "global",
       "release": {
-        "id": "2025-01-22.0",
-        "date": "2025-01-22",
+        "id": "2026-09-23.1",
+        "date": "2026-09-23",
         "pinned": true,
-        "verified_on": null,
-        "note": "A published Overture release id recorded offline; not verified live (verified_on stays null until #340's live smoke confirms it). Overture keeps only recent releases on S3, so the job's resolve_release stage may find it retired and must then ask for a new plan."
+        "verified_on": "2026-10-21",
+        "note": "Checked live on 2026-10-21: the bucket lists releases 2026-09-23.0 and 2026-09-23.1 (2025-01-22.0 is gone). The parts below were listed and their footers read then. Overture keeps only recent releases on S3; when this one is retired, resolve_release fails and asks for a new plan."
       },
       "licence": {
         "status": "check",
@@ -1444,7 +1444,7 @@
       "sample_rows": [],
       "elevation": null,
       "detail": "Source features as published; no generalization",
-      "source_location": "s3://overturemaps-us-west-2/release/2025-01-22.0/theme=base/type=land_cover/",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-09-23.1/theme=base/type=land_cover/",
       "network": {
         "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
         "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
@@ -1459,7 +1459,7 @@
         "forest",
         "base"
       ],
-      "estimate_basis": "Overture publishes no per-area counts or sizes; the job reads GeoParquet footers to learn them, so every estimate is unknown until then.",
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
       "pinned_assets": [],
       "feature_count": null
     },
@@ -1473,20 +1473,20 @@
       "geometry": "points",
       "coverage": "global",
       "release": {
-        "id": "2025-01-22.0",
-        "date": "2025-01-22",
+        "id": "2026-09-23.1",
+        "date": "2026-09-23",
         "pinned": true,
-        "verified_on": null,
-        "note": "A published Overture release id recorded offline; not verified live (verified_on stays null until #340's live smoke confirms it). Overture keeps only recent releases on S3, so the job's resolve_release stage may find it retired and must then ask for a new plan."
+        "verified_on": "2026-10-21",
+        "note": "Checked live on 2026-10-21: the bucket lists releases 2026-09-23.0 and 2026-09-23.1 (2025-01-22.0 is gone). The parts below were listed and their footers read then. Overture keeps only recent releases on S3; when this one is retired, resolve_release fails and asks for a new plan."
       },
       "licence": {
         "status": "known",
         "name": "CDLA-Permissive-2.0",
         "url": "https://cdla.dev/permissive-2-0/",
         "attribution": "© Overture Maps Foundation",
-        "checked_on": null,
+        "checked_on": "2026-10-21",
         "restrictions": [],
-        "note": "Per-theme licence as Overture documents it; the text is not checked against the live release (#340)."
+        "note": "docs.overturemaps.org/attribution, read 2026-10-21: Places is per source: Meta, Microsoft, PinMeTo, Krick, RenderSEO, DAC and BrightQuery under CDLA Permissive 2.0, Foursquare under Apache 2.0 (with its NOTICE), AllThePlaces under CC0 1.0. Recorded as CDLA-Permissive-2.0, the terms of most sources."
       },
       "attribution_required": true,
       "columns": [
@@ -1501,9 +1501,9 @@
           "doc": null
         },
         {
-          "name": "categories.primary",
+          "name": "taxonomy.primary",
           "data_type": "VARCHAR",
-          "doc": null
+          "doc": "The primary category (Overture's taxonomy; `categories` was retired before release 2026-09-23.1)."
         },
         {
           "name": "confidence",
@@ -1519,7 +1519,7 @@
       "sample_rows": [],
       "elevation": null,
       "detail": "Source features as published; no generalization",
-      "source_location": "s3://overturemaps-us-west-2/release/2025-01-22.0/theme=places/type=place/",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-09-23.1/theme=places/type=place/",
       "network": {
         "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
         "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
@@ -1542,7 +1542,7 @@
         "huts",
         "viewpoints"
       ],
-      "estimate_basis": "Overture publishes no per-area counts or sizes; the job reads GeoParquet footers to learn them, so every estimate is unknown until then.",
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
       "pinned_assets": [],
       "feature_count": null
     },
@@ -1556,22 +1556,22 @@
       "geometry": "lines",
       "coverage": "global",
       "release": {
-        "id": "2025-01-22.0",
-        "date": "2025-01-22",
+        "id": "2026-09-23.1",
+        "date": "2026-09-23",
         "pinned": true,
-        "verified_on": null,
-        "note": "A published Overture release id recorded offline; not verified live (verified_on stays null until #340's live smoke confirms it). Overture keeps only recent releases on S3, so the job's resolve_release stage may find it retired and must then ask for a new plan."
+        "verified_on": "2026-10-21",
+        "note": "Checked live on 2026-10-21: the bucket lists releases 2026-09-23.0 and 2026-09-23.1 (2025-01-22.0 is gone). The parts below were listed and their footers read then. Overture keeps only recent releases on S3; when this one is retired, resolve_release fails and asks for a new plan."
       },
       "licence": {
         "status": "known",
         "name": "ODbL-1.0",
         "url": "https://opendatacommons.org/licenses/odbl/1-0/",
         "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
-        "checked_on": null,
+        "checked_on": "2026-10-21",
         "restrictions": [
           "Share-alike: a database derived from it must be offered under ODbL."
         ],
-        "note": "Per-theme licence as Overture documents it; the text is not checked against the live release (#340)."
+        "note": "docs.overturemaps.org/attribution, read 2026-10-21: “License for theme: ODbL © OpenStreetMap contributors”, with further sources credited per theme."
       },
       "attribution_required": true,
       "columns": [
@@ -1604,7 +1604,7 @@
       "sample_rows": [],
       "elevation": null,
       "detail": "Source features as published; no generalization",
-      "source_location": "s3://overturemaps-us-west-2/release/2025-01-22.0/theme=transportation/type=segment/",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-09-23.1/theme=transportation/type=segment/",
       "network": {
         "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
         "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
@@ -1625,7 +1625,7 @@
         "trails",
         "network"
       ],
-      "estimate_basis": "Overture publishes no per-area counts or sizes; the job reads GeoParquet footers to learn them, so every estimate is unknown until then.",
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
       "pinned_assets": [],
       "feature_count": null
     }

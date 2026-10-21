@@ -121,6 +121,34 @@ class CatalogFixtures(unittest.TestCase):
                 r, g, b = raw[1:4]
                 self.assertEqual(r * 256 + g + b / 256 - 32768, height)
 
+    def test_overture_parts_keep_row_groups_apart_with_literal_statistics(self):
+        manifest = json.loads((PACK / "manifest.json").read_text())
+        for name in ("vector/overture/part-0.parquet", "vector/overture/part-1.parquet"):
+            with self.subTest(name=name):
+                data = (PACK / name).read_bytes()
+                expected = manifest["outputs"][name]["expected"]
+                self.assertEqual(data[:4] + data[-4:], b"PAR1PAR1")
+                footer = struct.unpack("<I", data[-8:-4])[0]
+                self.assertEqual(footer, expected["footer_bytes"])
+                groups = expected["row_groups"]
+                for group, following in zip(groups, groups[1:]):
+                    # DuckDB merges reads less than 16 KiB apart.
+                    self.assertGreaterEqual(following["offset"] - group["offset"] - group["bytes"],
+                                            32 * 1024)
+                last = groups[-1]
+                self.assertGreaterEqual(len(data) - 8 - footer - last["offset"] - last["bytes"],
+                                        32 * 1024, "DuckDB reads at least the last 16 KiB")
+                for group in groups:
+                    west, south, east, north = group["bbox"]
+                    self.assertIn(struct.pack("<f", west), data[group["offset"]:])
+                self.assertIn(b'"primary_column":"geometry"', data)
+        damaged = dict(fixtures.outputs())
+        part = bytearray(damaged["vector/overture/part-0.parquet"])
+        part[-5] ^= 0xFF
+        damaged["vector/overture/part-0.parquet"] = bytes(part)
+        with self.assertRaises(fixtures.SpecMismatch):
+            fixtures.verify(damaged, check_hashes=False)
+
 
 if __name__ == "__main__":
     unittest.main()

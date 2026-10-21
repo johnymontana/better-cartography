@@ -82,8 +82,9 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         // A pinned release names immutable content; an unpinned one says so.
         assert_eq!(d.release.pinned, d.release.id != "unpinned", "{}", d.id);
         // Natural Earth's release was checked live (#339, 2026-10-20: every
-        // pinned file's SHA-256 matched), and GLO-30's (#353, below);
-        // nothing else is claimed.
+        // pinned file's SHA-256 matched), GLO-30's (#353, below) and
+        // Overture's (#340, 2026-10-21: every part listed and its footer
+        // read); nothing else is claimed.
         if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-20"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-20"));
@@ -93,6 +94,11 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             // still the recorded one.
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-21"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-11"));
+        } else if d.provider_id == OVERTURE_PROVIDER_ID {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-21"));
+            // Land cover's licence stays unreviewed.
+            let checked = d.licence.status == LicenceStatus::Known;
+            assert_eq!(d.licence.checked_on.is_some(), checked, "{}", d.id);
         } else {
             assert_eq!(d.release.verified_on, None, "{}", d.id);
         }
@@ -374,9 +380,65 @@ fn unknown_estimates_carry_reasons() {
         .plan(&request("overture.places"), alps.clone())
         .unwrap();
     assert_eq!(places.estimates.features.value, None);
-    assert_eq!(
-        places.estimates.download_bytes.reason.as_deref(),
-        Some("Overture publishes no per-area counts; footers are read during the job")
+    for estimate in [&places.estimates.features, &places.estimates.disk_bytes] {
+        assert_eq!(
+            estimate.reason.as_deref(),
+            Some("Overture publishes no per-area counts; footers are read during the job")
+        );
+    }
+    // Download and requests name the pinned parts whose bbox meets the
+    // area, never a number: the row groups are chosen during the job.
+    assert_eq!(places.estimates.download_bytes.value, None);
+    assert_eq!(places.estimates.requests.value, None);
+    let meeting = catalog
+        .describe("overture.places")
+        .unwrap()
+        .part_index
+        .iter()
+        .filter(|a| a.bbox.unwrap().meets(&alps.bounds))
+        .count();
+    assert!((1..16).contains(&meeting), "{meeting}");
+    let reason = places.estimates.download_bytes.reason.as_deref().unwrap();
+    assert!(
+        reason.starts_with(&format!(
+            "{meeting} of the release's 16 pinned parts meet the area"
+        )),
+        "{reason}"
+    );
+    assert!(
+        places
+            .estimates
+            .requests
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("pinned parts meet the area"),
+    );
+    // A part whose bbox only touches the area along an edge is counted, as
+    // the job's resolve_release selects it (both use the closed rule).
+    let parts = &catalog.describe("overture.places").unwrap().part_index;
+    let edge = parts
+        .iter()
+        .filter_map(|a| a.bbox)
+        .find(|b| b.west > -179.0 && b.south < b.north)
+        .unwrap();
+    let touching = area(edge.west - 0.5, edge.south, edge.west, edge.north);
+    let closed = parts
+        .iter()
+        .filter(|a| a.bbox.unwrap().meets(&touching.bounds))
+        .count();
+    let open = parts
+        .iter()
+        .filter(|a| a.bbox.unwrap().intersects(&touching.bounds))
+        .count();
+    assert!(closed > open, "{closed} vs {open}");
+    let touched = catalog.plan(&request("overture.places"), touching).unwrap();
+    let reason = touched.estimates.download_bytes.reason.unwrap();
+    assert!(
+        reason.starts_with(&format!(
+            "{closed} of the release's 16 pinned parts meet the area"
+        )),
+        "{reason}"
     );
     // Copernicus (#353): the tile count comes from the bundled index; the
     // bytes and requests only the job's HEADs measure, so they stay unknown.
@@ -452,7 +514,10 @@ fn descriptor_plan_snapshot_round_trip_json() {
         let json = serde_json::to_value(d).unwrap();
         validate("DatasetDescriptor", &json);
         let back: DatasetDescriptor = serde_json::from_value(json).unwrap();
-        assert_eq!(&back, d);
+        // The part index is never serialized; its summary is.
+        let mut indexless = d.clone();
+        indexless.part_index.clear();
+        assert_eq!(back, indexless);
     }
     let bundle: Value = serde_json::from_str(BUNDLED_DESCRIPTORS).unwrap();
     validate("DescriptorBundle", &bundle);
@@ -539,6 +604,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
             sha256: None,
             etag: Some("\"e\"".into()),
             last_modified: None,
+            bbox: None,
         }],
         transformations: vec![crate::KEPT_INTERSECTING_AREA.into()],
         feature_key: None,
@@ -799,6 +865,7 @@ fn fixture_provider_plans_a_runnable_pinned_file() {
         sha256: Some("ab".repeat(32)),
         etag: None,
         last_modified: None,
+        bbox: None,
     };
     let provider = FixtureProvider::new("http://127.0.0.1:9/", vec![asset], Some(8));
     let catalog = Catalog::from_providers(vec![Box::new(provider)], "2026-10-19").unwrap();
@@ -1579,4 +1646,172 @@ fn terrain_tiles_rebased_reads_tiles_from_the_base_url() {
     assert!(terrain_tiles_rebased("ftp://x", None).is_err());
     assert!(terrain_tiles_rebased("http://x/?q", None).is_err());
     assert!(terrain_tiles_rebased("http://x", Some(17)).is_err());
+}
+
+/// Overture's descriptors pin release 2026-09-23.1 and every part of it,
+/// as `scripts/overture-parts.py` listed them live: size, multipart ETag,
+/// and the bbox of each part's GeoParquet footer; never a content digest.
+#[test]
+fn overture_descriptors_pin_parts_with_bboxes() {
+    let catalog = Catalog::bundled();
+    for (id, theme, parts) in [
+        ("overture.places", "theme=places/type=place", 16),
+        ("overture.buildings", "theme=buildings/type=building", 512),
+        (
+            "overture.transportation",
+            "theme=transportation/type=segment",
+            128,
+        ),
+    ] {
+        let d = catalog.describe(id).unwrap();
+        assert_eq!(d.release.id, OVERTURE_RELEASE, "{id}");
+        assert_eq!(d.release.date.as_deref(), Some("2026-09-23"));
+        assert!(d.release.pinned && d.release.verified_on.is_some(), "{id}");
+        assert_eq!(
+            d.source_location,
+            format!("s3://overturemaps-us-west-2/release/{OVERTURE_RELEASE}/{theme}/")
+        );
+        assert!(
+            d.pinned_assets.is_empty(),
+            "{id}: parts live in the part index"
+        );
+        assert_eq!(d.part_index.len(), parts, "{id}");
+        let summary = d.parts.unwrap();
+        assert_eq!(summary.count, parts as u64, "{id}");
+        assert_eq!(
+            summary.bytes,
+            d.part_index.iter().map(|a| a.bytes).sum::<Option<u64>>()
+        );
+        assert!(d.network.can_reveal_area, "{id}");
+        assert_eq!(d.credential, CredentialNeed::None);
+        assert_eq!(d.feature_key.as_ref().unwrap().column, "id");
+        let prefix = format!("{OVERTURE_HTTPS_BASE}/release/{OVERTURE_RELEASE}/{theme}/part-");
+        let mut seen = BTreeSet::new();
+        for asset in &d.part_index {
+            assert!(asset.location.starts_with(&prefix), "{}", asset.location);
+            assert!(asset.location.ends_with(".parquet") && !asset.location.contains('?'));
+            assert!(seen.insert(asset.location.clone()), "duplicate part");
+            assert!(asset.bytes.is_some_and(|b| b > 1024), "{}", asset.location);
+            assert_eq!(asset.sha256, None, "an S3 ETag is not a digest");
+            let etag = asset.etag.as_deref().unwrap();
+            assert!(etag.starts_with('"') && etag.ends_with('"'), "{etag}");
+            assert!(asset.last_modified.is_some());
+            let b = asset.bbox.unwrap();
+            assert!(
+                b.west <= b.east && b.south <= b.north && b.west >= -180.0 && b.east <= 180.0,
+                "{b:?}"
+            );
+        }
+    }
+    let places = catalog.describe("overture.places").unwrap();
+    assert_eq!(places.licence.name.as_deref(), Some("CDLA-Permissive-2.0"));
+    assert!(places.licence.checked_on.is_some());
+    for id in ["overture.buildings", "overture.transportation"] {
+        let d = catalog.describe(id).unwrap();
+        assert_eq!(d.licence.name.as_deref(), Some("ODbL-1.0"));
+        assert!(d.attribution_required && d.licence.checked_on.is_some());
+    }
+    // Land cover keeps its unreviewed licence: Add stays blocked.
+    let plan = catalog
+        .plan(&request("overture.land_cover"), area(7.0, 46.0, 7.5, 46.5))
+        .unwrap();
+    assert!(!plan.acquirable);
+    assert!(matches!(plan.blockers[0], Blocker::LicenceToCheck { .. }));
+    assert_eq!(
+        catalog
+            .plan(&request("overture.places"), area(7.0, 46.0, 7.5, 46.5))
+            .unwrap()
+            .stages,
+        [
+            Stage::ResolveRelease,
+            Stage::ReadFooters,
+            Stage::Download,
+            Stage::Verify,
+            Stage::ClipWrite,
+            Stage::AddLayer
+        ]
+    );
+}
+
+/// The rebased provider serves the fixture's two parts for Places and
+/// rehosts the other datasets' parts; release and licence stay.
+#[test]
+fn overture_rebased_serves_the_fixture_parts() {
+    let rebased = overture_rebased("http://127.0.0.1:8124/").unwrap();
+    let places = rebased
+        .descriptors()
+        .iter()
+        .find(|d| d.id == "overture.places")
+        .unwrap();
+    let locations: Vec<&str> = places
+        .part_index
+        .iter()
+        .map(|a| a.location.as_str())
+        .collect();
+    assert_eq!(
+        locations,
+        [
+            "http://127.0.0.1:8124/release/2026-09-23.1/theme=places/type=place/part-0.parquet",
+            "http://127.0.0.1:8124/release/2026-09-23.1/theme=places/type=place/part-1.parquet",
+        ]
+    );
+    assert_eq!(places.network.destination_host, "127.0.0.1:8124");
+    assert_eq!(places.release.id, OVERTURE_RELEASE);
+    let buildings = rebased
+        .descriptors()
+        .iter()
+        .find(|d| d.id == "overture.buildings")
+        .unwrap();
+    assert!(
+        buildings.part_index[0]
+            .location
+            .starts_with("http://127.0.0.1:8124/release/2026-09-23.1/theme=buildings/")
+    );
+    assert_eq!(
+        overture_part_url("https://h/", "/release/x/part-0.parquet"),
+        "https://h/release/x/part-0.parquet"
+    );
+    assert_eq!(places.parts.unwrap().count, 2);
+    assert_eq!(buildings.parts.unwrap().count, 512);
+    for bad in ["ftp://host", "127.0.0.1:80", "http://", "http://h/x?k=1"] {
+        assert!(overture_rebased(bad).is_err(), "{bad}");
+    }
+}
+
+/// The assistant presents a result of at most 8192 bytes
+/// (`ResultDelivery.resultLimit`; fence escaping only grows it), so every
+/// bundled descriptor, as `catalog.dataset.describe` returns it, must fit:
+/// a partitioned release's parts stay in the never-serialized part index
+/// and `describe` shows their summary.
+#[test]
+fn every_bundled_descriptor_describes_within_the_result_limit() {
+    const RESULT_LIMIT: usize = 8192;
+    for d in Catalog::bundled().descriptors() {
+        let json = serde_json::to_string(d).unwrap();
+        assert!(
+            json.len() <= RESULT_LIMIT,
+            "{}: {} bytes described",
+            d.id,
+            json.len()
+        );
+        assert!(!json.contains("part_index"), "{}", d.id);
+        // The serialized descriptor reads back, its summary included.
+        let back: DatasetDescriptor = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.parts, d.parts, "{}", d.id);
+        assert!(back.part_index.is_empty());
+    }
+    let summary = Catalog::bundled()
+        .describe("overture.buildings")
+        .unwrap()
+        .parts
+        .unwrap();
+    assert_eq!(summary.count, 512);
+    let bbox = summary.bbox.unwrap();
+    assert!(bbox.west < -170.0 && bbox.east > 170.0, "{bbox:?}");
+    // The index is for the pinned release only.
+    assert!(overture_bundled_parts("overture.places", "2025-01-01.0").is_empty());
+    assert_eq!(
+        overture_bundled_parts("overture.places", OVERTURE_RELEASE).len(),
+        16
+    );
 }

@@ -1,0 +1,692 @@
+//! Overture (#340) end to end against the #335 loopback fault server: the
+//! bundled descriptors rebased onto it with
+//! [`Session::set_catalog_overture_base_url`], Places serving the fixture
+//! pack's two GeoParquet parts at their release keys. No public network.
+//!
+//! The provider connection loads DuckDB's httpfs; where it is not
+//! installed and cannot be (a runner without extensions.duckdb.org) the
+//! tests that read a part print why and return.
+
+use std::sync::{Arc, Mutex, OnceLock};
+
+use carto_catalog::{OVERTURE_RELEASE, overture_fixture_key, overture_fixture_parts};
+use carto_testkit::catalog::fixtures;
+use carto_testkit::catalog::server::{Fault, FaultServer, Resource};
+
+use super::*;
+use crate::{AreaKind, Bbox, JobState, PlanRequest};
+
+const DATASET: &str = "overture.places";
+const PART0: &str = "vector/overture/part-0.parquet";
+const PART1: &str = "vector/overture/part-1.parquet";
+const ETAG0: &str = "\"part-0-1\"";
+const ETAG1: &str = "\"part-1-1\"";
+/// Around part 0's first row group, west of its second (10.15–10.19 E).
+const VIEW: [f64; 4] = [10.0, 50.0, 10.1, 50.08];
+
+fn route(n: u32) -> String {
+    format!("/{}", overture_fixture_key(n))
+}
+
+/// Whether DuckDB's httpfs can be loaded here; reports a skip, or fails
+/// with `CARTO_REQUIRE_HTTPFS=1` (`make test`, CI).
+fn httpfs_available() -> bool {
+    carto_data::provider_connection::for_test("overture", Arc::new(AtomicBool::new(false)))
+        .is_some()
+}
+
+fn manifest_groups(name: &str) -> Vec<serde_json::Value> {
+    fixtures::manifest().outputs[name].expected.other["row_groups"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn footer_bytes(name: &str) -> u64 {
+    fixtures::manifest().outputs[name].expected.other["footer_bytes"]
+        .as_u64()
+        .unwrap()
+}
+
+fn serve(server: &FaultServer) {
+    server.set_resource(
+        &route(0),
+        Resource::new(
+            fixtures::read(PART0),
+            ETAG0,
+            "application/vnd.apache.parquet",
+        ),
+    );
+    server.set_resource(
+        &route(1),
+        Resource::new(
+            fixtures::read(PART1),
+            ETAG1,
+            "application/vnd.apache.parquet",
+        ),
+    );
+}
+
+/// A lon/lat map with one local layer, Overture rebased onto `server`.
+fn session(server: &FaultServer) -> (Session, tempfile::TempDir) {
+    serve(server);
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("square.geojson");
+    std::fs::write(
+        &local,
+        r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"n":1},
+        "geometry":{"type":"Polygon","coordinates":[[[9,49],[11,49],[11,51],[9,51],[9,49]]]}}]}"#,
+    )
+    .unwrap();
+    let mut s = Session::new("Overture");
+    s.set_crs("EPSG:4326").unwrap();
+    s.import_vector(&local, None).unwrap();
+    s.set_view_extent(Bbox::new(VIEW[0], VIEW[1], VIEW[2], VIEW[3]))
+        .unwrap();
+    s.set_catalog_overture_base_url(Some(&server.base_url()))
+        .unwrap();
+    s.take_change_events();
+    (s, dir)
+}
+
+fn plan_for(s: &Session, view: [f64; 4]) -> AcquisitionPlan {
+    s.catalog_plan(PlanRequest {
+        dataset_id: DATASET.into(),
+        area: AreaKind::CurrentView {
+            extent: Bbox::new(view[0], view[1], view[2], view[3]),
+        },
+        clip: true,
+        layer_name: None,
+        credential: CredentialRef::None,
+        zoom: None,
+    })
+    .unwrap()
+}
+
+fn last_job(s: &Session) -> crate::JobRecord {
+    s.job_list()
+        .into_iter()
+        .rev()
+        .find(|j| j.operation_id.as_deref() == Some(ACQUISITION_OPERATION))
+        .expect("an acquisition job")
+}
+
+/// Every progress event's (stage, done, total).
+struct Recorder(Mutex<Vec<(String, u64, Option<u64>)>>);
+
+impl crate::JobObserver for Recorder {
+    fn job_event(&self, event: &crate::JobEvent) {
+        if let Some(p) = &event.job.progress {
+            self.0
+                .lock()
+                .unwrap()
+                .push((p.stage.clone(), p.done, p.total));
+        }
+    }
+}
+
+/// `(first, last)` of a logged `Range: bytes=a-b`.
+fn range(request: &carto_testkit::catalog::server::LoggedRequest) -> Option<(u64, u64)> {
+    let (a, b) = request
+        .headers
+        .get("range")?
+        .strip_prefix("bytes=")?
+        .split_once('-')?;
+    Some((a.parse().ok()?, b.parse().ok()?))
+}
+
+fn staged(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir).unwrap().count()
+}
+
+#[test]
+fn overture_fixture_constants_match_the_manifest() {
+    let manifest = fixtures::manifest();
+    let parts = overture_fixture_parts();
+    for (asset, name) in parts.iter().zip([PART0, PART1]) {
+        let entry = &manifest.outputs[name];
+        assert_eq!(asset.bytes, Some(entry.bytes), "{name}");
+        let bbox = asset.bbox.unwrap();
+        assert_eq!(
+            [bbox.west, bbox.south, bbox.east, bbox.north],
+            entry.expected.extent.unwrap(),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        overture_fixture_key(0),
+        format!("release/{OVERTURE_RELEASE}/theme=places/type=place/part-0.parquet")
+    );
+    // Each product's selection is its descriptor's columns.
+    for product in ["places", "buildings", "transportation"] {
+        let d = Catalog::bundled()
+            .describe(&format!("overture.{product}"))
+            .unwrap();
+        let names: Vec<&str> = d.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(overture::column_names(product).unwrap(), names, "{product}");
+        let select = overture::columns_sql(product).unwrap();
+        assert_eq!(select.matches(',').count() + 1, names.len(), "{product}");
+    }
+    assert!(overture::columns_sql("land_cover").is_none());
+}
+
+/// The acceptance of #340 on loopback: Places for the map's view adds as
+/// one undoable layer with its source snapshot; six stages with their
+/// counts; only the row groups whose bbox statistics meet the area are
+/// read, and the part outside it is never asked for.
+#[test]
+fn overture_add_is_one_undo_step_with_snapshot() {
+    if !httpfs_available() {
+        return;
+    }
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server);
+    let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
+    s.set_job_observer(Some(recorder.clone()));
+    let names: Vec<String> = s.list_layers().into_iter().map(|l| l.name).collect();
+    let plan = plan_for(&s, VIEW);
+    assert!(plan.acquirable, "{:?}", plan.blockers);
+    assert_eq!(plan.release.id, OVERTURE_RELEASE);
+    assert!(plan.release.pinned);
+    assert_eq!(plan.licence.name.as_deref(), Some("CDLA-Permissive-2.0"));
+    assert!(plan.destination.can_reveal_area);
+    assert_eq!(plan.credential, CredentialRef::None);
+    assert_eq!(plan.estimates.download_bytes.value, None);
+    assert!(
+        plan.estimates
+            .download_bytes
+            .reason
+            .as_deref()
+            .unwrap()
+            .starts_with("1 of the release's 2 pinned parts meet the area"),
+        "{:?}",
+        plan.estimates.download_bytes
+    );
+    assert!(server.requests().is_empty(), "planning sent a request");
+
+    let staging = tempfile::tempdir().unwrap();
+    let outcome = s
+        .run_acquisition(
+            plan.clone(),
+            JobRequest::default(),
+            AcquisitionOptions {
+                staging_dir: Some(staging.path().to_path_buf()),
+                ..AcquisitionOptions::default()
+            },
+        )
+        .unwrap()
+        .into_new()
+        .unwrap();
+
+    // Six stages in order, with the fixture's literal counts.
+    let events = recorder.0.lock().unwrap().clone();
+    let mut stages: Vec<&str> = events.iter().map(|e| e.0.as_str()).collect();
+    stages.dedup();
+    assert_eq!(
+        stages,
+        [
+            "resolve_release",
+            "read_footers",
+            "download",
+            "verify",
+            "clip_write",
+            "add_layer"
+        ]
+    );
+    let last = |stage: &str| events.iter().rev().find(|e| e.0 == stage).unwrap().clone();
+    assert_eq!(last("resolve_release").1, 1);
+    assert_eq!(last("resolve_release").2, Some(1));
+    let footer = footer_bytes(PART0) + 8;
+    assert_eq!(
+        (last("read_footers").1, last("read_footers").2),
+        (footer, Some(footer))
+    );
+    let groups = manifest_groups(PART0);
+    let selected = groups[0]["bytes"].as_u64().unwrap();
+    assert_eq!(
+        (last("download").1, last("download").2),
+        (selected, Some(selected))
+    );
+    assert_eq!((last("verify").1, last("verify").2), (5, Some(5)));
+
+    // Part 1 is never asked for; part 0's second row group is never read.
+    assert!(server.requests_for(&route(1)).is_empty());
+    let skipped = (
+        groups[1]["offset"].as_u64().unwrap(),
+        groups[1]["offset"].as_u64().unwrap() + groups[1]["bytes"].as_u64().unwrap() - 1,
+    );
+    for request in server.requests_for(&route(0)) {
+        if let Some((a, b)) = range(&request) {
+            assert!(
+                b < skipped.0 || a > skipped.1,
+                "bytes {a}-{b} read row group 1 {skipped:?}"
+            );
+        }
+    }
+    let log = server.requests_for(&route(0));
+    assert_eq!(log[0].method, "HEAD");
+    let part_len = fixtures::manifest().outputs[PART0].bytes;
+    assert_eq!(range(&log[1]), Some((part_len - 8, part_len - 1)));
+    assert_eq!(log[1].headers["if-match"], ETAG0);
+
+    // The snapshot: pinned release, requested vs delivered area, assets.
+    let snapshot = &outcome.snapshot;
+    assert_eq!(snapshot.dataset_id, DATASET);
+    assert_eq!(snapshot.release.id, OVERTURE_RELEASE);
+    assert!(snapshot.release.pinned);
+    assert_eq!(snapshot.requested_area, plan.area);
+    let delivered = snapshot.delivered_area.unwrap();
+    assert!(plan.area.bounds.contains(&delivered), "{delivered:?}");
+    assert_ne!(delivered, plan.area.bounds);
+    assert_eq!(snapshot.delivered_count, Some(5));
+    assert_eq!(snapshot.completeness, Completeness::Complete);
+    assert_eq!(snapshot.feature_key.as_ref().unwrap().column, "id");
+    assert_eq!(
+        snapshot.licence.name.as_deref(),
+        Some("CDLA-Permissive-2.0")
+    );
+    assert_eq!(snapshot.credential, CredentialRef::None);
+    assert_eq!(
+        snapshot.transformations,
+        [
+            "kept row groups whose bbox statistics intersect the area: 1 of 2 row groups in 1 of 2 parts",
+            "kept rows whose bbox intersects the area",
+            carto_catalog::KEPT_INTERSECTING_AREA,
+        ]
+    );
+    assert_eq!(snapshot.resolved_assets.len(), 1);
+    let asset = &snapshot.resolved_assets[0];
+    assert_eq!(asset.location, server.url(&route(0)));
+    // The object's size identifies the part; what was read is the detail.
+    assert_eq!(asset.bytes, Some(fixtures::manifest().outputs[PART0].bytes));
+    assert_eq!(
+        snapshot.delivered_detail.as_deref(),
+        Some(
+            format!(
+                "source features as published, not generalized; {} bytes declared \
+                 for the footers and chosen row groups by the parts' footers; not a measured \
+                 transfer",
+                footer + selected
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(asset.sha256, None);
+    assert_eq!(asset.etag.as_deref(), Some(ETAG0));
+    assert!(asset.bbox.is_some());
+    assert!(outcome.duplicate_ids.is_empty());
+    let record = last_job(&s);
+    assert_eq!(record.state, JobState::Completed);
+
+    // The working copy: Overture's ids and flat attribute columns.
+    let layer = s.list_layers().last().unwrap().clone();
+    assert_eq!(layer.name, "Places");
+    let rows = s
+        .database()
+        .unwrap()
+        .query_json(&format!(
+            "SELECT id, \"names.primary\" AS name FROM {} ORDER BY id",
+            carto_data::quote_ident(s.layer_table(&layer.id).unwrap().0)
+        ))
+        .unwrap();
+    assert_eq!(rows.len(), 5);
+    assert!(
+        rows[0].contains("ov-p-001") && rows[0].contains("Alder Inn"),
+        "{rows:?}"
+    );
+
+    // One Undo step adds and removes the layer; Redo restores it.
+    assert_eq!(s.undo_label(), Some("Add “Places”"));
+    assert_eq!(staged(staging.path()), 0);
+    s.undo().unwrap();
+    assert_eq!(
+        s.list_layers()
+            .into_iter()
+            .map(|l| l.name)
+            .collect::<Vec<_>>(),
+        names
+    );
+    s.redo().unwrap();
+    assert_eq!(s.list_layers().last().unwrap().name, "Places");
+    assert!(!s.render_png(128, 64).unwrap().is_empty());
+}
+
+/// Cancel on entering each stage commits nothing, stages nothing and sends
+/// nothing after it; a second add then gives exactly one layer.
+#[test]
+fn overture_cancel_at_each_stage_commits_nothing() {
+    if !httpfs_available() {
+        return;
+    }
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server);
+    let staging = tempfile::tempdir().unwrap();
+    let stages = plan_for(&s, VIEW).stages;
+    assert_eq!(stages.len(), 6);
+    for stage in stages {
+        let before = s.project_json().unwrap();
+        let revision = s.revision();
+        let tables = s.database().unwrap().list_tables().unwrap().len();
+        let sent_before = Arc::new(Mutex::new(None::<usize>));
+        let job: Arc<OnceLock<String>> = Arc::new(OnceLock::new());
+        let registry = s.jobs();
+        let hook_job = job.clone();
+        let mark = sent_before.clone();
+        let counter = server.sequencer();
+        let options = AcquisitionOptions {
+            staging_dir: Some(staging.path().to_path_buf()),
+            stage_hook: Some(Arc::new(move |entered| {
+                if entered == stage
+                    && let Some(id) = hook_job.get()
+                {
+                    *mark.lock().unwrap() = Some(counter.current() as usize);
+                    assert!(registry.cancel(id).unwrap());
+                }
+            })),
+            ..AcquisitionOptions::default()
+        };
+        let snapshot = s
+            .begin_acquisition(plan_for(&s, VIEW), JobRequest::default(), options)
+            .unwrap()
+            .into_new()
+            .unwrap();
+        job.set(snapshot.job_id().to_string()).unwrap();
+        let error = snapshot
+            .prepare()
+            .and_then(|prepared| s.commit_acquisition(prepared))
+            .unwrap_err();
+        assert!(
+            matches!(error, SessionError::Cancelled),
+            "{stage:?}: {error}"
+        );
+        assert!(server.wait_idle(Duration::from_secs(5)));
+        let record = last_job(&s);
+        assert_eq!(record.state, JobState::Cancelled, "{stage:?}");
+        assert_eq!(s.project_json().unwrap(), before, "{stage:?}");
+        assert_eq!(s.revision(), revision);
+        assert_eq!(s.database().unwrap().list_tables().unwrap().len(), tables);
+        assert!(s.take_change_events().is_empty(), "{stage:?}");
+        assert_eq!(staged(staging.path()), 0, "{stage:?}");
+        // Nothing is sent once the stage that was cancelled is entered.
+        let at = sent_before.lock().unwrap().expect("the hook ran");
+        assert!(
+            server.requests().iter().all(|r| (r.seq as usize) <= at),
+            "{stage:?}: a request after Cancel"
+        );
+    }
+    // Add again: one layer.
+    let layers = s.list_layers().len();
+    s.run_acquisition(
+        plan_for(&s, VIEW),
+        JobRequest::default(),
+        Default::default(),
+    )
+    .unwrap()
+    .into_new()
+    .unwrap();
+    assert_eq!(s.list_layers().len(), layers + 1);
+    assert_eq!(s.undo_label(), Some("Add “Places”"));
+}
+
+/// An area that no pinned part's bbox meets is refused before any request.
+#[test]
+fn overture_area_outside_every_part_sends_nothing() {
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server);
+    let before = s.project_json().unwrap();
+    let plan = plan_for(&s, [-60.0, -30.0, -59.9, -29.9]);
+    assert!(plan.acquirable, "{:?}", plan.blockers);
+    assert!(
+        plan.estimates
+            .download_bytes
+            .reason
+            .as_deref()
+            .unwrap()
+            .starts_with("0 of the release's 2 pinned parts")
+    );
+    let error = s
+        .run_acquisition(plan, JobRequest::default(), Default::default())
+        .err()
+        .unwrap();
+    assert!(
+        matches!(
+            error,
+            SessionError::Acquisition(AcquisitionFailure::NoFeatures)
+        ),
+        "{error}"
+    );
+    assert!(server.requests().is_empty());
+    assert_eq!(s.project_json().unwrap(), before);
+}
+
+/// A retired release (404 on the part) and a part that changed under its
+/// pinned size or ETag fail at resolve_release, before any footer or row
+/// group is read.
+#[test]
+fn overture_retired_release_and_changed_part_fail_before_download() {
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server);
+    let before = s.project_json().unwrap();
+    server.remove(&route(0));
+    let error = s
+        .run_acquisition(
+            plan_for(&s, VIEW),
+            JobRequest::default(),
+            Default::default(),
+        )
+        .err()
+        .unwrap();
+    let text = error.to_string();
+    assert!(
+        matches!(
+            error,
+            SessionError::Acquisition(AcquisitionFailure::Transport {
+                status: Some(404),
+                ..
+            })
+        ),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("release 2026-09-23.1 is no longer published on S3; plan again"),
+        "{text}"
+    );
+    assert!(server.requests().iter().all(|r| r.method == "HEAD"));
+    // Changed: a longer object at the same key.
+    let mut longer = fixtures::read(PART0);
+    longer.extend_from_slice(b"PAR1");
+    server.set_resource(
+        &route(0),
+        Resource::new(longer, ETAG0, "application/vnd.apache.parquet"),
+    );
+    let error = s
+        .run_acquisition(
+            plan_for(&s, VIEW),
+            JobRequest::default(),
+            Default::default(),
+        )
+        .err()
+        .unwrap();
+    assert!(
+        matches!(
+            error,
+            SessionError::Acquisition(AcquisitionFailure::Changed { .. })
+        ),
+        "{error}"
+    );
+    assert!(server.requests().iter().all(|r| r.method == "HEAD"));
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(last_job(&s).state, JobState::Failed);
+}
+
+/// The declared size of the chosen row groups above the cap is refused
+/// after the footers and before any row group is downloaded.
+#[test]
+fn overture_size_cap_refuses_before_download() {
+    if !httpfs_available() {
+        return;
+    }
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server);
+    let error = s
+        .run_acquisition(
+            plan_for(&s, VIEW),
+            JobRequest::default(),
+            AcquisitionOptions {
+                limits: AcquisitionLimits {
+                    max_download_bytes: 100,
+                    ..AcquisitionLimits::default()
+                },
+                ..AcquisitionOptions::default()
+            },
+        )
+        .err()
+        .unwrap();
+    let selected = manifest_groups(PART0)[0]["bytes"].as_u64().unwrap();
+    assert_eq!(
+        error.to_string(),
+        AcquisitionFailure::SizeCap {
+            bytes: selected,
+            cap: 100
+        }
+        .to_string()
+    );
+    let first = manifest_groups(PART0)[0]["offset"].as_u64().unwrap();
+    let end = first + selected;
+    for request in server.requests_for(&route(0)) {
+        if let Some((a, _)) = range(&request) {
+            assert!(a >= end, "bytes from {a} read a row group");
+        }
+    }
+}
+
+/// A 429 on the probe waits and retries once, as the pinned-files runner's
+/// client does; a second is throttled.
+#[test]
+fn overture_probe_reuses_the_pinned_client_rules() {
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server);
+    server.script(&route(0), vec![Fault::RateLimited { retry_after_s: 0 }]);
+    let error = s
+        .run_acquisition(
+            plan_for(&s, VIEW),
+            JobRequest::default(),
+            Default::default(),
+        )
+        .err()
+        .unwrap();
+    assert!(
+        matches!(
+            error,
+            SessionError::Acquisition(AcquisitionFailure::Throttled { .. })
+        ),
+        "{error}"
+    );
+}
+
+/// The override is a test seam: http(s) only, `None` restores the bundled
+/// catalog, and the last of the overrides wins.
+#[test]
+fn overture_base_url_override_is_explicit_and_reversible() {
+    let mut s = Session::new("Override");
+    assert!(
+        s.set_catalog_overture_base_url(Some("file:///tmp"))
+            .is_err()
+    );
+    s.set_catalog_overture_base_url(Some("http://127.0.0.1:9"))
+        .unwrap();
+    let d = s.catalog().describe(DATASET).unwrap();
+    assert_eq!(d.part_index.len(), 2);
+    assert_eq!(d.parts.unwrap().count, 2);
+    assert!(
+        d.part_index[0]
+            .location
+            .starts_with("http://127.0.0.1:9/release/2026-09-23.1/")
+    );
+    assert_eq!(d.network.destination_host, "127.0.0.1:9");
+    s.set_catalog_natural_earth_base_url(Some("http://127.0.0.1:9"))
+        .unwrap();
+    // Natural Earth's override rebuilds from the bundled catalog.
+    assert_eq!(s.catalog().describe(DATASET).unwrap().part_index.len(), 16);
+    s.set_catalog_overture_base_url(Some("http://127.0.0.1:9"))
+        .unwrap();
+    s.set_catalog_overture_base_url(None).unwrap();
+    let d = s.catalog().describe(DATASET).unwrap();
+    assert!(
+        d.part_index[0]
+            .location
+            .starts_with(carto_catalog::OVERTURE_HTTPS_BASE)
+    );
+}
+
+/// Live S3, opt-in (`CARTO_LIVE_PROVIDERS=1`, `--ignored`): Places for a
+/// ~10×10 km extent of central Berlin at the pinned release. Writes
+/// `engine/target/catalog-live/overture.json` with what it measured;
+/// reported in the pull request, never asserted in CI.
+#[test]
+#[ignore = "live S3; CARTO_LIVE_PROVIDERS=1"]
+fn overture_live_smoke() {
+    if std::env::var("CARTO_LIVE_PROVIDERS").as_deref() != Ok("1") {
+        eprintln!("skipped: set CARTO_LIVE_PROVIDERS=1");
+        return;
+    }
+    let mut s = Session::new("Overture live");
+    s.set_crs("EPSG:4326").unwrap();
+    let extent = [13.33, 52.48, 13.48, 52.57];
+    s.set_view_extent(Bbox::new(extent[0], extent[1], extent[2], extent[3]))
+        .unwrap();
+    let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
+    s.set_job_observer(Some(recorder.clone()));
+    let plan = s
+        .catalog_plan(PlanRequest {
+            dataset_id: DATASET.into(),
+            area: AreaKind::MapExtent,
+            clip: true,
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+        })
+        .unwrap();
+    let started = std::time::Instant::now();
+    let outcome = s
+        .run_acquisition(plan.clone(), JobRequest::default(), Default::default())
+        .map(|o| o.into_new().unwrap());
+    let seconds = started.elapsed().as_secs_f64();
+    let events = recorder.0.lock().unwrap().clone();
+    let last = |stage: &str| {
+        events
+            .iter()
+            .rev()
+            .find(|e| e.0 == stage)
+            .map(|e| (e.1, e.2))
+    };
+    let report = match &outcome {
+        Ok(o) => serde_json::json!({
+            "environment": "live",
+            "release": o.snapshot.release.id,
+            "extent": extent,
+            "parts_touched": o.snapshot.resolved_assets.len(),
+            "parts": o.snapshot.resolved_assets.iter().map(|a| &a.location).collect::<Vec<_>>(),
+            "footer_bytes": last("read_footers"),
+            "declared_row_group_bytes": last("download"),
+            "features": o.snapshot.delivered_count,
+            "transformations": o.snapshot.transformations,
+            "seconds": seconds,
+        }),
+        Err(e) => serde_json::json!({
+            "environment": "live",
+            "release": plan.release.id,
+            "error": e.to_string(),
+            "seconds": seconds,
+        }),
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/catalog-live");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("overture.json"),
+        serde_json::to_string_pretty(&report).unwrap(),
+    )
+    .unwrap();
+    println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    outcome.unwrap();
+}
