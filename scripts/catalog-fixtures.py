@@ -133,6 +133,38 @@ TILE_PX = 16
 MVT_FEATURES = [("T1", "North-west", 1024, 1024), ("T2", "Centre", 2048, 2048),
                 ("T3", "North-east", 3072, 1024)]
 
+# Overture-shaped GeoParquet parts (#340): (id, lon, lat, name, category,
+# confidence). Part 0 has two row groups: the first inside 10.0..10.1 E /
+# 50.0..50.08 N, the second at 10.15..10.19 E, so an area over the first
+# leaves the second unread. Part 1 is one row group near 20 E 60 N that a
+# job for that area never touches.
+OVERTURE_PART0 = [
+    [
+        ("ov-p-001", 10.01, 50.01, "Alder Inn", "hotel", 0.91),
+        ("ov-p-002", 10.03, 50.05, "Birch Bakery", "bakery", 0.88),
+        ("ov-p-003", 10.05, 50.02, "Cedar Hall", "community_center", 0.75),
+        ("ov-p-004", 10.07, 50.06, "Dunmore Park", "park", 0.97),
+        ("ov-p-005", 10.09, 50.04, "Elm Pharmacy", "pharmacy", 0.64),
+    ],
+    [
+        ("ov-p-006", 10.15, 50.03, "Fenwick Mill", "museum", 0.82),
+        ("ov-p-007", 10.17, 50.05, "Greystone Cafe", "cafe", 0.71),
+        ("ov-p-008", 10.19, 50.07, "Heath Station", "train_station", 0.99),
+    ],
+]
+OVERTURE_PART1 = [
+    [
+        ("ov-p-101", 20.01, 60.01, "Isle Lodge", "hotel", 0.86),
+        ("ov-p-102", 20.02, 60.02, "Juniper Store", "grocery_store", 0.77),
+    ],
+]
+# Unused bytes between row groups and before the footer. DuckDB merges reads
+# less than 16 KiB apart and reads at least the last 16 KiB of a file for its
+# footer; 32 KiB on both sides keeps an unread row group's bytes unrequested.
+OVERTURE_GAP = 32 * 1024
+OVERTURE_COLUMNS = ["id", "geometry", "bbox.xmin", "bbox.xmax", "bbox.ymin", "bbox.ymax",
+                    "names.primary", "taxonomy.primary", "confidence"]
+
 # --- Expected facts: literals, never computed from the output --------------
 
 SPEC = {
@@ -278,6 +310,41 @@ SPEC = {
             "feature_count": 3, "unique_ids": 3, "duplicate_ids": [], "missing_id_count": 0,
             "extent": [-QUARTER, 0.0, QUARTER, QUARTER],
             "snapshot_id": "sha256:12ffe8b7a226ebf8c4e458b69167e925262fec434d11cf617750c9168ff3afc5",
+        },
+    },
+    "vector/overture/part-0.parquet": {
+        "kind": "vector", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {
+            "feature_count": 8, "unique_ids": 8, "duplicate_ids": [], "missing_id_count": 0,
+            "extent": [10.01, 50.01, 10.19, 50.07],
+            "footer_bytes": 1652,
+            "row_groups": [
+                {"rows": 5, "offset": 4, "bytes": 596, "bbox": [10.01, 50.01, 10.09, 50.06]},
+                {"rows": 3, "offset": 33368, "bytes": 424, "bbox": [10.15, 50.03, 10.19, 50.07]},
+            ],
+            "columns": OVERTURE_COLUMNS,
+            "geo": {"version": "1.1.0", "primary_column": "geometry", "columns": {"geometry": {
+                "encoding": "WKB", "geometry_types": ["Point"], "bbox": [10.01, 50.01, 10.19, 50.07],
+                "covering": {"bbox": {"xmin": ["bbox", "xmin"], "ymin": ["bbox", "ymin"],
+                                      "xmax": ["bbox", "xmax"], "ymax": ["bbox", "ymax"]}}}}},
+            "snapshot_id": "sha256:414e0e4240461a34e3b4ef9b9ee7fc3c542a9aa592d3476468eaff2d87503c21",
+        },
+    },
+    "vector/overture/part-1.parquet": {
+        "kind": "vector", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {
+            "feature_count": 2, "unique_ids": 2, "duplicate_ids": [], "missing_id_count": 0,
+            "extent": [20.01, 60.01, 20.02, 60.02],
+            "footer_bytes": 1072,
+            "row_groups": [
+                {"rows": 2, "offset": 4, "bytes": 332, "bbox": [20.01, 60.01, 20.02, 60.02]},
+            ],
+            "columns": OVERTURE_COLUMNS,
+            "geo": {"version": "1.1.0", "primary_column": "geometry", "columns": {"geometry": {
+                "encoding": "WKB", "geometry_types": ["Point"], "bbox": [20.01, 60.01, 20.02, 60.02],
+                "covering": {"bbox": {"xmin": ["bbox", "xmin"], "ymin": ["bbox", "ymin"],
+                                      "xmax": ["bbox", "xmax"], "ymax": ["bbox", "ymax"]}}}}},
+            "snapshot_id": "sha256:465699a4b527502dd556d4d71d3ea0cb0dc225c11abd85f59e5bb57e4686d737",
         },
     },
 }
@@ -532,6 +599,182 @@ def mvt():
     return field(3, 2, layer)
 
 
+
+# --- GeoParquet (Overture-shaped, #340) ---------------------------------------
+# A minimal Parquet writer: Thrift compact protocol, PLAIN encoding, no
+# compression, data page v1, a required-only schema (so no definition or
+# repetition levels), min_value/max_value statistics on every leaf.
+
+T_TRUE, T_FALSE, T_I16, T_I32, T_I64, T_BINARY, T_LIST, T_STRUCT = 1, 2, 4, 5, 6, 8, 9, 12
+PQ_FLOAT, PQ_DOUBLE, PQ_BYTE_ARRAY = 4, 5, 6
+
+
+def zz(n):
+    return (n << 1) ^ (n >> 63)
+
+
+class Thrift:
+    """Thrift compact encoding of one struct, field by field."""
+
+    def __init__(self):
+        self.out = bytearray()
+        self.last = [0]
+
+    def header(self, fid, kind):
+        delta = fid - self.last[-1]
+        if 0 < delta <= 15:
+            self.out.append(delta << 4 | kind)
+        else:
+            self.out.append(kind)
+            self.out += varint(zz(fid))
+        self.last[-1] = fid
+
+    def i32(self, fid, value):
+        self.header(fid, T_I32)
+        self.out += varint(zz(value))
+        return self
+
+    def i64(self, fid, value):
+        self.header(fid, T_I64)
+        self.out += varint(zz(value))
+        return self
+
+    def binary(self, fid, value):
+        value = value.encode() if isinstance(value, str) else value
+        self.header(fid, T_BINARY)
+        self.out += varint(len(value)) + value
+        return self
+
+    def struct(self, fid, inner):
+        self.header(fid, T_STRUCT)
+        self.out += inner.end()
+        return self
+
+    def list(self, fid, kind, items):
+        self.header(fid, T_LIST)
+        n = len(items)
+        self.out += bytes([n << 4 | kind]) if n < 15 else bytes([0xF0 | kind]) + varint(n)
+        for item in items:
+            if kind == T_STRUCT:
+                self.out += item.end()
+            elif kind == T_BINARY:
+                item = item.encode() if isinstance(item, str) else item
+                self.out += varint(len(item)) + item
+            else:
+                self.out += varint(zz(item))
+        return self
+
+    def end(self):
+        return bytes(self.out) + b"\0"
+
+
+def wkb_point(lon, lat):
+    return struct.pack("<BIdd", 1, 1, lon, lat)
+
+
+def overture_leaves(rows):
+    """(path, physical type, PLAIN values, [min, max] statistics bytes) per leaf."""
+    def text(values):
+        raw = [v.encode() for v in values]
+        return b"".join(struct.pack("<I", len(v)) + v for v in raw), [min(raw), max(raw)]
+
+    def binary(values):
+        return b"".join(struct.pack("<I", len(v)) + v for v in values), [min(values), max(values)]
+
+    def f32(values):
+        return b"".join(struct.pack("<f", v) for v in values), [struct.pack("<f", min(values)),
+                                                                struct.pack("<f", max(values))]
+
+    def f64(values):
+        return b"".join(struct.pack("<d", v) for v in values), [struct.pack("<d", min(values)),
+                                                                struct.pack("<d", max(values))]
+
+    lons = [r[1] for r in rows]
+    lats = [r[2] for r in rows]
+    return [
+        ("id", PQ_BYTE_ARRAY) + text([r[0] for r in rows]),
+        ("geometry", PQ_BYTE_ARRAY) + binary([wkb_point(r[1], r[2]) for r in rows]),
+        ("bbox.xmin", PQ_FLOAT) + f32(lons),
+        ("bbox.xmax", PQ_FLOAT) + f32(lons),
+        ("bbox.ymin", PQ_FLOAT) + f32(lats),
+        ("bbox.ymax", PQ_FLOAT) + f32(lats),
+        ("names.primary", PQ_BYTE_ARRAY) + text([r[3] for r in rows]),
+        ("taxonomy.primary", PQ_BYTE_ARRAY) + text([r[4] for r in rows]),
+        ("confidence", PQ_DOUBLE) + f64([r[5] for r in rows]),
+    ]
+
+
+def overture_schema():
+    def leaf(name, kind, utf8=False):
+        t = Thrift().i32(1, kind).i32(3, 0).binary(4, name)
+        if utf8:
+            t.i32(6, 0).struct(10, Thrift().struct(1, Thrift()))
+        return t
+
+    def group(name, children):
+        return Thrift().i32(3, 0).binary(4, name).i32(5, children)
+
+    return [
+        Thrift().binary(4, "schema").i32(5, 6),
+        leaf("id", PQ_BYTE_ARRAY, True),
+        leaf("geometry", PQ_BYTE_ARRAY),
+        group("bbox", 4),
+        leaf("xmin", PQ_FLOAT), leaf("xmax", PQ_FLOAT), leaf("ymin", PQ_FLOAT), leaf("ymax", PQ_FLOAT),
+        group("names", 1), leaf("primary", PQ_BYTE_ARRAY, True),
+        group("taxonomy", 1), leaf("primary", PQ_BYTE_ARRAY, True),
+        leaf("confidence", PQ_DOUBLE),
+    ]
+
+
+def overture_geo(groups):
+    lons = [r[1] for g in groups for r in g]
+    lats = [r[2] for g in groups for r in g]
+    covering = {k: ["bbox", k] for k in ("xmin", "ymin", "xmax", "ymax")}
+    return dumps({"version": "1.1.0", "primary_column": "geometry", "columns": {"geometry": {
+        "encoding": "WKB", "geometry_types": ["Point"],
+        "bbox": [min(lons), min(lats), max(lons), max(lats)],
+        "covering": {"bbox": covering}}}})
+
+
+def overture_part(groups):
+    """A GeoParquet file with one row group per entry of `groups`, each
+    followed by OVERTURE_GAP unused bytes."""
+    out = bytearray(b"PAR1")
+    row_groups = []
+    for rows in groups:
+        start = len(out)
+        chunks = []
+        for path, kind, data, (low, high) in overture_leaves(rows):
+            stats = Thrift().binary(5, high).binary(6, low).i64(3, 0)
+            page = Thrift().i32(1, 0).i32(2, len(data)).i32(3, len(data)).struct(
+                5, Thrift().i32(1, len(rows)).i32(2, 0).i32(3, 3).i32(4, 3)).end()
+            offset = len(out)
+            out += page + data
+            size = len(page) + len(data)
+            meta = (Thrift().i32(1, kind).list(2, T_I32, [0]).list(3, T_BINARY, path.split("."))
+                    .i32(4, 0).i64(5, len(rows)).i64(6, size).i64(7, size).i64(9, offset)
+                    .struct(12, stats))
+            chunks.append((Thrift().i64(2, offset).struct(3, meta), size))
+        span = len(out) - start
+        row_groups.append(Thrift().list(1, T_STRUCT, [c for c, _ in chunks]).i64(2, span)
+                          .i64(3, len(rows)).i64(5, start).i64(6, span).i32(7, len(row_groups)))
+        out += bytes(OVERTURE_GAP)
+    orders = [Thrift().struct(1, Thrift()) for _ in OVERTURE_COLUMNS]
+    footer = (Thrift().i32(1, 1).list(2, T_STRUCT, overture_schema())
+              .i64(3, sum(len(g) for g in groups)).list(4, T_STRUCT, row_groups)
+              .list(5, T_STRUCT, [Thrift().binary(1, "geo").binary(2, overture_geo(groups))])
+              .binary(6, "scripts/catalog-fixtures.py").list(7, T_STRUCT, orders).end())
+    return bytes(out + footer + struct.pack("<I", len(footer)) + b"PAR1")
+
+
+def overture_part0():
+    return overture_part(OVERTURE_PART0)
+
+
+def overture_part1():
+    return overture_part(OVERTURE_PART1)
+
+
 def outputs():
     """Every generated file, by pack-relative name."""
     files = {
@@ -545,6 +788,8 @@ def outputs():
         "raster/dem-nodata.tif": dem_nodata(),
         "raster/dem-3857-ft.tif": dem_3857_ft(),
         "tiles/vector/0/0/0.mvt": mvt(),
+        "vector/overture/part-0.parquet": overture_part0(),
+        "vector/overture/part-1.parquet": overture_part1(),
     }
     for i in range(len(PAGES)):
         files[f"pages/page-{i + 1}.json"] = page(i)
@@ -766,6 +1011,93 @@ def _packed(data):
         yield value
 
 
+def thrift_read(data, i=0):
+    """Decode one Thrift compact struct at `i`: ({field id: value}, end)."""
+    fields, last = {}, 0
+    while True:
+        byte = data[i]
+        i += 1
+        if byte == 0:
+            return fields, i
+        kind, delta = byte & 0x0F, byte >> 4
+        if delta:
+            fid = last + delta
+        else:
+            raw, i = read_varint(data, i)
+            fid = (raw >> 1) ^ -(raw & 1)
+        last = fid
+        fields[fid], i = thrift_value(data, i, kind)
+
+
+def thrift_value(data, i, kind):
+    if kind in (T_TRUE, T_FALSE):
+        return kind == T_TRUE, i
+    if kind in (T_I16, T_I32, T_I64):
+        raw, i = read_varint(data, i)
+        return (raw >> 1) ^ -(raw & 1), i
+    if kind == T_BINARY:
+        n, i = read_varint(data, i)
+        return bytes(data[i:i + n]), i + n
+    if kind == T_STRUCT:
+        return thrift_read(data, i)
+    if kind == T_LIST:
+        head = data[i]
+        i += 1
+        n, inner = head >> 4, head & 0x0F
+        if n == 15:
+            n, i = read_varint(data, i)
+        items = []
+        for _ in range(n):
+            item, i = thrift_value(data, i, inner)
+            items.append(item)
+        return items, i
+    raise SpecMismatch(f"thrift type {kind}")
+
+
+def check_parquet(name, data, spec):
+    expected = spec["expected"]
+    require(data[:4] == b"PAR1" and data[-4:] == b"PAR1", name, "PAR1 magics")
+    length = struct.unpack("<I", data[-8:-4])[0]
+    require(length == expected["footer_bytes"], name, f"footer {length} bytes")
+    footer, end = thrift_read(data, len(data) - 8 - length)
+    require(end == len(data) - 8, name, "the footer ends at its length")
+    require(footer[3] == expected["feature_count"], name, "num_rows")
+    kv = {k[1].decode(): k[2].decode() for k in footer[5]}
+    require(json.loads(kv["geo"]) == expected["geo"], name, "geo metadata")
+    leaves = [".".join(p.decode() for p in c[3][3]) for c in footer[4][0][1]]
+    require(leaves == OVERTURE_COLUMNS, name, f"leaves {leaves}")
+    ids, points = [], []
+    groups = footer[4]
+    require(len(groups) == len(expected["row_groups"]), name, "row group count")
+    for group, want in zip(groups, expected["row_groups"]):
+        stats = {}
+        values = {}
+        for chunk in group[1]:
+            meta = chunk[3]
+            path = ".".join(p.decode() for p in meta[3])
+            stats[path] = (meta[12][6], meta[12][5])
+            page, start = thrift_read(data, meta[9])
+            values[path] = data[start:start + page[3]]
+        require(group[5] == want["offset"] and group[6] == want["bytes"] and group[3] == want["rows"],
+                name, f"row group at {group[5]}+{group[6]} of {group[3]} rows")
+        w, s_, e, n = want["bbox"]
+        packed = [struct.pack("<f", v) for v in (w, e, s_, n)]
+        require(stats["bbox.xmin"][0] == packed[0] and stats["bbox.xmax"][1] == packed[1]
+                and stats["bbox.ymin"][0] == packed[2] and stats["bbox.ymax"][1] == packed[3],
+                name, "bbox statistics bytes")
+        raw = values["id"]
+        at = 0
+        while at < len(raw):
+            k = struct.unpack_from("<I", raw, at)[0]
+            ids.append(raw[at + 4:at + 4 + k].decode())
+            at += 4 + k
+        raw = values["geometry"]
+        for at in range(0, len(raw), 25):
+            require(struct.unpack_from("<I", raw, at)[0] == 21, name, "21-byte WKB points")
+            points.append(struct.unpack_from("<dd", raw, at + 9))
+    check_ids_and_extent(name, expected, ids, points)
+
+
 def verify(files, check_hashes=True):
     """Raise SpecMismatch unless every output matches its SPEC entry."""
     require(sorted(files) == sorted(SPEC), "pack", "outputs and SPEC name the same files")
@@ -781,6 +1113,8 @@ def verify(files, check_hashes=True):
             check_png(name, data, spec)
         elif name.endswith(".mvt"):
             check_mvt(name, data, spec)
+        elif name.endswith(".parquet"):
+            check_parquet(name, data, spec)
         if "clip" in spec["expected"]:
             check_clip(name, files, spec["expected"])
         if check_hashes:

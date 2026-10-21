@@ -217,6 +217,8 @@ mod tests {
             "tiles/terrarium/2/0/1.png",
             "tiles/terrarium/2/1/1.png",
             "tiles/vector/0/0/0.mvt",
+            "vector/overture/part-0.parquet",
+            "vector/overture/part-1.parquet",
         ];
         expected.sort();
         assert_eq!(names, expected);

@@ -86,10 +86,32 @@ class SigningBoundaries(unittest.TestCase):
 
     def test_unexpected_resource_code_cannot_be_silently_signed(self):
         spatial = "Contents/Resources/duckdb/v1.5.6/osx_arm64/spatial.duckdb_extension"
+        httpfs = "Contents/Resources/duckdb/v1.5.6/osx_arm64/httpfs.duckdb_extension"
         BETA.validate_code_locations([spatial, "Contents/Frameworks/Example.framework/Example",
                                       "Contents/PlugIns/Preview.appex/Contents/MacOS/Preview"], spatial)
+        BETA.validate_code_locations([spatial, httpfs], [spatial, httpfs])
         with self.assertRaisesRegex(ValueError, "Unexpected Mach-O"):
             BETA.validate_code_locations(["Contents/Resources/unexpected.dylib"], spatial)
+        # httpfs is official only where it is listed as such (#340).
+        with self.assertRaisesRegex(ValueError, "Unexpected Mach-O"):
+            BETA.validate_code_locations([spatial, httpfs], spatial)
+
+    def test_preflight_checks_both_official_payloads_before_credentials(self):
+        calls = []
+
+        def verify(*command, **kwargs):
+            calls.append(command)
+            if str(command[-1]).endswith("httpfs.duckdb_extension"):
+                raise ValueError("httpfs failed strict validation")
+            return ""
+
+        args = argparse.Namespace(identity=None, team_id=None, keychain_profile=None)
+        with patch.object(BETA, "run", side_effect=verify):
+            with self.assertRaisesRegex(ValueError, "Production blocked.*httpfs.duckdb_extension.*#71/#72"):
+                BETA.production_preflight([Path("spatial.duckdb_extension"),
+                                           Path("httpfs.duckdb_extension")], args)
+        self.assertEqual([c[-1].name for c in calls], ["spatial.duckdb_extension", "httpfs.duckdb_extension"])
+        self.assertTrue(all("--sign" not in c for c in calls))
 
 
 class NativeInputBoundaries(unittest.TestCase):
@@ -114,6 +136,16 @@ class NativeInputBoundaries(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "checksum mismatch"):
                 BETA.PREVIEW.spatial_extension(payload)
             self.assertEqual(payload.read_bytes(), b"modified extension")
+
+    def test_changed_httpfs_bytes_are_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "httpfs.duckdb_extension"
+            payload.write_bytes(b"modified extension")
+            with self.assertRaisesRegex(ValueError, "httpfs extension checksum mismatch"):
+                BETA.PREVIEW.httpfs_extension(payload)
+            self.assertEqual(payload.read_bytes(), b"modified extension")
+        self.assertEqual(set(BETA.PREVIEW.EXTENSIONS), {"spatial", "httpfs"})
+        self.assertTrue(BETA.PREVIEW.HTTPFS_URL.endswith("/v1.5.6/osx_arm64/httpfs.duckdb_extension.gz"))
 
     def test_build_receipt_rejects_changed_executable_and_lockfile(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -249,6 +281,7 @@ class PromotionBoundaries(unittest.TestCase):
                 return ""
 
             with patch.object(BETA.PREVIEW, "spatial_extension", return_value=Path("pin")), \
+                 patch.object(BETA.PREVIEW, "httpfs_extension", return_value=Path("httpfs-pin")), \
                  patch.object(BETA, "GUIDE", guide), \
                  patch.object(BETA, "stage_preview", side_effect=staged_preview_fixture), patch.object(BETA, "verify_app"), \
                  patch.object(BETA, "verify_zip"), patch.object(BETA, "run", side_effect=run), \
@@ -276,6 +309,7 @@ class PromotionBoundaries(unittest.TestCase):
                     return ""
 
                 with patch.object(BETA.PREVIEW, "spatial_extension", return_value=Path("pin")), \
+                     patch.object(BETA.PREVIEW, "httpfs_extension", return_value=Path("httpfs-pin")), \
                      patch.object(BETA, "production_preflight"), \
                      patch.object(BETA, "stage_preview", side_effect=staged_preview_fixture), \
                      patch.object(BETA, "sign_app", side_effect=ValueError("test sign failure") if failure == "sign" else None), \

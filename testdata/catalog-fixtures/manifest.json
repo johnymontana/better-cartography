@@ -369,6 +369,183 @@
       "kind": "table",
       "sha256": "44b2ce59dc88281fdda91e827377652c25f7b9c3de565525c487385e58067a73"
     },
+    "vector/overture/part-0.parquet": {
+      "axis_order": "lon_lat",
+      "bytes": 68220,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "columns": [
+          "id",
+          "geometry",
+          "bbox.xmin",
+          "bbox.xmax",
+          "bbox.ymin",
+          "bbox.ymax",
+          "names.primary",
+          "taxonomy.primary",
+          "confidence"
+        ],
+        "duplicate_ids": [],
+        "extent": [
+          10.01,
+          50.01,
+          10.19,
+          50.07
+        ],
+        "feature_count": 8,
+        "footer_bytes": 1652,
+        "geo": {
+          "columns": {
+            "geometry": {
+              "bbox": [
+                10.01,
+                50.01,
+                10.19,
+                50.07
+              ],
+              "covering": {
+                "bbox": {
+                  "xmax": [
+                    "bbox",
+                    "xmax"
+                  ],
+                  "xmin": [
+                    "bbox",
+                    "xmin"
+                  ],
+                  "ymax": [
+                    "bbox",
+                    "ymax"
+                  ],
+                  "ymin": [
+                    "bbox",
+                    "ymin"
+                  ]
+                }
+              },
+              "encoding": "WKB",
+              "geometry_types": [
+                "Point"
+              ]
+            }
+          },
+          "primary_column": "geometry",
+          "version": "1.1.0"
+        },
+        "missing_id_count": 0,
+        "row_groups": [
+          {
+            "bbox": [
+              10.01,
+              50.01,
+              10.09,
+              50.06
+            ],
+            "bytes": 596,
+            "offset": 4,
+            "rows": 5
+          },
+          {
+            "bbox": [
+              10.15,
+              50.03,
+              10.19,
+              50.07
+            ],
+            "bytes": 424,
+            "offset": 33368,
+            "rows": 3
+          }
+        ],
+        "snapshot_id": "sha256:414e0e4240461a34e3b4ef9b9ee7fc3c542a9aa592d3476468eaff2d87503c21",
+        "unique_ids": 8
+      },
+      "kind": "vector",
+      "sha256": "414e0e4240461a34e3b4ef9b9ee7fc3c542a9aa592d3476468eaff2d87503c21"
+    },
+    "vector/overture/part-1.parquet": {
+      "axis_order": "lon_lat",
+      "bytes": 34184,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "columns": [
+          "id",
+          "geometry",
+          "bbox.xmin",
+          "bbox.xmax",
+          "bbox.ymin",
+          "bbox.ymax",
+          "names.primary",
+          "taxonomy.primary",
+          "confidence"
+        ],
+        "duplicate_ids": [],
+        "extent": [
+          20.01,
+          60.01,
+          20.02,
+          60.02
+        ],
+        "feature_count": 2,
+        "footer_bytes": 1072,
+        "geo": {
+          "columns": {
+            "geometry": {
+              "bbox": [
+                20.01,
+                60.01,
+                20.02,
+                60.02
+              ],
+              "covering": {
+                "bbox": {
+                  "xmax": [
+                    "bbox",
+                    "xmax"
+                  ],
+                  "xmin": [
+                    "bbox",
+                    "xmin"
+                  ],
+                  "ymax": [
+                    "bbox",
+                    "ymax"
+                  ],
+                  "ymin": [
+                    "bbox",
+                    "ymin"
+                  ]
+                }
+              },
+              "encoding": "WKB",
+              "geometry_types": [
+                "Point"
+              ]
+            }
+          },
+          "primary_column": "geometry",
+          "version": "1.1.0"
+        },
+        "missing_id_count": 0,
+        "row_groups": [
+          {
+            "bbox": [
+              20.01,
+              60.01,
+              20.02,
+              60.02
+            ],
+            "bytes": 332,
+            "offset": 4,
+            "rows": 2
+          }
+        ],
+        "snapshot_id": "sha256:465699a4b527502dd556d4d71d3ea0cb0dc225c11abd85f59e5bb57e4686d737",
+        "unique_ids": 2
+      },
+      "kind": "vector",
+      "sha256": "465699a4b527502dd556d4d71d3ea0cb0dc225c11abd85f59e5bb57e4686d737"
+    },
     "vector/places-v1.geojson": {
       "axis_order": "lon_lat",
       "bytes": 1230,

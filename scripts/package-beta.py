@@ -25,7 +25,7 @@ APP_NAME = "Better Cartography.app"
 ENTITLEMENTS = ROOT / "app/Release.entitlements"
 GUIDE = ROOT / "docs/releases/beta-0.5.md"
 PENDING = ["Owner Developer ID certificate and notarization credentials",
-           "DuckDB spatial Apple-trust distribution path (#71/#72)",
+           "DuckDB spatial and httpfs Apple-trust distribution path (#71/#72)",
            "Clean-Mac installation, production inference/import and human acceptance"]
 
 
@@ -111,25 +111,34 @@ def signature(path, team, runtime=False):
     return {"team_id": team, "authority": authority[1], "cdhash": cdhash[1]}
 
 
-def production_preflight(extension, args):
-    """The exact pin must already be Apple-trusted; signing it is forbidden.
+def official_payloads(extensions):
+    """One official extension path or several (spatial, httpfs #340), as a list."""
+    return [extensions] if isinstance(extensions, (str, Path)) else list(extensions)
+
+
+def production_preflight(extensions, args):
+    """The exact pins must already be Apple-trusted; signing them is forbidden.
 
     DuckDB 1.5.6 hashes all bytes except its final 256-byte RSA signature,
     including LC_CODE_SIGNATURE data. Owner credentials alone cannot fix it.
+    Both official payloads (spatial and, since #340, httpfs) are checked.
     """
-    try:
-        run("codesign", "--verify", "--strict", "--verbose=2", extension)
-    except ValueError as error:
-        raise ValueError("Production blocked: the exact official DuckDB spatial payload fails Apple code "
-                         "validation. Preserve it unchanged; resolve the retained #71/#72 trust path. "
-                         "Developer ID credentials are also an owner step, not a fix for this failure. "
-                         f"Underlying result: {error}") from error
+    extensions = official_payloads(extensions)
+    for extension in extensions:
+        try:
+            run("codesign", "--verify", "--strict", "--verbose=2", extension)
+        except ValueError as error:
+            raise ValueError(f"Production blocked: the exact official DuckDB payload {Path(extension).name} fails "
+                             "Apple code validation. Preserve it unchanged; resolve the retained #71/#72 trust "
+                             "path. Developer ID credentials are also an owner step, not a fix for this "
+                             f"failure. Underlying result: {error}") from error
     require(args.identity and args.identity.startswith("Developer ID Application:")
             and args.team_id and re.fullmatch(r"[A-Z0-9]{10}", args.team_id) and args.keychain_profile,
             "Production requires explicit --identity, --team-id and --keychain-profile from the owner")
     require(plistlib.loads(ENTITLEMENTS.read_bytes()) == {}, "Release entitlements must remain the reviewed empty set")
     # Hardened-runtime library validation also requires the host's own team.
-    signature(extension, args.team_id)
+    for extension in extensions:
+        signature(extension, args.team_id)
 
 
 def dependency_order(graph):
@@ -171,14 +180,17 @@ def code_object(binary, app):
     return binary
 
 
-def sign_app(app, args, extension):
+def sign_app(app, args, extensions):
     app = app.resolve()
+    extensions = [Path(e).resolve() for e in official_payloads(extensions)]
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     main = (app / "Contents/MacOS" / info["CFBundleExecutable"]).resolve()
     audit = NATIVE.audit_macho(app, main)
-    validate_code_locations(audit["mach_o_files"], str(extension.relative_to(app)))
+    validate_code_locations(audit["mach_o_files"], [str(e.relative_to(app)) for e in extensions])
     objects = {name: code_object((app / name).resolve(), app) for name in audit["mach_o_files"]}
-    require(extension.resolve() in [(app / name).resolve() for name in objects], "Official spatial payload is absent")
+    for extension in extensions:
+        require(extension in [(app / name).resolve() for name in objects],
+                f"Official {extension.name} payload is absent")
     graph = {target: set() for target in objects.values()}
     for name, edges in audit["mach_o_dependencies"].items():
         graph[objects[name]].update(objects[edge] for edge in edges if objects[edge] != objects[name])
@@ -188,7 +200,7 @@ def sign_app(app, args, extension):
     executable_objects = {objects[name] for name in audit["mach_o_executables"]}
     identities = []
     for target in dependency_order(graph):
-        if target.resolve() != extension.resolve():
+        if target.resolve() not in extensions:
             command = ["codesign", "--force", "--sign", args.identity, "--timestamp"]
             if target in executable_objects:
                 command += ["--options", "runtime", "--entitlements", ENTITLEMENTS]
@@ -199,12 +211,15 @@ def sign_app(app, args, extension):
     return identities
 
 
-def validate_code_locations(files, spatial):
+def validate_code_locations(files, official):
+    """Mach-O files only where Apple expects code, except the official DuckDB
+    extensions (one path or several) under Contents/Resources/duckdb."""
+    official = {str(name) for name in official_payloads(official)}
     locations = ("Contents/MacOS/", "Contents/Frameworks/", "Contents/PlugIns/", "Contents/XPCServices/",
                  "Contents/Helpers/", "Contents/Library/Automator/", "Contents/Library/Spotlight/",
                  "Contents/Library/LoginItems/", "Contents/Library/LaunchServices/")
     for name in files:
-        require(name == spatial or name.startswith(locations), f"Unexpected Mach-O code location: {name}")
+        require(name in official or name.startswith(locations), f"Unexpected Mach-O code location: {name}")
 
 
 def notarize(path, label, args, logs):
@@ -250,8 +265,11 @@ def tree_contents(root):
 def verify_app(app):
     run("codesign", "--verify", "--deep", "--strict", app)
     audit = NATIVE.verify_app(app)
-    spatial = app / "Contents/Resources/duckdb" / f"v{PREVIEW.DUCKDB_VERSION}" / "osx_arm64/spatial.duckdb_extension"
-    require(sha256(spatial) == PREVIEW.SPATIAL_SHA256, "Packaging changed the official DuckDB spatial bytes")
+    duckdb = app / "Contents/Resources/duckdb" / f"v{PREVIEW.DUCKDB_VERSION}" / "osx_arm64"
+    require(sha256(duckdb / "spatial.duckdb_extension") == PREVIEW.SPATIAL_SHA256,
+            "Packaging changed the official DuckDB spatial bytes")
+    require(sha256(duckdb / "httpfs.duckdb_extension") == PREVIEW.HTTPFS_SHA256,
+            "Packaging changed the official DuckDB httpfs bytes")
     return audit
 
 
@@ -303,7 +321,8 @@ def stage_preview(args, staging, logs):
     command = [sys.executable, ROOT / "scripts/package-preview.py", "--version", args.version,
                "--readme", GUIDE, "--app", args.app, "--output", private,
                "--native-prefix", args.native_prefix, "--native-archives", args.native_archives,
-               "--notice-cache", args.notice_cache, "--spatial-extension", args.spatial_extension]
+               "--notice-cache", args.notice_cache, "--spatial-extension", args.spatial_extension,
+               "--httpfs-extension", args.httpfs_extension]
     logged_run(logs / "preview-package.log", *command, timeout=900)
     metadata = json.loads((private / "release-manifest.json").read_text())
     archive = private / metadata["asset"]["name"]
@@ -322,8 +341,9 @@ def package(args):
     require(not output.exists() and not output.is_symlink(), f"Refusing to overwrite {output}")
     require(args.mode == "internal" or args.mode == "production", "An explicit distribution mode is required")
     args.spatial_extension = PREVIEW.spatial_extension(args.spatial_extension)
+    args.httpfs_extension = PREVIEW.httpfs_extension(getattr(args, "httpfs_extension", None))
     if args.mode == "production":
-        production_preflight(args.spatial_extension, args)
+        production_preflight([args.spatial_extension, args.httpfs_extension], args)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".beta-package-", dir=output.parent) as directory:
         staging = Path(directory)
@@ -351,8 +371,9 @@ def package(args):
             if args.mode == "internal":
                 run("codesign", "--force", "--sign", "-", "--timestamp=none", app)
             else:
-                spatial = app / "Contents/Resources/duckdb" / f"v{PREVIEW.DUCKDB_VERSION}" / "osx_arm64/spatial.duckdb_extension"
-                metadata["signatures"] = sign_app(app, args, spatial)
+                duckdb = app / "Contents/Resources/duckdb" / f"v{PREVIEW.DUCKDB_VERSION}" / "osx_arm64"
+                metadata["signatures"] = sign_app(app, args, [duckdb / "spatial.duckdb_extension",
+                                                              duckdb / "httpfs.duckdb_extension"])
                 submission = staging / "notary-app.zip"
                 run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, submission)
                 metadata["app_notarization"] = notarize(submission, "app", args, logs)
@@ -383,6 +404,7 @@ def package(args):
                             assets=[{"name": p.name, "bytes": p.stat().st_size, "sha256": sha256(p)} for p in (archive, image)],
                             verification={"zip_round_trip": True, "readonly_dmg_round_trip": True,
                                           "official_spatial_unchanged": True,
+                                          "official_httpfs_unchanged": True,
                                           "clean_mac_gatekeeper_install": "pending", "production_runtime_journey": "pending"})
             manifest = artifacts / "release-manifest.json"
             json_write(manifest, metadata)
@@ -414,6 +436,9 @@ def main():
     parser.add_argument("--spatial-extension", type=Path,
                         default=ROOT / "deps/downloads" / f"duckdb-{PREVIEW.DUCKDB_VERSION}/extensions/spatial.duckdb_extension",
                         help="Existing exact pinned official payload; this wrapper never downloads it")
+    parser.add_argument("--httpfs-extension", type=Path,
+                        default=ROOT / "deps/downloads" / f"duckdb-{PREVIEW.DUCKDB_VERSION}/extensions/httpfs.duckdb_extension",
+                        help="Existing exact pinned official httpfs payload (#340); never downloaded here")
     parser.add_argument("--identity", help="Owner's explicit Developer ID Application signing identity")
     parser.add_argument("--team-id", help="Owner's explicit ten-character Team ID")
     parser.add_argument("--keychain-profile", help="Owner-prepared notarytool profile; never a password or private key")

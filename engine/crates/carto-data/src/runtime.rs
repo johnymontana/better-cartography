@@ -18,6 +18,9 @@ pub(crate) struct Resources {
     proj: PathBuf,
     extensions: PathBuf,
     spatial: PathBuf,
+    /// Loaded only by [`crate::provider_connection`] (#340), never by a
+    /// project, user or agent connection.
+    httpfs: PathBuf,
 }
 
 #[derive(Default)]
@@ -142,7 +145,7 @@ pub fn initialize_bundled_runtime(directory: &Path) -> Result<(), DataError> {
     Ok(())
 }
 
-fn offline_config() -> Result<Config, DataError> {
+pub(crate) fn offline_config() -> Result<Config, DataError> {
     Ok(Config::default()
         .enable_autoload_extension(false)?
         .with("allow_unsigned_extensions", "false")?)
@@ -174,12 +177,21 @@ impl Resources {
                 .join("spatial.duckdb_extension"),
             false,
         )?;
+        let httpfs = required(
+            &root,
+            &Path::new("duckdb")
+                .join(version)
+                .join(platform)
+                .join("httpfs.duckdb_extension"),
+            false,
+        )?;
         Ok(Self {
             root,
             gdal,
             proj,
             extensions,
             spatial,
+            httpfs,
         })
     }
 
@@ -191,6 +203,14 @@ impl Resources {
         // Absolute LOAD deliberately bypasses ~/.duckdb and any user cache.
         conn.execute_batch(&format!("LOAD {};", quote_literal(path_text(&self.spatial)?)))
             .map_err(|e| DataError::Other(format!("could not load bundled DuckDB spatial extension {}: {e}. Reinstall the complete app bundle", self.spatial.display())))?;
+        Ok(())
+    }
+
+    /// Load the bundled signed `httpfs` into `conn`, by absolute path like
+    /// spatial. Only an isolated provider connection calls this (#340).
+    pub(crate) fn load_httpfs(&self, conn: &Connection) -> Result<(), DataError> {
+        conn.execute_batch(&format!("LOAD {};", quote_literal(path_text(&self.httpfs)?)))
+            .map_err(|e| DataError::Other(format!("could not load bundled DuckDB httpfs extension {}: {e}. Reinstall the complete app bundle", self.httpfs.display())))?;
         Ok(())
     }
 
@@ -256,6 +276,7 @@ mod tests {
             "gdal/gdalvrt.xsd",
             "proj/proj.db",
             "duckdb/v1.5.6/osx_arm64/spatial.duckdb_extension",
+            "duckdb/v1.5.6/osx_arm64/httpfs.duckdb_extension",
         ] {
             let path = root.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -273,12 +294,26 @@ mod tests {
             resources.spatial,
             root.join("duckdb/v1.5.6/osx_arm64/spatial.duckdb_extension")
         );
+        assert_eq!(
+            resources.httpfs,
+            root.join("duckdb/v1.5.6/osx_arm64/httpfs.duckdb_extension")
+        );
         assert!(
             Resources::discover(root.clone(), "v1.5.7", "osx_arm64")
                 .unwrap_err()
                 .to_string()
                 .contains("v1.5.7")
         );
+        // httpfs sits beside spatial; a bundle without it does not start.
+        let httpfs = root.join("duckdb/v1.5.6/osx_arm64/httpfs.duckdb_extension");
+        std::fs::remove_file(&httpfs).unwrap();
+        assert!(
+            Resources::discover(root.clone(), "v1.5.6", "osx_arm64")
+                .unwrap_err()
+                .to_string()
+                .contains("httpfs.duckdb_extension")
+        );
+        std::fs::write(&httpfs, []).unwrap();
         std::fs::remove_file(root.join("proj/proj.db")).unwrap();
         assert!(
             Resources::discover(root, "v1.5.6", "osx_arm64")
@@ -332,6 +367,7 @@ mod tests {
         .join(&version)
         .join(&platform)
         .join("spatial.duckdb_extension");
+        let httpfs = spatial.with_file_name("httpfs.duckdb_extension");
         let gdal = installed.as_ref().map_or_else(
             || PathBuf::from("/opt/homebrew/share/gdal"),
             |p| p.join("gdal"),
@@ -341,6 +377,7 @@ mod tests {
             |p| p.join("proj"),
         );
         if !spatial.is_file()
+            || !httpfs.is_file()
             || !gdal.join("gdalvrt.xsd").is_file()
             || !proj.join("proj.db").is_file()
         {
@@ -365,9 +402,16 @@ mod tests {
             (
                 spatial,
                 Path::new("duckdb")
+                    .join(&version)
+                    .join(&platform)
+                    .join("spatial.duckdb_extension"),
+            ),
+            (
+                httpfs,
+                Path::new("duckdb")
                     .join(version)
                     .join(platform)
-                    .join("spatial.duckdb_extension"),
+                    .join("httpfs.duckdb_extension"),
             ),
         ] {
             let to = root.join(relative);

@@ -352,3 +352,60 @@ fn the_vector_tile_decodes_through_the_engine_mvt_reader() {
         1e-6,
     );
 }
+
+/// The Overture-shaped GeoParquet parts (#340) decode through DuckDB's own
+/// Parquet reader (GDAL has no Parquet driver here): the manifest's row
+/// groups, ids, extent and a GEOMETRY column from the `geo` metadata.
+#[test]
+fn overture_parts_decode_through_read_parquet_with_two_row_groups() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = carto_data::Database::open_in_memory().unwrap();
+    for (name, groups) in [
+        ("vector/overture/part-0.parquet", 2),
+        ("vector/overture/part-1.parquet", 1),
+    ] {
+        let entry = entry(name);
+        let path = dir.path().join(name.replace('/', "_"));
+        std::fs::write(&path, fixtures::read(name)).unwrap();
+        let p = format!("'{}'", path.display());
+        let conn = db.conn();
+        let rows: Vec<(i64, i64)> = conn
+            .prepare(&format!(
+                "SELECT DISTINCT row_group_id, row_group_num_rows FROM parquet_metadata({p}) ORDER BY 1"
+            ))
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let expected = entry.expected.other["row_groups"].as_array().unwrap();
+        assert_eq!(rows.len(), groups, "{name}");
+        for ((_, n), want) in rows.iter().zip(expected) {
+            assert_eq!(*n as u64, want["rows"].as_u64().unwrap(), "{name}");
+        }
+        let geometry_type: String = conn
+            .query_row(
+                &format!("SELECT typeof(geometry) FROM read_parquet({p}) LIMIT 1"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            geometry_type.starts_with("GEOMETRY"),
+            "{name}: {geometry_type}"
+        );
+        let (count, unique, w, s, e, n): (i64, i64, f64, f64, f64, f64) = conn
+            .query_row(
+                &format!(
+                    "SELECT count(*), count(DISTINCT id), min(ST_X(geometry)), min(ST_Y(geometry)), \
+                     max(ST_X(geometry)), max(ST_Y(geometry)) FROM read_parquet({p})"
+                ),
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            )
+            .unwrap();
+        assert_eq!(Some(count as u64), entry.expected.feature_count, "{name}");
+        assert_eq!(Some(unique as u64), entry.expected.unique_ids, "{name}");
+        assert_extent(name, [w, s, e, n], entry.expected.extent.unwrap(), 1e-9);
+    }
+}
