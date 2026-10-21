@@ -80,11 +80,18 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         assert!(!d.estimate_basis.trim().is_empty(), "{}", d.id);
         // A pinned release names immutable content; an unpinned one says so.
         assert_eq!(d.release.pinned, d.release.id != "unpinned", "{}", d.id);
-        // Only Natural Earth's release was checked live (#339, 2026-10-20:
-        // every pinned file's SHA-256 matched); nothing else is claimed.
+        // Natural Earth's release was checked live (#339, 2026-10-20: every
+        // pinned file's SHA-256 matched), and GLO-30's (#353, below);
+        // nothing else is claimed.
         if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-20"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-20"));
+        } else if d.provider_id == COPERNICUS_PROVIDER_ID {
+            // #353's live add on 2026-10-21 read a tile whose SHA-256 matched
+            // the one pinned for testdata/terrain; the licence review is
+            // still the recorded one.
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-21"));
+            assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-11"));
         } else {
             assert_eq!(d.release.verified_on, None, "{}", d.id);
         }
@@ -254,16 +261,9 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
         Some(&alps),
     );
     assert_eq!(page.hits[0].dataset_id, "copernicus.glo-30");
-    let requests = &page.hits[0].estimates.requests;
-    assert_eq!(requests.value, None);
-    assert!(
-        requests
-            .reason
-            .as_deref()
-            .unwrap()
-            .starts_with("at most 6 1° tiles touch the area"),
-        "{requests:?}"
-    );
+    let estimates = &page.hits[0].estimates;
+    assert_eq!(estimates.requests.value, None);
+    assert_eq!(estimates.tiles.as_ref().unwrap().value, Some(6));
 }
 
 #[test]
@@ -360,21 +360,18 @@ fn unknown_estimates_carry_reasons() {
         places.estimates.download_bytes.reason.as_deref(),
         Some("Overture publishes no per-area counts; footers are read during the job")
     );
-    // Copernicus: the tile count is computed from the area, but it bounds
-    // tiles, not requests (each tile takes several byte-range requests), so
-    // the request count is unknown and the reason names the bound.
+    // Copernicus (#353): the tile count comes from the bundled index; the
+    // bytes and requests only the job's HEADs measure, so they stay unknown.
     let glo = catalog
         .plan(&request("copernicus.glo-30"), alps.clone())
         .unwrap();
+    assert_eq!(glo.estimates.tiles.as_ref().unwrap().value, Some(6));
     assert_eq!(glo.estimates.requests.value, None);
     let reason = glo.estimates.requests.reason.as_deref().unwrap();
-    assert!(reason.contains("at most 6 1° tiles"), "{reason}");
-    assert!(
-        reason.contains("several HTTPS byte-range requests"),
-        "{reason}"
-    );
+    assert!(reason.contains("one HEAD per tile"), "{reason}");
     assert_eq!(glo.estimates.download_bytes.value, None);
     assert!(glo.estimates.download_bytes.reason.is_some());
+    assert_eq!(glo.estimates.disk_bytes.value, None);
     // Natural Earth: the whole pinned file, measured; features only for an
     // area holding the whole release.
     let ne = catalog
@@ -1096,4 +1093,168 @@ fn attribution_text_prefers_the_snapshot_then_the_licence() {
     assert_eq!(snapshot.attribution_text(), None);
     snapshot.licence.attribution = None;
     assert_eq!(snapshot.attribution_text(), None);
+}
+
+/// GLO-30 tile names (#353) at the edges of the hemispheres.
+#[test]
+fn copernicus_tile_names_at_the_edges() {
+    let name = |lat, lon| copernicus_tile_name(TileCell { lat, lon });
+    assert_eq!(name(46, 7), "Copernicus_DSM_COG_10_N46_00_E007_00_DEM");
+    assert_eq!(name(-1, -1), "Copernicus_DSM_COG_10_S01_00_W001_00_DEM");
+    assert_eq!(name(0, 0), "Copernicus_DSM_COG_10_N00_00_E000_00_DEM");
+    assert_eq!(name(-90, -180), "Copernicus_DSM_COG_10_S90_00_W180_00_DEM");
+    assert_eq!(name(89, 179), "Copernicus_DSM_COG_10_N89_00_E179_00_DEM");
+    assert_eq!(
+        copernicus_tile_url(COPERNICUS_GLO30_BASE, TileCell { lat: 46, lon: 7 }),
+        "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N46_00_E007_00_DEM/\
+         Copernicus_DSM_COG_10_N46_00_E007_00_DEM.tif"
+    );
+    assert_eq!(
+        copernicus_tile_url("http://127.0.0.1:9/", TileCell { lat: -1, lon: 0 }),
+        "http://127.0.0.1:9/Copernicus_DSM_COG_10_S01_00_E000_00_DEM/\
+         Copernicus_DSM_COG_10_S01_00_E000_00_DEM.tif"
+    );
+}
+
+/// The bundled index is the bucket's tile list of 2022-05-09: 26 450 tiles,
+/// land listed, open ocean not.
+#[test]
+fn copernicus_index_lists_the_release() {
+    let index = CopernicusTileIndex::bundled();
+    assert_eq!(index.len(), 26_450);
+    assert!(COPERNICUS_TILE_INDEX.contains("637fe75ddf7615ba853dd83caf05cd82"));
+    assert!(index.contains(TileCell { lat: 46, lon: 7 }));
+    assert!(!index.contains(TileCell { lat: 40, lon: -30 }));
+    // A whole-degree edge touches its inner cell only.
+    let (present, no_tile) = index.tiles_for(&GeographicBounds {
+        west: 7.2,
+        south: 46.1,
+        east: 8.0,
+        north: 47.0,
+    });
+    assert_eq!(present, [TileCell { lat: 46, lon: 7 }]);
+    assert!(no_tile.is_empty());
+    // South to north, then west to east.
+    let (present, no_tile) = index.tiles_for(&GeographicBounds {
+        west: -30.5,
+        south: 39.5,
+        east: -29.5,
+        north: 40.5,
+    });
+    assert!(present.is_empty(), "{present:?}");
+    assert_eq!(
+        no_tile,
+        [
+            TileCell { lat: 39, lon: -31 },
+            TileCell { lat: 39, lon: -30 },
+            TileCell { lat: 40, lon: -31 },
+            TileCell { lat: 40, lon: -30 },
+        ]
+    );
+    // A malformed index is refused.
+    for bad in ["46 7..5", "46 x", "46 1,1", "91 0", "46"] {
+        assert!(CopernicusTileIndex::parse(bad).is_err(), "{bad}");
+    }
+    let parsed = CopernicusTileIndex::parse("# c\n-1 -2..-1,5\n").unwrap();
+    assert_eq!(parsed.len(), 3);
+    assert_eq!(
+        parsed,
+        CopernicusTileIndex::from_cells([
+            TileCell { lat: -1, lon: 5 },
+            TileCell { lat: -1, lon: -2 },
+            TileCell { lat: -1, lon: -1 },
+        ])
+    );
+}
+
+/// An area over open ocean has no tile: blocked before anything is sent.
+#[test]
+fn copernicus_all_ocean_area_is_blocked() {
+    let plan = Catalog::bundled()
+        .plan(
+            &request("copernicus.glo-30"),
+            area(-30.6, 40.2, -30.1, 40.6),
+        )
+        .unwrap();
+    assert!(!plan.acquirable);
+    assert_eq!(
+        plan.blockers,
+        [Blocker::AreaUnsupported {
+            reason: "no GLO-30 tile covers the area (open ocean)".into()
+        }]
+    );
+    let tiles = plan.estimates.tiles.unwrap();
+    assert_eq!(tiles.value, Some(0));
+    assert_eq!(
+        tiles.reason.as_deref(),
+        Some("1° tiles the 2021 release has in the area; no tile for N40_00_W031_00 (open ocean)")
+    );
+}
+
+/// More than 16 tiles is blocked with the count; a mixed area names at most
+/// eight ocean cells and how many more.
+#[test]
+fn copernicus_tile_cap_is_a_blocker() {
+    let catalog = Catalog::bundled();
+    let big = catalog
+        .plan(&request("copernicus.glo-30"), area(5.5, 44.5, 10.5, 48.5))
+        .unwrap();
+    assert!(!big.acquirable);
+    assert_eq!(
+        big.blockers,
+        [Blocker::AreaUnsupported {
+            reason: "the area touches 30 tiles; this build adds at most 16".into()
+        }]
+    );
+    let sixteen = catalog
+        .plan(&request("copernicus.glo-30"), area(6.0, 44.0, 10.0, 48.0))
+        .unwrap();
+    assert!(sixteen.acquirable, "{:?}", sixteen.blockers);
+    assert_eq!(sixteen.estimates.tiles.unwrap().value, Some(16));
+    // Off Portugal: land cells and many open-ocean ones.
+    let coast = catalog
+        .plan(&request("copernicus.glo-30"), area(-20.0, 38.0, -8.5, 40.0))
+        .unwrap();
+    let reason = coast.estimates.tiles.unwrap().reason.unwrap();
+    assert!(
+        reason.contains("; no tile for N38_00_W020_00, "),
+        "{reason}"
+    );
+    assert!(reason.ends_with("more (open ocean)"), "{reason}");
+}
+
+/// Rebased onto a loopback server: locations and the destination host
+/// move, the facts stay; the index can be replaced for tests.
+#[test]
+fn copernicus_rebased_keeps_the_facts() {
+    let rebased = copernicus_rebased("http://127.0.0.1:8123/").unwrap();
+    let original = Catalog::bundled().describe("copernicus.glo-30").unwrap();
+    let d = &rebased.descriptors()[0];
+    assert_eq!(d.source_location, "http://127.0.0.1:8123/");
+    assert_eq!(copernicus_tile_base(d), "http://127.0.0.1:8123");
+    assert_eq!(copernicus_tile_base(original), COPERNICUS_GLO30_BASE);
+    assert_eq!(d.network.destination_host, "127.0.0.1:8123");
+    assert_eq!(d.release, original.release);
+    assert_eq!(d.licence, original.licence);
+    assert_eq!(d.elevation, original.elevation);
+    for bad in ["ftp://host", "127.0.0.1:80", "http://", "http://h/x?k=1"] {
+        assert!(copernicus_rebased(bad).is_err(), "{bad}");
+    }
+    let ocean = copernicus_rebased_with_index(
+        "http://127.0.0.1:8123",
+        CopernicusTileIndex::from_cells([TileCell { lat: 46, lon: 7 }]),
+    )
+    .unwrap();
+    let catalog = Catalog::from_providers(vec![Box::new(ocean)], "2026-10-21").unwrap();
+    let plan = catalog
+        .plan(&request("copernicus.glo-30"), area(7.5, 45.5, 8.5, 46.5))
+        .unwrap();
+    assert!(plan.acquirable);
+    let tiles = plan.estimates.tiles.unwrap();
+    assert_eq!(tiles.value, Some(1));
+    let reason = tiles.reason.unwrap();
+    assert!(
+        reason.ends_with("no tile for N45_00_E007_00, N45_00_E008_00, N46_00_E008_00 (open ocean)"),
+        "{reason}"
+    );
 }

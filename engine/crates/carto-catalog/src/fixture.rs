@@ -222,6 +222,7 @@ impl Provider for FixtureProvider {
             requests: Estimate::unknown(
                 "one probe, then one request per chunk of the file; counted during the job",
             ),
+            tiles: None,
         }
     }
 }

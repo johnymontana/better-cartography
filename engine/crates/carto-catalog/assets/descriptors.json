@@ -89,8 +89,8 @@
         "id": "2021",
         "date": null,
         "pinned": true,
-        "verified_on": null,
-        "note": "AWS GLO-30 Public, Copernicus DEM 2021 release. One tile was fetched and hashed for testdata/terrain on 2026-10-11 (S3 Last-Modified 2022-05-09); the release as a whole is verified live by #353."
+        "verified_on": "2026-10-21",
+        "note": "AWS GLO-30 Public, Copernicus DEM 2021 release. One tile was fetched and hashed for testdata/terrain on 2026-10-11 (S3 Last-Modified 2022-05-09). #353 verified it live on 2026-10-21: the bucket's tileList.txt (ETag \"637fe75ddf7615ba853dd83caf05cd82\", Last-Modified 2022-05-09) is the bundled tile index, and an add over Zermatt read N46_00_E007_00 (41776750 bytes, the SHA-256 pinned on 2026-10-11)."
       },
       "licence": {
         "status": "known",
