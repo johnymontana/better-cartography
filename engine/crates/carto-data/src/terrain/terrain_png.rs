@@ -100,16 +100,7 @@ pub(crate) fn acquire_tiles_pinned(
     }
     let left = -WORLD / 2.0 + f64::from(selection.min_x) * f64::from(*tile_size) * per_pixel;
     let top = WORLD / 2.0 - f64::from(selection.min_y) * f64::from(*tile_size) * per_pixel;
-    let srs = gdal::spatial_ref::SpatialRef::from_epsg(3857)
-        .map_err(|_| invalid("Web Mercator unavailable"))?;
-    let wkt = srs
-        .to_wkt()
-        .map_err(|_| invalid("Web Mercator unavailable"))?;
-    let mut vrt = format!(
-        "<VRTDataset rasterXSize=\"{width}\" rasterYSize=\"{height}\"><SRS>{}</SRS><GeoTransform>{left},{per_pixel},0,{top},0,{}</GeoTransform><VRTRasterBand dataType=\"Float64\" band=\"1\"><NoDataValue>nan</NoDataValue><UnitType>m</UnitType>",
-        quick_xml::escape::escape(&wkt),
-        -per_pixel
-    );
+    let mut placed: Vec<PlacedTile> = Vec::new();
     let metadata_size = super::acquire::encoded_size(request, 64 * 1024)?;
     let tile_count = u64::from(selection.max_x - selection.min_x + 1)
         * u64::from(selection.max_y - selection.min_y + 1);
@@ -196,14 +187,11 @@ pub(crate) fn acquire_tiles_pinned(
                 decode_to_tiff(bytes, *encoding, *tile_size, &path, control)?;
                 native_scratch_bytes += super::native::scratch_bound(&path, control)?;
                 control.check_bytes(native_scratch_bytes)?;
-                let px = u64::from(x - selection.min_x) * u64::from(*tile_size);
-                let py = u64::from(y - selection.min_y) * u64::from(*tile_size);
-                let path = quick_xml::escape::escape(
-                    path.to_str()
-                        .ok_or_else(|| invalid("terrain staging path is not UTF-8"))?,
-                )
-                .into_owned();
-                vrt.push_str(&format!("<ComplexSource><SourceFilename relativeToVRT=\"0\" shared=\"0\">{path}</SourceFilename><SourceBand>1</SourceBand><SrcRect xOff=\"0\" yOff=\"0\" xSize=\"{tile_size}\" ySize=\"{tile_size}\"/><DstRect xOff=\"{px}\" yOff=\"{py}\" xSize=\"{tile_size}\" ySize=\"{tile_size}\"/><NODATA>nan</NODATA></ComplexSource>"));
+                placed.push(PlacedTile {
+                    path,
+                    px: u64::from(x - selection.min_x) * u64::from(*tile_size),
+                    py: u64::from(y - selection.min_y) * u64::from(*tile_size),
+                });
                 TerrainDependencyState::Present {
                     revision: SourceRevision::Sha256 { value: hash },
                     managed_file: Some(managed_file),
@@ -225,7 +213,19 @@ pub(crate) fn acquire_tiles_pinned(
             });
         }
     }
-    vrt.push_str("</VRTRasterBand></VRTDataset>");
+    let vrt = mosaic_vrt(
+        &MosaicGrid {
+            left,
+            top,
+            per_pixel,
+            width,
+            height,
+        },
+        &placed,
+        u64::from(*tile_size),
+        (0, 0, width, height),
+        "Float64",
+    )?;
     let revision = SourceRevision::Sha256 {
         value: sha_bytes(&identity),
     };
@@ -448,6 +448,225 @@ fn decode_to_tiff(
     Ok(())
 }
 
+/// A decoded tile, placed at pixel (`px`, `py`) of a mosaic.
+struct PlacedTile {
+    path: std::path::PathBuf,
+    px: u64,
+    py: u64,
+}
+
+/// A mosaic's whole grid in EPSG:3857: top-left corner, pixel size, size.
+struct MosaicGrid {
+    left: f64,
+    top: f64,
+    per_pixel: f64,
+    width: u64,
+    height: u64,
+}
+
+/// The VRT of `tiles` (each `size` pixels square) on `grid`, limited to the
+/// pixel `window` (x, y, width, height) of it: whole pixels copied by
+/// SrcRect/DstRect, never resampled. The one place both the terrain-tile
+/// source (`acquire_tiles_pinned`) and the catalog mosaic
+/// ([`write_terrarium_mosaic`]) build a tile VRT.
+fn mosaic_vrt(
+    grid: &MosaicGrid,
+    tiles: &[PlacedTile],
+    size: u64,
+    window: (u64, u64, u64, u64),
+    data_type: &str,
+) -> Result<String> {
+    let (wx, wy, ww, wh) = window;
+    if ww == 0 || wh == 0 || wx + ww > grid.width || wy + wh > grid.height {
+        return Err(invalid("terrain mosaic window lies outside its tiles"));
+    }
+    let srs = gdal::spatial_ref::SpatialRef::from_epsg(3857)
+        .map_err(|_| invalid("Web Mercator unavailable"))?;
+    let wkt = srs
+        .to_wkt()
+        .map_err(|_| invalid("Web Mercator unavailable"))?;
+    let left = grid.left + wx as f64 * grid.per_pixel;
+    let top = grid.top - wy as f64 * grid.per_pixel;
+    let mut vrt = format!(
+        "<VRTDataset rasterXSize=\"{ww}\" rasterYSize=\"{wh}\"><SRS>{}</SRS><GeoTransform>{left},{},0,{top},0,{}</GeoTransform><VRTRasterBand dataType=\"{data_type}\" band=\"1\"><NoDataValue>nan</NoDataValue><UnitType>m</UnitType>",
+        quick_xml::escape::escape(&wkt),
+        grid.per_pixel,
+        -grid.per_pixel
+    );
+    for tile in tiles {
+        // The part of the tile inside the window, in tile and window pixels.
+        let x0 = tile.px.max(wx);
+        let y0 = tile.py.max(wy);
+        let x1 = (tile.px + size).min(wx + ww);
+        let y1 = (tile.py + size).min(wy + wh);
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        let path = quick_xml::escape::escape(
+            tile.path
+                .to_str()
+                .ok_or_else(|| invalid("terrain staging path is not UTF-8"))?,
+        )
+        .into_owned();
+        let (sx, sy, w, h) = (x0 - tile.px, y0 - tile.py, x1 - x0, y1 - y0);
+        let (dx, dy) = (x0 - wx, y0 - wy);
+        vrt.push_str(&format!("<ComplexSource><SourceFilename relativeToVRT=\"0\" shared=\"0\">{path}</SourceFilename><SourceBand>1</SourceBand><SrcRect xOff=\"{sx}\" yOff=\"{sy}\" xSize=\"{w}\" ySize=\"{h}\"/><DstRect xOff=\"{dx}\" yOff=\"{dy}\" xSize=\"{w}\" ySize=\"{h}\"/><NODATA>nan</NODATA></ComplexSource>"));
+    }
+    vrt.push_str("</VRTRasterBand></VRTDataset>");
+    Ok(vrt)
+}
+
+/// Decode one Terrarium PNG tile of `tile_size` pixels to a numeric
+/// GeoTIFF of metres (`R·256 + G + B/256 − 32768`; a transparent pixel is
+/// NaN) at `out_tif`, with the same decoder the terrain-tile source uses.
+/// A PNG that is not exactly `tile_size` square, 8-bit RGB or RGBA is
+/// refused.
+pub fn decode_terrarium_tile(
+    png: &[u8],
+    tile_size: u32,
+    out_tif: &Path,
+    control: &TerrainReadControl,
+) -> Result<()> {
+    decode_to_tiff(png, TerrainEncoding::Terrarium, tile_size, out_tif, control)
+}
+
+/// One decoded tile of a [`write_terrarium_mosaic`] mosaic.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerrariumTile {
+    pub zoom: u8,
+    pub x: u32,
+    pub y: u32,
+    /// The tile decoded by [`decode_terrarium_tile`].
+    pub tif: std::path::PathBuf,
+}
+
+/// The GeoTIFF [`write_terrarium_mosaic`] wrote.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerrariumMosaic {
+    pub path: std::path::PathBuf,
+    /// EPSG:3857 `[min_x, min_y, max_x, max_y]` of its pixels.
+    pub bounds_3857: [f64; 4],
+    /// The tiles' own pixel size, metres in EPSG:3857.
+    pub resolution_m: f64,
+    pub width: u64,
+    pub height: u64,
+}
+
+/// Mosaic decoded tiles of one zoom into one tiled Float32 GeoTIFF in
+/// EPSG:3857 (DEFLATE, floating-point predictor, nodata NaN, unit metres)
+/// at `out`. With `crop_3857` (`[min_x, min_y, max_x, max_y]`) only the
+/// whole pixels that rectangle touches are kept: a pixel-aligned window of
+/// the tiles, never resampled. Tiles absent from `tiles` are NaN.
+pub fn write_terrarium_mosaic(
+    tiles: &[TerrariumTile],
+    tile_size: u32,
+    crop_3857: Option<[f64; 4]>,
+    out: &Path,
+    control: &TerrainReadControl,
+) -> Result<TerrariumMosaic> {
+    control.check_cancelled()?;
+    let Some(first) = tiles.first() else {
+        return Err(invalid("a terrain mosaic needs at least one tile"));
+    };
+    let zoom = first.zoom;
+    if zoom > 22 || tiles.iter().any(|t| t.zoom != zoom) || !tile_size.is_power_of_two() {
+        return Err(invalid("a terrain mosaic needs tiles of one zoom and size"));
+    }
+    let size = u64::from(tile_size);
+    let min_x = tiles.iter().map(|t| t.x).min().unwrap_or(0);
+    let max_x = tiles.iter().map(|t| t.x).max().unwrap_or(0);
+    let min_y = tiles.iter().map(|t| t.y).min().unwrap_or(0);
+    let max_y = tiles.iter().map(|t| t.y).max().unwrap_or(0);
+    let per_pixel = WORLD / (f64::from(1u32 << zoom) * f64::from(tile_size));
+    let grid = MosaicGrid {
+        left: -WORLD / 2.0 + f64::from(min_x) * f64::from(tile_size) * per_pixel,
+        top: WORLD / 2.0 - f64::from(min_y) * f64::from(tile_size) * per_pixel,
+        per_pixel,
+        width: u64::from(max_x - min_x + 1) * size,
+        height: u64::from(max_y - min_y + 1) * size,
+    };
+    let placed: Vec<PlacedTile> = tiles
+        .iter()
+        .map(|t| PlacedTile {
+            path: t.tif.clone(),
+            px: u64::from(t.x - min_x) * size,
+            py: u64::from(t.y - min_y) * size,
+        })
+        .collect();
+    // The whole pixels the crop touches; a bound on a pixel edge keeps only
+    // the pixel inside (with a tolerance for the projection's rounding).
+    let window = match crop_3857 {
+        None => (0, 0, grid.width, grid.height),
+        Some([x0, y0, x1, y1]) => {
+            const EDGE: f64 = 1e-6;
+            let col = |x: f64| (x - grid.left) / per_pixel;
+            let row = |y: f64| (grid.top - y) / per_pixel;
+            let clamp = |v: f64, max: u64| v.clamp(0.0, max as f64) as u64;
+            let c0 = clamp((col(x0) + EDGE).floor(), grid.width);
+            let c1 = clamp((col(x1) - EDGE).ceil(), grid.width);
+            let r0 = clamp((row(y1) + EDGE).floor(), grid.height);
+            let r1 = clamp((row(y0) - EDGE).ceil(), grid.height);
+            if c1 <= c0 || r1 <= r0 {
+                return Err(invalid("the crop does not overlap the terrain tiles"));
+            }
+            (c0, r0, c1 - c0, r1 - r0)
+        }
+    };
+    let (wx, wy, ww, wh) = window;
+    if ww > i32::MAX as u64 || wh > i32::MAX as u64 {
+        return Err(invalid(
+            "terrain mosaic dimensions exceed native addressing",
+        ));
+    }
+    let vrt = mosaic_vrt(&grid, &placed, size, window, "Float32")?;
+    // GDAL's block copies and the DEFLATE workspace; the cells themselves
+    // stream from the decoded tiles a block at a time.
+    let _native = control.reserve_bytes(16 * 1024 * 1024)?;
+    let _quiet = super::util::QuietErrors::new();
+    let vrt_path = out.with_extension("vrt");
+    fs::write(&vrt_path, &vrt).map_err(|_| invalid("could not stage the terrain mosaic"))?;
+    let result = (|| {
+        let source = gdal::Dataset::open(&vrt_path)
+            .map_err(|_| invalid("could not open the staged terrain mosaic"))?;
+        control.check_cancelled()?;
+        let driver = DriverManager::get_driver_by_name("GTiff")
+            .map_err(|_| invalid("GeoTIFF driver unavailable"))?;
+        let options = RasterCreationOptions::from_iter([
+            "TILED=YES",
+            "BLOCKXSIZE=256",
+            "BLOCKYSIZE=256",
+            "COMPRESS=DEFLATE",
+            "PREDICTOR=3",
+            "NUM_THREADS=1",
+        ]);
+        source
+            .create_copy(&driver, out, &options)
+            .map_err(|_| invalid("could not write the terrain mosaic"))?
+            .close()
+            .map_err(|_| invalid("could not finalize the terrain mosaic"))?;
+        control.check_cancelled()
+    })();
+    let _ = fs::remove_file(&vrt_path);
+    if let Err(error) = result {
+        let _ = fs::remove_file(out);
+        return Err(error);
+    }
+    let left = grid.left + wx as f64 * per_pixel;
+    let top = grid.top - wy as f64 * per_pixel;
+    Ok(TerrariumMosaic {
+        path: out.to_path_buf(),
+        bounds_3857: [
+            left,
+            top - wh as f64 * per_pixel,
+            left + ww as f64 * per_pixel,
+            top,
+        ],
+        resolution_m: per_pixel,
+        width: ww,
+        height: wh,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -522,5 +741,139 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn fixture_tile(name: &str) -> Vec<u8> {
+        carto_testkit::catalog::fixtures::read(name)
+    }
+
+    fn read_all(path: &Path) -> (Vec<f64>, (usize, usize), [f64; 6]) {
+        let dataset = gdal::Dataset::open(path).unwrap();
+        let size = dataset.raster_size();
+        let band = dataset.rasterband(1).unwrap();
+        assert_eq!(band.band_type(), gdal::raster::GdalDataType::Float32);
+        assert!(band.no_data_value().unwrap().is_nan());
+        let data = band
+            .read_as::<f64>((0, 0), size, size, None)
+            .unwrap()
+            .data()
+            .to_vec();
+        (data, size, dataset.geo_transform().unwrap())
+    }
+
+    /// The four z2 fixture tiles of the north-western quarter decode to
+    /// their manifest heights and mosaic into one EPSG:3857 grid at the
+    /// tiles' own pixel size; a crop keeps whole pixels, unresampled.
+    #[test]
+    fn terrarium_mosaic_keeps_tile_heights_and_crops_pixel_aligned() {
+        let dir = tempfile::tempdir().unwrap();
+        let control = TerrainReadControl::new(64 * 1024 * 1024).unwrap();
+        let mut tiles = Vec::new();
+        for (x, y, height) in [(0, 0, 200.25), (1, 0, 210.0), (0, 1, 220.0), (1, 1, 230.0)] {
+            let tif = dir.path().join(format!("2-{x}-{y}.tif"));
+            let png = fixture_tile(&format!("tiles/terrarium/2/{x}/{y}.png"));
+            decode_terrarium_tile(&png, 16, &tif, &control).unwrap();
+            let (data, _, _) = {
+                let d = gdal::Dataset::open(&tif).unwrap();
+                let size = d.raster_size();
+                let v = d
+                    .rasterband(1)
+                    .unwrap()
+                    .read_as::<f64>((0, 0), size, size, None)
+                    .unwrap()
+                    .data()
+                    .to_vec();
+                (v, size, ())
+            };
+            assert!(data.iter().all(|v| *v == height), "{x}/{y}");
+            tiles.push(TerrariumTile { zoom: 2, x, y, tif });
+        }
+        let out = dir.path().join("mosaic.tif");
+        let mosaic = write_terrarium_mosaic(&tiles, 16, None, &out, &control).unwrap();
+        assert_eq!((mosaic.width, mosaic.height), (32, 32));
+        assert_eq!(mosaic.resolution_m, WORLD / 64.0);
+        assert_eq!(mosaic.bounds_3857, [-WORLD / 2.0, 0.0, 0.0, WORLD / 2.0]);
+        let (data, size, gt) = read_all(&out);
+        assert_eq!(size, (32, 32));
+        assert_eq!(
+            gt,
+            [
+                -WORLD / 2.0,
+                WORLD / 64.0,
+                0.0,
+                WORLD / 2.0,
+                0.0,
+                -WORLD / 64.0
+            ]
+        );
+        assert_eq!(data[0], 200.25);
+        assert_eq!(data[31], 210.0);
+        assert_eq!(data[31 * 32], 220.0);
+        assert_eq!(data[32 * 32 - 1], 230.0);
+        assert_eq!(control.used_bytes(), 0);
+        // A crop across the tile seam keeps the whole pixels it touches.
+        let px = WORLD / 64.0;
+        let crop = [
+            -WORLD / 4.0 - 2.5 * px,
+            WORLD / 4.0 - 1.5 * px,
+            -WORLD / 4.0 + 1.5 * px,
+            WORLD / 4.0 + 3.0 * px,
+        ];
+        let cropped = dir.path().join("cropped.tif");
+        let c = write_terrarium_mosaic(&tiles, 16, Some(crop), &cropped, &control).unwrap();
+        assert_eq!((c.width, c.height), (5, 5));
+        assert_eq!(c.resolution_m, px, "not resampled");
+        let (data, size, gt) = read_all(&cropped);
+        assert_eq!(size, (5, 5));
+        assert_eq!(gt[1], px);
+        assert_eq!(gt[0], -WORLD / 4.0 - 3.0 * px);
+        assert_eq!(gt[3], WORLD / 4.0 + 3.0 * px);
+        assert_eq!(data[0], 200.25);
+        assert_eq!(data[4], 210.0);
+        assert_eq!(data[20], 220.0);
+        assert_eq!(data[24], 230.0);
+        // A crop outside the tiles is refused, and nothing is left behind.
+        let outside = dir.path().join("outside.tif");
+        assert!(
+            write_terrarium_mosaic(&tiles, 16, Some([1.0, 1.0, 2.0, 2.0]), &outside, &control)
+                .is_err()
+        );
+        assert!(!outside.exists());
+    }
+
+    /// The z1 fixture tiles meet at the antimeridian-to-prime-meridian
+    /// seam with 100 m to the west and −12.5 m (below sea level) to the east.
+    #[test]
+    fn terrarium_mosaic_joins_z1_tiles_at_the_seam() {
+        let dir = tempfile::tempdir().unwrap();
+        let control = TerrainReadControl::new(64 * 1024 * 1024).unwrap();
+        let tiles: Vec<TerrariumTile> = [(0u32, 100.0), (1, -12.5)]
+            .iter()
+            .map(|&(x, height)| {
+                let tif = dir.path().join(format!("1-{x}-0.tif"));
+                let png = fixture_tile(&format!("tiles/terrarium/1/{x}/0.png"));
+                decode_terrarium_tile(&png, 16, &tif, &control).unwrap();
+                let _ = height;
+                TerrariumTile {
+                    zoom: 1,
+                    x,
+                    y: 0,
+                    tif,
+                }
+            })
+            .collect();
+        let out = dir.path().join("seam.tif");
+        let mosaic = write_terrarium_mosaic(&tiles, 16, None, &out, &control).unwrap();
+        assert_eq!((mosaic.width, mosaic.height), (32, 16));
+        let (data, _, _) = read_all(&out);
+        for row in 0..16 {
+            assert_eq!(data[row * 32 + 15], 100.0, "row {row} west of the seam");
+            assert_eq!(data[row * 32 + 16], -12.5, "row {row} east of the seam");
+        }
+        // A corrupt or wrong-size tile is refused by the decoder.
+        let bad = dir.path().join("bad.tif");
+        assert!(decode_terrarium_tile(b"not a png", 16, &bad, &control).is_err());
+        let png = fixture_tile("tiles/terrarium/1/0/0.png");
+        assert!(decode_terrarium_tile(&png, 256, &bad, &control).is_err());
     }
 }

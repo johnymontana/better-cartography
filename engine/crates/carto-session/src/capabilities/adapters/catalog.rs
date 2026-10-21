@@ -95,6 +95,13 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let area = area_kind(a, Some(area))?.unwrap_or(AreaKind::MapExtent);
     let clip = a.opt_bool("clip")?.unwrap_or(true);
     let layer_name = a.opt_str("layer_name")?;
+    let zoom = match a.opt_u64("zoom")? {
+        Some(z) => Some(
+            u8::try_from(z)
+                .map_err(|_| a.refuse("zoom", "range", format!("zoom {z} is not a tile zoom")))?,
+        ),
+        None => None,
+    };
     if s.catalog().describe(&dataset_id).is_none() {
         return Ok(unknown_dataset(&dataset_id));
     }
@@ -104,6 +111,7 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         clip,
         layer_name,
         credential: carto_catalog::CredentialRef::None,
+        zoom,
     })?;
     // No blockers is not "added": catalog.acquisition.run runs the plan,
     // after asking (policy.download); a provider without a runner in this
@@ -347,6 +355,52 @@ mod tests {
         );
     }
 
+    /// `zoom` reaches the plan of a tiled dataset as the session's own,
+    /// and is refused for a dataset without tiles or outside its range.
+    #[test]
+    fn catalog_acquisition_preview_passes_the_zoom() {
+        let mut s = Session::new("Catalog");
+        let view = Bbox::new(845_000.0, 5_770_000.0, 860_000.0, 5_785_000.0);
+        let direct = s
+            .catalog_plan(PlanRequest {
+                dataset_id: "aws.terrain-tiles".into(),
+                area: AreaKind::CurrentView { extent: view },
+                clip: true,
+                layer_name: None,
+                credential: Default::default(),
+                zoom: Some(12),
+            })
+            .unwrap();
+        assert_eq!(direct.zoom, Some(12));
+        assert!(direct.acquirable, "{:?}", direct.blockers);
+        assert_inspect_matches(
+            &mut s,
+            "catalog.acquisition.preview",
+            json!({"dataset_id":"aws.terrain-tiles","area":"current_view","view_extent":view,"zoom":12}),
+            result_json(&direct).unwrap(),
+        );
+        // Without a zoom the plan uses the dataset's default, z13.
+        let Outcome::Success { result, .. } = s.invoke(InvokeRequest::new(
+            "catalog.acquisition.preview",
+            json!({"dataset_id":"aws.terrain-tiles","area":"current_view","view_extent":view}),
+        )) else {
+            panic!("default zoom plan")
+        };
+        assert_eq!(result["zoom"], 13);
+        assert_eq!(result["release"]["pinned"], false);
+        for args in [
+            json!({"dataset_id":"copernicus.glo-30","area":"map_extent","zoom":10}),
+            json!({"dataset_id":"aws.terrain-tiles","area":"map_extent","zoom":16}),
+        ] {
+            let outcome = s.invoke(InvokeRequest::new("catalog.acquisition.preview", args));
+            assert!(
+                !matches!(outcome, Outcome::Success { .. }),
+                "{}",
+                outcome.to_json()
+            );
+        }
+    }
+
     #[test]
     fn catalog_acquisition_preview_matches_session_and_freezes_the_view() {
         let mut s = Session::new("Catalog");
@@ -357,6 +411,7 @@ mod tests {
             clip: false,
             layer_name: Some("Footprints".into()),
             credential: Default::default(),
+            zoom: None,
         };
         let direct = s.catalog_plan(request.clone()).unwrap();
         assert!(direct.acquirable);
@@ -378,7 +433,9 @@ mod tests {
             full.clone(),
             result_json(&direct).unwrap(),
         );
-        assert_reads_every_argument(&mut s, "catalog.acquisition.preview", full);
+        // Every argument is read, zoom included (a tiled dataset's).
+        let tiled = json!({"dataset_id":"aws.terrain-tiles","area":"current_view","view_extent":view,"clip":false,"layer_name":"Relief","zoom":10});
+        assert_reads_every_argument(&mut s, "catalog.acquisition.preview", tiled);
         // A frozen view does not follow the map: after the view changes the
         // snapshot's bounds are the same, but the revision it was read at,
         // and so the plan id #336 binds to, are not (CAT-02A).

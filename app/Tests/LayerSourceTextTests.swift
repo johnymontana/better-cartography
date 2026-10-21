@@ -58,6 +58,11 @@ struct LayerSourceTextTests {
             with: #""completeness":{"kind":"unknown","reason":"no count"},"#)
             .replacingOccurrences(of: #""delivered_count":7"#, with: #""delivered_count":null"#))
         #expect(LayerSourceText.delivered(unknown.snapshot) == "Uncounted features · unknown: no count")
+        // A raster has no feature count; its delivered detail stands instead.
+        let raster = try report(Self.reportJSON.replacingOccurrences(
+            of: #""delivered_detail":null,"delivered_count":7"#,
+            with: #""delivered_detail":"z13 Terrarium tiles: 19.11 m per pixel","delivered_count":null"#))
+        #expect(LayerSourceText.delivered(raster.snapshot) == "z13 Terrarium tiles: 19.11 m per pixel · complete")
         let newer = try report(Self.reportJSON.replacingOccurrences(
             of: #""completeness":{"kind":"complete"}"#, with: #""completeness":{"kind":"sampled"}"#))
         #expect(newer.snapshot.completeness == .other("sampled"))

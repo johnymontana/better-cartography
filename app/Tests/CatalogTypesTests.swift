@@ -48,7 +48,9 @@ struct CatalogTypesTests {
         if case .licenceToCheck = landCover.blockers.first {} else { Issue.record("land cover: \(landCover.blockers)") }
         #expect(landCover.area.crs == "EPSG:4326" && landCover.area.axisOrder == "lon_lat")
         let tiles = try plan(engine, "aws.terrain-tiles")
-        if case .licenceVaries = tiles.blockers.first {} else { Issue.record("terrain tiles: \(tiles.blockers)") }
+        // The whole world at z13 is more tiles than one acquisition fetches.
+        if case .areaUnsupported = tiles.blockers.first {} else { Issue.record("terrain tiles: \(tiles.blockers)") }
+        #expect(tiles.zoom == 13 && tiles.blockers.count == 1)
         let buildings = try plan(engine, "overture.buildings")
         #expect(buildings.acquirable && buildings.blockers.isEmpty && buildings.credential == .none)
         #expect(buildings.stages.first == .resolveRelease && buildings.stages.last == .addLayer)
@@ -115,7 +117,9 @@ struct CatalogTypesTests {
         #expect(CatalogText.licence(status: .check, name: nil, checkedOn: nil) == "Licence unknown · to check")
         #expect(CatalogText.licence(status: .varies, name: nil, checkedOn: nil) == "Licence varies")
         #expect(CatalogText.release(CatalogRelease(id: "latest", date: nil, pinned: false, verifiedOn: nil, note: nil))
-                == "latest (unpinned) · not verified live")
+                == "No fixed release")
+        #expect(CatalogText.release(CatalogRelease(id: "v1", date: nil, pinned: true, verifiedOn: nil, note: nil))
+                == "v1 (pinned) · not verified live")
         #expect(CatalogText.credential(.none) == "None · public source")
         #expect(CatalogText.credential(.required(providerProfile: "opentopography"))
                 == "Requires a opentopography connection profile · not connected")

@@ -94,6 +94,7 @@ mod tests {
                 clip: true,
                 layer_name: None,
                 credential: CredentialRef::None,
+                zoom: None,
             })
             .unwrap();
         let added = s

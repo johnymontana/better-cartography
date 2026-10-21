@@ -223,6 +223,7 @@ impl TerrainRunner for CopernicusRunner {
             // Ocean cells are not missing data: the release has none there.
             completeness: Completeness::Complete,
             encoding: None,
+            mosaic: None,
         })
     }
 }

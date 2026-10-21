@@ -47,6 +47,9 @@ struct CatalogPlanForm: View {
                     .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 Text("Frozen at revision \(plan.area.frozenAtRevision); panning later does not change it.")
                     .font(.caption).foregroundStyle(.secondary)
+                if let zoom = plan.zoom {
+                    LabeledContent("Zoom", value: "z\(zoom)")
+                }
                 if let detail = plan.requestedDetail {
                     LabeledContent("Requested", value: detail)
                 }
@@ -112,6 +115,7 @@ struct CatalogPlanForm: View {
     static func lines(_ plan: CatalogAcquisitionPlan, attributionRequired: Bool?) -> [String] {
         var out = ["Source: \(plan.title)", "Release: \(CatalogText.release(plan.release))",
                    "Area: \(plan.area.kind.title)", CatalogText.area(plan.area)]
+        if let zoom = plan.zoom { out.append("Zoom: z\(zoom)") }
         if let detail = plan.requestedDetail { out.append("Requested: \(detail)") }
         out.append("Result: \(CatalogText.result(plan.result, clip: plan.clip))")
         out.append("New layer: \(plan.layerName)")

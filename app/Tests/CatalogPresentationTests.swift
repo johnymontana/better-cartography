@@ -54,10 +54,36 @@ struct CatalogPresentationTests {
         #expect(CatalogResultRow(hit: landCover).accessibilityValueText.contains("licence unknown, to check"))
         #expect(CatalogResultRow(hit: landCover).licenceText == "Licence unknown · to check")
         let tiles = try #require(hits.first { $0.datasetId == "aws.terrain-tiles" })
-        #expect(CatalogResultRow(hit: tiles).accessibilityValueText.contains("licence varies"))
+        #expect(CatalogResultRow(hit: tiles).accessibilityValueText.contains("Mixed open sources"))
         #expect(CatalogResultRow(hit: tiles).accessibilityValueText.hasPrefix("Raster · 1 band"))
         let list = VStack(alignment: .leading) { ForEach(hits) { CatalogResultRow(hit: $0); Divider() } }
         _ = try render(list, width: 320, name: "rows-all")
+    }
+
+    /// Board 14: AWS Terrain Tiles says it has no fixed release, gives the
+    /// resolution per zoom, and its plan at z13 counts tiles and bytes.
+    /// (The view is 7.6–7.7° E, 45.95–46.05° N in the default Web Mercator map.)
+    @Test func terrainTilesCardSaysNoFixedReleaseAndPlansAtZ13() throws {
+        let engine = Engine()
+        let descriptor = try CatalogJSON.decode(CatalogDatasetDescriptor.self,
+            from: try engine.catalogDescribe(datasetId: "aws.terrain-tiles"))
+        let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: try engine.catalogPlan(
+            requestJson: CatalogJSON.encodeText(CatalogPlanRequest(datasetId: "aws.terrain-tiles", area: .currentView(
+                extent: CatalogBbox(minX: 846_028, minY: 5_772_340, maxX: 857_160, maxY: 5_788_365))))))
+        let text = CatalogDescriptorFacts.facts(descriptor, plan: plan, cachedOn: plan.cachedOn)
+            .map { "\($0.title): \($0.value)" }.joined(separator: "\n")
+        #expect(text.contains("Release: No fixed release"))
+        #expect(text.contains("Resolution by zoom: z10 152.87 m · z11 76.44 m · z12 38.22 m · z13 19.11 m"))
+        #expect(plan.zoom == 13)
+        #expect(plan.acquirable)
+        let lines = CatalogPlanForm.lines(plan, attributionRequired: descriptor.attributionRequired)
+        #expect(lines.contains("Release: No fixed release"))
+        #expect(lines.contains("Zoom: z13"))
+        #expect(plan.estimates.requests.value == 20)
+        #expect(plan.estimates.downloadBytes.value == 20 * 262_144)
+        _ = try render(CatalogDescriptorFacts(descriptor: descriptor, plan: plan, cachedOn: plan.cachedOn,
+                                              preview: nil, areaKind: .mapExtent),
+                       width: 520, name: "detail-terrain-tiles")
     }
 
     @Test func detailShowsElevationFactsForCopernicus() throws {

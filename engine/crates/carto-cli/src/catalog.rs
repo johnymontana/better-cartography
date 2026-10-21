@@ -88,6 +88,10 @@ pub(crate) enum CatalogAction {
         /// for testing acquisition.
         #[arg(long, hide = true)]
         fixture_base_url: Option<String>,
+        /// The tile zoom of a tiled dataset (aws.terrain-tiles: 0–15,
+        /// default 13); refused for other datasets.
+        #[arg(long)]
+        zoom: Option<u8>,
     },
     /// Add to Map: run an acquisition plan as a cancellable network job and
     /// save the package once the layer is added. With <DATASET_ID> the plan
@@ -140,6 +144,15 @@ pub(crate) enum CatalogAction {
         /// loopback. The last of the --*-base-url catalogs wins.
         #[arg(long, hide = true)]
         copernicus_base_url: Option<String>,
+        /// The tile zoom of a tiled dataset (aws.terrain-tiles: 0–15,
+        /// default 13); refused for other datasets.
+        #[arg(long, conflicts_with = "plan")]
+        zoom: Option<u8>,
+        /// Read AWS Terrain Tiles from this URL (`<url>/<z>/<x>/<y>.png`)
+        /// instead of S3; for testing acquisition on loopback. Like the
+        /// other base URLs, the last one applied wins.
+        #[arg(long, hide = true)]
+        terrain_tiles_base_url: Option<String>,
     },
     /// The source record of a layer added from the catalog (#57): `layer`,
     /// `provider`, `dataset`, `release`, `plan`, `requested area`,
@@ -324,6 +337,8 @@ pub(crate) fn add(
         fixture_base_url,
         natural_earth_base_url,
         copernicus_base_url,
+        zoom,
+        terrain_tiles_base_url,
     } = action
     else {
         unreachable!("add runs CatalogAction::Add")
@@ -344,6 +359,11 @@ pub(crate) fn add(
             .set_catalog_copernicus_base_url(Some(url))
             .context("rebasing Copernicus")?;
     }
+    if let Some(url) = &terrain_tiles_base_url {
+        session
+            .set_catalog_terrain_tiles_base_url(Some(url))
+            .context("rebasing AWS Terrain Tiles")?;
+    }
     load_credentials(&mut session)?;
     let plan: AcquisitionPlan = match (plan, dataset_id) {
         (Some(file), _) => {
@@ -362,6 +382,7 @@ pub(crate) fn add(
                     clip: !no_clip,
                     layer_name: name,
                     credential: credential_ref(profile),
+                    zoom,
                 })
                 .context("planning an acquisition")?;
             if !json {
@@ -456,6 +477,7 @@ pub(crate) fn lines(
             profile,
             json,
             fixture_base_url,
+            zoom,
         } => {
             let area = plan_area(area, view_extent)?;
             let mut session = open(&package)?;
@@ -472,6 +494,7 @@ pub(crate) fn lines(
                     clip: !no_clip,
                     layer_name: name,
                     credential: credential_ref(profile),
+                    zoom,
                 })
                 .context("planning an acquisition")?;
             if json {
@@ -791,9 +814,13 @@ fn estimate(value: Option<u64>, reason: Option<&str>, unit: &str) -> String {
 }
 
 /// `2025-01-22.0 (pinned, not verified live)`: whether a live check has
-/// confirmed the release.
+/// confirmed the release; `none fixed (unpinned)` when the data has no
+/// fixed release (never an invented date).
 fn release_text(r: &Release) -> String {
-    let pinned = if r.pinned { "pinned" } else { "not pinned" };
+    if !r.pinned {
+        return format!("none fixed ({})", r.id);
+    }
+    let pinned = "pinned";
     match &r.verified_on {
         Some(day) => format!("{} ({pinned}, verified {day})", r.id),
         None => format!("{} ({pinned}, not verified live)", r.id),
@@ -880,6 +907,21 @@ fn describe_lines(d: &DatasetDescriptor) -> Vec<String> {
     for c in &d.columns {
         out.push(format!("column {} {}", c.name, c.data_type));
     }
+    if let Some(xyz) = &d.xyz {
+        out.push(format!(
+            "zoom {}–{} (default {}), {}-px {} tiles",
+            xyz.min_zoom, xyz.max_zoom, xyz.default_zoom, xyz.tile_size, xyz.crs
+        ));
+        let levels: Vec<String> = xyz
+            .levels
+            .iter()
+            .map(|l| format!("z{} {} m", l.zoom, l.metres_per_pixel))
+            .collect();
+        out.push(format!(
+            "resolution per zoom (at the equator) {}",
+            levels.join(", ")
+        ));
+    }
     out.push(format!("estimates {}", d.estimate_basis));
     out
 }
@@ -901,6 +943,15 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
         format!("source {} ({})", p.title, p.dataset_id),
         format!("release {}", release_text(&p.release)),
         format!("area {}", area_text(&p.area)),
+    ];
+    // A tiled plan's zoom and what its pixels measure there.
+    if let Some(zoom) = p.zoom {
+        out.push(format!("zoom {zoom}"));
+        if let Some(detail) = &p.requested_detail {
+            out.push(format!("detail {detail}"));
+        }
+    }
+    out.extend([
         format!(
             "destination {}{}",
             p.destination.destination_host,
@@ -938,7 +989,7 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
             p.attribution.as_deref().unwrap_or("none given")
         ),
         format!("stages {}", stages.join(", ")),
-    ];
+    ]);
     // A tiled source's tile count (#353), after the other estimates.
     if let Some(tiles) = &e.tiles {
         let at = out
@@ -1414,6 +1465,127 @@ mod tests {
         let log = server.requests();
         assert_eq!(log[0].method, "HEAD");
         assert_eq!(log.len(), 1 + size.div_ceil(256 * 1024));
+    }
+
+    /// AWS Terrain Tiles on loopback (#352): `--zoom` plans and adds the
+    /// tiles the area touches, generated 256-pixel Terrarium tiles served
+    /// by the fault server; the card says there is no fixed release, the
+    /// plan prints the tile count and byte bound, and one terrain layer is
+    /// saved with its source.
+    #[test]
+    fn catalog_cli_add_runs_terrain_tiles_on_loopback() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        // 1000 m to the west of the z4 tile seam at 0°, 1250.5 m to the east.
+        for (x, height) in [(7u32, 1000.0f64), (8, 1250.5)] {
+            let v = ((height + 32768.0) * 256.0) as u32;
+            let pixel = [(v >> 16) as u8, (v >> 8) as u8, v as u8];
+            for y in [5u32, 6] {
+                server.set_resource(
+                    &format!("/4/{x}/{y}.png"),
+                    Resource::new(
+                        carto_testkit::terrain::rgb_png(256, 256, &vec![pixel; 256 * 256]),
+                        &format!("\"{x}-{y}\""),
+                        "image/png",
+                    ),
+                );
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("relief.bcarto");
+        let mut s = Session::new("Relief");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-10.0, 30.0, 10.0, 50.0))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+        let described = run_lines(&["describe", "aws.terrain-tiles"]);
+        assert!(
+            described.contains(&"release none fixed (unpinned)".to_string()),
+            "{described:?}"
+        );
+        assert!(
+            described
+                .iter()
+                .any(|l| l.starts_with("resolution per zoom") && l.contains("z13 19.11 m")),
+            "{described:?}"
+        );
+        let base = server.base_url();
+        let out = lines(
+            action(&[
+                "add",
+                p,
+                "aws.terrain-tiles",
+                "--zoom",
+                "4",
+                "--terrain-tiles-base-url",
+                &base,
+            ]),
+            open,
+        )
+        .unwrap();
+        let has = |line: &str| out.iter().any(|l| l == line);
+        let starts = |prefix: &str| out.iter().any(|l| l.starts_with(prefix));
+        assert!(has("release none fixed (unpinned)"), "{out:?}");
+        assert!(has("zoom 4"), "{out:?}");
+        assert!(
+            starts("detail z4 · 9783.94 m per pixel at the equator"),
+            "{out:?}"
+        );
+        assert!(has("credentials none"), "{out:?}");
+        assert!(
+            starts("requests 4 (one HTTPS GET per Terrarium tile at z4)"),
+            "{out:?}"
+        );
+        assert!(
+            starts("download 1048576 bytes (at most: 4 tiles × 256 KiB"),
+            "{out:?}"
+        );
+        assert!(
+            out.iter()
+                .any(|l| l.starts_with("licence known: Mixed open sources")),
+            "{out:?}"
+        );
+        let job = out.iter().position(|l| l.starts_with("job ")).unwrap();
+        assert_eq!(out[job + 1], "stage resolve_release", "{out:?}");
+        // list_tiles prints its tile count (#353), the tiles runner reports 0 of N.
+        assert_eq!(out[job + 2], "stage list_tiles 0/4 tiles", "{out:?}");
+        assert!(out[job + 3].starts_with("stage download "), "{out:?}");
+        assert_eq!(
+            out[job + 4..job + 7],
+            ["stage verify", "stage clip_write", "stage add_layer"],
+            "{out:?}"
+        );
+        assert!(out[job + 7].starts_with("added "), "{out:?}");
+        let mut routes: Vec<String> = server.requests().into_iter().map(|r| r.route).collect();
+        routes.sort();
+        assert_eq!(
+            routes,
+            ["/4/7/5.png", "/4/7/6.png", "/4/8/5.png", "/4/8/6.png"]
+        );
+        let reopened = crate::open_cli_session_in(&package, None).unwrap();
+        let layers = reopened.list_layers();
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].name, "AWS Terrain Tiles");
+        let source = reopened.layer_source(&layers[0].id).unwrap().unwrap();
+        let json = serde_json::to_value(&source).unwrap();
+        assert_eq!(json["snapshot"]["dataset_id"], "aws.terrain-tiles");
+        assert_eq!(
+            json["snapshot"]["resolved_assets"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+        assert_eq!(reopened.undo_label(), None, "saved, not an open edit");
+        // `catalog plan --zoom` refuses a zoom out of range, offline.
+        let refused = lines(
+            action(&["plan", p, "aws.terrain-tiles", "--zoom", "16"]),
+            open,
+        );
+        assert!(format!("{:#}", refused.unwrap_err()).contains("outside 0–15"));
+        assert_eq!(server.requests().len(), 4, "planning sends nothing");
     }
 
     /// `carto catalog source` and `sources` print the stored record of an

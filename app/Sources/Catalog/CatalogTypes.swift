@@ -383,6 +383,9 @@ struct CatalogDatasetDescriptor: Codable, Equatable, Sendable {
     var estimateBasis: String
     var pinnedAssets: [CatalogResolvedAsset]
     var featureCount: UInt64?
+    /// How a tiled dataset is addressed and what a pixel measures per zoom
+    /// (#352); `nil` for anything else.
+    var xyz: CatalogXyzTiles?
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -409,7 +412,26 @@ struct CatalogDatasetDescriptor: Codable, Equatable, Sendable {
         estimateBasis = try c.decodeIfPresent(String.self, forKey: .estimateBasis) ?? ""
         pinnedAssets = try c.decodeIfPresent([CatalogResolvedAsset].self, forKey: .pinnedAssets) ?? []
         featureCount = try c.decodeIfPresent(UInt64.self, forKey: .featureCount)
+        xyz = try c.decodeIfPresent(CatalogXyzTiles.self, forKey: .xyz)
     }
+}
+
+/// The ground size of one tile pixel at one zoom, at the equator.
+struct CatalogXyzLevel: Codable, Equatable, Sendable {
+    var zoom: UInt8
+    var metresPerPixel: Double
+}
+
+/// A dataset served as `{z}/{x}/{y}` tiles (#352).
+struct CatalogXyzTiles: Codable, Equatable, Sendable {
+    var template: String
+    var encoding: String
+    var tileSize: UInt32
+    var minZoom: UInt8
+    var maxZoom: UInt8
+    var defaultZoom: UInt8
+    var crs: String
+    var levels: [CatalogXyzLevel]
 }
 
 // MARK: Search
@@ -588,6 +610,9 @@ struct CatalogPlanRequest: Codable, Equatable, Sendable {
     var clip: Bool = true
     var layerName: String?
     var credential: CatalogCredentialRef = .none
+    /// The tile zoom of a tiled dataset; `nil` uses its default (z13 for
+    /// AWS Terrain Tiles) and is the only value for other datasets.
+    var zoom: UInt8?
 }
 
 /// What adding a dataset would do, disclosed before anything is sent.
@@ -611,6 +636,8 @@ struct CatalogAcquisitionPlan: Codable, Equatable, Sendable {
     var acquirable: Bool
     var blockers: [CatalogBlocker]
     var cachedOn: String
+    /// The tile zoom of a tiled dataset's plan; part of its id.
+    var zoom: UInt8?
 }
 
 // MARK: Source records (#57)

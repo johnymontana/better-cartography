@@ -125,6 +125,7 @@ impl FixtureProvider {
             estimate_basis: "measured from the pinned fixture file when given".into(),
             pinned_assets,
             feature_count,
+            xyz: None,
         };
         FixtureProvider {
             descriptors: vec![descriptor],
