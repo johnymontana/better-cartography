@@ -603,24 +603,26 @@ mod tests {
             ("/plan", "blocked")
         );
         assert!(errors[0].message.contains("licence to check"));
-        let ne = {
+        // A provider whose runner is still to come is unavailable, and
+        // nothing is sent (Natural Earth runs since #339).
+        let places = {
             let Outcome::Success { result, .. } = s.invoke(InvokeRequest::new(
                 "catalog.acquisition.preview",
-                json!({"dataset_id":"natural-earth.ne_110m_admin_0_countries","area":"map_extent"}),
+                json!({"dataset_id":"overture.places","area":"map_extent"}),
             )) else {
-                panic!("natural earth")
+                panic!("overture places")
             };
             result
         };
         let outcome = crate::capabilities::conformance::invoke_approved(
             &mut s,
-            InvokeRequest::new(RUN, json!({"plan_id": ne["plan_id"], "plan": ne})),
+            InvokeRequest::new(RUN, json!({"plan_id": places["plan_id"], "plan": places})),
         );
         assert_eq!(
             outcome,
             Outcome::Unavailable {
                 state: "pending-adapter".into(),
-                owner: Some("#339".into()),
+                owner: Some("#340".into()),
                 milestone: None,
             }
         );

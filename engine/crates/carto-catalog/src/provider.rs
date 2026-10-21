@@ -24,8 +24,8 @@
 use crate::area::Area;
 use crate::descriptor::{Coverage, CredentialNeed, DatasetDescriptor, LicenceStatus};
 use crate::plan::{
-    AcquisitionPlan, Blocker, CredentialRef, Estimate, Estimates, PlanRequest,
-    RESULT_CLIPPED_WORKING_COPY, Stage, plan_id,
+    AcquisitionPlan, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,
+    PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id,
 };
 
 /// The reason every estimate gives when no area was chosen.
@@ -250,7 +250,20 @@ impl Provider for BundledProvider {
                         None => Estimate::unknown("the pinned file was not measured"),
                     },
                     disk_bytes: Estimate::unknown(WORKING_COPY_UNKNOWN),
-                    requests: Estimate::known(descriptor.pinned_assets.len().max(1) as u64),
+                    // #336's job sends one HEAD, then one byte-range GET
+                    // per chunk; a server that ignores Range answers the
+                    // first with the whole file.
+                    requests: match bytes {
+                        Some(n) => Estimate::known_with(
+                            1 + n.div_ceil(DOWNLOAD_CHUNK_BYTES),
+                            "at most: one HEAD, then one byte-range GET per 256 KiB; fewer if \
+                             the server sends the whole file",
+                        ),
+                        None => Estimate::unknown(
+                            "the pinned file was not measured, so its byte-range requests \
+                             cannot be counted",
+                        ),
+                    },
                 }
             }
             Family::Copernicus => Estimates {

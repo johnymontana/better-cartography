@@ -30,10 +30,11 @@
 //! what was delivered (#57 stores it on the layer).
 //!
 //! Only the providers in [`RUNNABLE_PROVIDERS`] run in this build: the
-//! loopback `fixture` provider. Natural Earth (#339), Overture (#340),
-//! Copernicus (#353) and AWS Terrain Tiles (#352) are refused with
+//! loopback `fixture` provider and Natural Earth (#339), whose pinned files
+//! are read from raw.githubusercontent.com. Overture (#340), Copernicus
+//! (#353) and AWS Terrain Tiles (#352) are refused with
 //! [`AcquisitionFailure::ProviderUnavailable`] naming the issue that adds
-//! them, so this build contacts no real provider.
+//! them, before any request is sent.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -53,6 +54,8 @@ use crate::{
     VectorImportSnapshot,
 };
 
+#[cfg(test)]
+mod natural_earth_tests;
 mod pinned_files;
 mod runner;
 #[cfg(test)]
@@ -63,9 +66,10 @@ use runner::{AcquisitionRunner, Delivered, StageContext};
 /// The capability row and job operation id.
 pub const ACQUISITION_OPERATION: &str = "catalog.acquisition.run";
 
-/// The providers whose plans run in this build. #339 adds `natural-earth`
-/// once it has verified its releases; the others add a runner of their own.
-pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &["fixture"];
+/// The providers whose plans run in this build: the loopback fixture and
+/// Natural Earth (#339), both on the pinned-files runner. The others add a
+/// runner of their own and their id here.
+pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &["fixture", "natural-earth"];
 
 /// Bounds on one acquisition.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,7 +89,7 @@ impl Default for AcquisitionLimits {
     fn default() -> Self {
         AcquisitionLimits {
             max_download_bytes: 256 * 1024 * 1024,
-            chunk_bytes: 256 * 1024,
+            chunk_bytes: carto_catalog::DOWNLOAD_CHUNK_BYTES as usize,
             request_timeout: Duration::from_secs(30),
             max_retries_after_429: 1,
         }
@@ -282,6 +286,47 @@ impl Session {
         let cached_on = bundled.cached_on().to_string();
         let mut providers = bundled.into_providers();
         providers.push(Box::new(carto_catalog::FixtureProvider::pack(base_url)));
+        let catalog = Catalog::from_providers(providers, cached_on)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        self.acquisition_catalog = Some(Arc::new(catalog));
+        Ok(())
+    }
+
+    /// The bundled catalog with Natural Earth's pinned files read from
+    /// `base_url` (`http://127.0.0.1:PORT`, serving `<product>.geojson`)
+    /// instead of raw.githubusercontent.com, through
+    /// [`carto_catalog::natural_earth_rebased`]: release, licence, bytes and
+    /// SHA-256 are kept, so Verify still checks the pinned file. `None`
+    /// restores the bundled catalog. Tests and `carto catalog add
+    /// --natural-earth-base-url` only; never a default.
+    ///
+    /// It does not compose with
+    /// [`set_catalog_fixture_base_url`](Self::set_catalog_fixture_base_url):
+    /// each rebuilds from the bundled catalog, so the last call wins.
+    pub fn set_catalog_natural_earth_base_url(
+        &mut self,
+        base_url: Option<&str>,
+    ) -> Result<(), SessionError> {
+        let Some(base_url) = base_url else {
+            self.acquisition_catalog = None;
+            return Ok(());
+        };
+        if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+            return Err(SessionError::Other(
+                "the Natural Earth base URL must be http(s)".into(),
+            ));
+        }
+        let rebased = carto_catalog::natural_earth_rebased(base_url)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        let bundled = Catalog::from_json(carto_catalog::BUNDLED_DESCRIPTORS)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        let cached_on = bundled.cached_on().to_string();
+        let mut providers: Vec<_> = bundled
+            .into_providers()
+            .into_iter()
+            .filter(|p| p.id() != carto_catalog::NATURAL_EARTH_PROVIDER_ID)
+            .collect();
+        providers.push(Box::new(rebased));
         let catalog = Catalog::from_providers(providers, cached_on)
             .map_err(|e| SessionError::Other(e.to_string()))?;
         self.acquisition_catalog = Some(Arc::new(catalog));

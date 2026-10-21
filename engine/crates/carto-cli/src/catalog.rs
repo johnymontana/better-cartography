@@ -104,6 +104,12 @@ pub(crate) enum CatalogAction {
         /// (`fixture.places`); for testing acquisition.
         #[arg(long, hide = true)]
         fixture_base_url: Option<String>,
+        /// Read Natural Earth's pinned files from this URL
+        /// (`<url>/<product>.geojson`) instead of raw.githubusercontent.com;
+        /// for testing acquisition on loopback. Replaces
+        /// --fixture-base-url's catalog when both are given.
+        #[arg(long, hide = true)]
+        natural_earth_base_url: Option<String>,
     },
 }
 
@@ -229,6 +235,7 @@ pub(crate) fn add(
         name,
         json,
         fixture_base_url,
+        natural_earth_base_url,
     } = action
     else {
         unreachable!("add runs CatalogAction::Add")
@@ -238,6 +245,11 @@ pub(crate) fn add(
         session
             .set_catalog_fixture_base_url(Some(url))
             .context("adding the fixture provider")?;
+    }
+    if let Some(url) = &natural_earth_base_url {
+        session
+            .set_catalog_natural_earth_base_url(Some(url))
+            .context("rebasing Natural Earth")?;
     }
     let plan: AcquisitionPlan = match (plan, dataset_id) {
         (Some(file), _) => {
@@ -756,13 +768,9 @@ mod tests {
         let open = |p: &Path| crate::open_cli_session_in(p, None);
 
         // A provider without a runner: refused, nothing saved, no request.
-        let error = lines(
-            action(&["add", p, "natural-earth.ne_110m_admin_0_countries"]),
-            open,
-        )
-        .unwrap_err();
+        let error = lines(action(&["add", p, "overture.places"]), open).unwrap_err();
         assert!(
-            format!("{error:#}").contains("not in this build (#339)"),
+            format!("{error:#}").contains("not in this build (#340)"),
             "{error:#}"
         );
         // A blocked plan: its blockers, no job.
@@ -862,6 +870,81 @@ mod tests {
         assert_eq!(v["outcome"]["snapshot"]["delivered_count"], 8);
         assert_eq!(v["outcome"]["duplicate_ids"], json!(["E"]));
         assert_eq!(v["outcome"]["layer"]["name"], "Second");
+    }
+
+    /// Natural Earth on loopback (#339): `--natural-earth-base-url` serves
+    /// the committed pinned file; the plan says public domain and no
+    /// credentials, the job's stages count the measured bytes, the layer is
+    /// saved once. Skipped when `testdata/fetch.sh` has not fetched it.
+    #[test]
+    fn catalog_cli_add_runs_natural_earth_on_loopback() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/natural-earth/ne_110m_admin_0_countries.geojson");
+        let Ok(bytes) = std::fs::read(&file) else {
+            eprintln!("skipped: {} is absent", file.display());
+            return;
+        };
+        let server = FaultServer::start();
+        server.set_resource(
+            "/ne_110m_admin_0_countries.geojson",
+            Resource::new(bytes, "\"ne\"", "application/geo+json"),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("world.bcarto");
+        let mut s = Session::new("World");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-180.0, -90.0, 180.0, 90.0))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let base = server.base_url();
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+        let out = lines(
+            action(&[
+                "add",
+                p,
+                "natural-earth.ne_110m_admin_0_countries",
+                "--natural-earth-base-url",
+                &base,
+            ]),
+            open,
+        )
+        .unwrap();
+        let has = |prefix: &str| out.iter().any(|l| l.starts_with(prefix));
+        assert!(
+            has("source Admin 0 Countries (1:110m) (natural-earth.ne_110m_admin_0_countries)"),
+            "{out:?}"
+        );
+        assert!(has("credentials none"), "{out:?}");
+        assert!(has("requests 5"), "{out:?}");
+        assert!(
+            out.iter()
+                .any(|l| l.starts_with("licence") && l.contains("Public domain")),
+            "{out:?}"
+        );
+        let job = out.iter().position(|l| l.starts_with("job ")).unwrap();
+        assert_eq!(
+            out[job + 1..job + 6],
+            [
+                "stage resolve_release",
+                "stage download 838726/838726 bytes",
+                "stage verify",
+                "stage clip_write",
+                "stage add_layer",
+            ],
+            "{out:?}"
+        );
+        assert!(out[job + 6].starts_with("added "), "{out:?}");
+        let reopened = crate::open_cli_session_in(&package, None).unwrap();
+        let layers = reopened.list_layers();
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].name, "Admin 0 Countries (1:110m)");
+        assert_eq!(reopened.undo_label(), None, "saved, not an open edit");
+        let log = server.requests_for("/ne_110m_admin_0_countries.geojson");
+        assert_eq!(log.len(), 5, "one HEAD and four 256 KiB ranges");
+        // Only loopback was contacted.
+        assert_eq!(server.requests().len(), 5);
     }
 
     /// With a journal, as the real CLI has, an earlier run's job is listed

@@ -4,10 +4,10 @@
 //! A runner reads the network and stages files; it never touches the
 //! document. It runs the stages up to and including `verify` and returns
 //! what it delivered; [`super`] then writes the working copy
-//! (`clip_write`) and publishes it (`add_layer`) as one Undo step. #339
-//! registers Natural Earth on [`PinnedFilesRunner`](super::pinned_files)
-//! by adding `"natural-earth"` to [`super::RUNNABLE_PROVIDERS`]; #340, #353
-//! and #352 add runners for their stage shapes.
+//! (`clip_write`) and publishes it (`add_layer`) as one Undo step. Natural
+//! Earth (#339) runs on [`PinnedFilesRunner`](super::pinned_files), listed
+//! in [`super::RUNNABLE_PROVIDERS`]; #340, #353 and #352 add runners for
+//! their stage shapes.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

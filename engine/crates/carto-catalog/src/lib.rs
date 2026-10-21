@@ -26,6 +26,7 @@
 mod area;
 mod catalog;
 mod descriptor;
+mod natural_earth;
 mod plan;
 mod provider;
 mod snapshot;
@@ -41,9 +42,12 @@ pub use descriptor::{
     Column, Coverage, CredentialNeed, DATASET_ID_PATTERN, DatasetDescriptor, ElevationFacts,
     FeatureKey, Geometry, Licence, LicenceStatus, NetworkDisclosure, Release, Surface,
 };
+pub use natural_earth::{
+    NATURAL_EARTH_PROVIDER_ID, NATURAL_EARTH_RAW_BASE, NATURAL_EARTH_REV, natural_earth_rebased,
+};
 pub use plan::{
-    AcquisitionPlan, Blocker, CredentialRef, Estimate, Estimates, PlanRequest,
-    RESULT_CLIPPED_WORKING_COPY, Stage, plan_id,
+    AcquisitionPlan, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,
+    PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id,
 };
 pub use provider::{BundledProvider, NO_AREA, Provider};
 pub use snapshot::{Completeness, KEPT_INTERSECTING_AREA, ResolvedAsset, SourceSnapshot};

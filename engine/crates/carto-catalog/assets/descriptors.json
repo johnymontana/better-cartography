@@ -162,17 +162,17 @@
         "id": "ca96624a56bd078437bca8184e78163e5039ad19",
         "date": "2022-06-02",
         "pinned": true,
-        "verified_on": null,
-        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Not re-checked live for this bundle; #339 does."
+        "verified_on": "2026-10-20",
+        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
       },
       "licence": {
         "status": "known",
         "name": "Public domain",
         "url": "https://www.naturalearthdata.com/about/terms-of-use/",
         "attribution": "Made with Natural Earth",
-        "checked_on": null,
+        "checked_on": "2026-10-20",
         "restrictions": [],
-        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required."
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
       },
       "attribution_required": false,
       "columns": [
@@ -223,7 +223,7 @@
         },
         {
           "name": "POP_EST",
-          "data_type": "BIGINT",
+          "data_type": "DOUBLE",
           "doc": "Population estimate of POP_YEAR."
         },
         {
@@ -233,12 +233,12 @@
         },
         {
           "name": "GDP_MD",
-          "data_type": "BIGINT",
+          "data_type": "INTEGER",
           "doc": "GDP in millions of US dollars."
         },
         {
           "name": "NE_ID",
-          "data_type": "BIGINT",
+          "data_type": "INTEGER",
           "doc": "Natural Earth feature id."
         },
         {
@@ -275,7 +275,7 @@
       "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_admin_0_countries.geojson",
       "network": {
         "destination_host": "raw.githubusercontent.com",
-        "sends": "One HTTPS GET of the whole pinned file; no area or project data is sent",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
         "can_reveal_area": false
       },
       "credential": "none",
@@ -309,6 +309,318 @@
       "feature_count": 258
     },
     {
+      "id": "natural-earth.ne_10m_populated_places",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_10m_populated_places",
+      "title": "Populated Places (1:10m)",
+      "summary": "Cities and towns as points at 1:10m scale, with names, country, capital status and population estimates.",
+      "geometry": "points",
+      "coverage": {
+        "bounds": {
+          "west": -179.589979,
+          "south": -90.0,
+          "east": 179.383304,
+          "north": 82.483323
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-10-20",
+        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "SCALERANK",
+          "data_type": "INTEGER",
+          "doc": "Natural Earth's display rank; lower shows at smaller scales."
+        },
+        {
+          "name": "LABELRANK",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "FEATURECLA",
+          "data_type": "VARCHAR",
+          "doc": "Feature class: populated place, admin-0 capital, …"
+        },
+        {
+          "name": "NAME",
+          "data_type": "VARCHAR",
+          "doc": "Name as commonly written in English."
+        },
+        {
+          "name": "NAMEASCII",
+          "data_type": "VARCHAR",
+          "doc": "Name in ASCII characters."
+        },
+        {
+          "name": "ADM0CAP",
+          "data_type": "INTEGER",
+          "doc": "1 for a country's capital."
+        },
+        {
+          "name": "WORLDCITY",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "MEGACITY",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "ADM0NAME",
+          "data_type": "VARCHAR",
+          "doc": "Country name."
+        },
+        {
+          "name": "ADM0_A3",
+          "data_type": "VARCHAR",
+          "doc": "Natural Earth's three-letter country code."
+        },
+        {
+          "name": "ADM1NAME",
+          "data_type": "VARCHAR",
+          "doc": "First-order administrative division."
+        },
+        {
+          "name": "ISO_A2",
+          "data_type": "VARCHAR",
+          "doc": "ISO 3166-1 alpha-2."
+        },
+        {
+          "name": "POP_MAX",
+          "data_type": "INTEGER",
+          "doc": "Largest population estimate of the place."
+        },
+        {
+          "name": "POP_MIN",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "TIMEZONE",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "WIKIDATAID",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "NE_ID",
+          "data_type": "INTEGER",
+          "doc": "Natural Earth feature id."
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Point in longitude/latitude (CRS84)."
+        }
+      ],
+      "sample_rows": [
+        {
+          "NAME": "Colonia del Sacramento",
+          "ADM0NAME": "Uruguay",
+          "ISO_A2": "UY",
+          "FEATURECLA": "Admin-1 capital",
+          "POP_MAX": 21714,
+          "NE_ID": 1159112629
+        },
+        {
+          "NAME": "Trinidad",
+          "ADM0NAME": "Uruguay",
+          "ISO_A2": "UY",
+          "FEATURECLA": "Admin-1 capital",
+          "POP_MAX": 21093,
+          "NE_ID": 1159112647
+        }
+      ],
+      "elevation": null,
+      "detail": "1:10m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_populated_places.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "NE_ID",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "places",
+        "populated places",
+        "cities",
+        "towns",
+        "capitals",
+        "settlements",
+        "population",
+        "cultural",
+        "world",
+        "labels"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_populated_places.geojson",
+          "bytes": 19359003,
+          "sha256": "9b8e3de09048ef00dfc70357dbb9fa324493f214b5e0ae4daf1aa79a8d10116b",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 7342
+    },
+    {
+      "id": "natural-earth.ne_10m_rivers_lake_centerlines",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_10m_rivers_lake_centerlines",
+      "title": "Rivers and Lake Centerlines (1:10m)",
+      "summary": "Rivers and the centerlines of lakes they flow through, as lines at 1:10m scale.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": -164.903472,
+          "south": -52.157729,
+          "east": 177.520357,
+          "north": 75.793484
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-10-20",
+        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "dissolve",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "scalerank",
+          "data_type": "DOUBLE",
+          "doc": "Natural Earth's display rank; lower shows at smaller scales."
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": "Feature class: river, lake centerline, …"
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name_alt",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "rivernum",
+          "data_type": "INTEGER",
+          "doc": "Natural Earth's river number; parts of one river share it."
+        },
+        {
+          "name": "note",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "min_zoom",
+          "data_type": "DOUBLE",
+          "doc": null
+        },
+        {
+          "name": "name_en",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "MultiLineString in longitude/latitude (CRS84)."
+        }
+      ],
+      "sample_rows": [
+        {
+          "name": "Irrawaddy Delta",
+          "featurecla": "River",
+          "scalerank": 1.0,
+          "rivernum": 0
+        },
+        {
+          "name": "Tonle Sap",
+          "featurecla": "Lake Centerline",
+          "scalerank": 9.0,
+          "rivernum": 1001
+        }
+      ],
+      "elevation": null,
+      "detail": "1:10m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_rivers_lake_centerlines.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "rivers",
+        "river",
+        "lake centerlines",
+        "water",
+        "hydrography",
+        "streams",
+        "physical",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it. This file has no Natural Earth feature id (no ne_id column), so it has no feature key. One of its 1455 features has an empty geometry, so clipping to any area keeps at most 1454.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_rivers_lake_centerlines.geojson",
+          "bytes": 7307743,
+          "sha256": "bb854a900ecbd3b408df46d5e16e3e0f974ba55993f9d8b5c26e855273c0905a",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 1455
+    },
+    {
       "id": "natural-earth.ne_110m_admin_0_countries",
       "provider_id": "natural-earth",
       "provider_name": "Natural Earth",
@@ -328,17 +640,17 @@
         "id": "ca96624a56bd078437bca8184e78163e5039ad19",
         "date": "2022-06-02",
         "pinned": true,
-        "verified_on": null,
-        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Not re-checked live for this bundle; #339 does."
+        "verified_on": "2026-10-20",
+        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
       },
       "licence": {
         "status": "known",
         "name": "Public domain",
         "url": "https://www.naturalearthdata.com/about/terms-of-use/",
         "attribution": "Made with Natural Earth",
-        "checked_on": null,
+        "checked_on": "2026-10-20",
         "restrictions": [],
-        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required."
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
       },
       "attribution_required": false,
       "columns": [
@@ -389,7 +701,7 @@
         },
         {
           "name": "POP_EST",
-          "data_type": "BIGINT",
+          "data_type": "DOUBLE",
           "doc": "Population estimate of POP_YEAR."
         },
         {
@@ -399,12 +711,12 @@
         },
         {
           "name": "GDP_MD",
-          "data_type": "BIGINT",
+          "data_type": "INTEGER",
           "doc": "GDP in millions of US dollars."
         },
         {
           "name": "NE_ID",
-          "data_type": "BIGINT",
+          "data_type": "INTEGER",
           "doc": "Natural Earth feature id."
         },
         {
@@ -441,7 +753,7 @@
       "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_admin_0_countries.geojson",
       "network": {
         "destination_host": "raw.githubusercontent.com",
-        "sends": "One HTTPS GET of the whole pinned file; no area or project data is sent",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
         "can_reveal_area": false
       },
       "credential": "none",
@@ -473,6 +785,457 @@
         }
       ],
       "feature_count": 177
+    },
+    {
+      "id": "natural-earth.ne_110m_lakes",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_110m_lakes",
+      "title": "Lakes (1:110m)",
+      "summary": "The largest lakes and reservoirs as polygons at 1:110m scale.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -124.953634,
+          "south": -16.536406,
+          "east": 109.929807,
+          "north": 66.969298
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-10-20",
+        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": "Natural Earth's display rank; lower shows at smaller scales."
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": "Feature class: lake, reservoir, …"
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "admin",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "min_zoom",
+          "data_type": "DOUBLE",
+          "doc": null
+        },
+        {
+          "name": "label",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "wikidataid",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name_en",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ne_id",
+          "data_type": "INTEGER",
+          "doc": "Natural Earth feature id."
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Polygon in longitude/latitude (CRS84)."
+        }
+      ],
+      "sample_rows": [
+        {
+          "name": "Lake Baikal",
+          "featurecla": "Lake",
+          "scalerank": 0,
+          "ne_id": 1159113127
+        },
+        {
+          "name": "Lake Winnipeg",
+          "featurecla": "Lake",
+          "scalerank": 0,
+          "ne_id": 1159106747
+        }
+      ],
+      "elevation": null,
+      "detail": "1:110m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_lakes.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "ne_id",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "lakes",
+        "lake",
+        "reservoirs",
+        "water",
+        "hydrography",
+        "inland water",
+        "physical",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_lakes.geojson",
+          "bytes": 36648,
+          "sha256": "eb02ecc86c82004fccbf979058bfabbbd6c2d07968c7844d38eb1c9152d2ffc9",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 24
+    },
+    {
+      "id": "natural-earth.ne_110m_populated_places",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_110m_populated_places",
+      "title": "Populated Places (1:110m)",
+      "summary": "Major cities as points at 1:110m scale, with names, country, capital status and population estimates.",
+      "geometry": "points",
+      "coverage": {
+        "bounds": {
+          "west": -175.220564,
+          "south": -41.292068,
+          "east": 179.216647,
+          "north": 64.143459
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-10-20",
+        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "SCALERANK",
+          "data_type": "INTEGER",
+          "doc": "Natural Earth's display rank; lower shows at smaller scales."
+        },
+        {
+          "name": "LABELRANK",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "FEATURECLA",
+          "data_type": "VARCHAR",
+          "doc": "Feature class: populated place, admin-0 capital, …"
+        },
+        {
+          "name": "NAME",
+          "data_type": "VARCHAR",
+          "doc": "Name as commonly written in English."
+        },
+        {
+          "name": "NAMEASCII",
+          "data_type": "VARCHAR",
+          "doc": "Name in ASCII characters."
+        },
+        {
+          "name": "ADM0CAP",
+          "data_type": "INTEGER",
+          "doc": "1 for a country's capital."
+        },
+        {
+          "name": "WORLDCITY",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "MEGACITY",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "ADM0NAME",
+          "data_type": "VARCHAR",
+          "doc": "Country name."
+        },
+        {
+          "name": "ADM0_A3",
+          "data_type": "VARCHAR",
+          "doc": "Natural Earth's three-letter country code."
+        },
+        {
+          "name": "ADM1NAME",
+          "data_type": "VARCHAR",
+          "doc": "First-order administrative division."
+        },
+        {
+          "name": "ISO_A2",
+          "data_type": "VARCHAR",
+          "doc": "ISO 3166-1 alpha-2."
+        },
+        {
+          "name": "POP_MAX",
+          "data_type": "INTEGER",
+          "doc": "Largest population estimate of the place."
+        },
+        {
+          "name": "POP_MIN",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "TIMEZONE",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "WIKIDATAID",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "NE_ID",
+          "data_type": "INTEGER",
+          "doc": "Natural Earth feature id."
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Point in longitude/latitude (CRS84)."
+        }
+      ],
+      "sample_rows": [
+        {
+          "NAME": "Vatican City",
+          "ADM0NAME": "Vatican",
+          "ISO_A2": "VA",
+          "FEATURECLA": "Admin-0 capital",
+          "POP_MAX": 832,
+          "NE_ID": 1159127243
+        },
+        {
+          "NAME": "San Marino",
+          "ADM0NAME": "San Marino",
+          "ISO_A2": "SM",
+          "FEATURECLA": "Admin-0 capital",
+          "POP_MAX": 29579,
+          "NE_ID": 1159146051
+        }
+      ],
+      "elevation": null,
+      "detail": "1:110m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_populated_places.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "NE_ID",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "places",
+        "populated places",
+        "cities",
+        "towns",
+        "capitals",
+        "settlements",
+        "population",
+        "cultural",
+        "world",
+        "labels"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_populated_places.geojson",
+          "bytes": 654324,
+          "sha256": "a86028b083182b68c7620fc6e1a8a47ee547cb9cd2fb62ccbb78bea786440899",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 243
+    },
+    {
+      "id": "natural-earth.ne_110m_rivers_lake_centerlines",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_110m_rivers_lake_centerlines",
+      "title": "Rivers and Lake Centerlines (1:110m)",
+      "summary": "The largest rivers and the centerlines of lakes they flow through, as lines at 1:110m scale.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": -135.313414,
+          "south": -33.993584,
+          "east": 129.956027,
+          "north": 72.906506
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-10-20",
+        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": "Natural Earth's display rank; lower shows at smaller scales."
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": "Feature class: river or lake centerline."
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name_alt",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "min_zoom",
+          "data_type": "DOUBLE",
+          "doc": null
+        },
+        {
+          "name": "name_en",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "wikidataid",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "label",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ne_id",
+          "data_type": "INTEGER",
+          "doc": "Natural Earth feature id."
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "LineString in longitude/latitude (CRS84)."
+        }
+      ],
+      "sample_rows": [
+        {
+          "name": "Brahmaputra",
+          "featurecla": "River",
+          "scalerank": 2,
+          "ne_id": 1159120261
+        },
+        {
+          "name": "Mekong",
+          "featurecla": "River",
+          "scalerank": 2,
+          "ne_id": 1159121023
+        }
+      ],
+      "elevation": null,
+      "detail": "1:110m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_rivers_lake_centerlines.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "ne_id",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "rivers",
+        "river",
+        "lake centerlines",
+        "water",
+        "hydrography",
+        "streams",
+        "physical",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_rivers_lake_centerlines.geojson",
+          "bytes": 38087,
+          "sha256": "55aa4497405afc07cdc931b7fbe062c4d6693ba2a550c0d24899953f5d507c8d",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 13
     },
     {
       "id": "overture.buildings",

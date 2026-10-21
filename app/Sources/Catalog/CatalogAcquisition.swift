@@ -9,23 +9,25 @@ enum CatalogAcquisitionAvailability: Equatable, Sendable {
 }
 
 /// The single place that may start an acquisition. Add to Map calls it with
-/// the plan JSON exactly as `catalog_plan` returned it; the reply is the
-/// job id (#336).
+/// the plan JSON exactly as `catalog_plan` returned it and the plan's id;
+/// the reply is the job id (#336).
 protocol CatalogAcquisitionLauncher: Sendable {
     var availability: CatalogAcquisitionAvailability { get }
-    func run(planJson: String) throws -> String
+    func run(planJson: String, planId: String) throws -> String
 }
 
-/// The launcher the app uses. Until the acquisition job (#336) is in the
-/// engine there is nothing to call: Add stays disabled with this reason, the
-/// same words `carto catalog plan` prints, and `run` refuses.
+/// The launcher the app uses: the engine's acquisition job, keyed by the
+/// plan's id, so a second click while the job runs (or after it completed)
+/// returns that job, and Add after Cancel or a failure starts a new one
+/// (the engine's `acquisition_retry_request`). Which providers run is the
+/// engine's decision: a plan of a provider without a runner yet is refused
+/// with the engine's reason ("not in this build (#340)") and starts nothing.
 struct EngineCatalogAcquisitionLauncher: CatalogAcquisitionLauncher {
-    static let notInThisBuildReason = "Add to Map needs the acquisition job (#336), not in this build"
     let engine: Engine
 
-    var availability: CatalogAcquisitionAvailability { .notInThisBuild(Self.notInThisBuildReason) }
+    var availability: CatalogAcquisitionAvailability { .available }
 
-    func run(planJson: String) throws -> String {
-        throw EngineError.Failed(message: Self.notInThisBuildReason)
+    func run(planJson: String, planId: String) throws -> String {
+        try engine.catalogAcquisitionRun(planJson: planJson, idempotencyKey: planId)
     }
 }
