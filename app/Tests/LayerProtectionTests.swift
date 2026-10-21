@@ -10,7 +10,7 @@ struct LayerProtectionTests {
                        locked: Bool = false, protected: Bool = false) -> LayerSummary {
         LayerSummary(attribution: nil, id: id, name: id.capitalized, kind: kind, visible: true,
                      depth: parent == nil ? 0 : 1, parentId: parent, opacity: 1, blend: "normal",
-                     locked: locked, assistantProtected: protected, minScale: nil, maxScale: nil)
+                     locked: locked, assistantProtected: protected, minScale: nil, maxScale: nil, source: nil)
     }
 
     @Test func aProtectedGroupProtectsItsChildrenWithoutLockingThem() {

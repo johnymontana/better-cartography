@@ -2308,6 +2308,101 @@
       }
     },
     {
+      "id": "catalog.source.describe",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "The source record of a layer added from the catalog: provider, dataset, release, the plan, requested and delivered area and detail, features delivered, completeness, transformations, licence, the attribution to copy, retrieval date and the files read. A layer without a catalog source returns null.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#57",
+      "tests": [
+        "catalog_source_describe_matches_session",
+        "catalog_source_rows_are_inspections_the_policy_allows_without_network",
+        "an_added_catalog_layer_carries_its_source_through_undo_save_and_reopen",
+        "a_layer_without_a_source_reports_none",
+        "a_layer_without_a_source_loads_and_a_catalog_source_round_trips",
+        "attribution_text_prefers_the_snapshot_then_the_licence",
+        "layer_source_ffi_round_trips_engine_json",
+        "catalog_cli_source_prints_the_snapshot_and_credits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.layer_source"
+        ],
+        "ffi": [
+          "Engine.layer_source"
+        ],
+        "cli": [
+          "catalog source"
+        ],
+        "native": [
+          "LayerSourceSection"
+        ]
+      }
+    },
+    {
+      "id": "catalog.source.list",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Every layer added from the catalog, depth first in drawing order, with provider, dataset, release, retrieval date, attribution and completeness, and the project's credit lines: each distinct attribution once, in layer order.",
+      "arguments": [],
+      "result": {
+        "type": "object",
+        "shape": "LayerSourcesReport: sources[] ({layer_id, layer_name, source: {provider_id, provider_name, dataset_id, release_id, retrieved_on, attribution, completeness}}) credits[] (strings) and unreadable[] ({layer_id, layer_name, reason}: a source record this build cannot read, whose credit is therefore missing from credits)."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#57",
+      "tests": [
+        "catalog_source_list_matches_session",
+        "catalog_source_rows_are_inspections_the_policy_allows_without_network",
+        "project_credits_are_distinct_in_layer_order",
+        "catalog_cli_source_prints_the_snapshot_and_credits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.list_layer_sources",
+          "project_credits"
+        ],
+        "ffi": [],
+        "cli": [
+          "catalog sources"
+        ],
+        "native": [
+          "LayerSourcesList"
+        ]
+      }
+    },
+    {
       "id": "data.column.add",
       "version": 1,
       "domain": "data",

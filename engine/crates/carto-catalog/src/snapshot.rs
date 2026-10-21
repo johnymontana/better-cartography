@@ -74,3 +74,21 @@ pub struct SourceSnapshot {
 /// not reported as clipping. The area's envelope is transformed into the
 /// source CRS by its corners, which is approximate for a projected source.
 pub const KEPT_INTERSECTING_AREA: &str = "kept features intersecting the area";
+
+impl SourceSnapshot {
+    /// The credit to show for this source (#57): the snapshot's attribution,
+    /// else the licence's required credit, trimmed; `None` when neither
+    /// gives one. The one string Copy Attribution copies and the CLI, the
+    /// inspector and the project's credits show.
+    pub fn attribution_text(&self) -> Option<String> {
+        [
+            self.attribution.as_deref(),
+            self.licence.attribution.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|text| !text.is_empty())
+        .map(str::to_owned)
+    }
+}

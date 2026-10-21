@@ -1,0 +1,138 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import SwiftUI
+
+/// The Source section of the layer inspector (#57, CAT-06; board 06
+/// `design/native-v0.2/boards/06-imported-layers.jpg`, `--demo imported`):
+/// the read-only record of where a catalog layer's data came from, as
+/// `Engine.layerSource(layerId:)` reports it. The engine composes every
+/// value, the attribution included; this view only lays it out. Nothing is
+/// shown for a layer without a catalog source; a record this build cannot
+/// read is shown as an error, never as no source.
+struct LayerSourceSection: View {
+    let document: MapDocument
+    var selectedLayerID: String?
+
+    @State private var loaded: Loaded?
+    @State private var copied = false
+
+    /// What was read for one layer at one refresh generation.
+    private struct Loaded: Equatable {
+        var key: String
+        var report: CatalogLayerSourceReport?
+        var error: String?
+    }
+
+    private var key: String? {
+        guard let id = selectedLayerID ?? document.state.selectedLayerID,
+              document.state.layers.contains(where: { $0.id == id }) else { return nil }
+        return "\(id)#\(document.state.refreshGeneration)"
+    }
+
+    var body: some View {
+        Group {
+            if let loaded, loaded.key == key {
+                if let report = loaded.report {
+                    section(report)
+                } else if let error = loaded.error {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Divider()
+                        Text("Source").font(.headline)
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    .padding(12)
+                }
+            }
+        }
+        .task(id: key) { load() }
+    }
+
+    private func load() {
+        copied = false
+        guard let key, let id = key.split(separator: "#").first.map(String.init) else {
+            loaded = nil
+            return
+        }
+        do {
+            let report = try document.engine.layerSource(layerId: id)
+                .map { try CatalogJSON.decode(CatalogLayerSourceReport.self, from: $0) }
+            loaded = Loaded(key: key, report: report)
+        } catch {
+            loaded = Loaded(key: key, error: CatalogText.message(error))
+        }
+    }
+
+    private func section(_ report: CatalogLayerSourceReport) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            Text("Source").font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(Array(LayerSourceText.rows(report).enumerated()), id: \.offset) { _, row in
+                LabeledContent(row.0) {
+                    Text(row.1).multilineTextAlignment(.trailing).textSelection(.enabled)
+                }
+                .font(.callout)
+            }
+            HStack {
+                Spacer()
+                let text = LayerSourceText.copyText(report)
+                Button(copied ? "Copied" : "Copy Attribution") {
+                    guard let text else { return }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    copied = true
+                }
+                .controlSize(.small)
+                .disabled(text == nil)
+                .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
+            }
+        }
+        .padding(12)
+    }
+}
+
+/// The Source section's text, from the engine's report: pure, so tests
+/// check it without a view.
+enum LayerSourceText {
+    /// The labelled rows, in board 06's order.
+    static func rows(_ report: CatalogLayerSourceReport) -> [(String, String)] {
+        let s = report.snapshot
+        var rows: [(String, String)] = [
+            ("Provider", report.providerName ?? s.providerId),
+            ("Dataset", s.datasetId),
+            ("Release", CatalogText.release(s.release)),
+            ("Requested area", CatalogText.area(s.requestedArea)),
+            ("Delivered", delivered(s)),
+        ]
+        if let bounds = s.deliveredArea {
+            rows.append(("Delivered area", CatalogText.bounds(bounds)))
+        }
+        rows += [
+            ("Licence", CatalogText.licence(s.licence)),
+            ("Attribution", report.attributionText ?? "None given"),
+            ("Retrieved", CatalogText.date(s.retrievedOn)),
+        ]
+        return rows
+    }
+
+    /// Exactly the engine's `attribution_text`; `nil` when none is given.
+    static func copyText(_ report: CatalogLayerSourceReport) -> String? {
+        report.attributionText
+    }
+
+    /// `7 features · complete`, `… · partial: <missing>`, `… · unknown: <reason>`.
+    static func delivered(_ s: CatalogSourceSnapshot) -> String {
+        let count = s.deliveredCount.map {
+            "\(CatalogText.count($0)) \($0 == 1 ? "feature" : "features")"
+        } ?? "Uncounted features"
+        let completeness = switch s.completeness {
+        case .complete: "complete"
+        case .partial(let missing): "partial: \(missing)"
+        case .unknown(let reason): "unknown: \(reason)"
+        case .other(let word): word
+        }
+        return "\(count) · \(completeness)"
+    }
+}

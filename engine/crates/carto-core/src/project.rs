@@ -514,6 +514,17 @@ pub struct Layer {
     pub min_scale: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_scale: Option<f64>,
+    /// Where the layer's data came from (#57): the catalog's source record
+    /// for a layer an acquisition added; `None` otherwise. Packages written
+    /// before #57 have no such field and load with `None`. Written as
+    /// `provenance`, because the vector and raster kinds, flattened into the
+    /// same object, already write their data source as `source`.
+    #[serde(
+        default,
+        rename = "provenance",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source: Option<crate::LayerSource>,
     #[serde(flatten)]
     pub kind: LayerKind,
 }
@@ -538,6 +549,7 @@ impl Layer {
             assistant_protected: false,
             min_scale: None,
             max_scale: None,
+            source: None,
             kind,
         }
     }
@@ -981,6 +993,35 @@ mod tests {
         );
         let back: Layer = serde_json::from_str(&serde_json::to_string(&styled).unwrap()).unwrap();
         assert_eq!(back, styled);
+    }
+
+    /// A layer from before #57 has no source record and loads with none; a
+    /// catalog layer's record round-trips beside the vector source it adds,
+    /// under its own key.
+    #[test]
+    fn a_layer_without_a_source_loads_and_a_catalog_source_round_trips() {
+        // As a package before #57 wrote it: no `provenance` key.
+        let json = serde_json::to_value(&sample().layers[0]).unwrap();
+        assert!(json.get("provenance").is_none());
+        let mut layer: Layer = serde_json::from_value(json).unwrap();
+        assert_eq!(layer.source, None);
+        assert!(
+            !serde_json::to_string(&layer)
+                .unwrap()
+                .contains("provenance")
+        );
+        let snapshot =
+            serde_json::json!({"dataset_id": "fixture.places", "retrieved_on": "2026-10-20"});
+        layer.source = Some(crate::LayerSource::Catalog {
+            snapshot: snapshot.clone(),
+        });
+        let value = serde_json::to_value(&layer).unwrap();
+        assert_eq!(value["provenance"]["kind"], "catalog");
+        assert_eq!(value["provenance"]["snapshot"], snapshot);
+        assert_eq!(value["source"]["kind"], "table", "the data source is kept");
+        let back: Layer = serde_json::from_value(value).unwrap();
+        assert_eq!(back, layer);
+        assert!(matches!(back.kind, LayerKind::Vector { .. }));
     }
 
     #[test]

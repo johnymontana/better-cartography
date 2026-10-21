@@ -1,0 +1,77 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Testing
+
+/// #57: the Source section presents the engine's `LayerSourceReport` as
+/// given; Copy Attribution copies the engine's `attribution_text` byte for
+/// byte. The fixture is `carto catalog source --json` of a loopback fixture add.
+struct LayerSourceTextTests {
+    static let reportJSON = #"""
+    {"layer_id":"b03325c7-b4e5-421f-9f20-b70c18c367e2","layer_name":"Fixture Places","provider_name":null,"attribution_text":"Catalog fixture pack (synthetic)","snapshot":{"dataset_id":"fixture.places","provider_id":"fixture","release":{"id":"v1","date":null,"pinned":true,"verified_on":null,"note":"the committed fixture file places-v1.geojson"},"plan_id":"9ab18d652c3e2615b3417212ccbf5eae0bb2ca7bae0ee841cbf436bc29fb2de9","requested_area":{"kind":{"kind":"current_view","extent":{"min_x":10.0,"min_y":50.0,"max_x":10.1,"max_y":50.08}},"bounds":{"west":10.0,"south":50.0,"east":10.1,"north":50.08},"crs":"EPSG:4326","axis_order":"lon_lat","source_crs":"EPSG:4326","source_extent":{"min_x":10.0,"min_y":50.0,"max_x":10.1,"max_y":50.08},"frozen_at_revision":1},"delivered_area":{"west":10.01,"south":50.01,"east":10.09,"north":50.07},"requested_detail":null,"delivered_detail":null,"delivered_count":7,"completeness":{"kind":"complete"},"resolved_assets":[{"location":"http://127.0.0.1:8765/vector/places-v1.geojson","bytes":1230,"sha256":"7125621074155f409f89ee25497e119d31516300a8a7fefee0d1a37bb4c695d8","etag":"\"7125621074155f40\"","last_modified":null}],"transformations":["kept features intersecting the area"],"feature_key":{"column":"id","scope":"fixture pack","stability":"stable within the pack"},"licence":{"status":"known","name":"CC0-1.0","url":null,"attribution":"Catalog fixture pack (synthetic)","checked_on":null,"restrictions":[],"note":null},"attribution":"Catalog fixture pack (synthetic)","retrieved_on":"2026-10-20","credential":{"kind":"none"}}}
+    """#
+
+    private func report(_ text: String = reportJSON) throws -> CatalogLayerSourceReport {
+        try CatalogJSON.decode(CatalogLayerSourceReport.self, from: text)
+    }
+
+    @Test func theReportDecodesAndShowsReleaseAreaAndLicence() throws {
+        let r = try report()
+        #expect(r.layerName == "Fixture Places")
+        #expect(r.snapshot.completeness == .complete)
+        #expect(r.snapshot.deliveredCount == 7)
+        let rows = Dictionary(uniqueKeysWithValues: LayerSourceText.rows(r).map { ($0.0, $0.1) })
+        #expect(LayerSourceText.rows(r).map(\.0) == [
+            "Provider", "Dataset", "Release", "Requested area", "Delivered", "Delivered area",
+            "Licence", "Attribution", "Retrieved",
+        ])
+        // Not bundled: the provider's id, never an invented name.
+        #expect(rows["Provider"] == "fixture")
+        #expect(rows["Dataset"] == "fixture.places")
+        #expect(rows["Release"] == "v1 (pinned) · not verified live")
+        #expect(rows["Requested area"] == "10…10.1, 50…50.08 · EPSG:4326 lon/lat · read in EPSG:4326 at revision 1")
+        #expect(rows["Delivered"] == "7 features · complete")
+        #expect(rows["Licence"] == "CC0-1.0 · not checked live")
+        #expect(rows["Attribution"] == "Catalog fixture pack (synthetic)")
+        #expect(rows["Retrieved"] == CatalogText.date("2026-10-20"))
+    }
+
+    @Test func copyAttributionIsTheEngineStringExactly() throws {
+        let r = try report()
+        let raw = try #require(
+            try JSONSerialization.jsonObject(with: Data(Self.reportJSON.utf8)) as? [String: Any])
+        #expect(LayerSourceText.copyText(r) == raw["attribution_text"] as? String)
+        // None given: nothing to copy, and the row says so.
+        let none = try report(Self.reportJSON.replacingOccurrences(
+            of: #""attribution_text":"Catalog fixture pack (synthetic)""#, with: #""attribution_text":null"#))
+        #expect(LayerSourceText.copyText(none) == nil)
+        #expect(LayerSourceText.rows(none).first { $0.0 == "Attribution" }?.1 == "None given")
+    }
+
+    @Test func partialUnknownAndNewerCompletenessReadTruthfully() throws {
+        let partial = try report(Self.reportJSON.replacingOccurrences(
+            of: #""completeness":{"kind":"complete"}"#,
+            with: #""completeness":{"kind":"partial","missing":"one row group"}"#))
+        #expect(LayerSourceText.delivered(partial.snapshot) == "7 features · partial: one row group")
+        let unknown = try report(Self.reportJSON.replacingOccurrences(
+            of: #""completeness":{"kind":"complete"},"#,
+            with: #""completeness":{"kind":"unknown","reason":"no count"},"#)
+            .replacingOccurrences(of: #""delivered_count":7"#, with: #""delivered_count":null"#))
+        #expect(LayerSourceText.delivered(unknown.snapshot) == "Uncounted features · unknown: no count")
+        let newer = try report(Self.reportJSON.replacingOccurrences(
+            of: #""completeness":{"kind":"complete"}"#, with: #""completeness":{"kind":"sampled"}"#))
+        #expect(newer.snapshot.completeness == .other("sampled"))
+    }
+
+    @Test func theSourcesListNamesProviderAndRelease() {
+        let bundled = LayerSourceSummary(
+            providerId: "natural-earth", providerName: "Natural Earth", datasetId: "natural-earth.ne_110m_lakes",
+            releaseId: "ca96624", retrievedOn: "2026-10-20", attribution: "Made with Natural Earth",
+            completeness: "complete")
+        #expect(LayerSourcesList.subtitle(bundled) == "Natural Earth · ca96624")
+        var fixture = bundled
+        fixture.providerName = nil
+        fixture.providerId = "fixture"
+        #expect(LayerSourcesList.subtitle(fixture) == "fixture · ca96624")
+    }
+}

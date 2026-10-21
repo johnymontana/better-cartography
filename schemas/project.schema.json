@@ -200,6 +200,17 @@
             "null"
           ],
           "format": "double"
+        },
+        "provenance": {
+          "description": "Where the layer's data came from (#57): the catalog's source record\nfor a layer an acquisition added; `None` otherwise. Packages written\nbefore #57 have no such field and load with `None`. Written as\n`provenance`, because the vector and raster kinds, flattened into the\nsame object, already write their data source as `source`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayerSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -315,6 +326,28 @@
         "lighten",
         "soft_light",
         "hard_light"
+      ]
+    },
+    "LayerSource": {
+      "description": "A layer's source record. Layers without one (a local file, a tile\nsource, a group) have no `source` field at all.",
+      "oneOf": [
+        {
+          "description": "Added from the data catalog: what the acquisition delivered.",
+          "type": "object",
+          "properties": {
+            "snapshot": {
+              "description": "`catalog.schema.json#/$defs/SourceSnapshot`, as the job returned it."
+            },
+            "kind": {
+              "type": "string",
+              "const": "catalog"
+            }
+          },
+          "required": [
+            "kind",
+            "snapshot"
+          ]
+        }
       ]
     },
     "VectorSource": {

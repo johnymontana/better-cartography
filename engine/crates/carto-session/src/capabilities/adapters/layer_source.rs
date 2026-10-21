@@ -1,0 +1,223 @@
+//! The source-record rows (#57): each adapts its arguments to one `Session`
+//! read of the layers' catalog source records. Neither reaches the network
+//! or commits.
+
+use super::super::registry::{Arguments, Handler, Reply, result_json};
+use crate::{Session, SessionError};
+
+fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    match s.layer_source(&id)? {
+        Some(report) => {
+            let release = &report.snapshot.release.id;
+            let summary = format!(
+                "{} from {} {release}, retrieved {}",
+                report.layer_name,
+                report
+                    .provider_name
+                    .as_deref()
+                    .unwrap_or(&report.snapshot.provider_id),
+                report.snapshot.retrieved_on
+            );
+            Ok(Reply::value(result_json(&report)?, summary))
+        }
+        None => {
+            let name = s.layer(&id)?.name;
+            Ok(Reply::value(
+                serde_json::Value::Null,
+                format!("{name} has no catalog source"),
+            ))
+        }
+    }
+}
+
+fn list(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    let report = s.list_layer_sources();
+    let summary = format!(
+        "{} catalog layer(s), {} credit(s)",
+        report.sources.len(),
+        report.credits.len()
+    );
+    Ok(Reply::value(result_json(&report)?, summary))
+}
+
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.source.describe", describe),
+    ("catalog.source.list", list),
+];
+
+#[cfg(test)]
+mod tests {
+    use carto_catalog::{CredentialRef, FIXTURE_ASSET_PATH};
+    use carto_testkit::catalog::server::{FaultServer, Resource};
+    use serde_json::{Value, json};
+
+    use crate::capabilities::conformance::{assert_inspect_matches, assert_reads_every_argument};
+    use crate::capabilities::registry::result_json;
+    use crate::capabilities::{Prerequisite, find};
+    use crate::invoke::{InvokeRequest, Outcome};
+    use crate::policy::{Rule, rule_for};
+    use crate::{AcquisitionOptions, AreaKind, Bbox, JobRequest, PlanRequest, Session};
+
+    const IDS: [&str; 2] = ["catalog.source.describe", "catalog.source.list"];
+
+    /// A lon/lat document with a local layer and a fixture layer added from
+    /// the catalog served on `server`; the two layer ids.
+    fn session(server: &FaultServer) -> (Session, tempfile::TempDir, String, String) {
+        server.set_resource(
+            FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("square.geojson");
+        std::fs::write(
+            &local,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+            "geometry":{"type":"Polygon","coordinates":[[[9,49],[11,49],[11,51],[9,51],[9,49]]]}}]}"#,
+        )
+        .unwrap();
+        let mut s = Session::new("Sources");
+        s.set_crs("EPSG:4326").unwrap();
+        let local = s.import_vector(&local, None).unwrap().id;
+        s.set_catalog_fixture_base_url(Some(&server.base_url()))
+            .unwrap();
+        let plan = s
+            .catalog_plan(PlanRequest {
+                dataset_id: "fixture.places".into(),
+                area: AreaKind::CurrentView {
+                    extent: Bbox::new(10.0, 50.0, 10.1, 50.08),
+                },
+                clip: true,
+                layer_name: None,
+                credential: CredentialRef::None,
+            })
+            .unwrap();
+        let added = s
+            .run_acquisition(
+                plan,
+                JobRequest::default(),
+                AcquisitionOptions {
+                    staging_dir: Some(dir.path().to_path_buf()),
+                    ..AcquisitionOptions::default()
+                },
+            )
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .layer
+            .id;
+        s.take_change_events();
+        (s, dir, local, added)
+    }
+
+    #[test]
+    fn catalog_source_describe_matches_session() {
+        let server = FaultServer::start();
+        let (mut s, _dir, local, added) = session(&server);
+        let direct = s.layer_source(&added).unwrap().unwrap();
+        assert_inspect_matches(
+            &mut s,
+            "catalog.source.describe",
+            json!({"layer_id": added}),
+            result_json(&direct).unwrap(),
+        );
+        assert_reads_every_argument(
+            &mut s,
+            "catalog.source.describe",
+            json!({"layer_id": added}),
+        );
+        let outcome = s.invoke(InvokeRequest::new(
+            "catalog.source.describe",
+            json!({"layer_id": added}),
+        ));
+        let Outcome::Success {
+            result, summary, ..
+        } = outcome
+        else {
+            panic!("{}", outcome.to_json())
+        };
+        assert_eq!(
+            result["attribution_text"],
+            "Catalog fixture pack (synthetic)"
+        );
+        assert_eq!(result["snapshot"]["dataset_id"], "fixture.places");
+        assert!(
+            summary.starts_with("Fixture Places from Catalog fixture pack v1, retrieved "),
+            "{summary}"
+        );
+        // A layer without a source: success, null, and why.
+        assert_inspect_matches(
+            &mut s,
+            "catalog.source.describe",
+            json!({"layer_id": local}),
+            Value::Null,
+        );
+        let Outcome::Success { summary, .. } = s.invoke(InvokeRequest::new(
+            "catalog.source.describe",
+            json!({"layer_id": local}),
+        )) else {
+            panic!("a local layer")
+        };
+        assert_eq!(summary, "square has no catalog source");
+        // An unknown layer is a missing target at /layer_id.
+        let outcome = s.invoke(InvokeRequest::new(
+            "catalog.source.describe",
+            json!({"layer_id": "00000000-0000-0000-0000-000000000000"}),
+        ));
+        let Outcome::ValidationError { errors } = &outcome else {
+            panic!("{}", outcome.to_json())
+        };
+        assert_eq!(
+            (errors[0].path.as_str(), errors[0].code.as_str()),
+            ("/layer_id", "missing_target")
+        );
+    }
+
+    #[test]
+    fn catalog_source_list_matches_session() {
+        let server = FaultServer::start();
+        let (mut s, _dir, _, added) = session(&server);
+        let direct = s.list_layer_sources();
+        assert_eq!(direct.sources.len(), 1);
+        assert_eq!(direct.sources[0].layer_id, added);
+        assert_eq!(direct.credits, ["Catalog fixture pack (synthetic)"]);
+        assert_inspect_matches(
+            &mut s,
+            "catalog.source.list",
+            json!({}),
+            result_json(&direct).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.source.list", json!({}));
+    }
+
+    #[test]
+    fn catalog_source_rows_are_inspections_the_policy_allows_without_network() {
+        let server = FaultServer::start();
+        let (mut s, _dir, _, added) = session(&server);
+        let requests = server.requests().len();
+        let before = s.revision();
+        for id in IDS {
+            let row = find(id).unwrap();
+            assert_eq!(rule_for(row), Rule::Allow, "{id}");
+            assert!(!row.prerequisites.contains(&Prerequisite::Network), "{id}");
+            assert!(!row.undoable && !row.cancellable, "{id}");
+        }
+        for (id, args) in [
+            ("catalog.source.describe", json!({"layer_id": added})),
+            ("catalog.source.list", json!({})),
+        ] {
+            let outcome = s.invoke(InvokeRequest::new(id, args));
+            let Outcome::Success { revision, .. } = outcome else {
+                panic!("{id}: {}", outcome.to_json());
+            };
+            assert_eq!(revision, before, "{id}");
+        }
+        assert_eq!(s.revision(), before);
+        assert!(s.take_change_events().is_empty());
+        assert_eq!(server.requests().len(), requests, "nothing was sent");
+    }
+}

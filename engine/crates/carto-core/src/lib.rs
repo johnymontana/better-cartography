@@ -11,6 +11,7 @@ pub mod derived_terrain;
 pub mod display_list;
 pub mod eval;
 pub mod geo;
+pub mod layer_source;
 pub mod library;
 pub mod package;
 pub mod project;
@@ -22,6 +23,7 @@ pub mod terrain;
 
 pub use assets::{Asset, AssetError, Assets};
 pub use geo::{Bbox, Crs};
+pub use layer_source::LayerSource;
 pub use project::{
     DocumentId, LabelOverride, Layer, LayerId, LayerKind, Project, RasterSource, SCHEMA_VERSION,
     TileUrl, VectorSource, View,

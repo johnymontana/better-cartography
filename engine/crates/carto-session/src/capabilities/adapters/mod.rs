@@ -18,6 +18,7 @@ mod host;
 mod jobs;
 mod label;
 mod layer;
+mod layer_source;
 mod meta;
 mod model;
 pub(crate) mod output;
@@ -52,4 +53,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     tile::HANDLERS,
     view::HANDLERS,
     catalog::HANDLERS,
+    layer_source::HANDLERS,
 ];
