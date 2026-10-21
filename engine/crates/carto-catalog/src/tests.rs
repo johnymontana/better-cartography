@@ -395,7 +395,7 @@ fn unknown_estimates_carry_reasons() {
         .unwrap()
         .part_index
         .iter()
-        .filter(|a| a.bbox.unwrap().intersects(&alps.bounds))
+        .filter(|a| a.bbox.unwrap().meets(&alps.bounds))
         .count();
     assert!((1..16).contains(&meeting), "{meeting}");
     let reason = places.estimates.download_bytes.reason.as_deref().unwrap();
@@ -413,6 +413,32 @@ fn unknown_estimates_carry_reasons() {
             .as_deref()
             .unwrap()
             .contains("pinned parts meet the area"),
+    );
+    // A part whose bbox only touches the area along an edge is counted, as
+    // the job's resolve_release selects it (both use the closed rule).
+    let parts = &catalog.describe("overture.places").unwrap().part_index;
+    let edge = parts
+        .iter()
+        .filter_map(|a| a.bbox)
+        .find(|b| b.west > -179.0 && b.south < b.north)
+        .unwrap();
+    let touching = area(edge.west - 0.5, edge.south, edge.west, edge.north);
+    let closed = parts
+        .iter()
+        .filter(|a| a.bbox.unwrap().meets(&touching.bounds))
+        .count();
+    let open = parts
+        .iter()
+        .filter(|a| a.bbox.unwrap().intersects(&touching.bounds))
+        .count();
+    assert!(closed > open, "{closed} vs {open}");
+    let touched = catalog.plan(&request("overture.places"), touching).unwrap();
+    let reason = touched.estimates.download_bytes.reason.unwrap();
+    assert!(
+        reason.starts_with(&format!(
+            "{closed} of the release's 16 pinned parts meet the area"
+        )),
+        "{reason}"
     );
     // Copernicus (#353): the tile count comes from the bundled index; the
     // bytes and requests only the job's HEADs measure, so they stay unknown.

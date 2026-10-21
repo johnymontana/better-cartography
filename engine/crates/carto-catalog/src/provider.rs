@@ -304,7 +304,7 @@ impl Provider for BundledProvider {
                 let meeting = descriptor
                     .part_index
                     .iter()
-                    .filter(|a| a.bbox.is_none_or(|b| b.intersects(&area.bounds)))
+                    .filter(|a| a.bbox.is_none_or(|b| b.meets(&area.bounds)))
                     .count();
                 let which = if parts == 0 {
                     "the release's parts are not pinned in this build".to_string()

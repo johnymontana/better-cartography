@@ -53,6 +53,16 @@ impl GeographicBounds {
             && other.south < self.north
     }
 
+    /// Whether the two closed rectangles meet: they share area or an edge.
+    /// Overture parts and row groups are selected with this rule, so the
+    /// plan's part count and the job's reads agree on shared edges.
+    pub fn meets(&self, other: &GeographicBounds) -> bool {
+        self.west <= other.east
+            && other.west <= self.east
+            && self.south <= other.north
+            && other.south <= self.north
+    }
+
     /// Whether `other` lies entirely inside `self`.
     pub fn contains(&self, other: &GeographicBounds) -> bool {
         self.west <= other.west

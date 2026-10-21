@@ -640,11 +640,21 @@ fn plans_are_checked_before_anything_is_sent() {
     let mut edited = plan(&s);
     edited.destination.destination_host = "elsewhere.example".into();
     assert_eq!(problem(begin(edited)), ("/plan".into(), "mismatch".into()));
-    // A bundled provider still waiting for its runner is refused at begin,
-    // before anything is sent (the terrain lane updates this when #353 lands).
-    #[allow(clippy::single_element_loop)] // the terrain lanes append and remove rows
-    for (id, owner) in [("copernicus.glo-30", "#353")] {
-        let plan = s
+    // A provider still waiting for its runner is refused at begin, before
+    // anything is sent. Every bundled provider runs since #353, #352 and
+    // #340, so a test provider outside RUNNABLE_PROVIDERS stands in; its
+    // tiled stages name the terrain issue.
+    let mut pending = Session::new("Pending");
+    pending.set_crs("EPSG:4326").unwrap();
+    pending
+        .set_view_extent(Bbox::new(VIEW[0], VIEW[1], VIEW[2], VIEW[3]))
+        .unwrap();
+    pending
+        .replace_catalog_provider(Box::new(PendingProvider::new()))
+        .unwrap();
+    #[allow(clippy::single_element_loop)] // rows are appended and removed by lanes
+    for (id, owner) in [(PendingProvider::DATASET, "#353")] {
+        let plan = pending
             .catalog_plan(PlanRequest {
                 dataset_id: id.into(),
                 area: AreaKind::CurrentView {
@@ -653,10 +663,15 @@ fn plans_are_checked_before_anything_is_sent() {
                 clip: true,
                 layer_name: None,
                 credential: CredentialRef::None,
+                zoom: None,
             })
             .unwrap();
         assert!(plan.acquirable, "{id}");
-        match begin(plan) {
+        let refused = pending
+            .begin_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
+            .err()
+            .unwrap();
+        match refused {
             SessionError::Acquisition(AcquisitionFailure::ProviderUnavailable { owner: o }) => {
                 assert_eq!(o, owner, "{id}")
             }

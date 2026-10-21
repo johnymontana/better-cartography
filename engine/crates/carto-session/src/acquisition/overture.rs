@@ -163,7 +163,7 @@ impl AcquisitionRunner for OvertureRunner {
         let candidates: Vec<&ResolvedAsset> = descriptor
             .part_index
             .iter()
-            .filter(|a| a.bbox.is_none_or(|b| meets(&b, &bounds)))
+            .filter(|a| a.bbox.is_none_or(|b| b.meets(&bounds)))
             .collect();
         let total_parts = descriptor.part_index.len();
         if candidates.is_empty() {
@@ -291,8 +291,9 @@ impl AcquisitionRunner for OvertureRunner {
             .map(|p| p.footer_bytes + 8 + p.selected_bytes)
             .sum();
         let delivered_detail = format!(
-            "source features as published, not generalized; {read_bytes} bytes read \
-             (the footers and the chosen row groups, as declared)"
+            "source features as published, not generalized; {read_bytes} bytes declared \
+             for the footers and chosen row groups by the parts' footers; not a measured \
+             transfer"
         );
         let assets = parts
             .into_iter()
@@ -321,14 +322,6 @@ impl AcquisitionRunner for OvertureRunner {
             completeness: Completeness::Complete,
         })
     }
-}
-
-/// Whether a part's bbox (from its `geo` metadata, closed) meets the area.
-fn meets(part: &GeographicBounds, area: &GeographicBounds) -> bool {
-    part.west <= area.east
-        && part.east >= area.west
-        && part.south <= area.north
-        && part.north >= area.south
 }
 
 /// `resolve_release` for one part: a HEAD; the pinned size and strong ETag

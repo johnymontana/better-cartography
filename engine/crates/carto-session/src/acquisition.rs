@@ -1236,6 +1236,56 @@ pub(crate) fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
         .collect())
 }
 
+/// A provider with no runner in this build (ids outside
+/// [`RUNNABLE_PROVIDERS`]): the bundled GLO-30 descriptor under the
+/// provider id `pending`, keeping its tiled stages. Every bundled provider
+/// runs since #353, #352 and #340, so the refusal of a provider still
+/// waiting for its runner is tested through this one.
+#[cfg(test)]
+pub(crate) struct PendingProvider(Vec<DatasetDescriptor>);
+
+#[cfg(test)]
+impl PendingProvider {
+    pub(crate) const DATASET: &'static str = "pending.glo-30";
+
+    pub(crate) fn new() -> Self {
+        let mut d = Catalog::bundled()
+            .describe("copernicus.glo-30")
+            .expect("bundled GLO-30")
+            .clone();
+        d.provider_id = "pending".into();
+        d.id = Self::DATASET.into();
+        PendingProvider(vec![d])
+    }
+}
+
+#[cfg(test)]
+impl carto_catalog::Provider for PendingProvider {
+    fn id(&self) -> &str {
+        "pending"
+    }
+    fn descriptors(&self) -> &[DatasetDescriptor] {
+        &self.0
+    }
+    fn stages(&self, _: &DatasetDescriptor) -> Vec<Stage> {
+        vec![
+            Stage::ResolveRelease,
+            Stage::ListTiles,
+            Stage::Download,
+            Stage::Verify,
+            Stage::ClipWrite,
+            Stage::AddLayer,
+        ]
+    }
+    fn estimate(
+        &self,
+        _: &DatasetDescriptor,
+        _: Option<&carto_catalog::Area>,
+    ) -> carto_catalog::Estimates {
+        carto_catalog::Estimates::unknown("a test provider without a runner")
+    }
+}
+
 /// Today in UTC, `YYYY-MM-DD`.
 pub(crate) fn utc_today() -> String {
     let seconds = std::time::SystemTime::now()

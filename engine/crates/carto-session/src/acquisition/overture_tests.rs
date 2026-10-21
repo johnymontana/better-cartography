@@ -303,8 +303,9 @@ fn overture_add_is_one_undo_step_with_snapshot() {
         snapshot.delivered_detail.as_deref(),
         Some(
             format!(
-                "source features as published, not generalized; {} bytes read \
-                 (the footers and the chosen row groups, as declared)",
+                "source features as published, not generalized; {} bytes declared \
+                 for the footers and chosen row groups by the parts' footers; not a measured \
+                 transfer",
                 footer + selected
             )
             .as_str()

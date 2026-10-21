@@ -680,19 +680,25 @@ mod tests {
         );
         assert!(errors[0].message.contains("licence to check"));
         // A provider whose runner is still to come is unavailable, and
-        // nothing is sent (Natural Earth and Overture run since #339 and
-        // #340; the terrain lane updates this when #353 lands).
+        // nothing is sent. Every bundled provider runs since #339, #340,
+        // #352 and #353, so a test provider outside RUNNABLE_PROVIDERS (its
+        // tiled stages name the terrain issue) stands in.
+        let mut pending = Session::new("Pending");
+        pending.set_crs("EPSG:4326").unwrap();
+        pending
+            .replace_catalog_provider(Box::new(crate::acquisition::PendingProvider::new()))
+            .unwrap();
         let glo30 = {
-            let Outcome::Success { result, .. } = s.invoke(InvokeRequest::new(
+            let Outcome::Success { result, .. } = pending.invoke(InvokeRequest::new(
                 "catalog.acquisition.preview",
-                json!({"dataset_id":"copernicus.glo-30","area":"map_extent"}),
+                json!({"dataset_id": crate::acquisition::PendingProvider::DATASET, "area":"map_extent"}),
             )) else {
-                panic!("copernicus glo-30")
+                panic!("pending provider")
             };
             result
         };
         let outcome = crate::capabilities::conformance::invoke_approved(
-            &mut s,
+            &mut pending,
             InvokeRequest::new(RUN, json!({"plan_id": glo30["plan_id"], "plan": glo30})),
         );
         assert_eq!(
