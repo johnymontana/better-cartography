@@ -92,6 +92,7 @@ pub const ACQUISITION_OPERATION: &str = "catalog.acquisition.run";
 /// (#353) on the terrain runner and AWS Terrain Tiles (#352) on the
 /// terrain-tiles runner. The others add a runner of their own and their id
 /// here, one per line.
+#[rustfmt::skip]
 pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "fixture",
     "natural-earth",

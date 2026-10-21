@@ -49,7 +49,6 @@ pub(crate) struct Delivered {
     pub completeness: Completeness,
 }
 
-
 /// The job, cancel flag, staging directory and limits a runner works with.
 /// Every stage boundary and every chunk checks for cancel.
 pub(crate) struct StageContext<'a> {

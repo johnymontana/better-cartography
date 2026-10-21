@@ -1549,7 +1549,8 @@ mod tests {
         );
         let job = out.iter().position(|l| l.starts_with("job ")).unwrap();
         assert_eq!(out[job + 1], "stage resolve_release", "{out:?}");
-        assert_eq!(out[job + 2], "stage list_tiles", "{out:?}");
+        // list_tiles prints its tile count (#353), the tiles runner reports 0 of N.
+        assert_eq!(out[job + 2], "stage list_tiles 0/4 tiles", "{out:?}");
         assert!(out[job + 3].starts_with("stage download "), "{out:?}");
         assert_eq!(
             out[job + 4..job + 7],
