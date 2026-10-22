@@ -235,20 +235,29 @@ extension MapDocument {
     }
 
     /// Copy into Map: the linked DEM becomes a managed copy in the package.
-    func copyTerrainSourceIntoMap(layerID: String) {
-        guard !isLocked else { return }
-        runTerrainSourceChange(layerID: layerID, mode: .managed)
+    /// Returns the preparation task (tests await it).
+    @discardableResult
+    func copyTerrainSourceIntoMap(layerID: String) -> Task<Void, Never>? {
+        guard !isLocked else { return nil }
+        return runTerrainSourceChange(layerID: layerID, mode: .managed)
     }
 
-    private func runTerrainSourceChange(layerID: String, mode: TerrainLinkModeSpec) {
+    @discardableResult
+    func runTerrainSourceChange(layerID: String, mode: TerrainLinkModeSpec) -> Task<Void, Never>? {
         do {
             let control = try TerrainOperationControl()
             let admission = try beginNativeEngineEdit()
             try engine.setTerrainWritable(writable: !isLocked)
             let operation = try engine.beginTerrainRelink(layerId: layerID, mode: mode, sourceIndex: 0, control: control)
-            let request = MetadataRequest()
-            guard terrainRequests.register(request) else { admission.finish(); return }
-            request.start(nativeAdmission: admission, cancelPreparation: { control.cancel() }, prepare: {
+            // The document owns the request: `terrainRequests` holds it
+            // weakly and its task holds it weakly, so a local would be
+            // released before preparation finishes and the commit skipped.
+            // One per layer: a second change of the same layer cancels the
+            // first through the request.
+            let request = terrainSourceRequests[layerID] ?? MetadataRequest()
+            terrainSourceRequests[layerID] = request
+            guard terrainRequests.register(request) else { admission.finish(); return nil }
+            return request.start(nativeAdmission: admission, cancelPreparation: { control.cancel() }, prepare: {
                 try operation.prepare()
             }, apply: { [weak self] prepared in
                 guard let self else { return }
@@ -264,6 +273,7 @@ extension MapDocument {
             }, failure: { [weak self] error in self?.presentError(error) })
         } catch {
             presentError(error)
+            return nil
         }
     }
 }
