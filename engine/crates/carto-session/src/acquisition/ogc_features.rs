@@ -12,7 +12,8 @@
 //! - `download`: pages, written to `staging/page-<n>.json|gml` as they
 //!   arrive. OGC API: `items?bbox=w,s,e,n&limit=<page size>`, then each
 //!   `rel=next` link verbatim, which must parse, be http(s) and name the
-//!   service's own authority. WFS: `GetFeature` with `COUNT` and
+//!   service's own authority; a redirect is followed only on the
+//!   service's own origin. WFS: `GetFeature` with `COUNT` and
 //!   `STARTINDEX`, `BBOX` in the service's axis order (below). The
 //!   traversal is bounded by [`MAX_PAGES`], [`MAX_FEATURES`] and the
 //!   job's download cap ([`AcquisitionFailure::SizeCap`]); a 429 waits
@@ -22,12 +23,13 @@
 //!   id (GeoJSON `id`, or `gml:id`) becomes the property `feature_id`;
 //!   every other property is kept as delivered. Ids are checked: a feature
 //!   without one while the descriptor declares a key fails; the same id
-//!   with other content is reported in `duplicate_ids` (and stays
-//!   complete); the same feature, byte for byte, on two pages is unstable
-//!   paging.
+//!   with other content is reported in `duplicate_ids` (and stays complete
+//!   only while the distinct features still reach `numberMatched`); the
+//!   same feature, byte for byte, on two pages is unstable paging.
 //!
-//! An incomplete traversal (fewer features than `numberMatched`, a cap
-//! reached, a next-link cycle or an unusable next link, unstable paging)
+//! An incomplete traversal (fewer features than `numberMatched`, or fewer
+//! distinct ones, a cap reached, a next-link cycle or an unusable next
+//! link, a page the same as the one before, unstable paging)
 //! is `Completeness::Partial` internally and is never returned as
 //! complete: the runner fails `Verify { reason: "incomplete: <missing>" }`
 //! itself, so its reason reaches the job's diagnostic, and nothing is
@@ -178,6 +180,22 @@ pub(crate) fn traverse(
                 }
                 .into(),
             );
+            pages.push(page);
+            break;
+        }
+        // A non-empty page byte for byte the same as the one before: the
+        // service ignored the offset (a WFS that advertises paging but not
+        // STARTINDEX), so every next page would be this one again.
+        if page.returned > 0
+            && let Some(previous) = pages.last()
+            && previous.sha256 == page.sha256
+        {
+            partial = Some(format!(
+                "page {} is the same as page {} byte for byte: the service ignored the \
+                 page offset",
+                pages.len() + 1,
+                pages.len()
+            ));
             pages.push(page);
             break;
         }
@@ -458,6 +476,24 @@ impl AcquisitionRunner for OgcFeaturesRunner {
                 missing: unstable.clone(),
             };
         }
+        // Duplicate ids count toward `received` but not toward what the
+        // service matched: an edit while paging can shift a feature onto
+        // two pages and skip another, so the count matches with one
+        // missing.
+        if completeness == Completeness::Complete
+            && let Some(m) = traversal.matched
+            && merged.distinct < m
+        {
+            completeness = Completeness::Partial {
+                missing: format!(
+                    "received {} distinct features of the {m} the service matched ({} with \
+                     a repeated id: {})",
+                    merged.distinct,
+                    merged.count - merged.distinct,
+                    merged.duplicates.join(", ")
+                ),
+            };
+        }
         if let Completeness::Partial { missing } = &completeness {
             // Never returned as complete, and its reason must reach the
             // job's diagnostic (write_working_copy's generic refusal would
@@ -559,7 +595,9 @@ impl AcquisitionRunner for OgcFeaturesRunner {
 }
 
 /// One service request of the job: sent through the pinned-file client
-/// (one 429 waited out, 401/403 sign-in), then checked for an exception
+/// (one 429 waited out, 401/403 sign-in; a redirect followed only on the
+/// service's own origin, so the area's bbox never reaches another host),
+/// then checked for an exception
 /// body and a 2xx status.
 fn get(
     cx: &StageContext<'_>,
@@ -567,7 +605,7 @@ fn get(
     url: &str,
     limit: usize,
 ) -> Result<HttpResponse, SessionError> {
-    let response = client.send(cx, client.request(cx, url, limit), false)?;
+    let response = client.send_same_origin(cx, client.request(cx, url, limit))?;
     check_response(url, &response).map_err(job_failure)?;
     Ok(response)
 }
@@ -853,6 +891,10 @@ pub(crate) fn wfs_next(
 struct Merged {
     path: PathBuf,
     count: u64,
+    /// Distinct features: one per id, plus every feature without one. What
+    /// is compared with `numberMatched`, so a repeated id never makes up
+    /// for a feature that did not arrive.
+    distinct: u64,
     duplicates: Vec<String>,
     /// Unstable paging: the reason, when a feature repeats across pages.
     unstable: Option<String>,
@@ -1027,6 +1069,7 @@ fn merge(
     // id -> (page, digest of the feature as delivered)
     let mut seen: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut duplicates: Vec<String> = Vec::new();
+    let mut without_id = 0u64;
     let mut unstable: Option<String> = None;
     let mut properties: BTreeSet<String> = BTreeSet::new();
     let mut gml = false;
@@ -1044,7 +1087,7 @@ fn merge(
                     }
                     .into());
                 }
-                None => {}
+                None => without_id += 1,
                 Some(id) => {
                     let digest = crate::catalog_service::sha256_hex(
                         serde_json::to_string(&feature)
@@ -1101,9 +1144,11 @@ fn merge(
     out.write_all(b"\n]}\n").map_err(write_error)?;
     let file = out.into_inner().map_err(|e| write_error(e.into_error()))?;
     file.sync_all().map_err(write_error)?;
+    let distinct = seen.len() as u64 + without_id;
     Ok(Merged {
         path,
         count,
+        distinct,
         duplicates,
         unstable,
         properties,

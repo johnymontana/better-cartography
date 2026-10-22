@@ -101,6 +101,7 @@ unsafe extern "C" {
         write_arg: *mut c_void,
         http_status: *mut std::ffi::c_long,
         head: c_int,
+        follow: c_int,
     ) -> *mut HttpResult;
     fn CPLHTTPDestroyResult(result: *mut HttpResult);
 }
@@ -207,7 +208,57 @@ fn header_value_ok(value: &str) -> bool {
 
 /// GET `request.url`; see the module documentation.
 pub fn fetch(request: &HttpRequest<'_>, cancel: &AtomicBool) -> Result<HttpResponse, HttpError> {
-    perform(request, cancel, false)
+    perform(request, cancel, false, true)
+}
+
+/// Most redirects [`fetch_same_origin`] follows, as the shim's own cap.
+const MAX_REDIRECTS: usize = 5;
+
+/// [`fetch`], but a redirect is followed only to the request's own origin
+/// (scheme, host and port): a redirect elsewhere is
+/// [`HttpError::Transport`] naming the other host, and nothing is sent to
+/// it. A WFS or OGC API service (#349) promises the user its requests, and
+/// the area's bounding box in them, go to its host only.
+pub fn fetch_same_origin(
+    request: &HttpRequest<'_>,
+    cancel: &AtomicBool,
+) -> Result<HttpResponse, HttpError> {
+    let origin = url::Url::parse(request.url)
+        .map_err(|e| HttpError::InvalidUrl(format!("not a URL: {e}")))?
+        .origin();
+    let mut at = request.url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        let response = perform(
+            &HttpRequest {
+                url: &at,
+                ..*request
+            },
+            cancel,
+            false,
+            false,
+        )?;
+        if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
+            return Ok(response);
+        }
+        let Some(location) = response.header("location") else {
+            return Ok(response);
+        };
+        let base =
+            url::Url::parse(&at).map_err(|e| HttpError::InvalidUrl(format!("not a URL: {e}")))?;
+        let next = base.join(location).map_err(|e| {
+            HttpError::Transport(format!("the server redirected to an invalid URL ({e})"))
+        })?;
+        if next.origin() != origin {
+            return Err(HttpError::Transport(format!(
+                "the server redirected to {}://{}, another host; requests stay on {}",
+                next.scheme(),
+                next.host_str().unwrap_or_default(),
+                origin.ascii_serialization()
+            )));
+        }
+        at = next.to_string();
+    }
+    Err(HttpError::Transport("too many redirects".into()))
 }
 
 /// HEAD `request.url`: the status and headers, no body (`bytes` is empty).
@@ -221,6 +272,7 @@ pub fn head(request: &HttpRequest<'_>, cancel: &AtomicBool) -> Result<HttpRespon
         },
         cancel,
         true,
+        true,
     )
 }
 
@@ -228,6 +280,7 @@ fn perform(
     request: &HttpRequest<'_>,
     cancel: &AtomicBool,
     head: bool,
+    follow: bool,
 ) -> Result<HttpResponse, HttpError> {
     if cancel.load(Ordering::Acquire) {
         return Err(HttpError::Cancelled);
@@ -282,6 +335,7 @@ fn perform(
             arg,
             &mut http_status,
             c_int::from(head),
+            c_int::from(follow),
         )
     };
     if raw.is_null() {
@@ -585,6 +639,48 @@ mod tests {
             );
             assert!(!error.to_string().contains("secret"));
         }
+    }
+
+    /// #349: a redirect on the same origin is followed; one to another
+    /// host is refused before anything is sent there.
+    #[test]
+    fn http_same_origin_follows_only_its_own_redirects() {
+        let (server, url) = served();
+        let other = FaultServer::start();
+        other.set_resource(
+            "/b.bin",
+            Resource::new(BODY.to_vec(), "\"rev-1\"", "application/octet-stream"),
+        );
+        server.script(
+            "/moved",
+            vec![Fault::Redirect {
+                code: 302,
+                location: "/a.bin".into(),
+            }],
+        );
+        server.script(
+            "/away",
+            vec![Fault::Redirect {
+                code: 302,
+                location: other.url("/b.bin"),
+            }],
+        );
+        let never = AtomicBool::new(false);
+        let r = fetch_same_origin(&get(&server.url("/moved")), &never).unwrap();
+        assert_eq!((r.status, r.bytes.as_slice()), (200, BODY));
+        let error = fetch_same_origin(&get(&server.url("/away")), &never).unwrap_err();
+        assert!(
+            matches!(&error, HttpError::Transport(m) if m.contains("another host")),
+            "{error:?}"
+        );
+        assert!(other.requests().is_empty());
+        // Plain fetch still follows it.
+        assert_eq!(
+            fetch(&get(&server.url("/away")), &never).unwrap().status,
+            200
+        );
+        assert_eq!(other.requests().len(), 1);
+        let _ = url;
     }
 
     #[test]

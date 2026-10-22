@@ -245,10 +245,32 @@ impl Client<'_> {
         request: HttpRequest<'_>,
         head: bool,
     ) -> Result<HttpResponse, SessionError> {
+        self.send_as(cx, request, head, false)
+    }
+
+    /// [`send`](Self::send) with redirects followed only on the request's
+    /// own origin (#349's service requests).
+    pub(super) fn send_same_origin(
+        &self,
+        cx: &StageContext<'_>,
+        request: HttpRequest<'_>,
+    ) -> Result<HttpResponse, SessionError> {
+        self.send_as(cx, request, false, true)
+    }
+
+    fn send_as(
+        &self,
+        cx: &StageContext<'_>,
+        request: HttpRequest<'_>,
+        head: bool,
+        same_origin: bool,
+    ) -> Result<HttpResponse, SessionError> {
         let mut throttled = 0;
         loop {
             let response = if head {
                 cx.head(request)?
+            } else if same_origin {
+                cx.fetch_same_origin(request)?
             } else {
                 cx.fetch(request)?
             };

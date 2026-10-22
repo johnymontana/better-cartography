@@ -1206,7 +1206,7 @@ pub fn describe_service(
             limit,
             timeout,
         };
-        carto_data::http::fetch(&request, cancel).map_err(|e| match e {
+        carto_data::http::fetch_same_origin(&request, cancel).map_err(|e| match e {
             HttpError::Cancelled => SessionError::Cancelled,
             HttpError::TooLarge { limit } => invalid(
                 "/url",

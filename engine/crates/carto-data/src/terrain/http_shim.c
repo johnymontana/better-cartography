@@ -80,11 +80,14 @@ static size_t header_callback(char *bytes, size_t size, size_t count, void *user
 }
 
 /* `head` asks for the headers only (HEAD): carto-data's acquisition client
- * (src/http.rs, #336) learns a file's size and validator without a body. */
+ * (src/http.rs, #336) learns a file's size and validator without a body.
+ * `follow` 0 returns a redirect as it is (status and Location), so the
+ * caller decides where it may go (#349: a service's requests stay on its
+ * own authority). */
 CPLHTTPResult *carto_http_fetch(
     const char *url, const char *headers, GDALProgressFunc progress,
     void *progress_arg, CPLHTTPFetchWriteFunc write, void *write_arg,
-    long *http_status, int head) {
+    long *http_status, int head, int follow) {
     *http_status = 0;
     pthread_once(&curl_once, initialize_curl);
     if (curl_initialization != CURLE_OK) return NULL;
@@ -117,7 +120,7 @@ CPLHTTPResult *carto_http_fetch(
     SET(CURLOPT_HTTPHEADER, request_headers);
     SET(CURLOPT_PROTOCOLS_STR, "http,https");
     SET(CURLOPT_REDIR_PROTOCOLS_STR, strncasecmp(url, "https:", 6) == 0 ? "https" : "http,https");
-    SET(CURLOPT_FOLLOWLOCATION, 1L);
+    SET(CURLOPT_FOLLOWLOCATION, follow ? 1L : 0L);
     SET(CURLOPT_MAXREDIRS, 5L);
     SET(CURLOPT_NOSIGNAL, 1L);
     SET(CURLOPT_TIMEOUT, 30L);
@@ -155,5 +158,5 @@ CPLHTTPResult *carto_terrain_http_fetch(
     void *progress_arg, CPLHTTPFetchWriteFunc write, void *write_arg,
     long *http_status) {
     return carto_http_fetch(url, headers, progress, progress_arg, write,
-                            write_arg, http_status, 0);
+                            write_arg, http_status, 0, 1);
 }

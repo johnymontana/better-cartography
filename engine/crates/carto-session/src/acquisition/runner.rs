@@ -142,6 +142,17 @@ impl StageContext<'_> {
         carto_data::http::fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e))
     }
 
+    /// [`fetch`](Self::fetch), following redirects only on the request's
+    /// own origin (#349): a service's requests never reach another host.
+    pub(crate) fn fetch_same_origin(
+        &self,
+        request: HttpRequest<'_>,
+    ) -> Result<HttpResponse, SessionError> {
+        self.check()?;
+        carto_data::http::fetch_same_origin(&request, self.cancel)
+            .map_err(|e| self.http_error(&request, e))
+    }
+
     /// [`fetch`](Self::fetch), but a body longer than `request.limit` is
     /// `None` rather than a failure: a probe that asked for one byte from a
     /// server that ignores Range.

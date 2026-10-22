@@ -363,6 +363,54 @@ fn ogc_duplicate_ids_are_reported_but_repeats_are_unstable_paging() {
     );
 }
 
+/// Review of #820: an edit while paging shifts P1 onto page 3 (other
+/// content) and P7 is skipped. Seven features arrive, as many as the
+/// service matched, but only six distinct ones: never Complete.
+#[test]
+fn ogc_duplicate_ids_never_make_up_for_a_missing_feature() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    serve_items(&server, &first);
+    let p1: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
+    let mut changed = p1["features"][0].clone();
+    changed["properties"]["name"] = "Edited P1".into();
+    let mut p3: serde_json::Value = serde_json::from_slice(&page_with_next(3, None)).unwrap();
+    p3["features"] = serde_json::Value::Array(vec![changed]);
+    server.set_resource("/ogc/next/3", json(serde_json::to_vec(&p3).unwrap()));
+    refused_and_nothing_added(
+        &mut s,
+        plan,
+        "incomplete: received 6 distinct features of the 7 the service matched (1 with a \
+         repeated id: P1)",
+    );
+}
+
+/// Review of #820: a page redirected to another host is refused before
+/// anything (the area's bbox included) reaches that host.
+#[test]
+fn ogc_redirect_to_another_host_is_refused() {
+    let server = FaultServer::start();
+    let elsewhere = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    serve_items(&server, &first);
+    elsewhere.set_resource("/items", json(page_with_next(3, None)));
+    server.script(
+        &first,
+        vec![Fault::Redirect {
+            code: 302,
+            location: elsewhere.url("/items?bbox=10,50,10.1,50.08"),
+        }],
+    );
+    refused_and_nothing_added(&mut s, plan, "another host");
+    assert!(elsewhere.requests().is_empty());
+}
+
 #[test]
 fn ogc_missing_ids_fail_with_a_key_and_pass_without_one() {
     let server = FaultServer::start();
@@ -569,6 +617,39 @@ fn ogc_wfs_capped_short_pages_without_a_count_are_paged_to_the_end() {
             "{matched:?}: the empty page ends it"
         );
     }
+}
+
+/// Review of #820: a WFS that advertises paging but ignores STARTINDEX,
+/// without counting its matches, answers the same page again. The
+/// traversal stops at the repeat (two requests, not MAX_PAGES), Partial.
+#[test]
+fn ogc_wfs_ignored_startindex_stops_at_the_first_repeat() {
+    let server = FaultServer::start();
+    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let (mut s, _dir) = session();
+    let plan = {
+        let mut d = s.catalog_describe_service(&base).unwrap();
+        d.datasets[0].service.as_mut().unwrap().page_size = 3;
+        s.catalog_add_service(d).unwrap();
+        describe_plan_without_describe(&mut s)
+    };
+    for start in [0, 2, 4] {
+        server.set_resource(
+            &wfs_page_route(&base, 3, start, true),
+            wfs_json_page("ogc/wfs-page-1.json", None),
+        );
+    }
+    refused_and_nothing_added(
+        &mut s,
+        plan,
+        "incomplete: page 2 is the same as page 1 byte for byte",
+    );
+    assert_eq!(
+        server
+            .requests_for(&wfs_page_route(&base, 3, 4, true))
+            .len(),
+        0
+    );
 }
 
 /// The same capped server with paging off cannot be read in full: one
@@ -1063,7 +1144,7 @@ fn page(url: &str, returned: u64, matched: Option<u64>, next: Option<&str>) -> P
         url: url.into(),
         path: std::path::PathBuf::from("/nonexistent"),
         bytes: 100,
-        sha256: String::new(),
+        sha256: format!("sha-{url}"),
         etag: None,
         last_modified: None,
         returned,
@@ -1148,6 +1229,23 @@ fn ogc_traversal_caps_are_partial_never_complete() {
         paging(10, 100, 10_000),
     );
     assert_eq!((t.pages.len(), t.completeness), (1, Completeness::Complete));
+    // A page identical to the one before stops it as Partial.
+    let t = traverse(
+        |url| {
+            let mut p = page(url, 3, None, None);
+            p.sha256 = "same".into();
+            p.next = Some(format!("{url}x"));
+            Ok(p)
+        },
+        first(),
+        paging(10, 100, 10_000),
+    );
+    assert_eq!(t.pages.len(), 2);
+    assert!(
+        missing(&t).contains("the same as page 1 byte for byte"),
+        "{}",
+        missing(&t)
+    );
     // More than numberMatched is complete.
     let t = traverse(
         |url| Ok(page(url, 5, Some(3), None)),
@@ -1184,6 +1282,12 @@ impl Subject {
 }
 
 impl ConformanceSubject for Subject {
+    /// A service's requests stay on its own origin: a redirect elsewhere is
+    /// refused (review of #820).
+    fn same_origin_redirects_only(&self) -> bool {
+        true
+    }
+
     fn stage_names(&self) -> Vec<String> {
         [
             "resolve_release",
