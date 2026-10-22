@@ -42,6 +42,8 @@ pub use native::{HistoryOrigin, NativeEditLease, NativeHistoryControl, NativeHis
 #[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
+mod group_add_tests;
+#[cfg(test)]
 mod provenance_tests;
 
 #[derive(Debug, Error)]

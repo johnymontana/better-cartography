@@ -102,6 +102,9 @@ pub struct SearchPage {
 pub struct Catalog {
     providers: Vec<Box<dyn Provider>>,
     cached_on: String,
+    /// The basemap recipes (#361): the bundled ones, plus any
+    /// [`with_recipes`](Self::with_recipes) added.
+    recipes: Vec<crate::recipe::BasemapRecipe>,
 }
 
 impl std::fmt::Debug for Catalog {
@@ -112,6 +115,14 @@ impl std::fmt::Debug for Catalog {
                 &self.providers.iter().map(|p| p.id()).collect::<Vec<_>>(),
             )
             .field("cached_on", &self.cached_on)
+            .field(
+                "recipes",
+                &self
+                    .recipes
+                    .iter()
+                    .map(|r| r.id.as_str())
+                    .collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -223,10 +234,56 @@ impl Catalog {
                 }
             }
         }
-        Ok(Catalog {
+        let catalog = Catalog {
             providers,
             cached_on: cached_on.into(),
-        })
+            recipes: crate::recipe::bundled_recipes(),
+        };
+        catalog.validate_recipes()?;
+        Ok(catalog)
+    }
+
+    /// Every recipe valid, ids unique, at most one elevation role each.
+    fn validate_recipes(&self) -> Result<(), CatalogError> {
+        let mut seen = std::collections::BTreeSet::new();
+        for recipe in &self.recipes {
+            if !seen.insert(recipe.id.as_str()) {
+                return Err(CatalogError::InvalidRequest(format!(
+                    "recipe id {:?} repeated",
+                    recipe.id
+                )));
+            }
+            recipe.validate(|id| self.describe(id).is_some_and(|d| d.elevation.is_some()))?;
+        }
+        Ok(())
+    }
+
+    /// The basemap recipes (#361), bundled first.
+    pub fn recipes(&self) -> &[crate::recipe::BasemapRecipe] {
+        &self.recipes
+    }
+
+    /// The recipe `id`.
+    pub fn recipe(&self, id: &str) -> Option<&crate::recipe::BasemapRecipe> {
+        self.recipes.iter().find(|r| r.id == id)
+    }
+
+    /// The catalog with `extra` recipes added (one of the same id replaces
+    /// the earlier): tests and the loopback fixture recipe only.
+    ///
+    /// # Panics
+    ///
+    /// When a recipe is invalid (a malformed id or role, a repeated role,
+    /// more than one elevation role): its callers build it in code.
+    pub fn with_recipes(mut self, extra: Vec<crate::recipe::BasemapRecipe>) -> Catalog {
+        for recipe in extra {
+            self.recipes.retain(|r| r.id != recipe.id);
+            self.recipes.push(recipe);
+        }
+        if let Err(e) = self.validate_recipes() {
+            panic!("with_recipes: {e}");
+        }
+        self
     }
 
     /// The providers, to build another catalog from them with

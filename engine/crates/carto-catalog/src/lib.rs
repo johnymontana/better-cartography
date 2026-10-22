@@ -32,6 +32,7 @@ mod natural_earth;
 mod overture;
 mod plan;
 mod provider;
+mod recipe;
 mod snapshot;
 mod xyz;
 
@@ -66,6 +67,11 @@ pub use plan::{
     PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id, plan_id_with,
 };
 pub use provider::{BundledProvider, NO_AREA, Provider};
+pub use recipe::{
+    BUNDLED_RECIPES, BasemapRecipe, FIXTURE_RECIPE_ID, MissingRole, RECIPE_BUNDLE_SCHEMA_VERSION,
+    RecipeBundle, RecipePlan, RecipePlanRole, RecipeRole, RecipeSummary, TETONS_RECIPE_ID,
+    fixture_recipe, recipe_plan_id,
+};
 pub use snapshot::{
     Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset, SourceSnapshot,
 };
@@ -125,14 +131,19 @@ struct CatalogSchemas {
     licence: Licence,
     connections: CatalogConnections,
     xyz: XyzTiles,
+    recipe_bundle: RecipeBundle,
+    recipe: BasemapRecipe,
+    recipe_summary: RecipeSummary,
+    recipe_plan: RecipePlan,
 }
 
 /// `schemas/catalog.schema.json`: the draft 2020-12 JSON Schema whose
 /// `$defs` hold the catalog's types (`DatasetDescriptor`, `Area`,
 /// `AreaKind`, `PlanRequest`, `AcquisitionPlan`, `SourceSnapshot`,
 /// `SearchRequest`, `SearchPage`, `Estimates`, `Stage`, `Blocker`,
-/// `CredentialRef`, `Licence`, `CatalogConnections` (#338) and their
-/// parts). The capability rows'
+/// `CredentialRef`, `Licence`, `CatalogConnections` (#338), the basemap
+/// recipe types `RecipeBundle`, `BasemapRecipe`, `RecipeSummary` and
+/// `RecipePlan` (#361) and their parts). The capability rows'
 /// results refer into it; Swift (#52) decodes against it.
 pub fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
