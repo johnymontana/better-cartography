@@ -19,7 +19,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Inspect,
-        summary: "Connect a Service: read a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service's capabilities and list each feature type or collection as a catalog dataset (licence check, which blocks Add until the user records the licence), with columns, geometry, extent, numberMatched and how it is requested. Contacts the service, so it asks first; the descriptors stay in this session only. WFS 1.x, an http (not https) URL, a URL with a query string or user information, and services that need sign-in are refused.",
+        summary: "Connect a Service: read a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service's capabilities and list each feature type or collection as a catalog dataset (licence check, which blocks Add until the user records the licence), with columns, geometry, extent, numberMatched and how it is requested. Contacts the service, so it asks first; a redirect to another host is refused; the descriptors stay in this session only. WFS 1.x, an http (not https) URL, a URL with a query string or user information, and services that need sign-in are refused.",
         arguments: &[arg(
             "url",
             ValueType::Url,
@@ -54,6 +54,7 @@ pub(super) const ROWS: &[Capability] = &[
             "service_providers_replace_their_kind_and_forward_the_rest",
             "catalog_cli_service_describe_and_add_on_loopback",
             "catalog_ffi_describes_a_service_off_lock",
+            "http_same_origin_follows_only_its_own_redirects",
         ],
         bindings: Bindings {
             session: &[
@@ -61,7 +62,12 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.catalog_add_service",
                 "describe_service",
             ],
-            ffi: &["Engine.catalog_describe_service"],
+            ffi: &[
+                "Engine.catalog_describe_service",
+                "Engine.catalog_describe_service_cancellable",
+                "ServiceDescribeControl.cancel",
+                "ServiceDescribeControl.is_cancelled",
+            ],
             cli: &["catalog service describe"],
             native: &["CatalogServiceSheet"],
         },
@@ -71,7 +77,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Action,
-        summary: "Record the licence the user checked for a service dataset (name and attribution required, optional URL): its licence becomes known, \"entered by the user on <date>\", and Add is no longer blocked by it. Host-only with the user's consent: the assistant cannot clear a licence blocker. Bundled datasets are refused.",
+        summary: "Record the licence the user checked for a service dataset (name and attribution required, optional URL): its licence becomes known, \"entered by the user on <date>\", and Add is no longer blocked by it. In the app: the plan inspector's Record Licence… on a blocked service dataset. Host-only with the user's consent: the assistant cannot clear a licence blocker. Bundled datasets are refused.",
         arguments: &[
             arg(
                 "dataset_id",
@@ -116,7 +122,10 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.set_service_licence"],
             ffi: &["Engine.catalog_set_service_licence"],
             cli: &["catalog service licence"],
-            native: &["CatalogServiceSheet"],
+            native: &[
+                "CatalogServiceLicenceSheet",
+                "CatalogSearchModel.recordServiceLicence",
+            ],
         },
     },
 ];

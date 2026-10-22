@@ -8,11 +8,39 @@ import SwiftUI
 @MainActor
 struct CatalogPlanInspector: View {
     @Bindable var model: CatalogSearchModel
+    /// The dataset whose licence the user is recording (#349): title, host
+    /// and the service's advertised terms, captured when the sheet opens,
+    /// since recording plans again and replaces the plan.
+    @State private var recordingLicence: LicenceTarget?
+
+    struct LicenceTarget: Identifiable {
+        let id: String
+        let title: String
+        let host: String
+        let advertised: String?
+    }
 
     var body: some View {
+        content
+            .sheet(item: $recordingLicence) { target in
+                // #349: the user's own entry clears the licence blocker
+                // (catalog.service_licence.set is host-only).
+                CatalogServiceLicenceSheet(datasetTitle: target.title, destinationHost: target.host,
+                                           advertised: target.advertised) { name, attribution, url in
+                    await model.recordServiceLicence(name: name, attribution: attribution, url: url)
+                }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         if let plan = model.plan {
             CatalogPlanForm(plan: plan, layerName: $model.layerName,
-                            attributionRequired: model.descriptor?.attributionRequired, isPlanning: model.isPlanning)
+                            attributionRequired: model.descriptor?.attributionRequired, isPlanning: model.isPlanning,
+                            recordLicence: model.canRecordServiceLicence ? {
+                                recordingLicence = LicenceTarget(id: plan.datasetId, title: plan.title,
+                                                                 host: plan.destination.destinationHost,
+                                                                 advertised: model.descriptor?.licence.note)
+                            } : nil)
         } else if let error = model.planError {
             ContentUnavailableView {
                 Label("No Plan for This Area", systemImage: "exclamationmark.triangle")
@@ -35,6 +63,9 @@ struct CatalogPlanForm: View {
     /// decides when the descriptor is not loaded.
     var attributionRequired: Bool?
     var isPlanning = false
+    /// A connected service's dataset blocked by its licence (#349): the
+    /// Usage section offers Record Licence…, which calls this.
+    var recordLicence: (() -> Void)? = nil
     @State private var draftName = ""
 
     var body: some View {
@@ -80,6 +111,10 @@ struct CatalogPlanForm: View {
                 ForEach(Array(plan.blockers.enumerated()), id: \.offset) { _, blocker in
                     Label(blocker.reason, systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
+                }
+                if let recordLicence {
+                    Button("Record Licence…", action: recordLicence)
+                        .accessibilityHint("Enter the licence you read in the service's terms; only you can clear this blocker")
                 }
             }
         }

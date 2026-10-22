@@ -6,10 +6,11 @@ import SwiftUI
 // board 15 (a connection sheet: header, form, note, Cancel / Connect).
 // Presentation ported from the concept's ConnectSheet
 // (design/native-v0.2 CatalogSheets.swift), as CatalogConnectSheet is; the
-// engine describes the service and owns every value shown. No licence entry
-// here: a service dataset stays blocked by "licence to check" in the plan
-// inspector until the user records the licence (`carto catalog service
-// licence`).
+// engine describes the service and owns every value shown. Its datasets
+// stay blocked by "licence to check" until the user records the licence
+// they read: the plan inspector's "Record Licence…" opens
+// `CatalogServiceLicenceSheet`. Cancel stops a describe in flight, and a
+// cancelled describe adds nothing to the catalog.
 
 /// What the engine's describe returns, as the sheet and the sidebar show it.
 struct CatalogServiceDescription: Decodable, Equatable, Sendable {
@@ -54,8 +55,10 @@ struct CatalogServiceSheet: View {
     @State private var describing = false
     @State private var error: String?
     @State private var described: CatalogServiceDescription?
+    /// The describe in flight; Cancel (or closing the sheet) cancels it.
+    @State private var control: ServiceDescribeControl?
 
-    static let note = "Describing reads the service's capabilities over HTTPS (plain http only on this Mac). Its datasets stay in this window until it closes; each is blocked by “licence to check” until the licence is recorded."
+    static let note = "Describing reads the service's capabilities over HTTPS (plain http only on this Mac); a redirect to another host is refused. Its datasets stay in this window until it closes; each is blocked by “licence to check” until you record the licence in the plan inspector."
     static let subset = "WFS 2.0.0 and OGC API Features (Core, GeoJSON). WFS 1.x, filters and services that need sign-in are not supported."
 
     var trimmed: String { url.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -103,7 +106,7 @@ struct CatalogServiceSheet: View {
             HStack {
                 if describing { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button("Cancel") { control?.cancel(); control = nil; dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(described?.datasets.isEmpty == false ? "Browse" : "Describe") {
                     if let described, !described.datasets.isEmpty { onDescribed(described); dismiss() } else { describe() }
@@ -116,6 +119,7 @@ struct CatalogServiceSheet: View {
         .padding(24)
         .frame(width: 500)
         .onChange(of: url) { described = nil; error = nil }
+        .onDisappear { control?.cancel(); control = nil }
     }
 
     private func summary(_ d: CatalogServiceDescription) -> some View {
@@ -135,13 +139,18 @@ struct CatalogServiceSheet: View {
 
     private func describe() {
         let url = trimmed, client = client
+        control?.cancel()
+        let control = ServiceDescribeControl()
+        self.control = control
         describing = true; error = nil
         Task { @MainActor in
             let reply: Result<CatalogServiceDescription, Error>
             do {
-                let text = try await Task.detached { try client.catalogDescribeService(url: url) }.value
+                let text = try await Task.detached { try client.catalogDescribeService(url: url, control: control) }.value
                 reply = .success(try CatalogJSON.decode(CatalogServiceDescription.self, from: text))
             } catch { reply = .failure(error) }
+            guard !control.isCancelled() else { return }
+            self.control = nil
             describing = false
             guard url == trimmed else { return }
             switch reply {

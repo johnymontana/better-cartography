@@ -202,6 +202,31 @@ impl Engine {
     }
 }
 
+/// Cancels one Connect a Service describe (#349) without the engine lock:
+/// the sheet's Cancel. A cancelled describe stops its request and adds
+/// nothing to the catalog.
+#[derive(uniffi::Object, Default)]
+pub struct ServiceDescribeControl {
+    cancelled: std::sync::atomic::AtomicBool,
+}
+
+#[uniffi::export]
+impl ServiceDescribeControl {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
 #[uniffi::export]
 impl Engine {
     /// Connect a Service (#349): describe the WFS 2.0.0 or OGC API Features
@@ -214,13 +239,33 @@ impl Engine {
     /// sign-in) are `EngineError::Failed` with the reason. Nothing reaches
     /// the document; the descriptors last as long as this engine.
     pub fn catalog_describe_service(&self, url: String) -> Result<String, EngineError> {
+        self.catalog_describe_service_cancellable(url, ServiceDescribeControl::new())
+    }
+
+    /// [`catalog_describe_service`](Self::catalog_describe_service) that
+    /// `control.cancel()` stops: the request in flight ends, and once
+    /// cancelled nothing is added to the catalog, even when the describe
+    /// itself had finished (the sheet was dismissed: a cancel never commits
+    /// late). A cancelled describe is `EngineError::Failed("cancelled")`.
+    pub fn catalog_describe_service_cancellable(
+        &self,
+        url: String,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
         let description = carto_session::describe_service(
             &url,
             &carto_session::AcquisitionLimits::default(),
-            &std::sync::atomic::AtomicBool::new(false),
+            &control.cancelled,
         )
         .map_err(EngineError::from)?;
-        self.with(|s| s.catalog_add_service(description.clone()))?;
+        let description = self.with(|s| {
+            // Checked under the lock: a cancel that came first adds nothing.
+            if control.is_cancelled() {
+                return Err(carto_session::SessionError::Cancelled);
+            }
+            s.catalog_add_service(description.clone())?;
+            Ok(description)
+        })?;
         encoded(serde_json::to_string(&description))
     }
 
@@ -476,6 +521,24 @@ mod tests {
                 .list_layers()
                 .iter()
                 .any(|l| l.name == "Fixture service places")
+        );
+        // Review of #820: a describe cancelled (the sheet dismissed) adds
+        // nothing, even when its requests had all been answered.
+        let control = super::ServiceDescribeControl::new();
+        control.cancel();
+        let before = engine
+            .catalog_search(json!({"text":"fixture service"}).to_string())
+            .unwrap();
+        assert!(
+            engine
+                .catalog_describe_service_cancellable(base.clone(), control)
+                .is_err()
+        );
+        assert_eq!(
+            engine
+                .catalog_search(json!({"text":"fixture service"}).to_string())
+                .unwrap(),
+            before
         );
         // A URL with a key in its query is refused before any request.
         let requests = server.requests().len();

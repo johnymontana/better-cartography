@@ -39,6 +39,14 @@ enum CatalogCollection: Hashable, Sendable {
     }
 }
 
+/// What `Engine.catalogSetServiceLicence` takes (#349).
+struct ServiceLicenceRequest: Encodable, Equatable, Sendable {
+    var datasetId: String
+    var name: String
+    var attribution: String
+    var url: String?
+}
+
 /// One editable search chip (data, category, area, release). #777 fills
 /// them from an interpretation; #778 adds area values. Here they are plain
 /// filters the user edits: nothing interprets them.
@@ -133,6 +141,38 @@ final class CatalogSearchModel {
     func servicesDescribed() {
         hasServices = true
         browse(.services)
+    }
+
+    /// Whether the selected dataset is a connected service's whose plan is
+    /// blocked by its licence: the plan inspector offers Record Licence
+    /// (`catalog.service_licence.set`, the user's own entry).
+    var canRecordServiceLicence: Bool {
+        guard let id = selectedDatasetId, id.hasPrefix("wfs.") || id.hasPrefix("ogc-features."),
+              let plan else { return false }
+        return plan.blockers.contains {
+            switch $0 {
+            case .licenceToCheck, .licenceVaries: true
+            default: false
+            }
+        }
+    }
+
+    /// Record the licence the user entered for the selected service
+    /// dataset, then describe and plan it again. Returns the engine's
+    /// refusal as text, or `nil` when it was recorded.
+    func recordServiceLicence(name: String, attribution: String, url: String?) async -> String? {
+        guard let datasetId = selectedDatasetId else { return "Choose a dataset first." }
+        let client = client
+        do {
+            let request = ServiceLicenceRequest(datasetId: datasetId, name: name, attribution: attribution, url: url)
+            let json = try CatalogJSON.encodeText(request)
+            _ = try await Task.detached { try client.catalogSetServiceLicence(requestJson: json) }.value
+        } catch { return CatalogText.message(error) }
+        guard datasetId == selectedDatasetId else { return nil }
+        // Describe and plan again: the licence blocker is gone.
+        selectedDatasetId = nil
+        select(datasetId)
+        return nil
     }
 
     /// The Overture products of the bundle, for the sidebar.

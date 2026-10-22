@@ -29,10 +29,41 @@ struct CatalogServiceTests {
         #expect(d.unsupported.first?.reason == "no GML geometry")
     }
 
+    /// Review of #820: a describe cancelled before it ran sends nothing and
+    /// adds nothing; the sheet cancels on Cancel and on dismissal.
+    @Test func aCancelledDescribeAddsNothing() throws {
+        let engine = Engine()
+        let control = ServiceDescribeControl()
+        control.cancel()
+        #expect(control.isCancelled())
+        #expect(throws: (any Error).self) {
+            _ = try engine.catalogDescribeService(url: "https://example.org/wfs", control: control)
+        }
+    }
+
+    /// The licence request is the engine's `{dataset_id, name, attribution,
+    /// url?}`; a bundled dataset is refused with the engine's reason.
+    @Test func recordLicenceRequestEncodesAndBundledDatasetsAreRefused() throws {
+        let request = ServiceLicenceRequest(datasetId: "wfs.fx_places-01234567", name: "CC0-1.0",
+                                            attribution: "Fixture", url: nil)
+        let text = try CatalogJSON.encodeText(request)
+        #expect(text == #"{"attribution":"Fixture","dataset_id":"wfs.fx_places-01234567","name":"CC0-1.0"}"#)
+        let bundled = ServiceLicenceRequest(datasetId: "overture.buildings", name: "ODbL",
+                                            attribution: "Overture", url: nil)
+        do {
+            _ = try Engine().catalogSetServiceLicence(requestJson: try CatalogJSON.encodeText(bundled))
+            Issue.record("a bundled dataset's licence was recorded")
+        } catch {
+            #expect(CatalogText.message(error).contains("bundled"))
+        }
+        #expect(CatalogServiceLicenceSheet.trimmed("  CC-BY  ") == "CC-BY")
+    }
+
     @Test func aURLWithAKeyIsRefusedWithTheReason() throws {
         let engine = Engine()
         do {
-            _ = try engine.catalogDescribeService(url: "https://example.org/wfs?apikey=secret")
+            _ = try engine.catalogDescribeService(url: "https://example.org/wfs?apikey=secret",
+                                                  control: ServiceDescribeControl())
             Issue.record("a URL with a query string was described")
         } catch {
             let message = CatalogText.message(error)
