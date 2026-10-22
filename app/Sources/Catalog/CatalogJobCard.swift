@@ -20,8 +20,11 @@ struct CatalogJobCard: View {
     }
 
     @ViewBuilder private var content: some View {
+        // The plan's stages describe an acquisition; a refresh preview (#360)
+        // shows in its own sheet and the toolbar pill, not under a plan.
         let record = model.live ?? model.last
-        if let record, let job = NetworkJobPresentation(record: record, stages: stages) {
+        if let record, record.operationId == NetworkJobPresentation.operationID,
+           let job = NetworkJobPresentation(record: record, stages: stages) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint)
