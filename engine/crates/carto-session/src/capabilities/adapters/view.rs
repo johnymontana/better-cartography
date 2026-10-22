@@ -107,6 +107,20 @@ fn fitted(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> 
         "Extent fitted to aspect ratio",
     ))
 }
+fn lonlat(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let bounds: carto_catalog::GeographicBounds = args.get("bounds")?;
+    if !bounds.is_valid() {
+        return Err(args.refuse(
+            "bounds",
+            "range",
+            "bounds must be finite lon/lat degrees with west < east and south < north".into(),
+        ));
+    }
+    Ok(Reply::value(
+        result_json(&s.map_extent_of_lonlat(bounds)?)?,
+        "Map extent of the lon/lat bounds",
+    ))
+}
 fn crs(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(s.crs(), "Map CRS"))
 }
@@ -150,6 +164,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("view.scale.get", scale),
     ("view.scale_hidden.list", hidden),
     ("view.fitted_extent.get", fitted),
+    ("view.lonlat_extent.get", lonlat),
     ("projection.crs.get", crs),
     ("projection.crs.set", set_crs),
     ("projection.crs.query", query),

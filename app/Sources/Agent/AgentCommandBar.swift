@@ -11,6 +11,9 @@ import SwiftUI
 final class AgentComposerPresentation {
     var isPresented = true
     var focusRequest: UInt64 = 0
+    /// Go to Place… among the suggestions (#56): the window opens the place
+    /// search. It never reads or sends the composer's text.
+    @ObservationIgnored var onGoToPlace: (() -> Void)?
     /// Raw SwiftUI frames, kept while hidden: hiding changes only opacity, so
     /// SwiftUI does not deliver them again on re-show. Hit testing filters by
     /// `isPresented` instead.
@@ -70,6 +73,11 @@ struct AgentCanvasOverlay: View {
                                     }
                                         .buttonStyle(.bordered).controlSize(.small)
                                         .accessibilityHint("Fill the draft without sending")
+                                }
+                                if let goToPlace = presentation.onGoToPlace {
+                                    Button { goToPlace() } label: { Label("Go to Place…", systemImage: "mappin.and.ellipse") }
+                                        .buttonStyle(.bordered).controlSize(.small)
+                                        .accessibilityHint("Find a place through Apple Maps; the assistant is not involved")
                                 }
                             }
                         }.background(boundsReader)

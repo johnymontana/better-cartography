@@ -72,6 +72,14 @@ pub(crate) enum CatalogAction {
         /// --area current-view.
         #[arg(long, value_parser = crate::parse_extent, allow_hyphen_values = true)]
         view_extent: Option<Bbox>,
+        /// The place's name, for --area place (recorded in the plan; the
+        /// CLI never looks it up).
+        #[arg(long)]
+        place_name: Option<String>,
+        /// The place's bounds in lon/lat degrees (EPSG:4326),
+        /// west,south,east,north, for --area place.
+        #[arg(long, value_parser = crate::parse_extent, allow_hyphen_values = true)]
+        place_bounds: Option<Bbox>,
         /// Keep the whole delivered data instead of clipping to the area.
         #[arg(long)]
         no_clip: bool,
@@ -114,6 +122,14 @@ pub(crate) enum CatalogAction {
         /// --area current-view.
         #[arg(long, value_parser = crate::parse_extent, allow_hyphen_values = true, conflicts_with = "plan")]
         view_extent: Option<Bbox>,
+        /// The place's name, for --area place (recorded in the plan; the
+        /// CLI never looks it up).
+        #[arg(long, conflicts_with = "plan")]
+        place_name: Option<String>,
+        /// The place's bounds in lon/lat degrees (EPSG:4326),
+        /// west,south,east,north, for --area place.
+        #[arg(long, value_parser = crate::parse_extent, allow_hyphen_values = true, conflicts_with = "plan")]
+        place_bounds: Option<Bbox>,
         /// Keep the whole delivered data instead of clipping to the area.
         #[arg(long, conflicts_with = "plan")]
         no_clip: bool,
@@ -225,6 +241,9 @@ pub(crate) enum SearchArea {
 pub(crate) enum PlanArea {
     MapExtent,
     CurrentView,
+    /// A named place with --place-name and --place-bounds (#56), recorded
+    /// with the provider `manual`.
+    Place,
 }
 
 pub(crate) fn run(action: CatalogAction, events: bool) -> Result<()> {
@@ -241,9 +260,27 @@ pub(crate) fn run(action: CatalogAction, events: bool) -> Result<()> {
 /// Where `add` writes its lines as they happen.
 type Sink = Arc<dyn Fn(String) + Send + Sync>;
 
-/// The area of `--area` and `--view-extent`.
-fn plan_area(area: PlanArea, view_extent: Option<Bbox>) -> Result<AreaKind> {
+/// What `--area place` reads: `--place-name` and `--place-bounds`.
+type PlaceArgs = (Option<String>, Option<Bbox>);
+
+/// The area of `--area`, `--view-extent` and, for a place,
+/// `--place-name` and `--place-bounds` (lon/lat). A place typed on the
+/// command line is `manual`: the CLI never contacts a geocoder.
+fn plan_area(area: PlanArea, view_extent: Option<Bbox>, place: PlaceArgs) -> Result<AreaKind> {
+    let (place_name, place_bounds) = place;
+    if area != PlanArea::Place && (place_name.is_some() || place_bounds.is_some()) {
+        bail!("--place-name and --place-bounds are only read with --area place");
+    }
     Ok(match (area, view_extent) {
+        (PlanArea::Place, Some(_)) => bail!("--view-extent is not read with --area place"),
+        (PlanArea::Place, None) => match (place_name, place_bounds) {
+            (Some(name), Some(bounds)) => AreaKind::Place {
+                name,
+                provider: "manual".into(),
+                bounds: carto_session::GeographicBounds::from_bbox(bounds),
+            },
+            _ => bail!("--area place needs --place-name <text> and --place-bounds w,s,e,n"),
+        },
         (PlanArea::CurrentView, Some(extent)) => AreaKind::CurrentView { extent },
         (PlanArea::CurrentView, None) => {
             bail!("--area current-view needs --view-extent minx,miny,maxx,maxy")
@@ -337,6 +374,8 @@ pub(crate) fn add(
         plan,
         area,
         view_extent,
+        place_name,
+        place_bounds,
         no_clip,
         name,
         profile,
@@ -391,7 +430,7 @@ pub(crate) fn add(
             let plan = session
                 .catalog_plan(PlanRequest {
                     dataset_id,
-                    area: plan_area(area, view_extent)?,
+                    area: plan_area(area, view_extent, (place_name, place_bounds))?,
                     clip: !no_clip,
                     layer_name: name,
                     credential: credential_ref(profile),
@@ -485,6 +524,8 @@ pub(crate) fn lines(
             dataset_id,
             area,
             view_extent,
+            place_name,
+            place_bounds,
             no_clip,
             name,
             profile,
@@ -492,7 +533,7 @@ pub(crate) fn lines(
             fixture_base_url,
             zoom,
         } => {
-            let area = plan_area(area, view_extent)?;
+            let area = plan_area(area, view_extent, (place_name, place_bounds))?;
             let mut session = open(&package)?;
             if let Some(url) = &fixture_base_url {
                 session
@@ -579,12 +620,17 @@ pub(crate) fn lines(
 }
 
 /// `map_extent 10.000000,50.000000,10.100000,50.080000 EPSG:4326 lon_lat,
-/// read in EPSG:4326 at revision 2`.
+/// read in EPSG:4326 at revision 2`; a place reads
+/// `place “Jackson, WY” (manual) -110.800000,…`.
 fn area_text(a: &carto_session::Area) -> String {
     let b = &a.bounds;
+    let kind = match &a.kind {
+        AreaKind::Place { name, provider, .. } => format!("place “{name}” ({provider})"),
+        other => other.name().to_string(),
+    };
     format!(
         "{} {:.6},{:.6},{:.6},{:.6} {} {}, read in {} at revision {}",
-        a.kind.name(),
+        kind,
         b.west,
         b.south,
         b.east,
@@ -1127,6 +1173,52 @@ mod tests {
             out.last().unwrap(),
             "acquirable yes: no blockers; nothing was sent (carto catalog add runs it)"
         );
+        // A place typed by hand (#56): the name and the manual provider on
+        // the area line, the bounds as given.
+        let place = run_lines(&[
+            "plan",
+            p,
+            "overture.places",
+            "--area",
+            "place",
+            "--place-name",
+            "Jackson, WY",
+            "--place-bounds",
+            "-110.80,43.45,-110.72,43.51",
+        ]);
+        assert_eq!(
+            place[2],
+            "area place “Jackson, WY” (manual) -110.800000,43.450000,-110.720000,43.510000 \
+             EPSG:4326 lon_lat, read in EPSG:3857 at revision 0"
+        );
+        for bad in [
+            &["plan", p, "overture.places", "--area", "place"][..],
+            &[
+                "plan",
+                p,
+                "overture.places",
+                "--place-name",
+                "Jackson",
+                "--place-bounds",
+                "-110.80,43.45,-110.72,43.51",
+            ],
+            &[
+                "plan",
+                p,
+                "overture.places",
+                "--area",
+                "place",
+                "--place-name",
+                " ",
+                "--place-bounds",
+                "-110.80,43.45,-110.72,43.51",
+            ],
+        ] {
+            assert!(
+                lines(action(bad), |p| crate::open_cli_session_in(p, None)).is_err(),
+                "{bad:?}"
+            );
+        }
         // A known estimate keeps its qualifier.
         let ne = run_lines(&["plan", p, "natural-earth.ne_110m_admin_0_countries"]);
         assert!(

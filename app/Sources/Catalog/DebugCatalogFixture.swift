@@ -24,6 +24,11 @@ enum DebugCatalogFixture {
         }
     }
     static let urlArgument = "--catalog-fixture-url"
+    /// `--place-search-stub`: place search answers from `StubPlaceSearch`
+    /// (Jackson WY, MS and TN) and contacts nothing, for a reproducible
+    /// board 04 screenshot (#56).
+    static let placeStubArgument = "--place-search-stub"
+    static var usesPlaceSearchStub: Bool { CommandLine.arguments.contains(placeStubArgument) }
     static let addArgument = "--catalog-fixture-add"
 
     struct Configuration: Equatable {

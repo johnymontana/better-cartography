@@ -63,8 +63,11 @@ enum CatalogAreaKind: Codable, Equatable, Hashable, Sendable {
     case mapExtent
     case currentView(extent: CatalogBbox)
     case other(String)
+    /// A named place (#56): looked up through Apple Maps (`apple_maps`) or
+    /// typed by hand (`manual`); lon/lat bounds, frozen as given.
+    case place(name: String, provider: String, bounds: CatalogGeographicBounds)
 
-    private enum Keys: String, CodingKey { case kind, extent }
+    private enum Keys: String, CodingKey { case kind, extent, name, provider, bounds }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -72,6 +75,9 @@ enum CatalogAreaKind: Codable, Equatable, Hashable, Sendable {
         switch kind {
         case "map_extent": self = .mapExtent
         case "current_view": self = .currentView(extent: try c.decode(CatalogBbox.self, forKey: .extent))
+        case "place":
+            self = .place(name: try c.decode(String.self, forKey: .name), provider: try c.decode(String.self, forKey: .provider),
+                          bounds: try c.decode(CatalogGeographicBounds.self, forKey: .bounds))
         default: self = .other(kind)
         }
     }
@@ -82,14 +88,18 @@ enum CatalogAreaKind: Codable, Equatable, Hashable, Sendable {
         case .currentView(let extent):
             try c.encode("current_view", forKey: .kind); try c.encode(extent, forKey: .extent)
         case .other(let kind): try c.encode(kind, forKey: .kind)
+        case .place(let name, let provider, let bounds):
+            try c.encode("place", forKey: .kind); try c.encode(name, forKey: .name)
+            try c.encode(provider, forKey: .provider); try c.encode(bounds, forKey: .bounds)
         }
     }
-    /// The engine's name: `map_extent`, `current_view`.
+    /// The engine's name: `map_extent`, `current_view`, `place`.
     var name: String {
         switch self {
         case .mapExtent: "map_extent"
         case .currentView: "current_view"
         case .other(let kind): kind
+        case .place: "place"
         }
     }
     var title: String {
@@ -97,6 +107,7 @@ enum CatalogAreaKind: Codable, Equatable, Hashable, Sendable {
         case .mapExtent: "Map extent"
         case .currentView: "Current view"
         case .other(let kind): kind
+        case .place(let name, _, _): name
         }
     }
 }

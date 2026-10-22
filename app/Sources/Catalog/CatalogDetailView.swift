@@ -208,6 +208,21 @@ struct CatalogDescriptorFacts: View {
     }
 }
 
+/// The Area picker's items, shared by the action bar and the area chip: map
+/// extent, current view, the chosen place (when there is one) and Place…,
+/// which opens the place search (#56).
+enum CatalogAreaPicker {
+    static let findPlace = "find_place"
+
+    @MainActor @ViewBuilder
+    static func items(_ kind: CatalogAreaKind) -> some View {
+        Text(CatalogAreaKind.mapExtent.title).tag("map_extent")
+        Text("Current view").tag("current_view")
+        if case .place = kind { Text(kind.title).tag("place") }
+        Text("Place…").tag(findPlace)
+    }
+}
+
 /// Area, Clip and Add to Map: the bottom bar of the detail view.
 @MainActor
 struct CatalogActionBar: View {
@@ -216,13 +231,20 @@ struct CatalogActionBar: View {
     var body: some View {
         HStack(spacing: 12) {
             Picker("Area", selection: Binding(get: { model.areaKind.name }, set: { name in
-                if name == "current_view" { model.chooseCurrentView() } else { model.chooseArea(.mapExtent) }
+                switch name {
+                case "current_view": model.chooseCurrentView()
+                case CatalogAreaPicker.findPlace: findingPlace = true
+                case "place": break
+                default: model.chooseArea(.mapExtent)
+                }
             })) {
-                Text(CatalogAreaKind.mapExtent.title).tag("map_extent")
-                Text("Current view").tag("current_view")
+                CatalogAreaPicker.items(model.areaKind)
             }
             .fixedSize()
-            .help("Map extent follows the document; Current view is a snapshot of what the map shows now.")
+            .help("Map extent follows the document; Current view is a snapshot of what the map shows now; Place… finds a place by name through Apple Maps.")
+            .popover(isPresented: $findingPlace, arrowEdge: .top) {
+                PlaceSearchPopover { candidate in model.choosePlace(candidate); findingPlace = false }
+            }
             Toggle("Clip to area", isOn: $model.clip)
             Spacer()
             if let reason = model.addError ?? model.addDisabledReason {
@@ -256,6 +278,7 @@ struct CatalogActionBar: View {
     }
 
     @State private var connecting = false
+    @State private var findingPlace = false
 
     /// The provider profile the plan is blocked on, when a key is missing.
     var connectProfile: String? {

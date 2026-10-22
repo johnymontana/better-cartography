@@ -11505,8 +11505,8 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 mod catalog;
 pub use carto_catalog::{
     AcquisitionPlan, Area, AreaKind, Blocker, Catalog, CredentialRef, DatasetDescriptor, Estimates,
-    Licence, LicenceStatus, PlanRequest, Release, SearchPage as CatalogSearchPage, SourceSnapshot,
-    Stage,
+    GeographicBounds, Licence, LicenceStatus, PLACE_PROVIDERS, PlanRequest, Release,
+    SearchPage as CatalogSearchPage, SourceSnapshot, Stage,
 };
 pub use catalog::CatalogSearchRequest;
 // Add to Map as a cancellable network job (#336).
