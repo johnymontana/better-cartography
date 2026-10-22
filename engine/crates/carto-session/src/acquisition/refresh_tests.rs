@@ -1,0 +1,735 @@
+//! Refresh a catalog layer (#360) against the #335 loopback fault server:
+//! no public network, no real provider. The fixture provider pins v1's
+//! digest, so the refresh runs on an unpinned `FixtureProvider::new` of the
+//! same dataset and release serving v1's file mutated in the test.
+
+use std::sync::{Arc, OnceLock};
+
+use carto_catalog::{Catalog, FIXTURE_ASSET_PATH, FixtureProvider, ResolvedAsset};
+use carto_testkit::catalog::fixtures;
+use carto_testkit::catalog::server::{FaultServer, Resource};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::{AreaKind, Bbox, JobState, LabelOverride, PlanRequest};
+
+const VIEW: [f64; 4] = [10.0, 50.0, 10.1, 50.08];
+
+fn serve(server: &FaultServer, bytes: Vec<u8>, etag: &str) {
+    server.set_resource(
+        FIXTURE_ASSET_PATH,
+        Resource::new(bytes, etag, "application/geo+json"),
+    );
+}
+
+/// v1 as the test's new release: A's population changed, B moved, C
+/// removed, G added inside the area, `elevation_m` added to every feature
+/// and `class` renamed `kind`.
+fn mutated() -> Vec<u8> {
+    let mut doc: Value =
+        serde_json::from_slice(&fixtures::read("vector/places-v1.geojson")).unwrap();
+    let features = doc["features"].as_array_mut().unwrap();
+    features.retain(|f| f["id"] != "C");
+    for (i, f) in features.iter_mut().enumerate() {
+        let p = f["properties"].as_object_mut().unwrap();
+        let class = p.remove("class").unwrap();
+        p.insert("kind".into(), class);
+        p.insert("elevation_m".into(), json!(200 + i as i64));
+        match f["id"].as_str() {
+            Some("A") => f["properties"]["population"] = json!(1300),
+            Some("B") => f["geometry"]["coordinates"] = json!([10.022, 50.052]),
+            _ => {}
+        }
+    }
+    features.push(
+        json!({"type":"Feature","id":"G","geometry":{"type":"Point","coordinates":[10.07,50.01]},
+        "properties":{"kind":"village","name":"Greystone","population":410,"elevation_m":205}}),
+    );
+    serde_json::to_vec(&doc).unwrap()
+}
+
+/// The fixture pack with v1 unpinned: what the catalog "pins now" for the
+/// refresh (same release id, no digest), so changed bytes verify.
+fn unpinned(s: &mut Session, server: &FaultServer) {
+    let provider = FixtureProvider::new(
+        &server.base_url(),
+        vec![ResolvedAsset {
+            location: server.url(FIXTURE_ASSET_PATH),
+            bytes: None,
+            sha256: None,
+            etag: None,
+            last_modified: None,
+            bbox: None,
+            pinned: None,
+        }],
+        None,
+    );
+    s.set_acquisition_catalog(Arc::new(
+        Catalog::from_providers(vec![Box::new(provider)], "2026-10-19").unwrap(),
+    ));
+}
+
+struct Fixture {
+    s: Session,
+    _dir: tempfile::TempDir,
+    staging: tempfile::TempDir,
+    layer: String,
+    d_rowid: i64,
+}
+
+/// A lon/lat document with a local layer and Fixture Places added from v1;
+/// D's name edited by hand (a Command) and label overrides on D and C.
+fn fixture(server: &FaultServer) -> Fixture {
+    serve(server, fixtures::read("vector/places-v1.geojson"), "\"v1\"");
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("square.geojson");
+    std::fs::write(
+        &local,
+        r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"n":1},
+        "geometry":{"type":"Polygon","coordinates":[[[9,49],[11,49],[11,51],[9,51],[9,49]]]}}]}"#,
+    )
+    .unwrap();
+    let mut s = Session::new("Refresh");
+    s.set_crs("EPSG:4326").unwrap();
+    s.import_vector(&local, None).unwrap();
+    s.set_catalog_fixture_base_url(Some(&server.base_url()))
+        .unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let plan = s
+        .catalog_plan(PlanRequest {
+            dataset_id: "fixture.places".into(),
+            area: AreaKind::CurrentView {
+                extent: Bbox::new(VIEW[0], VIEW[1], VIEW[2], VIEW[3]),
+            },
+            clip: true,
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+        })
+        .unwrap();
+    let layer = s
+        .run_acquisition(plan, JobRequest::default(), options(&staging))
+        .unwrap()
+        .into_new()
+        .unwrap()
+        .layer
+        .id;
+    s.set_column(
+        &layer,
+        "name",
+        "CASE WHEN id = 'D' THEN 'Dunmore Edited' ELSE name END",
+    )
+    .unwrap();
+    let rowid = |s: &Session, key: &str| -> i64 {
+        let table = s.describe_layer(&layer).unwrap().table;
+        let rows = s
+            .database()
+            .unwrap()
+            .query_json(&format!(
+                "SELECT rowid AS r FROM \"{table}\" WHERE id = '{key}'"
+            ))
+            .unwrap();
+        serde_json::from_str::<Value>(&rows[0]).unwrap()["r"]
+            .as_i64()
+            .unwrap()
+    };
+    let d_rowid = rowid(&s, "D");
+    let c_rowid = rowid(&s, "C");
+    for (id, text) in [(d_rowid, "Dunmore (by hand)"), (c_rowid, "Cedar (by hand)")] {
+        s.set_label_override(
+            &layer,
+            id,
+            LabelOverride {
+                text: Some(text.into()),
+                ..LabelOverride::default()
+            },
+        )
+        .unwrap();
+    }
+    unpinned(&mut s, server);
+    serve(server, mutated(), "\"v2\"");
+    s.take_change_events();
+    Fixture {
+        s,
+        _dir: dir,
+        staging,
+        layer,
+        d_rowid,
+    }
+}
+
+fn options(staging: &tempfile::TempDir) -> AcquisitionOptions {
+    AcquisitionOptions {
+        staging_dir: Some(staging.path().to_path_buf()),
+        ..AcquisitionOptions::default()
+    }
+}
+
+fn preview(f: &mut Fixture) -> RefreshPreview {
+    let opts = options(&f.staging);
+    f.s.run_refresh_preview(&f.layer, JobRequest::default(), opts)
+        .unwrap()
+        .into_new()
+        .unwrap()
+}
+
+/// The layer's rows by key: `{key: [name, population, class, x]}`.
+fn rows_by_key(s: &Session, layer: &str) -> std::collections::BTreeMap<String, Value> {
+    let table = s.describe_layer(layer).unwrap().table;
+    s.database()
+        .unwrap()
+        .query_json(&format!(
+            "SELECT coalesce(id, '-') AS id, name, population, class, round(ST_X(geom), 4) AS x \
+             FROM \"{table}\" ORDER BY rowid"
+        ))
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let v: Value = serde_json::from_str(r).unwrap();
+            let key = v["id"].as_str().unwrap().to_string();
+            let key = if key == "E" {
+                format!("E {}", v["name"].as_str().unwrap())
+            } else {
+                key
+            };
+            (key, json!([v["name"], v["population"], v["class"], v["x"]]))
+        })
+        .collect()
+}
+
+fn overrides(s: &Session, layer: &str) -> std::collections::BTreeMap<i64, LabelOverride> {
+    let id: carto_core::LayerId = layer.parse().unwrap();
+    match &s.project().layer(id).unwrap().kind {
+        carto_core::LayerKind::Vector {
+            label_overrides, ..
+        } => label_overrides.clone(),
+        _ => panic!("a vector layer"),
+    }
+}
+
+fn keys(list: &[String]) -> Vec<&str> {
+    list.iter().map(String::as_str).collect()
+}
+
+#[test]
+fn refresh_preview_reports_exact_counts_schema_and_edits() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let before = f.s.project_json().unwrap();
+    let revision = f.s.revision();
+    let p = preview(&mut f);
+    // A preview changes nothing.
+    assert_eq!(f.s.project_json().unwrap(), before);
+    assert_eq!(f.s.revision(), revision);
+    assert!(f.s.take_change_events().is_empty());
+    assert_eq!(p.revision, revision);
+    assert_eq!(p.layer_name, "Fixture Places");
+    assert_eq!(p.dataset_id, "fixture.places");
+    assert_eq!(p.from_release.id, "v1");
+    assert_eq!(p.to_release.id, "v1");
+    assert!(p.same_release);
+    assert!(p.clip);
+    assert_eq!(p.area.frozen_at_revision, revision);
+    assert_eq!(p.feature_key.column, "id");
+    assert_eq!(
+        p.counts,
+        RefreshCounts {
+            live_total: 7,
+            candidate_total: 7,
+            added: 1,
+            removed: 1,
+            changed: 3,
+            changed_attributes: 2,
+            changed_geometry: 1,
+            unchanged: 0,
+            ambiguous: 1,
+            unkeyed_live: 1,
+            unkeyed_candidate: 1,
+        }
+    );
+    assert_eq!(keys(&p.added), ["G"]);
+    assert_eq!(keys(&p.removed), ["C"]);
+    assert_eq!(keys(&p.ambiguous), ["E"]);
+    let changed: Vec<(&str, bool, Vec<&str>)> = p
+        .changed
+        .iter()
+        .map(|c| {
+            (
+                c.key.as_str(),
+                c.geometry_changed,
+                c.attributes.iter().map(|a| a.column.as_str()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        changed,
+        [
+            ("A", false, vec!["population"]),
+            ("B", true, vec![]),
+            ("D", false, vec!["name"]),
+        ]
+    );
+    let d = &p.changed[2].attributes[0];
+    assert_eq!(
+        (d.live.clone(), d.candidate.clone()),
+        (json!("Dunmore Edited"), json!("Dunmore"))
+    );
+    assert_eq!(p.edits.detection, "unknown");
+    assert_eq!(keys(&p.edits.candidates), ["A", "B", "D"]);
+    assert_eq!(p.edits.default, EditPolicy::KeepMine);
+    let class = p.schema.mapping.iter().find(|m| m.from == "class").unwrap();
+    assert_eq!(
+        (class.to.as_deref(), class.kind.as_str()),
+        (Some("kind"), "renamed")
+    );
+    assert!(class.evidence.as_deref().unwrap().contains("3 of 3"));
+    assert!(
+        p.schema
+            .mapping
+            .iter()
+            .all(|m| m.from == "class" || m.kind == "same")
+    );
+    assert_eq!(p.schema.added.len(), 1);
+    assert_eq!(p.schema.added[0].name, "elevation_m");
+    assert_eq!(p.schema.crs_from, p.schema.crs_to);
+    assert!(p.references.is_empty());
+    assert_eq!(p.label_overrides.kept, 1);
+    assert_eq!(keys(&p.label_overrides.lost), ["C"]);
+    assert!(p.blockers.is_empty() && p.applicable);
+    // The job: completed, its stages the runner's then compare, its result
+    // the preview.
+    let record =
+        f.s.job_list()
+            .into_iter()
+            .rev()
+            .find(|j| j.operation_id.as_deref() == Some(REFRESH_PREVIEW_OPERATION))
+            .unwrap();
+    assert_eq!(record.state, JobState::Completed);
+    assert_eq!(record.label, "Refreshing Fixture Places");
+    assert_eq!(record.kind, crate::JobKind::Import);
+    assert_eq!(record.progress.unwrap().stage, REFRESH_COMPARE_STAGE);
+    assert_eq!(record.result.unwrap(), serde_json::to_value(&p).unwrap());
+    assert_eq!(f.s.staged_refresh_preview(), Some(&p));
+}
+
+#[test]
+fn refresh_apply_keeps_my_edits_and_undo_restores_the_old_snapshot() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let style = f.s.style_json(&f.layer).unwrap();
+    let old_table = f.s.describe_layer(&f.layer).unwrap().table;
+    let old_rows = rows_by_key(&f.s, &f.layer);
+    let old_overrides = overrides(&f.s, &f.layer);
+    let old_source = f.s.layer_source(&f.layer).unwrap().unwrap().snapshot;
+    let p = preview(&mut f);
+    let revision = f.s.revision();
+    let outcome =
+        f.s.apply_refresh(RefreshApplyRequest {
+            refresh_id: p.refresh_id.clone(),
+            edits: EditPolicy::KeepMine,
+            mapping: None,
+        })
+        .unwrap();
+    assert_eq!(f.s.revision(), revision + 1, "one commit");
+    assert_eq!(f.s.undo_label(), Some("Refresh “Fixture Places”"));
+    assert_eq!(f.s.staged_refresh_preview(), None);
+    assert_eq!(outcome.kept, ["A", "B", "D"]);
+    assert_eq!(outcome.counts, p.counts);
+    assert_eq!(outcome.previous_release.id, "v1");
+    assert_ne!(outcome.table, old_table);
+    assert_eq!(f.s.describe_layer(&f.layer).unwrap().table, outcome.table);
+    // Styles survive untouched; the live column names are kept.
+    assert_eq!(f.s.style_json(&f.layer).unwrap(), style);
+    let columns: Vec<String> =
+        f.s.describe_layer(&f.layer)
+            .unwrap()
+            .columns
+            .iter()
+            .map(|c| c.name.clone())
+            .collect();
+    assert!(columns.contains(&"class".to_string()), "{columns:?}");
+    assert!(columns.contains(&"elevation_m".to_string()), "{columns:?}");
+    assert!(!columns.contains(&"kind".to_string()), "{columns:?}");
+    let rows = rows_by_key(&f.s, &f.layer);
+    assert_eq!(rows["D"], json!(["Dunmore Edited", 80, "hamlet", 10.05]));
+    assert_eq!(rows["A"], old_rows["A"], "A's population kept");
+    assert_eq!(rows["B"], old_rows["B"], "B's geometry kept");
+    assert_eq!(rows["G"], json!(["Greystone", 410, "village", 10.07]));
+    assert!(!rows.contains_key("C"));
+    // D's override follows D to its new rowid; C's is gone and reported.
+    let new = overrides(&f.s, &f.layer);
+    assert_eq!(new.len(), 1);
+    let table = &outcome.table;
+    let d_now: Value = serde_json::from_str(
+        &f.s.database()
+            .unwrap()
+            .query_json(&format!(
+                "SELECT rowid AS r FROM \"{table}\" WHERE id = 'D'"
+            ))
+            .unwrap()[0],
+    )
+    .unwrap();
+    let (rowid, label) = new.iter().next().unwrap();
+    assert_eq!(*rowid, d_now["r"].as_i64().unwrap());
+    assert_eq!(label.text.as_deref(), Some("Dunmore (by hand)"));
+    assert_eq!(outcome.label_overrides.kept, 1);
+    assert_eq!(keys(&outcome.label_overrides.lost), ["C"]);
+    // The new source record.
+    let source = f.s.layer_source(&f.layer).unwrap().unwrap().snapshot;
+    assert_eq!(source, outcome.snapshot);
+    assert_eq!(source.plan_id, p.plan_id);
+    assert_eq!(
+        source.requested_area.bounds,
+        old_source.requested_area.bounds
+    );
+    assert_eq!(source.requested_area.kind, old_source.requested_area.kind);
+    assert_eq!(source.resolved_assets[0].etag.as_deref(), Some("\"v2\""));
+    let tail: Vec<&str> = source.transformations.iter().map(String::as_str).collect();
+    assert_eq!(
+        tail,
+        [
+            carto_catalog::KEPT_INTERSECTING_AREA,
+            &format!("refreshed from release v1 (plan {})", old_source.plan_id),
+            "kept your values for 3 features",
+            "kept column class for provider column kind",
+        ]
+    );
+    let after = (rows.clone(), new.clone(), source.clone());
+    // Undo restores the old table, rows, overrides and source exactly.
+    f.s.undo().unwrap();
+    assert_eq!(f.s.describe_layer(&f.layer).unwrap().table, old_table);
+    assert_eq!(rows_by_key(&f.s, &f.layer), old_rows);
+    assert_eq!(overrides(&f.s, &f.layer), old_overrides);
+    assert_eq!(
+        f.s.layer_source(&f.layer).unwrap().unwrap().snapshot,
+        old_source
+    );
+    assert_eq!(f.s.style_json(&f.layer).unwrap(), style);
+    // Redo re-applies it.
+    f.s.redo().unwrap();
+    assert_eq!(
+        (
+            rows_by_key(&f.s, &f.layer),
+            overrides(&f.s, &f.layer),
+            f.s.layer_source(&f.layer).unwrap().unwrap().snapshot
+        ),
+        after
+    );
+    // Save and reopen keep the new snapshot and rows.
+    let package = f._dir.path().join("refresh.bcarto");
+    f.s.save_package(&package).unwrap();
+    let reopened = Session::open_package(&package).unwrap();
+    assert_eq!(
+        reopened.layer_source(&f.layer).unwrap().unwrap().snapshot,
+        source
+    );
+    assert_eq!(rows_by_key(&reopened, &f.layer), rows);
+}
+
+#[test]
+fn refresh_apply_take_theirs_takes_the_new_values() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let p = preview(&mut f);
+    let outcome =
+        f.s.apply_refresh(RefreshApplyRequest {
+            refresh_id: p.refresh_id,
+            edits: EditPolicy::TakeTheirs,
+            mapping: None,
+        })
+        .unwrap();
+    assert!(outcome.kept.is_empty());
+    let rows = rows_by_key(&f.s, &f.layer);
+    assert_eq!(rows["D"], json!(["Dunmore", 80, "hamlet", 10.05]));
+    assert_eq!(rows["A"], json!(["Alder", 1300, "town", 10.01]));
+    assert_eq!(rows["B"][3], json!(10.022));
+    assert!(
+        !outcome
+            .snapshot
+            .transformations
+            .iter()
+            .any(|t| t.starts_with("kept your values"))
+    );
+    let _ = f.d_rowid;
+}
+
+#[test]
+fn refresh_stale_preview_and_missing_columns_change_nothing() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    // A data edit between preview and apply: refused, nothing changes.
+    let p = preview(&mut f);
+    f.s.set_column(&f.layer, "population", "population + 1")
+        .unwrap();
+    let before = f.s.project_json().unwrap();
+    let rows = rows_by_key(&f.s, &f.layer);
+    let error =
+        f.s.apply_refresh(RefreshApplyRequest {
+            refresh_id: p.refresh_id.clone(),
+            edits: EditPolicy::KeepMine,
+            mapping: None,
+        })
+        .unwrap_err();
+    let SessionError::Validation(problems) = &error else {
+        panic!("{error}")
+    };
+    assert_eq!(
+        (problems[0].path.as_str(), problems[0].code.as_str()),
+        ("/layer_id", "stale")
+    );
+    assert_eq!(f.s.project_json().unwrap(), before);
+    assert_eq!(rows_by_key(&f.s, &f.layer), rows);
+    // The stale preview is gone: its id is no longer staged.
+    let error =
+        f.s.apply_refresh(RefreshApplyRequest {
+            refresh_id: p.refresh_id,
+            edits: EditPolicy::KeepMine,
+            mapping: None,
+        })
+        .unwrap_err();
+    let SessionError::Validation(problems) = &error else {
+        panic!("{error}")
+    };
+    assert_eq!(problems[0].code, "stale_preview");
+    // A style naming `class`, mapped away from `kind`: missing_columns.
+    let mut style: carto_core::VectorStyle =
+        serde_json::from_str(&f.s.style_json(&f.layer).unwrap()).unwrap();
+    style.rules[0].filter = Some("class <> 'hamlet'".into());
+    f.s.set_style(&f.layer, style).unwrap();
+    let p = preview(&mut f);
+    assert!(p.applicable, "class is renamed, not dropped");
+    // Map class to name instead: refused, a mapped column keeps its type
+    // and the name column has its own; a dropped class blocks.
+    let error =
+        f.s.apply_refresh(RefreshApplyRequest {
+            refresh_id: p.refresh_id.clone(),
+            edits: EditPolicy::KeepMine,
+            mapping: Some(vec![RefreshMappingChoice {
+                from: "class".into(),
+                to: "name".into(),
+            }]),
+        })
+        .unwrap_err();
+    let SessionError::Validation(problems) = &error else {
+        panic!("{error}")
+    };
+    assert_eq!(problems[0].code, "ambiguous_mapping");
+    // A served release without `kind` at all: class is dropped and the
+    // style's filter names it.
+    let mut doc: Value = serde_json::from_slice(&mutated()).unwrap();
+    for feature in doc["features"].as_array_mut().unwrap() {
+        feature["properties"]
+            .as_object_mut()
+            .unwrap()
+            .remove("kind");
+    }
+    serve(&server, serde_json::to_vec(&doc).unwrap(), "\"v3\"");
+    let p = preview(&mut f);
+    assert!(!p.applicable);
+    assert_eq!(p.blockers[0].code, "missing_columns");
+    assert_eq!(p.references[0].column, "class");
+    assert_eq!(p.references[0].place, "style");
+    let class = p.schema.mapping.iter().find(|m| m.from == "class").unwrap();
+    assert_eq!(class.kind, "dropped");
+    assert!(
+        class
+            .evidence
+            .as_deref()
+            .unwrap()
+            .contains("under either edits policy, even a column you made")
+    );
+    let before = f.s.project_json().unwrap();
+    let error =
+        f.s.apply_refresh(RefreshApplyRequest {
+            refresh_id: p.refresh_id,
+            edits: EditPolicy::KeepMine,
+            mapping: None,
+        })
+        .unwrap_err();
+    let SessionError::Validation(problems) = &error else {
+        panic!("{error}")
+    };
+    assert_eq!(
+        (problems[0].path.as_str(), problems[0].code.as_str()),
+        ("/mapping", "missing_columns")
+    );
+    assert_eq!(f.s.project_json().unwrap(), before);
+}
+
+#[test]
+fn refresh_cancel_at_each_stage_stages_nothing() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let before = f.s.project_json().unwrap();
+    for stage in [
+        Stage::ResolveRelease,
+        Stage::Download,
+        Stage::Verify,
+        Stage::ClipWrite,
+    ] {
+        let job = Arc::new(OnceLock::<String>::new());
+        let registry = f.s.jobs();
+        let hook_job = job.clone();
+        let opts = AcquisitionOptions {
+            staging_dir: Some(f.staging.path().to_path_buf()),
+            stage_hook: Some(Arc::new(move |at| {
+                if at == stage
+                    && let Some(id) = hook_job.get()
+                {
+                    assert!(registry.cancel(id).unwrap());
+                }
+            })),
+            ..AcquisitionOptions::default()
+        };
+        let snapshot =
+            f.s.begin_refresh_preview(&f.layer, JobRequest::default(), opts)
+                .unwrap()
+                .into_new()
+                .unwrap();
+        job.set(snapshot.job_id().to_string()).unwrap();
+        let error = snapshot.prepare().unwrap_err();
+        assert!(
+            matches!(error, SessionError::Cancelled),
+            "{stage:?}: {error}"
+        );
+        assert_eq!(f.s.staged_refresh_preview(), None, "{stage:?}");
+        assert_eq!(f.s.project_json().unwrap(), before, "{stage:?}");
+        assert_eq!(
+            f.s.job_record(job.get().unwrap()).unwrap().state,
+            JobState::Cancelled
+        );
+        assert!(
+            std::fs::read_dir(f.staging.path())
+                .unwrap()
+                .next()
+                .is_none()
+        );
+    }
+    // Cancelled after compare, before staging: nothing is staged.
+    let snapshot =
+        f.s.begin_refresh_preview(&f.layer, JobRequest::default(), options(&f.staging))
+            .unwrap()
+            .into_new()
+            .unwrap();
+    let id = snapshot.job_id().to_string();
+    let prepared = snapshot.prepare().unwrap();
+    assert_eq!(prepared.preview().counts.added, 1);
+    assert!(f.s.cancel_job(&id).unwrap());
+    assert!(matches!(
+        f.s.stage_refresh(prepared).unwrap_err(),
+        SessionError::Cancelled
+    ));
+    assert_eq!(f.s.staged_refresh_preview(), None);
+    // Closing the document cancels a preview being prepared.
+    let snapshot =
+        f.s.begin_refresh_preview(&f.layer, JobRequest::default(), options(&f.staging))
+            .unwrap()
+            .into_new()
+            .unwrap();
+    assert_eq!(f.s.cancel_acquisitions(), 1);
+    assert!(matches!(
+        snapshot.prepare().unwrap_err(),
+        SessionError::Cancelled
+    ));
+    assert_eq!(f.s.project_json().unwrap(), before);
+}
+
+#[test]
+fn refresh_pinned_digest_with_changed_bytes_fails_verify() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    // The pack pins v1's SHA-256: the mutated bytes cannot pass as v1.
+    f.s.set_catalog_fixture_base_url(Some(&server.base_url()))
+        .unwrap();
+    let before = f.s.project_json().unwrap();
+    let error =
+        f.s.run_refresh_preview(&f.layer, JobRequest::default(), options(&f.staging))
+            .err()
+            .expect("refused");
+    assert!(
+        matches!(
+            error,
+            SessionError::Acquisition(AcquisitionFailure::Verify { .. })
+        ),
+        "{error}"
+    );
+    assert_eq!(f.s.staged_refresh_preview(), None);
+    assert_eq!(f.s.project_json().unwrap(), before);
+}
+
+#[test]
+fn refresh_refuses_a_layer_without_a_source_or_a_key() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let local = f.s.list_layers()[0].id.clone();
+    let error =
+        f.s.begin_refresh_preview(&local, JobRequest::default(), options(&f.staging))
+            .err()
+            .expect("refused");
+    let SessionError::Validation(problems) = &error else {
+        panic!("{error}")
+    };
+    assert_eq!(problems[0].code, "no_source");
+    // A dataset without a feature key: refused, never matched by name.
+    let id: carto_core::LayerId = f.layer.parse().unwrap();
+    let mut project = f.s.project().clone();
+    let layer = project.layer_mut(id).unwrap();
+    let Some(carto_core::LayerSource::Catalog { snapshot }) = &mut layer.source else {
+        panic!("a catalog layer")
+    };
+    snapshot["feature_key"] = Value::Null;
+    let json = serde_json::to_string(&project).unwrap();
+    f.s.load_project_json(&json).unwrap();
+    let error =
+        f.s.begin_refresh_preview(&f.layer, JobRequest::default(), options(&f.staging))
+            .err()
+            .expect("refused");
+    let SessionError::Validation(problems) = &error else {
+        panic!("{error}")
+    };
+    assert_eq!(
+        (problems[0].path.as_str(), problems[0].code.as_str()),
+        ("/layer_id", "no_feature_key")
+    );
+}
+
+#[test]
+fn refresh_preview_blocks_a_changed_geometry_column_and_discard_frees_it() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let p = preview(&mut f);
+    assert!(p.applicable);
+    // The preview's blockers come from the same check apply runs: a new
+    // release whose geometry column is not the layer's blocks it there
+    // already (the importer names it `geom`, so it is checked directly).
+    let codes = |geometry: &str| -> Vec<String> {
+        super::refresh::blockers_for_parts(&p.schema, &p.references, geometry)
+            .into_iter()
+            .map(|b| b.code)
+            .collect()
+    };
+    assert!(codes(&p.schema.geometry_column).is_empty());
+    assert_eq!(codes("the_geom"), ["geometry_column_changed"]);
+    let staged = |f: &Fixture| {
+        std::fs::read_dir(f.staging.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("carto-refresh-")
+            })
+            .count()
+    };
+    assert_eq!(staged(&f), 1, "the preview keeps its staging");
+    // Another id discards nothing; the staged id drops the preview and its
+    // staging, and changes nothing in the document.
+    let before = f.s.project_json().unwrap();
+    assert!(!f.s.discard_staged_refresh(Some("not-this-one")));
+    assert!(f.s.staged_refresh_preview().is_some());
+    assert!(f.s.discard_staged_refresh(Some(&p.refresh_id)));
+    assert_eq!(f.s.staged_refresh_preview(), None);
+    assert_eq!(staged(&f), 0, "the staging is removed");
+    assert_eq!(f.s.project_json().unwrap(), before);
+    assert!(!f.s.discard_staged_refresh(None));
+}

@@ -912,6 +912,7 @@ fn pending_rows_are_reported_by_owner() {
 /// (edit, inspection). Every other available edit needs an inspect row of
 /// its own `domain.object`.
 const INSPECTED_BY: &[(&str, &str)] = &[
+    ("catalog.refresh.apply", "catalog.source.describe"),
     ("data.join.apply", "data.layer.describe"),
     ("data.raster.import", "layer.tree.list"),
     ("data.raster_url.import", "layer.tree.list"),

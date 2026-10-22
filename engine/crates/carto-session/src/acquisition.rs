@@ -589,7 +589,9 @@ impl Session {
             .list()
             .into_iter()
             .filter(|r| {
-                r.operation_id.as_deref() == Some(ACQUISITION_OPERATION) && !r.state.is_terminal()
+                [Some(ACQUISITION_OPERATION), Some(REFRESH_PREVIEW_OPERATION)]
+                    .contains(&r.operation_id.as_deref())
+                    && !r.state.is_terminal()
             })
             .map(|r| r.id.to_string())
             .collect();
@@ -1340,3 +1342,15 @@ impl Sleeper for CancellableSleep {
         }
     }
 }
+
+// Refresh a catalog layer with a preview (#360).
+mod refresh;
+pub use refresh::{
+    EditPolicy, PreparedRefresh, REFRESH_APPLY_OPERATION, REFRESH_COMPARE_STAGE,
+    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshApplyRequest, RefreshAttributeChange,
+    RefreshBlocker, RefreshChange, RefreshColumnMapping, RefreshCounts, RefreshEdits,
+    RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
+    RefreshSchema, RefreshSnapshot,
+};
+#[cfg(test)]
+mod refresh_tests;

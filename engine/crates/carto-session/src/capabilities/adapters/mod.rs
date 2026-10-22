@@ -25,6 +25,7 @@ mod offline;
 pub(crate) mod output;
 mod policy;
 mod proposal;
+mod refresh;
 mod render;
 #[cfg(test)]
 mod shared_tests;
@@ -56,4 +57,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     catalog::HANDLERS,
     layer_source::HANDLERS,
     offline::HANDLERS,
+    refresh::HANDLERS,
 ];

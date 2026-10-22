@@ -65,7 +65,8 @@ struct ManifestFixtureTests {
     ///   (`agent.eval_task.check task`), a change-set step's `arguments`, which are
     ///   another row's (`agent.changeset.begin steps`, #44, and `agent.proposal.begin steps`, #501);
     /// - arrays of free-form objects: a terrain import's local sources
-    ///   (`terrain.layer.import sources`, #328).
+    ///   (`terrain.layer.import sources`, #328) and a catalog refresh's column
+    ///   mapping overrides (`catalog.refresh.apply mapping`, #360).
     ///
     /// Typed surrounding fields remain available when one nested field falls back.
     /// Every other `$defs` tree, the terrain pipeline, node and input unions, the vector
@@ -79,6 +80,7 @@ struct ManifestFixtureTests {
         "agent.eval_task.check task",
         "agent.proposal.begin steps",
         "agent.reference.query conversation_refs",
+        "catalog.refresh.apply mapping",
         "host.context.set context",
         "layer.style.set_patch patch",
         "style.raster.set style",

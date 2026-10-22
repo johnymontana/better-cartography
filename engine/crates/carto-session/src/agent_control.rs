@@ -1036,6 +1036,11 @@ const SAFE_JOBS: &[&str] = &[
     // #359 is the same job shape (read cancellation, Stop at every stage and
     // byte, private staging, one History publication); Download approval.
     "catalog.offline.run",
+    // #360 registers its preview the same way (read cancellation, Stop at
+    // every stage), stages off-document, and publishes the apply through
+    // History's commit control; Download approval is still required.
+    "catalog.refresh.preview",
+    "catalog.refresh.apply",
 ];
 
 #[cfg(test)]

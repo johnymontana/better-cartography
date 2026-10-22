@@ -8,6 +8,9 @@ import Foundation
 /// Byte counts are the engine's; an unknown total stays unknown.
 struct NetworkJobPresentation: Equatable {
     static let operationID = "catalog.acquisition.run"
+    /// The network jobs the pill and the job model follow: the acquisition
+    /// and a catalog refresh preview (#360).
+    static let operationIDs: Set<String> = ["catalog.acquisition.run", "catalog.refresh.preview"]
 
     /// "Adding Places".
     let title: String
@@ -32,6 +35,7 @@ struct NetworkJobPresentation: Equatable {
         case "verify": "Verifying schema, CRS and feature counts"
         case "clip_write": "Keeping features in the area · writing working copy"
         case "add_layer": "Adding layer to the map"
+        case "compare": "Comparing with your layer"
         default: stage
         }
     }
@@ -42,7 +46,7 @@ struct NetworkJobPresentation: Equatable {
 
     /// `nil` for a job that is not a catalog acquisition.
     init?(record: JobRecord, stages: [String]) {
-        guard record.operationId == Self.operationID else { return nil }
+        guard let operation = record.operationId, Self.operationIDs.contains(operation) else { return nil }
         title = record.label
         state = record.state
         let stage = record.progress?.stage
@@ -74,7 +78,7 @@ struct NetworkJobPresentation: Equatable {
                 progress = nil
             }
         case .completed:
-            detail = "Added to the map"
+            detail = operation == Self.operationID ? "Added to the map" : "Preview ready · nothing changed yet"
             systemImage = "checkmark.circle"
             progress = nil
         case .cancelled:

@@ -1957,12 +1957,16 @@ impl Command for SetLayerScaleRange {
     }
 }
 
-/// Replace a layer's source record (`Layer::source`, written `provenance`):
-/// Prepare Offline (#359) records the pinned copies of its source files on
-/// the catalog snapshot, and refresh (#360) records a new snapshot. `old` is
-/// what the caller read when it prepared the change; apply refuses a layer
-/// whose record is no longer `old`, so a stale preparation cannot overwrite
-/// a newer record. One layer, the tree facet: no rows change.
+/// Replace a layer's source record (`Layer::source`, written `provenance`)
+/// and nothing else: Prepare Offline (#359) records the pinned copies of its
+/// source files on the catalog snapshot. `old` is what the caller read when
+/// it prepared the change; apply refuses a layer whose record is no longer
+/// `old`, so a stale preparation cannot overwrite a newer record. One layer,
+/// the tree facet: no rows change.
+///
+/// A refresh (#360) replaces the record together with the layer's table and
+/// label overrides in one Undo step; that is [`SetLayerSource`], whose record
+/// half is this command, with the same guard and error.
 #[derive(Debug)]
 pub struct SetLayerProvenance {
     pub layer: LayerId,
@@ -3474,3 +3478,7 @@ mod tests {
 
 mod terrain;
 pub use terrain::{ApplyTerrainEdit, SetTerrainPreset};
+
+// Refresh a catalog layer (#360): its table, source record and overrides in one step.
+mod layer_source;
+pub use layer_source::SetLayerSource;

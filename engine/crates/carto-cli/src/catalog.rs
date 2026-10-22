@@ -1,4 +1,4 @@
-//! `carto catalog search|describe|plan|add|connect|connections|disconnect`
+//! `carto catalog search|describe|plan|add|connect|connections|disconnect|refresh`
 //! (#51, #336, #338, ADR 0014): the data
 //! catalog over the descriptors bundled with the engine. Search, describe
 //! and plan are offline inspections: nothing is sent, nothing is saved, and
@@ -276,6 +276,43 @@ pub(crate) enum CatalogAction {
         #[arg(long, hide = true)]
         terrain_tiles_base_url: Option<String>,
     },
+    /// Preview refreshing a layer added from the catalog (#360): fetch the
+    /// current snapshot of the same request and compare it with the layer
+    /// by its feature key. Prints `job <id>`, the stages, then
+    /// `release <from> -> <to> (same|new)`, `added <n>`, `removed <n>`,
+    /// `changed <n> (attributes <n>, geometry <n>)`, `unchanged <n>`,
+    /// `ambiguous <n>`, `unkeyed live <n> candidate <n>`, one `column …`
+    /// line per schema change, `edits unknown: <reason>`, one `edited <key>`
+    /// line per changed feature, one `reference <column> in <where>` line
+    /// per style or label expression a dropped column breaks, the label
+    /// overrides kept and lost, and any `blocker <code>: <reason>`. Saves
+    /// nothing unless --apply, which applies it as one Undo step, prints
+    /// `refreshed <layer_id> table <table>` and saves once; a preview that
+    /// cannot be applied exits 1 with its blockers.
+    Refresh {
+        package: PathBuf,
+        layer: String,
+        #[arg(long)]
+        apply: bool,
+        /// Keep your values for changed features (the default).
+        #[arg(long, conflicts_with = "take_theirs")]
+        keep_my_edits: bool,
+        /// Take the new release's values for changed features.
+        #[arg(long)]
+        take_theirs: bool,
+        /// Read layer column FROM from the new release's column TO (same
+        /// type), overriding the proposed mapping; repeatable.
+        #[arg(long = "map", value_name = "FROM=TO")]
+        map: Vec<String>,
+        /// Print `{"preview": <RefreshPreview>}`, with --apply also
+        /// `"outcome": <RefreshOutcome>`, instead of the lines.
+        #[arg(long)]
+        json: bool,
+        /// Plan from the loopback fixture pack served at this URL as well;
+        /// for testing.
+        #[arg(long, hide = true)]
+        fixture_base_url: Option<String>,
+    },
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -296,6 +333,10 @@ pub(crate) fn run(action: CatalogAction, events: bool) -> Result<()> {
     if let CatalogAction::Add { .. } = action {
         let print: Sink = Arc::new(|line: String| println!("{line}"));
         return add(action, crate::open_cli_session, events, print);
+    }
+    if let CatalogAction::Refresh { .. } = action {
+        let print: Sink = Arc::new(|line: String| println!("{line}"));
+        return refresh(action, crate::open_cli_session, events, print);
     }
     for line in lines(action, crate::open_cli_session)? {
         println!("{line}");
@@ -372,7 +413,12 @@ impl StageLines {
 impl JobObserver for StageLines {
     fn job_event(&self, event: &JobEvent) {
         let job = &event.job;
-        if job.operation_id.as_deref() != Some(carto_session::ACQUISITION_OPERATION) {
+        if ![
+            Some(carto_session::ACQUISITION_OPERATION),
+            Some(carto_session::REFRESH_PREVIEW_OPERATION),
+        ]
+        .contains(&job.operation_id.as_deref())
+        {
             return;
         }
         {
@@ -732,6 +778,17 @@ pub(crate) fn lines(
             crate::save_cli_session(&mut session, &package, false)?;
             Ok(out)
         }
+        refresh_action @ CatalogAction::Refresh { .. } => {
+            let collected = Arc::new(Mutex::new(Vec::new()));
+            let into = collected.clone();
+            refresh(
+                refresh_action,
+                open,
+                false,
+                Arc::new(move |line| into.lock().unwrap().push(line)),
+            )?;
+            Ok(std::mem::take(&mut *collected.lock().unwrap()))
+        }
     }
 }
 
@@ -847,6 +904,185 @@ fn prepare_offline_lines(o: &carto_session::OfflineOutcome) -> Vec<String> {
             .as_ref()
             .map_or_else(|| "unknown".to_string(), bounds_text)
     ));
+    out
+}
+
+/// `carto catalog refresh`.
+pub(crate) fn refresh(
+    action: CatalogAction,
+    open: impl Fn(&Path) -> Result<Session>,
+    events: bool,
+    sink: Sink,
+) -> Result<()> {
+    let CatalogAction::Refresh {
+        package,
+        layer,
+        apply,
+        keep_my_edits: _,
+        take_theirs,
+        map,
+        json,
+        fixture_base_url,
+    } = action
+    else {
+        unreachable!("refresh runs CatalogAction::Refresh")
+    };
+    let mapping = map
+        .iter()
+        .map(|pair| match pair.split_once('=') {
+            Some((from, to)) if !from.is_empty() && !to.is_empty() => {
+                Ok(carto_session::RefreshMappingChoice {
+                    from: from.into(),
+                    to: to.into(),
+                })
+            }
+            _ => bail!("--map takes FROM=TO, not {pair}"),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut session = open(&package)?;
+    if let Some(url) = &fixture_base_url {
+        session
+            .set_catalog_fixture_base_url(Some(url))
+            .context("adding the fixture provider")?;
+    }
+    load_credentials(&mut session)?;
+    let stages = Arc::new(StageLines {
+        sink: sink.clone(),
+        current: Mutex::new(None),
+        job: Mutex::new(None),
+    });
+    if !json {
+        session.set_job_observer(Some(stages.clone()));
+    }
+    let result =
+        session.run_refresh_preview(&layer, JobRequest::default(), AcquisitionOptions::default());
+    session.set_job_observer(None);
+    stages.flush();
+    let preview = match result {
+        Err(SessionError::LayerNotFound(_)) => bail!("no layer {layer}"),
+        other => match other.context("previewing the refresh")? {
+            Started::New(preview) => preview,
+            Started::Existing(record) => bail!("job {} already ran", record.id),
+        },
+    };
+    if !json {
+        for line in refresh_lines(&preview) {
+            sink(line);
+        }
+    }
+    if !apply {
+        if json {
+            sink(serde_json::to_string(
+                &serde_json::json!({"preview": preview}),
+            )?);
+        }
+        return Ok(());
+    }
+    if !preview.applicable && mapping.is_empty() {
+        let reasons: Vec<&str> = preview.blockers.iter().map(|b| b.reason.as_str()).collect();
+        bail!("the refresh cannot be applied: {}", reasons.join("; "));
+    }
+    let outcome = session
+        .apply_refresh(carto_session::RefreshApplyRequest {
+            refresh_id: preview.refresh_id.clone(),
+            edits: if take_theirs {
+                carto_session::EditPolicy::TakeTheirs
+            } else {
+                carto_session::EditPolicy::KeepMine
+            },
+            mapping: (!mapping.is_empty()).then_some(mapping),
+        })
+        .context("applying the refresh")?;
+    if json {
+        sink(serde_json::to_string(
+            &serde_json::json!({"preview": preview, "outcome": outcome}),
+        )?);
+    } else {
+        sink(format!(
+            "refreshed {} table {}",
+            outcome.layer_id, outcome.table
+        ));
+    }
+    crate::save_cli_session(&mut session, &package, events)?;
+    Ok(())
+}
+
+/// A refresh preview's lines; see [`CatalogAction::Refresh`].
+fn refresh_lines(p: &carto_session::RefreshPreview) -> Vec<String> {
+    let c = &p.counts;
+    let mut out = vec![
+        format!(
+            "release {} -> {} ({})",
+            p.from_release.id,
+            p.to_release.id,
+            if p.same_release { "same" } else { "new" }
+        ),
+        format!("added {}", c.added),
+        format!("removed {}", c.removed),
+        format!(
+            "changed {} (attributes {}, geometry {})",
+            c.changed, c.changed_attributes, c.changed_geometry
+        ),
+        format!("unchanged {}", c.unchanged),
+        format!("ambiguous {}", c.ambiguous),
+        format!(
+            "unkeyed live {} candidate {}",
+            c.unkeyed_live, c.unkeyed_candidate
+        ),
+    ];
+    for m in &p.schema.mapping {
+        match (m.kind.as_str(), &m.to) {
+            ("same", _) => {}
+            ("renamed", Some(to)) => out.push(format!(
+                "column {} renamed -> {to} ({})",
+                m.from,
+                if m.evidence.as_deref() == Some("chosen") {
+                    "chosen"
+                } else {
+                    "proposed"
+                }
+            )),
+            ("type_changed", _) => out.push(format!(
+                "column {} type {} -> {}",
+                m.from,
+                m.data_type_from,
+                m.data_type_to.as_deref().unwrap_or("?")
+            )),
+            _ => out.push(format!(
+                "column {} dropped (removed under either edits policy; Undo restores it)",
+                m.from
+            )),
+        }
+    }
+    for a in &p.schema.added {
+        out.push(format!("column {} added {}", a.name, a.data_type));
+    }
+    out.push(format!("edits {}: {}", p.edits.detection, p.edits.reason));
+    for change in &p.changed {
+        let mut what: Vec<&str> = change
+            .attributes
+            .iter()
+            .map(|a| a.column.as_str())
+            .collect();
+        if change.geometry_changed {
+            what.insert(0, "geometry");
+        }
+        out.push(format!("edited {} ({})", change.key, what.join(", ")));
+    }
+    for r in &p.references {
+        out.push(format!(
+            "reference {} in {}: {}",
+            r.column, r.place, r.expression
+        ));
+    }
+    out.push(format!(
+        "label overrides kept {} lost {}",
+        p.label_overrides.kept,
+        p.label_overrides.lost.len()
+    ));
+    for b in &p.blockers {
+        out.push(format!("blocker {}: {}", b.code, b.reason));
+    }
     out
 }
 
@@ -1520,6 +1756,137 @@ mod tests {
 
         // Nothing was written to the package.
         assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn catalog_cli_refresh_prints_the_preview_and_applies_once() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        server.set_resource(
+            carto_session::FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("m.bcarto");
+        let mut s = Session::new("Catalog");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let base = server.base_url();
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+        let out = lines(
+            action(&["add", p, "fixture.places", "--fixture-base-url", &base]),
+            open,
+        )
+        .unwrap();
+        let layer = out
+            .last()
+            .unwrap()
+            .strip_prefix("added ")
+            .unwrap()
+            .to_string();
+        // D's name edited by hand, saved.
+        let mut s = open(&package).unwrap();
+        s.set_column(
+            &layer,
+            "name",
+            "CASE WHEN id = 'D' THEN 'Dunmore Edited' ELSE name END",
+        )
+        .unwrap();
+        s.save_package(&package).unwrap();
+        let saved = std::fs::read(package.join("project.json")).unwrap();
+        // The preview: stages, counts, the edited feature; nothing saved.
+        let out = lines(
+            action(&["refresh", p, &layer, "--fixture-base-url", &base]),
+            open,
+        )
+        .unwrap();
+        assert!(out[0].starts_with("job "), "{out:?}");
+        let edits = "edits unknown: this build keeps no per-feature edit history and no copy of \
+                     the rows first delivered, so a hand edit cannot be told from a provider \
+                     update: every changed feature is listed";
+        assert_eq!(
+            out[1..],
+            [
+                "stage resolve_release",
+                "stage download 1230/1230 bytes",
+                "stage verify",
+                "stage clip_write",
+                "stage compare",
+                "release v1 -> v1 (same)",
+                "added 0",
+                "removed 0",
+                "changed 1 (attributes 1, geometry 0)",
+                "unchanged 3",
+                "ambiguous 1",
+                "unkeyed live 1 candidate 1",
+                edits,
+                "edited D (name)",
+                "label overrides kept 0 lost 0",
+            ],
+            "{out:?}"
+        );
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), saved);
+        // --json prints the engine's preview.
+        let json_out = lines(
+            action(&["refresh", p, &layer, "--json", "--fixture-base-url", &base]),
+            open,
+        )
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json_out[0]).unwrap();
+        assert_eq!(v["preview"]["counts"]["changed"], 1);
+        assert!(v.get("outcome").is_none());
+        // --apply keeps the edit, saves once, one Undo step.
+        let out = lines(
+            action(&["refresh", p, &layer, "--apply", "--fixture-base-url", &base]),
+            open,
+        )
+        .unwrap();
+        let last = out.last().unwrap();
+        let reopened = open(&package).unwrap();
+        let table = reopened.describe_layer(&layer).unwrap().table;
+        assert_eq!(last, &format!("refreshed {layer} table {table}"));
+        let names = reopened
+            .database()
+            .unwrap()
+            .query_json(&format!("SELECT name FROM \"{table}\" WHERE id = 'D'"))
+            .unwrap();
+        assert_eq!(names, [r#"{"name":"Dunmore Edited"}"#]);
+        let source = reopened.layer_source(&layer).unwrap().unwrap().snapshot;
+        assert!(
+            source
+                .transformations
+                .iter()
+                .any(|t| t == "kept your values for 1 features"),
+            "{source:?}"
+        );
+        // The parser refuses both edit flags; a bad --map and an unknown
+        // layer are refused before anything runs.
+        assert!(
+            Cli::try_parse_from([
+                "carto",
+                "catalog",
+                "refresh",
+                p,
+                &layer,
+                "--take-theirs",
+                "--keep-my-edits",
+            ])
+            .is_err()
+        );
+        let error = lines(action(&["refresh", p, &layer, "--map", "class"]), open).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("--map takes FROM=TO"),
+            "{error:#}"
+        );
+        let error = lines(action(&["refresh", p, "nope"]), open).unwrap_err();
+        assert!(format!("{error:#}").contains("no layer nope"), "{error:#}");
     }
 
     #[test]
