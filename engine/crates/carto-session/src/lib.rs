@@ -11750,3 +11750,14 @@ pub use acquisition::{
     RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
     RefreshSchema, RefreshSnapshot,
 };
+
+// #318: replace or relink a terrain layer's DEM, list the conflicts, and
+// prepare remote terrain offline.
+mod terrain_source;
+pub use terrain_source::{
+    MaterialisedTerrainFile, PreparedTerrainOffline, PreparedTerrainSource, RETOUCH_NOTE,
+    TERRAIN_OFFLINE_OPERATION, TERRAIN_SOURCE_LINK_OPERATION, TERRAIN_SOURCE_SET_OPERATION,
+    TerrainConflictCode, TerrainLinkMode, TerrainOfflineOptions, TerrainOfflineOutcome,
+    TerrainOfflineSnapshot, TerrainReplacementSpec, TerrainSourceConflict, TerrainSourceConflicts,
+    TerrainSourceFacts, TerrainSourceOutcome, TerrainSourceSnapshot,
+};

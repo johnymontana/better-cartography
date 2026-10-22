@@ -3586,3 +3586,6 @@ mod refresh;
 
 // Suggested basemap: recipe list, plan and run, as JSON text (#361).
 mod recipe;
+
+// Terrain source replace, relink, conflicts and offline, as JSON text (#318).
+mod terrain_source;

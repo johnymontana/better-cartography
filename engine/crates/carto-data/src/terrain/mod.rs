@@ -18,8 +18,10 @@ mod projection;
 mod provider;
 mod range_vsi;
 mod terrain_png;
+pub use bounds::{horizontal_crs_label, same_horizontal_crs};
 pub use terrain_png::{
-    TerrariumMosaic, TerrariumTile, decode_terrarium_tile, write_terrarium_mosaic,
+    TerrariumMosaic, TerrariumTile, decode_terrain_tile, decode_terrarium_tile,
+    write_terrarium_mosaic,
 };
 mod util;
 pub mod vector_masks;

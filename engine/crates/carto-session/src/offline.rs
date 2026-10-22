@@ -514,7 +514,7 @@ fn terrain_readiness(document: &TerrainDocument) -> (OfflineState, Vec<String>) 
 /// The lon/lat envelope of a terrain document's processing grid, its edge
 /// sampled so a projected grid's bowed edge is inside it; `None` without a
 /// grid or when it does not map to lon/lat.
-fn terrain_extent(document: &TerrainDocument) -> Option<GeographicBounds> {
+pub(crate) fn terrain_extent(document: &TerrainDocument) -> Option<GeographicBounds> {
     let grid = &document.processing.as_ref()?.grid;
     let (w, h) = (
         grid.width as f64 * grid.resolution_m,

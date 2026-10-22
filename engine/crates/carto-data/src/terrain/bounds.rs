@@ -21,6 +21,38 @@ fn reference(definition: &str) -> Result<SpatialRef> {
     Ok(srs)
 }
 
+/// Whether two horizontal CRS definitions name the same CRS (GDAL's
+/// `OSRIsSame`, traditional axis order), so `EPSG:2056` and its WKT agree.
+/// An unreadable definition is never the same as anything (#318's source
+/// conflict listing).
+pub fn same_horizontal_crs(a: &carto_core::Crs, b: &carto_core::Crs) -> bool {
+    if a == b {
+        return true;
+    }
+    match (
+        reference(&a.to_auth_string()),
+        reference(&b.to_auth_string()),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// A short name for a horizontal CRS: `EPSG:2056` for a definition GDAL
+/// identifies, else the definition as recorded.
+pub fn horizontal_crs_label(crs: &carto_core::Crs) -> String {
+    if let carto_core::Crs::Epsg { .. } = crs {
+        return crs.to_auth_string();
+    }
+    if let Ok(mut srs) = reference(&crs.to_auth_string())
+        && srs.auto_identify_epsg().is_ok()
+        && let (Some(name), Ok(code)) = (srs.auth_name(), srs.auth_code())
+    {
+        return format!("{name}:{code}");
+    }
+    crs.to_auth_string()
+}
+
 /// Fit the durable processing rectangle without opening any elevation source,
 /// dependency manifest, mask, or worker cache. This is a sampled navigation fit,
 /// not a coverage proof or a replacement for the pinned display operation.

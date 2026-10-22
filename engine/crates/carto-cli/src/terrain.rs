@@ -10,6 +10,7 @@ use clap::{Args, Subcommand, ValueEnum};
 mod authoring;
 mod classes;
 mod contours;
+mod source;
 
 #[derive(Subcommand)]
 pub enum TerrainAction {
@@ -29,6 +30,8 @@ pub enum TerrainAction {
     Presets,
     /// Edit a terrain document through shared commands; successful edits save once.
     Project(authoring::ProjectArgs),
+    /// Replace or relink a terrain layer's DEM, list conflicts, prepare offline.
+    Source(source::SourceArgs),
 }
 
 #[derive(Args)]
@@ -184,6 +187,7 @@ pub fn run(action: TerrainAction, events: bool) -> Result<()> {
             return Ok(());
         }
         TerrainAction::Project(args) => return authoring::run(args, events),
+        TerrainAction::Source(args) => return source::run(args, events),
     };
     let (request, stats) = args.request()?;
     // Inspection has a deliberately small job budget, including reserved native
