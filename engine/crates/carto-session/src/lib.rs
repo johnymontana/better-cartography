@@ -11718,7 +11718,7 @@ mod offline;
 pub use acquisition::{
     OFFLINE_OPERATION, OfflineOutcome, OfflineSnapshot, PinnedAssetReport, PreparedOffline,
 };
-pub use carto_catalog::{GeographicBounds, PinnedCopy};
+pub use carto_catalog::PinnedCopy;
 pub use offline::{
     BytesEstimate, LayerOfflineReadiness, OfflineGap, OfflineGapCode, OfflineReadinessReport,
     OfflineState, SourcePinning,
