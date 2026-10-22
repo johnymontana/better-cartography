@@ -532,6 +532,7 @@ impl Client<'_> {
                 etag,
                 last_modified,
                 bbox: None,
+                pinned: None,
             },
         })
     }

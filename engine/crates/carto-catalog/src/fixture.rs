@@ -150,6 +150,7 @@ impl FixtureProvider {
                 etag: None,
                 last_modified: None,
                 bbox: None,
+                pinned: None,
             }],
             Some(FIXTURE_FEATURE_COUNT),
         )

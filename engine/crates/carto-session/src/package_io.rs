@@ -61,6 +61,28 @@ pub(crate) fn inventory(project: &Project) -> Result<Vec<ManagedTerrainFile>, Se
                 LayerKind::Group { children } => visit(children, files)?,
                 _ => {}
             }
+            // A catalog layer's source files pinned by Prepare Offline
+            // (#359). A record this build cannot read pins nothing it knows
+            // of; `Session::layer_source` reports it.
+            if let Some(carto_core::LayerSource::Catalog { snapshot }) = &layer.source
+                && let Ok(snapshot) =
+                    <carto_catalog::SourceSnapshot as serde::Deserialize>::deserialize(snapshot)
+            {
+                for copy in snapshot
+                    .resolved_assets
+                    .iter()
+                    .filter_map(|a| a.pinned.as_ref())
+                {
+                    let file = crate::offline::pinned_file(copy);
+                    if let Some(old) = files.insert(file.path.clone(), file.clone())
+                        && old != file
+                    {
+                        return Err(fail(
+                            "catalog layers disagree about a pinned source file identity",
+                        ));
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -202,7 +224,19 @@ impl Session {
         self.project
             .validate_terrain_storage()
             .map_err(|e| fail(e.to_string()))?;
-        let managed = self.terrain_assets.require(&inventory(&self.project)?)?;
+        // A pinned source file (#359) that is not in the store (its package
+        // copy was missing on open) is left out rather than failing the
+        // save: the layer's data is its working copy, and the readiness
+        // report names the file as missing_in_package.
+        let (sources, terrain): (Vec<_>, Vec<_>) = inventory(&self.project)?
+            .into_iter()
+            .partition(|f| f.path.starts_with("assets/sources/"));
+        let mut managed = self.terrain_assets.require(&terrain)?;
+        for file in sources {
+            if let Ok(lease) = self.terrain_assets.require(std::slice::from_ref(&file)) {
+                managed.extend(lease);
+            }
+        }
         let database = self.db.as_ref().map(Database::try_clone).transpose()?;
         let version = database.as_ref().map(|db| DataVersion {
             database_id: db.id(),
@@ -495,7 +529,9 @@ impl TreeCopy<'_> {
             {
                 continue;
             }
-            if relative == Path::new("assets/terrain") {
+            // Managed files are written from the inventory's leases, so a
+            // file Undo released is not carried over from the original.
+            if relative == Path::new("assets/terrain") || relative == Path::new("assets/sources") {
                 continue;
             }
             if relative.parent() == Some(Path::new(package::ASSETS_DIR))

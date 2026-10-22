@@ -3577,3 +3577,6 @@ mod label_visual_tests;
 
 // A catalog layer's source record, as JSON text (#57).
 mod layer_source;
+
+// Prepare a catalog layer for offline use: readiness and the job (#359).
+mod offline;

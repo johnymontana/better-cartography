@@ -66,7 +66,9 @@ pub use plan::{
     PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id, plan_id_with,
 };
 pub use provider::{BundledProvider, NO_AREA, Provider};
-pub use snapshot::{Completeness, KEPT_INTERSECTING_AREA, ResolvedAsset, SourceSnapshot};
+pub use snapshot::{
+    Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset, SourceSnapshot,
+};
 pub use xyz::*;
 // A provider of the loopback fixture pack, for running #336's job in tests.
 mod fixture;

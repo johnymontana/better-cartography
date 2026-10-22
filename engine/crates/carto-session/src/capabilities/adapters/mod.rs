@@ -21,6 +21,7 @@ mod layer;
 mod layer_source;
 mod meta;
 mod model;
+mod offline;
 pub(crate) mod output;
 mod policy;
 mod proposal;
@@ -54,4 +55,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     view::HANDLERS,
     catalog::HANDLERS,
     layer_source::HANDLERS,
+    offline::HANDLERS,
 ];

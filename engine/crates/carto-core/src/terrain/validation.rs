@@ -93,10 +93,23 @@ fn known_crs(crs: &Crs) -> bool {
 }
 
 impl ManagedTerrainFile {
+    /// [`validate`](Self::validate) for any package-managed file: a terrain
+    /// asset under `assets/terrain/` or a pinned catalog source file under
+    /// `assets/sources/` (#359). Only the asset store's import and adoption
+    /// accept the second; a terrain document keeps the strict rule.
+    pub fn validate_package_file(&self) -> Result<(), TerrainDiagnostic> {
+        self.validate_under(&["terrain", "sources"])
+    }
+
     pub fn validate(&self) -> Result<(), TerrainDiagnostic> {
+        self.validate_under(&["terrain"])
+    }
+
+    fn validate_under(&self, directories: &[&str]) -> Result<(), TerrainDiagnostic> {
         let parts: Vec<_> = self.path.split('/').collect();
         if parts.len() < 3
-            || parts[..2] != ["assets", "terrain"]
+            || parts[0] != "assets"
+            || !directories.contains(&parts[1])
             || parts.iter().any(|p| {
                 p.is_empty()
                     || *p == "."

@@ -73,6 +73,9 @@ mod copernicus_tests;
 mod credential_tests;
 #[cfg(test)]
 mod natural_earth_tests;
+mod offline;
+#[cfg(test)]
+mod offline_tests;
 mod overture;
 #[cfg(test)]
 mod overture_tests;
@@ -85,6 +88,10 @@ mod terrain_tiles_tests;
 #[cfg(test)]
 mod tests;
 
+pub use offline::{
+    OFFLINE_OPERATION, OfflineOutcome, OfflineSnapshot, PinnedAssetReport, PreparedOffline,
+};
+pub(crate) use runner::authority_matches;
 use runner::{AcquisitionRunner, Delivered, StageContext};
 use terrain::TerrainRunner;
 
@@ -746,14 +753,23 @@ impl Session {
         plan: &AcquisitionPlan,
         descriptor: &DatasetDescriptor,
     ) -> Result<Option<crate::Secret>, SessionError> {
-        let (Some(needed), CredentialRef::Profile { profile_id }) = (
-            crate::credentials::needed_profile(descriptor),
-            &plan.credential,
-        ) else {
+        self.credential_for(&plan.credential, descriptor)
+    }
+
+    /// [`plan_credential`](Self::plan_credential) for a credential
+    /// reference recorded elsewhere (a layer's source snapshot, #359).
+    fn credential_for(
+        &self,
+        credential: &CredentialRef,
+        descriptor: &DatasetDescriptor,
+    ) -> Result<Option<crate::Secret>, SessionError> {
+        let (Some(needed), CredentialRef::Profile { profile_id }) =
+            (crate::credentials::needed_profile(descriptor), credential)
+        else {
             return Ok(None);
         };
         let refused = || AcquisitionFailure::AuthRequired {
-            credential: plan.credential.clone(),
+            credential: credential.clone(),
             reason: AuthReason::NotConnected,
         };
         if self

@@ -884,6 +884,7 @@ impl Session {
         self.close_terrain_authoring();
         // #336: a catalog download does not outlive its window.
         self.cancel_acquisitions();
+        self.cancel_offline_preparations();
         true
     }
 
@@ -1032,6 +1033,9 @@ const SAFE_JOBS: &[&str] = &[
     // byte report, stages off-document and publishes through History's commit
     // control; Download approval is still required.
     "catalog.acquisition.run",
+    // #359 is the same job shape (read cancellation, Stop at every stage and
+    // byte, private staging, one History publication); Download approval.
+    "catalog.offline.run",
 ];
 
 #[cfg(test)]

@@ -673,11 +673,45 @@
               "type": "null"
             }
           ]
+        },
+        "pinned": {
+          "description": "The copy of this file kept in the project package by Prepare\nOffline (#359, ADR 0014's retained source); omitted while it is not\npinned.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PinnedCopy"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
         "location"
+      ]
+    },
+    "PinnedCopy": {
+      "description": "A source file kept in the project package (#359): its package-relative\npath, `assets/sources/<sha256>.<ext>`, and the identity it was verified\nagainst: the asset's recorded SHA-256 (computed locally when it was\nacquired; not a published digest) and its size.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "bytes"
       ]
     },
     "XyzTiles": {

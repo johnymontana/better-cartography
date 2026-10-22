@@ -304,6 +304,7 @@ impl AcquisitionRunner for OvertureRunner {
                 etag: p.etag,
                 last_modified: p.last_modified,
                 bbox: p.bbox,
+                pinned: None,
             })
             .collect();
         Ok(Delivered {
