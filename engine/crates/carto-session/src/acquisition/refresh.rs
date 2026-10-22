@@ -496,7 +496,7 @@ impl Session {
         area.frozen_at_revision = self.revision();
         let plan_request = PlanRequest {
             dataset_id: old.dataset_id.clone(),
-            area: area.kind,
+            area: area.kind.clone(),
             clip: old
                 .transformations
                 .iter()

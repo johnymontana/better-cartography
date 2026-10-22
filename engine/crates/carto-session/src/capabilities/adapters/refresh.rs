@@ -256,6 +256,7 @@ mod tests {
                 etag: None,
                 last_modified: None,
                 bbox: None,
+                pinned: None,
             }],
             None,
         );
