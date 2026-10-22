@@ -353,7 +353,9 @@ impl TerrainAssetStore {
         control: &TerrainReadControl,
     ) -> Result<ManagedAssetLease, SessionError> {
         if let Some(expected) = expected {
-            expected.validate().map_err(|e| fail(e.to_string()))?;
+            expected
+                .validate_package_file()
+                .map_err(|e| fail(e.to_string()))?;
         }
         let directory = self.root()?;
         let temporary = tempfile::Builder::new()
@@ -370,7 +372,9 @@ impl TerrainAssetStore {
             sha256: hash,
             bytes,
         });
-        descriptor.validate().map_err(|e| fail(e.to_string()))?;
+        descriptor
+            .validate_package_file()
+            .map_err(|e| fail(e.to_string()))?;
         check(control)?;
         let mut store = self
             .0

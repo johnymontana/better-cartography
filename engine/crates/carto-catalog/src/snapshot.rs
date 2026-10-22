@@ -44,6 +44,23 @@ pub struct ResolvedAsset {
     /// (an Overture part's GeoParquet `geo` bbox, #340); omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bbox: Option<GeographicBounds>,
+    /// The copy of this file kept in the project package by Prepare
+    /// Offline (#359, ADR 0014's retained source); omitted while it is not
+    /// pinned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<PinnedCopy>,
+}
+
+/// A source file kept in the project package (#359): its package-relative
+/// path, `assets/sources/<sha256>.<ext>`, and the identity it was verified
+/// against: the asset's recorded SHA-256 (computed locally when it was
+/// acquired; not a published digest) and its size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PinnedCopy {
+    pub path: String,
+    pub sha256: String,
+    pub bytes: u64,
 }
 
 /// The source record of one acquired layer.

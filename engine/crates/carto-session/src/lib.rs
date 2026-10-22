@@ -11580,6 +11580,7 @@ impl Drop for Session {
         self.agent_epoch.invalidate();
         // An acquisition preparing off the lock stops downloading (#336).
         self.cancel_acquisitions();
+        self.cancel_offline_preparations();
         self.close_jobs();
     }
 }
@@ -11709,4 +11710,16 @@ pub use carto_catalog::{Completeness, ResolvedAsset};
 pub use layer_source::{
     LayerSourceEntry, LayerSourceReport, LayerSourceSummary, LayerSourcesReport,
     UnreadableLayerSource, project_credits,
+};
+
+// Prepare a catalog layer for offline use (#359): the readiness inspection
+// and the job that pins a catalog layer's source files into the package.
+mod offline;
+pub use acquisition::{
+    OFFLINE_OPERATION, OfflineOutcome, OfflineSnapshot, PinnedAssetReport, PreparedOffline,
+};
+pub use carto_catalog::PinnedCopy;
+pub use offline::{
+    BytesEstimate, LayerOfflineReadiness, OfflineGap, OfflineGapCode, OfflineReadinessReport,
+    OfflineState, SourcePinning,
 };

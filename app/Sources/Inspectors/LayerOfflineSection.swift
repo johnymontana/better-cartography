@@ -1,0 +1,487 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
+import CartoEngine
+import Foundation
+import Observation
+import SwiftUI
+
+// MARK: Engine JSON (#359)
+
+/// `catalog.offline.describe`'s `OfflineReadinessReport`, as
+/// `Engine.catalogOfflineReadiness(layerId:)` returns it.
+struct CatalogOfflineReport: Codable, Equatable, Sendable {
+    var ready: Bool
+    var layers: [CatalogLayerOfflineReadiness]
+}
+
+struct CatalogLayerOfflineReadiness: Codable, Equatable, Sendable {
+    var layerId: String
+    var layerName: String
+    var kind: String
+    var state: CatalogOfflineState
+    var coveredArea: CatalogGeographicBounds?
+    var requestedArea: CatalogArea?
+    var linkedFiles: [String]
+    var sourcePinning: CatalogSourcePinning
+}
+
+/// A size that may be unknown, with why.
+struct CatalogBytesEstimate: Codable, Equatable, Sendable {
+    var value: UInt64?
+    var reason: String?
+}
+
+enum CatalogOfflineState: Codable, Equatable, Sendable {
+    case offline
+    case needsNetwork(reason: String, owner: String?, bytesEstimate: CatalogBytesEstimate)
+    case unknown(reason: String)
+    case other(String)
+
+    private enum Keys: String, CodingKey { case state, reason, owner, bytesEstimate }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let state = try c.decode(String.self, forKey: .state)
+        switch state {
+        case "offline": self = .offline
+        case "needs_network":
+            self = .needsNetwork(
+                reason: try c.decode(String.self, forKey: .reason),
+                owner: try c.decodeIfPresent(String.self, forKey: .owner),
+                bytesEstimate: try c.decode(CatalogBytesEstimate.self, forKey: .bytesEstimate))
+        case "unknown": self = .unknown(reason: try c.decode(String.self, forKey: .reason))
+        default: self = .other(state)
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .offline: try c.encode("offline", forKey: .state)
+        case let .needsNetwork(reason, owner, estimate):
+            try c.encode("needs_network", forKey: .state)
+            try c.encode(reason, forKey: .reason)
+            try c.encode(owner, forKey: .owner)
+            try c.encode(estimate, forKey: .bytesEstimate)
+        case .unknown(let reason):
+            try c.encode("unknown", forKey: .state)
+            try c.encode(reason, forKey: .reason)
+        case .other(let state): try c.encode(state, forKey: .state)
+        }
+    }
+}
+
+/// A source file that is not (or cannot be) pinned, and why.
+struct CatalogOfflineGap: Codable, Equatable, Sendable {
+    var location: String?
+    var code: String
+    var reason: String
+}
+
+enum CatalogSourcePinning: Codable, Equatable, Sendable {
+    case notApplicable
+    case pinned(files: UInt32, bytes: UInt64)
+    case partial(files: UInt32, bytes: UInt64, gaps: [CatalogOfflineGap])
+    case notPinned(pinnable: UInt32, bytesEstimate: CatalogBytesEstimate, gaps: [CatalogOfflineGap])
+    case other(String)
+
+    private enum Keys: String, CodingKey { case state, files, bytes, gaps, pinnable, bytesEstimate }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let state = try c.decode(String.self, forKey: .state)
+        switch state {
+        case "not_applicable": self = .notApplicable
+        case "pinned":
+            self = .pinned(files: try c.decode(UInt32.self, forKey: .files),
+                           bytes: try c.decode(UInt64.self, forKey: .bytes))
+        case "partial":
+            self = .partial(files: try c.decode(UInt32.self, forKey: .files),
+                            bytes: try c.decode(UInt64.self, forKey: .bytes),
+                            gaps: try c.decode([CatalogOfflineGap].self, forKey: .gaps))
+        case "not_pinned":
+            self = .notPinned(pinnable: try c.decode(UInt32.self, forKey: .pinnable),
+                              bytesEstimate: try c.decode(CatalogBytesEstimate.self, forKey: .bytesEstimate),
+                              gaps: try c.decode([CatalogOfflineGap].self, forKey: .gaps))
+        default: self = .other(state)
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .notApplicable: try c.encode("not_applicable", forKey: .state)
+        case let .pinned(files, bytes):
+            try c.encode("pinned", forKey: .state)
+            try c.encode(files, forKey: .files); try c.encode(bytes, forKey: .bytes)
+        case let .partial(files, bytes, gaps):
+            try c.encode("partial", forKey: .state)
+            try c.encode(files, forKey: .files); try c.encode(bytes, forKey: .bytes)
+            try c.encode(gaps, forKey: .gaps)
+        case let .notPinned(pinnable, estimate, gaps):
+            try c.encode("not_pinned", forKey: .state)
+            try c.encode(pinnable, forKey: .pinnable); try c.encode(estimate, forKey: .bytesEstimate)
+            try c.encode(gaps, forKey: .gaps)
+        case .other(let state): try c.encode(state, forKey: .state)
+        }
+    }
+}
+
+/// `catalog.offline.run`'s result (`OfflineOutcome`), in `JobRecord.resultJson`.
+struct CatalogOfflineOutcome: Codable, Equatable, Sendable {
+    struct Pinned: Codable, Equatable, Sendable {
+        var location: String
+        var path: String
+        var sha256: String
+        var bytes: UInt64
+    }
+    var jobId: String
+    var layerId: String
+    var pinned: [Pinned]
+    var alreadyPinned: Int
+    var gaps: [CatalogOfflineGap]
+    var coveredArea: CatalogGeographicBounds?
+}
+
+// MARK: Text
+
+/// The offline rows' text, from the engine's report and job records: pure,
+/// so tests check it without a view. Every reason is the engine's.
+enum LayerOfflineText {
+    static let operationID = "catalog.offline.run"
+
+    /// `9.9–10.1° E, 49.9–50.1° N`.
+    static func area(_ b: CatalogGeographicBounds) -> String {
+        "\(span(b.west, b.east, positive: "E", negative: "W")), \(span(b.south, b.north, positive: "N", negative: "S"))"
+    }
+
+    private static func span(_ low: Double, _ high: Double, positive: String, negative: String) -> String {
+        let format = { (v: Double) in abs(v).formatted(.number.precision(.fractionLength(2))) }
+        let side = { (v: Double) in v < 0 ? negative : positive }
+        if side(low) == side(high) {
+            return "\(format(low))–\(format(high))° \(side(high))"
+        }
+        return "\(format(low))° \(side(low))–\(format(high))° \(side(high))"
+    }
+
+    /// The Offline row: `Ready · covers …`, `Needs network: <reason>`, …
+    static func offline(_ r: CatalogLayerOfflineReadiness) -> String {
+        switch r.state {
+        case .offline:
+            return r.coveredArea.map { "Ready · covers \(area($0))" } ?? "Ready"
+        case let .needsNetwork(reason, owner, _):
+            return owner.map { "Needs network: \(reason) (\($0))" } ?? "Needs network: \(reason)"
+        case .unknown(let reason): return "Unknown: \(reason)"
+        case .other(let state): return state
+        }
+    }
+
+    /// The Source files row; `nil` for a layer that is not a catalog layer.
+    static func sourceFiles(_ r: CatalogLayerOfflineReadiness) -> String? {
+        switch r.sourcePinning {
+        case .notApplicable: return nil
+        case let .pinned(files, bytes):
+            return "\(files) pinned · \(CatalogText.bytes(bytes))"
+        case let .partial(files, bytes, gaps):
+            return "\(files) pinned · \(CatalogText.bytes(bytes)) · \(gaps.count) not pinned"
+        case let .notPinned(pinnable, estimate, _):
+            if pinnable == 0 { return "Not pinned · \(estimate.reason ?? "no file can be pinned")" }
+            if let value = estimate.value { return "Not pinned · about \(CatalogText.bytes(value))" }
+            return "Unknown size: \(estimate.reason ?? "not given")"
+        case .other(let state): return state
+        }
+    }
+
+    /// The gaps, one line each: `<file>: <reason>`.
+    static func gaps(_ r: CatalogLayerOfflineReadiness) -> [String] {
+        let gaps: [CatalogOfflineGap] = switch r.sourcePinning {
+        case .partial(_, _, let gaps), .notPinned(_, _, let gaps): gaps
+        default: []
+        }
+        return gaps.map(gapLine)
+    }
+
+    static func gapLine(_ gap: CatalogOfflineGap) -> String {
+        let name = gap.location.flatMap { URL(string: $0)?.lastPathComponent } ?? "Source"
+        return "\(name): \(gap.reason)"
+    }
+
+    /// Whether Prepare Offline has anything to do.
+    static func canPrepare(_ r: CatalogLayerOfflineReadiness) -> Bool {
+        switch r.sourcePinning {
+        case .notPinned(let pinnable, _, _): pinnable > 0
+        case .partial(_, _, let gaps): gaps.contains { $0.code == "missing_in_package" }
+        default: false
+        }
+    }
+
+    /// The job's stage line while it runs.
+    static func stage(_ record: JobRecord) -> String {
+        if record.state == .cancelling || record.cancelRequested { return "Cancelling · nothing is pinned" }
+        guard let p = record.progress else { return "Waiting to start" }
+        switch p.stage {
+        case "resolve_assets": return "Checking source files"
+        case "download":
+            let total = p.total.map(NetworkJobPresentation.bytes) ?? "an unknown size"
+            return "Downloading · \(NetworkJobPresentation.bytes(p.done)) of \(total)"
+        case "verify": return "Verifying SHA-256"
+        case "pin": return "Pinning into the project"
+        default: return p.stage
+        }
+    }
+
+    /// Why Prepare Offline started nothing: the engine's refusal, as given.
+    static func refusal(_ reason: String) -> String {
+        "Not started · \(reason)"
+    }
+
+    /// The outcome of a finished job.
+    static func outcome(_ record: JobRecord) -> String {
+        switch record.state {
+        case .completed:
+            guard let json = record.resultJson,
+                  let o = try? CatalogJSON.decode(CatalogOfflineOutcome.self, from: json) else {
+                return "Prepared"
+            }
+            if o.pinned.isEmpty { return "Nothing new to pin" }
+            let bytes = o.pinned.reduce(UInt64(0)) { $0 + $1.bytes }
+            let files = o.pinned.count == 1 ? "1 file" : "\(o.pinned.count) files"
+            return "Pinned \(files) · \(CatalogText.bytes(bytes))"
+        case .cancelled: return "Cancelled · nothing was pinned"
+        case .failed, .unknownEffect: return record.diagnostic ?? "Failed · nothing was pinned"
+        default: return stage(record)
+        }
+    }
+}
+
+// MARK: Model
+
+/// The document's Prepare Offline jobs for one layer, as `CatalogJobModel`
+/// follows acquisitions: the engine's records as they arrive, Cancel to its
+/// registry. No preparation logic lives here.
+@MainActor @Observable
+final class LayerOfflineModel {
+    private(set) var live: JobRecord?
+    private(set) var last: JobRecord?
+    /// The engine's refusal of the last Prepare Offline, until the next
+    /// job or report; nothing started.
+    private(set) var refusal: String?
+    /// Bumped when a job ends, so the view reads the report again.
+    private(set) var generation = 0
+    let layerID: String
+    @ObservationIgnored private weak var document: MapDocument?
+    @ObservationIgnored private var subscription: UUID?
+    @ObservationIgnored private var relay: Relay?
+    @ObservationIgnored private var sequences: [String: UInt64] = [:]
+    @ObservationIgnored private var ended: Set<String> = []
+
+    init(document: MapDocument, layerID: String) {
+        self.document = document
+        self.layerID = layerID
+    }
+
+    func attach() {
+        guard let document, subscription == nil, let bridge = document.agentJobBridge else { return }
+        let relay = Relay { [weak self] sequence, record in
+            Task { @MainActor in self?.observe(record, sequence: sequence) }
+        }
+        self.relay = relay
+        subscription = bridge.add(observer: relay)
+        for record in document.engine.jobList() { observe(record) }
+    }
+
+    func detach() {
+        if let subscription { document?.agentJobBridge?.removeObserver(subscription) }
+        subscription = nil
+        relay = nil
+    }
+
+    /// Start Prepare Offline; an engine refusal (nothing started) is kept
+    /// in `refusal` for the section to show.
+    func prepare() {
+        guard let document, live == nil else { return }
+        do {
+            let id = try document.engine.catalogOfflineRun(layerId: layerID, idempotencyKey: nil)
+            refusal = nil
+            started.insert(id)
+            for record in document.engine.jobList() { observe(record) }
+        } catch {
+            refusal = CatalogText.message(error)
+        }
+    }
+
+    /// The report was read again: an earlier refusal no longer applies.
+    func clearRefusal() { refusal = nil }
+
+    func cancel() {
+        guard let document, let live, live.state == .queued || live.state == .running else { return }
+        _ = try? document.engine.cancelJob(jobId: live.id)
+    }
+
+    /// Apply `record` when it is this layer's preparation; never moves a job
+    /// back from a terminal state.
+    func observe(_ record: JobRecord, sequence: UInt64? = nil) {
+        guard record.operationId == LayerOfflineText.operationID,
+              !ended.contains(record.id), belongs(record) else { return }
+        if let sequence {
+            if let seen = sequences[record.id], seen >= sequence { return }
+            sequences[record.id] = sequence
+        } else if sequences[record.id] != nil {
+            return
+        }
+        refusal = nil
+        switch record.state {
+        case .queued, .running, .cancelling:
+            live = record
+        case .completed, .failed, .cancelled, .unknownEffect:
+            ended.insert(record.id)
+            sequences[record.id] = nil
+            if live?.id == record.id || live == nil { live = nil }
+            last = record
+            generation &+= 1
+        }
+    }
+
+    /// A completed job names its layer in the result; before that, the job
+    /// this model started, or one the engine's registry says works on this
+    /// layer (started by the assistant or another row), by layer id: two
+    /// layers of one name or a rename never cross jobs.
+    private func belongs(_ record: JobRecord) -> Bool {
+        if let json = record.resultJson,
+           let outcome = try? CatalogJSON.decode(CatalogOfflineOutcome.self, from: json) {
+            return outcome.layerId == layerID
+        }
+        if started.contains(record.id) { return true }
+        if let known = layers[record.id] { return known == layerID }
+        guard let layer = document?.engine.jobLayerId(jobId: record.id) else { return false }
+        layers[record.id] = layer
+        return layer == layerID
+    }
+
+    @ObservationIgnored private var started: Set<String> = []
+    /// Job id → the layer the engine says it works on (fixed at registration).
+    @ObservationIgnored private var layers: [String: String] = [:]
+
+    private final class Relay: JobObserver, Sendable {
+        let forward: @Sendable (UInt64, JobRecord) -> Void
+        init(_ forward: @escaping @Sendable (UInt64, JobRecord) -> Void) { self.forward = forward }
+        func jobChanged(event: JobEvent) {
+            guard event.job.operationId == LayerOfflineText.operationID else { return }
+            forward(event.sequence, event.job)
+        }
+    }
+}
+
+// MARK: View
+
+/// Prepare Offline in the layer inspector's Source section (#359, CAT-06).
+/// No concept board shows it: it follows board 06's Source rows
+/// (`design/native-v0.2/boards/06-imported-layers.jpg`) and board 16's
+/// Source actions. The engine composes every reason; this view lays out
+/// `Engine.catalogOfflineReadiness` and the job's records.
+struct LayerOfflineSection: View {
+    let document: MapDocument
+    let layerID: String
+
+    @State private var model: LayerOfflineModel?
+    @State private var report: CatalogLayerOfflineReadiness?
+    @State private var error: String?
+
+    private var key: String {
+        "\(layerID)#\(document.state.refreshGeneration)#\(model?.generation ?? 0)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let report {
+                rows(report)
+            } else if let error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        }
+        .task(id: key) {
+            // The section is reused when another layer is selected.
+            if model?.layerID != layerID {
+                model?.detach()
+                model = LayerOfflineModel(document: document, layerID: layerID)
+            }
+            model?.attach()
+            model?.clearRefusal()
+            load()
+        }
+        .onDisappear { model?.detach() }
+    }
+
+    private func load() {
+        do {
+            let json = try document.engine.catalogOfflineReadiness(layerId: layerID)
+            report = try CatalogJSON.decode(CatalogOfflineReport.self, from: json).layers.first
+            error = nil
+        } catch {
+            report = nil
+            self.error = CatalogText.message(error)
+        }
+    }
+
+    @ViewBuilder private func rows(_ r: CatalogLayerOfflineReadiness) -> some View {
+        LabeledContent("Offline") {
+            Text(LayerOfflineText.offline(r)).multilineTextAlignment(.trailing).textSelection(.enabled)
+        }
+        .font(.callout)
+        if let files = LayerOfflineText.sourceFiles(r) {
+            LabeledContent("Source files") {
+                Text(files).multilineTextAlignment(.trailing).textSelection(.enabled)
+            }
+            .font(.callout)
+        }
+        ForEach(Array(LayerOfflineText.gaps(r).enumerated()), id: \.offset) { _, line in
+            Label(line, systemImage: "exclamationmark.circle")
+                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+        if LayerOfflineText.sourceFiles(r) != nil {
+            job(r)
+        }
+    }
+
+    @ViewBuilder private func job(_ r: CatalogLayerOfflineReadiness) -> some View {
+        let live = model?.live
+        if let live {
+            HStack {
+                ProgressView(value: fraction(live)) {
+                    Text(LayerOfflineText.stage(live)).font(.caption).monospacedDigit()
+                }
+                Button("Cancel") { model?.cancel() }
+                    .controlSize(.small)
+                    .disabled(live.cancelRequested || live.state == .cancelling)
+                    .accessibilityLabel("Cancel Prepare Offline")
+            }
+        } else {
+            if let refusal = model?.refusal {
+                Label(LayerOfflineText.refusal(refusal), systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.red).textSelection(.enabled)
+            }
+            HStack {
+                if let last = model?.last, model?.refusal == nil {
+                    Text(LayerOfflineText.outcome(last)).font(.caption)
+                        .foregroundStyle(last.state == .completed ? Color.secondary : Color.red)
+                        .textSelection(.enabled)
+                }
+                Spacer()
+                Button("Prepare Offline") { model?.prepare() }
+                .controlSize(.small)
+                .disabled(!LayerOfflineText.canPrepare(r))
+                .help(LayerOfflineText.canPrepare(r)
+                      ? "Download and pin this layer's source files into the project"
+                      : "Nothing to pin")
+            }
+        }
+    }
+
+    private func fraction(_ record: JobRecord) -> Double? {
+        guard record.progress?.stage == "download", let p = record.progress, let total = p.total, total > 0 else {
+            return nil
+        }
+        return min(1, Double(p.done) / Double(total))
+    }
+}

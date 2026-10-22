@@ -55,6 +55,7 @@ mod layer;
 mod layer_source;
 mod meta;
 mod model;
+mod offline;
 mod proposal;
 pub mod registry;
 mod render;
@@ -527,6 +528,7 @@ pub fn manifest() -> &'static [Capability] {
             view::ROWS,
             catalog::ROWS,
             layer_source::ROWS,
+            offline::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

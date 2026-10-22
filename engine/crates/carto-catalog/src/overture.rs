@@ -104,6 +104,7 @@ pub fn overture_fixture_parts() -> Vec<ResolvedAsset> {
             east: bbox[2],
             north: bbox[3],
         }),
+        pinned: None,
     };
     vec![
         part(0, 68_220, [10.01, 50.01, 10.19, 50.07]),

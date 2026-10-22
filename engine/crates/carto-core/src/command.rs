@@ -1957,10 +1957,99 @@ impl Command for SetLayerScaleRange {
     }
 }
 
+/// Replace a layer's source record (`Layer::source`, written `provenance`):
+/// Prepare Offline (#359) records the pinned copies of its source files on
+/// the catalog snapshot, and refresh (#360) records a new snapshot. `old` is
+/// what the caller read when it prepared the change; apply refuses a layer
+/// whose record is no longer `old`, so a stale preparation cannot overwrite
+/// a newer record. One layer, the tree facet: no rows change.
+#[derive(Debug)]
+pub struct SetLayerProvenance {
+    pub layer: LayerId,
+    pub old: Option<crate::LayerSource>,
+    pub new: Option<crate::LayerSource>,
+}
+
+impl Command for SetLayerProvenance {
+    fn write_targets(&self) -> Vec<WriteTarget> {
+        vec![WriteTarget {
+            layer_id: Some(self.layer),
+            path: "/provenance".into(),
+        }]
+    }
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.layer, ChangeFacet::Tree)
+    }
+
+    fn label(&self) -> String {
+        "Change layer source".into()
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let layer = project
+            .layer_mut(self.layer)
+            .ok_or(CommandError::LayerNotFound(self.layer))?;
+        if layer.source != self.old {
+            return Err(CommandError::Other(
+                "the layer's source changed; prepare again".into(),
+            ));
+        }
+        layer.source = self.new.clone();
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let layer = project
+            .layer_mut(self.layer)
+            .ok_or(CommandError::LayerNotFound(self.layer))?;
+        layer.source = self.old.clone();
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::geo::Crs;
+
+    #[test]
+    fn set_layer_provenance_applies_reverts_and_refuses_a_stale_record() {
+        let mut project = Project::new("Provenance");
+        let layer = Layer::new("Layer", LayerKind::Group { children: vec![] });
+        let id = layer.id;
+        project.layers.push(layer);
+        let old = Some(crate::LayerSource::Catalog {
+            snapshot: serde_json::json!({"a": 1}),
+        });
+        let new = Some(crate::LayerSource::Catalog {
+            snapshot: serde_json::json!({"a": 2}),
+        });
+        project.layer_mut(id).unwrap().source = old.clone();
+        let mut history = History::new();
+        history
+            .execute(
+                &mut project,
+                Box::new(SetLayerProvenance {
+                    layer: id,
+                    old: old.clone(),
+                    new: new.clone(),
+                }),
+            )
+            .unwrap();
+        assert_eq!(project.layer(id).unwrap().source, new);
+        history.undo(&mut project).unwrap();
+        assert_eq!(project.layer(id).unwrap().source, old);
+        history.redo(&mut project).unwrap();
+        assert_eq!(project.layer(id).unwrap().source, new);
+        // A record that is no longer `old` is not overwritten.
+        let mut stale = SetLayerProvenance {
+            layer: id,
+            old: None,
+            new: None,
+        };
+        assert!(stale.apply(&mut project).is_err());
+        assert_eq!(project.layer(id).unwrap().source, new);
+    }
     use crate::project::VectorSource;
     use crate::style::VectorStyle;
 

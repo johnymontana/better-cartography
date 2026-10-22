@@ -386,6 +386,10 @@ pub struct JobSpec {
     /// (the app's engine lock is held), so it cannot wait: an admission
     /// [`Admission::Hold`] is refused instead (`JobRefused`).
     pub inline: bool,
+    /// The layer the job works on, when it works on one layer (Prepare
+    /// Offline): the registry answers [`JobRegistry::job_layer`] from it,
+    /// so a host matches the job to its layer by id, never by label.
+    pub layer: Option<LayerId>,
 }
 
 impl JobSpec {
@@ -401,6 +405,7 @@ impl JobSpec {
             label,
             on_cancel: None,
             inline: false,
+            layer: None,
         }
     }
 
@@ -430,6 +435,12 @@ impl JobSpec {
 
     pub fn on_cancel(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
         self.on_cancel = Some(Arc::new(hook));
+        self
+    }
+
+    /// Names the layer the job works on (see [`JobSpec::layer`]).
+    pub fn for_layer(mut self, layer: LayerId) -> Self {
+        self.layer = Some(layer);
         self
     }
 
@@ -668,6 +679,8 @@ struct Entry {
     held: bool,
     /// The (layer, request id) a mirrored terrain render is.
     terrain: Option<(LayerId, String)>,
+    /// [`JobSpec::layer`].
+    layer: Option<LayerId>,
     registration_id: Option<uuid::Uuid>,
     /// Original immutable journal/session/registration binding. This is never
     /// resolved from whichever journal or native hook happens to be current.
@@ -904,6 +917,7 @@ impl Table {
                 on_cancel: entry.0,
                 held: entry.1,
                 terrain: None,
+                layer: None,
                 registration_id: self.hook_registration.as_ref().map(|owner| owner.id),
             },
         );
@@ -940,6 +954,7 @@ impl Table {
                 on_cancel,
                 held,
                 terrain: None,
+                layer: None,
                 registration_id: self.hook_registration.as_ref().map(|owner| owner.id),
             },
             event,
@@ -1527,7 +1542,9 @@ impl JobRegistry {
                 recovery_directory: None,
             };
             let id_string = record.id.to_string();
-            let mut prepared = Some(table.prepare_registration(record, spec.on_cancel, held));
+            let mut registration = table.prepare_registration(record, spec.on_cancel, held);
+            registration.entry.layer = spec.layer;
+            let mut prepared = Some(registration);
             let owned_job = match owner {
                 Some((registry, control)) => {
                     match control.prepare_owned_job(registry, &id_string) {
@@ -1687,6 +1704,17 @@ impl JobRegistry {
             .jobs
             .get(&JobId(id.to_string()))
             .is_some_and(|e| e.terrain.is_some() && !e.record.state.is_terminal())
+    }
+
+    /// The layer job `id` works on ([`JobSpec::for_layer`], or a mirrored
+    /// terrain render's layer); `None` for any other job or one this
+    /// registry no longer holds. Never takes the session lock.
+    pub fn job_layer(&self, id: &str) -> Option<LayerId> {
+        self.shared
+            .lock()
+            .jobs
+            .get(&JobId(id.to_string()))
+            .and_then(|e| e.layer)
     }
 
     /// Register an export job of `operation_id` writing `path` (see
@@ -2182,6 +2210,7 @@ impl JobRegistry {
                                 on_cancel: None,
                                 held: false,
                                 terrain: Some(key.clone()),
+                                layer: Some(key.0),
                                 registration_id,
                             },
                         );

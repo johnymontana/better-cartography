@@ -88,6 +88,7 @@ struct LayerSourceSection: View {
                 .disabled(text == nil)
                 .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
             }
+            LayerOfflineSection(document: document, layerID: report.layerId)
         }
         .padding(12)
     }

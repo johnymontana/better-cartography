@@ -626,6 +626,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
             etag: Some("\"e\"".into()),
             last_modified: None,
             bbox: None,
+            pinned: None,
         }],
         transformations: vec![crate::KEPT_INTERSECTING_AREA.into()],
         feature_key: None,
@@ -887,6 +888,7 @@ fn fixture_provider_plans_a_runnable_pinned_file() {
         etag: None,
         last_modified: None,
         bbox: None,
+        pinned: None,
     };
     let provider = FixtureProvider::new("http://127.0.0.1:9/", vec![asset], Some(8));
     let catalog = Catalog::from_providers(vec![Box::new(provider)], "2026-10-19").unwrap();

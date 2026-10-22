@@ -230,6 +230,52 @@ pub(crate) enum CatalogAction {
         #[arg(long)]
         profile: String,
     },
+    /// Offline readiness (#359), sending nothing: one line per layer,
+    /// `<layer_id>  <name>  <offline | needs network: <reason> (<owner>) |
+    /// unknown: <reason>>  covers <w,s,e,n|unknown>  sources <pinned n
+    /// files, b bytes | not pinned: n pinnable | partial … | n/a>`, then one
+    /// `  gap <code> <location> <reason>` and `  linked <path>` line each,
+    /// then `ready yes|no`.
+    Offline {
+        package: PathBuf,
+        /// One layer (a group: its layers); default every layer.
+        #[arg(long)]
+        layer: Option<String>,
+        #[arg(long)]
+        json: bool,
+        /// Classify against the loopback fixture pack served at this URL;
+        /// for testing.
+        #[arg(long, hide = true)]
+        fixture_base_url: Option<String>,
+        /// Classify against Natural Earth served at this URL; for testing.
+        #[arg(long, hide = true)]
+        natural_earth_base_url: Option<String>,
+    },
+    /// Prepare Offline (#359): pin a catalog layer's source files into the
+    /// package as a cancellable network job, then save the package once.
+    /// Prints `job <id>`, `pinned <path> <bytes> bytes` per file,
+    /// `already pinned <n>`, `gap <code> <location> <reason>` per file that
+    /// cannot be pinned and `covers <w,s,e,n>`. A failed or cancelled job,
+    /// or a layer without a catalog source, exits 1 and saves nothing.
+    PrepareOffline {
+        package: PathBuf,
+        layer: String,
+        /// Print the OfflineOutcome JSON instead of the lines.
+        #[arg(long)]
+        json: bool,
+        /// Read the loopback fixture pack from this URL; for testing.
+        #[arg(long, hide = true)]
+        fixture_base_url: Option<String>,
+        /// Read Natural Earth's files from this URL; for testing.
+        #[arg(long, hide = true)]
+        natural_earth_base_url: Option<String>,
+        /// Read Copernicus GLO-30's tiles from this URL; for testing.
+        #[arg(long, hide = true)]
+        copernicus_base_url: Option<String>,
+        /// Read AWS Terrain Tiles from this URL; for testing.
+        #[arg(long, hide = true)]
+        terrain_tiles_base_url: Option<String>,
+    },
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -616,7 +662,192 @@ pub(crate) fn lines(
         CatalogAction::Disconnect { profile } => {
             disconnect(&FileCredentialStore::default_path(), &profile)
         }
+        CatalogAction::Offline {
+            package,
+            layer,
+            json,
+            fixture_base_url,
+            natural_earth_base_url,
+        } => {
+            let mut session = open(&package)?;
+            rebase(
+                &mut session,
+                [fixture_base_url, natural_earth_base_url, None, None],
+            )?;
+            let report = match session.offline_readiness(layer.as_deref()) {
+                Err(SessionError::LayerNotFound(_)) => {
+                    bail!("no layer {}", layer.unwrap_or_default())
+                }
+                other => other.context("reading offline readiness")?,
+            };
+            if json {
+                return Ok(vec![serde_json::to_string(&report)?]);
+            }
+            Ok(offline_lines(&report))
+        }
+        CatalogAction::PrepareOffline {
+            package,
+            layer,
+            json,
+            fixture_base_url,
+            natural_earth_base_url,
+            copernicus_base_url,
+            terrain_tiles_base_url,
+        } => {
+            let mut session = open(&package)?;
+            rebase(
+                &mut session,
+                [
+                    fixture_base_url,
+                    natural_earth_base_url,
+                    copernicus_base_url,
+                    terrain_tiles_base_url,
+                ],
+            )?;
+            load_credentials(&mut session)?;
+            let outcome = match session.run_offline_preparation(
+                &layer,
+                JobRequest::default(),
+                AcquisitionOptions::default(),
+            ) {
+                Err(SessionError::LayerNotFound(_)) => bail!("no layer {layer}"),
+                Err(SessionError::Validation(problems)) => bail!(
+                    "{}",
+                    problems
+                        .iter()
+                        .map(|p| p.message.as_str())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ),
+                other => match other.context("preparing the layer for offline use")? {
+                    Started::New(outcome) => outcome,
+                    Started::Existing(record) => bail!("job {} already ran", record.id),
+                },
+            };
+            let out = if json {
+                vec![serde_json::to_string(&outcome)?]
+            } else {
+                prepare_offline_lines(&outcome)
+            };
+            crate::save_cli_session(&mut session, &package, false)?;
+            Ok(out)
+        }
     }
+}
+
+/// Apply the hidden test base URLs (fixture, Natural Earth, Copernicus,
+/// AWS Terrain Tiles); the last one given wins, as for `add`.
+fn rebase(session: &mut Session, urls: [Option<String>; 4]) -> Result<()> {
+    let [fixture, natural_earth, copernicus, terrain_tiles] = urls;
+    if let Some(url) = &fixture {
+        session
+            .set_catalog_fixture_base_url(Some(url))
+            .context("adding the fixture provider")?;
+    }
+    if let Some(url) = &natural_earth {
+        session
+            .set_catalog_natural_earth_base_url(Some(url))
+            .context("rebasing Natural Earth")?;
+    }
+    if let Some(url) = &copernicus {
+        session
+            .set_catalog_copernicus_base_url(Some(url))
+            .context("rebasing Copernicus")?;
+    }
+    if let Some(url) = &terrain_tiles {
+        session
+            .set_catalog_terrain_tiles_base_url(Some(url))
+            .context("rebasing AWS Terrain Tiles")?;
+    }
+    Ok(())
+}
+
+fn bounds_text(b: &carto_session::GeographicBounds) -> String {
+    format!("{:.6},{:.6},{:.6},{:.6}", b.west, b.south, b.east, b.north)
+}
+
+fn gap_line(g: &carto_session::OfflineGap) -> String {
+    let code = serde_json::to_value(g.code)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    format!(
+        "gap {code} {} {}",
+        g.location.as_deref().unwrap_or("-"),
+        g.reason
+    )
+}
+
+/// `carto catalog offline`'s lines.
+fn offline_lines(r: &carto_session::OfflineReadinessReport) -> Vec<String> {
+    use carto_session::{OfflineState, SourcePinning};
+    let mut out = Vec::new();
+    for l in &r.layers {
+        let state = match &l.state {
+            OfflineState::Offline => "offline".to_string(),
+            OfflineState::NeedsNetwork { reason, owner, .. } => match owner {
+                Some(owner) => format!("needs network: {reason} ({owner})"),
+                None => format!("needs network: {reason}"),
+            },
+            OfflineState::Unknown { reason } => format!("unknown: {reason}"),
+        };
+        let covers = l
+            .covered_area
+            .as_ref()
+            .map_or_else(|| "unknown".to_string(), bounds_text);
+        let (sources, gaps) = match &l.source_pinning {
+            SourcePinning::NotApplicable => ("n/a".to_string(), &[][..]),
+            SourcePinning::Pinned { files, bytes } => {
+                (format!("pinned {files} files, {bytes} bytes"), &[][..])
+            }
+            SourcePinning::Partial { files, bytes, gaps } => (
+                format!("partial: pinned {files} files, {bytes} bytes"),
+                gaps.as_slice(),
+            ),
+            SourcePinning::NotPinned {
+                pinnable,
+                bytes_estimate,
+                gaps,
+            } => (
+                format!(
+                    "not pinned: {pinnable} pinnable, {}",
+                    estimate(
+                        bytes_estimate.value,
+                        bytes_estimate.reason.as_deref(),
+                        " bytes"
+                    )
+                ),
+                gaps.as_slice(),
+            ),
+        };
+        out.push(format!(
+            "{}  {}  {state}  covers {covers}  sources {sources}",
+            l.layer_id, l.layer_name
+        ));
+        out.extend(gaps.iter().map(|g| format!("  {}", gap_line(g))));
+        out.extend(l.linked_files.iter().map(|p| format!("  linked {p}")));
+    }
+    out.push(format!("ready {}", if r.ready { "yes" } else { "no" }));
+    out
+}
+
+/// `carto catalog prepare-offline`'s lines.
+fn prepare_offline_lines(o: &carto_session::OfflineOutcome) -> Vec<String> {
+    let mut out = vec![format!("job {}", o.job_id)];
+    out.extend(
+        o.pinned
+            .iter()
+            .map(|p| format!("pinned {} {} bytes", p.path, p.bytes)),
+    );
+    out.push(format!("already pinned {}", o.already_pinned));
+    out.extend(o.gaps.iter().map(gap_line));
+    out.push(format!(
+        "covers {}",
+        o.covered_area
+            .as_ref()
+            .map_or_else(|| "unknown".to_string(), bounds_text)
+    ));
+    out
 }
 
 /// `map_extent 10.000000,50.000000,10.100000,50.080000 EPSG:4326 lon_lat,
@@ -2024,5 +2255,95 @@ mod tests {
             let record = reopened.job_record(job).expect("the journaled job");
             assert_eq!(record.result.unwrap()["layer_id"], json!(layer));
         }
+    }
+
+    /// #359 on loopback: `prepare-offline` pins the fixture layer's file
+    /// and saves once; a refusal or failure saves nothing; `offline`
+    /// reports the layer pinned with the server gone, and the package
+    /// renders.
+    #[test]
+    fn catalog_cli_prepare_offline_saves_once_on_loopback() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        let bytes = carto_testkit::catalog::fixtures::read("vector/places-v1.geojson");
+        server.set_resource(
+            carto_session::FIXTURE_ASSET_PATH,
+            Resource::new(bytes, "\"v1\"", "application/geo+json"),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("offline.bcarto");
+        let mut s = Session::new("Offline");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let base = server.base_url();
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+        lines(
+            action(&["add", p, "fixture.places", "--fixture-base-url", &base]),
+            open,
+        )
+        .unwrap();
+        let layer = open(&package).unwrap().list_layers()[0].id.clone();
+        let before = std::fs::read(package.join("project.json")).unwrap();
+
+        // Before: offline, not pinned.
+        let out = run_lines(&["offline", p, "--fixture-base-url", &base]);
+        assert!(out[0].starts_with(&format!("{layer}  Fixture Places  offline  covers ")));
+        assert!(
+            out[0].ends_with("sources not pinned: 1 pinnable, 1230 bytes"),
+            "{out:?}"
+        );
+        assert_eq!(out.last().unwrap(), "ready yes");
+        // An unknown layer, and a failure (the file gone), exit 1 and save
+        // nothing.
+        let error = lines(action(&["prepare-offline", p, "nope"]), open).unwrap_err();
+        assert!(format!("{error:#}").contains("no layer nope"), "{error:#}");
+        server.remove(carto_session::FIXTURE_ASSET_PATH);
+        let error = lines(
+            action(&["prepare-offline", p, &layer, "--fixture-base-url", &base]),
+            open,
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("not found"), "{error:#}");
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
+
+        // Pinned and saved.
+        server.set_resource(
+            carto_session::FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let out = lines(
+            action(&["prepare-offline", p, &layer, "--fixture-base-url", &base]),
+            open,
+        )
+        .unwrap();
+        assert!(out[0].starts_with("job "), "{out:?}");
+        assert!(out[1].starts_with("pinned assets/sources/"), "{out:?}");
+        assert!(out[1].ends_with(".geojson 1230 bytes"), "{out:?}");
+        assert_eq!(out[2], "already pinned 0");
+        assert!(out[3].starts_with("covers "), "{out:?}");
+        let pinned = out[1].split(' ').nth(1).unwrap().to_string();
+        assert!(package.join(&pinned).exists());
+        let reopened = open(&package).unwrap();
+        assert_eq!(reopened.undo_label(), None, "saved, not an open edit");
+
+        // With the server gone: still offline and pinned, as JSON too.
+        drop(server);
+        let out = run_lines(&["offline", p, "--layer", &layer]);
+        assert!(
+            out[0].ends_with("sources pinned 1 files, 1230 bytes"),
+            "{out:?}"
+        );
+        let json = run_lines(&["offline", p, "--layer", &layer, "--json"]);
+        let report: serde_json::Value = serde_json::from_str(&json[0]).unwrap();
+        assert_eq!(report["ready"], true);
+        assert_eq!(report["layers"][0]["source_pinning"]["state"], "pinned");
+        assert!(!reopened.render_png(64, 64).unwrap().is_empty());
     }
 }
