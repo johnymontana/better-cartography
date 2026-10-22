@@ -116,6 +116,77 @@ struct LayerOfflineTextTests {
         #expect(model.refusal == nil)
     }
 
+    // MARK: #318 terrain
+
+    private func terrainRecord(_ state: JobState, stage: String? = nil, done: UInt64 = 0, total: UInt64? = nil,
+                               result: String? = nil, diagnostic: String? = nil) -> JobRecord {
+        JobRecord(id: "job-t", kind: .import, operationId: "terrain.offline.run", idempotencyKey: nil,
+                  label: "Preparing “Relief” offline", state: state, cancelRequested: false,
+                  progress: stage.map { JobProgress(stage: $0, done: done, total: total) },
+                  outputs: [], resultJson: result, diagnostic: diagnostic, recoveryDirectory: nil)
+    }
+
+    /// The shape `carto terrain source offline --json` prints.
+    static let terrainOutcome = #"""
+    {"job_id":"job-t","layer_id":"T1","materialised":[{"location":"https://terrain.example/dem.tif","path":"assets/terrain/ab.tif","sha256":"ab","bytes":2048}],"requested_area":{"west":7.4,"south":46.9,"east":7.5,"north":47.0},"covered_area":{"west":7.39,"south":46.89,"east":7.51,"north":47.01},"bytes":4096,"encoding":"geotiff"}
+    """#
+
+    @Test func theTerrainSectionFollowsTheTerrainJob() {
+        #expect(LayerOfflineText.operationID(for: .catalog) == "catalog.offline.run")
+        #expect(LayerOfflineText.operationID(for: .terrain) == "terrain.offline.run")
+        #expect(LayerOfflineText.terrainStage(terrainRecord(.running, stage: "resolve_assets"))
+                == "Checking the remote elevation")
+        #expect(LayerOfflineText.terrainStage(terrainRecord(.running, stage: "download", done: 10, total: 4096))
+                == "Downloading · \(NetworkJobPresentation.bytes(10)) of \(NetworkJobPresentation.bytes(4096))")
+        #expect(LayerOfflineText.terrainStage(terrainRecord(.running, stage: "verify")) == "Verifying the elevation")
+        #expect(LayerOfflineText.terrainStage(terrainRecord(.running, stage: "materialise")) == "Copying into the map")
+        #expect(LayerOfflineText.terrainStage(terrainRecord(.running, stage: "commit")) == "Adding to the map")
+        #expect(LayerOfflineText.terrainOutcome(terrainRecord(.completed, result: Self.terrainOutcome))
+                == "Copied 1 file into the map · \(CatalogText.bytes(4096)) downloaded · covers 7.39–7.51° E, 46.89–47.01° N")
+        #expect(LayerOfflineText.terrainOutcome(terrainRecord(.cancelled)) == "Cancelled · nothing was copied")
+        #expect(LayerOfflineText.terrainOutcome(terrainRecord(.failed, diagnostic: "download failed (HTTP 404)"))
+                == "download failed (HTTP 404)")
+    }
+
+    @Test func aRemoteTerrainLayerCanBePreparedAndAManagedOneCannot() throws {
+        let remote = try layer(replacing(
+            #""state":{"state":"offline"}"#,
+            ##""state":{"state":"needs_network","reason":"a source DEM is read from an HTTPS URL as it is needed","owner":"#318","bytes_estimate":{"value":null,"reason":"unknown"}}"##)
+            .replacingOccurrences(of: #""kind":"vector""#, with: #""kind":"terrain""#))
+        #expect(LayerOfflineText.canPrepareTerrain(remote))
+        let managed = try layer(Self.notPinned.replacingOccurrences(of: #""kind":"vector""#, with: #""kind":"terrain""#))
+        #expect(!LayerOfflineText.canPrepareTerrain(managed))
+    }
+
+    /// A terrain job's result names its layer: another layer's is not this one's.
+    @Test func aTerrainJobIsMatchedByItsResultsLayer() {
+        let document = MapDocument(); defer { document.close() }
+        let model = LayerOfflineModel(document: document, layerID: "T1", operation: .terrain)
+        model.observe(record(.completed, result: #"{"job_id":"job-1","layer_id":"T1","pinned":[],"already_pinned":0,"gaps":[],"covered_area":null}"#), sequence: 1)
+        #expect(model.last == nil, "a catalog job is not the terrain section's")
+        model.observe(terrainRecord(.completed, result: Self.terrainOutcome), sequence: 2)
+        #expect(model.last?.id == "job-t")
+    }
+
+    @Test func theConflictReportDecodesAndNamesItsActions() throws {
+        let json = #"""
+        {"layer_id":"T1","layer_name":"Relief","recorded":{"crs":"EPSG:2056","vertical_unit":"metres","pixel_size_m":10.0,"extent":[2600000,1199840,2600160,1200000],"locations":["/data/dem.tif"],"location_kinds":["linked_file"]},"candidate":{"crs":"EPSG:4326","vertical_unit":"metres","pixel_size_m":16017.3,"extent":[0,0,32,32],"locations":["/data/lonlat.tif"],"location_kinds":["linked_file"]},"conflicts":[{"code":"crs_differs","blocking":true,"reason":"the new DEM is in EPSG:4326","detail":{}},{"code":"derived_layers","blocking":false,"reason":"1 generated layer(s)","detail":{"layer_ids":["C1"]}}],"blocking":true,"retouch":"none in this build (#317)"}
+        """#
+        let report = try CatalogJSON.decode(TerrainSourceConflicts.self, from: json)
+        #expect(report.blocking)
+        #expect(report.retouch == "none in this build (#317)")
+        #expect(TerrainSourceText.facts(report.recorded) == "EPSG:2056 · metres · 10 m native")
+        #expect(TerrainSourceText.acceptTitle("crs_differs") == "Accept a different CRS")
+        #expect(TerrainSourceText.conflict(report.conflicts[0])
+                == "the new DEM is in EPSG:4326 — accept to replace anyway")
+        #expect(TerrainSourceText.conflict(report.conflicts[1]) == "1 generated layer(s)")
+        #expect(TerrainSourceText.isLinked(report))
+        #expect(TerrainSourceText.canRelink(report))
+        var remote = report
+        remote.recorded.locationKinds = ["https"]
+        #expect(!TerrainSourceText.canRelink(remote))
+    }
+
     /// A job the model did not start is this layer's only when the engine
     /// says so by layer id; a job of the same label is not.
     @Test func aJobOfTheSameLabelIsNotMatchedByName() {

@@ -85,6 +85,8 @@ struct ManifestFixtureTests {
         "layer.style.set_patch patch",
         "style.raster.set style",
         "terrain.layer.import sources",
+        "terrain.source.set sources",
+        "terrain.source_conflict.list sources",
     ]
 
     @Test func theFallbackListIsPinned() throws {
