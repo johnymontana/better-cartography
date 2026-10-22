@@ -18,7 +18,6 @@ const BUDGET: u64 = 128 * 1024 * 1024;
 
 #[derive(Args)]
 pub struct SourceArgs {
-    package: PathBuf,
     #[command(subcommand)]
     action: SourceAction,
 }
@@ -44,6 +43,8 @@ impl From<UnitArg> for VerticalUnit {
 enum SourceAction {
     /// Replace the layer's DEM, keeping its pipeline, grid and settings.
     Set {
+        /// The map package (`.bcarto`).
+        package: PathBuf,
         layer: String,
         /// Local GeoTIFF/VRT files, mosaicked in order.
         #[arg(required_unless_present = "from_layer")]
@@ -73,6 +74,8 @@ enum SourceAction {
     },
     /// Relink a moved source file (same bytes), or copy it into the map.
     Relink {
+        /// The map package (`.bcarto`).
+        package: PathBuf,
         layer: String,
         /// Copy the linked source into the map.
         #[arg(long, conflicts_with = "linked", required_unless_present = "linked")]
@@ -85,6 +88,8 @@ enum SourceAction {
     },
     /// What replacing the DEM with the given files would conflict with.
     Conflicts {
+        /// The map package (`.bcarto`).
+        package: PathBuf,
         layer: String,
         sources: Vec<PathBuf>,
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
@@ -100,10 +105,23 @@ enum SourceAction {
     },
     /// Download the remote DEM the layer's grid needs into the map.
     Offline {
+        /// The map package (`.bcarto`).
+        package: PathBuf,
         layer: String,
         #[arg(long)]
         json: bool,
     },
+}
+
+impl SourceAction {
+    fn package(&self) -> &Path {
+        match self {
+            Self::Set { package, .. }
+            | Self::Relink { package, .. }
+            | Self::Conflicts { package, .. }
+            | Self::Offline { package, .. } => package,
+        }
+    }
 }
 
 fn request(
@@ -162,9 +180,11 @@ pub(crate) fn run_in(
     open: impl FnOnce(&Path) -> Result<Session>,
     out: &mut dyn FnMut(String),
 ) -> Result<()> {
-    let mut s = open(&args.package)?;
+    let package = args.action.package().to_owned();
+    let mut s = open(&package)?;
     let changed = match args.action {
         SourceAction::Conflicts {
+            package: _,
             layer,
             sources,
             band,
@@ -186,6 +206,7 @@ pub(crate) fn run_in(
             false
         }
         SourceAction::Set {
+            package: _,
             layer,
             sources,
             copy: _,
@@ -247,6 +268,7 @@ pub(crate) fn run_in(
             true
         }
         SourceAction::Relink {
+            package: _,
             layer,
             managed,
             linked,
@@ -274,7 +296,11 @@ pub(crate) fn run_in(
             ));
             true
         }
-        SourceAction::Offline { layer, json } => {
+        SourceAction::Offline {
+            package: _,
+            layer,
+            json,
+        } => {
             let outcome = job_of(s.run_terrain_offline(
                 &layer,
                 JobRequest::default(),
@@ -300,7 +326,7 @@ pub(crate) fn run_in(
         }
     };
     if changed {
-        crate::save_cli_session(&mut s, &args.package, events)?;
+        crate::save_cli_session(&mut s, &package, events)?;
     }
     Ok(())
 }
@@ -370,8 +396,8 @@ mod tests {
         let steeper = dir.path().join("steeper.tif");
         gradient(&steeper, 2.0);
         let out = lines(&[
-            p,
             "conflicts",
+            p,
             &layer,
             steeper.to_str().unwrap(),
             "--vertical-unit",
@@ -386,8 +412,8 @@ mod tests {
         let lonlat = dir.path().join("lonlat.tif");
         carto_data::raster::test_rasters::write_gradient(&lonlat);
         let out = lines(&[
-            p,
             "conflicts",
+            p,
             &layer,
             lonlat.to_str().unwrap(),
             "--vertical-unit",
@@ -399,8 +425,8 @@ mod tests {
             "{out:?}"
         );
         let error = lines(&[
-            p,
             "set",
+            p,
             &layer,
             lonlat.to_str().unwrap(),
             "--vertical-unit",
@@ -412,8 +438,8 @@ mod tests {
 
         // Replace (copied into the map), saved once.
         let out = lines(&[
-            p,
             "set",
+            p,
             &layer,
             steeper.to_str().unwrap(),
             "--copy",
@@ -436,18 +462,21 @@ mod tests {
         drop(reopened);
 
         // Back to a linked file (the steeper bytes), then the JSON forms.
-        let out = lines(&[p, "relink", &layer, "--linked", steeper.to_str().unwrap()]).unwrap();
+        let out = lines(&["relink", p, &layer, "--linked", steeper.to_str().unwrap()]).unwrap();
         assert!(out[1].starts_with("Relink DEM of “Relief”"), "{out:?}");
-        let error = lines(&[p, "relink", &layer, "--linked", dem.to_str().unwrap()]).unwrap_err();
+        let error = lines(&["relink", p, &layer, "--linked", dem.to_str().unwrap()]).unwrap_err();
         assert!(
             format!("{error:#}").contains("terrain.source.set"),
             "{error:#}"
         );
-        let out = lines(&[p, "conflicts", &layer, "--json"]).unwrap();
+        // The package follows the verb, as the contract's form; the
+        // package-first order does not parse.
+        assert!(lines(&[p, "conflicts", &layer]).is_err());
+        let out = lines(&["conflicts", p, &layer, "--json"]).unwrap();
         let report: serde_json::Value = serde_json::from_str(&out.join("\n")).unwrap();
         assert_eq!(report["layer_id"], layer.as_str());
         // A local layer has nothing to prepare offline.
-        let error = lines(&[p, "offline", &layer]).unwrap_err();
+        let error = lines(&["offline", p, &layer]).unwrap_err();
         assert!(
             format!("{error:#}").contains("no remote source"),
             "{error:#}"
