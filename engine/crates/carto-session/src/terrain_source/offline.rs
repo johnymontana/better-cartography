@@ -20,7 +20,8 @@
 //!    `If-Match: <recorded ETag>` and must answer that ETag and the recorded
 //!    length (`Content-Range` total, or the whole body of a 200), so a
 //!    server that refuses HEAD cannot slip a changed file through. and `materialise` (the HTTPS file
-//!    cropped on whole pixels to the grid plus [`CROP_MARGIN_PX`] cells, or
+//!    cropped on whole pixels to the grid plus [`CROP_MARGIN_PX`] cells,
+//!    keeping only the recorded band with its scale and offset, or
 //!    the tiles mosaicked and cropped, then the M2 import preparation of the
 //!    result as a managed copy on the layer's own grid).
 //! 3. [`Session::commit_terrain_offline`] (stage `commit`), under the lock:
@@ -930,6 +931,13 @@ fn run_stages(
                 if facts.extent.is_none() || facts.bands < 1 {
                     return Err(verify(format!("{url} has no north-up elevation grid")));
                 }
+                let band = document.sources[remote.index()].band.band;
+                if band > facts.bands {
+                    return Err(verify(format!(
+                        "{url} has {} band(s); the layer reads band {band}",
+                        facts.bands
+                    )));
+                }
                 decoded.push(Vec::new());
                 checked += 1;
                 cx.progress("verify", checked, Some(files))?;
@@ -992,8 +1000,11 @@ fn run_stages(
                 let bounds = carto_data::terrain::processing_grid_extent(grid, &crs)
                     .map_err(|e| verify(format!("the grid in {url}'s CRS: {e}")))?;
                 let out = path.with_file_name(format!("{}-cropped.tif", remote.index()));
-                let info = carto_data::raster_crop::crop_lonlat_geotiff(
+                // The recorded band, as the copy's only band, with its scale
+                // and offset, so the re-preparation reads the same heights.
+                let info = carto_data::raster_crop::crop_band_geotiff(
                     path,
+                    source.band.band,
                     bounds,
                     CROP_MARGIN_PX,
                     &out,
@@ -1071,11 +1082,8 @@ fn run_stages(
                 .ok_or_else(|| verify("the staging path is not UTF-8"))?
                 .to_owned(),
         );
-        request.band = if matches!(remote, Remote::Tiles { .. }) {
-            1
-        } else {
-            source.band.band
-        };
+        // A tile mosaic and a cropped file both hold the elevation in band 1.
+        request.band = 1;
         request.horizontal_crs = horizontal_crs;
         request.vertical_unit = vertical_unit;
         request.provenance = provenance;

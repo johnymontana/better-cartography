@@ -927,6 +927,83 @@ fn terrain_offline_refuses_a_changed_remote_dem_even_when_head_is_refused() {
     );
 }
 
+/// A remote DEM whose elevation is a scaled Int16 band 2 (scale 0.1,
+/// offset 500): the offline copy holds that band with the same scale and
+/// offset, so the managed source reads the same heights.
+#[test]
+fn prepare_offline_keeps_the_recorded_band_and_its_scale_and_offset() {
+    let server = FaultServer::start();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scaled.tif");
+    {
+        let mut ds = DriverManager::get_driver_by_name("GTiff")
+            .unwrap()
+            .create_with_band_type::<i16, _>(&path, 16, 16, 2)
+            .unwrap();
+        ds.set_spatial_ref(&SpatialRef::from_epsg(2056).unwrap())
+            .unwrap();
+        ds.set_geo_transform(&[2_600_000., 10., 0., 1_200_000., 0., -10.])
+            .unwrap();
+        ds.rasterband(1)
+            .unwrap()
+            .write(
+                (0, 0),
+                (16, 16),
+                &mut Buffer::new((16, 16), vec![0i16; 256]),
+            )
+            .unwrap();
+        let mut band = ds.rasterband(2).unwrap();
+        band.write(
+            (0, 0),
+            (16, 16),
+            &mut Buffer::new((16, 16), (0..256).map(|i| i as i16 * 20).collect()),
+        )
+        .unwrap();
+        band.set_scale(0.1).unwrap();
+        band.set_offset(500.).unwrap();
+        ds.close().unwrap();
+    }
+    server.set_resource(
+        "/dem.tif",
+        Resource::new(std::fs::read(&path).unwrap(), "\"scaled-v1\"", "image/tiff"),
+    );
+    let mut spec = import_spec(&path);
+    spec.ownership = TerrainSourceOwnership::Linked;
+    spec.sources[0].band = 2;
+    spec.sources[0].location = TerrainLocation::Https {
+        url: "https://terrain.example.invalid/dem.tif".into(),
+    };
+    let mut s = Session::new("scaled");
+    s.set_crs("EPSG:2056").unwrap();
+    let prepared = s
+        .snapshot_terrain_import(spec, read_control())
+        .unwrap()
+        .with_url_resolver(loopback(&server))
+        .prepare()
+        .unwrap();
+    let id = s.commit_terrain_import(prepared, "Scaled").unwrap().id;
+    let before = s.terrain_document(&id).unwrap().sources[0].band.clone();
+    assert_eq!((before.band, before.scale, before.offset), (2, 0.1, 500.));
+    let staging = tempfile::tempdir().unwrap();
+    s.run_terrain_offline(
+        &id,
+        JobRequest::default(),
+        offline_options(&server, staging.path()),
+    )
+    .unwrap()
+    .into_new()
+    .unwrap();
+    let after = s.terrain_document(&id).unwrap();
+    let TerrainLocation::Managed { .. } = &after.sources[0].location else {
+        panic!("{:?}", after.sources[0].location)
+    };
+    let band = &after.sources[0].band;
+    assert_eq!(band.band, 1, "the copy holds the elevation band alone");
+    assert_eq!((band.scale, band.offset), (before.scale, before.offset));
+    assert_eq!(band.vertical_unit, before.vertical_unit);
+    assert!(verify_ready(&mut s, &id));
+}
+
 /// Terrarium tiles at z2 (16 px fixtures): the tiles the grid touches are
 /// mosaicked and cropped into a managed copy.
 #[test]
