@@ -83,7 +83,10 @@ pub enum TerrainConflictCode {
     VerticalUnitDiffers,
     /// A candidate pixel is larger than the processing grid's cell.
     ResolutionCoarser,
-    /// The candidate's footprint does not contain the processing grid.
+    /// The candidate's footprint does not contain the part of the
+    /// processing grid the current sources cover (the whole grid when their
+    /// footprint is unknown), with one candidate pixel of slack. Not the
+    /// whole grid: a grid fitted to whole cells can overhang its own DEM.
     CoverageIncomplete,
     /// Generated layers record the current sources in their lineage.
     DerivedLayers,
