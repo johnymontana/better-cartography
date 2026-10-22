@@ -54,6 +54,16 @@ struct LayerRefreshTextTests {
         #expect(note.contains("Label edits of C are dropped"))
     }
 
+    @Test func aDroppedColumnIsCalledOutUnderEitherChoice() throws {
+        let p = try preview(Self.previewJSON.replacingOccurrences(
+            of: #"{"from":"population","to":"population","data_type_from":"INTEGER","data_type_to":"INTEGER","kind":"same","evidence":null}"#,
+            with: #"{"from":"population","to":null,"data_type_from":"INTEGER","data_type_to":null,"kind":"dropped","evidence":"the new release has no such column"}"#))
+        #expect(LayerRefreshText.schemaRows(p).first { $0.0 == "population" }?.1 == "dropped")
+        #expect(LayerRefreshText.editsNote(p).contains(
+            "The new release has no population: Refresh removes it with either choice, even a column you made; Undo restores it."))
+        #expect(!LayerRefreshText.editsNote(try preview()).contains("The new release has no"))
+    }
+
     @Test func footerNamesTheHostAndAnUnknownSizeTruthfully() throws {
         let p = try preview()
         #expect(LayerRefreshText.footer(p)

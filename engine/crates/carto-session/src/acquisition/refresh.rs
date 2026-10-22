@@ -87,6 +87,13 @@ const LISTED_COLUMNS: usize = 10;
 /// an added column of the same type to be proposed as one renamed column.
 const RENAME_AGREEMENT: f64 = 0.9;
 
+/// The `evidence` of a `dropped` mapping: the new release has no such
+/// column, so applying removes it under either edits policy, whether the
+/// provider delivered it or it was made by hand (the engine cannot tell).
+const DROPPED_EVIDENCE: &str = "the new release has no such column: applying removes it from \
+                                    the layer under either edits policy, even a column you made; \
+                                    Undo restores it";
+
 const EDITS_REASON: &str = "this build keeps no per-feature edit history and no copy of the \
                             rows first delivered, so a hand edit cannot be told from a provider \
                             update: every changed feature is listed";
@@ -161,7 +168,8 @@ pub struct RefreshColumnMapping {
     pub data_type_to: Option<String>,
     /// `same`, `renamed`, `type_changed` or `dropped`.
     pub kind: String,
-    /// Why a rename is proposed.
+    /// Why a rename is proposed; for `dropped`, what applying does to the
+    /// column (removes it, even one made by hand).
     pub evidence: Option<String>,
 }
 
@@ -547,8 +555,29 @@ impl Session {
     /// changed while the data was downloaded.
     pub fn stage_refresh(
         &mut self,
-        mut prepared: PreparedRefresh,
+        prepared: PreparedRefresh,
     ) -> Result<RefreshPreview, SessionError> {
+        let (job, preview) = self.stage_unfinished(prepared)?;
+        match serde_json::to_value(&preview) {
+            Ok(value) => job.finish(Ok(preview), Vec::new(), Some(value)),
+            Err(e) => {
+                self.staged_refresh = None;
+                job.finish(Err(e.into()), Vec::new(), None)
+            }
+        }
+    }
+
+    /// Stage `prepared` and hand back its still-running job, for the
+    /// caller to finish with what it does next: [`stage_refresh`] with the
+    /// preview, [`run_refresh`] with the apply's outcome or refusal. A
+    /// refusal here (cancelled, stale) ends the job itself.
+    ///
+    /// [`stage_refresh`]: Self::stage_refresh
+    /// [`run_refresh`]: Self::run_refresh
+    fn stage_unfinished(
+        &mut self,
+        mut prepared: PreparedRefresh,
+    ) -> Result<(JobHandle, RefreshPreview), SessionError> {
         let Some(job) = prepared.job.take() else {
             return Err(SessionError::Other(
                 "the refresh preview was already staged".into(),
@@ -566,9 +595,24 @@ impl Session {
             return job.finish(Err(error), Vec::new(), None);
         }
         let preview = prepared.preview.clone();
-        let value = serde_json::to_value(&preview)?;
         self.staged_refresh = Some(Box::new(prepared));
-        job.finish(Ok(preview), Vec::new(), Some(value))
+        Ok((job, preview))
+    }
+
+    /// Drop the staged preview, and its candidate database and download
+    /// staging with it, when its id is `refresh_id` (any staged preview
+    /// when `None`): the sheet's Cancel after a preview, so a preview that
+    /// is not applied does not keep a copy of the project's data on disk
+    /// while the document stays open. Returns whether one was dropped.
+    pub fn discard_staged_refresh(&mut self, refresh_id: Option<&str>) -> bool {
+        let matches = self
+            .staged_refresh
+            .as_deref()
+            .is_some_and(|s| refresh_id.is_none_or(|id| s.preview.refresh_id == id));
+        if matches {
+            self.staged_refresh = None;
+        }
+        matches
     }
 
     fn refresh_basis_holds(&self, prepared: &PreparedRefresh) -> bool {
@@ -772,7 +816,11 @@ impl Session {
 
     /// Preview and apply in one step (`catalog.refresh.apply` without a
     /// `refresh_id`, `carto catalog refresh --apply`): `apply.refresh_id`
-    /// is replaced by the new preview's.
+    /// is replaced by the new preview's. The apply runs inside the job, so
+    /// the record keyed by the caller's idempotency key ends with the
+    /// [`RefreshOutcome`] as its result, or failed with the apply's
+    /// refusal: a retried key never reports a refused apply as done. A
+    /// refused apply leaves the preview staged, as `apply_refresh` does.
     pub fn run_refresh(
         &mut self,
         layer_id: &str,
@@ -780,12 +828,21 @@ impl Session {
         request: JobRequest,
         options: AcquisitionOptions,
     ) -> Result<Started<RefreshOutcome>, SessionError> {
-        let preview = match self.run_refresh_preview(layer_id, request, options)? {
-            Started::New(preview) => preview,
+        let snapshot = match self.begin_refresh_job(layer_id, request, options, true)? {
+            Started::New(snapshot) => snapshot,
             Started::Existing(record) => return Ok(Started::Existing(record)),
         };
+        let prepared = snapshot.prepare()?;
+        let (job, preview) = self.stage_unfinished(prepared)?;
         apply.refresh_id = preview.refresh_id;
-        self.apply_refresh(apply).map(Started::New)
+        let outcome = self.apply_refresh(apply);
+        // Published either way; a value that does not serialise leaves the
+        // record completed without one, never failed.
+        let value = outcome
+            .as_ref()
+            .ok()
+            .and_then(|o| serde_json::to_value(o).ok());
+        job.finish(outcome, Vec::new(), value).map(Started::New)
     }
 }
 
@@ -869,7 +926,11 @@ impl RefreshSnapshot {
             }
         };
         let old = &live.snapshot;
-        let blockers = blockers_for_parts(&comparison.schema, &comparison.references);
+        let blockers = blockers_for_parts(
+            &comparison.schema,
+            &comparison.references,
+            &comparison.candidate_geometry,
+        );
         let preview = RefreshPreview {
             refresh_id: uuid::Uuid::new_v4().to_string(),
             job_id: job.id().to_string(),
@@ -932,6 +993,7 @@ struct Comparison {
     references: Vec<RefreshReference>,
     label_overrides: RefreshLabelOverrides,
     candidate_table: String,
+    candidate_geometry: String,
     candidate_columns: Vec<carto_data::ColumnInfo>,
 }
 
@@ -1123,7 +1185,7 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
                 data_type_from: col.data_type.clone(),
                 data_type_to: None,
                 kind: "dropped".into(),
-                evidence: None,
+                evidence: Some(DROPPED_EVIDENCE.into()),
             }),
         }
     }
@@ -1258,6 +1320,7 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
         references,
         label_overrides,
         candidate_table,
+        candidate_geometry,
         candidate_columns,
     })
 }
@@ -1330,9 +1393,10 @@ fn references(
     out
 }
 
-fn blockers_for_parts(
+pub(super) fn blockers_for_parts(
     schema: &RefreshSchema,
     references: &[RefreshReference],
+    candidate_geometry: &str,
 ) -> Vec<RefreshBlocker> {
     let mut blockers = Vec::new();
     let mut missing: Vec<&str> = references.iter().map(|r| r.column.as_str()).collect();
@@ -1357,29 +1421,31 @@ fn blockers_for_parts(
             ),
         });
     }
+    if candidate_geometry != schema.geometry_column {
+        blockers.push(RefreshBlocker {
+            code: "geometry_column_changed".into(),
+            reason: format!(
+                "the new release's geometry column is {candidate_geometry}, the layer's {}",
+                schema.geometry_column
+            ),
+        });
+    }
     blockers
 }
 
-/// The blockers of `staged` with `mapping` applied.
+/// The blockers of `staged` with `mapping` applied: the preview's, with
+/// the chosen mapping's missing columns.
 fn blockers_for(staged: &PreparedRefresh, mapping: &[RefreshColumnMapping]) -> Vec<RefreshBlocker> {
     let schema = RefreshSchema {
         mapping: mapping.to_vec(),
         ..staged.preview.schema.clone()
     };
     let refs = references(&staged.live.style, mapping);
-    let mut blockers = blockers_for_parts(&schema, &refs);
-    if let Some((table, geometry)) = staged.prepared.table()
-        && geometry != staged.live.geometry_column
-    {
-        blockers.push(RefreshBlocker {
-            code: "geometry_column_changed".into(),
-            reason: format!(
-                "the new release's geometry column is {geometry} (table {table}), the layer's {}",
-                staged.live.geometry_column
-            ),
-        });
-    }
-    blockers
+    let candidate_geometry = staged
+        .prepared
+        .table()
+        .map_or(staged.live.geometry_column.as_str(), |(_, g)| g);
+    blockers_for_parts(&schema, &refs, candidate_geometry)
 }
 
 /// The proposed mapping with `choices` applied; refused when a choice

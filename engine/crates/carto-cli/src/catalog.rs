@@ -1048,7 +1048,10 @@ fn refresh_lines(p: &carto_session::RefreshPreview) -> Vec<String> {
                 m.data_type_from,
                 m.data_type_to.as_deref().unwrap_or("?")
             )),
-            _ => out.push(format!("column {} dropped", m.from)),
+            _ => out.push(format!(
+                "column {} dropped (removed under either edits policy; Undo restores it)",
+                m.from
+            )),
         }
     }
     for a in &p.schema.added {

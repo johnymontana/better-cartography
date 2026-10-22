@@ -9,7 +9,8 @@ import SwiftUI
 /// layer's Source section: it starts `Engine.catalogRefreshPreview`, follows
 /// the job through `Engine.jobRecord`, then lays out the engine's
 /// `RefreshPreview` JSON. Refresh applies it as one Undo step,
-/// “Refresh “<name>””; Cancel stops a running preview and changes nothing.
+/// “Refresh “<name>””; Cancel stops a running preview, or drops a ready
+/// one (and the engine's copy of the layer's data), and changes nothing.
 struct LayerRefreshSheet: View {
     let document: MapDocument
     /// The layer's source record, as the Source section read it.
@@ -213,8 +214,13 @@ struct LayerRefreshSheet: View {
     }
 
     private func cancel() {
-        if case .running(let jobID, _) = phase {
+        switch phase {
+        case .running(let jobID, _):
             _ = try? document.engine.cancelJob(jobId: jobID)
+        case .ready(let preview):
+            _ = try? document.engine.catalogRefreshDiscard(refreshId: preview.refreshId)
+        case .starting, .failed:
+            break
         }
         dismiss()
     }
@@ -305,6 +311,10 @@ enum LayerRefreshText {
         var note = "Matched by \(p.featureKey.column) only, never by name. "
         if p.edits.detection == "unknown" {
             note += "Hand edits cannot be told from provider updates in this build, so every changed feature is listed; Keep my edits keeps your values for all of them."
+        }
+        let dropped = p.schema.mapping.filter { $0.kind == "dropped" }.map(\.from)
+        if !dropped.isEmpty {
+            note += " The new release has no \(dropped.joined(separator: ", ")): Refresh removes \(dropped.count == 1 ? "it" : "them") with either choice, even a column you made; Undo restores \(dropped.count == 1 ? "it" : "them")."
         }
         if !p.labelOverrides.lost.isEmpty {
             note += " Label edits of \(p.labelOverrides.lost.joined(separator: ", ")) are dropped: those features are gone or ambiguous."

@@ -6,10 +6,47 @@
 
 use super::super::registry::{Arguments, Handler, Reply, result_json};
 use crate::invoke::Outcome;
+use crate::jobs::{JobRecord, JobState};
 use crate::{
     AcquisitionOptions, EditPolicy, RefreshApplyRequest, RefreshMappingChoice, Session,
     SessionError, Started,
 };
+
+/// A retried `catalog.refresh.apply` key: the recorded job's truth. Only a
+/// completed job whose result is a `RefreshOutcome` (it names the new
+/// `table` and `snapshot`) applied anything; a completed job without one
+/// was a preview, so nothing was applied under this key. A failed job
+/// (the apply was refused) or a cancelled one is reported as such.
+fn replayed(s: &Session, record: &JobRecord) -> Outcome {
+    let applied = record
+        .result
+        .as_ref()
+        .filter(|r| r.get("table").is_some() && r.get("snapshot").is_some());
+    match (record.state, applied) {
+        (JobState::Completed, Some(result)) => {
+            let mut result = result.clone();
+            result["existing"] = serde_json::Value::Bool(true);
+            Outcome::Success {
+                revision: s.revision(),
+                result,
+                summary: format!(
+                    "Job {} already applied this refresh; nothing was downloaded or applied again",
+                    record.id.as_str()
+                ),
+            }
+        }
+        (JobState::Completed, None) => Outcome::problem(
+            "/layer_id",
+            "stale_preview",
+            format!(
+                "job {} with this idempotency key only previewed the refresh; nothing was \
+                 applied. Apply its preview with a refresh_id, or use a new key",
+                record.id.as_str()
+            ),
+        ),
+        _ => super::data::existing(s, record),
+    }
+}
 
 /// A refusal of the contract's: a terrain or raster layer is unavailable
 /// until M3.5 #318; the rest are the session's validation problems.
@@ -93,13 +130,13 @@ fn apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
             }
         }
         None => {
-            if let Some(reply) = super::data::retried(s, &request) {
-                return Ok(reply);
+            if let Some(record) = s.existing_job(&request) {
+                return Ok(Reply::Outcome(replayed(s, &record)));
             }
             match s.run_refresh(&layer_id, apply, request, AcquisitionOptions::default()) {
                 Ok(Started::New(outcome)) => outcome,
                 Ok(Started::Existing(record)) => {
-                    return Ok(Reply::Outcome(super::data::existing(s, &record)));
+                    return Ok(Reply::Outcome(replayed(s, &record)));
                 }
                 Err(error) => return refusal(error),
             }
@@ -453,6 +490,89 @@ mod tests {
                 milestone: Some("M3.5 #318".into()),
             }
         );
+        assert_eq!(server.requests().len(), requests, "nothing was sent");
+    }
+
+    #[test]
+    fn catalog_refresh_apply_retried_after_a_refusal_reports_the_refusal() {
+        let server = FaultServer::start();
+        let (mut s, _d, _, added) = session(&server);
+        // A release without `class`, which the style's filter names: the
+        // one-step apply is refused with missing_columns.
+        let mut style: carto_core::VectorStyle =
+            serde_json::from_str(&s.style_json(&added).unwrap()).unwrap();
+        style.rules[0].filter = Some("\"class\" <> 'hamlet'".into());
+        s.set_style(&added, style).unwrap();
+        let mut doc: Value = serde_json::from_slice(&changed()).unwrap();
+        for f in doc["features"].as_array_mut().unwrap() {
+            f["properties"].as_object_mut().unwrap().remove("class");
+        }
+        serve(&server, serde_json::to_vec(&doc).unwrap(), "\"v3\"");
+        let before = s.project_json().unwrap();
+        let call = || {
+            InvokeRequest::new(APPLY, json!({"layer_id": added}))
+                .with_idempotency_key(Some("refresh-1".into()))
+        };
+        let outcome = invoke_approved(&mut s, call());
+        assert_eq!(problem(&outcome), ("/mapping", "missing_columns"));
+        assert_eq!(s.project_json().unwrap(), before);
+        let record = s.existing_job(&JobRequest {
+            idempotency_key: Some("refresh-1".into()),
+            label: None,
+        });
+        assert_eq!(record.unwrap().state, crate::JobState::Failed);
+        // The retry is not reported as done, and nothing is sent again.
+        let requests = server.requests().len();
+        let outcome = invoke_approved(&mut s, call());
+        let Outcome::Failed { message } = &outcome else {
+            panic!("{}", outcome.to_json())
+        };
+        assert!(message.contains("already failed"), "{message}");
+        assert!(message.contains("class"), "{message}");
+        assert_eq!(server.requests().len(), requests, "nothing was sent");
+        assert_eq!(s.project_json().unwrap(), before);
+        // A key that only previewed is not an apply either.
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new(PREVIEW, json!({"layer_id": added}))
+                .with_idempotency_key(Some("preview-1".into())),
+        );
+        assert!(matches!(outcome, Outcome::Success { .. }));
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new(APPLY, json!({"layer_id": added}))
+                .with_idempotency_key(Some("preview-1".into())),
+        );
+        assert_eq!(problem(&outcome), ("/layer_id", "stale_preview"));
+        assert_eq!(s.project_json().unwrap(), before);
+    }
+
+    #[test]
+    fn catalog_refresh_apply_retried_after_success_replays_the_outcome() {
+        let server = FaultServer::start();
+        let (mut s, _d, _, added) = session(&server);
+        let call = || {
+            InvokeRequest::new(APPLY, json!({"layer_id": added}))
+                .with_idempotency_key(Some("refresh-ok".into()))
+        };
+        let Outcome::Success { result: first, .. } = invoke_approved(&mut s, call()) else {
+            panic!("an apply")
+        };
+        let revision = s.revision();
+        let requests = server.requests().len();
+        let outcome = invoke_approved(&mut s, call());
+        let Outcome::Success {
+            revision: again,
+            result,
+            ..
+        } = outcome
+        else {
+            panic!("{}", outcome.to_json())
+        };
+        assert_eq!(again, revision, "applied once");
+        assert_eq!(result["existing"], true);
+        assert_eq!(result["table"], first["table"]);
+        assert_eq!(result["kept"], first["kept"]);
         assert_eq!(server.requests().len(), requests, "nothing was sent");
     }
 

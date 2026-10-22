@@ -71,6 +71,14 @@ impl Engine {
             .transpose()
     }
 
+    /// Drop the staged preview `refresh_id` (any staged preview when
+    /// `None`) and the copy of the layer's data it keeps on disk: the
+    /// refresh sheet's Cancel after a preview. Returns whether one was
+    /// dropped; nothing in the document changes.
+    pub fn catalog_refresh_discard(&self, refresh_id: Option<String>) -> Result<bool, EngineError> {
+        self.with(|s| Ok(s.discard_staged_refresh(refresh_id.as_deref())))
+    }
+
     /// Apply the staged preview: `request_json` is a `RefreshApplyRequest`
     /// (`{"refresh_id", "edits": "keep_mine"|"take_theirs", "mapping":
     /// [{"from","to"}]|null}`), the reply the `RefreshOutcome` JSON. One

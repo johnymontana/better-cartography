@@ -528,6 +528,15 @@ fn refresh_stale_preview_and_missing_columns_change_nothing() {
     assert_eq!(p.blockers[0].code, "missing_columns");
     assert_eq!(p.references[0].column, "class");
     assert_eq!(p.references[0].place, "style");
+    let class = p.schema.mapping.iter().find(|m| m.from == "class").unwrap();
+    assert_eq!(class.kind, "dropped");
+    assert!(
+        class
+            .evidence
+            .as_deref()
+            .unwrap()
+            .contains("under either edits policy, even a column you made")
+    );
     let before = f.s.project_json().unwrap();
     let error =
         f.s.apply_refresh(RefreshApplyRequest {
@@ -681,4 +690,45 @@ fn refresh_refuses_a_layer_without_a_source_or_a_key() {
         (problems[0].path.as_str(), problems[0].code.as_str()),
         ("/layer_id", "no_feature_key")
     );
+}
+
+#[test]
+fn refresh_preview_blocks_a_changed_geometry_column_and_discard_frees_it() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let p = preview(&mut f);
+    assert!(p.applicable);
+    // The preview's blockers come from the same check apply runs: a new
+    // release whose geometry column is not the layer's blocks it there
+    // already (the importer names it `geom`, so it is checked directly).
+    let codes = |geometry: &str| -> Vec<String> {
+        super::refresh::blockers_for_parts(&p.schema, &p.references, geometry)
+            .into_iter()
+            .map(|b| b.code)
+            .collect()
+    };
+    assert!(codes(&p.schema.geometry_column).is_empty());
+    assert_eq!(codes("the_geom"), ["geometry_column_changed"]);
+    let staged = |f: &Fixture| {
+        std::fs::read_dir(f.staging.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("carto-refresh-")
+            })
+            .count()
+    };
+    assert_eq!(staged(&f), 1, "the preview keeps its staging");
+    // Another id discards nothing; the staged id drops the preview and its
+    // staging, and changes nothing in the document.
+    let before = f.s.project_json().unwrap();
+    assert!(!f.s.discard_staged_refresh(Some("not-this-one")));
+    assert!(f.s.staged_refresh_preview().is_some());
+    assert!(f.s.discard_staged_refresh(Some(&p.refresh_id)));
+    assert_eq!(f.s.staged_refresh_preview(), None);
+    assert_eq!(staged(&f), 0, "the staging is removed");
+    assert_eq!(f.s.project_json().unwrap(), before);
+    assert!(!f.s.discard_staged_refresh(None));
 }
