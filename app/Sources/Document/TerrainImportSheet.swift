@@ -11,6 +11,9 @@ struct TerrainImportSheet: View {
     var replacing: String? = nil
     let close: () -> Void
     @State private var conflicts: TerrainSourceConflicts?
+    /// The source fields `conflicts` was listed for: Prepare needs a Check
+    /// of the source as it is now.
+    @State private var checkedSource: [String]?
     @State private var accepted: Set<String> = []
     @State private var preparedSource: PreparedTerrainSource?
     @State private var source = ""
@@ -46,8 +49,12 @@ struct TerrainImportSheet: View {
                                  band: band, assumeHorizontalCrs: crs.isEmpty ? nil : crs,
                                  assumeVerticalUnit: assumedUnit, attribution: "")
     }
+    /// What the conflict list depends on: the candidate source.
+    private var sourceConfiguration: [String] { [source, String(remote), band, sourceCRS, unit] }
     private var canPrepare: Bool {
-        if replacing != nil { return sourceSpec != nil && !remote }
+        if replacing != nil {
+            return sourceSpec != nil && !remote && conflicts != nil && checkedSource == sourceConfiguration
+        }
         return sourceSpec != nil && !processingCRS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (Double(resolution) ?? 0) > 0 && (Double(mapScale) ?? 0) > 0
     }
@@ -73,12 +80,12 @@ struct TerrainImportSheet: View {
             Text(title).font(.headline)
             Form {
                 HStack {
-                    TextField("Elevation file", text: configured($source))
+                    TextField("Elevation file", text: candidate($source))
                     Button("Choose…", action: chooseFile)
                 }
-                TextField("Band", text: configured($band))
-                TextField("Source CRS override", text: configured($sourceCRS), prompt: Text("Use detected CRS"))
-                Picker("Height units", selection: configured($unit)) {
+                TextField("Band", text: candidate($band))
+                TextField("Source CRS override", text: candidate($sourceCRS), prompt: Text("Use detected CRS"))
+                Picker("Height units", selection: candidate($unit)) {
                     Text("Use detected units").tag("detected")
                     Text("Metres").tag("metres")
                     Text("International feet").tag("feet")
@@ -89,6 +96,10 @@ struct TerrainImportSheet: View {
             Text("The new DEM is prepared on this layer's processing grid. Relief settings, tone, tint, masks and the map scale are kept; generated contours stay as they are.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let conflicts { TerrainConflictList(conflicts: conflicts, accepted: configured($accepted)) }
+            else if sourceSpec != nil {
+                Text("Check the new DEM to see what it changes before preparing it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let preparedSource {
                 let summary = preparedSource.summary()
                 Text("Ready: \(summary.sourceCount) source(s) on the \(summary.width ?? 0) × \(summary.height ?? 0) grid")
@@ -184,13 +195,29 @@ struct TerrainImportSheet: View {
             binding.wrappedValue = value
         })
     }
+    /// A binding for a field of the candidate source: changing it also
+    /// drops the conflict list and every acceptance, which were for the
+    /// previous source, so a new source is checked before it is prepared.
+    private func candidate<T: Equatable>(_ binding: Binding<T>) -> Binding<T> {
+        Binding(get: { binding.wrappedValue }, set: { value in
+            guard value != binding.wrappedValue else { return }
+            sourceChanged()
+            binding.wrappedValue = value
+        })
+    }
+    private func sourceChanged() {
+        invalidate()
+        conflicts = nil
+        checkedSource = nil
+        accepted = []
+    }
     private func chooseFile() {
         let panel = NSOpenPanel()
         panel.title = "Choose Elevation Data"
         panel.message = "Choose a numeric GeoTIFF or VRT elevation source."
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        invalidate()
+        sourceChanged()
         source = url.path
         name = url.deletingPathExtension().lastPathComponent
         if replacing != nil { checkConflicts() }
@@ -204,15 +231,27 @@ struct TerrainImportSheet: View {
         guard let replacing, let sourceSpec else { return }
         do {
             let json = try document.engine.terrainSourceConflictsForSpecs(layerId: replacing, sources: [sourceSpec])
-            conflicts = try CatalogJSON.decode(TerrainSourceConflicts.self, from: json)
+            let listed = try CatalogJSON.decode(TerrainSourceConflicts.self, from: json)
+            // Keep only acceptances of blocking conflicts this source has.
+            let blocking = Set(listed.conflicts.filter(\.blocking).map(\.code))
+            if !accepted.isSubset(of: blocking) { invalidate() }
+            accepted.formIntersection(blocking)
+            conflicts = listed
+            checkedSource = sourceConfiguration
             error = nil
-        } catch { self.error = CatalogText.message(error) }
+        } catch {
+            conflicts = nil
+            checkedSource = nil
+            self.error = CatalogText.message(error)
+        }
     }
     private func prepareReplacement() {
-        guard let replacing, let sourceSpec else { return }
-        let accept = Array(accepted)
+        guard let replacing, let sourceSpec, canPrepare else { return }
         invalidate()
         checkConflicts()
+        // Only what the user accepted on the list now shown for this source.
+        guard conflicts != nil, checkedSource == sourceConfiguration else { return }
+        let accept = Array(accepted).sorted()
         do {
             let control = try TerrainOperationControl()
             self.control = control
