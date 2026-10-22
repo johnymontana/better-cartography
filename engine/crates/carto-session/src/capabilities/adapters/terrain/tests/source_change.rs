@@ -309,6 +309,28 @@ fn terrain_offline_run_is_a_download_job_the_policy_gates() {
     assert_eq!(server.requests().len(), requests);
     assert_eq!(s.job_list().len(), jobs);
     assert_eq!(s.revision(), revision);
+    // A live user region constraint over the document refuses the row, as
+    // it refuses terrain.source.set: nothing sent, no job, no edit.
+    let constraint: crate::ConstraintRecord = serde_json::from_value(json!({
+        "id": "", "kind": "restrict_region", "text": "Keep the terrain as it is",
+        "scope": {"document_id": s.document_id().to_string(), "layer_ids": [],
+            "region": {"min_x": 0, "min_y": 0, "max_x": 1, "max_y": 1}},
+        "provenance": {"source": "user_explicit", "event_id": 1},
+        "lifetime": {"kind": "until_revoked"}, "active": true}))
+    .unwrap();
+    let constraint = s.add_constraint(constraint).unwrap().id;
+    let revision = s.revision();
+    let refused = invoke_approved(&mut s, InvokeRequest::new(ROW, json!({"layer_id": id})));
+    assert!(
+        matches!(&refused, Outcome::Denied { reason_code, .. } if reason_code == "policy.constraint"),
+        "{}",
+        refused.to_json()
+    );
+    assert_eq!(server.requests().len(), requests);
+    assert_eq!(s.job_list().len(), jobs);
+    assert_eq!(s.revision(), revision);
+    assert!(s.remove_constraint(&constraint).unwrap());
+    let revision = s.revision();
     // Approved: the session call's outcome, one Undo step.
     let request =
         InvokeRequest::new(ROW, json!({"layer_id": id})).with_idempotency_key(Some("off".into()));

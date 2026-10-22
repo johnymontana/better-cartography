@@ -15,7 +15,11 @@
 //!    private staging, held to [`AcquisitionLimits::max_download_bytes`],
 //!    each tile to [`XYZ_TILE_BYTE_LIMIT`]; bytes), `verify` (an HTTPS file
 //!    must be the recorded one, size and ETag, and readable as a north-up
-//!    grid; a tile must decode; files) and `materialise` (the HTTPS file
+//!    grid; a tile must decode; files). The recorded revision is checked
+//!    on every response, not only the HEAD: each GET is sent with
+//!    `If-Match: <recorded ETag>` and must answer that ETag and the recorded
+//!    length (`Content-Range` total, or the whole body of a 200), so a
+//!    server that refuses HEAD cannot slip a changed file through. and `materialise` (the HTTPS file
 //!    cropped on whole pixels to the grid plus [`CROP_MARGIN_PX`] cells, or
 //!    the tiles mosaicked and cropped, then the M2 import preparation of the
 //!    result as a managed copy on the layer's own grid).
@@ -506,11 +510,13 @@ impl Cx<'_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn send(
         &self,
         url: &str,
         location: &str,
         range: Option<(u64, u64)>,
+        if_match: Option<&str>,
         limit: usize,
         head: bool,
     ) -> Result<HttpResponse, SessionError> {
@@ -520,7 +526,7 @@ impl Cx<'_> {
         let request = HttpRequest {
             url,
             range,
-            if_match: None,
+            if_match,
             bearer: None,
             limit,
             timeout: self.limits.request_timeout,
@@ -614,8 +620,8 @@ fn content_range(response: &HttpResponse) -> Option<(u64, u64, Option<u64>)> {
 
 /// What a HEAD said of a file.
 struct Probe {
-    length: Option<u64>,
-    etag: Option<String>,
+    /// The recorded length, which the HEAD (when answered) agreed with.
+    length: u64,
 }
 
 /// The lon/lat envelope of `bbox` in `crs`, its edges sampled.
@@ -775,8 +781,22 @@ fn run_stages(
     for remote in remotes {
         match remote {
             Remote::File { url, recorded, .. } => {
+                // The M2 import records a strong ETag and the length of every
+                // HTTPS source; without them nothing proves the bytes are
+                // the layer's.
+                let Some(SourceRevision::Remote {
+                    etag: recorded_etag,
+                    content_length,
+                    ..
+                }) = recorded
+                else {
+                    return Err(verify(format!(
+                        "{url} has no recorded ETag and length to check the download against; \
+                         import it again"
+                    )));
+                };
                 let resolved = cx.resolve(url)?;
-                let response = cx.send(&resolved, url, None, 0, true)?;
+                let response = cx.send(&resolved, url, None, None, 0, true)?;
                 let (length, etag) = if matches!(response.status, 403 | 405 | 501) {
                     (None, None)
                 } else if (200..300).contains(&response.status) {
@@ -789,20 +809,19 @@ fn run_stages(
                 } else {
                     return Err(failed(url, &response));
                 };
-                if let Some(SourceRevision::Remote {
-                    etag: recorded_etag,
-                    content_length,
-                    ..
-                }) = recorded
-                    && (length.is_some_and(|l| l != *content_length)
-                        || etag.as_ref().is_some_and(|e| e != recorded_etag))
+                // A HEAD that answers is checked here; one that is refused
+                // (or omits a field) proves nothing, and download_file
+                // checks every GET against the record anyway.
+                if length.is_some_and(|l| l != *content_length)
+                    || etag.as_ref().is_some_and(|e| e != recorded_etag)
                 {
                     return Err(AcquisitionFailure::Changed {
                         location: url.clone(),
                     }
                     .into());
                 }
-                declared = declared.saturating_add(length.unwrap_or(0));
+                let length = *content_length;
+                declared = declared.saturating_add(length);
                 if declared > cap {
                     return Err(AcquisitionFailure::SizeCap {
                         bytes: declared,
@@ -810,7 +829,7 @@ fn run_stages(
                     }
                     .into());
                 }
-                probes.push(Some(Probe { length, etag }));
+                probes.push(Some(Probe { length }));
                 wanted.push(Vec::new());
                 files += 1;
             }
@@ -840,7 +859,7 @@ fn run_stages(
         .iter()
         .zip(&probes)
         .map(|(r, p)| match r {
-            Remote::File { .. } => p.as_ref().and_then(|p| p.length),
+            Remote::File { .. } => p.as_ref().map(|p| p.length),
             Remote::Tiles { .. } => None,
         })
         .sum();
@@ -848,10 +867,22 @@ fn run_stages(
     let mut staged = Vec::with_capacity(remotes.len());
     for (i, (remote, probe)) in remotes.iter().zip(&probes).enumerate() {
         match remote {
-            Remote::File { url, .. } => {
+            Remote::File { url, recorded, .. } => {
                 let probe = probe.as_ref().expect("a probed file");
+                let Some(SourceRevision::Remote {
+                    etag,
+                    content_length,
+                    ..
+                }) = recorded
+                else {
+                    unreachable!("resolve_assets refused a file without a remote revision")
+                };
                 let path = cx.staging.join(format!("{i}-source.tif"));
-                done = download_file(cx, url, probe, &path, done, total)?;
+                let pinned = Pinned {
+                    etag,
+                    length: *content_length,
+                };
+                done = download_file(cx, url, probe, pinned, &path, done, total)?;
                 staged.push(Staged::File { path });
             }
             Remote::Tiles { template, zoom, .. } => {
@@ -862,6 +893,7 @@ fn run_stages(
                     let response = cx.send(
                         &resolved,
                         &durable,
+                        None,
                         None,
                         XYZ_TILE_BYTE_LIMIT as usize,
                         false,
@@ -1065,12 +1097,27 @@ fn run_stages(
     Ok((prepared, covered, done))
 }
 
+/// The revision the layer recorded for a remote file: what every response
+/// must be.
+#[derive(Clone, Copy)]
+struct Pinned<'a> {
+    etag: &'a str,
+    length: u64,
+}
+
 /// The whole file at `url` into `path`, in byte ranges; `done` bytes of
 /// `total` were downloaded before it. Returns the new running total.
+///
+/// Every GET carries `If-Match: <recorded ETag>`; a 412, a missing or
+/// different ETag, or a length other than the recorded one (the
+/// `Content-Range` total, or a 200's whole body) is
+/// [`AcquisitionFailure::Changed`]: the file is no longer the one the
+/// layer was prepared from, and nothing is copied.
 fn download_file(
     cx: &Cx<'_>,
     url: &str,
     probe: &Probe,
+    pinned: Pinned<'_>,
     path: &Path,
     before: u64,
     total: Option<u64>,
@@ -1083,28 +1130,38 @@ fn download_file(
         path: path.to_path_buf(),
         error,
     })?;
+    let changed = || -> SessionError {
+        AcquisitionFailure::Changed {
+            location: url.into(),
+        }
+        .into()
+    };
+    debug_assert_eq!(probe.length, pinned.length);
+    let length = pinned.length;
     let mut done = 0u64;
-    let mut length = probe.length;
-    loop {
-        if length.is_some_and(|l| done >= l) {
-            break;
-        }
-        let mut last = done + chunk - 1;
-        if let Some(l) = length {
-            last = last.min(l - 1);
-        }
+    while done < length {
+        let last = (done + chunk - 1).min(length - 1);
         let limit = if done == 0 {
             usize::try_from(cap).unwrap_or(usize::MAX)
         } else {
             chunk as usize
         };
-        let response = cx.send(&resolved, url, Some((done, last)), limit, false)?;
-        let served = response.header("etag").map(str::to_owned);
-        if probe.etag.is_some() && served.is_some() && served != probe.etag {
-            return Err(AcquisitionFailure::Changed {
-                location: url.into(),
-            }
-            .into());
+        let response = cx.send(
+            &resolved,
+            url,
+            Some((done, last)),
+            Some(pinned.etag),
+            limit,
+            false,
+        )?;
+        if response.status == 412 {
+            return Err(changed());
+        }
+        if !matches!(response.status, 200 | 206) {
+            return Err(failed(url, &response));
+        }
+        if response.header("etag") != Some(pinned.etag) {
+            return Err(changed());
         }
         let got = response.bytes.len() as u64;
         match response.status {
@@ -1115,6 +1172,9 @@ fn download_file(
                         message: format!("{url}: a byte range without a valid Content-Range"),
                     })
                 })?;
+                if whole != Some(length) {
+                    return Err(changed());
+                }
                 if start != done || got == 0 || end + 1 - start != got {
                     return Err(AcquisitionFailure::Transport {
                         status: Some(206),
@@ -1124,14 +1184,11 @@ fn download_file(
                     }
                     .into());
                 }
-                length = length.or(whole);
-                if length.is_none() && got < last + 1 - start {
-                    length = Some(done + got);
-                }
             }
-            200 if done == 0 => length = Some(got),
-            416 if length.is_none() && done > 0 => {
-                break;
+            200 if done == 0 => {
+                if got != length {
+                    return Err(changed());
+                }
             }
             _ => return Err(failed(url, &response)),
         }

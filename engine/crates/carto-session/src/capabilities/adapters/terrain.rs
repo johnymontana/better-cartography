@@ -1592,6 +1592,7 @@ fn offline_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError
     }
     let layer = s.existing_layer(&id)?;
     s.check_unlocked(layer)?;
+    s.check_terrain_write_constraints(&[layer], crate::constraint_edits::EditIntent::Capability)?;
     #[allow(unused_mut)]
     let mut options = crate::TerrainOfflineOptions::default();
     #[cfg(test)]

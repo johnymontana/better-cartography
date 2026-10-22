@@ -17,7 +17,7 @@ use crate::derived_terrain::{ContourSettings, ContourSpec};
 use crate::offline::OfflineState;
 use crate::terrain::test_support::{gradient_geotiff, import_spec, read_control, terrain_session};
 use crate::terrain::{TerrainInput, compose_terrain_tone};
-use crate::{AcquisitionOptions, JobState};
+use crate::{AcquisitionFailure, AcquisitionOptions, JobState};
 
 /// The gradient's grid with heights `factor` times as high, written in
 /// EPSG:2056 at `path`.
@@ -828,6 +828,103 @@ fn terrain_offline_refuses_local_layers_and_stale_documents() {
         s.terrain_document(&id).unwrap().sources[0].location,
         TerrainLocation::Https { .. }
     ));
+}
+
+/// The remote file changed since import: whether the server answers HEAD
+/// or refuses it (405, as some object stores do), and whether the change
+/// shows in the ETag, only in the length, or as an ETag that is gone, the
+/// job fails `changed` and nothing is committed or adopted.
+#[test]
+fn terrain_offline_refuses_a_changed_remote_dem_even_when_head_is_refused() {
+    let server = FaultServer::start();
+    let (dir, mut s, id) = https_session(&server);
+    let original = std::fs::read(dir.path().join("dem.tif")).unwrap();
+    let steeper = dir.path().join("steeper.tif");
+    steeper_geotiff(&steeper, 2.0);
+    let steeper = std::fs::read(&steeper).unwrap();
+    let mut longer = original.clone();
+    longer.extend_from_slice(&[0; 64]);
+    let cases: Vec<(&str, Resource)> = vec![
+        (
+            "new bytes and ETag",
+            Resource::new(steeper.clone(), "\"dem-v2\"", "image/tiff"),
+        ),
+        (
+            "same ETag, different length",
+            Resource::new(longer, "\"dem-v1\"", "image/tiff"),
+        ),
+        (
+            "no ETag any more",
+            Resource::new(steeper, "\"dem-v1\"", "image/tiff").without_validators(),
+        ),
+    ];
+    let staging = tempfile::tempdir().unwrap();
+    for (what, resource) in cases {
+        for head in [None, Some(405u16)] {
+            let fault = match head {
+                None => carto_testkit::catalog::server::Fault::Ok(resource.clone()),
+                Some(status) => carto_testkit::catalog::server::Fault::RefuseHead {
+                    status,
+                    then: Box::new(carto_testkit::catalog::server::Fault::Ok(resource.clone())),
+                },
+            };
+            server.script("/dem.tif", vec![fault]);
+            let before = s.project_json().unwrap();
+            let revision = s.revision();
+            let error = s
+                .run_terrain_offline(
+                    &id,
+                    JobRequest::default(),
+                    offline_options(&server, staging.path()),
+                )
+                .err()
+                .unwrap_or_else(|| panic!("{what}, HEAD {head:?}: prepared a changed file"));
+            assert!(
+                matches!(
+                    error,
+                    SessionError::Acquisition(AcquisitionFailure::Changed { .. })
+                ),
+                "{what}, HEAD {head:?}: {error}"
+            );
+            assert_eq!(s.project_json().unwrap(), before, "{what}, HEAD {head:?}");
+            assert_eq!(s.revision(), revision);
+            assert!(matches!(
+                s.terrain_document(&id).unwrap().sources[0].location,
+                TerrainLocation::Https { .. }
+            ));
+            assert_eq!(std::fs::read_dir(staging.path()).unwrap().count(), 0);
+        }
+    }
+    // The unchanged file with HEAD refused is still prepared: the GETs
+    // themselves prove it is the recorded one.
+    server.script(
+        "/dem.tif",
+        vec![carto_testkit::catalog::server::Fault::RefuseHead {
+            status: 405,
+            then: Box::new(carto_testkit::catalog::server::Fault::Ok(Resource::new(
+                original,
+                "\"dem-v1\"",
+                "image/tiff",
+            ))),
+        }],
+    );
+    let earlier = server.requests_for("/dem.tif").len();
+    s.run_terrain_offline(
+        &id,
+        JobRequest::default(),
+        offline_options(&server, staging.path()),
+    )
+    .unwrap();
+    assert_eq!(s.undo_label(), Some("Prepare “Remote relief” Offline"));
+    assert!(
+        server
+            .requests_for("/dem.tif")
+            .iter()
+            .skip(earlier)
+            .filter(|r| r.method == "GET")
+            .all(|r| r.headers.get("if-match").map(String::as_str) == Some("\"dem-v1\"")),
+        "every GET is conditional on the recorded ETag"
+    );
 }
 
 /// Terrarium tiles at z2 (16 px fixtures): the tiles the grid touches are
