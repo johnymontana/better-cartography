@@ -3583,3 +3583,6 @@ mod offline;
 
 // Refresh a catalog layer with a preview, as JSON text (#360).
 mod refresh;
+
+// Suggested basemap: recipe list, plan and run, as JSON text (#361).
+mod recipe;

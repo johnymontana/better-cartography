@@ -484,6 +484,7 @@ impl OfflineSnapshot {
             progress_offset: 0,
             progress_total: None,
             tile_index: None,
+            role: None,
         };
         let client = Client {
             credential: &credential_ref,

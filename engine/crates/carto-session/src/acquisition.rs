@@ -272,18 +272,39 @@ struct Basis {
 /// A registered acquisition, ready to run off the lock.
 pub struct AcquisitionSnapshot {
     job: JobHandle,
+    capture: RoleCapture,
+    options: AcquisitionOptions,
+}
+
+/// What one plan's acquisition captures under the lock, without a job: the
+/// checked plan and dataset, its runner, the working copy's snapshot, its
+/// cancel flag, the document basis, the resolved credential and the tile
+/// index. A recipe (#361) captures one per role under one job.
+pub(crate) struct RoleCapture {
     cancel: Arc<AtomicBool>,
     plan: AcquisitionPlan,
     descriptor: DatasetDescriptor,
     runner: Runner,
     working: Working,
-    options: AcquisitionOptions,
     basis: Basis,
     /// The plan's profile's secret, resolved at begin (#338); only
     /// `StageContext::bearer_for` hands it out.
     credential: Option<crate::Secret>,
     /// The tile index the plan's provider planned from (#353).
     tile_index: Option<Arc<carto_catalog::CopernicusTileIndex>>,
+}
+
+/// One role's prepared working copy, not yet published: what
+/// [`prepare_role`] returns.
+pub(crate) struct RolePrepared {
+    cancel: Arc<AtomicBool>,
+    plan: AcquisitionPlan,
+    working: PreparedWorking,
+    snapshot: SourceSnapshot,
+    duplicate_ids: Vec<String>,
+    basis: Basis,
+    // Dropped last: the downloaded files.
+    staging: tempfile::TempDir,
 }
 
 /// The working copy an acquisition writes: a vector import, or a terrain
@@ -305,8 +326,8 @@ impl std::fmt::Debug for AcquisitionSnapshot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AcquisitionSnapshot")
             .field("job", self.job.id())
-            .field("plan_id", &self.plan.plan_id)
-            .field("credential", &self.credential)
+            .field("plan_id", &self.capture.plan.plan_id)
+            .field("credential", &self.capture.credential)
             .finish_non_exhaustive()
     }
 }
@@ -429,8 +450,11 @@ impl Session {
         let cached_on = bundled.cached_on().to_string();
         let mut providers = bundled.into_providers();
         providers.push(Box::new(carto_catalog::FixtureProvider::pack(base_url)));
+        // With the fixture recipe (#361), so the debug QA root and the CLI
+        // can run a grouped add offline.
         let catalog = Catalog::from_providers(providers, cached_on)
-            .map_err(|e| SessionError::Other(e.to_string()))?;
+            .map_err(|e| SessionError::Other(e.to_string()))?
+            .with_recipes(vec![carto_catalog::fixture_recipe()]);
         self.acquisition_catalog = Some(Arc::new(catalog));
         Ok(())
     }
@@ -589,8 +613,12 @@ impl Session {
             .list()
             .into_iter()
             .filter(|r| {
-                [Some(ACQUISITION_OPERATION), Some(REFRESH_PREVIEW_OPERATION)]
-                    .contains(&r.operation_id.as_deref())
+                [
+                    Some(ACQUISITION_OPERATION),
+                    Some(REFRESH_PREVIEW_OPERATION),
+                    Some(RECIPE_OPERATION),
+                ]
+                .contains(&r.operation_id.as_deref())
                     && !r.state.is_terminal()
             })
             .map(|r| r.id.to_string())
@@ -606,27 +634,8 @@ impl Session {
     /// or after it completed, still replays that job, but Add after Cancel
     /// or a failure starts a new one instead of returning the ended job.
     /// The retry key is `<key>#<n>`, the first that names no ended job.
-    pub fn acquisition_retry_request(&self, mut request: JobRequest) -> JobRequest {
-        let Some(base) = request.idempotency_key.clone() else {
-            return request;
-        };
-        let ended = |key: &str| {
-            self.jobs.existing_key(key).is_some_and(|r| {
-                r.operation_id.as_deref() == Some(ACQUISITION_OPERATION)
-                    && matches!(
-                        r.state,
-                        crate::JobState::Cancelled | crate::JobState::Failed
-                    )
-            })
-        };
-        let mut key = base.clone();
-        let mut n = 1u32;
-        while ended(&key) {
-            n += 1;
-            key = format!("{base}#{n}");
-        }
-        request.idempotency_key = Some(key);
-        request
+    pub fn acquisition_retry_request(&self, request: JobRequest) -> JobRequest {
+        self.retry_request_for(ACQUISITION_OPERATION, request)
     }
 
     /// Check `plan` and register its job; see the module documentation.
@@ -652,8 +661,31 @@ impl Session {
         if let Some(record) = self.existing_job(&request) {
             return Ok(Started::Existing(record));
         }
-        let (descriptor, runner) = self.check_plan(&plan)?;
-        let credential = self.plan_credential(&plan, &descriptor)?;
+        let capture = self.capture_role(&plan)?;
+        let flag = capture.cancel.clone();
+        let mut spec = JobSpec::import(ACQUISITION_OPERATION, request)
+            .labelled(format!("Adding {}", plan.layer_name))
+            .on_cancel(move || flag.store(true, Ordering::Release));
+        if inline {
+            spec = spec.run_inline();
+        }
+        let job = match self.register_job_with_read_cancellation(spec, &capture.cancel)? {
+            JobTicket::New(handle) => handle,
+            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
+        };
+        Ok(Started::New(AcquisitionSnapshot {
+            job,
+            capture,
+            options,
+        }))
+    }
+
+    /// Check `plan` and capture what its acquisition reads, under the lock
+    /// and without registering a job: the plan's checks, its credential,
+    /// the working copy's snapshot, the cancel flag and the tile index.
+    pub(crate) fn capture_role(&self, plan: &AcquisitionPlan) -> Result<RoleCapture, SessionError> {
+        let (descriptor, runner) = self.check_plan(plan)?;
+        let credential = self.plan_credential(plan, &descriptor)?;
         let (working, cancel) = match runner {
             Runner::Vector(_) => (
                 Working::Vector(self.snapshot_vector_import(
@@ -667,7 +699,7 @@ impl Session {
                 // One flag: Cancel reaches the download and the terrain read.
                 let cancel = control.cancellation_token().clone();
                 let snapshot =
-                    self.snapshot_terrain_import_unrecorded(self.terrain_spec(&plan)?, control)?;
+                    self.snapshot_terrain_import_unrecorded(self.terrain_spec(plan)?, control)?;
                 (Working::Terrain(snapshot), cancel)
             }
         };
@@ -675,32 +707,19 @@ impl Session {
             .catalog()
             .provider(&plan.provider_id)
             .and_then(|p| p.tile_index());
-        let flag = cancel.clone();
-        let mut spec = JobSpec::import(ACQUISITION_OPERATION, request)
-            .labelled(format!("Adding {}", plan.layer_name))
-            .on_cancel(move || flag.store(true, Ordering::Release));
-        if inline {
-            spec = spec.run_inline();
-        }
-        let job = match self.register_job_with_read_cancellation(spec, &cancel)? {
-            JobTicket::New(handle) => handle,
-            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
-        };
-        Ok(Started::New(AcquisitionSnapshot {
-            job,
+        Ok(RoleCapture {
             cancel,
             descriptor,
             runner,
             working,
-            options,
             basis: Basis {
                 document_id: self.document_id(),
                 instance: self.terrain_instance(),
             },
-            plan,
+            plan: plan.clone(),
             credential,
             tile_index,
-        }))
+        })
     }
 
     /// The terrain import an elevation acquisition prepares (#353): a
@@ -1013,89 +1032,23 @@ impl AcquisitionSnapshot {
     pub fn prepare(self) -> Result<PreparedAcquisition, SessionError> {
         let AcquisitionSnapshot {
             job,
-            cancel,
-            plan,
-            descriptor,
-            runner,
-            working,
+            capture,
             options,
-            basis,
-            credential,
-            tile_index,
         } = self;
-        let flag = cancel.clone();
+        let flag = capture.cancel.clone();
         if let Err(error) = job.start_unless_cancelled(&move || flag.load(Ordering::Acquire)) {
             return job.finish(Err(error), Vec::new(), None);
         }
-        let staging = match options.staging_dir.as_deref() {
-            Some(dir) => tempfile::Builder::new()
-                .prefix("carto-acquisition-")
-                .tempdir_in(dir),
-            None => tempfile::Builder::new()
-                .prefix("carto-acquisition-")
-                .tempdir(),
-        };
-        let staging = match staging {
-            Ok(staging) => staging,
-            Err(e) => {
-                let error = SessionError::Other(format!("making the staging directory: {e}"));
-                return job.finish(Err(error), Vec::new(), None);
-            }
-        };
-        let default_sleeper = CancellableSleep(cancel.clone());
-        let mut cx = StageContext {
-            job: &job,
-            cancel: &cancel,
-            staging: staging.path(),
-            limits: &options.limits,
-            sleeper: options
-                .sleeper
-                .as_deref()
-                .unwrap_or(&default_sleeper as &dyn Sleeper),
-            hook: options.stage_hook.as_deref(),
-            stage: Stage::ResolveRelease,
-            reached: Vec::new(),
-            credential: credential.as_ref(),
-            credential_host: &descriptor.network.destination_host,
-            progress_offset: 0,
-            progress_total: None,
-            tile_index,
-        };
-        let result = (|| {
-            let written = match (runner, working) {
-                (Runner::Vector(runner), Working::Vector(vector)) => {
-                    let delivered = runner.run(&plan, &descriptor, &mut cx)?;
-                    cx.enter(Stage::ClipWrite)?;
-                    let (prepared, snapshot, duplicate_ids) =
-                        write_working_copy(&plan, &descriptor, vector, delivered, &cx)?;
-                    (PreparedWorking::Vector(prepared), snapshot, duplicate_ids)
-                }
-                (Runner::Terrain(runner), Working::Terrain(terrain)) => {
-                    let delivered = runner.run(&plan, &descriptor, &mut cx)?;
-                    cx.enter(Stage::ClipWrite)?;
-                    let (prepared, snapshot) = terrain::prepare_terrain_working_copy(
-                        &plan,
-                        &descriptor,
-                        terrain,
-                        delivered,
-                        &cx,
-                    )?;
-                    (PreparedWorking::Terrain(prepared), snapshot, Vec::new())
-                }
-                _ => {
-                    return Err(SessionError::Other(
-                        "the acquisition's runner and working copy disagree".into(),
-                    ));
-                }
-            };
-            if cx.cancelled() {
-                return Err(SessionError::Cancelled);
-            }
-            Ok(written)
-        })();
-        drop(cx);
-        match result {
-            Ok((working, snapshot, duplicate_ids)) => Ok(PreparedAcquisition {
+        match prepare_role(&job, None, capture, &options) {
+            Ok(RolePrepared {
+                cancel,
+                plan,
+                working,
+                snapshot,
+                duplicate_ids,
+                basis,
+                staging,
+            }) => Ok(PreparedAcquisition {
                 job,
                 cancel,
                 plan,
@@ -1106,10 +1059,107 @@ impl AcquisitionSnapshot {
                 basis,
                 _staging: staging,
             }),
-            Err(error) => {
-                drop(staging);
-                job.finish(Err(error), Vec::new(), None)
+            Err(error) => job.finish(Err(error), Vec::new(), None),
+        }
+    }
+}
+
+/// Run one captured plan's stages `resolve_release` to `clip_write` off the
+/// lock, reporting progress on `job` (as `<role>/<stage>` with a role):
+/// the private staging directory, the runner and the working copy. Ends
+/// no job; on failure or cancel nothing remains staged.
+pub(crate) fn prepare_role(
+    job: &JobHandle,
+    role: Option<&str>,
+    capture: RoleCapture,
+    options: &AcquisitionOptions,
+) -> Result<RolePrepared, SessionError> {
+    let RoleCapture {
+        cancel,
+        plan,
+        descriptor,
+        runner,
+        working,
+        basis,
+        credential,
+        tile_index,
+    } = capture;
+    let staging = match options.staging_dir.as_deref() {
+        Some(dir) => tempfile::Builder::new()
+            .prefix("carto-acquisition-")
+            .tempdir_in(dir),
+        None => tempfile::Builder::new()
+            .prefix("carto-acquisition-")
+            .tempdir(),
+    };
+    let staging =
+        staging.map_err(|e| SessionError::Other(format!("making the staging directory: {e}")))?;
+    let default_sleeper = CancellableSleep(cancel.clone());
+    let mut cx = StageContext {
+        job,
+        cancel: &cancel,
+        staging: staging.path(),
+        limits: &options.limits,
+        sleeper: options
+            .sleeper
+            .as_deref()
+            .unwrap_or(&default_sleeper as &dyn Sleeper),
+        hook: options.stage_hook.as_deref(),
+        stage: Stage::ResolveRelease,
+        reached: Vec::new(),
+        credential: credential.as_ref(),
+        credential_host: &descriptor.network.destination_host,
+        progress_offset: 0,
+        progress_total: None,
+        tile_index,
+        role,
+    };
+    let result = (|| {
+        let written = match (runner, working) {
+            (Runner::Vector(runner), Working::Vector(vector)) => {
+                let delivered = runner.run(&plan, &descriptor, &mut cx)?;
+                cx.enter(Stage::ClipWrite)?;
+                let (prepared, snapshot, duplicate_ids) =
+                    write_working_copy(&plan, &descriptor, vector, delivered, &cx)?;
+                (PreparedWorking::Vector(prepared), snapshot, duplicate_ids)
             }
+            (Runner::Terrain(runner), Working::Terrain(terrain)) => {
+                let delivered = runner.run(&plan, &descriptor, &mut cx)?;
+                cx.enter(Stage::ClipWrite)?;
+                let (prepared, snapshot) = terrain::prepare_terrain_working_copy(
+                    &plan,
+                    &descriptor,
+                    terrain,
+                    delivered,
+                    &cx,
+                )?;
+                (PreparedWorking::Terrain(prepared), snapshot, Vec::new())
+            }
+            _ => {
+                return Err(SessionError::Other(
+                    "the acquisition's runner and working copy disagree".into(),
+                ));
+            }
+        };
+        if cx.cancelled() {
+            return Err(SessionError::Cancelled);
+        }
+        Ok(written)
+    })();
+    drop(cx);
+    match result {
+        Ok((working, snapshot, duplicate_ids)) => Ok(RolePrepared {
+            cancel,
+            plan,
+            working,
+            snapshot,
+            duplicate_ids,
+            basis,
+            staging,
+        }),
+        Err(error) => {
+            drop(staging);
+            Err(error)
         }
     }
 }
@@ -1354,3 +1404,12 @@ pub use refresh::{
 };
 #[cfg(test)]
 mod refresh_tests;
+
+// A suggested basemap: one recipe, one job, one grouped Undo step (#361).
+mod recipe;
+pub use recipe::{
+    PreparedRecipe, RECIPE_ADD_GROUP_STAGE, RECIPE_OPERATION, RecipeOutcome, RecipePlanRequest,
+    RecipeRoleOutcome, RecipeSnapshot, RoleStatus,
+};
+#[cfg(test)]
+mod recipe_tests;

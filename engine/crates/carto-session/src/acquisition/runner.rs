@@ -75,6 +75,9 @@ pub(crate) struct StageContext<'a> {
     pub(super) progress_total: Option<Option<u64>>,
     /// The tile index the plan's provider planned from (#353).
     pub(super) tile_index: Option<std::sync::Arc<carto_catalog::CopernicusTileIndex>>,
+    /// The recipe role this acquisition runs for (#361): progress is then
+    /// reported as `<role>/<stage>`.
+    pub(super) role: Option<&'a str>,
 }
 
 impl StageContext<'_> {
@@ -101,10 +104,19 @@ impl StageContext<'_> {
         if let Some(hook) = self.hook {
             hook(stage);
         }
-        if !self.job.progress(stage.as_str(), 0, None) {
+        if !self.job.progress(&self.stage_name(), 0, None) {
             return Err(SessionError::Cancelled);
         }
         self.check()
+    }
+
+    /// The current stage as the job reports it: `<role>/<stage>` for a
+    /// recipe role (#361), else the stage's name.
+    fn stage_name(&self) -> std::borrow::Cow<'static, str> {
+        match self.role {
+            Some(role) => format!("{role}/{}", self.stage.as_str()).into(),
+            None => self.stage.as_str().into(),
+        }
     }
 
     /// Report `done` of `total` units of the current stage (bytes while
@@ -112,7 +124,7 @@ impl StageContext<'_> {
     pub(crate) fn bytes(&mut self, done: u64, total: Option<u64>) -> Result<(), SessionError> {
         let done = self.progress_offset.saturating_add(done);
         let total = self.progress_total.unwrap_or(total);
-        if !self.job.progress(self.stage.as_str(), done, total) {
+        if !self.job.progress(&self.stage_name(), done, total) {
             return Err(SessionError::Cancelled);
         }
         self.check()

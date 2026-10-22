@@ -11522,6 +11522,15 @@ pub use acquisition::{
 pub use carto_catalog::{
     FIXTURE_ASSET_PATH, FixtureProvider, OVERTURE_RELEASE, overture_fixture_key, plan_id,
 };
+// A suggested basemap: one recipe, one job, one grouped Undo step (#361).
+pub use acquisition::{
+    PreparedRecipe, RECIPE_ADD_GROUP_STAGE, RECIPE_OPERATION, RecipeOutcome, RecipePlanRequest,
+    RecipeRoleOutcome, RecipeSnapshot, RoleStatus,
+};
+pub use carto_catalog::{
+    BasemapRecipe, FIXTURE_RECIPE_ID, MissingRole, RecipePlan, RecipePlanRole, RecipeRole,
+    RecipeSummary, TETONS_RECIPE_ID, fixture_recipe,
+};
 // Connection profiles and their secrets (#338).
 mod credentials;
 pub use credentials::{

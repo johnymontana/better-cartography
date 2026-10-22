@@ -422,6 +422,20 @@ impl Session {
     }
 }
 
+impl VectorImportSnapshot {
+    /// Prepare this import on top of `prev`'s private candidate instead of
+    /// the live database (#361's recipe: each later vector role's
+    /// candidate holds every earlier role's table, so the last one
+    /// publishes them all). The basis captured at begin (document,
+    /// instance, data version, CRS, emptiness, view) is kept, so the
+    /// commit still checks the live document; a repeated table name gets
+    /// the usual `_2` suffix.
+    pub(crate) fn chain_onto(&mut self, prev: &PreparedVectorImport) -> Result<(), SessionError> {
+        self.database = Some(prev.database.try_clone()?);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

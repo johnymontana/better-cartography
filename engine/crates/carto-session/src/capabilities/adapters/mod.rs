@@ -25,6 +25,7 @@ mod offline;
 pub(crate) mod output;
 mod policy;
 mod proposal;
+mod recipe;
 mod refresh;
 mod render;
 #[cfg(test)]
@@ -58,4 +59,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     layer_source::HANDLERS,
     offline::HANDLERS,
     refresh::HANDLERS,
+    recipe::HANDLERS,
 ];
