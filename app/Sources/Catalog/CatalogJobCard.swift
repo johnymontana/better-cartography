@@ -9,10 +9,15 @@ import SwiftUI
 struct CatalogJobCard: View {
     let model: CatalogJobModel
     let stages: [String]
+    /// The job operations this card shows: the acquisition under a
+    /// dataset's plan, the recipe job under a basemap card (#361).
+    let operations: Set<String>
 
-    init(model: CatalogJobModel, stages: [String]) {
+    init(model: CatalogJobModel, stages: [String],
+         operations: Set<String> = [NetworkJobPresentation.operationID]) {
         self.model = model
         self.stages = stages
+        self.operations = operations
     }
 
     var body: some View {
@@ -23,7 +28,7 @@ struct CatalogJobCard: View {
         // The plan's stages describe an acquisition; a refresh preview (#360)
         // shows in its own sheet and the toolbar pill, not under a plan.
         let record = model.live ?? model.last
-        if let record, record.operationId == NetworkJobPresentation.operationID,
+        if let record, let operation = record.operationId, operations.contains(operation),
            let job = NetworkJobPresentation(record: record, stages: stages) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -51,7 +56,8 @@ struct CatalogJobCard: View {
                             Text(NetworkJobPresentation.stageTitle(stage)).font(.callout)
                                 .foregroundStyle(index <= job.currentStageIndex ? .primary : .tertiary)
                         }
-                        if (stage == "download" || stage == "list_tiles") && index == job.currentStageIndex && job.isLive {
+                        if ["download", "list_tiles"].contains(NetworkJobPresentation.baseStage(stage))
+                            && index == job.currentStageIndex && job.isLive {
                             Group {
                                 if let fraction = job.progress {
                                     ProgressView(value: fraction) { Text(job.detail).font(.caption).monospacedDigit() }
@@ -77,7 +83,7 @@ struct CatalogJobCard: View {
                 }
             }
             .padding(16)
-            .frame(width: 340)
+            .frame(maxWidth: 340)
         }
     }
 }
