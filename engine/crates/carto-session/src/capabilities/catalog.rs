@@ -304,6 +304,8 @@ pub(super) const ROWS: &[Capability] = &[
             "ogc_traversal_caps_are_partial_never_complete",
             "ogc_features_conform_to_the_harness",
             "gml_pages_become_lon_lat_features_with_their_ids",
+            "ogc_html_preferring_server_is_asked_for_json",
+            "ogc_lat_lon_json_is_detected_beyond_ninety_degrees",
         ],
         bindings: Bindings {
             session: &[

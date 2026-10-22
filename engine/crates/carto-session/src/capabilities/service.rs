@@ -47,6 +47,7 @@ pub(super) const ROWS: &[Capability] = &[
             "service_ogc_without_geojson_conformance_is_refused_with_its_classes",
             "service_xml_with_a_dtd_is_refused",
             "service_catalog_add_replaces_the_same_service_and_keeps_others",
+            "service_named_collection_is_described_alone",
             "service_product_ids_are_valid_and_stable",
             "service_check_or_varies_blocks_the_plan_with_the_reason",
             "service_estimates_are_explained",

@@ -24,7 +24,7 @@ pub(super) const ROWS: &[Capability] = &[
             "One layer (a group: its layers), as layer.tree.list reports it; omitted means every layer.",
         )],
         result: ValueType::Object {
-            doc: "OfflineReadinessReport: ready (every listed layer offline) and layers[] ({layer_id, layer_name, kind, state: {state: offline|needs_network|unknown, reason, owner, bytes_estimate: {value, reason}}, covered_area (GeographicBounds|null), requested_area (Area|null), linked_files[], source_pinning: {state: not_applicable|pinned|partial|not_pinned, files, bytes, pinnable, bytes_estimate, gaps[{location, code: no_digest|missing_in_package|host_not_allowed|not_found|changed|over_cap|transport, reason}]}}).",
+            doc: "OfflineReadinessReport: ready (every listed layer offline) and layers[] ({layer_id, layer_name, kind, state: {state: offline|needs_network|unknown, reason, owner, bytes_estimate: {value, reason}}, covered_area (GeographicBounds|null), requested_area (Area|null), linked_files[], source_pinning: {state: not_applicable|pinned|partial|not_pinned, files, bytes, pinnable, bytes_estimate, gaps[{location, code: no_digest|missing_in_package|host_not_allowed|not_found|changed|over_cap|transport|live_service, reason}]}}).",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,

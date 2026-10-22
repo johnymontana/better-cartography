@@ -230,6 +230,13 @@ fn ogc_paged_items_follow_next_links_as_one_undo_step() {
     let result = last_job(&s).result.unwrap();
     assert_eq!(result["snapshot"]["provider_id"], "ogc-features");
     assert!(result.get("layer_id").is_some() && result.get("duplicate_ids").is_some());
+    // Offline: its data is in the project; the service's answers are not
+    // files to pin, and nothing is requested for them.
+    let readiness = s.offline_readiness(Some(&outcome.layer.id)).unwrap();
+    let layer = &readiness.layers[0];
+    assert_eq!(layer.state, crate::OfflineState::Offline);
+    let gaps = serde_json::to_value(&layer.source_pinning).unwrap();
+    assert!(gaps.to_string().contains("\"live_service\""), "{gaps}");
 }
 
 #[test]
@@ -747,6 +754,76 @@ fn ogc_cancel_at_each_stage_adds_nothing() {
             "{stage:?}"
         );
     }
+}
+
+/// A server that answers HTML unless asked `f=json` (it chooses by Accept)
+/// is read as describe reads it, in the job too.
+#[test]
+fn ogc_html_preferring_server_is_asked_for_json() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    let html = || Resource::new(b"<html>items</html>".to_vec(), "\"h\"", "text/html");
+    server.set_resource(&first, html());
+    server.set_resource(
+        &format!("{first}&f=json"),
+        json(page_with_next(1, Some(&server.url("/ogc/next/2")))),
+    );
+    server.set_resource(
+        "/ogc/next/2",
+        json(page_with_next(2, Some(&server.url("/ogc/next/3")))),
+    );
+    server.set_resource("/ogc/next/3", json(page_with_next(3, None)));
+    server.set_resource("/ogc/conformance", html());
+    server.set_resource(
+        "/ogc/conformance?f=json",
+        json(service_document("ogc/conformance.json", &base)),
+    );
+    let outcome = run(&mut s, plan).unwrap();
+    assert_eq!(outcome.snapshot.delivered_count, Some(7));
+}
+
+/// A whole-world area meets the features in either order; a coordinate
+/// beyond ±90 decides which one is the longitude.
+#[test]
+fn ogc_lat_lon_json_is_detected_beyond_ninety_degrees() {
+    let server = FaultServer::start();
+    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let (mut s, _dir) = session();
+    s.set_view_extent(Bbox::new(-180.0, -90.0, 180.0, 90.0))
+        .unwrap();
+    let plan = describe_and_plan(&mut s, &base);
+    let endpoint = s
+        .catalog()
+        .describe(&plan.dataset_id)
+        .unwrap()
+        .service
+        .clone()
+        .unwrap();
+    let first = route(&first_request(&endpoint, &plan.area.bounds));
+    // Points at 120 E, 30 N sent as [lat, lon]: 120 cannot be a latitude.
+    let page = serde_json::json!({"type": "FeatureCollection", "numberMatched": 2, "features": [
+        {"type": "Feature", "id": "a", "geometry": {"type": "Point", "coordinates": [30.0, 120.0]},
+         "properties": {"name": "A", "population": 1}},
+        {"type": "Feature", "id": "b", "geometry": {"type": "Point", "coordinates": [31.0, 121.0]},
+         "properties": {"name": "B", "population": 2}}
+    ]});
+    server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
+    let outcome = run(&mut s, plan).unwrap();
+    let area = outcome.snapshot.delivered_area.unwrap();
+    assert!(
+        (area.west - 120.0).abs() < 1e-9 && (area.south - 30.0).abs() < 1e-9,
+        "{area:?}"
+    );
+    assert!(
+        outcome
+            .snapshot
+            .transformations
+            .iter()
+            .any(|t| t.starts_with("turned"))
+    );
 }
 
 // --- The pure traversal --------------------------------------------------

@@ -561,17 +561,28 @@ fn get(
     Ok(response)
 }
 
-fn json_object(
+/// A JSON object read from `url` in the job, as describe reads it: a
+/// server that answers HTML is asked once more with `f=json`.
+fn get_json(
+    cx: &StageContext<'_>,
+    client: &Client<'_>,
     url: &str,
-    response: &HttpResponse,
-) -> Result<serde_json::Map<String, serde_json::Value>, SessionError> {
-    match serde_json::from_slice::<serde_json::Value>(&response.bytes) {
-        Ok(serde_json::Value::Object(o)) => Ok(o),
-        _ => Err(AcquisitionFailure::Verify {
-            reason: format!("{}: not a JSON object", without_query(url)),
+    limit: usize,
+) -> Result<(serde_json::Map<String, serde_json::Value>, HttpResponse), SessionError> {
+    let mut at = url.to_string();
+    for attempt in 0..2 {
+        let response = get(cx, client, &at, limit)?;
+        if let Ok(serde_json::Value::Object(o)) = serde_json::from_slice(&response.bytes) {
+            return Ok((o, response));
         }
-        .into()),
+        if attempt == 0 {
+            at = service::with_param(url, "f", "json");
+        }
     }
+    Err(AcquisitionFailure::Verify {
+        reason: format!("{}: not a JSON object", without_query(url)),
+    }
+    .into())
 }
 
 /// `resolve_release`: the service's document again, the collection still
@@ -593,12 +604,10 @@ fn resolve(
     match endpoint.kind {
         ServiceKind::OgcFeatures => {
             let landing_url = endpoint.capabilities.location.clone();
-            let landing = get(cx, client, &landing_url, limit)?;
-            json_object(&landing_url, &landing)?;
+            let (_, landing) = get_json(cx, client, &landing_url, limit)?;
             let asset = service::document_asset(&landing_url, &landing);
             let conformance_url = ogc_url(base, "/conformance");
-            let conformance =
-                json_object(&conformance_url, &get(cx, client, &conformance_url, limit)?)?;
+            let (conformance, _) = get_json(cx, client, &conformance_url, limit)?;
             service::ogc_conformance_check(&service::ogc_conformance(&conformance))
                 .map_err(|e| changed(base, &e))?;
             let collection_url = ogc_url(base, &ogc_collection_path(&endpoint.collection));
@@ -628,7 +637,7 @@ fn resolve(
                         path_segment(&endpoint.collection)
                     ),
                 );
-                let queryables = json_object(&url, &get(cx, client, &url, service::SCHEMA_LIMIT)?)?;
+                let (queryables, _) = get_json(cx, client, &url, service::SCHEMA_LIMIT)?;
                 let now = service::ogc_queryables(&queryables).unwrap_or_default();
                 if typed(&now) != described {
                     return Err(changed(
@@ -690,8 +699,19 @@ fn fetch_page(
     n: usize,
 ) -> Result<Page, SessionError> {
     let limit = usize::try_from(cx.limits().max_download_bytes).unwrap_or(usize::MAX);
-    let response = get(cx, client, url, limit)?;
+    let mut response = get(cx, client, url, limit)?;
     let gml = endpoint.kind == ServiceKind::Wfs && !is_json_format(&endpoint.output_format);
+    // An OGC API server that answered HTML (it chose by Accept) is asked
+    // once more for JSON, as describe asks it.
+    let is_json = |r: &HttpResponse| {
+        serde_json::from_slice::<serde_json::Value>(&r.bytes).is_ok_and(|v| v.is_object())
+    };
+    if endpoint.kind == ServiceKind::OgcFeatures && !is_json(&response) && !url.contains("f=") {
+        let again = get(cx, client, &service::with_param(url, "f", "json"), limit)?;
+        if is_json(&again) {
+            response = again;
+        }
+    }
     let path = cx
         .staging()
         .join(format!("page-{n}.{}", if gml { "gml" } else { "json" }));
@@ -923,14 +943,27 @@ fn merge(
         && endpoint.bbox_axis_order == ServiceAxisOrder::LatLon;
     let mut swapped = false;
     if maybe_lat_lon {
+        // A first coordinate beyond ±90 can only be a longitude, a second
+        // one only a latitude in the other order; otherwise the order whose
+        // features meet the requested area more often wins (a tie, as for a
+        // whole-world area, keeps RFC 7946's lon/lat).
         let (mut as_is, mut turned) = (0u64, 0u64);
+        let (mut x_beyond, mut y_beyond) = (false, false);
         for page in pages {
             for f in page_features(cx, page)? {
                 as_is += u64::from(meets(&f["geometry"], area, false));
                 turned += u64::from(meets(&f["geometry"], area, true));
+                each_position(&f["geometry"], &mut |x, y| {
+                    x_beyond |= x.abs() > 90.0;
+                    y_beyond |= y.abs() > 90.0;
+                });
             }
         }
-        swapped = turned > as_is;
+        swapped = match (x_beyond, y_beyond) {
+            (true, false) => false,
+            (false, true) => true,
+            _ => turned > as_is,
+        };
     }
     let path = cx.staging().join("features.geojson");
     let file = std::fs::File::create(&path).map_err(|error| SessionError::Write {

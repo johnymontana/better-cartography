@@ -2213,7 +2213,9 @@
         "ogc_cancel_at_each_stage_adds_nothing",
         "ogc_traversal_caps_are_partial_never_complete",
         "ogc_features_conform_to_the_harness",
-        "gml_pages_become_lon_lat_features_with_their_ids"
+        "gml_pages_become_lon_lat_features_with_their_ids",
+        "ogc_html_preferring_server_is_asked_for_json",
+        "ogc_lat_lon_json_is_detected_beyond_ninety_degrees"
       ],
       "bindings": {
         "session": [
@@ -2547,7 +2549,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "OfflineReadinessReport: ready (every listed layer offline) and layers[] ({layer_id, layer_name, kind, state: {state: offline|needs_network|unknown, reason, owner, bytes_estimate: {value, reason}}, covered_area (GeographicBounds|null), requested_area (Area|null), linked_files[], source_pinning: {state: not_applicable|pinned|partial|not_pinned, files, bytes, pinnable, bytes_estimate, gaps[{location, code: no_digest|missing_in_package|host_not_allowed|not_found|changed|over_cap|transport, reason}]}})."
+        "shape": "OfflineReadinessReport: ready (every listed layer offline) and layers[] ({layer_id, layer_name, kind, state: {state: offline|needs_network|unknown, reason, owner, bytes_estimate: {value, reason}}, covered_area (GeographicBounds|null), requested_area (Area|null), linked_files[], source_pinning: {state: not_applicable|pinned|partial|not_pinned, files, bytes, pinnable, bytes_estimate, gaps[{location, code: no_digest|missing_in_package|host_not_allowed|not_found|changed|over_cap|transport|live_service, reason}]}})."
       },
       "availability": {
         "state": "implemented"
@@ -3139,6 +3141,7 @@
         "service_ogc_without_geojson_conformance_is_refused_with_its_classes",
         "service_xml_with_a_dtd_is_refused",
         "service_catalog_add_replaces_the_same_service_and_keeps_others",
+        "service_named_collection_is_described_alone",
         "service_product_ids_are_valid_and_stable",
         "service_check_or_varies_blocks_the_plan_with_the_reason",
         "service_estimates_are_explained",
