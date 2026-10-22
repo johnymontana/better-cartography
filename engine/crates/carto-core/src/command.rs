@@ -3474,3 +3474,7 @@ mod tests {
 
 mod terrain;
 pub use terrain::{ApplyTerrainEdit, SetTerrainPreset};
+
+// Refresh a catalog layer (#360): its table, source record and overrides in one step.
+mod layer_source;
+pub use layer_source::SetLayerSource;

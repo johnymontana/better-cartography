@@ -1,0 +1,506 @@
+//! The catalog refresh rows (#360): `catalog.refresh.preview` runs
+//! `Session::run_refresh_preview` inline (as `catalog.acquisition.run`
+//! runs its job: Stop and `Engine.cancel_job` reach it through the
+//! registry), and `catalog.refresh.apply` applies the staged preview or,
+//! without a `refresh_id`, previews and applies in one step.
+
+use super::super::registry::{Arguments, Handler, Reply, result_json};
+use crate::invoke::Outcome;
+use crate::{
+    AcquisitionOptions, EditPolicy, RefreshApplyRequest, RefreshMappingChoice, Session,
+    SessionError, Started,
+};
+
+/// A refusal of the contract's: a terrain or raster layer is unavailable
+/// until M3.5 #318; the rest are the session's validation problems.
+fn refusal(error: SessionError) -> Result<Reply, SessionError> {
+    if let SessionError::Validation(problems) = &error
+        && problems.first().is_some_and(|p| p.code == "unavailable")
+    {
+        return Ok(Reply::Outcome(Outcome::Unavailable {
+            state: "unavailable".into(),
+            owner: None,
+            milestone: Some("M3.5 #318".into()),
+        }));
+    }
+    Err(error)
+}
+
+fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let layer_id = a.layer_id("layer_id")?;
+    let request = super::data::job_request(a);
+    if let Some(reply) = super::data::retried(s, &request) {
+        return Ok(reply);
+    }
+    let preview = match s.run_refresh_preview(&layer_id, request, AcquisitionOptions::default()) {
+        Ok(Started::New(preview)) => preview,
+        Ok(Started::Existing(record)) => {
+            return Ok(Reply::Outcome(super::data::existing(s, &record)));
+        }
+        Err(error) => return refusal(error),
+    };
+    let c = &preview.counts;
+    let summary = format!(
+        "Refresh preview for “{}”: {} added, {} removed, {} changed, {} unchanged; {}",
+        preview.layer_name,
+        c.added,
+        c.removed,
+        c.changed,
+        c.unchanged,
+        if preview.applicable {
+            "nothing changed yet; apply it with catalog.refresh.apply and this refresh_id"
+        } else {
+            "it cannot be applied as proposed (see blockers)"
+        }
+    );
+    Ok(Reply::value(result_json(&preview)?, summary))
+}
+
+fn apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let layer_id = a.layer_id("layer_id")?;
+    let refresh_id = a.opt_str("refresh_id")?;
+    let edits = match a.opt_str("edits")?.as_deref() {
+        None | Some("keep_mine") => EditPolicy::KeepMine,
+        Some("take_theirs") => EditPolicy::TakeTheirs,
+        Some(other) => {
+            return Err(a.refuse(
+                "edits",
+                "enum",
+                format!("edits is keep_mine or take_theirs, not {other}"),
+            ));
+        }
+    };
+    let mapping: Option<Vec<RefreshMappingChoice>> = a.opt("mapping")?;
+    let request = super::data::job_request(a);
+    let apply = RefreshApplyRequest {
+        refresh_id: refresh_id.clone().unwrap_or_default(),
+        edits,
+        mapping,
+    };
+    let outcome = match refresh_id {
+        Some(_) => {
+            let staged = s.staged_refresh_preview().map(|p| p.layer_id.clone());
+            if staged.as_deref() != Some(layer_id.as_str()) {
+                return Ok(Reply::Outcome(Outcome::problem(
+                    "/refresh_id",
+                    "stale_preview",
+                    "no staged refresh preview of this layer has this id; preview again",
+                )));
+            }
+            match s.apply_refresh(apply) {
+                Ok(outcome) => outcome,
+                Err(error) => return refusal(error),
+            }
+        }
+        None => {
+            if let Some(reply) = super::data::retried(s, &request) {
+                return Ok(reply);
+            }
+            match s.run_refresh(&layer_id, apply, request, AcquisitionOptions::default()) {
+                Ok(Started::New(outcome)) => outcome,
+                Ok(Started::Existing(record)) => {
+                    return Ok(Reply::Outcome(super::data::existing(s, &record)));
+                }
+                Err(error) => return refusal(error),
+            }
+        }
+    };
+    let name = s.layer(&outcome.layer_id)?.name;
+    let summary = format!(
+        "Refreshed “{name}” from {} {} (was {}): {} added, {} removed, {} changed; kept your \
+         values for {} features",
+        outcome.snapshot.provider_id,
+        outcome.snapshot.release.id,
+        outcome.previous_release.id,
+        outcome.counts.added,
+        outcome.counts.removed,
+        outcome.counts.changed,
+        outcome.kept.len()
+    );
+    Ok(Reply::Outcome(Outcome::Success {
+        revision: s.revision(),
+        result: result_json(&outcome)?,
+        summary,
+    }))
+}
+
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.refresh.preview", preview),
+    ("catalog.refresh.apply", apply),
+];
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use carto_catalog::{
+        Catalog, CredentialRef, FIXTURE_ASSET_PATH, FixtureProvider, ResolvedAsset,
+    };
+    use carto_testkit::catalog::server::{FaultServer, Resource};
+    use serde_json::{Value, json};
+
+    use crate::capabilities::conformance::{assert_reads_every_argument, invoke_approved};
+    use crate::capabilities::registry::result_json;
+    use crate::capabilities::{Effect, Kind, Prerequisite, find};
+    use crate::invoke::{InvokeRequest, Outcome};
+    use crate::policy::{Rule, rule_for};
+    use crate::{AcquisitionOptions, AreaKind, Bbox, JobRequest, PlanRequest, Session};
+
+    const PREVIEW: &str = "catalog.refresh.preview";
+    const APPLY: &str = "catalog.refresh.apply";
+
+    fn serve(server: &FaultServer, bytes: Vec<u8>, etag: &str) {
+        server.set_resource(
+            FIXTURE_ASSET_PATH,
+            Resource::new(bytes, etag, "application/geo+json"),
+        );
+    }
+
+    /// v1 with C removed and A's population changed.
+    fn changed() -> Vec<u8> {
+        let mut doc: Value = serde_json::from_slice(&carto_testkit::catalog::fixtures::read(
+            "vector/places-v1.geojson",
+        ))
+        .unwrap();
+        let features = doc["features"].as_array_mut().unwrap();
+        features.retain(|f| f["id"] != "C");
+        for f in features.iter_mut().filter(|f| f["id"] == "A") {
+            f["properties"]["population"] = json!(1300);
+        }
+        serde_json::to_vec(&doc).unwrap()
+    }
+
+    /// A lon/lat document with a local layer and Fixture Places added from
+    /// v1, then the unpinned v1 serving `changed()`; the two layer ids.
+    fn session(server: &FaultServer) -> (Session, tempfile::TempDir, String, String) {
+        serve(
+            server,
+            carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+            "\"v1\"",
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("square.geojson");
+        std::fs::write(
+            &local,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+            "geometry":{"type":"Polygon","coordinates":[[[9,49],[11,49],[11,51],[9,51],[9,49]]]}}]}"#,
+        )
+        .unwrap();
+        let mut s = Session::new("Refresh");
+        s.set_crs("EPSG:4326").unwrap();
+        let local = s.import_vector(&local, None).unwrap().id;
+        s.set_catalog_fixture_base_url(Some(&server.base_url()))
+            .unwrap();
+        let plan = s
+            .catalog_plan(PlanRequest {
+                dataset_id: "fixture.places".into(),
+                area: AreaKind::CurrentView {
+                    extent: Bbox::new(10.0, 50.0, 10.1, 50.08),
+                },
+                clip: true,
+                layer_name: None,
+                credential: CredentialRef::None,
+                zoom: None,
+            })
+            .unwrap();
+        let added = s
+            .run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .layer
+            .id;
+        let provider = FixtureProvider::new(
+            &server.base_url(),
+            vec![ResolvedAsset {
+                location: server.url(FIXTURE_ASSET_PATH),
+                bytes: None,
+                sha256: None,
+                etag: None,
+                last_modified: None,
+                bbox: None,
+            }],
+            None,
+        );
+        s.set_acquisition_catalog(Arc::new(
+            Catalog::from_providers(vec![Box::new(provider)], "2026-10-19").unwrap(),
+        ));
+        serve(server, changed(), "\"v2\"");
+        s.take_change_events();
+        (s, dir, local, added)
+    }
+
+    fn problem(outcome: &Outcome) -> (&str, &str) {
+        let Outcome::ValidationError { errors } = outcome else {
+            panic!("{}", outcome.to_json())
+        };
+        (errors[0].path.as_str(), errors[0].code.as_str())
+    }
+
+    /// The preview without its per-run ids.
+    fn comparable(mut v: Value) -> Value {
+        for key in ["refresh_id", "job_id"] {
+            v.as_object_mut().unwrap().remove(key);
+        }
+        v
+    }
+
+    #[test]
+    fn catalog_refresh_preview_matches_session() {
+        let server = FaultServer::start();
+        let (mut direct, _d, _, added) = session(&server);
+        let expected = direct
+            .run_refresh_preview(&added, JobRequest::default(), AcquisitionOptions::default())
+            .unwrap()
+            .into_new()
+            .unwrap();
+        let (mut s, _e, local, added) = session(&server);
+        let before = s.revision();
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new(PREVIEW, json!({"layer_id": added})),
+        );
+        let Outcome::Success {
+            revision,
+            result,
+            summary,
+        } = outcome
+        else {
+            panic!("{}", outcome.to_json())
+        };
+        assert_eq!(revision, before, "a preview commits nothing");
+        let mut expected = result_json(&expected).unwrap();
+        expected["layer_id"] = json!(added);
+        assert_eq!(comparable(result.clone()), comparable(expected));
+        assert_eq!(
+            summary,
+            "Refresh preview for “Fixture Places”: 0 added, 1 removed, 1 changed, 2 unchanged; \
+             nothing changed yet; apply it with catalog.refresh.apply and this refresh_id"
+        );
+        assert_eq!(
+            s.staged_refresh_preview().unwrap().refresh_id,
+            result["refresh_id"]
+        );
+        // A local layer has no source; an unknown one is missing.
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new(PREVIEW, json!({"layer_id": local})),
+        );
+        assert_eq!(problem(&outcome), ("/layer_id", "no_source"));
+        assert_reads_every_argument(&mut s, PREVIEW, json!({"layer_id": added}));
+    }
+
+    #[test]
+    fn catalog_refresh_apply_matches_session() {
+        let server = FaultServer::start();
+        let (mut direct, _d, _, direct_layer) = session(&server);
+        let expected = direct
+            .run_refresh(
+                &direct_layer,
+                crate::RefreshApplyRequest {
+                    refresh_id: String::new(),
+                    edits: crate::EditPolicy::KeepMine,
+                    mapping: None,
+                },
+                JobRequest::default(),
+                AcquisitionOptions::default(),
+            )
+            .unwrap()
+            .into_new()
+            .unwrap();
+        let (mut s, _e, _, added) = session(&server);
+        let Outcome::Success { result: p, .. } = invoke_approved(
+            &mut s,
+            InvokeRequest::new(PREVIEW, json!({"layer_id": added})),
+        ) else {
+            panic!("a preview")
+        };
+        let before = s.revision();
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new(
+                APPLY,
+                json!({"layer_id": added, "refresh_id": p["refresh_id"], "edits": "keep_mine",
+                       "mapping": []}),
+            ),
+        );
+        let Outcome::Success {
+            revision,
+            result,
+            summary,
+        } = outcome
+        else {
+            panic!("{}", outcome.to_json())
+        };
+        assert_eq!(revision, before + 1, "one commit");
+        assert_eq!(s.undo_label(), Some("Refresh “Fixture Places”"));
+        assert_eq!(result["kept"], json!(["A"]));
+        assert_eq!(result["counts"], result_json(&expected.counts).unwrap());
+        assert_eq!(result["kept"], result_json(&expected.kept).unwrap());
+        assert_eq!(
+            result["snapshot"]["transformations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            expected.snapshot.transformations.len()
+        );
+        assert!(summary.starts_with("Refreshed “Fixture Places” from fixture v1 (was v1)"));
+        // Applied once: the id is no longer staged.
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new(
+                APPLY,
+                json!({"layer_id": added, "refresh_id": p["refresh_id"]}),
+            ),
+        );
+        assert_eq!(problem(&outcome), ("/refresh_id", "stale_preview"));
+        // Without a refresh_id: preview and apply in one step.
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new(APPLY, json!({"layer_id": added, "edits": "take_theirs"})),
+        );
+        assert!(
+            matches!(outcome, Outcome::Success { .. }),
+            "{}",
+            outcome.to_json()
+        );
+        assert_reads_every_argument(
+            &mut s,
+            APPLY,
+            json!({"layer_id": added, "refresh_id": "x", "edits": "keep_mine", "mapping": []}),
+        );
+    }
+
+    #[test]
+    fn catalog_refresh_apply_refuses_stale_and_missing_columns() {
+        let server = FaultServer::start();
+        let (mut s, _d, _, added) = session(&server);
+        let Outcome::Success { result: p, .. } = invoke_approved(
+            &mut s,
+            InvokeRequest::new(PREVIEW, json!({"layer_id": added})),
+        ) else {
+            panic!("a preview")
+        };
+        s.set_column(&added, "population", "population + 1")
+            .unwrap();
+        let before = s.project_json().unwrap();
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new(
+                APPLY,
+                json!({"layer_id": added, "refresh_id": p["refresh_id"]}),
+            ),
+        );
+        assert_eq!(problem(&outcome), ("/layer_id", "stale"));
+        assert_eq!(s.project_json().unwrap(), before);
+        // A release without `class`, which the style's filter names.
+        let mut style: carto_core::VectorStyle =
+            serde_json::from_str(&s.style_json(&added).unwrap()).unwrap();
+        style.rules[0].filter = Some("\"class\" <> 'hamlet'".into());
+        s.set_style(&added, style).unwrap();
+        let mut doc: Value = serde_json::from_slice(&changed()).unwrap();
+        for f in doc["features"].as_array_mut().unwrap() {
+            f["properties"].as_object_mut().unwrap().remove("class");
+        }
+        serve(&server, serde_json::to_vec(&doc).unwrap(), "\"v3\"");
+        let Outcome::Success { result: p, .. } = invoke_approved(
+            &mut s,
+            InvokeRequest::new(PREVIEW, json!({"layer_id": added})),
+        ) else {
+            panic!("a preview")
+        };
+        assert_eq!(p["applicable"], false);
+        assert_eq!(p["blockers"][0]["code"], "missing_columns");
+        let before = s.project_json().unwrap();
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new(
+                APPLY,
+                json!({"layer_id": added, "refresh_id": p["refresh_id"]}),
+            ),
+        );
+        assert_eq!(problem(&outcome), ("/mapping", "missing_columns"));
+        assert_eq!(s.project_json().unwrap(), before);
+        // A raster or terrain layer with a catalog source is M3.5 #318's.
+        let mut project = s.project().clone();
+        let source = project
+            .layer(added.parse().unwrap())
+            .unwrap()
+            .source
+            .clone();
+        let mut raster = carto_core::Layer::raster(
+            "Relief",
+            carto_core::RasterSource::File {
+                path: "/nonexistent/relief.tif".into(),
+            },
+            carto_core::RasterStyle::default(),
+        );
+        raster.source = source;
+        let raster_id = raster.id.to_string();
+        project.layers.push(raster);
+        s.load_project_json(&serde_json::to_string(&project).unwrap())
+            .unwrap();
+        let requests = server.requests().len();
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new(PREVIEW, json!({"layer_id": raster_id})),
+        );
+        assert_eq!(
+            outcome,
+            Outcome::Unavailable {
+                state: "unavailable".into(),
+                owner: None,
+                milestone: Some("M3.5 #318".into()),
+            }
+        );
+        assert_eq!(server.requests().len(), requests, "nothing was sent");
+    }
+
+    #[test]
+    fn catalog_refresh_rows_are_download_jobs_the_policy_gates() {
+        for id in [PREVIEW, APPLY] {
+            let row = find(id).unwrap();
+            assert_eq!(row.kind, Kind::Job, "{id}");
+            assert_eq!(row.effect, Effect::Download, "{id}");
+            assert!(row.cancellable, "{id}");
+            assert!(row.prerequisites.contains(&Prerequisite::Network), "{id}");
+            assert!(
+                row.prerequisites.contains(&Prerequisite::VectorLayer),
+                "{id}"
+            );
+            assert_eq!(
+                rule_for(row),
+                Rule::Approve {
+                    reason_code: "policy.download"
+                },
+                "{id}"
+            );
+        }
+        assert!(!find(PREVIEW).unwrap().undoable);
+        assert!(find(APPLY).unwrap().undoable);
+        assert!(
+            find(APPLY)
+                .unwrap()
+                .prerequisites
+                .contains(&Prerequisite::Unlocked)
+        );
+        // Without approval: staged, nothing sent, nothing changed.
+        let server = FaultServer::start();
+        let (mut s, _d, _, added) = session(&server);
+        let requests = server.requests().len();
+        let before = s.project_json().unwrap();
+        for (id, args) in [
+            (PREVIEW, json!({"layer_id": added})),
+            (APPLY, json!({"layer_id": added})),
+        ] {
+            let outcome = s.invoke(InvokeRequest::new(id, args));
+            assert!(
+                matches!(outcome, Outcome::NeedsApproval { .. }),
+                "{id}: {}",
+                outcome.to_json()
+            );
+        }
+        assert_eq!(server.requests().len(), requests, "nothing was sent");
+        assert_eq!(s.project_json().unwrap(), before);
+    }
+}

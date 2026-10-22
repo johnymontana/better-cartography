@@ -260,6 +260,38 @@ impl PreparedVectorImport {
     pub(crate) fn set_layer_source(&mut self, source: carto_core::LayerSource) {
         self.layer.source = Some(source);
     }
+
+    /// Whether `s` is still the document, data version, CRS and (for an
+    /// empty map) view this import was prepared against: the check a
+    /// commit makes before it publishes the candidate database.
+    pub(crate) fn basis_matches(&self, s: &Session) -> bool {
+        self.basis.document_id == s.document_id().to_string()
+            && self.basis.instance == s.terrain_instance()
+            && self.basis.version == s.vector_import_version()
+            && self.basis.crs == s.project.crs
+            && self.basis.empty == s.project.layers.is_empty()
+            && (!self.basis.empty || self.basis.view == s.project.view)
+    }
+
+    /// The candidate's layer as prepared (its table, geometry column, CRS).
+    pub(crate) fn layer(&self) -> &Layer {
+        &self.layer
+    }
+
+    /// The parts a caller publishing the candidate database itself needs
+    /// (a refresh, #360): the basis, the database and its linked clone, the
+    /// prepared layer and the staging directory.
+    pub(crate) fn into_publication(
+        self,
+    ) -> (VectorImportSnapshot, Database, Database, Layer, PathBuf) {
+        (
+            self.basis,
+            self.database,
+            self.linked,
+            self.layer,
+            self.staging_path,
+        )
+    }
 }
 
 impl Session {
@@ -295,7 +327,7 @@ impl Session {
         })
     }
 
-    fn vector_import_version(&self) -> Option<DataVersion> {
+    pub(crate) fn vector_import_version(&self) -> Option<DataVersion> {
         self.db.as_ref().map(|database| DataVersion {
             database_id: database.id(),
             revision: self.data_revision,
@@ -320,13 +352,7 @@ impl Session {
         prepared: PreparedVectorImport,
         label: String,
     ) -> Result<LayerSummary, SessionError> {
-        if prepared.basis.document_id != self.document_id().to_string()
-            || prepared.basis.instance != self.terrain_instance()
-            || prepared.basis.version != self.vector_import_version()
-            || prepared.basis.crs != self.project.crs
-            || prepared.basis.empty != self.project.layers.is_empty()
-            || (prepared.basis.empty && prepared.basis.view != self.project.view)
-        {
+        if !prepared.basis_matches(self) {
             let path = prepared.staging_path.clone();
             drop(prepared);
             return Err(crate::prepared_data::preparation_failure(SessionError::Other("Document or relevant data/view changed while preparing the vector import; prepare again".into()),&path));

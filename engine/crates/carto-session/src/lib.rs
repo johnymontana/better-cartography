@@ -1650,6 +1650,9 @@ pub struct Session {
     /// Where connection profiles' secrets are resolved (#338); `None`: no
     /// profile is connected.
     credential_store: Option<std::sync::Arc<dyn credentials::CredentialStore>>,
+    /// The staged catalog refresh preview (#360): one per session, a newer
+    /// one replaces it, applying takes it.
+    staged_refresh: Option<Box<acquisition::PreparedRefresh>>,
 }
 
 impl Session {
@@ -1717,6 +1720,7 @@ impl Session {
             database_query_test_configuration: None,
             acquisition_catalog: None,
             credential_store: None,
+            staged_refresh: None,
         }
     }
 
@@ -11722,4 +11726,13 @@ pub use carto_catalog::PinnedCopy;
 pub use offline::{
     BytesEstimate, LayerOfflineReadiness, OfflineGap, OfflineGapCode, OfflineReadinessReport,
     OfflineState, SourcePinning,
+};
+
+// Refresh a catalog layer with a preview (#360).
+pub use acquisition::{
+    EditPolicy, PreparedRefresh, REFRESH_APPLY_OPERATION, REFRESH_COMPARE_STAGE,
+    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshApplyRequest, RefreshAttributeChange,
+    RefreshBlocker, RefreshChange, RefreshColumnMapping, RefreshCounts, RefreshEdits,
+    RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
+    RefreshSchema, RefreshSnapshot,
 };
