@@ -66,7 +66,7 @@ pub(crate) const PAGE_SIZE: u32 = 1000;
 /// key's column.
 pub(crate) const FEATURE_ID: &str = "feature_id";
 /// The data type of a column read from a sample feature, not a schema.
-pub(crate) const SAMPLE_TYPE: &str = "unknown (from a sample)";
+pub(crate) const SAMPLE_TYPE: &str = carto_catalog::SERVICE_SAMPLE_TYPE;
 /// What describing refuses a service that asks for sign-in with.
 const SIGN_IN: &str = "this service needs sign-in; not supported for user-entered services in \
                        this build";
@@ -120,7 +120,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 // URLs
 
 /// Whether `host` is this Mac.
-fn loopback(host: &str) -> bool {
+pub(crate) fn loopback(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "localhost" | "[::1]" | "::1")
 }
 
@@ -994,6 +994,21 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
 /// `numberMatched` of a WFS 2.0 FeatureCollection root (`unknown` is
 /// `None`), and its members.
 pub(crate) fn wfs_counts(bytes: &[u8]) -> Result<(Option<u64>, u64), String> {
+    wfs_page_counts(bytes).map(|c| (c.matched, c.members))
+}
+
+/// What a WFS 2.0 GML FeatureCollection says about itself.
+pub(crate) struct WfsPageCounts {
+    /// `numberMatched`; `None` when absent or `unknown`.
+    pub matched: Option<u64>,
+    /// The `member`/`featureMember` elements.
+    pub members: u64,
+    /// The `next` attribute: the service says more follow.
+    pub next: Option<String>,
+}
+
+/// [`WfsPageCounts`] of a GML FeatureCollection.
+pub(crate) fn wfs_page_counts(bytes: &[u8]) -> Result<WfsPageCounts, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "the answer is not UTF-8".to_string())?;
     let doc = parse_xml(text).map_err(|e| format!("the answer is not well-formed XML: {e}"))?;
     let root = doc.root_element();
@@ -1008,7 +1023,14 @@ pub(crate) fn wfs_counts(bytes: &[u8]) -> Result<(Option<u64>, u64), String> {
         .children()
         .filter(|n| n.is_element() && matches!(n.tag_name().name(), "member" | "featureMember"))
         .count() as u64;
-    Ok((matched, members))
+    Ok(WfsPageCounts {
+        matched,
+        members,
+        next: root
+            .attribute("next")
+            .filter(|n| !n.trim().is_empty())
+            .map(str::to_owned),
+    })
 }
 
 // ---------------------------------------------------------------------------

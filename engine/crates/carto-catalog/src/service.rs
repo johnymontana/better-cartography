@@ -36,8 +36,8 @@ use crate::CatalogError;
 use crate::area::Area;
 use crate::catalog::Catalog;
 use crate::descriptor::{Coverage, DatasetDescriptor};
-use crate::plan::{Estimate, Estimates, Stage};
-use crate::provider::{NO_AREA, Provider};
+use crate::plan::{AcquisitionPlan, Estimate, Estimates, PlanRequest, Stage};
+use crate::provider::{NO_AREA, Provider, shared_plan};
 use crate::snapshot::ResolvedAsset;
 
 /// The provider id of OGC API Features services.
@@ -250,19 +250,9 @@ impl Provider for ServiceProvider {
             )),
             (None, _) => Estimate::unknown("the service did not count the collection's features"),
         };
-        let page_size = endpoint.map_or(0, |e| u64::from(e.page_size));
-        let requests = match matched {
-            Some(n) if page_size > 0 => Estimate::known_with(
-                n.div_ceil(page_size) + 2,
-                format!(
-                    "at most: the capabilities read again, then one request per {page_size} \
-                     features of the {n} the collection had; fewer when the area holds fewer"
-                ),
-            ),
-            _ => Estimate::unknown(
-                "the service did not count the collection's features, so its pages cannot be \
-                 counted",
-            ),
+        let requests = match endpoint {
+            Some(e) => service_requests(descriptor, e, if covers { matched } else { None }),
+            None => Estimate::unknown("not a service dataset"),
         };
         Estimates {
             features,
@@ -271,6 +261,78 @@ impl Provider for ServiceProvider {
             requests,
             tiles: None,
         }
+    }
+
+    /// The shared plan, with `cached_on` the date the service was read
+    /// (the descriptor's release date), not the bundle's.
+    fn plan(
+        &self,
+        descriptor: &DatasetDescriptor,
+        area: Area,
+        request: &PlanRequest,
+        cached_on: &str,
+    ) -> AcquisitionPlan {
+        let retrieved_on = descriptor.release.date.as_deref().unwrap_or(cached_on);
+        shared_plan(self, descriptor, area, request, retrieved_on)
+    }
+}
+
+/// The data type of a service column read from a sample feature rather
+/// than a schema (queryables, DescribeFeatureType).
+pub const SERVICE_SAMPLE_TYPE: &str = "unknown (from a sample)";
+
+/// The requests the job's `resolve_release` makes before the first page,
+/// when every service answer is JSON on the first try: WFS reads
+/// GetCapabilities and DescribeFeatureType; OGC API reads the landing
+/// page, `/conformance` and the collection, then `/queryables` unless the
+/// columns came from a sample.
+pub fn service_resolve_requests(descriptor: &DatasetDescriptor, endpoint: &ServiceEndpoint) -> u64 {
+    match endpoint.kind {
+        ServiceKind::Wfs => 2,
+        ServiceKind::OgcFeatures => {
+            let typed = descriptor
+                .columns
+                .iter()
+                .all(|c| c.data_type != SERVICE_SAMPLE_TYPE);
+            3 + u64::from(typed)
+        }
+    }
+}
+
+/// A service dataset's request estimate. Nothing offline bounds it from
+/// above: a service may return fewer features per page than asked for (an
+/// OGC API `limit` it caps, a WFS server-side maximum), and an OGC API
+/// server answering HTML is asked once more with `f=json`. So the value is
+/// a lower bound, and says so.
+fn service_requests(
+    descriptor: &DatasetDescriptor,
+    endpoint: &ServiceEndpoint,
+    in_area: Option<u64>,
+) -> Estimate<u64> {
+    let resolve = service_resolve_requests(descriptor, endpoint);
+    let page_size = u64::from(endpoint.page_size.max(1));
+    let what = match endpoint.kind {
+        ServiceKind::Wfs => "GetCapabilities and DescribeFeatureType read again",
+        ServiceKind::OgcFeatures if resolve == 4 => {
+            "the landing page, conformance, collection and queryables read again"
+        }
+        ServiceKind::OgcFeatures => "the landing page, conformance and collection read again",
+    };
+    let fewer = format!("more when the service returns fewer than {page_size} features per page");
+    match in_area {
+        Some(n) => Estimate::known_with(
+            resolve + n.div_ceil(page_size).max(1),
+            format!(
+                "at least: {what}, then one request per {page_size} of the {n} features; {fewer}"
+            ),
+        ),
+        None => Estimate::known_with(
+            resolve + 1,
+            format!(
+                "at least: {what}, then one or more pages; how many lie in the area is counted \
+                 by the job, and {fewer}"
+            ),
+        ),
     }
 }
 
@@ -305,6 +367,9 @@ impl Provider for Forwarding {
     }
     fn tile_index(&self) -> Option<Arc<crate::CopernicusTileIndex>> {
         self.inner().tile_index()
+    }
+    fn forwarded_from(&self) -> Option<&Arc<Catalog>> {
+        Some(&self.base)
     }
     fn extra_blockers(
         &self,
@@ -346,8 +411,13 @@ impl Catalog {
             if services.iter().any(|s| s.id() == p.id()) {
                 continue;
             }
+            // A provider the base itself forwards is forwarded from where
+            // it lives, so rebuilding a catalog from the previous one (each
+            // describe, each licence edit) never chains or keeps the
+            // previous catalogs alive.
+            let base = p.forwarded_from().unwrap_or(base).clone();
             providers.push(Box::new(Forwarding {
-                base: base.clone(),
+                base,
                 id: p.id().to_string(),
             }));
         }
@@ -523,7 +593,9 @@ mod tests {
 
     #[test]
     fn service_check_or_varies_blocks_the_plan_with_the_reason() {
-        let check = catalog(descriptor(LicenceStatus::Check, None, Some(49)));
+        let mut read_today = descriptor(LicenceStatus::Check, None, Some(49));
+        read_today.release.date = Some("2026-11-02".into());
+        let check = catalog(read_today);
         let id = check
             .descriptors()
             .find(|d| d.provider_id == "wfs")
@@ -540,6 +612,9 @@ mod tests {
         ));
         assert_eq!(plan.requested_detail, None);
         assert_eq!(plan.provider_id, "wfs");
+        // The plan says when the service was read, not the bundle's date.
+        assert_eq!(plan.cached_on, "2026-11-02");
+        assert_ne!(check.cached_on(), "2026-11-02");
         assert!(plan.is_consistent());
         let stages: Vec<&str> = plan.stages.iter().map(Stage::as_str).collect();
         assert_eq!(
@@ -581,13 +656,14 @@ mod tests {
         let all = provider.estimate(&d, Some(&area(-130.0, 20.0, -60.0, 55.0)));
         assert!(all.all_explained());
         assert_eq!(all.features.value, Some(49));
+        // A lower bound: GetCapabilities and DescribeFeatureType, then one
+        // page of 1000; a service may return fewer per page.
         assert_eq!(all.requests.value, Some(3));
+        let reason = all.requests.reason.as_deref().unwrap();
+        assert!(reason.starts_with("at least"), "{reason}");
         assert!(
-            all.requests
-                .reason
-                .as_deref()
-                .unwrap()
-                .starts_with("at most")
+            reason.contains("fewer than 1000 features per page"),
+            "{reason}"
         );
         assert_eq!(all.download_bytes.value, None);
         assert_eq!(all.disk_bytes.value, None);
@@ -602,7 +678,16 @@ mod tests {
                  is counted by the job"
             )
         );
-        // Not counted: requests unknown with a reason.
+        // A part of it: the resolve requests and one page, at least.
+        assert_eq!(part.requests.value, Some(3));
+        assert!(
+            part.requests
+                .reason
+                .as_deref()
+                .unwrap()
+                .starts_with("at least")
+        );
+        // Not counted: still a lower bound, explained.
         let uncounted = catalog(descriptor(LicenceStatus::Check, None, None));
         let d = uncounted
             .descriptors()
@@ -614,7 +699,20 @@ mod tests {
             .unwrap()
             .estimate(&d, Some(&area(-100.0, 30.0, -90.0, 40.0)));
         assert!(e.all_explained());
-        assert_eq!(e.requests.value, None);
+        assert_eq!(e.requests.value, Some(3));
+        // OGC API with typed columns reads four documents before paging.
+        let mut ogc = d.clone();
+        let endpoint = ogc.service.as_mut().unwrap();
+        endpoint.kind = ServiceKind::OgcFeatures;
+        assert_eq!(
+            service_resolve_requests(&ogc, ogc.service.as_ref().unwrap()),
+            4
+        );
+        ogc.columns[0].data_type = SERVICE_SAMPLE_TYPE.into();
+        assert_eq!(
+            service_resolve_requests(&ogc, ogc.service.as_ref().unwrap()),
+            3
+        );
         assert_eq!(provider.estimate(&d, None), Estimates::unknown(NO_AREA));
     }
 
@@ -648,5 +746,35 @@ mod tests {
         assert_eq!(second.descriptors().count(), bundled);
         let ids: Vec<&str> = first.providers().map(|p| p.id()).collect();
         assert!(ids.contains(&"wfs") && ids.contains(&"overture"), "{ids:?}");
+        // Rebuilding from the previous result never chains: every forwarded
+        // provider still forwards to the base, and the earlier catalogs are
+        // released.
+        let mut current = Arc::new(first);
+        for _ in 0..5 {
+            let next = Catalog::with_service_providers(
+                &current,
+                vec![ServiceProvider::new(
+                    ServiceKind::Wfs,
+                    vec![descriptor(LicenceStatus::Check, None, None)],
+                )],
+            )
+            .unwrap();
+            let previous = std::mem::replace(&mut current, Arc::new(next));
+            assert_eq!(Arc::strong_count(&previous), 1);
+        }
+        for p in current.providers().filter(|p| p.id() != "wfs") {
+            assert!(
+                Arc::ptr_eq(p.forwarded_from().unwrap(), &base),
+                "{}",
+                p.id()
+            );
+        }
+        assert_eq!(
+            current
+                .plan(&request(ne), area(-10.0, 40.0, 20.0, 55.0))
+                .unwrap(),
+            base.plan(&request(ne), area(-10.0, 40.0, 20.0, 55.0))
+                .unwrap()
+        );
     }
 }

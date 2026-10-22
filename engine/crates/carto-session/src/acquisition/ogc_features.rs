@@ -214,8 +214,10 @@ pub(crate) fn traverse(
     }
 }
 
-/// `link` when it is an absolute http(s) URL on `authority`.
-fn usable_next(link: &str, authority: &str) -> Result<String, String> {
+/// `link` when it is an absolute URL on `authority`: https, or plain http
+/// only to this Mac (describe's rule), so an https service's next link
+/// cannot send the area's bbox in plaintext.
+pub(crate) fn usable_next(link: &str, authority: &str) -> Result<String, String> {
     let parsed = url::Url::parse(link).map_err(|e| format!("{e} ({})", without_query(link)))?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(format!("{} is not http(s)", parsed.scheme()));
@@ -230,6 +232,12 @@ fn usable_next(link: &str, authority: &str) -> Result<String, String> {
     };
     if at != authority.to_ascii_lowercase() {
         return Err(format!("it leads to {at}, not the service's {authority}"));
+    }
+    if parsed.scheme() == "http" && !service::loopback(parsed.host_str().unwrap_or_default()) {
+        return Err(format!(
+            "it is plain http ({}); only https is followed off this Mac",
+            without_query(link)
+        ));
     }
     Ok(link.to_string())
 }
@@ -421,10 +429,13 @@ impl AcquisitionRunner for OgcFeaturesRunner {
             let cx = &mut *cx;
             let mut n = 0usize;
             let mut done = 0u64;
+            // Features before this page: the next WFS STARTINDEX.
+            let mut offset = 0u64;
             traverse(
                 |url| {
                     n += 1;
-                    let page = fetch_page(cx, &client, endpoint, &area, url, n)?;
+                    let page = fetch_page(cx, &client, endpoint, &area, url, (n, offset))?;
+                    offset += page.returned;
                     done += page.bytes;
                     cx.bytes(done, None)?;
                     Ok(page)
@@ -696,7 +707,7 @@ fn fetch_page(
     endpoint: &ServiceEndpoint,
     area: &GeographicBounds,
     url: &str,
-    n: usize,
+    (n, start): (usize, u64),
 ) -> Result<Page, SessionError> {
     let limit = usize::try_from(cx.limits().max_download_bytes).unwrap_or(usize::MAX);
     let mut response = get(cx, client, url, limit)?;
@@ -721,9 +732,12 @@ fn fetch_page(
         }
         .into()
     };
+    // A GML page's `next` attribute: the service says more follow.
+    let mut said_next = false;
     let (returned, matched, next) = if gml {
-        let (matched, members) = service::wfs_counts(&response.bytes).map_err(malformed)?;
-        (members, matched, None)
+        let counts = service::wfs_page_counts(&response.bytes).map_err(malformed)?;
+        said_next = counts.next.is_some();
+        (counts.members, counts.matched, None)
     } else {
         let object = match serde_json::from_slice::<serde_json::Value>(&response.bytes) {
             Ok(serde_json::Value::Object(o)) => o,
@@ -754,31 +768,8 @@ fn fetch_page(
     };
     let next = match endpoint.kind {
         ServiceKind::OgcFeatures => next,
-        // WFS pages by STARTINDEX: a full page may have a next one.
-        ServiceKind::Wfs => {
-            let start = (n as u64 - 1) * u64::from(endpoint.page_size);
-            let full = returned >= u64::from(endpoint.page_size);
-            let more = matched.is_none_or(|m| start + returned < m);
-            if endpoint.paging && full && more {
-                Some(wfs_page_url(endpoint, area, start + returned))
-            } else {
-                None
-            }
-        }
+        ServiceKind::Wfs => wfs_next(endpoint, area, start, returned, matched, said_next)?,
     };
-    if endpoint.kind == ServiceKind::Wfs
-        && !endpoint.paging
-        && returned >= u64::from(endpoint.page_size)
-        && matched.is_none_or(|m| returned < m)
-    {
-        return Err(AcquisitionFailure::Verify {
-            reason: format!(
-                "incomplete: the service does not page (ImplementsResultPaging is false) and \
-                 stopped at {returned} features"
-            ),
-        }
-        .into());
-    }
     let mut file = std::fs::File::create(&path).map_err(|error| SessionError::Write {
         path: path.clone(),
         error,
@@ -801,6 +792,61 @@ fn fetch_page(
         next,
         gml,
     })
+}
+
+/// The WFS page after one that started at `start` and held `returned`
+/// features, by STARTINDEX.
+///
+/// A server may cap a page below COUNT (a server-side maximum, an
+/// unadvertised CountDefault), so a short page is not taken as the last:
+/// when the service counted the matches the next page is asked for while
+/// fewer have arrived (the traversal then compares the count with what
+/// arrived); when it did not (`numberMatched` unknown or absent) the next
+/// page is asked for after every non-empty page, and only an empty page
+/// ends the traversal. A GML `next` attribute always asks for it.
+///
+/// Without paging only one page can be read: it is incomplete when the
+/// service says there is more (a count above it, `next`, a full page), or
+/// when it did not count and the page is short, unless describe's
+/// whole-collection count shows the page holds all of them.
+pub(crate) fn wfs_next(
+    endpoint: &ServiceEndpoint,
+    area: &GeographicBounds,
+    start: u64,
+    returned: u64,
+    matched: Option<u64>,
+    said_next: bool,
+) -> Result<Option<String>, SessionError> {
+    let page_size = u64::from(endpoint.page_size);
+    if endpoint.paging {
+        let more = said_next
+            || match matched {
+                Some(m) => start + returned < m,
+                None => returned > 0,
+            };
+        return Ok(more.then(|| wfs_page_url(endpoint, area, start + returned)));
+    }
+    let incomplete = |why: String| -> SessionError {
+        AcquisitionFailure::Verify {
+            reason: format!("incomplete: {why}"),
+        }
+        .into()
+    };
+    let no_paging = "the service does not page (ImplementsResultPaging is false)";
+    match matched {
+        Some(m) if returned < m => Err(incomplete(format!(
+            "{no_paging} and returned {returned} of the {m} features it matched"
+        ))),
+        Some(_) => Ok(None),
+        None if returned >= page_size || said_next => Err(incomplete(format!(
+            "{no_paging} and stopped at {returned} features"
+        ))),
+        None if endpoint.number_matched.is_some_and(|all| returned >= all) => Ok(None),
+        None => Err(incomplete(format!(
+            "{no_paging} and did not count the features (numberMatched unknown); it returned \
+             {returned}, fewer than the {page_size} asked for, which may be its own cap"
+        ))),
+    }
 }
 
 /// The merged file and what merging found.

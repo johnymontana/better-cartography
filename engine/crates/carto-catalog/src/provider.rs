@@ -58,6 +58,14 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// The catalog this provider forwards to, when it is a forwarding
+    /// provider of [`Catalog::with_service_providers`](crate::Catalog::with_service_providers);
+    /// `None` for a provider that implements itself.
+    #[doc(hidden)]
+    fn forwarded_from(&self) -> Option<&Arc<crate::Catalog>> {
+        None
+    }
+
     /// Blockers specific to the family (tile caps, all-ocean areas); appended by the default plan.
     fn extra_blockers(&self, _descriptor: &DatasetDescriptor, _area: &Area) -> Vec<Blocker> {
         Vec::new()
@@ -85,6 +93,20 @@ pub trait Provider: Send + Sync {
         request: &PlanRequest,
         cached_on: &str,
     ) -> AcquisitionPlan {
+        shared_plan(self, descriptor, area, request, cached_on)
+    }
+}
+
+/// The default [`Provider::plan`], callable by a provider that overrides
+/// it to adjust the result (a service plan's `cached_on`, #349).
+pub(crate) fn shared_plan<P: Provider + ?Sized>(
+    provider: &P,
+    descriptor: &DatasetDescriptor,
+    area: Area,
+    request: &PlanRequest,
+    cached_on: &str,
+) -> AcquisitionPlan {
+    {
         let mut blockers = Vec::new();
         match descriptor.licence.status {
             LicenceStatus::Known => {}
@@ -119,7 +141,7 @@ pub trait Provider: Send + Sync {
                 reason: "the area is outside the dataset's coverage".into(),
             });
         }
-        blockers.extend(self.extra_blockers(descriptor, &area));
+        blockers.extend(provider.extra_blockers(descriptor, &area));
         let layer_name = request
             .layer_name
             .clone()
@@ -148,7 +170,7 @@ pub trait Provider: Send + Sync {
             title: descriptor.title.clone(),
             provider_id: descriptor.provider_id.clone(),
             release: descriptor.release.clone(),
-            estimates: self.estimate_at(descriptor, Some(&area), zoom),
+            estimates: provider.estimate_at(descriptor, Some(&area), zoom),
             area,
             clip: request.clip,
             result: RESULT_CLIPPED_WORKING_COPY.into(),
@@ -158,7 +180,7 @@ pub trait Provider: Send + Sync {
             requested_detail,
             licence: descriptor.licence.clone(),
             attribution: descriptor.licence.attribution.clone(),
-            stages: self.stages(descriptor),
+            stages: provider.stages(descriptor),
             acquirable: blockers.is_empty(),
             blockers,
             cached_on: cached_on.into(),

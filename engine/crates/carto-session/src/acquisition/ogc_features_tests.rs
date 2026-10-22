@@ -13,7 +13,9 @@ use carto_testkit::catalog::conformance::{
 use carto_testkit::catalog::fixtures::{page_with_next, read, service_document};
 use carto_testkit::catalog::server::{Fault, FaultServer, Resource};
 
-use super::ogc_features::{Page, Paging, Traversal, first_request, traverse, wfs_bbox};
+use super::ogc_features::{
+    Page, Paging, Traversal, first_request, traverse, usable_next, wfs_bbox, wfs_next,
+};
 use super::*;
 use crate::catalog_service::tests::{route, serve_ogc, serve_wfs};
 use crate::catalog_service::{query_value, wfs_url};
@@ -261,6 +263,21 @@ fn ogc_malformed_or_other_host_next_link_is_partial_and_adds_nothing() {
         // The other host was never contacted (it is not the fault server).
         assert!(server.requests_for("/ogc/next/2").is_empty());
     }
+    // An https service's next link to plain http on the same host would
+    // send the area's bbox in plaintext: refused, as describe refuses a
+    // plain-http service off this Mac. (The fault server is loopback http,
+    // so the rule is checked on the link itself.)
+    let downgrade =
+        usable_next("http://example.org/ogc/next/2?bbox=1,2,3,4", "example.org").unwrap_err();
+    assert!(downgrade.contains("plain http"), "{downgrade}");
+    assert!(!downgrade.contains("bbox"), "{downgrade}");
+    assert_eq!(
+        usable_next("https://example.org/ogc/next/2", "example.org").as_deref(),
+        Ok("https://example.org/ogc/next/2")
+    );
+    // Plain http stays allowed on this Mac (the loopback fixtures).
+    assert!(usable_next("http://127.0.0.1:9/ogc/next/2", "127.0.0.1:9").is_ok());
+    assert!(usable_next("http://localhost:9/ogc/next/2", "localhost:9").is_ok());
 }
 
 /// numberMatched 10 with 7 delivered: never complete; the reason is the
@@ -443,6 +460,219 @@ fn ogc_wfs_json_pages_by_startindex_with_a_lat_lon_bbox() {
     // The capabilities document is the first asset, then the two pages.
     assert_eq!(outcome.snapshot.resolved_assets.len(), 3);
     assert_eq!(outcome.snapshot.resolved_assets[1].location, base);
+}
+
+/// The request estimate is a lower bound, and the requests the job makes
+/// are at least that many: OGC API reads the landing page, conformance,
+/// the collection and queryables before its three pages.
+#[test]
+fn ogc_request_estimate_is_a_lower_bound_of_what_the_job_sends() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let estimate = plan.estimates.requests.clone();
+    let reason = estimate.reason.clone().unwrap_or_default();
+    assert!(reason.starts_with("at least"), "{reason}");
+    assert!(reason.contains("queryables"), "{reason}");
+    // The collection's 7 features fit one page of 1000: 4 + 1.
+    assert_eq!(estimate.value, Some(5));
+    let first = ogc_first_route(&plan, &s);
+    serve_items(&server, &first);
+    let before = server.requests().len();
+    run(&mut s, plan).unwrap();
+    let sent = server.requests().len() - before;
+    // The service capped its pages at 3: 4 documents, then 3 pages.
+    assert_eq!(sent, 7);
+    assert!(estimate.value.unwrap() <= sent as u64);
+}
+
+/// The WFS fixtures' pages, served at their STARTINDEX routes.
+fn wfs_page_route(base: &str, page_size: u32, start: u64, json: bool) -> String {
+    let format = if json {
+        "application/json"
+    } else {
+        "application/gml+xml; version=3.2"
+    };
+    route(&wfs_url(
+        base,
+        "GetFeature",
+        &[
+            ("TYPENAMES", query_value("fx:places")),
+            ("COUNT", page_size.to_string()),
+            ("STARTINDEX", start.to_string()),
+            ("BBOX", "50,10,50.08,10.1,urn:ogc:def:crs:EPSG::4326".into()),
+            ("SRSNAME", query_value("urn:ogc:def:crs:EPSG::4326")),
+            ("OUTPUTFORMAT", query_value(format)),
+        ],
+    ))
+}
+
+/// A WFS page with `numberMatched` rewritten (`None` drops it).
+fn wfs_json_page(name: &str, matched: Option<&str>) -> Resource {
+    let mut page: serde_json::Value = serde_json::from_slice(&read(name)).unwrap();
+    match matched {
+        Some(m) => page["numberMatched"] = m.into(),
+        None => {
+            page.as_object_mut().unwrap().remove("numberMatched");
+        }
+    }
+    json(serde_json::to_vec(&page).unwrap())
+}
+
+/// A WFS that caps its pages below COUNT and does not count its matches
+/// (`numberMatched="unknown"`, or none): a short page is not taken as the
+/// last. The job asks for the next STARTINDEX after each non-empty page and
+/// stops only at an empty one, so all four features arrive.
+#[test]
+fn ogc_wfs_capped_short_pages_without_a_count_are_paged_to_the_end() {
+    for matched in [Some("unknown"), None] {
+        let server = FaultServer::start();
+        let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+        let (mut s, _dir) = session();
+        // Ask for 3 a page; the server returns 2.
+        let plan = {
+            let mut d = s.catalog_describe_service(&base).unwrap();
+            d.datasets[0].service.as_mut().unwrap().page_size = 3;
+            s.catalog_add_service(d).unwrap();
+            describe_plan_without_describe(&mut s)
+        };
+        server.set_resource(
+            &wfs_page_route(&base, 3, 0, true),
+            wfs_json_page("ogc/wfs-page-1.json", matched),
+        );
+        server.set_resource(
+            &wfs_page_route(&base, 3, 2, true),
+            wfs_json_page("ogc/wfs-page-2.json", matched),
+        );
+        let mut empty: serde_json::Value =
+            serde_json::from_slice(&read("ogc/wfs-page-2.json")).unwrap();
+        empty["features"] = serde_json::Value::Array(Vec::new());
+        empty["numberReturned"] = 0.into();
+        if let Some(m) = matched {
+            empty["numberMatched"] = m.into();
+        } else {
+            empty.as_object_mut().unwrap().remove("numberMatched");
+        }
+        server.set_resource(
+            &wfs_page_route(&base, 3, 4, true),
+            json(serde_json::to_vec(&empty).unwrap()),
+        );
+        let outcome = run(&mut s, plan).unwrap();
+        assert_eq!(outcome.snapshot.delivered_count, Some(4), "{matched:?}");
+        assert_eq!(outcome.snapshot.completeness, Completeness::Complete);
+        assert_eq!(
+            server
+                .requests_for(&wfs_page_route(&base, 3, 4, true))
+                .len(),
+            1,
+            "{matched:?}: the empty page ends it"
+        );
+    }
+}
+
+/// The same capped server with paging off cannot be read in full: one
+/// short page the service did not count is refused, never Complete.
+#[test]
+fn ogc_wfs_short_uncounted_page_without_paging_is_partial() {
+    let server = FaultServer::start();
+    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let (mut s, _dir) = session();
+    let plan = {
+        let mut d = s.catalog_describe_service(&base).unwrap();
+        let endpoint = d.datasets[0].service.as_mut().unwrap();
+        endpoint.page_size = 3;
+        endpoint.paging = false;
+        // Describe could not count the collection either.
+        endpoint.number_matched = None;
+        s.catalog_add_service(d).unwrap();
+        describe_plan_without_describe(&mut s)
+    };
+    let page = route(&wfs_url(
+        &base,
+        "GetFeature",
+        &[
+            ("TYPENAMES", query_value("fx:places")),
+            ("COUNT", "3".into()),
+            ("BBOX", "50,10,50.08,10.1,urn:ogc:def:crs:EPSG::4326".into()),
+            ("SRSNAME", query_value("urn:ogc:def:crs:EPSG::4326")),
+            ("OUTPUTFORMAT", query_value("application/json")),
+        ],
+    ));
+    server.set_resource(&page, wfs_json_page("ogc/wfs-page-1.json", Some("unknown")));
+    refused_and_nothing_added(
+        &mut s,
+        plan,
+        "incomplete: the service does not page (ImplementsResultPaging is false) and did not \
+         count the features",
+    );
+}
+
+/// The paging rule on its own: a GML `next` attribute asks for the next
+/// page; a counted short page asks for it while fewer have arrived.
+#[test]
+fn ogc_wfs_next_page_rule() {
+    let server = FaultServer::start();
+    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let (mut s, _dir) = session();
+    let d = s.catalog_describe_service(&base).unwrap().datasets[0].clone();
+    let endpoint = d.service.clone().unwrap();
+    let area = GeographicBounds {
+        west: 10.0,
+        south: 50.0,
+        east: 10.1,
+        north: 50.08,
+    };
+    let next = |start, returned, matched, said_next| {
+        wfs_next(&endpoint, &area, start, returned, matched, said_next)
+            .unwrap()
+            .map(|u| u.contains(&format!("STARTINDEX={}", start + returned)))
+    };
+    // Counted: more while fewer than matched have arrived, short or not.
+    assert_eq!(next(0, 2, Some(4), false), Some(true));
+    assert_eq!(next(0, 1, Some(4), false), Some(true));
+    assert_eq!(next(2, 2, Some(4), false), None);
+    // Not counted: every non-empty page asks for the next; empty ends.
+    assert_eq!(next(0, 1, None, false), Some(true));
+    assert_eq!(next(1, 0, None, false), None);
+    // The service's own next attribute.
+    assert_eq!(next(2, 2, Some(4), true), Some(true));
+    // The GML next attribute is read.
+    let gml = String::from_utf8(read("ogc/wfs-page-1.gml"))
+        .unwrap()
+        .replacen(
+            "numberMatched=\"4\"",
+            "numberMatched=\"unknown\" next=\"https://example.org/wfs?STARTINDEX=2\"",
+            1,
+        );
+    let counts = crate::catalog_service::wfs_page_counts(gml.as_bytes()).unwrap();
+    assert_eq!(counts.matched, None);
+    assert_eq!(counts.members, 2);
+    assert!(counts.next.is_some());
+}
+
+/// The plan of the first service dataset, its licence entered.
+fn describe_plan_without_describe(s: &mut Session) -> AcquisitionPlan {
+    let id = s
+        .catalog()
+        .descriptors()
+        .find(|d| d.provider_id == "wfs")
+        .unwrap()
+        .id
+        .clone();
+    s.set_service_licence(
+        &id,
+        ServiceLicence {
+            name: "CC0-1.0".into(),
+            attribution: "Fixture service".into(),
+            url: None,
+            note: None,
+        },
+    )
+    .unwrap();
+    let plan = plan(s, &id);
+    assert!(plan.acquirable, "{:?}", plan.blockers);
+    plan
 }
 
 /// The axis rule: a lat/lon urn sends `south,west,north,east,<urn>`, CRS84
