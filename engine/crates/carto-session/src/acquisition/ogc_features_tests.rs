@@ -1,0 +1,1287 @@
+//! WFS 2.0.0 and OGC API Features end to end (#349) against the #335
+//! loopback fault server and the committed `ogc/` and `pages/` fixtures.
+//! No public network; the live smoke tests at the end are `#[ignore]` and
+//! need `CARTO_LIVE_PROVIDERS=1`.
+
+use std::sync::{Arc, Mutex, OnceLock};
+
+use carto_catalog::{GeographicBounds, ServiceAxisOrder, Stage};
+use carto_testkit::catalog::conformance::{
+    self, AoiFacts, Case, CaseControl, CommitFacts, ConformanceSubject, InstalledRoutes, PlanFacts,
+    Refusal, RunFacts,
+};
+use carto_testkit::catalog::fixtures::{page_with_next, read, service_document};
+use carto_testkit::catalog::server::{Fault, FaultServer, Resource};
+
+use super::ogc_features::{Page, Paging, Traversal, first_request, traverse, wfs_bbox};
+use super::*;
+use crate::catalog_service::tests::{route, serve_ogc, serve_wfs};
+use crate::catalog_service::{query_value, wfs_url};
+use crate::{AreaKind, Bbox, JobState, PlanRequest, ServiceDescription, ServiceLicence};
+
+/// The places' box: every fixture feature lies inside.
+const AREA: [f64; 4] = [10.0, 50.0, 10.1, 50.08];
+
+fn json(bytes: Vec<u8>) -> Resource {
+    Resource::new(bytes, "\"page\"", "application/geo+json")
+}
+
+/// A lon/lat map with one local layer (so it has a database), viewing
+/// [`AREA`].
+fn session() -> (Session, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("square.geojson");
+    std::fs::write(
+        &local,
+        r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"n":1},
+        "geometry":{"type":"Polygon","coordinates":[[[9,49],[11,49],[11,51],[9,51],[9,49]]]}}]}"#,
+    )
+    .unwrap();
+    let mut s = Session::new("Service");
+    s.set_crs("EPSG:4326").unwrap();
+    s.import_vector(&local, None).unwrap();
+    s.set_view_extent(Bbox::new(AREA[0], AREA[1], AREA[2], AREA[3]))
+        .unwrap();
+    s.take_change_events();
+    (s, dir)
+}
+
+/// Describe `base`, record a licence for its first dataset, and plan it
+/// for the map extent.
+fn describe_and_plan(s: &mut Session, base: &str) -> AcquisitionPlan {
+    let d = s.catalog_describe_service(base).unwrap();
+    let id = d.datasets[0].id.clone();
+    // Blocked until the user enters the licence they checked.
+    let blocked = plan(s, &id);
+    assert!(!blocked.acquirable);
+    assert!(matches!(
+        blocked.blockers[..],
+        [Blocker::LicenceToCheck { .. }]
+    ));
+    s.set_service_licence(
+        &id,
+        ServiceLicence {
+            name: "CC0-1.0".into(),
+            attribution: "Fixture service".into(),
+            url: None,
+            note: None,
+        },
+    )
+    .unwrap();
+    let plan = plan(s, &id);
+    assert!(plan.acquirable, "{:?}", plan.blockers);
+    plan
+}
+
+fn plan(s: &Session, id: &str) -> AcquisitionPlan {
+    s.catalog_plan(PlanRequest {
+        dataset_id: id.into(),
+        area: AreaKind::MapExtent,
+        clip: true,
+        layer_name: None,
+        credential: CredentialRef::None,
+        zoom: None,
+    })
+    .unwrap()
+}
+
+/// The OGC items route of the first page, as the job sends it.
+fn ogc_first_route(plan: &AcquisitionPlan, s: &Session) -> String {
+    let d = s.catalog().describe(&plan.dataset_id).unwrap();
+    route(&first_request(
+        d.service.as_ref().unwrap(),
+        &plan.area.bounds,
+    ))
+}
+
+/// Serve the three `pages/` fixtures as the OGC collection's items: the
+/// first at the job's first request, then `/ogc/next/2` and `/ogc/next/3`.
+fn serve_items(server: &FaultServer, first: &str) {
+    server.set_resource(
+        first,
+        json(page_with_next(1, Some(&server.url("/ogc/next/2")))),
+    );
+    server.set_resource(
+        "/ogc/next/2",
+        json(page_with_next(2, Some(&server.url("/ogc/next/3")))),
+    );
+    server.set_resource("/ogc/next/3", json(page_with_next(3, None)));
+}
+
+fn last_job(s: &Session) -> crate::JobRecord {
+    s.job_list()
+        .into_iter()
+        .rev()
+        .find(|j| j.operation_id.as_deref() == Some(ACQUISITION_OPERATION))
+        .expect("an acquisition job")
+}
+
+fn run(s: &mut Session, plan: AcquisitionPlan) -> Result<AcquisitionOutcome, SessionError> {
+    s.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
+        .map(|started| started.into_new().unwrap())
+}
+
+/// Asserts a failure that published nothing, with `needle` in the job's
+/// diagnostic; returns the diagnostic.
+fn refused_and_nothing_added(s: &mut Session, plan: AcquisitionPlan, needle: &str) -> String {
+    let before = s.project_json().unwrap();
+    let undo = s.undo_label().map(str::to_owned);
+    let error = run(s, plan).expect_err("the acquisition fails");
+    let record = last_job(s);
+    assert_eq!(record.state, JobState::Failed, "{error}");
+    let diagnostic = record.diagnostic.unwrap_or_default();
+    assert!(
+        diagnostic.contains(needle),
+        "{needle:?} not in {diagnostic:?}"
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(s.undo_label().map(str::to_owned), undo);
+    diagnostic
+}
+
+/// #349's slice on loopback: an OGC API collection paged through its next
+/// links is one undoable layer whose snapshot names the service, the
+/// request and the retrieval date.
+#[test]
+fn ogc_paged_items_follow_next_links_as_one_undo_step() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    assert_eq!(
+        first,
+        "/ogc/collections/places/items?bbox=10,50,10.1,50.08&limit=1000"
+    );
+    serve_items(&server, &first);
+    let names: Vec<String> = s.list_layers().into_iter().map(|l| l.name).collect();
+    let outcome = run(&mut s, plan.clone()).unwrap();
+    let snapshot = &outcome.snapshot;
+    assert_eq!(snapshot.provider_id, "ogc-features");
+    assert_eq!(snapshot.delivered_count, Some(7));
+    assert_eq!(snapshot.completeness, Completeness::Complete);
+    assert_eq!(snapshot.delivered_detail, None);
+    assert_eq!(snapshot.requested_detail, None);
+    assert_eq!(snapshot.retrieved_on, utc_today());
+    assert_eq!(snapshot.licence.name.as_deref(), Some("CC0-1.0"));
+    // The capabilities document, then one asset per page, without queries.
+    let locations: Vec<&str> = snapshot
+        .resolved_assets
+        .iter()
+        .map(|a| a.location.as_str())
+        .collect();
+    assert_eq!(
+        locations,
+        [
+            base.as_str(),
+            &server.url("/ogc/collections/places/items"),
+            &server.url("/ogc/next/2"),
+            &server.url("/ogc/next/3"),
+        ]
+    );
+    assert!(
+        snapshot
+            .resolved_assets
+            .iter()
+            .all(|a| a.sha256.is_some() && a.bytes.is_some())
+    );
+    assert_eq!(
+        snapshot.transformations[0],
+        format!(
+            "requested items of places bbox=10,50,10.1,50.08 limit=1000 (OGC API Features 1.0) \
+             on {}",
+            utc_today()
+        )
+    );
+    assert_eq!(
+        snapshot.transformations.last().map(String::as_str),
+        Some(carto_catalog::KEPT_INTERSECTING_AREA)
+    );
+    assert_eq!(snapshot.feature_key.as_ref().unwrap().column, "feature_id");
+    assert!(outcome.duplicate_ids.is_empty());
+    // The service's ids are kept as feature_id.
+    let layer_id: carto_core::LayerId = outcome.layer.id.parse().unwrap();
+    let table = match &s.project().layer(layer_id).unwrap().kind {
+        carto_core::LayerKind::Vector {
+            source: carto_core::VectorSource::Table { table, .. },
+            ..
+        } => table.clone(),
+        other => panic!("{other:?}"),
+    };
+    let ids = s
+        .database()
+        .unwrap()
+        .query_json(&format!(
+            "SELECT feature_id, name FROM \"{table}\" ORDER BY feature_id"
+        ))
+        .unwrap();
+    assert_eq!(ids.len(), 7);
+    assert!(
+        ids[0].contains("\"P1\"") && ids[0].contains("Page place P1"),
+        "{ids:?}"
+    );
+    // One Undo step.
+    assert_eq!(s.undo_label(), Some("Add “Fixture service places”"));
+    s.undo().unwrap();
+    let after: Vec<String> = s.list_layers().into_iter().map(|l| l.name).collect();
+    assert_eq!(after, names);
+    s.redo().unwrap();
+    // The job's result is the shared shape.
+    let result = last_job(&s).result.unwrap();
+    assert_eq!(result["snapshot"]["provider_id"], "ogc-features");
+    assert!(result.get("layer_id").is_some() && result.get("duplicate_ids").is_some());
+}
+
+#[test]
+fn ogc_malformed_or_other_host_next_link_is_partial_and_adds_nothing() {
+    for (next, why) in [
+        ("not a url", "not usable"),
+        ("http://203.0.113.9/ogc/next/2", "not the service's"),
+        ("ftp://127.0.0.1/ogc/next/2", "not http(s)"),
+    ] {
+        let server = FaultServer::start();
+        let base = serve_ogc(&server);
+        let (mut s, _dir) = session();
+        let plan = describe_and_plan(&mut s, &base);
+        let first = ogc_first_route(&plan, &s);
+        server.set_resource(&first, json(page_with_next(1, Some(next))));
+        let diagnostic = refused_and_nothing_added(
+            &mut s,
+            plan,
+            "incomplete: the service's next link is not usable",
+        );
+        assert!(diagnostic.contains(why), "{next}: {diagnostic}");
+        // The other host was never contacted (it is not the fault server).
+        assert!(server.requests_for("/ogc/next/2").is_empty());
+    }
+}
+
+/// numberMatched 10 with 7 delivered: never complete; the reason is the
+/// job's diagnostic.
+#[test]
+fn ogc_capped_number_matched_is_partial_and_adds_nothing() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    serve_items(&server, &first);
+    let capped = |n: usize, next: Option<String>| {
+        let mut page: serde_json::Value =
+            serde_json::from_slice(&page_with_next(n, next.as_deref())).unwrap();
+        page["numberMatched"] = 10.into();
+        json(serde_json::to_vec(&page).unwrap())
+    };
+    server.set_resource(&first, capped(1, Some(server.url("/ogc/next/2"))));
+    let diagnostic =
+        refused_and_nothing_added(&mut s, plan, "incomplete: received 7 of the 10 features");
+    assert!(
+        diagnostic.starts_with("verification failed: incomplete:"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
+fn ogc_next_link_cycle_is_partial() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    serve_items(&server, &first);
+    server.set_resource(
+        "/ogc/next/2",
+        json(page_with_next(2, Some(&server.url(&first)))),
+    );
+    refused_and_nothing_added(
+        &mut s,
+        plan,
+        "incomplete: the service's next link leads back to page 1",
+    );
+}
+
+/// The same id with other content on two pages is reported and stays
+/// complete; the same feature byte for byte on two pages is unstable
+/// paging.
+#[test]
+fn ogc_duplicate_ids_are_reported_but_repeats_are_unstable_paging() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    serve_items(&server, &first);
+    let with_feature = |n: usize, next: Option<String>, feature: serde_json::Value| {
+        let mut page: serde_json::Value =
+            serde_json::from_slice(&page_with_next(n, next.as_deref())).unwrap();
+        page["features"].as_array_mut().unwrap().push(feature);
+        page["numberReturned"] = (page["features"].as_array().unwrap().len()).into();
+        json(serde_json::to_vec(&page).unwrap())
+    };
+    let p1: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
+    let mut changed = p1["features"][0].clone();
+    changed["properties"]["name"] = "Another P1".into();
+    server.set_resource("/ogc/next/3", with_feature(3, None, changed));
+    let outcome = run(&mut s, plan.clone()).unwrap();
+    assert_eq!(outcome.duplicate_ids, ["P1"]);
+    assert_eq!(outcome.snapshot.completeness, Completeness::Complete);
+    assert_eq!(outcome.snapshot.delivered_count, Some(8));
+    s.undo().unwrap();
+
+    // The same P1, byte for byte, again on page 3.
+    let plan = describe_and_plan(&mut s, &base);
+    let identical = p1["features"][0].clone();
+    server.set_resource("/ogc/next/3", with_feature(3, None, identical));
+    refused_and_nothing_added(
+        &mut s,
+        plan,
+        "incomplete: unstable paging: P1 on pages 1 and 3",
+    );
+}
+
+#[test]
+fn ogc_missing_ids_fail_with_a_key_and_pass_without_one() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    serve_items(&server, &first);
+    let mut page: serde_json::Value =
+        serde_json::from_slice(&page_with_next(2, Some(&server.url("/ogc/next/3")))).unwrap();
+    page["features"][1].as_object_mut().unwrap().remove("id");
+    server.set_resource("/ogc/next/2", json(serde_json::to_vec(&page).unwrap()));
+    refused_and_nothing_added(&mut s, plan, "feature 2 on page 2 has no id");
+
+    // A collection whose sample had no id declares no key: nothing is refused.
+    let mut sample: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
+    for f in sample["features"].as_array_mut().unwrap() {
+        f.as_object_mut().unwrap().remove("id");
+    }
+    server.set_resource(
+        "/ogc/collections/places/items?limit=1",
+        json(serde_json::to_vec(&sample).unwrap()),
+    );
+    let plan = describe_and_plan(&mut s, &base);
+    assert!(
+        s.catalog()
+            .describe(&plan.dataset_id)
+            .unwrap()
+            .feature_key
+            .is_none()
+    );
+    let outcome = run(&mut s, plan).unwrap();
+    assert_eq!(outcome.snapshot.feature_key, None);
+    assert_eq!(outcome.snapshot.delivered_count, Some(7));
+}
+
+/// WFS GeoJSON pages by STARTINDEX: the literal requests and the
+/// recorded request.
+#[test]
+fn ogc_wfs_json_pages_by_startindex_with_a_lat_lon_bbox() {
+    let server = FaultServer::start();
+    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let page = |start: u32| {
+        route(&wfs_url(
+            &base,
+            "GetFeature",
+            &[
+                ("TYPENAMES", query_value("fx:places")),
+                ("COUNT", "2".into()),
+                ("STARTINDEX", start.to_string()),
+                ("BBOX", "50,10,50.08,10.1,urn:ogc:def:crs:EPSG::4326".into()),
+                ("SRSNAME", query_value("urn:ogc:def:crs:EPSG::4326")),
+                ("OUTPUTFORMAT", query_value("application/json")),
+            ],
+        ))
+    };
+    server.set_resource(&page(0), json(read("ogc/wfs-page-1.json")));
+    server.set_resource(&page(2), json(read("ogc/wfs-page-2.json")));
+    let outcome = run(&mut s, plan).unwrap();
+    assert_eq!(outcome.snapshot.provider_id, "wfs");
+    assert_eq!(outcome.snapshot.delivered_count, Some(4));
+    // The literal lat/lon BBOX went on the wire.
+    let sent = server.requests_for(&page(0));
+    assert_eq!(sent.len(), 1);
+    assert!(
+        sent[0]
+            .route
+            .contains("BBOX=50,10,50.08,10.1,urn:ogc:def:crs:EPSG::4326")
+    );
+    assert_eq!(server.requests_for(&page(2)).len(), 1);
+    assert_eq!(
+        outcome.snapshot.transformations[0],
+        format!(
+            "requested GetFeature TYPENAMES=fx:places BBOX=50,10,50.08,10.1,\
+             urn:ogc:def:crs:EPSG::4326 COUNT=2 STARTINDEX=0 SRSNAME=urn:ogc:def:crs:EPSG::4326 \
+             OUTPUTFORMAT=application/json (WFS 2.0.0) on {}",
+            utc_today()
+        )
+    );
+    // The fixture pages are lon/lat GeoJSON: nothing was turned round.
+    assert!(
+        !outcome
+            .snapshot
+            .transformations
+            .iter()
+            .any(|t| t.contains("turned"))
+    );
+    let area = outcome.snapshot.delivered_area.unwrap();
+    assert!(
+        (area.west - 10.012).abs() < 1e-9 && (area.south - 50.012).abs() < 1e-9,
+        "{area:?}"
+    );
+    // The capabilities document is the first asset, then the two pages.
+    assert_eq!(outcome.snapshot.resolved_assets.len(), 3);
+    assert_eq!(outcome.snapshot.resolved_assets[1].location, base);
+}
+
+/// The axis rule: a lat/lon urn sends `south,west,north,east,<urn>`, CRS84
+/// and OGC API's bbox send `west,south,east,north`.
+#[test]
+fn ogc_axis_order_variants_send_the_literal_bbox() {
+    let server = FaultServer::start();
+    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let (mut s, _dir) = session();
+    let d = s.catalog_describe_service(&base).unwrap().datasets[0].clone();
+    let area = GeographicBounds {
+        west: 10.0,
+        south: 50.0,
+        east: 10.1,
+        north: 50.08,
+    };
+    let mut endpoint = d.service.clone().unwrap();
+    assert_eq!(endpoint.bbox_axis_order, ServiceAxisOrder::LatLon);
+    assert_eq!(
+        wfs_bbox(&endpoint, &area),
+        "50,10,50.08,10.1,urn:ogc:def:crs:EPSG::4326"
+    );
+    endpoint.bbox_crs = carto_catalog::CRS84.into();
+    endpoint.bbox_axis_order = ServiceAxisOrder::LonLat;
+    endpoint.srs_name = Some(carto_catalog::CRS84.into());
+    assert_eq!(
+        wfs_bbox(&endpoint, &area),
+        "10,50,10.1,50.08,http://www.opengis.net/def/crs/OGC/1.3/CRS84"
+    );
+    let crs84_first = first_request(&endpoint, &area);
+    assert!(
+        crs84_first
+            .contains("&BBOX=10,50,10.1,50.08,http://www.opengis.net/def/crs/OGC/1.3/CRS84&"),
+        "{crs84_first}"
+    );
+    assert!(
+        crs84_first
+            .contains("&SRSNAME=http%3A%2F%2Fwww.opengis.net%2Fdef%2Fcrs%2FOGC%2F1.3%2FCRS84")
+    );
+    // A WFS that sent lat/lon GeoJSON is turned round to lon/lat.
+    let plan = describe_and_plan(&mut s, &base);
+    let start = |n: u32| {
+        route(&wfs_url(
+            &base,
+            "GetFeature",
+            &[
+                ("TYPENAMES", query_value("fx:places")),
+                ("COUNT", "2".into()),
+                ("STARTINDEX", n.to_string()),
+                ("BBOX", "50,10,50.08,10.1,urn:ogc:def:crs:EPSG::4326".into()),
+                ("SRSNAME", query_value("urn:ogc:def:crs:EPSG::4326")),
+                ("OUTPUTFORMAT", query_value("application/json")),
+            ],
+        ))
+    };
+    let lat_lon = |name: &str| {
+        let mut page: serde_json::Value = serde_json::from_slice(&read(name)).unwrap();
+        for f in page["features"].as_array_mut().unwrap() {
+            let c = f["geometry"]["coordinates"].as_array_mut().unwrap();
+            c.swap(0, 1);
+        }
+        json(serde_json::to_vec(&page).unwrap())
+    };
+    server.set_resource(&start(0), lat_lon("ogc/wfs-page-1.json"));
+    server.set_resource(&start(2), lat_lon("ogc/wfs-page-2.json"));
+    let outcome = run(&mut s, plan).unwrap();
+    assert!(
+        outcome
+            .snapshot
+            .transformations
+            .iter()
+            .any(|t| t.starts_with("turned the service's latitude/longitude"))
+    );
+    let area = outcome.snapshot.delivered_area.unwrap();
+    assert!(
+        (area.west - 10.012).abs() < 1e-9 && (area.north - 50.042).abs() < 1e-9,
+        "{area:?}"
+    );
+}
+
+/// GML 3.2 output: the urn's lat/lon `gml:pos` arrives as lon/lat through
+/// DuckDB spatial's GML driver; skipped (and passing) in a build without
+/// it, unless `CARTO_REQUIRE_GML=1`.
+#[test]
+fn ogc_wfs_gml_pages_are_read_through_duckdb_spatial() {
+    let supported = carto_data::gml::gml_supported().unwrap_or(false);
+    if !supported {
+        assert!(
+            std::env::var("CARTO_REQUIRE_GML").as_deref() != Ok("1"),
+            "CARTO_REQUIRE_GML=1 but DuckDB spatial has no GML driver"
+        );
+        eprintln!("skipped: DuckDB spatial has no GML driver in this build");
+        return;
+    }
+    let server = FaultServer::start();
+    let base = server.url("/wfs");
+    // A service that offers GML only.
+    let caps = String::from_utf8(service_document("ogc/wfs-capabilities.xml", &base))
+        .unwrap()
+        .replace("<ows:Value>application/json</ows:Value>", "");
+    server.set_resource(
+        &route(&crate::catalog_service::wfs_capabilities_url(&base)),
+        Resource::new(caps.into_bytes(), "\"gml\"", "application/xml"),
+    );
+    let name = query_value("fx:places");
+    server.set_resource(
+        &route(&wfs_url(
+            &base,
+            "DescribeFeatureType",
+            &[("TYPENAMES", name.clone())],
+        )),
+        Resource::new(read("ogc/wfs-describe.xsd"), "\"x\"", "application/xml"),
+    );
+    server.set_resource(
+        &route(&wfs_url(
+            &base,
+            "GetFeature",
+            &[("TYPENAMES", name.clone()), ("RESULTTYPE", "hits".into())],
+        )),
+        Resource::new(read("ogc/wfs-hits.xml"), "\"x\"", "application/xml"),
+    );
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let endpoint = s
+        .catalog()
+        .describe(&plan.dataset_id)
+        .unwrap()
+        .service
+        .clone()
+        .unwrap();
+    assert_eq!(endpoint.output_format, "application/gml+xml; version=3.2");
+    let page = |start: u32| {
+        route(&wfs_url(
+            &base,
+            "GetFeature",
+            &[
+                ("TYPENAMES", name.clone()),
+                ("COUNT", "2".into()),
+                ("STARTINDEX", start.to_string()),
+                ("BBOX", "50,10,50.08,10.1,urn:ogc:def:crs:EPSG::4326".into()),
+                ("SRSNAME", query_value("urn:ogc:def:crs:EPSG::4326")),
+                (
+                    "OUTPUTFORMAT",
+                    query_value("application/gml+xml; version=3.2"),
+                ),
+            ],
+        ))
+    };
+    server.set_resource(
+        &page(0),
+        Resource::new(read("ogc/wfs-page-1.gml"), "\"1\"", "application/gml+xml"),
+    );
+    server.set_resource(
+        &page(2),
+        Resource::new(read("ogc/wfs-page-2.gml"), "\"2\"", "application/gml+xml"),
+    );
+    let outcome = run(&mut s, plan).unwrap();
+    assert_eq!(outcome.snapshot.delivered_count, Some(4));
+    assert!(
+        outcome
+            .snapshot
+            .transformations
+            .iter()
+            .any(|t| t == "converted GML 3.2 pages to GeoJSON")
+    );
+    let area = outcome.snapshot.delivered_area.unwrap();
+    assert!(
+        (area.west - 10.012).abs() < 1e-9 && (area.south - 50.012).abs() < 1e-9,
+        "{area:?}"
+    );
+    assert!(
+        (area.east - 10.042).abs() < 1e-9 && (area.north - 50.042).abs() < 1e-9,
+        "{area:?}"
+    );
+}
+
+/// An `ows:ExceptionReport` in a 200 during the job is a transport
+/// failure naming its code and text, never data.
+#[test]
+fn ogc_service_exception_in_a_page_is_reported() {
+    let server = FaultServer::start();
+    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = route(&first_request(
+        s.catalog()
+            .describe(&plan.dataset_id)
+            .unwrap()
+            .service
+            .as_ref()
+            .unwrap(),
+        &plan.area.bounds,
+    ));
+    server.set_resource(
+        &first,
+        Resource::new(read("ogc/wfs-exception.xml"), "\"e\"", "application/xml"),
+    );
+    let error = run(&mut s, plan).err().unwrap();
+    match &error {
+        SessionError::Acquisition(AcquisitionFailure::Transport { status, message }) => {
+            assert_eq!(*status, Some(200));
+            assert_eq!(
+                message,
+                &format!(
+                    "{base}: service exception InvalidParameterValue: TYPENAMES fx:nope does not exist"
+                )
+            );
+        }
+        other => panic!("{other}"),
+    }
+}
+
+/// The service's feature type disappeared after describe: Changed, before
+/// any page is requested.
+#[test]
+fn ogc_vanished_feature_type_is_changed() {
+    let server = FaultServer::start();
+    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let caps = String::from_utf8(service_document("ogc/wfs-capabilities.xml", &base))
+        .unwrap()
+        .replace("fx:places", "fx:other");
+    server.set_resource(
+        &route(&crate::catalog_service::wfs_capabilities_url(&base)),
+        Resource::new(caps.into_bytes(), "\"v2\"", "application/xml"),
+    );
+    let diagnostic = refused_and_nothing_added(&mut s, plan, "describe the service again");
+    assert!(diagnostic.contains("fx:places is gone"), "{diagnostic}");
+}
+
+/// A service that refuses the request (an expired or missing sign-in) is
+/// `auth_required`, never throttled.
+#[test]
+fn ogc_expired_auth_is_auth_required() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    server.script(
+        &first,
+        vec![Fault::RequireBearer {
+            token: "never".into(),
+            then: Box::new(Fault::Ok(json(page_with_next(1, None)))),
+        }],
+    );
+    server.expire_auth();
+    let error = run(&mut s, plan).err().unwrap();
+    assert!(
+        matches!(
+            error,
+            SessionError::Acquisition(AcquisitionFailure::AuthRequired {
+                reason: AuthReason::Refused,
+                ..
+            })
+        ),
+        "{error}"
+    );
+    assert_eq!(last_job(&s).state, JobState::Failed);
+}
+
+/// Cancel on entering each stage: nothing committed, nothing staged.
+#[test]
+fn ogc_cancel_at_each_stage_adds_nothing() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan0 = describe_and_plan(&mut s, &base);
+    serve_items(&server, &ogc_first_route(&plan0, &s));
+    let staging = tempfile::tempdir().unwrap();
+    for stage in plan0.stages.clone() {
+        let before = s.project_json().unwrap();
+        let revision = s.revision();
+        let job: Arc<OnceLock<String>> = Arc::new(OnceLock::new());
+        let registry = s.jobs();
+        let hook_job = job.clone();
+        let options = AcquisitionOptions {
+            staging_dir: Some(staging.path().to_path_buf()),
+            stage_hook: Some(Arc::new(move |entered| {
+                if entered == stage
+                    && let Some(id) = hook_job.get()
+                {
+                    assert!(registry.cancel(id).unwrap());
+                }
+            })),
+            ..AcquisitionOptions::default()
+        };
+        let snapshot = s
+            .begin_acquisition(plan0.clone(), JobRequest::default(), options)
+            .unwrap()
+            .into_new()
+            .unwrap();
+        job.set(snapshot.job_id().to_string()).unwrap();
+        let error = snapshot
+            .prepare()
+            .and_then(|prepared| s.commit_acquisition(prepared))
+            .unwrap_err();
+        assert!(
+            matches!(error, SessionError::Cancelled),
+            "{stage:?}: {error}"
+        );
+        assert_eq!(last_job(&s).state, JobState::Cancelled, "{stage:?}");
+        assert_eq!(s.project_json().unwrap(), before, "{stage:?}");
+        assert_eq!(s.revision(), revision);
+        assert_eq!(
+            std::fs::read_dir(staging.path()).unwrap().count(),
+            0,
+            "{stage:?}"
+        );
+    }
+}
+
+// --- The pure traversal --------------------------------------------------
+
+fn page(url: &str, returned: u64, matched: Option<u64>, next: Option<&str>) -> Page {
+    Page {
+        url: url.into(),
+        path: std::path::PathBuf::from("/nonexistent"),
+        bytes: 100,
+        sha256: String::new(),
+        etag: None,
+        last_modified: None,
+        returned,
+        matched,
+        next: next.map(str::to_owned),
+        gml: false,
+    }
+}
+
+fn paging(max_pages: usize, max_features: u64, max_bytes: u64) -> Paging {
+    Paging {
+        max_pages,
+        max_features,
+        max_bytes,
+        authority: "127.0.0.1:9".into(),
+    }
+}
+
+/// A service of `n` pages of 3 features each, linked by next links.
+fn chain(n: usize) -> impl FnMut(&str) -> Result<Page, SessionError> {
+    move |url: &str| {
+        let i: usize = url.rsplit('/').next().unwrap().parse().unwrap();
+        let next = (i < n).then(|| format!("http://127.0.0.1:9/p/{}", i + 1));
+        Ok(page(url, 3, Some(3 * n as u64), next.as_deref()))
+    }
+}
+
+fn missing(t: &Traversal) -> String {
+    match &t.completeness {
+        Completeness::Partial { missing } => missing.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn ogc_traversal_caps_are_partial_never_complete() {
+    let first = || "http://127.0.0.1:9/p/1".to_string();
+    let all = traverse(chain(4), first(), paging(10, 100, 10_000));
+    assert_eq!(
+        (all.pages.len(), all.received, all.completeness.clone()),
+        (4, 12, Completeness::Complete)
+    );
+    // MAX_PAGES reached.
+    let t = traverse(chain(4), first(), paging(2, 100, 10_000));
+    assert_eq!(t.pages.len(), 2);
+    assert!(
+        missing(&t).starts_with("stopped at 2 pages"),
+        "{}",
+        missing(&t)
+    );
+    // MAX_FEATURES reached.
+    let t = traverse(chain(4), first(), paging(10, 5, 10_000));
+    assert!(
+        missing(&t).starts_with("stopped at 6 features"),
+        "{}",
+        missing(&t)
+    );
+    // The byte cap is SizeCap.
+    let t = traverse(chain(4), first(), paging(10, 100, 250));
+    assert!(matches!(
+        t.error,
+        Some(SessionError::Acquisition(AcquisitionFailure::SizeCap {
+            bytes: 300,
+            cap: 250
+        }))
+    ));
+    // A next link to another host stops as Partial.
+    let t = traverse(
+        |url| Ok(page(url, 3, Some(6), Some("https://elsewhere.example/p/2"))),
+        first(),
+        paging(10, 100, 10_000),
+    );
+    assert!(
+        missing(&t).contains("not the service's 127.0.0.1:9"),
+        "{}",
+        missing(&t)
+    );
+    // An empty page ends it, whatever its links say.
+    let t = traverse(
+        |url| Ok(page(url, 0, Some(0), Some("http://127.0.0.1:9/p/2"))),
+        first(),
+        paging(10, 100, 10_000),
+    );
+    assert_eq!((t.pages.len(), t.completeness), (1, Completeness::Complete));
+    // More than numberMatched is complete.
+    let t = traverse(
+        |url| Ok(page(url, 5, Some(3), None)),
+        first(),
+        paging(10, 100, 10_000),
+    );
+    assert_eq!(t.completeness, Completeness::Complete);
+}
+
+// --- Conformance --------------------------------------------------------
+
+/// The #335 suite over a real `Session` and an OGC API Features service.
+struct Subject {
+    session: Session,
+    plan: Option<AcquisitionPlan>,
+    base: Option<String>,
+    prepared: Option<PreparedAcquisition>,
+    reached: Arc<Mutex<Vec<String>>>,
+    _dir: tempfile::TempDir,
+}
+
+impl Subject {
+    fn new() -> Self {
+        let (session, dir) = session();
+        Subject {
+            session,
+            plan: None,
+            base: None,
+            prepared: None,
+            reached: Arc::new(Mutex::new(Vec::new())),
+            _dir: dir,
+        }
+    }
+}
+
+impl ConformanceSubject for Subject {
+    fn stage_names(&self) -> Vec<String> {
+        [
+            "resolve_release",
+            "download",
+            "verify",
+            "clip_write",
+            "add_layer",
+        ]
+        .map(String::from)
+        .to_vec()
+    }
+
+    fn install(&mut self, server: &FaultServer) -> InstalledRoutes {
+        let base = serve_ogc(server);
+        // The pages are the job's: its first request, then two next links.
+        let aoi = conformance::fixture_aoi().bounds;
+        let first = format!(
+            "/ogc/collections/places/items?bbox={},{},{},{}&limit=1000",
+            aoi[0], aoi[1], aoi[2], aoi[3]
+        );
+        serve_items(server, &first);
+        self.base = Some(base);
+        InstalledRoutes {
+            pages: vec![first, "/ogc/next/2".into(), "/ogc/next/3".into()],
+            assets: Vec::new(),
+            metadata: vec![
+                "/ogc".into(),
+                "/ogc/conformance".into(),
+                "/ogc/collections".into(),
+                "/ogc/collections/places".into(),
+                "/ogc/collections/places/queryables".into(),
+            ],
+        }
+    }
+
+    fn prepare(&mut self, case: &Case) -> Result<PlanFacts, Refusal> {
+        // The descriptor is the one describe made; describing reads the
+        // service, so it is replayed from the fixture documents here, not
+        // through the server (prepare must send nothing).
+        let base = self.base.clone().expect("installed");
+        let mut description = describe_from_fixtures(&base);
+        // As the fixture subject does: plan against a test descriptor with
+        // the case's detail (a service descriptor has none of its own).
+        description.datasets[0].detail = Some(case.requested_detail.clone());
+        self.session
+            .catalog_add_service(description.clone())
+            .map_err(|e| Refusal {
+                reason: e.to_string(),
+            })?;
+        let id = description.datasets[0].id.clone();
+        match case.licence.as_str() {
+            "known" => {
+                self.session
+                    .set_service_licence(
+                        &id,
+                        ServiceLicence {
+                            name: "CC0-1.0".into(),
+                            attribution: "Fixture service".into(),
+                            url: None,
+                            note: None,
+                        },
+                    )
+                    .map_err(|e| Refusal {
+                        reason: e.to_string(),
+                    })?;
+            }
+            // `check` is the describe default; `varies` is what advertised
+            // terms give.
+            "varies" => {
+                let mut d = description;
+                d.datasets[0].licence.status = carto_catalog::LicenceStatus::Varies;
+                d.datasets[0].licence.note = Some("AccessConstraints: per item".into());
+                self.session.catalog_add_service(d).map_err(|e| Refusal {
+                    reason: e.to_string(),
+                })?;
+            }
+            _ => {}
+        }
+        let [w, south, e, n] = case.aoi.bounds;
+        let plan = self
+            .session
+            .catalog_plan(PlanRequest {
+                dataset_id: id,
+                area: AreaKind::CurrentView {
+                    extent: Bbox::new(w, south, e, n),
+                },
+                clip: true,
+                layer_name: None,
+                credential: CredentialRef::None,
+                zoom: None,
+            })
+            .map_err(|e| Refusal {
+                reason: e.to_string(),
+            })?;
+        let b = plan.area.bounds;
+        let estimate = |e: &carto_catalog::Estimate<u64>| match e.value {
+            Some(n) => conformance::Estimate::Known(n),
+            None => conformance::Estimate::Unknown {
+                reason: e.reason.clone().unwrap_or_default(),
+            },
+        };
+        let facts = PlanFacts {
+            provider: plan.provider_id.clone(),
+            product: "places".into(),
+            release: Some(plan.release.id.clone()),
+            aoi: AoiFacts {
+                crs: plan.area.crs.clone(),
+                axis_order: plan.area.axis_order.clone(),
+                bounds: [b.west, b.south, b.east, b.north],
+                polygon_wkt: None,
+            },
+            requested_detail: plan.requested_detail.clone().unwrap_or_default(),
+            destinations: vec![plan.destination.destination_host.clone()],
+            sends: vec![plan.destination.sends.clone()],
+            credential_ref: None,
+            download: estimate(&plan.estimates.download_bytes),
+            disk: estimate(&plan.estimates.disk_bytes),
+            licence: plan.licence.status.as_str().into(),
+            attribution: plan.attribution.clone(),
+            stages: plan.stages.iter().map(|s| s.as_str().into()).collect(),
+        };
+        self.plan = Some(plan);
+        Ok(facts)
+    }
+
+    fn fetch(&mut self, _facts: &PlanFacts, control: &CaseControl) -> RunFacts {
+        let plan = self.plan.take().expect("prepared");
+        let job: Arc<OnceLock<String>> = Arc::new(OnceLock::new());
+        let registry = self.session.jobs();
+        let (hook_job, hook_control, reached) =
+            (job.clone(), control.clone(), self.reached.clone());
+        let options = AcquisitionOptions {
+            limits: AcquisitionLimits {
+                request_timeout: control.request_timeout,
+                ..AcquisitionLimits::default()
+            },
+            staging_dir: Some(control.staging.clone()),
+            sleeper: Some(Arc::new(super::tests::ClockSleeper(control.clock.clone()))),
+            stage_hook: Some(Arc::new(move |stage: Stage| {
+                hook_control.mark_stage(stage.as_str());
+                reached.lock().unwrap().push(stage.as_str().into());
+                if hook_control.cancelled()
+                    && let Some(id) = hook_job.get()
+                {
+                    let _ = registry.cancel(id);
+                }
+            })),
+        };
+        let begun = self
+            .session
+            .begin_acquisition(plan, JobRequest::default(), options);
+        let result = begun.and_then(|started| {
+            let snapshot = started.into_new()?;
+            job.set(snapshot.job_id().to_string()).unwrap();
+            snapshot.prepare()
+        });
+        let mut run = RunFacts::ended(conformance::Completeness::Complete);
+        run.stages_reached = self
+            .reached
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| *s != "add_layer")
+            .cloned()
+            .collect();
+        match result {
+            Ok(prepared) => {
+                let PreparedWorking::Vector(vector) = &prepared.working else {
+                    panic!("a service writes a vector working copy");
+                };
+                let (table, _) = vector.table().unwrap();
+                let ids = vector
+                    .candidate()
+                    .query_json(&format!(
+                        "SELECT feature_id FROM {} WHERE feature_id IS NOT NULL ORDER BY rowid",
+                        carto_data::quote_ident(table)
+                    ))
+                    .unwrap();
+                run.feature_ids = ids
+                    .iter()
+                    .map(|row| {
+                        serde_json::from_str::<serde_json::Value>(row).unwrap()["feature_id"]
+                            .as_str()
+                            .unwrap()
+                            .to_string()
+                    })
+                    .collect();
+                run.reported_duplicate_ids = prepared.duplicate_ids().to_vec();
+                for asset in &prepared.snapshot().resolved_assets {
+                    run.bytes += asset.bytes.unwrap_or(0);
+                }
+                run.delivered_detail = prepared.snapshot().delivered_detail.clone();
+                self.prepared = Some(prepared);
+            }
+            Err(error) => {
+                run.errors.push(error.to_string());
+                run.status = match error {
+                    SessionError::Cancelled => conformance::Completeness::Cancelled,
+                    SessionError::Acquisition(AcquisitionFailure::Throttled { retry_after_s }) => {
+                        conformance::Completeness::Throttled { retry_after_s }
+                    }
+                    SessionError::Acquisition(AcquisitionFailure::AuthRequired { .. }) => {
+                        conformance::Completeness::AuthRequired {
+                            credential_ref: None,
+                        }
+                    }
+                    SessionError::Acquisition(AcquisitionFailure::NotAcquirable { .. }) => {
+                        conformance::Completeness::Refused {
+                            reason: error.to_string(),
+                        }
+                    }
+                    other => conformance::Completeness::Failed {
+                        reason: other.to_string(),
+                    },
+                };
+            }
+        }
+        run
+    }
+
+    fn commit(&mut self, _run: &RunFacts, control: &CaseControl) -> CommitFacts {
+        let Some(prepared) = self.prepared.take() else {
+            return CommitFacts::refused();
+        };
+        let label = self.session.undo_label().map(str::to_owned);
+        let begin = control.seq.mark(conformance::COMMIT_BEGIN);
+        let result = self.session.commit_acquisition(prepared);
+        let end = control.seq.mark(conformance::COMMIT_END);
+        match result {
+            Ok(outcome) => {
+                let one_step = self.session.undo_label() == Some("Add “Fixture service places”");
+                let mut probe = None;
+                if one_step {
+                    self.session.undo().unwrap();
+                    probe = self.session.undo_label().map(str::to_owned);
+                    self.session.redo().unwrap();
+                }
+                let provenance = serde_json::to_value(&outcome.snapshot).unwrap();
+                CommitFacts {
+                    committed: true,
+                    undo_steps: u32::from(one_step && probe == label),
+                    commit_begin_seq: Some(begin),
+                    commit_end_seq: Some(end),
+                    provenance: Some(provenance),
+                }
+            }
+            Err(_) => CommitFacts {
+                committed: false,
+                undo_steps: 0,
+                commit_begin_seq: Some(begin),
+                commit_end_seq: Some(end),
+                provenance: None,
+            },
+        }
+    }
+}
+
+/// What describing the fixture service gives, without a request: the
+/// conformance harness forbids requests during prepare.
+fn describe_from_fixtures(base: &str) -> ServiceDescription {
+    let documents: Vec<(String, Vec<u8>)> = vec![
+        (base.to_string(), service_document("ogc/landing.json", base)),
+        (
+            format!("{base}/conformance"),
+            service_document("ogc/conformance.json", base),
+        ),
+        (
+            format!("{base}/collections"),
+            service_document("ogc/collections.json", base),
+        ),
+        (
+            format!("{base}/collections/places/queryables"),
+            service_document("ogc/queryables.json", base),
+        ),
+        (
+            format!("{base}/collections/places/items?limit=1"),
+            page_with_next(1, None),
+        ),
+    ];
+    let mut fetch =
+        |url: &str, _limit: usize| -> Result<carto_data::http::HttpResponse, SessionError> {
+            let bytes = documents
+                .iter()
+                .find(|(u, _)| u == url)
+                .map(|(_, b)| b.clone())
+                .ok_or_else(|| SessionError::Other(format!("no fixture for {url}")))?;
+            let mut headers = std::collections::BTreeMap::new();
+            headers.insert("etag".into(), vec!["\"fixture\"".into()]);
+            Ok(carto_data::http::HttpResponse {
+                status: 200,
+                headers,
+                bytes,
+            })
+        };
+    crate::catalog_service::describe_with(base, &utc_today(), &mut fetch).unwrap()
+}
+
+#[test]
+fn ogc_features_conform_to_the_harness() {
+    let reports = conformance::run_suite(Subject::new);
+    let names: Vec<&str> = reports.iter().map(|r| r.scenario.as_str()).collect();
+    for expected in [
+        "happy_path",
+        "omitted_page[1]",
+        "cancel_at_stage[resolve_release]",
+        "cancel_at_stage[download]",
+        "cancel_at_stage[verify]",
+        "cancel_at_stage[add_layer]",
+        "cancel_during_held_body",
+        "rate_limited[30]",
+        "auth_expired",
+        "not_found",
+        "truncated",
+        "malformed",
+        "timeout",
+        "duplicate_ids",
+        "licence_check",
+        "licence_varies",
+    ] {
+        assert!(names.contains(&expected), "{expected} not run: {names:?}");
+    }
+    conformance::assert_conforms(&reports);
+}
+
+// --- Live smoke (opt-in) ----------------------------------------------------
+
+fn live() -> bool {
+    if std::env::var("CARTO_LIVE_PROVIDERS").as_deref() == Ok("1") {
+        return true;
+    }
+    eprintln!("skipped: set CARTO_LIVE_PROVIDERS=1 to contact the live service");
+    false
+}
+
+/// Describe and add one live collection for a small area; print what was
+/// delivered for the PR's evidence. Not a fixture pass.
+fn live_import(url: &str, collection: &str, area: [f64; 4]) {
+    let (mut s, _dir) = session();
+    s.set_view_extent(Bbox::new(area[0], area[1], area[2], area[3]))
+        .unwrap();
+    let d = s.catalog_describe_service(url).unwrap();
+    let dataset = d
+        .datasets
+        .iter()
+        .find(|x| {
+            x.service
+                .as_ref()
+                .is_some_and(|e| e.collection == collection)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "{collection} not in {:?}",
+                d.datasets.iter().map(|x| &x.id).collect::<Vec<_>>()
+            )
+        });
+    let id = dataset.id.clone();
+    let matched = dataset.service.as_ref().unwrap().number_matched;
+    s.set_service_licence(
+        &id,
+        ServiceLicence {
+            name: "unknown (live smoke test only)".into(),
+            attribution: url.into(),
+            url: None,
+            note: Some("a demo service whose terms were not reviewed".into()),
+        },
+    )
+    .unwrap();
+    let planned = plan(&s, &id);
+    let outcome = run(&mut s, planned).unwrap();
+    eprintln!(
+        "live {} {} {}: version {}, numberMatched {:?}, delivered {:?}, pages {}, \
+         duplicates {:?}, retrieved {}",
+        d.kind.title(),
+        url,
+        collection,
+        d.version,
+        matched,
+        outcome.snapshot.delivered_count,
+        outcome.snapshot.resolved_assets.len() - 1,
+        outcome.duplicate_ids,
+        outcome.snapshot.retrieved_on
+    );
+    assert_eq!(outcome.snapshot.completeness, Completeness::Complete);
+}
+
+#[test]
+#[ignore = "live: needs CARTO_LIVE_PROVIDERS=1 and the network"]
+fn live_ogc_api_features_import() {
+    if live() {
+        live_import(
+            "https://demo.pygeoapi.io/master",
+            "lakes",
+            [-180.0, -90.0, 180.0, 90.0],
+        );
+    }
+}
+
+#[test]
+#[ignore = "live: needs CARTO_LIVE_PROVIDERS=1 and the network"]
+fn live_wfs_import() {
+    if live() {
+        live_import(
+            "https://gs-stable.geo-solutions.it/geoserver/wfs",
+            "topp:states",
+            [-125.0, 24.0, -66.0, 50.0],
+        );
+    }
+}

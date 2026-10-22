@@ -22,6 +22,15 @@ pub const PACK_VERSION: u32 = 1;
 pub const SIZE_CAP: u64 = 256 * 1024;
 /// The href placeholder in `pages/page-*.json` that harnesses rewrite.
 pub const NEXT_PLACEHOLDER: &str = "{{next}}";
+/// The service URL placeholder in `ogc/` documents (#349).
+pub const BASE_PLACEHOLDER: &str = "{{base}}";
+
+/// An `ogc/` document with its `{{base}}` placeholder replaced by `base`
+/// (the fault server's service URL).
+pub fn service_document(name: &str, base: &str) -> Vec<u8> {
+    let text = String::from_utf8(read(name)).expect("service fixtures are UTF-8");
+    text.replace(BASE_PLACEHOLDER, base).into_bytes()
+}
 
 /// `<repo>/testdata/catalog-fixtures`.
 pub fn pack_dir() -> PathBuf {
@@ -44,10 +53,12 @@ pub struct FixtureManifest {
 pub struct FixtureEntry {
     pub bytes: u64,
     pub sha256: String,
-    /// `vector`, `raster`, `tile`, `aoi`, `page` or `table`.
+    /// `vector`, `raster`, `tile`, `aoi`, `page`, `table` or `service` (a
+    /// WFS or OGC API document, #349).
     pub kind: String,
     pub crs: Option<String>,
-    /// `lon_lat` or `x_y`.
+    /// `lon_lat`, `x_y`, or `lat_lon` (a WFS document in the EPSG:4326
+    /// urn, #349).
     pub axis_order: Option<String>,
     pub expected: Expected,
 }
@@ -160,13 +171,16 @@ mod tests {
                 "{name}"
             );
             assert!(
-                ["vector", "raster", "tile", "aoi", "page", "table"].contains(&entry.kind.as_str()),
+                [
+                    "vector", "raster", "tile", "aoi", "page", "table", "service"
+                ]
+                .contains(&entry.kind.as_str()),
                 "{name}: {}",
                 entry.kind
             );
             assert!(matches!(
                 entry.axis_order.as_deref(),
-                Some("lon_lat" | "x_y")
+                Some("lon_lat" | "x_y" | "lat_lon")
             ));
         }
         assert!(total < SIZE_CAP, "the pack is {total} bytes");
@@ -219,6 +233,19 @@ mod tests {
             "tiles/vector/0/0/0.mvt",
             "vector/overture/part-0.parquet",
             "vector/overture/part-1.parquet",
+            "ogc/wfs-capabilities.xml",
+            "ogc/wfs-capabilities-1.1.0.xml",
+            "ogc/wfs-describe.xsd",
+            "ogc/wfs-hits.xml",
+            "ogc/wfs-exception.xml",
+            "ogc/wfs-page-1.json",
+            "ogc/wfs-page-2.json",
+            "ogc/wfs-page-1.gml",
+            "ogc/wfs-page-2.gml",
+            "ogc/landing.json",
+            "ogc/conformance.json",
+            "ogc/collections.json",
+            "ogc/queryables.json",
         ];
         expected.sort();
         assert_eq!(names, expected);
@@ -251,6 +278,32 @@ mod tests {
                 .vertical_unit
                 .as_deref(),
             Some("foot")
+        );
+    }
+
+    #[test]
+    fn service_fixtures_hold_their_literal_expectations() {
+        let m = manifest();
+        let caps = &m.outputs["ogc/wfs-capabilities.xml"];
+        assert_eq!(
+            (caps.kind.as_str(), caps.axis_order.as_deref()),
+            ("service", Some("lat_lon"))
+        );
+        assert_eq!(caps.expected.other["count_default"], 2);
+        let gml = &m.outputs["ogc/wfs-page-1.gml"];
+        assert_eq!(gml.axis_order.as_deref(), Some("lat_lon"));
+        assert_eq!(
+            (gml.expected.feature_count, gml.expected.number_matched),
+            (Some(2), Some(4))
+        );
+        let text = String::from_utf8(read("ogc/wfs-page-1.gml")).unwrap();
+        // Latitude first in the urn's axis order.
+        assert!(text.contains("<gml:pos>50.012 10.012</gml:pos>"));
+        let landing = service_document("ogc/landing.json", "http://127.0.0.1:9");
+        assert!(
+            !String::from_utf8(landing)
+                .unwrap()
+                .contains(BASE_PLACEHOLDER)
         );
     }
 

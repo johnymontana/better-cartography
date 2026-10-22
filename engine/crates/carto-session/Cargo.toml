@@ -33,6 +33,9 @@ zeroize = "1"
 # The authority of a request URL, compared with the descriptor's host before a
 # credential is attached (#338).
 url = "2"
+# Reads WFS capabilities and schemas (#349). Its defaults refuse a DTD, so no
+# entity is expanded and nothing external is read.
+roxmltree = "0.20"
 
 [features]
 # Per-session native read instrumentation for cross-crate correctness tests only.
@@ -50,7 +53,6 @@ carto-testkit = { workspace = true, features = ["catalog"] }
 # Reads exported JPEGs and TIFFs back in tests; carto-data's revision.
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
 carto-render = { workspace = true, features = ["offscreen"] }
-roxmltree = "0.20"
 png = "0.18"
 skia-safe = "0.153"
 # Independent SVG re-rendering for streamed relief tile/alpha acceptance.

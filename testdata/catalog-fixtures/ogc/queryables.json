@@ -1,0 +1,1 @@
+{"properties":{"geometry":{"format":"geometry-any","x-ogc-role":"primary-geometry"},"name":{"title":"name","type":"string"}},"title":"Fixture service places","type":"object"}

@@ -955,7 +955,7 @@ impl Provider for CaseProvider {
     }
 }
 
-struct ClockSleeper(Arc<dyn Clock>);
+pub(super) struct ClockSleeper(pub(super) Arc<dyn Clock>);
 
 impl Sleeper for ClockSleeper {
     fn sleep(&self, d: std::time::Duration) {

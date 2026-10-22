@@ -11,6 +11,8 @@ enum CatalogCollection: Hashable, Sendable {
     case naturalEarth
     case elevation
     case projectFolder
+    /// Datasets of the services described in this window (#349).
+    case services
 
     var title: String {
         switch self {
@@ -19,6 +21,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .naturalEarth: "Natural Earth"
         case .elevation: "Elevation"
         case .projectFolder: "Project Folder"
+        case .services: "Connected Services"
         }
     }
 
@@ -31,6 +34,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         case .elevation: hit.geometry.isRaster
         case .projectFolder: false
+        case .services: hit.datasetId.hasPrefix("wfs.") || hit.datasetId.hasPrefix("ogc-features.")
         }
     }
 }
@@ -117,6 +121,20 @@ final class CatalogSearchModel {
     /// The page's hits in the chosen collection, in the engine's order.
     var visibleHits: [CatalogSearchHit] { (page?.hits ?? []).filter(collection.contains) }
 
+    /// The engine client, for Connect a Service's sheet.
+    var engineClient: any CatalogEngineClient { client }
+
+    /// Whether this window has described a service: the sidebar lists its
+    /// collection then.
+    private(set) var hasServices = false
+
+    /// A service was described (#349): its datasets are in the engine's
+    /// catalog now; browse them.
+    func servicesDescribed() {
+        hasServices = true
+        browse(.services)
+    }
+
     /// The Overture products of the bundle, for the sidebar.
     var overtureProducts: [(product: String, title: String)] {
         index.filter { $0.datasetId.hasPrefix("overture.") }
@@ -148,7 +166,7 @@ final class CatalogSearchModel {
         let value = chip.value.trimmingCharacters(in: .whitespacesAndNewlines)
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .projectFolder]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { collection = .suggested } else if let match { collection = match }

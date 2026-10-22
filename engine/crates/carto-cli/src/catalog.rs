@@ -100,6 +100,13 @@ pub(crate) enum CatalogAction {
         /// default 13); refused for other datasets.
         #[arg(long)]
         zoom: Option<u8>,
+        /// Describe this WFS 2.0.0 or OGC API Features service first, in
+        /// this process (the CLI keeps no service between runs), so its
+        /// datasets can be planned (#349).
+        #[arg(long)]
+        service: Option<String>,
+        #[command(flatten)]
+        licence: Box<ServiceLicenceArgs>,
     },
     /// Add to Map: run an acquisition plan as a cancellable network job and
     /// save the package once the layer is added. With <DATASET_ID> the plan
@@ -176,6 +183,14 @@ pub(crate) enum CatalogAction {
         /// flags applied wins (fixture, Natural Earth, then Overture).
         #[arg(long, hide = true)]
         overture_base_url: Option<String>,
+        /// Describe this WFS 2.0.0 or OGC API Features service first, in
+        /// this process, so its datasets can be added (#349). A service
+        /// dataset's licence is `check` until you record the licence you
+        /// read with --licence-name and --licence-attribution.
+        #[arg(long)]
+        service: Option<String>,
+        #[command(flatten)]
+        licence: Box<ServiceLicenceArgs>,
     },
     /// The source record of a layer added from the catalog (#57): `layer`,
     /// `provider`, `dataset`, `release`, `plan`, `requested area`,
@@ -319,6 +334,131 @@ pub(crate) enum CatalogAction {
         #[command(subcommand)]
         action: crate::catalog_recipe::RecipeAction,
     },
+    /// WFS 2.0.0 and OGC API Features services (#349).
+    Service {
+        #[command(subcommand)]
+        action: ServiceAction,
+    },
+}
+
+/// `carto catalog service …`.
+#[derive(Subcommand, Debug)]
+pub(crate) enum ServiceAction {
+    /// Describe a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service:
+    /// `service <kind> <version> <url>  <title>`, `retrieved <date>`, one
+    /// line per dataset (`<dataset_id>  <title>  <geometry>  licence
+    /// <status>  features <n|unknown>  <collection>`) and one `unsupported
+    /// <name>: <reason>` per collection it cannot add. Sends requests to
+    /// the service; saves nothing. Each dataset is blocked by licence
+    /// `check` until you record the licence you read (`--licence-name` and
+    /// `--licence-attribution` on `catalog plan` and `catalog add`).
+    Describe {
+        url: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Record the licence you read for one service dataset and print the
+    /// dataset with it (`licence known: <name> · checked <date>`). The CLI
+    /// keeps no service between runs, so this describes the service again
+    /// and saves nothing in the package; `catalog add --service <url>
+    /// --licence-name … --licence-attribution …` records it for the add.
+    Licence {
+        package: PathBuf,
+        #[arg(long)]
+        service: String,
+        #[arg(long)]
+        dataset: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        attribution: String,
+        #[arg(long)]
+        url: Option<String>,
+    },
+}
+
+/// The licence the user read for a service dataset, entered with
+/// `--service` (#349).
+#[derive(clap::Args, Debug, Clone, Default)]
+pub(crate) struct ServiceLicenceArgs {
+    /// The licence's name, as the service's terms give it.
+    #[arg(long, requires_all = ["service", "licence_attribution"])]
+    licence_name: Option<String>,
+    /// The credit a map must show.
+    #[arg(long, requires_all = ["service", "licence_name"])]
+    licence_attribution: Option<String>,
+    /// Where the terms are published.
+    #[arg(long, requires = "licence_name")]
+    licence_url: Option<String>,
+}
+
+/// Describe `service` into `session`'s catalog and, when the licence is
+/// given, record it for `dataset_id`. Returns the description.
+fn describe_into(
+    session: &mut Session,
+    service: Option<&str>,
+    dataset_id: Option<&str>,
+    licence: &ServiceLicenceArgs,
+) -> Result<Option<carto_session::ServiceDescription>> {
+    let Some(url) = service else {
+        return Ok(None);
+    };
+    let description = session
+        .catalog_describe_service(url)
+        .with_context(|| format!("describing {url}"))?;
+    if let (Some(name), Some(attribution)) = (&licence.licence_name, &licence.licence_attribution) {
+        let Some(dataset_id) = dataset_id else {
+            bail!("--licence-name needs a dataset id");
+        };
+        session
+            .set_service_licence(
+                dataset_id,
+                carto_session::ServiceLicence {
+                    name: name.clone(),
+                    attribution: attribution.clone(),
+                    url: licence.licence_url.clone(),
+                    note: None,
+                },
+            )
+            .context("recording the licence")?;
+    }
+    Ok(Some(description))
+}
+
+/// `carto catalog service describe`'s lines.
+fn service_lines(d: &carto_session::ServiceDescription) -> Vec<String> {
+    let mut out = vec![
+        format!(
+            "service {} {} {}  {}",
+            d.kind.title(),
+            d.version,
+            d.service_url,
+            d.title.as_deref().unwrap_or("untitled")
+        ),
+        format!("retrieved {}", d.retrieved_on),
+    ];
+    if let Some(text) = &d.licence_text {
+        out.push(format!("terms {text}"));
+    }
+    for x in &d.datasets {
+        let features = x
+            .service
+            .as_ref()
+            .and_then(|s| s.number_matched)
+            .map_or_else(|| "unknown".to_string(), |n| n.to_string());
+        out.push(format!(
+            "{}  {}  {}  licence {}  features {features}  {}",
+            x.id,
+            x.title,
+            x.geometry.word(),
+            licence_text(x.licence.status, x.licence.name.as_deref()),
+            x.service.as_ref().map_or("", |s| s.collection.as_str()),
+        ));
+    }
+    for u in &d.unsupported {
+        out.push(format!("unsupported {}: {}", u.name, u.reason));
+    }
+    out
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -488,6 +628,8 @@ pub(crate) fn add(
         zoom,
         terrain_tiles_base_url,
         overture_base_url,
+        service,
+        licence,
     } = action
     else {
         unreachable!("add runs CatalogAction::Add")
@@ -519,6 +661,12 @@ pub(crate) fn add(
             .context("rebasing Overture")?;
     }
     load_credentials(&mut session)?;
+    describe_into(
+        &mut session,
+        service.as_deref(),
+        dataset_id.as_deref(),
+        &licence,
+    )?;
     let plan: AcquisitionPlan = match (plan, dataset_id) {
         (Some(file), _) => {
             let text = if file == "-" {
@@ -634,6 +782,8 @@ pub(crate) fn lines(
             json,
             fixture_base_url,
             zoom,
+            service,
+            licence,
         } => {
             let area = plan_area(area, view_extent, (place_name, place_bounds))?;
             let mut session = open(&package)?;
@@ -643,6 +793,12 @@ pub(crate) fn lines(
                     .context("adding the fixture provider")?;
             }
             load_credentials(&mut session)?;
+            describe_into(
+                &mut session,
+                service.as_deref(),
+                Some(&dataset_id),
+                &licence,
+            )?;
             let plan = session
                 .catalog_plan(PlanRequest {
                     dataset_id,
@@ -797,6 +953,54 @@ pub(crate) fn lines(
                 prepare_offline_lines(&outcome)
             };
             crate::save_cli_session(&mut session, &package, false)?;
+            Ok(out)
+        }
+        CatalogAction::Service {
+            action: ServiceAction::Describe { url, json },
+        } => {
+            let mut session = Session::new("Catalog");
+            let Some(description) = describe_into(
+                &mut session,
+                Some(&url),
+                None,
+                &ServiceLicenceArgs::default(),
+            )?
+            else {
+                unreachable!("a URL was given")
+            };
+            if json {
+                return Ok(vec![serde_json::to_string(&description)?]);
+            }
+            Ok(service_lines(&description))
+        }
+        CatalogAction::Service {
+            action:
+                ServiceAction::Licence {
+                    package,
+                    service,
+                    dataset,
+                    name,
+                    attribution,
+                    url,
+                },
+        } => {
+            let mut session = open(&package)?;
+            describe_into(
+                &mut session,
+                Some(&service),
+                Some(&dataset),
+                &ServiceLicenceArgs {
+                    licence_name: Some(name),
+                    licence_attribution: Some(attribution),
+                    licence_url: url,
+                },
+            )?;
+            let mut out = describe_lines(&session.catalog_describe(&dataset)?);
+            out.push(
+                "recorded for this process only: the CLI keeps no service between runs; add \
+                 with `carto catalog add --service <url> --licence-name … --licence-attribution …`"
+                    .into(),
+            );
             Ok(out)
         }
         refresh_action @ CatalogAction::Refresh { .. } => {
@@ -2339,6 +2543,148 @@ mod tests {
     /// reveal the area and no credentials, the six stages print their byte
     /// counts, only part 0 is read and the layer is saved once. Skipped where
     /// DuckDB's httpfs is unavailable, unless `CARTO_REQUIRE_HTTPFS=1`.
+    /// #349 on loopback: `catalog service describe` lists the collection
+    /// blocked by licence check; `plan --service` shows the blocker; `add
+    /// --service` with the licence entered adds it and saves once.
+    #[test]
+    fn catalog_cli_service_describe_and_add_on_loopback() {
+        use carto_testkit::catalog::fixtures::{page_with_next, service_document};
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        let base = server.url("/ogc");
+        let json = |bytes: Vec<u8>| Resource::new(bytes, "\"f\"", "application/json");
+        for (route, name) in [
+            ("/ogc", "ogc/landing.json"),
+            ("/ogc/conformance", "ogc/conformance.json"),
+            ("/ogc/collections", "ogc/collections.json"),
+            ("/ogc/collections/places", "ogc/collections.json"),
+            ("/ogc/collections/places/queryables", "ogc/queryables.json"),
+        ] {
+            server.set_resource(route, json(service_document(name, &base)));
+        }
+        server.set_resource(
+            "/ogc/collections/places/items?limit=1",
+            json(page_with_next(1, None)),
+        );
+        server.set_resource(
+            "/ogc/collections/places/items?bbox=10,50,10.1,50.08&limit=1000",
+            json(page_with_next(1, Some(&server.url("/ogc/n/2")))),
+        );
+        server.set_resource(
+            "/ogc/n/2",
+            json(page_with_next(2, Some(&server.url("/ogc/n/3")))),
+        );
+        server.set_resource("/ogc/n/3", json(page_with_next(3, None)));
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("m.bcarto");
+        let mut s = Session::new("Service");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+
+        let out = run_lines(&["service", "describe", &base]);
+        assert_eq!(
+            out[0],
+            format!("service OGC API Features 1.0 {base}  Fixture features")
+        );
+        let line = out
+            .iter()
+            .find(|l| l.starts_with("ogc-features.places-"))
+            .unwrap();
+        let id = line.split_whitespace().next().unwrap().to_string();
+        assert!(
+            line.contains("licence check") && line.contains("features 7"),
+            "{line}"
+        );
+        assert!(
+            out.iter().any(|l| l.starts_with("unsupported coverage: ")),
+            "{out:?}"
+        );
+        let json_out: serde_json::Value =
+            serde_json::from_str(&run_lines(&["service", "describe", &base, "--json"])[0]).unwrap();
+        assert_eq!(json_out["datasets"][0]["id"], id.as_str());
+
+        // Planned, it is blocked by the licence; nothing is saved.
+        let before = std::fs::read(package.join("project.json")).unwrap();
+        let plan = run_lines(&["plan", p, &id, "--service", &base]);
+        assert!(
+            plan.last()
+                .unwrap()
+                .starts_with("acquirable no: licence to check"),
+            "{plan:?}"
+        );
+        let error = lines(action(&["add", p, &id, "--service", &base]), open).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("licence to check"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
+        let pages = server.requests_for("/ogc/n/2").len();
+        assert_eq!(pages, 0);
+
+        // The licence recorded: shown, not saved.
+        let recorded = run_lines(&[
+            "service",
+            "licence",
+            p,
+            "--service",
+            &base,
+            "--dataset",
+            &id,
+            "--name",
+            "CC0-1.0",
+            "--attribution",
+            "Fixture service",
+        ]);
+        assert!(
+            recorded
+                .iter()
+                .any(|l| l.starts_with("licence known: CC0-1.0")),
+            "{recorded:?}"
+        );
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
+
+        // Added with the licence entered: one layer, saved once.
+        let out = lines(
+            action(&[
+                "add",
+                p,
+                &id,
+                "--service",
+                &base,
+                "--licence-name",
+                "CC0-1.0",
+                "--licence-attribution",
+                "Fixture service",
+            ]),
+            open,
+        )
+        .unwrap();
+        assert!(out.last().unwrap().starts_with("added "), "{out:?}");
+        let saved = open(&package).unwrap();
+        let layers = saved.list_layers();
+        assert_eq!(layers.len(), 1);
+        let source = saved.layer_source(&layers[0].id).unwrap().unwrap();
+        assert_eq!(source.snapshot.provider_id, "ogc-features");
+        assert_eq!(source.snapshot.delivered_count, Some(7));
+        assert!(source.snapshot.transformations[0].starts_with("requested items of places"));
+        // A query string is refused before anything is sent.
+        let requests = server.requests().len();
+        let error = lines(
+            action(&["service", "describe", &format!("{base}?token=x")]),
+            open,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("connection profile"),
+            "{error:#}"
+        );
+        assert_eq!(server.requests().len(), requests);
+    }
+
     #[test]
     fn catalog_cli_add_runs_overture_on_loopback() {
         use carto_testkit::catalog::fixtures;

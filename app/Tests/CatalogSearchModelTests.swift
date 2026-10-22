@@ -7,7 +7,7 @@ import Testing
 /// Records every catalog call and forwards it to a real engine: the catalog
 /// may call only the three offline inspections.
 final class RecordingCatalogClient: CatalogEngineClient {
-    enum Call: Equatable { case search(String), describe(String), plan(String) }
+    enum Call: Equatable { case search(String), describe(String), plan(String), service(String) }
     private let engine: Engine
     private let recorded = Mutex<[Call]>([])
     private let failPlans: Bool
@@ -26,6 +26,10 @@ final class RecordingCatalogClient: CatalogEngineClient {
         recorded.withLock { $0.append(.plan(requestJson)) }
         if failPlans { throw EngineError.Failed(message: "/view_extent: the view is not one lon/lat rectangle") }
         return try engine.catalogPlan(requestJson: requestJson)
+    }
+    func catalogDescribeService(url: String) throws -> String {
+        recorded.withLock { $0.append(.service(url)) }
+        return try engine.catalogDescribeService(url: url)
     }
 }
 

@@ -24,6 +24,7 @@ final class GatedCatalogClient: CatalogEngineClient {
         }
         return reply
     }
+    func catalogDescribeService(url: String) throws -> String { try engine.catalogDescribeService(url: url) }
 }
 
 /// A synchronous wait, called from a detached task's synchronous body.

@@ -114,6 +114,20 @@ PAGES = [
     [("P7", 10.071, 50.071)],
 ]
 NEXT_PLACEHOLDER = "{{next}}"
+# The service URL placeholder in ogc/ documents; harnesses rewrite it to the
+# fault server's base URL.
+BASE_PLACEHOLDER = "{{base}}"
+
+# A WFS 2.0.0 / OGC API Features service (#349): one feature type `fx:places`
+# (collection `places`) of four points, served in pages of two.
+# (gml:id / GeoJSON id, lon, lat, name, population)
+SERVICE_PLACES = [
+    ("places.1", 10.012, 50.012, "Ash", 120),
+    ("places.2", 10.022, 50.022, "Beech", 80),
+    ("places.3", 10.032, 50.032, "Cherry", 45),
+    ("places.4", 10.042, 50.042, "Damson", 300),
+]
+SERVICE_PAGE_SIZE = 2
 
 DEM_NODATA = -9999.0
 DEM_NODATA_CELLS = {(0, 0), (2, 5), (5, 2), (7, 7)}
@@ -346,6 +360,89 @@ SPEC = {
                                       "xmax": ["bbox", "xmax"], "ymax": ["bbox", "ymax"]}}}}},
             "snapshot_id": "sha256:465699a4b527502dd556d4d71d3ea0cb0dc225c11abd85f59e5bb57e4686d737",
         },
+    },
+    # --- WFS 2.0.0 and OGC API Features (#349) --------------------------------
+    "ogc/wfs-capabilities.xml": {
+        "kind": "service", "crs": "EPSG:4326", "axis_order": "lat_lon",
+        "expected": {
+            "version": "2.0.0", "feature_types": ["fx:places"], "default_crs": "urn:ogc:def:crs:EPSG::4326",
+            "output_formats": ["application/gml+xml; version=3.2", "application/json"],
+            "paging": True, "count_default": 2,
+            "extent": [10.012, 50.012, 10.042, 50.042],
+            "snapshot_id": "sha256:dff923b24eb8dbc30f6c26a51174d195e03069c3ce047eb5c4965e51072b7c56",
+        },
+    },
+    "ogc/wfs-capabilities-1.1.0.xml": {
+        "kind": "service", "crs": "EPSG:4326", "axis_order": "lat_lon",
+        "expected": {"version": "1.1.0", "feature_types": ["fx:places"],
+                     "snapshot_id": "sha256:d562e21c867936eafffc853e5fa38796671da5f41d707e9c7932eab8ff24e01e"},
+    },
+    "ogc/wfs-describe.xsd": {
+        "kind": "service", "crs": "EPSG:4326", "axis_order": "lat_lon",
+        "expected": {
+            "columns": {"name": "xsd:string", "population": "xsd:int"},
+            "geometry": "gml:PointPropertyType",
+            "snapshot_id": "sha256:1fe0ef6f1111541173a33c2f417074af972abfabef06b57b17ab00293af0374f",
+        },
+    },
+    "ogc/wfs-hits.xml": {
+        "kind": "service", "crs": "EPSG:4326", "axis_order": "lat_lon",
+        "expected": {"number_matched": 4, "feature_count": 0, "snapshot_id": "sha256:f83f24a281c0bd9b5baddb2480f2b498224e9b6fbab02a8a2a9f04f4f7ec7024"},
+    },
+    "ogc/wfs-exception.xml": {
+        "kind": "service", "crs": "EPSG:4326", "axis_order": "lat_lon",
+        "expected": {"exception_code": "InvalidParameterValue",
+                     "exception_text": "TYPENAMES fx:nope does not exist",
+                     "snapshot_id": "sha256:88398316638ac9f5a6797d07783e68973c06584c68dc1ba5a1c09f05578b86ca"},
+    },
+    "ogc/wfs-page-1.json": {
+        "kind": "page", "crs": "EPSG:4326", "axis_order": "lon_lat",
+        "expected": {
+            "feature_count": 2, "unique_ids": 2, "duplicate_ids": [], "missing_id_count": 0,
+            "extent": [10.012, 50.012, 10.022, 50.022], "pages": 2, "number_matched": 4,
+            "snapshot_id": "sha256:1809c57d54e0e48fc12a08884e4e2b0d0f6de8791d5d4fd9c43d2de15aae8089",
+        },
+    },
+    "ogc/wfs-page-2.json": {
+        "kind": "page", "crs": "EPSG:4326", "axis_order": "lon_lat",
+        "expected": {
+            "feature_count": 2, "unique_ids": 2, "duplicate_ids": [], "missing_id_count": 0,
+            "extent": [10.032, 50.032, 10.042, 50.042], "pages": 2, "number_matched": 4,
+            "snapshot_id": "sha256:d8704a9cf7d53a8608a2a138c11f485c17fe652f6204a040f837bb074f30499f",
+        },
+    },
+    "ogc/wfs-page-1.gml": {
+        "kind": "page", "crs": "EPSG:4326", "axis_order": "lat_lon",
+        "expected": {
+            "feature_count": 2, "unique_ids": 2, "duplicate_ids": [], "missing_id_count": 0,
+            "extent": [10.012, 50.012, 10.022, 50.022], "pages": 2, "number_matched": 4,
+            "snapshot_id": "sha256:2a8d26cf7091bd11e6e5b252bed5958a0f2dc3e163e15a5aa1d3feb14fdb1288",
+        },
+    },
+    "ogc/wfs-page-2.gml": {
+        "kind": "page", "crs": "EPSG:4326", "axis_order": "lat_lon",
+        "expected": {
+            "feature_count": 2, "unique_ids": 2, "duplicate_ids": [], "missing_id_count": 0,
+            "extent": [10.032, 50.032, 10.042, 50.042], "pages": 2, "number_matched": 4,
+            "snapshot_id": "sha256:eaf6a838f8c67ef70353862193122e624cbbd601339d0bf719244d55b6151ea5",
+        },
+    },
+    "ogc/landing.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {"title": "Fixture features", "snapshot_id": "sha256:36b7acfd85de24a492f3f54d81935324447b33f03c92ec32ed2600e1ea9befb4"},
+    },
+    "ogc/conformance.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {"conforms": ["core", "geojson"], "snapshot_id": "sha256:e4826b10284c3ad4cc377a6d73f249971b0e63db890adb57fa8947b5df7834e7"},
+    },
+    "ogc/collections.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {"collections": ["places", "coverage"], "extent": [10.0, 50.0, 10.1, 50.08],
+                     "snapshot_id": "sha256:dfe47d8f955c2bffb2b56ca45434e9115a1737d8734b0d15a80824ed79e2e890"},
+    },
+    "ogc/queryables.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {"columns": {"name": "string"}, "snapshot_id": "sha256:845c4949a8d1daf77f28ebbf53d6021a87782e89597c73a58765e524f58122c1"},
     },
 }
 
@@ -775,6 +872,138 @@ def overture_part1():
     return overture_part(OVERTURE_PART1)
 
 
+SERVICE_NS = 'xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" ' \
+    'xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:fx="http://example.invalid/fixture"'
+
+
+def wfs_capabilities(version="2.0.0"):
+    """A minimal WFS capabilities document; {{base}} is the service URL."""
+    formats = "".join(f"<ows:Value>{f}</ows:Value>" for f in
+                      ["application/gml+xml; version=3.2", "application/json"])
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        f'<wfs:WFS_Capabilities version="{version}" {SERVICE_NS}>',
+        "<ows:ServiceIdentification><ows:Title>Fixture WFS</ows:Title>"
+        "<ows:ServiceType>WFS</ows:ServiceType>"
+        f"<ows:ServiceTypeVersion>{version}</ows:ServiceTypeVersion>"
+        "<ows:Fees>none</ows:Fees><ows:AccessConstraints>none</ows:AccessConstraints>"
+        "</ows:ServiceIdentification>",
+        "<ows:OperationsMetadata>",
+        '<ows:Operation name="GetFeature"><ows:DCP><ows:HTTP><ows:Get xlink:href="{{base}}" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink"/></ows:HTTP></ows:DCP>'
+        f'<ows:Parameter name="outputFormat"><ows:AllowedValues>{formats}</ows:AllowedValues></ows:Parameter>'
+        f'<ows:Constraint name="CountDefault"><ows:NoValues/><ows:DefaultValue>{SERVICE_PAGE_SIZE}</ows:DefaultValue></ows:Constraint>'
+        "</ows:Operation>",
+        '<ows:Constraint name="ImplementsResultPaging"><ows:NoValues/><ows:DefaultValue>TRUE</ows:DefaultValue></ows:Constraint>',
+        "</ows:OperationsMetadata>",
+        "<wfs:FeatureTypeList><wfs:FeatureType><wfs:Name>fx:places</wfs:Name>"
+        "<wfs:Title>Fixture service places</wfs:Title><wfs:Abstract>Four synthetic points.</wfs:Abstract>"
+        "<wfs:DefaultCRS>urn:ogc:def:crs:EPSG::4326</wfs:DefaultCRS>"
+        "<ows:WGS84BoundingBox><ows:LowerCorner>10.012 50.012</ows:LowerCorner>"
+        "<ows:UpperCorner>10.042 50.042</ows:UpperCorner></ows:WGS84BoundingBox>"
+        "</wfs:FeatureType></wfs:FeatureTypeList>",
+        "</wfs:WFS_Capabilities>",
+    ]
+    if version != "2.0.0":
+        lines[1] = (f'<WFS_Capabilities version="{version}" xmlns="http://www.opengis.net/wfs" '
+                    'xmlns:ows="http://www.opengis.net/ows">')
+        lines[-1] = "</WFS_Capabilities>"
+        lines[2:-2] = ["<FeatureTypeList><FeatureType><Name>fx:places</Name></FeatureType></FeatureTypeList>"]
+        lines.pop(-2)
+    return ("\n".join(lines) + "\n").encode()
+
+
+def wfs_describe():
+    return ("""<?xml version="1.0" encoding="UTF-8"?>
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:fx="http://example.invalid/fixture" targetNamespace="http://example.invalid/fixture" elementFormDefault="qualified">
+<xsd:element name="places" type="fx:placesType" substitutionGroup="gml:AbstractFeature"/>
+<xsd:complexType name="placesType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="geom" type="gml:PointPropertyType" minOccurs="0"/>
+<xsd:element name="name" type="xsd:string" minOccurs="0"/>
+<xsd:element name="population" type="xsd:int" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+</xsd:schema>
+""").encode()
+
+
+def wfs_hits():
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            f'<wfs:FeatureCollection {SERVICE_NS} numberMatched="{len(SERVICE_PLACES)}" '
+            'numberReturned="0" timeStamp="2026-10-21T00:00:00Z"/>\n').encode()
+
+
+def wfs_exception():
+    return ("""<?xml version="1.0" encoding="UTF-8"?>
+<ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows/1.1" version="2.0.0">
+<ows:Exception exceptionCode="InvalidParameterValue" locator="typenames">
+<ows:ExceptionText>TYPENAMES fx:nope does not exist</ows:ExceptionText>
+</ows:Exception>
+</ows:ExceptionReport>
+""").encode()
+
+
+def service_rows(index):
+    return SERVICE_PLACES[index * SERVICE_PAGE_SIZE:(index + 1) * SERVICE_PAGE_SIZE]
+
+
+def wfs_page_json(index):
+    features = [{"type": "Feature", "id": fid, "geometry": point(lon, lat),
+                 "properties": {"name": name, "population": pop}}
+                for fid, lon, lat, name, pop in service_rows(index)]
+    return feature_collection(features, numberMatched=len(SERVICE_PLACES),
+                              numberReturned=len(features))
+
+
+def wfs_page_gml(index):
+    rows = service_rows(index)
+    members = "\n".join(
+        f'<wfs:member><fx:places gml:id="{fid}"><fx:geom><gml:Point gml:id="g{fid}" '
+        f'srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>{lat} {lon}</gml:pos></gml:Point></fx:geom>'
+        f"<fx:name>{name}</fx:name><fx:population>{pop}</fx:population></fx:places></wfs:member>"
+        for fid, lon, lat, name, pop in rows)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            f'<wfs:FeatureCollection {SERVICE_NS} numberMatched="{len(SERVICE_PLACES)}" '
+            f'numberReturned="{len(rows)}" timeStamp="2026-10-21T00:00:00Z">\n'
+            f"{members}\n</wfs:FeatureCollection>\n").encode()
+
+
+def ogc_landing():
+    return (dumps({
+        "title": "Fixture features",
+        "description": "A synthetic OGC API Features service (#349).",
+        "links": [
+            {"rel": "self", "type": "application/json", "href": BASE_PLACEHOLDER},
+            {"rel": "conformance", "type": "application/json", "href": BASE_PLACEHOLDER + "/conformance"},
+            {"rel": "data", "type": "application/json", "href": BASE_PLACEHOLDER + "/collections"},
+        ],
+    }) + "\n").encode()
+
+
+def ogc_conformance():
+    return (dumps({"conformsTo": [
+        "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/core",
+        "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/geojson",
+    ]}) + "\n").encode()
+
+
+def ogc_collections():
+    return (dumps({"collections": [
+        {"id": "places", "title": "Fixture service places", "itemType": "feature",
+         "description": "Seven synthetic points in pages of three.", "keywords": ["fixture"],
+         "extent": {"spatial": {"bbox": [[10.0, 50.0, 10.1, 50.08]],
+                                "crs": "http://www.opengis.net/def/crs/OGC/1.3/CRS84"}},
+         "links": []},
+        {"id": "coverage", "title": "A coverage", "itemType": "coverage", "links": []},
+    ], "links": []}) + "\n").encode()
+
+
+def ogc_queryables():
+    return (dumps({"type": "object", "title": "Fixture service places", "properties": {
+        "geometry": {"format": "geometry-any", "x-ogc-role": "primary-geometry"},
+        "name": {"title": "name", "type": "string"},
+    }}) + "\n").encode()
+
+
 def outputs():
     """Every generated file, by pack-relative name."""
     files = {
@@ -793,6 +1022,20 @@ def outputs():
     }
     for i in range(len(PAGES)):
         files[f"pages/page-{i + 1}.json"] = page(i)
+    files.update({
+        "ogc/wfs-capabilities.xml": wfs_capabilities(),
+        "ogc/wfs-capabilities-1.1.0.xml": wfs_capabilities("1.1.0"),
+        "ogc/wfs-describe.xsd": wfs_describe(),
+        "ogc/wfs-hits.xml": wfs_hits(),
+        "ogc/wfs-exception.xml": wfs_exception(),
+        "ogc/landing.json": ogc_landing(),
+        "ogc/conformance.json": ogc_conformance(),
+        "ogc/collections.json": ogc_collections(),
+        "ogc/queryables.json": ogc_queryables(),
+    })
+    for i in range(len(SERVICE_PLACES) // SERVICE_PAGE_SIZE):
+        files[f"ogc/wfs-page-{i + 1}.json"] = wfs_page_json(i)
+        files[f"ogc/wfs-page-{i + 1}.gml"] = wfs_page_gml(i)
     for (z, x, y), height in TERRARIUM.items():
         files[f"tiles/terrarium/{z}/{x}/{y}.png"] = terrarium_png(height)
     return dict(sorted(files.items()))
@@ -872,10 +1115,11 @@ def check_geojson(name, data, spec):
     if spec["kind"] == "page":
         require(collection["numberMatched"] == expected["number_matched"], name, "numberMatched")
         require(collection["numberReturned"] == len(features), name, "numberReturned")
-        has_next = any(link["rel"] == "next" for link in collection["links"])
-        is_last = name.endswith(f"page-{expected['pages']}.json")
-        require(has_next != is_last, name, "only the last page lacks a next link")
-        require(not has_next or NEXT_PLACEHOLDER.encode() in data, name, "next placeholder")
+        if name.startswith("pages/"):
+            has_next = any(link["rel"] == "next" for link in collection["links"])
+            is_last = name.endswith(f"page-{expected['pages']}.json")
+            require(has_next != is_last, name, "only the last page lacks a next link")
+            require(not has_next or NEXT_PLACEHOLDER.encode() in data, name, "next placeholder")
 
 
 def check_clip(name, files, expected):
@@ -1098,12 +1342,86 @@ def check_parquet(name, data, spec):
     check_ids_and_extent(name, expected, ids, points)
 
 
+def check_service(name, data, spec):
+    """The facts of an ogc/ document, re-read with the standard library."""
+    import xml.etree.ElementTree as ET
+    expected = spec["expected"]
+    if name.endswith(".json"):
+        doc = json.loads(data)
+        if "title" in expected:
+            require(doc["title"] == expected["title"], name, "title")
+        if "conforms" in expected:
+            got = sorted(c.rsplit("/", 1)[-1] for c in doc["conformsTo"])
+            require(got == sorted(expected["conforms"]), name, f"conformance {got}")
+        if "collections" in expected:
+            require([c["id"] for c in doc["collections"]] == expected["collections"], name, "collections")
+            require(doc["collections"][0]["extent"]["spatial"]["bbox"][0] == expected["extent"], name, "extent")
+        if "columns" in expected:
+            got = {k: v["type"] for k, v in doc["properties"].items() if "type" in v}
+            require(got == expected["columns"], name, f"queryables {got}")
+        return
+    root = ET.fromstring(data)
+    local = lambda tag: tag.rsplit("}", 1)[-1]
+    if "version" in expected:
+        require(root.get("version") == expected["version"], name, "version")
+        names = [e.text for e in root.iter() if local(e.tag) == "Name"]
+        require(names == expected["feature_types"], name, f"feature types {names}")
+    if "default_crs" in expected:
+        crs = [e.text for e in root.iter() if local(e.tag) == "DefaultCRS"]
+        require(crs == [expected["default_crs"]], name, "DefaultCRS")
+        formats = [e.text for e in root.iter() if local(e.tag) == "Value"]
+        require(formats == expected["output_formats"], name, f"formats {formats}")
+        lower = [float(v) for e in root.iter() if local(e.tag) == "LowerCorner" for v in e.text.split()]
+        upper = [float(v) for e in root.iter() if local(e.tag) == "UpperCorner" for v in e.text.split()]
+        require(close(lower + upper, expected["extent"]), name, "WGS84BoundingBox")
+        defaults = {c.get("name"): [v.text for v in c if local(v.tag) == "DefaultValue"][0]
+                    for c in root.iter() if local(c.tag) == "Constraint"}
+        require((defaults["ImplementsResultPaging"] == "TRUE") == expected["paging"], name, "paging")
+        require(int(defaults["CountDefault"]) == expected["count_default"], name, "CountDefault")
+    if "columns" in expected:
+        elements = {e.get("name"): e.get("type") for e in root.iter() if local(e.tag) == "element"}
+        require(elements.get("geom") == expected["geometry"], name, "geometry")
+        got = {k: v for k, v in elements.items() if k not in ("geom", "places")}
+        require(got == expected["columns"], name, f"columns {got}")
+    if "number_matched" in expected:
+        require(int(root.get("numberMatched")) == expected["number_matched"], name, "numberMatched")
+        members = [e for e in root if local(e.tag) == "member"]
+        require(len(members) == expected["feature_count"], name, "members")
+    if "exception_code" in expected:
+        exception = [e for e in root.iter() if local(e.tag) == "Exception"][0]
+        require(exception.get("exceptionCode") == expected["exception_code"], name, "exceptionCode")
+        text = [e.text for e in exception if local(e.tag) == "ExceptionText"][0]
+        require(text == expected["exception_text"], name, "ExceptionText")
+
+
+def check_gml_page(name, data, spec):
+    import xml.etree.ElementTree as ET
+    expected = spec["expected"]
+    root = ET.fromstring(data)
+    local = lambda tag: tag.rsplit("}", 1)[-1]
+    gml_id = "{http://www.opengis.net/gml/3.2}id"
+    features = [m[0] for m in root if local(m.tag) == "member"]
+    ids = [f.get(gml_id) for f in features]
+    # pos is "lat lon" (the urn's axis order); the extent is lon/lat.
+    points = []
+    for f in features:
+        lat, lon = (float(v) for v in [e for e in f.iter() if local(e.tag) == "pos"][0].text.split())
+        points.append([lon, lat])
+    check_ids_and_extent(name, expected, ids, points)
+    require(int(root.get("numberMatched")) == expected["number_matched"], name, "numberMatched")
+    require(int(root.get("numberReturned")) == len(features), name, "numberReturned")
+
+
 def verify(files, check_hashes=True):
     """Raise SpecMismatch unless every output matches its SPEC entry."""
     require(sorted(files) == sorted(SPEC), "pack", "outputs and SPEC name the same files")
     for name, data in files.items():
         spec = SPEC[name]
-        if name.endswith((".geojson", ".json")):
+        if spec["kind"] == "service":
+            check_service(name, data, spec)
+        elif name.endswith(".gml"):
+            check_gml_page(name, data, spec)
+        elif name.endswith((".geojson", ".json")):
             check_geojson(name, data, spec)
         elif name.endswith(".csv"):
             check_csv(name, data, spec)

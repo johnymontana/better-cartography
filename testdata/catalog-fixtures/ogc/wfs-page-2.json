@@ -1,0 +1,4 @@
+{"features":[
+{"geometry":{"coordinates":[10.032,50.032],"type":"Point"},"id":"places.3","properties":{"name":"Cherry","population":45},"type":"Feature"},
+{"geometry":{"coordinates":[10.042,50.042],"type":"Point"},"id":"places.4","properties":{"name":"Damson","population":300},"type":"Feature"}
+],"numberMatched":4,"numberReturned":2,"type":"FeatureCollection"}

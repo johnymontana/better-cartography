@@ -28,6 +28,7 @@ mod proposal;
 mod recipe;
 mod refresh;
 mod render;
+mod service;
 #[cfg(test)]
 mod shared_tests;
 mod style;
@@ -60,4 +61,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     offline::HANDLERS,
     refresh::HANDLERS,
     recipe::HANDLERS,
+    service::HANDLERS,
 ];

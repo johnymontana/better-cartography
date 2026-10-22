@@ -1,0 +1,1034 @@
+//! The runner of a WFS 2.0.0 or OGC API Features collection (#349):
+//! `resolve_release → download → verify → clip_write → add_layer`, the
+//! pinned-file stage list, chosen by provider id (`ogc-features`, `wfs`).
+//!
+//! - `resolve_release`: the capabilities (WFS) or landing page and
+//!   conformance (OGC API) are read again. A collection or feature type
+//!   that is gone, or whose column names or types changed, fails
+//!   [`AcquisitionFailure::Changed`] ("describe the service again"). The
+//!   document read is recorded as the snapshot's first asset: a live
+//!   service has no release, so its identity is the document, its
+//!   validators and the retrieval date.
+//! - `download`: pages, written to `staging/page-<n>.json|gml` as they
+//!   arrive. OGC API: `items?bbox=w,s,e,n&limit=<page size>`, then each
+//!   `rel=next` link verbatim, which must parse, be http(s) and name the
+//!   service's own authority. WFS: `GetFeature` with `COUNT` and
+//!   `STARTINDEX`, `BBOX` in the service's axis order (below). The
+//!   traversal is bounded by [`MAX_PAGES`], [`MAX_FEATURES`] and the
+//!   job's download cap ([`AcquisitionFailure::SizeCap`]); a 429 waits
+//!   once, 401/403 asks for sign-in (`pinned_files::Client::send`).
+//! - `verify`: the pages merged into one RFC 7946 file,
+//!   `staging/features.geojson`, feature by feature. The service's feature
+//!   id (GeoJSON `id`, or `gml:id`) becomes the property `feature_id`;
+//!   every other property is kept as delivered. Ids are checked: a feature
+//!   without one while the descriptor declares a key fails; the same id
+//!   with other content is reported in `duplicate_ids` (and stays
+//!   complete); the same feature, byte for byte, on two pages is unstable
+//!   paging.
+//!
+//! An incomplete traversal (fewer features than `numberMatched`, a cap
+//! reached, a next-link cycle or an unusable next link, unstable paging)
+//! is `Completeness::Partial` internally and is never returned as
+//! complete: the runner fails `Verify { reason: "incomplete: <missing>" }`
+//! itself, so its reason reaches the job's diagnostic, and nothing is
+//! published. More features than `numberMatched` is complete, with a
+//! transformation saying so.
+//!
+//! # Axis order
+//!
+//! `urn:ogc:def:crs:EPSG::4326` and `http://www.opengis.net/def/crs/EPSG/0/4326`
+//! are latitude first, so a WFS `BBOX` in them is
+//! `south,west,north,east,urn:ogc:def:crs:EPSG::4326`. CRS84
+//! (`http://www.opengis.net/def/crs/OGC/1.3/CRS84`) and OGC API's default
+//! `bbox` are longitude first: `west,south,east,north`. A GML page in a
+//! lat/lon urn is read longitude first by GDAL's GML driver
+//! (`INVERT_AXIS_ORDER_IF_LAT_LONG` defaults to YES). GeoJSON is longitude
+//! first by RFC 7946, but a WFS asked for JSON in the EPSG urn may send
+//! either order (GeoServer sends lon/lat, others lat/lon), so the merged
+//! coordinates are turned round only when the delivered features meet the
+//! requested area in lat/lon order and not in lon/lat; the transformation
+//! says so.
+//!
+//! Never GDAL's WFS or OAPIF drivers: they would bypass this job's cancel,
+//! limits and credential rules. GML is read only from a staged local page,
+//! through DuckDB spatial's GDAL ([`carto_data::gml`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::path::PathBuf;
+
+use carto_catalog::{
+    AcquisitionPlan, Completeness, DatasetDescriptor, GeographicBounds, ResolvedAsset,
+    ServiceAxisOrder, ServiceEndpoint, ServiceKind, Stage,
+};
+use carto_data::http::HttpResponse;
+
+use super::pinned_files::Client;
+use super::runner::{AcquisitionRunner, Delivered, StageContext, without_query};
+use super::{AcquisitionFailure, utc_today};
+use crate::SessionError;
+use crate::catalog_service::{
+    self as service, FEATURE_ID, SAMPLE_TYPE, ServiceFault, check_response, is_json_format,
+    ogc_collection_path, ogc_url, path_segment, wfs_url,
+};
+
+/// Most pages one acquisition reads.
+pub(crate) const MAX_PAGES: usize = 1000;
+/// Most features one acquisition reads.
+pub(crate) const MAX_FEATURES: u64 = 1_000_000;
+// Features asked for per page: `catalog_service::PAGE_SIZE` (1000), or a
+// WFS `CountDefault` below it, recorded on the descriptor as `page_size`.
+
+pub(crate) struct OgcFeaturesRunner;
+
+/// The bounds of one traversal.
+#[derive(Debug, Clone)]
+pub(crate) struct Paging {
+    pub max_pages: usize,
+    pub max_features: u64,
+    /// Bytes downloaded in all; more is [`AcquisitionFailure::SizeCap`].
+    pub max_bytes: u64,
+    /// The service's authority (`host[:port]`): a next link to another is
+    /// not followed.
+    pub authority: String,
+}
+
+/// One page as fetched and staged.
+#[derive(Debug, Clone)]
+pub(crate) struct Page {
+    pub url: String,
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub sha256: String,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    /// Features on the page.
+    pub returned: u64,
+    /// `numberMatched` when the page says.
+    pub matched: Option<u64>,
+    /// The next page's URL, as the service gave it (OGC API) or as the
+    /// request computes it (WFS `STARTINDEX`).
+    pub next: Option<String>,
+    pub gml: bool,
+}
+
+/// What a traversal read, and whether it is all the service matched.
+#[derive(Debug)]
+pub(crate) struct Traversal {
+    pub pages: Vec<Page>,
+    pub completeness: Completeness,
+    /// A request that failed: the traversal stopped there.
+    pub error: Option<SessionError>,
+    /// Features received, duplicates included.
+    pub received: u64,
+    /// The first page's `numberMatched`.
+    pub matched: Option<u64>,
+}
+
+/// Follow pages from `first` until there is no next one, a bound is
+/// reached or a request fails. Pure: `fetch` makes and stages each
+/// request, so the bounds are tested with small [`Paging`] values.
+pub(crate) fn traverse(
+    mut fetch: impl FnMut(&str) -> Result<Page, SessionError>,
+    first: String,
+    paging: Paging,
+) -> Traversal {
+    let mut pages: Vec<Page> = Vec::new();
+    let mut visited: BTreeSet<String> = BTreeSet::new();
+    let (mut received, mut bytes) = (0u64, 0u64);
+    let mut next = Some(first);
+    let mut partial: Option<String> = None;
+    let mut error = None;
+    while let Some(url) = next.take() {
+        if !visited.insert(url.clone()) {
+            let n = pages.iter().position(|p| p.url == url).map_or(0, |i| i + 1);
+            partial = Some(format!(
+                "the service's next link leads back to page {n} (a cycle) after {} pages",
+                pages.len()
+            ));
+            break;
+        }
+        if pages.len() >= paging.max_pages {
+            partial = Some(format!(
+                "stopped at {} pages, the most this build reads; the service has more",
+                paging.max_pages
+            ));
+            break;
+        }
+        if received >= paging.max_features {
+            partial = Some(format!(
+                "stopped at {received} features, the most this build reads; the service has more"
+            ));
+            break;
+        }
+        let page = match fetch(&url) {
+            Ok(page) => page,
+            Err(e) => {
+                error = Some(e);
+                break;
+            }
+        };
+        received += page.returned;
+        bytes = bytes.saturating_add(page.bytes);
+        if bytes > paging.max_bytes {
+            error = Some(
+                AcquisitionFailure::SizeCap {
+                    bytes,
+                    cap: paging.max_bytes,
+                }
+                .into(),
+            );
+            pages.push(page);
+            break;
+        }
+        // An empty page ends the traversal whatever its links say.
+        let link = page.next.clone().filter(|_| page.returned > 0);
+        pages.push(page);
+        if let Some(link) = link {
+            match usable_next(&link, &paging.authority) {
+                Ok(link) => next = Some(link),
+                Err(why) => {
+                    partial = Some(format!("the service's next link is not usable: {why}"));
+                    break;
+                }
+            }
+        }
+    }
+    let matched = pages.first().and_then(|p| p.matched);
+    let completeness = match (partial, matched) {
+        (Some(missing), _) => Completeness::Partial { missing },
+        (None, Some(m)) if received < m && error.is_none() => Completeness::Partial {
+            missing: format!(
+                "received {received} of the {m} features the service matched in {} pages",
+                pages.len()
+            ),
+        },
+        _ => Completeness::Complete,
+    };
+    Traversal {
+        pages,
+        completeness,
+        error,
+        received,
+        matched,
+    }
+}
+
+/// `link` when it is an absolute http(s) URL on `authority`.
+fn usable_next(link: &str, authority: &str) -> Result<String, String> {
+    let parsed = url::Url::parse(link).map_err(|e| format!("{e} ({})", without_query(link)))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("{} is not http(s)", parsed.scheme()));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("it carries user information".into());
+    }
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    let at = match parsed.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    };
+    if at != authority.to_ascii_lowercase() {
+        return Err(format!("it leads to {at}, not the service's {authority}"));
+    }
+    Ok(link.to_string())
+}
+
+/// `v` as a query number: Rust's shortest round-trip form.
+fn num(v: f64) -> String {
+    format!("{v}")
+}
+
+/// The WFS `BBOX` value of `area` in `endpoint`'s CRS and axis order: see
+/// the module documentation. `south,west,north,east,<urn>` for a lat/lon
+/// urn; `west,south,east,north,<CRS84>` otherwise.
+pub(crate) fn wfs_bbox(endpoint: &ServiceEndpoint, area: &GeographicBounds) -> String {
+    let (w, s, e, n) = (
+        num(area.west),
+        num(area.south),
+        num(area.east),
+        num(area.north),
+    );
+    match endpoint.bbox_axis_order {
+        ServiceAxisOrder::LatLon => format!("{s},{w},{n},{e},{}", endpoint.bbox_crs),
+        ServiceAxisOrder::LonLat => format!("{w},{s},{e},{n},{}", endpoint.bbox_crs),
+    }
+}
+
+/// The first request of a traversal.
+pub(crate) fn first_request(endpoint: &ServiceEndpoint, area: &GeographicBounds) -> String {
+    let base = &endpoint.service_url;
+    match endpoint.kind {
+        ServiceKind::OgcFeatures => format!(
+            "{}?bbox={},{},{},{}&limit={}",
+            ogc_url(
+                base,
+                &format!("{}/items", ogc_collection_path(&endpoint.collection))
+            ),
+            num(area.west),
+            num(area.south),
+            num(area.east),
+            num(area.north),
+            endpoint.page_size
+        ),
+        ServiceKind::Wfs => wfs_page_url(endpoint, area, 0),
+    }
+}
+
+/// A WFS GetFeature page starting at `start`.
+fn wfs_page_url(endpoint: &ServiceEndpoint, area: &GeographicBounds, start: u64) -> String {
+    let mut params = vec![
+        ("TYPENAMES", service::query_value(&endpoint.collection)),
+        ("COUNT", endpoint.page_size.to_string()),
+    ];
+    if endpoint.paging {
+        params.push(("STARTINDEX", start.to_string()));
+    }
+    params.push(("BBOX", wfs_bbox(endpoint, area)));
+    if let Some(srs) = &endpoint.srs_name {
+        params.push(("SRSNAME", service::query_value(srs)));
+    }
+    params.push((
+        "OUTPUTFORMAT",
+        service::query_value(&endpoint.output_format),
+    ));
+    wfs_url(&endpoint.service_url, "GetFeature", &params)
+}
+
+/// The exact request a snapshot records:
+/// `requested GetFeature TYPENAMES=… BBOX=… COUNT=… (WFS 2.0.0) on <date>`.
+fn request_text(endpoint: &ServiceEndpoint, area: &GeographicBounds, today: &str) -> String {
+    match endpoint.kind {
+        ServiceKind::OgcFeatures => format!(
+            "requested items of {} bbox={},{},{},{} limit={} (OGC API Features {}) on {today}",
+            endpoint.collection,
+            num(area.west),
+            num(area.south),
+            num(area.east),
+            num(area.north),
+            endpoint.page_size,
+            endpoint.version
+        ),
+        ServiceKind::Wfs => format!(
+            "requested GetFeature TYPENAMES={} BBOX={} COUNT={}{}{} OUTPUTFORMAT={} (WFS {}) on \
+             {today}",
+            endpoint.collection,
+            wfs_bbox(endpoint, area),
+            endpoint.page_size,
+            if endpoint.paging { " STARTINDEX=0" } else { "" },
+            endpoint
+                .srs_name
+                .as_deref()
+                .map(|s| format!(" SRSNAME={s}"))
+                .unwrap_or_default(),
+            endpoint.output_format,
+            endpoint.version
+        ),
+    }
+}
+
+/// A service fault during the job, as the job's failure.
+fn job_failure(fault: ServiceFault) -> SessionError {
+    match fault {
+        ServiceFault::Exception {
+            status,
+            location,
+            code,
+            text,
+        } => AcquisitionFailure::Transport {
+            status: Some(status),
+            message: format!("{location}: service exception {code}: {text}"),
+        }
+        .into(),
+        ServiceFault::SignIn => AcquisitionFailure::AuthRequired {
+            credential: carto_catalog::CredentialRef::None,
+            reason: super::AuthReason::Refused,
+        }
+        .into(),
+        ServiceFault::Status { status, location } => AcquisitionFailure::Transport {
+            status: Some(status),
+            message: format!(
+                "{location}: {}",
+                match status {
+                    404 | 410 => "not found",
+                    500..=599 => "the server failed",
+                    _ => "unexpected response",
+                }
+            ),
+        }
+        .into(),
+        ServiceFault::Malformed { location, what } => AcquisitionFailure::Verify {
+            reason: format!("{location}: {what}"),
+        }
+        .into(),
+        ServiceFault::Unsupported(message) => AcquisitionFailure::Changed {
+            location: format!("{message}; describe the service again"),
+        }
+        .into(),
+        ServiceFault::Session(error) => error,
+    }
+}
+
+/// `Changed` for the service at `url`: what was described is not there.
+fn changed(url: &str, what: &str) -> SessionError {
+    AcquisitionFailure::Changed {
+        location: format!("{url} ({what}; describe the service again)"),
+    }
+    .into()
+}
+
+impl AcquisitionRunner for OgcFeaturesRunner {
+    fn stages(&self) -> &'static [Stage] {
+        &[
+            Stage::ResolveRelease,
+            Stage::Download,
+            Stage::Verify,
+            Stage::ClipWrite,
+            Stage::AddLayer,
+        ]
+    }
+
+    fn run(
+        &self,
+        plan: &AcquisitionPlan,
+        descriptor: &DatasetDescriptor,
+        cx: &mut StageContext<'_>,
+    ) -> Result<Delivered, SessionError> {
+        let Some(endpoint) = descriptor.service.as_ref() else {
+            return Err(AcquisitionFailure::Verify {
+                reason: format!("{} is not a service dataset", plan.dataset_id),
+            }
+            .into());
+        };
+        let client = Client {
+            credential: &plan.credential,
+        };
+        let today = utc_today();
+
+        cx.enter(Stage::ResolveRelease)?;
+        let capabilities = resolve(endpoint, descriptor, cx, &client)?;
+
+        cx.enter(Stage::Download)?;
+        let area = plan.area.bounds;
+        let first = first_request(endpoint, &area);
+        let paging = Paging {
+            max_pages: MAX_PAGES,
+            max_features: MAX_FEATURES,
+            max_bytes: cx.limits().max_download_bytes,
+            authority: service::authority_of(&endpoint.service_url),
+        };
+        let traversal = {
+            let cx = &mut *cx;
+            let mut n = 0usize;
+            let mut done = 0u64;
+            traverse(
+                |url| {
+                    n += 1;
+                    let page = fetch_page(cx, &client, endpoint, &area, url, n)?;
+                    done += page.bytes;
+                    cx.bytes(done, None)?;
+                    Ok(page)
+                },
+                first,
+                paging,
+            )
+        };
+        if let Some(error) = traversal.error {
+            return Err(error);
+        }
+
+        cx.enter(Stage::Verify)?;
+        let merged = merge(cx, descriptor, endpoint, &area, &traversal.pages)?;
+        let mut completeness = traversal.completeness;
+        if completeness == Completeness::Complete
+            && let Some(unstable) = &merged.unstable
+        {
+            completeness = Completeness::Partial {
+                missing: unstable.clone(),
+            };
+        }
+        if let Completeness::Partial { missing } = &completeness {
+            // Never returned as complete, and its reason must reach the
+            // job's diagnostic (write_working_copy's generic refusal would
+            // lose it).
+            return Err(AcquisitionFailure::Verify {
+                reason: format!("incomplete: {missing}"),
+            }
+            .into());
+        }
+        if merged.count == 0 {
+            return Err(AcquisitionFailure::NoFeatures.into());
+        }
+        let info =
+            carto_data::vector_info(&merged.path).map_err(|e| AcquisitionFailure::Verify {
+                reason: format!("the merged features are not readable vector data: {e}"),
+            })?;
+        if info.layers.first().map(|l| l.feature_count) != Some(merged.count) {
+            return Err(AcquisitionFailure::Verify {
+                reason: format!(
+                    "the merged file holds {:?} features, {} were written",
+                    info.layers.first().map(|l| l.feature_count),
+                    merged.count
+                ),
+            }
+            .into());
+        }
+        // Typed columns (queryables, DescribeFeatureType) must arrive; a
+        // sample's are only what one feature carried.
+        let missing: Vec<&str> = descriptor
+            .columns
+            .iter()
+            .filter(|c| c.data_type != SAMPLE_TYPE && !merged.properties.contains(&c.name))
+            .map(|c| c.name.as_str())
+            .collect();
+        if !missing.is_empty() {
+            return Err(AcquisitionFailure::Verify {
+                reason: format!(
+                    "the delivered features lack the described column(s) {}; describe the \
+                     service again",
+                    missing.join(", ")
+                ),
+            }
+            .into());
+        }
+        cx.bytes(merged.count, Some(merged.count))?;
+
+        let mut transformations = vec![request_text(endpoint, &area, &today)];
+        if traversal.pages.len() > 1 {
+            transformations.push(match endpoint.kind {
+                ServiceKind::OgcFeatures => format!(
+                    "followed {} next link(s) to read {} pages",
+                    traversal.pages.len() - 1,
+                    traversal.pages.len()
+                ),
+                ServiceKind::Wfs => format!(
+                    "paged with STARTINDEX through {} pages of {}",
+                    traversal.pages.len(),
+                    endpoint.page_size
+                ),
+            });
+        }
+        if let Some(m) = traversal.matched
+            && traversal.received > m
+        {
+            transformations.push(format!(
+                "received {} features, more than the {m} the service matched",
+                traversal.received
+            ));
+        }
+        if merged.swapped {
+            transformations.push(
+                "turned the service's latitude/longitude coordinates round to longitude/latitude"
+                    .into(),
+            );
+        }
+        if merged.gml {
+            transformations.push("converted GML 3.2 pages to GeoJSON".into());
+        }
+        let mut assets = vec![capabilities];
+        assets.extend(traversal.pages.iter().map(|p| ResolvedAsset {
+            location: without_query(&p.url),
+            bytes: Some(p.bytes),
+            sha256: Some(p.sha256.clone()),
+            etag: p.etag.clone(),
+            last_modified: p.last_modified.clone(),
+            bbox: None,
+            pinned: None,
+        }));
+        Ok(Delivered {
+            file: merged.path,
+            assets,
+            delivered_detail: None,
+            delivered_count: Some(merged.count),
+            duplicate_ids: merged.duplicates,
+            transformations,
+            completeness: Completeness::Complete,
+        })
+    }
+}
+
+/// One service request of the job: sent through the pinned-file client
+/// (one 429 waited out, 401/403 sign-in), then checked for an exception
+/// body and a 2xx status.
+fn get(
+    cx: &StageContext<'_>,
+    client: &Client<'_>,
+    url: &str,
+    limit: usize,
+) -> Result<HttpResponse, SessionError> {
+    let response = client.send(cx, client.request(cx, url, limit), false)?;
+    check_response(url, &response).map_err(job_failure)?;
+    Ok(response)
+}
+
+fn json_object(
+    url: &str,
+    response: &HttpResponse,
+) -> Result<serde_json::Map<String, serde_json::Value>, SessionError> {
+    match serde_json::from_slice::<serde_json::Value>(&response.bytes) {
+        Ok(serde_json::Value::Object(o)) => Ok(o),
+        _ => Err(AcquisitionFailure::Verify {
+            reason: format!("{}: not a JSON object", without_query(url)),
+        }
+        .into()),
+    }
+}
+
+/// `resolve_release`: the service's document again, the collection still
+/// there with the columns described. Returns the document as an asset.
+fn resolve(
+    endpoint: &ServiceEndpoint,
+    descriptor: &DatasetDescriptor,
+    cx: &StageContext<'_>,
+    client: &Client<'_>,
+) -> Result<ResolvedAsset, SessionError> {
+    let base = &endpoint.service_url;
+    let limit = service::CAPABILITIES_LIMIT;
+    let typed = |columns: &[carto_catalog::Column]| -> BTreeMap<String, String> {
+        columns
+            .iter()
+            .map(|c| (c.name.clone(), c.data_type.clone()))
+            .collect()
+    };
+    match endpoint.kind {
+        ServiceKind::OgcFeatures => {
+            let landing_url = endpoint.capabilities.location.clone();
+            let landing = get(cx, client, &landing_url, limit)?;
+            json_object(&landing_url, &landing)?;
+            let asset = service::document_asset(&landing_url, &landing);
+            let conformance_url = ogc_url(base, "/conformance");
+            let conformance =
+                json_object(&conformance_url, &get(cx, client, &conformance_url, limit)?)?;
+            service::ogc_conformance_check(&service::ogc_conformance(&conformance))
+                .map_err(|e| changed(base, &e))?;
+            let collection_url = ogc_url(base, &ogc_collection_path(&endpoint.collection));
+            match get(cx, client, &collection_url, limit) {
+                Ok(_) => {}
+                Err(SessionError::Acquisition(AcquisitionFailure::Transport {
+                    status: Some(404 | 410),
+                    ..
+                })) => {
+                    return Err(changed(
+                        base,
+                        &format!("the collection {} is gone", endpoint.collection),
+                    ));
+                }
+                Err(e) => return Err(e),
+            }
+            let described = typed(&descriptor.columns);
+            if descriptor
+                .columns
+                .iter()
+                .all(|c| c.data_type != SAMPLE_TYPE)
+            {
+                let url = ogc_url(
+                    base,
+                    &format!(
+                        "/collections/{}/queryables",
+                        path_segment(&endpoint.collection)
+                    ),
+                );
+                let queryables = json_object(&url, &get(cx, client, &url, service::SCHEMA_LIMIT)?)?;
+                let now = service::ogc_queryables(&queryables).unwrap_or_default();
+                if typed(&now) != described {
+                    return Err(changed(
+                        base,
+                        &format!("the columns of {} changed", endpoint.collection),
+                    ));
+                }
+            }
+            Ok(asset)
+        }
+        ServiceKind::Wfs => {
+            let url = service::wfs_capabilities_url(base);
+            let response = get(cx, client, &url, limit)?;
+            let caps = service::wfs_capabilities(&response.bytes).map_err(|e| {
+                SessionError::from(AcquisitionFailure::Verify {
+                    reason: format!("{base}: {e}"),
+                })
+            })?;
+            if !caps
+                .feature_types
+                .iter()
+                .any(|t| t.name == endpoint.collection)
+            {
+                return Err(changed(
+                    base,
+                    &format!("the feature type {} is gone", endpoint.collection),
+                ));
+            }
+            let asset = service::document_asset(&url, &response);
+            let describe_url = wfs_url(
+                base,
+                "DescribeFeatureType",
+                &[("TYPENAMES", service::query_value(&endpoint.collection))],
+            );
+            let schema = get(cx, client, &describe_url, service::SCHEMA_LIMIT)?;
+            let schema = service::wfs_schema(&schema.bytes, &endpoint.collection).map_err(|e| {
+                SessionError::from(AcquisitionFailure::Verify {
+                    reason: format!("{base}: {e}"),
+                })
+            })?;
+            if typed(&schema.columns) != typed(&descriptor.columns) {
+                return Err(changed(
+                    base,
+                    &format!("the columns of {} changed", endpoint.collection),
+                ));
+            }
+            Ok(asset)
+        }
+    }
+}
+
+/// Fetch page `n` from `url`, stage it and read its counts and next link.
+fn fetch_page(
+    cx: &StageContext<'_>,
+    client: &Client<'_>,
+    endpoint: &ServiceEndpoint,
+    area: &GeographicBounds,
+    url: &str,
+    n: usize,
+) -> Result<Page, SessionError> {
+    let limit = usize::try_from(cx.limits().max_download_bytes).unwrap_or(usize::MAX);
+    let response = get(cx, client, url, limit)?;
+    let gml = endpoint.kind == ServiceKind::Wfs && !is_json_format(&endpoint.output_format);
+    let path = cx
+        .staging()
+        .join(format!("page-{n}.{}", if gml { "gml" } else { "json" }));
+    let malformed = |what: String| -> SessionError {
+        AcquisitionFailure::Verify {
+            reason: format!("page {n} ({}): {what}", without_query(url)),
+        }
+        .into()
+    };
+    let (returned, matched, next) = if gml {
+        let (matched, members) = service::wfs_counts(&response.bytes).map_err(malformed)?;
+        (members, matched, None)
+    } else {
+        let object = match serde_json::from_slice::<serde_json::Value>(&response.bytes) {
+            Ok(serde_json::Value::Object(o)) => o,
+            Ok(_) => return Err(malformed("not a JSON object".into())),
+            Err(e) => return Err(malformed(format!("not JSON ({e})"))),
+        };
+        let Some(features) = object.get("features").and_then(|f| f.as_array()) else {
+            return Err(malformed("not a GeoJSON feature collection".into()));
+        };
+        let next = object
+            .get("links")
+            .and_then(|l| l.as_array())
+            .and_then(|links| {
+                let next: Vec<&serde_json::Value> = links
+                    .iter()
+                    .filter(|l| l["rel"].as_str() == Some("next"))
+                    .collect();
+                next.iter()
+                    .find(|l| l["type"].as_str().is_none_or(|t| t.contains("json")))
+                    .or(next.first())
+                    .and_then(|l| l["href"].as_str().map(str::to_owned))
+            });
+        (
+            features.len() as u64,
+            object.get("numberMatched").and_then(|m| m.as_u64()),
+            next,
+        )
+    };
+    let next = match endpoint.kind {
+        ServiceKind::OgcFeatures => next,
+        // WFS pages by STARTINDEX: a full page may have a next one.
+        ServiceKind::Wfs => {
+            let start = (n as u64 - 1) * u64::from(endpoint.page_size);
+            let full = returned >= u64::from(endpoint.page_size);
+            let more = matched.is_none_or(|m| start + returned < m);
+            if endpoint.paging && full && more {
+                Some(wfs_page_url(endpoint, area, start + returned))
+            } else {
+                None
+            }
+        }
+    };
+    if endpoint.kind == ServiceKind::Wfs
+        && !endpoint.paging
+        && returned >= u64::from(endpoint.page_size)
+        && matched.is_none_or(|m| returned < m)
+    {
+        return Err(AcquisitionFailure::Verify {
+            reason: format!(
+                "incomplete: the service does not page (ImplementsResultPaging is false) and \
+                 stopped at {returned} features"
+            ),
+        }
+        .into());
+    }
+    let mut file = std::fs::File::create(&path).map_err(|error| SessionError::Write {
+        path: path.clone(),
+        error,
+    })?;
+    file.write_all(&response.bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| SessionError::Write {
+            path: path.clone(),
+            error,
+        })?;
+    Ok(Page {
+        url: url.to_string(),
+        path,
+        bytes: response.bytes.len() as u64,
+        sha256: crate::catalog_service::sha256_hex(&response.bytes),
+        etag: response.header("etag").map(str::to_owned),
+        last_modified: response.header("last-modified").map(str::to_owned),
+        returned,
+        matched,
+        next,
+        gml,
+    })
+}
+
+/// The merged file and what merging found.
+struct Merged {
+    path: PathBuf,
+    count: u64,
+    duplicates: Vec<String>,
+    /// Unstable paging: the reason, when a feature repeats across pages.
+    unstable: Option<String>,
+    /// Every property name delivered.
+    properties: BTreeSet<String>,
+    swapped: bool,
+    gml: bool,
+}
+
+/// A GeoJSON id as text: a string as is, a number in its JSON form.
+fn id_text(id: &serde_json::Value) -> Option<String> {
+    match id {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// Every coordinate pair of a GeoJSON geometry.
+fn each_position(geometry: &serde_json::Value, f: &mut impl FnMut(f64, f64)) {
+    match geometry.get("coordinates") {
+        Some(c) => positions(c, f),
+        None => {
+            for g in geometry["geometries"].as_array().into_iter().flatten() {
+                each_position(g, f);
+            }
+        }
+    }
+}
+
+fn positions(value: &serde_json::Value, f: &mut impl FnMut(f64, f64)) {
+    let Some(items) = value.as_array() else {
+        return;
+    };
+    if let [x, y, ..] = items.as_slice()
+        && let (Some(x), Some(y)) = (x.as_f64(), y.as_f64())
+    {
+        f(x, y);
+        return;
+    }
+    for item in items {
+        positions(item, f);
+    }
+}
+
+fn swap_positions(value: &mut serde_json::Value) {
+    let Some(items) = value.as_array_mut() else {
+        return;
+    };
+    if items.len() >= 2 && items[0].is_number() && items[1].is_number() {
+        items.swap(0, 1);
+        return;
+    }
+    for item in items {
+        swap_positions(item);
+    }
+}
+
+fn swap_geometry(geometry: &mut serde_json::Value) {
+    if let Some(c) = geometry.get_mut("coordinates") {
+        swap_positions(c);
+    } else if let Some(gs) = geometry
+        .get_mut("geometries")
+        .and_then(|g| g.as_array_mut())
+    {
+        for g in gs {
+            swap_geometry(g);
+        }
+    }
+}
+
+/// Whether a geometry's envelope, read `(x, y)` or `(y, x)`, meets `area`.
+fn meets(geometry: &serde_json::Value, area: &GeographicBounds, swapped: bool) -> bool {
+    let mut env: Option<(f64, f64, f64, f64)> = None;
+    each_position(geometry, &mut |x, y| {
+        let (lon, lat) = if swapped { (y, x) } else { (x, y) };
+        env = Some(match env {
+            None => (lon, lat, lon, lat),
+            Some((w, s, e, n)) => (w.min(lon), s.min(lat), e.max(lon), n.max(lat)),
+        });
+    });
+    env.is_some_and(|(w, s, e, n)| {
+        w <= area.east && e >= area.west && s <= area.north && n >= area.south
+    })
+}
+
+/// The features of a staged page.
+fn page_features(
+    cx: &StageContext<'_>,
+    page: &Page,
+) -> Result<Vec<serde_json::Value>, SessionError> {
+    if page.gml {
+        if !carto_data::gml::gml_supported().unwrap_or(false) {
+            return Err(AcquisitionFailure::Verify {
+                reason: "this build cannot read GML; the service offers no GeoJSON output".into(),
+            }
+            .into());
+        }
+        return carto_data::gml::gml_to_geojson_features(&page.path, FEATURE_ID, cx.cancel_flag())
+            .map_err(|e| {
+                if cx.cancelled() {
+                    SessionError::Cancelled
+                } else {
+                    AcquisitionFailure::Verify {
+                        reason: format!("a GML page could not be read: {e}"),
+                    }
+                    .into()
+                }
+            });
+    }
+    let bytes = std::fs::read(&page.path).map_err(|e| AcquisitionFailure::Verify {
+        reason: format!("reading a staged page: {e}"),
+    })?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| AcquisitionFailure::Verify {
+            reason: format!("a staged page is not JSON: {e}"),
+        })?;
+    Ok(value["features"].as_array().cloned().unwrap_or_default())
+}
+
+/// `verify`'s merge: the pages into `staging/features.geojson`, ids
+/// checked, coordinates turned round when the service sent lat/lon.
+fn merge(
+    cx: &mut StageContext<'_>,
+    descriptor: &DatasetDescriptor,
+    endpoint: &ServiceEndpoint,
+    area: &GeographicBounds,
+    pages: &[Page],
+) -> Result<Merged, SessionError> {
+    let keyed = descriptor.feature_key.is_some();
+    // A JSON WFS answer in a lat/lon urn: which order did the service use?
+    let maybe_lat_lon = endpoint.kind == ServiceKind::Wfs
+        && is_json_format(&endpoint.output_format)
+        && endpoint.bbox_axis_order == ServiceAxisOrder::LatLon;
+    let mut swapped = false;
+    if maybe_lat_lon {
+        let (mut as_is, mut turned) = (0u64, 0u64);
+        for page in pages {
+            for f in page_features(cx, page)? {
+                as_is += u64::from(meets(&f["geometry"], area, false));
+                turned += u64::from(meets(&f["geometry"], area, true));
+            }
+        }
+        swapped = turned > as_is;
+    }
+    let path = cx.staging().join("features.geojson");
+    let file = std::fs::File::create(&path).map_err(|error| SessionError::Write {
+        path: path.clone(),
+        error,
+    })?;
+    let mut out = std::io::BufWriter::new(file);
+    let write_error = |error: std::io::Error| SessionError::Write {
+        path: PathBuf::from(&path),
+        error,
+    };
+    out.write_all(b"{\"type\":\"FeatureCollection\",\"features\":[\n")
+        .map_err(write_error)?;
+    let mut count = 0u64;
+    // id -> (page, digest of the feature as delivered)
+    let mut seen: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let mut duplicates: Vec<String> = Vec::new();
+    let mut unstable: Option<String> = None;
+    let mut properties: BTreeSet<String> = BTreeSet::new();
+    let mut gml = false;
+    for (p, page) in pages.iter().enumerate() {
+        gml |= page.gml;
+        for (i, mut feature) in page_features(cx, page)?.into_iter().enumerate() {
+            if count.is_multiple_of(1000) && cx.cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            let id = feature.get("id").and_then(id_text);
+            match &id {
+                None if keyed => {
+                    return Err(AcquisitionFailure::Verify {
+                        reason: format!("feature {} on page {} has no id", i + 1, p + 1),
+                    }
+                    .into());
+                }
+                None => {}
+                Some(id) => {
+                    let digest = crate::catalog_service::sha256_hex(
+                        serde_json::to_string(&feature)
+                            .unwrap_or_default()
+                            .as_bytes(),
+                    );
+                    match seen.get(id) {
+                        Some((first, d)) if *d == digest && *first != p => {
+                            unstable.get_or_insert_with(|| {
+                                format!(
+                                    "unstable paging: {id} on pages {} and {}",
+                                    first + 1,
+                                    p + 1
+                                )
+                            });
+                        }
+                        Some(_) => {
+                            if !duplicates.contains(id) {
+                                duplicates.push(id.clone());
+                            }
+                        }
+                        None => {
+                            seen.insert(id.clone(), (p, digest));
+                        }
+                    }
+                }
+            }
+            let raw_id = feature
+                .as_object_mut()
+                .and_then(|f| f.remove("id"))
+                .filter(|v| !v.is_null());
+            if !feature["properties"].is_object() {
+                feature["properties"] = serde_json::Value::Object(Default::default());
+            }
+            if let Some(raw_id) = raw_id {
+                feature["properties"][FEATURE_ID] = raw_id;
+            }
+            if let Some(props) = feature["properties"].as_object() {
+                properties.extend(props.keys().cloned());
+            }
+            if swapped && let Some(g) = feature.get_mut("geometry") {
+                swap_geometry(g);
+            }
+            if count > 0 {
+                out.write_all(b",\n").map_err(write_error)?;
+            }
+            serde_json::to_writer(&mut out, &feature).map_err(|e| SessionError::Write {
+                path: PathBuf::from(&path),
+                error: std::io::Error::other(e),
+            })?;
+            count += 1;
+        }
+    }
+    out.write_all(b"\n]}\n").map_err(write_error)?;
+    let file = out.into_inner().map_err(|e| write_error(e.into_error()))?;
+    file.sync_all().map_err(write_error)?;
+    Ok(Merged {
+        path,
+        count,
+        duplicates,
+        unstable,
+        properties,
+        swapped,
+        gml,
+    })
+}

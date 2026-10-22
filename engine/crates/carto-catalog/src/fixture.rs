@@ -128,6 +128,7 @@ impl FixtureProvider {
             xyz: None,
             parts: None,
             part_index: Vec::new(),
+            service: None,
         };
         FixtureProvider {
             descriptors: vec![descriptor],

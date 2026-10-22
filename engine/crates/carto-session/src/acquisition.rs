@@ -76,6 +76,9 @@ mod natural_earth_tests;
 mod offline;
 #[cfg(test)]
 mod offline_tests;
+mod ogc_features;
+#[cfg(test)]
+mod ogc_features_tests;
 mod overture;
 #[cfg(test)]
 mod overture_tests;
@@ -110,6 +113,8 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "copernicus",
     "aws",
     "overture",
+    "ogc-features",
+    "wfs",
 ];
 
 /// The terrain import budget of an elevation acquisition (as
@@ -404,6 +409,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
     let runner = match descriptor.provider_id.as_str() {
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
+        "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
         _ if descriptor.xyz.is_some() => Runner::Terrain(&terrain_tiles::TerrainTilesRunner),
         _ => Runner::Vector(&pinned_files::PinnedFilesRunner),
     };

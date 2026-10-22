@@ -61,6 +61,7 @@ mod recipe;
 mod refresh;
 pub mod registry;
 mod render;
+mod service;
 mod style;
 mod terrain;
 mod tile;
@@ -533,6 +534,7 @@ pub fn manifest() -> &'static [Capability] {
             offline::ROWS,
             refresh::ROWS,
             recipe::ROWS,
+            service::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));
