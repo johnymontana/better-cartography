@@ -111,6 +111,7 @@ private struct CatalogChipView: View {
     @Bindable var model: CatalogSearchModel
     @State private var editing = false
     @State private var draft = ""
+    @State private var findingPlace = false
 
     var body: some View {
         Button {
@@ -130,7 +131,10 @@ private struct CatalogChipView: View {
         .help(chip.editable ? "Edit the \(chip.label.lowercased()) filter" : "The release the plan pins; read from the descriptor")
         .accessibilityLabel("\(chip.label) filter")
         .accessibilityValue(chip.value.isEmpty ? "Any" : chip.value)
-        .popover(isPresented: $editing, arrowEdge: .bottom) { editor.padding(12).frame(width: 260) }
+        .popover(isPresented: $editing, arrowEdge: .bottom) {
+            editor.padding(12).frame(width: findingPlace ? 340 : 260)
+                .onDisappear { findingPlace = false }
+        }
     }
 
     @ViewBuilder private var editor: some View {
@@ -146,12 +150,20 @@ private struct CatalogChipView: View {
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
             }
         case .area:
-            Picker("Area", selection: Binding(get: { model.areaKind.name }, set: { name in
-                if name == "current_view" { model.chooseCurrentView() } else { model.chooseArea(.mapExtent) }
-                editing = false
-            })) {
-                Text(CatalogAreaKind.mapExtent.title).tag("map_extent")
-                Text("Current view").tag("current_view")
+            if findingPlace {
+                PlaceSearchPopover { candidate in model.choosePlace(candidate); findingPlace = false; editing = false }
+                    .padding(-12)
+            } else {
+                Picker("Area", selection: Binding(get: { model.areaKind.name }, set: { name in
+                    switch name {
+                    case "current_view": model.chooseCurrentView(); editing = false
+                    case CatalogAreaPicker.findPlace: findingPlace = true
+                    case "place": editing = false
+                    default: model.chooseArea(.mapExtent); editing = false
+                    }
+                })) {
+                    CatalogAreaPicker.items(model.areaKind)
+                }
             }
         default:
             VStack(alignment: .leading, spacing: 6) {

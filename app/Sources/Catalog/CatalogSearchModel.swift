@@ -270,6 +270,13 @@ final class CatalogSearchModel {
         replan()
     }
 
+    /// A place found by name (#56): its lon/lat bounds as the area, frozen
+    /// by the engine with the name. The lookup already happened; planning
+    /// sends nothing.
+    func choosePlace(_ candidate: PlaceCandidate) {
+        chooseArea(.place(name: candidate.title, provider: "apple_maps", bounds: candidate.bounds))
+    }
+
     /// The document moved on: a plan is frozen at a revision, so plan again
     /// (the map extent follows the document; a view snapshot is resent).
     func documentChanged() {

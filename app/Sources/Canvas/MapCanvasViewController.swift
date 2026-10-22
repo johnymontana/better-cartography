@@ -35,6 +35,7 @@ final class MapCanvasViewController: NSViewController {
     /// brings a different one, the view changed behind the canvas (undo,
     /// Zoom to Fit, reading a file) and the canvas shows it.
     private var committedExtent: ViewExtent
+    private var placePopover: NSPopover?
 
     /// A gesture has moved `extent` and not committed it yet; its frames are
     /// drawn live, from the cached scene.
@@ -342,6 +343,27 @@ final class MapCanvasViewController: NSViewController {
         } catch {
             document.presentError(error)
         }
+    }
+
+    /// Go to Place (#56): the place search over the top of the canvas. A
+    /// chosen place is framed as one Undo step ("Go to “Jackson, WY”").
+    func presentPlaceSearch() {
+        placePopover?.close()
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = PlaceSearchPopover.controller { [weak self, weak popover] candidate in
+            popover?.close()
+            self?.goTo(candidate)
+        }
+        placePopover = popover
+        let anchor = NSRect(x: view.bounds.midX - 1, y: view.bounds.maxY - 8, width: 2, height: 2)
+        popover.show(relativeTo: anchor, of: view, preferredEdge: .minY)
+    }
+
+    private func goTo(_ candidate: PlaceCandidate) {
+        gestureActive = false
+        do { try document.goToPlace(candidate, canvasSize: view.bounds.size) }
+        catch { document.presentError(error) }
     }
 
     @IBAction func zoomIn(_ sender: Any?) {

@@ -38,11 +38,27 @@ final class CatalogCoveragePreviewModel {
     var documentGeneration: Int { document.state.refreshGeneration }
 
     func update(for kind: CatalogAreaKind) {
-        let extent: CatalogBbox? = if case .currentView(let e) = kind { e } else { nil }
-        let next = Key(kind: kind.name, extent: extent, generation: document.state.refreshGeneration)
-        guard isActive, next != key else { return }
-        key = next; error = nil; renderCount += 1
+        // Hidden, nothing is mapped or rendered; `activate(for:)` catches up.
+        guard isActive else { return }
         let engine = document.engine
+        var placeError: String?
+        let extent: CatalogBbox?
+        switch kind {
+        case .currentView(let e): extent = e
+        case .place(let name, _, let b):
+            // The place's lon/lat bounds in the map CRS (#56): an inspection.
+            let bounds = LonLatBounds(west: b.west, south: b.south, east: b.east, north: b.north)
+            switch Result(catching: { try engine.mapExtentOfLonlat(bounds: bounds) }) {
+            case .success(let e?): extent = CatalogBbox(minX: e.minX, minY: e.minY, maxX: e.maxX, maxY: e.maxY)
+            case .success(nil): extent = nil; placeError = "“\(name)” lies beyond the edge of the map projection"
+            case .failure(let failure): extent = nil; placeError = CatalogText.message(failure)
+            }
+        default: extent = nil
+        }
+        let next = Key(kind: kind.name, extent: extent, generation: document.state.refreshGeneration)
+        guard next != key else { return }
+        key = next; error = nil; renderCount += 1
+        if let placeError { image = nil; error = placeError; return }
         let width = UInt32(Self.frame.width * 2), height = UInt32(Self.frame.height * 2)
         let view = extent.map { ViewExtent(minX: $0.minX, minY: $0.minY, maxX: $0.maxX, maxY: $0.maxY) }
         let area = view ?? document.state.extent

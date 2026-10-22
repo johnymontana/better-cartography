@@ -93,6 +93,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         shell.split.addSplitViewItem(sidebar); layersSidebar = sidebar
         let canvas = MapCanvasViewController(document: document, composerPresentation: composerPresentation); self.canvas = canvas
         canvas.beforeComposerFocusMove = { [weak self] in self?.preparePanelFocusMove() }
+        composerPresentation.onGoToPlace = { [weak self] in self?.goToPlace(nil) }
         let center = NSSplitViewController(); center.splitView.isVertical = false; self.center = center
         let canvasItem = NSSplitViewItem(viewController: canvas); canvasItem.minimumThickness = 160
         center.addSplitViewItem(canvasItem)
@@ -494,6 +495,15 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     @IBAction func zoomToFit(_ sender: Any?) { canvas?.zoomToFit(sender) }
     @IBAction func zoomIn(_ sender: Any?) { canvas?.zoomIn(sender) }
     @IBAction func zoomOut(_ sender: Any?) { canvas?.zoomOut(sender) }
+    /// View › Go to Place… (⇧⌘G) and the composer's Go to Place… button
+    /// (#56): find a place through Apple Maps and frame it, one Undo step.
+    /// Only the typed name is sent; composer text never is.
+    @IBAction func goToPlace(_ sender: Any?) {
+        if isCatalogVisible { showMap() }
+        // showMap refuses while a panel holds an unfinished field.
+        guard !isCatalogVisible else { return }
+        canvas?.presentPlaceSearch()
+    }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(askAssistant(_:)) { return !isCatalogVisible && window?.attachedSheet == nil && inspector?.document.engine.documentLifecycleControl().isClosed() == false }
         if item.action == #selector(stopAssistant(_:)) { return inspector?.document.chatModel.canStop == true }

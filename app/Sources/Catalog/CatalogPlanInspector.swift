@@ -90,9 +90,16 @@ struct CatalogPlanForm: View {
     }
 
     static func networkRows(_ plan: CatalogAcquisitionPlan) -> [(title: String, value: String)] {
-        [("Destination", plan.destination.destinationHost), ("Sends", plan.destination.sends),
-         ("Credentials", CatalogText.credential(plan.credential))]
+        var rows = [("Destination", plan.destination.destinationHost), ("Sends", plan.destination.sends),
+                    ("Credentials", CatalogText.credential(plan.credential))]
+        // #56: the place was looked up before this plan; say what went where.
+        if case .place(_, "apple_maps", _) = plan.area.kind {
+            rows.append(("Place lookup", placeLookup))
+        }
+        return rows
     }
+
+    static let placeLookup = "Apple Maps · the name you typed was sent when you searched; acquiring sends nothing to Apple"
 
     static func networkNote(_ plan: CatalogAcquisitionPlan) -> String {
         plan.destination.canRevealArea
