@@ -3580,3 +3580,6 @@ mod layer_source;
 
 // Prepare a catalog layer for offline use: readiness and the job (#359).
 mod offline;
+
+// Refresh a catalog layer with a preview, as JSON text (#360).
+mod refresh;
