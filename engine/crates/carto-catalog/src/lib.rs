@@ -37,7 +37,7 @@ mod xyz;
 
 use schemars::JsonSchema;
 
-pub use area::{AREA_AXIS_ORDER, AREA_CRS, Area, AreaKind, GeographicBounds};
+pub use area::{AREA_AXIS_ORDER, AREA_CRS, Area, AreaKind, GeographicBounds, PLACE_PROVIDERS};
 pub use catalog::{
     BUNDLED_DESCRIPTORS, Catalog, DEFAULT_SEARCH_LIMIT, DescriptorBundle, MAX_SEARCH_LIMIT,
     MatchReason, SearchHit, SearchPage, SearchRequest,

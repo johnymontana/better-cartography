@@ -13595,7 +13595,8 @@
           "MapCanvasView",
           "MapCanvasViewController",
           "MapCanvasViewController.zoomIn",
-          "MapCanvasViewController.zoomOut"
+          "MapCanvasViewController.zoomOut",
+          "MapWindowController.goToPlace"
         ]
       }
     },
@@ -13880,6 +13881,54 @@
         ],
         "cli": [],
         "native": []
+      }
+    },
+    {
+      "id": "view.lonlat_extent.get",
+      "version": 1,
+      "domain": "view",
+      "kind": "inspect",
+      "summary": "The rectangle in the map CRS that holds a longitude/latitude rectangle, as Go to Place frames it; null when it reaches beyond the map projection.",
+      "arguments": [
+        {
+          "name": "bounds",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/GeographicBounds",
+          "unit": "degrees",
+          "required": true,
+          "doc": "west, south, east, north in EPSG:4326 degrees; west < east (no antimeridian crossing)."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "project.schema.json#/$defs/Bbox"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#56",
+      "tests": [
+        "view_and_projection_inspections_match_session_without_mutation",
+        "lonlat_extent_is_the_map_envelope_or_null"
+      ],
+      "bindings": {
+        "session": [
+          "Session.map_extent_of_lonlat"
+        ],
+        "ffi": [
+          "Engine.map_extent_of_lonlat"
+        ],
+        "cli": [],
+        "native": [
+          "CatalogCoveragePreviewModel",
+          "PlaceSearchModel"
+        ]
       }
     },
     {

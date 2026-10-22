@@ -19,8 +19,17 @@
 //! lon/lat rectangle: a view snapshot is refused at `/view_extent`, and the
 //! map extent gives a plan blocked with `Blocker::AreaUnsupported` and the
 //! remedy (split areas are #778).
+//!
+//! A place (#56) arrives already in lon/lat: the host looked it up (Apple
+//! Maps, before the plan) or the user typed its bounds. Its bounds are kept
+//! exactly; the map CRS and the place's envelope in it are recorded as the
+//! source, and a place outside the map projection or across the
+//! antimeridian is refused at `/area/bounds`, never widened.
 
-use carto_catalog::{Area, AreaKind, CatalogError, CredentialRef, GeographicBounds, SearchRequest};
+use carto_catalog::{
+    AREA_CRS, Area, AreaKind, CatalogError, CredentialRef, GeographicBounds, PLACE_PROVIDERS,
+    SearchRequest,
+};
 use carto_data::Database;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -80,6 +89,7 @@ impl Session {
         }
         let frozen = request
             .area
+            .clone()
             .map(|kind| self.freeze_area(kind))
             .transpose()?;
         let area = match &frozen {
@@ -131,7 +141,7 @@ impl Session {
                 "the layer name must not be empty",
             ));
         }
-        let (area, unsupported) = match self.freeze_area(request.area)? {
+        let (area, unsupported) = match self.freeze_area(request.area.clone())? {
             Frozen::Area(area) => (area, None),
             Frozen::Unsupported { envelope, reason } => (envelope, Some(reason)),
         };
@@ -146,6 +156,96 @@ impl Session {
             Some(reason) => plan.with_area_unsupported(reason),
             None => plan,
         })
+    }
+
+    /// `bounds` (lon/lat) as a rectangle in the map CRS: the envelope of
+    /// the bounds mapped into it (`layer_window`'s, padded by 1/32 per
+    /// side, so the place sits just inside the frame), `None` when they reach beyond the map
+    /// projection's valid region or are not a valid rectangle. What the app
+    /// frames when it goes to a place (#56). An inspection: no network, no
+    /// commit.
+    pub fn map_extent_of_lonlat(
+        &self,
+        bounds: GeographicBounds,
+    ) -> Result<Option<Bbox>, SessionError> {
+        if !bounds.is_valid() {
+            return Err(invalid("/bounds", "range", NOT_A_RECTANGLE));
+        }
+        self.lonlat_envelope(bounds, &self.crs())
+    }
+
+    /// `bounds` mapped into `crs` by `layer_window`, and kept only when the
+    /// envelope lies inside what the projection can show
+    /// (`Database::world_extent`), allowing for `layer_window`'s padding:
+    /// Web Mercator maps a latitude near the pole to a finite but
+    /// meaningless northing, which is not a place on the map.
+    fn lonlat_envelope(
+        &self,
+        bounds: GeographicBounds,
+        crs: &str,
+    ) -> Result<Option<Bbox>, SessionError> {
+        let Some(extent) = carto_data::window::layer_window(bounds.to_bbox(), crs, AREA_CRS) else {
+            return Ok(None);
+        };
+        if crs == AREA_CRS {
+            return Ok(Some(extent));
+        }
+        let scratch;
+        let db = match self.database() {
+            Some(db) => db,
+            None => {
+                scratch = Database::open_in_memory()?;
+                &scratch
+            }
+        };
+        let Some(world) = db.world_extent(crs)? else {
+            return Ok(None);
+        };
+        let (pad_x, pad_y) = (extent.width() / 32.0, extent.height() / 32.0);
+        let inside = extent.min_x >= world.min_x - pad_x
+            && extent.max_x <= world.max_x + pad_x
+            && extent.min_y >= world.min_y - pad_y
+            && extent.max_y <= world.max_y + pad_y;
+        Ok(inside.then_some(extent))
+    }
+
+    /// A place, frozen: its bounds exactly, read in the map CRS as their
+    /// envelope there. Refused, never blocked: the caller passed it.
+    fn freeze_place(
+        &self,
+        kind: AreaKind,
+        name: &str,
+        provider: &str,
+        bounds: GeographicBounds,
+    ) -> Result<Frozen, SessionError> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > MAX_PLACE_NAME {
+            return Err(invalid(
+                "/area/name",
+                "range",
+                format!("the place name must be 1 to {MAX_PLACE_NAME} characters"),
+            ));
+        }
+        if !PLACE_PROVIDERS.contains(&provider) {
+            return Err(invalid(
+                "/area/provider",
+                "enum",
+                format!(
+                    "the place provider must be one of {}",
+                    PLACE_PROVIDERS.join(", ")
+                ),
+            ));
+        }
+        if !bounds.is_valid() {
+            return Err(invalid("/area/bounds", "range", NOT_A_RECTANGLE));
+        }
+        let crs = self.crs();
+        let Some(extent) = self.lonlat_envelope(bounds, &crs)? else {
+            return Err(invalid("/area/bounds", "range", OUTSIDE));
+        };
+        Area::freeze(kind, bounds, &crs, extent, self.revision())
+            .map(Frozen::Area)
+            .ok_or_else(|| invalid("/area/bounds", "range", NOT_A_RECTANGLE))
     }
 
     /// `request` with the connected profile for its dataset (#338): when it
@@ -174,13 +274,19 @@ impl Session {
     /// `/view_extent` (`range`), with the remedy; the map extent, which the
     /// caller did not pass, becomes a blocked plan instead.
     fn freeze_area(&self, kind: AreaKind) -> Result<Frozen, SessionError> {
-        let extent = match kind {
+        let extent = match &kind {
             AreaKind::MapExtent => self.view_extent(),
-            AreaKind::CurrentView { extent } => extent,
+            AreaKind::CurrentView { extent } => *extent,
+            AreaKind::Place {
+                name,
+                provider,
+                bounds,
+            } => return self.freeze_place(kind.clone(), name, provider, *bounds),
         };
         let crs = self.crs();
-        let freeze =
-            |bounds: GeographicBounds| Area::freeze(kind, bounds, &crs, extent, self.revision());
+        let freeze = |bounds: GeographicBounds| {
+            Area::freeze(kind.clone(), bounds, &crs, extent, self.revision())
+        };
         let mut footprint = lonlat_footprint(extent, &crs);
         if footprint == Footprint::Outside && self.view_holds_the_world(extent, &crs)? {
             footprint = Footprint::Bounds(WORLD);
@@ -260,6 +366,10 @@ const WORLD: GeographicBounds = GeographicBounds {
 const OUTSIDE: &str = "the area reaches beyond the edge of the map projection, where its \
      coordinates have no place on the globe; zoom in so the view lies inside the map's \
      outline, or show the whole world";
+const NOT_A_RECTANGLE: &str = "the place crosses the antimeridian or is not a lon/lat \
+     rectangle; split areas come with #778";
+/// The longest place name a plan records, in characters.
+const MAX_PLACE_NAME: usize = 200;
 const CROSSES_ANTIMERIDIAN: &str = "the area crosses the antimeridian (180°), which one \
      lon/lat rectangle cannot hold; split areas are #778, so plan each side of 180° \
      separately";
@@ -611,6 +721,146 @@ mod tests {
         .bounds;
         assert_eq!((b.west, b.east, b.north), (-180.0, 180.0, 90.0), "{b:?}");
         assert!(b.south > 40.0 && b.south < 70.0, "{b:?}");
+    }
+
+    fn jackson(name: &str, provider: &str, bounds: GeographicBounds) -> AreaKind {
+        AreaKind::Place {
+            name: name.into(),
+            provider: provider.into(),
+            bounds,
+        }
+    }
+
+    const JACKSON_WY: GeographicBounds = GeographicBounds {
+        west: -110.80,
+        south: 43.45,
+        east: -110.72,
+        north: 43.51,
+    };
+
+    fn refused_at(result: Result<AcquisitionPlan, SessionError>) -> (String, String) {
+        match result {
+            Err(SessionError::Validation(problems)) => {
+                (problems[0].path.clone(), problems[0].code.clone())
+            }
+            other => panic!("expected a validation error: {other:?}"),
+        }
+    }
+
+    /// A place keeps its lon/lat bounds exactly, is read in the map CRS as
+    /// its envelope there, and is frozen at the current revision without
+    /// moving it (#56).
+    #[test]
+    fn a_place_is_frozen_with_its_bounds() {
+        let mut s = Session::new("Teton");
+        s.set_crs("EPSG:3857").unwrap();
+        let revision = s.revision();
+        let p = plan(
+            &s,
+            "overture.places",
+            jackson("Jackson, WY", "apple_maps", JACKSON_WY),
+        )
+        .unwrap();
+        assert_eq!(s.revision(), revision, "planning commits nothing");
+        assert!(p.is_consistent());
+        assert_eq!(p.area.bounds, JACKSON_WY);
+        assert_eq!(p.area.crs, "EPSG:4326");
+        assert_eq!(p.area.axis_order, "lon_lat");
+        assert_eq!(p.area.source_crs, "EPSG:3857");
+        assert_eq!(p.area.frozen_at_revision, revision);
+        assert!(
+            !p.blockers
+                .iter()
+                .any(|b| matches!(b, Blocker::AreaUnsupported { .. }))
+        );
+        let sw = mercator(-110.80, 43.45, 0.0);
+        let ne = mercator(-110.72, 43.51, 0.0);
+        let e = p.area.source_extent;
+        assert!(e.min_x <= sw[0] && e.max_x >= ne[0], "{e:?}");
+        assert!(e.min_y <= sw[1] + 1.0 && e.max_y >= ne[1] - 1.0, "{e:?}");
+        assert_eq!(
+            s.map_extent_of_lonlat(JACKSON_WY).unwrap(),
+            Some(e),
+            "the same envelope the app frames"
+        );
+        let json = serde_json::to_value(&p.area.kind).unwrap();
+        assert_eq!(json["kind"], "place");
+        assert_eq!(json["name"], "Jackson, WY");
+        // Another name, another plan.
+        let ms = plan(
+            &s,
+            "overture.places",
+            jackson("Jackson, MS", "apple_maps", JACKSON_WY),
+        )
+        .unwrap();
+        assert_ne!(ms.plan_id, p.plan_id);
+        // A place on a lon/lat map: the source extent is the bounds.
+        let mut geo = Session::new("Lon/lat");
+        geo.set_crs("EPSG:4326").unwrap();
+        let p = plan(
+            &geo,
+            "overture.places",
+            jackson("Jackson", "manual", JACKSON_WY),
+        )
+        .unwrap();
+        assert_eq!(p.area.source_extent, JACKSON_WY.to_bbox());
+    }
+
+    /// Names, providers and bounds that cannot be a place are refused at
+    /// their path; a place is never a blocked plan.
+    #[test]
+    fn a_bad_place_is_refused() {
+        let mut s = Session::new("Teton");
+        s.set_crs("EPSG:3857").unwrap();
+        let try_plan = |kind| refused_at(plan(&s, "overture.places", kind));
+        for name in ["", "   ", &"x".repeat(201)] {
+            assert_eq!(
+                try_plan(jackson(name, "apple_maps", JACKSON_WY)),
+                ("/area/name".to_string(), "range".to_string())
+            );
+        }
+        assert!(
+            plan(
+                &s,
+                "overture.places",
+                jackson(&"x".repeat(200), "manual", JACKSON_WY)
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            try_plan(jackson("Jackson", "nominatim", JACKSON_WY)),
+            ("/area/provider".to_string(), "enum".to_string())
+        );
+        let inverted = GeographicBounds {
+            west: -110.72,
+            east: -110.80,
+            ..JACKSON_WY
+        };
+        let antimeridian = GeographicBounds {
+            west: 179.0,
+            south: -18.0,
+            east: -179.0,
+            north: -16.0,
+        };
+        // Web Mercator cannot show the pole.
+        let polar = GeographicBounds {
+            west: -10.0,
+            south: 80.0,
+            east: 10.0,
+            north: 90.0,
+        };
+        for bounds in [inverted, antimeridian, polar] {
+            assert_eq!(
+                try_plan(jackson("Somewhere", "manual", bounds)),
+                ("/area/bounds".to_string(), "range".to_string()),
+                "{bounds:?}"
+            );
+        }
+        assert!(matches!(
+            s.map_extent_of_lonlat(inverted),
+            Err(SessionError::Validation(_))
+        ));
+        assert_eq!(s.map_extent_of_lonlat(polar).unwrap(), None);
     }
 
     fn world_extent(crs: &str) -> Bbox {

@@ -81,6 +81,11 @@ impl GeographicBounds {
         }
     }
 
+    /// The bounds as a lon/lat [`Bbox`]; the inverse of [`Self::from_bbox`].
+    pub fn to_bbox(&self) -> Bbox {
+        Bbox::new(self.west, self.south, self.east, self.north)
+    }
+
     /// How many whole-degree cells (`floor(lon)`, `floor(lat)`) the bounds
     /// touch: the tiles of a 1° tiled source such as Copernicus GLO-30.
     pub fn degree_cells(&self) -> u64 {
@@ -97,8 +102,13 @@ impl GeographicBounds {
     }
 }
 
+/// The providers a [`AreaKind::Place`] may name: `apple_maps` for a place
+/// the app looked up through MapKit (#56), `manual` for bounds typed by
+/// hand (the CLI, which never contacts a geocoder).
+pub const PLACE_PROVIDERS: &[&str] = &["apple_maps", "manual"];
+
 /// Which area the caller asked for, before it is frozen.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AreaKind {
     /// The document's view extent (`Session::view_extent`), in the map CRS.
@@ -106,14 +116,26 @@ pub enum AreaKind {
     /// A snapshot of what the canvas shows, in the map CRS: the app passes
     /// `HostContext.view_extent` at the moment of the snapshot.
     CurrentView { extent: Bbox },
+    /// A named place resolved by the host (Apple Maps) or entered by hand
+    /// (#56): `bounds` in [`AREA_CRS`], [`AREA_AXIS_ORDER`], `west < east`.
+    /// The name is part of the plan id; the lookup happened before the
+    /// plan, which contacts nothing.
+    Place {
+        name: String,
+        /// One of [`PLACE_PROVIDERS`].
+        provider: String,
+        bounds: GeographicBounds,
+    },
 }
 
 impl AreaKind {
-    /// `map_extent` or `current_view`, as the capability rows name it.
+    /// `map_extent`, `current_view` or `place`, as the capability rows and
+    /// the app name it.
     pub fn name(&self) -> &'static str {
         match self {
             AreaKind::MapExtent => "map_extent",
             AreaKind::CurrentView { .. } => "current_view",
+            AreaKind::Place { .. } => "place",
         }
     }
 }
@@ -229,6 +251,36 @@ mod tests {
             north: 2.0,
         };
         assert!(Area::freeze(AreaKind::MapExtent, empty, "EPSG:4326", extent, 0).is_none());
+    }
+
+    #[test]
+    fn a_place_round_trips_with_its_name() {
+        let bounds = GeographicBounds {
+            west: -110.80,
+            south: 43.45,
+            east: -110.72,
+            north: 43.51,
+        };
+        let kind = AreaKind::Place {
+            name: "Jackson, WY".into(),
+            provider: "apple_maps".into(),
+            bounds,
+        };
+        assert_eq!(kind.name(), "place");
+        let json = serde_json::to_value(&kind).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "kind": "place",
+                "name": "Jackson, WY",
+                "provider": "apple_maps",
+                "bounds": {"west": -110.80, "south": 43.45, "east": -110.72, "north": 43.51}
+            })
+        );
+        let back: AreaKind = serde_json::from_value(json).unwrap();
+        assert_eq!(back, kind);
+        assert_eq!(GeographicBounds::from_bbox(bounds.to_bbox()), bounds);
+        assert!(PLACE_PROVIDERS.contains(&"apple_maps") && PLACE_PROVIDERS.contains(&"manual"));
     }
 
     #[test]

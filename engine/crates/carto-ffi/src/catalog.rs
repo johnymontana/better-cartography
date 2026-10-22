@@ -52,6 +52,25 @@ impl Engine {
         let plan = self.with(|s| s.catalog_plan(request))?;
         encoded(serde_json::to_string(&plan))
     }
+
+    /// The rectangle in the map CRS that holds `bounds` (lon/lat degrees,
+    /// `west < east`): what Go to Place frames and the coverage preview
+    /// outlines for a place (#56). `None` when it reaches beyond the map
+    /// projection. An inspection: no network, no commit.
+    pub fn map_extent_of_lonlat(
+        &self,
+        bounds: crate::LonLatBounds,
+    ) -> Result<Option<crate::ViewExtent>, EngineError> {
+        let bounds = carto_session::GeographicBounds {
+            west: bounds.west,
+            south: bounds.south,
+            east: bounds.east,
+            north: bounds.north,
+        };
+        Ok(self
+            .with(|s| s.map_extent_of_lonlat(bounds))?
+            .map(Into::into))
+    }
 }
 
 #[uniffi::export]
@@ -230,6 +249,52 @@ mod tests {
             .unwrap();
         assert_eq!(reply, serde_json::to_string(&direct).unwrap());
         assert!(engine.catalog_plan("{".into()).is_err());
+        // A place (#56): its bounds are frozen exactly, its name kept, and
+        // it is framed in the map CRS without committing anything.
+        engine.set_crs("EPSG:3857".into()).unwrap();
+        let revision = engine.with(|s| Ok(s.revision())).unwrap();
+        let bounds = json!({"west":-110.80,"south":43.45,"east":-110.72,"north":43.51});
+        let plan: AcquisitionPlan = serde_json::from_str(
+            &engine
+                .catalog_plan(
+                    json!({"dataset_id":"overture.places","area":{"kind":"place",
+                        "name":"Jackson, WY","provider":"apple_maps","bounds":bounds}})
+                    .to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(serde_json::to_value(plan.area.bounds).unwrap(), bounds);
+        assert_eq!(plan.area.source_crs, "EPSG:3857");
+        let json = serde_json::to_value(&plan.area.kind).unwrap();
+        assert_eq!(json["name"], "Jackson, WY");
+        let framed = engine
+            .map_extent_of_lonlat(crate::LonLatBounds {
+                west: -110.80,
+                south: 43.45,
+                east: -110.72,
+                north: 43.51,
+            })
+            .unwrap()
+            .expect("Jackson is on a Mercator map");
+        assert_eq!(crate::ViewExtent::from(plan.area.source_extent), framed);
+        let polar = crate::LonLatBounds {
+            west: -10.0,
+            south: 80.0,
+            east: 10.0,
+            north: 90.0,
+        };
+        assert_eq!(engine.map_extent_of_lonlat(polar).unwrap(), None);
+        assert!(
+            engine
+                .catalog_plan(
+                    json!({"dataset_id":"overture.places","area":{"kind":"place",
+                        "name":"Jackson","provider":"nominatim","bounds":bounds}})
+                    .to_string()
+                )
+                .is_err()
+        );
+        assert_eq!(engine.with(|s| Ok(s.revision())).unwrap(), revision);
         assert!(
             engine
                 .catalog_search(json!({"secret":"k"}).to_string())

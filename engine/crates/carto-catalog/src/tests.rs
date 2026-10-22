@@ -559,6 +559,27 @@ fn descriptor_plan_snapshot_round_trip_json() {
         catalog.plan(&renamed, a.clone()).unwrap().plan_id,
         plan.plan_id
     );
+    // A place area (#56) validates, and its name is part of the plan id.
+    let place = |name: &str| {
+        let kind = AreaKind::Place {
+            name: name.into(),
+            provider: "apple_maps".into(),
+            bounds: a.bounds,
+        };
+        let frozen = Area::freeze(kind.clone(), a.bounds, "EPSG:4326", a.source_extent, 3)
+            .expect("a valid place");
+        let mut r = request("overture.places");
+        r.area = kind;
+        validate("PlanRequest", &serde_json::to_value(&r).unwrap());
+        catalog.plan(&r, frozen).unwrap()
+    };
+    let wy = place("Jackson, WY");
+    validate("AcquisitionPlan", &serde_json::to_value(&wy).unwrap());
+    assert!(wy.is_consistent());
+    assert_eq!(wy.area.kind.name(), "place");
+    assert_eq!(wy.plan_id, place("Jackson, WY").plan_id);
+    assert_ne!(wy.plan_id, place("Jackson, MS").plan_id);
+    assert_ne!(wy.plan_id, plan.plan_id);
     // A request defaults clip to true and credential to none.
     let parsed: PlanRequest = serde_json::from_value(
         json!({"dataset_id":"overture.places","area":{"kind":"map_extent"}}),

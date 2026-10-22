@@ -332,6 +332,20 @@ fn view_and_projection_inspections_match_session_without_mutation() {
             json!({"extent":extent,"width":800.0,"height":600.0}),
             result_json(&crate::fit_extent(extent, 800.0, 600.0)).unwrap(),
         ),
+        (
+            "view.lonlat_extent.get",
+            json!({"bounds":{"west":-110.8,"south":43.45,"east":-110.72,"north":43.51}}),
+            result_json(
+                &s.map_extent_of_lonlat(carto_catalog::GeographicBounds {
+                    west: -110.8,
+                    south: 43.45,
+                    east: -110.72,
+                    north: 43.51,
+                })
+                .unwrap(),
+            )
+            .unwrap(),
+        ),
         ("projection.crs.get", json!({}), json!(s.crs())),
         (
             "projection.crs.query",
@@ -367,6 +381,47 @@ fn view_and_projection_inspections_match_session_without_mutation() {
         json!({"layer_id":id,"feature_ids":[]}),
         no_features,
     );
+}
+
+/// #56: a place's lon/lat bounds framed in the map CRS; null beyond a
+/// Web Mercator map's poles; an inverted rectangle is refused.
+#[test]
+fn lonlat_extent_is_the_map_envelope_or_null() {
+    let (mut s, _dir, _id) = conformance::session_with_layer();
+    s.set_crs("EPSG:3857").unwrap();
+    let revision = s.revision();
+    let reply = |s: &mut Session, bounds: Value| {
+        s.invoke(InvokeRequest::new(
+            "view.lonlat_extent.get",
+            json!({ "bounds": bounds }),
+        ))
+    };
+    let Outcome::Success { result, .. } = reply(
+        &mut s,
+        json!({"west":-110.8,"south":43.45,"east":-110.72,"north":43.51}),
+    ) else {
+        panic!("a place in Mercator frames")
+    };
+    let extent: Bbox = serde_json::from_value(result).unwrap();
+    assert!(
+        extent.min_x < -12_334_000.0 && extent.max_x > -12_325_290.0,
+        "{extent:?}"
+    );
+    let Outcome::Success { result, .. } = reply(
+        &mut s,
+        json!({"west":-10.0,"south":80.0,"east":10.0,"north":90.0}),
+    ) else {
+        panic!("a polar place is a null extent")
+    };
+    assert_eq!(result, Value::Null);
+    assert!(matches!(
+        reply(
+            &mut s,
+            json!({"west":10.0,"south":0.0,"east":-10.0,"north":1.0})
+        ),
+        Outcome::ValidationError { .. }
+    ));
+    assert_eq!(s.revision(), revision);
 }
 
 #[test]

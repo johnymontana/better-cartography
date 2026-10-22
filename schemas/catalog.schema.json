@@ -885,6 +885,32 @@
             "kind",
             "extent"
           ]
+        },
+        {
+          "description": "A named place resolved by the host (Apple Maps) or entered by hand\n(#56): `bounds` in [`AREA_CRS`], [`AREA_AXIS_ORDER`], `west < east`.\nThe name is part of the plan id; the lookup happened before the\nplan, which contacts nothing.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "provider": {
+              "description": "One of [`PLACE_PROVIDERS`].",
+              "type": "string"
+            },
+            "bounds": {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            "kind": {
+              "type": "string",
+              "const": "place"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "provider",
+            "bounds"
+          ]
         }
       ]
     },

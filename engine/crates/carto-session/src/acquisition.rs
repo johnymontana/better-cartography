@@ -844,7 +844,7 @@ impl Session {
     fn check_plan_matches_catalog(&self, plan: &AcquisitionPlan) -> Result<(), SessionError> {
         let request = carto_catalog::PlanRequest {
             dataset_id: plan.dataset_id.clone(),
-            area: plan.area.kind,
+            area: plan.area.kind.clone(),
             clip: plan.clip,
             layer_name: Some(plan.layer_name.clone()),
             credential: plan.credential.clone(),

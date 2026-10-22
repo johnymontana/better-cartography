@@ -69,6 +69,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "MapCanvasViewController",
                 "MapCanvasViewController.zoomIn",
                 "MapCanvasViewController.zoomOut",
+                "MapWindowController.goToPlace",
             ],
         },
     },
@@ -318,6 +319,40 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &["fit_view_extent"],
             cli: &[],
             native: &[],
+        },
+    },
+    Capability {
+        id: "view.lonlat_extent.get",
+        version: 1,
+        domain: Domain::View,
+        kind: Kind::Inspect,
+        summary: "The rectangle in the map CRS that holds a longitude/latitude rectangle, as Go to Place frames it; null when it reaches beyond the map projection.",
+        arguments: &[arg(
+            "bounds",
+            ValueType::Json {
+                schema: "catalog.schema.json#/$defs/GeographicBounds",
+            },
+            Unit::Degrees,
+            "west, south, east, north in EPSG:4326 degrees; west < east (no antimeridian crossing).",
+        )],
+        result: ValueType::Json {
+            schema: "project.schema.json#/$defs/Bbox",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#56",
+        tests: &[
+            "view_and_projection_inspections_match_session_without_mutation",
+            "lonlat_extent_is_the_map_envelope_or_null",
+        ],
+        bindings: Bindings {
+            session: &["Session.map_extent_of_lonlat"],
+            ffi: &["Engine.map_extent_of_lonlat"],
+            cli: &[],
+            native: &["CatalogCoveragePreviewModel", "PlaceSearchModel"],
         },
     },
     Capability {
