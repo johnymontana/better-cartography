@@ -57,7 +57,7 @@ final class CatalogJobModel {
     /// applies only to a job no event has reported yet. Nothing moves a job
     /// back from a terminal state.
     func observe(_ record: JobRecord, sequence: UInt64? = nil) {
-        guard record.operationId == NetworkJobPresentation.operationID,
+        guard let operation = record.operationId, NetworkJobPresentation.operationIDs.contains(operation),
               !ended.contains(record.id) else { return }
         if let sequence {
             if let seen = sequences[record.id], seen >= sequence { return }
@@ -82,7 +82,8 @@ final class CatalogJobModel {
         let forward: @Sendable (UInt64, JobRecord) -> Void
         init(_ forward: @escaping @Sendable (UInt64, JobRecord) -> Void) { self.forward = forward }
         func jobChanged(event: JobEvent) {
-            guard event.job.operationId == NetworkJobPresentation.operationID else { return }
+            guard let operation = event.job.operationId,
+                  NetworkJobPresentation.operationIDs.contains(operation) else { return }
             forward(event.sequence, event.job)
         }
     }

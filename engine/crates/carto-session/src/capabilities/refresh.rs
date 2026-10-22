@@ -26,7 +26,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Job,
-        summary: "Preview refreshing a layer added from the catalog: fetch the current snapshot of the same request (dataset, frozen area, clip, connection) as one cancellable network job (the add's stages up to clip_write, then compare) and compare it with the layer by its feature key: added, removed, changed (attributes, geometry), unchanged, ambiguous and unkeyed counts, schema changes with a proposed column mapping, the style and label SQL a dropped column would break, and the changed features (hand edits cannot be told from provider updates in this build: every changed feature is listed). Changes nothing; the preview is staged for catalog.refresh.apply. A layer without a feature key is refused; terrain and raster layers are M3.5 #318.",
+        summary: "Preview refreshing a layer added from the catalog: fetch the current snapshot of the same request (dataset, frozen area, clip, connection) as one cancellable network job (the add's stages up to clip_write, then compare) and compare it with the layer by its feature key: added, removed, differing (attributes, geometry), identical, ambiguous and unkeyed counts, schema differences with a proposed column mapping, the style and label SQL a dropped column would break, and the differing features (hand edits cannot be told from provider updates in this build: every differing feature is listed). Commits nothing; the preview is staged for catalog.refresh.apply. A layer without a feature key is refused; terrain and raster layers are M3.5 #318.",
         arguments: &[LAYER],
         result: ValueType::Object {
             doc: "RefreshPreview: refresh_id, job_id, layer_id, layer_name, revision, dataset_id, provider_id, from_release, to_release, same_release, plan_id, area, clip, destination, download_bytes, feature_key, counts {live_total, candidate_total, added, removed, changed, changed_attributes, changed_geometry, unchanged, ambiguous, unkeyed_live, unkeyed_candidate}, added[], removed[], ambiguous[] (keys, at most 50), changed[] ({key, geometry_changed, attributes[{column, live, candidate}]}), edits {detection: unknown, reason, candidates[], default: keep_mine}, schema {geometry_column, crs_from, crs_to, mapping[{from, to, data_type_from, data_type_to, kind: same|renamed|type_changed|dropped, evidence}], added[{name, data_type}]}, references[{column, where: style|labels, expression}], label_overrides {kept, lost[]}, blockers[{code, reason}], applicable.",
@@ -63,7 +63,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Job,
-        summary: "Refresh a layer added from the catalog as one Undo step, Refresh “<name>”: apply the staged preview refresh_id (or, without one, preview and apply in one job), keeping your values for changed features (keep_mine, the default) or taking the new release's (take_theirs). Matching is by the feature key only; ambiguous and unkeyed features are replaced. Renamed columns keep the layer's column name, so style and label SQL is never rewritten; label overrides follow their features. Refused when the document changed since the preview (stale), or a column the style or labels use would go missing (missing_columns).",
+        summary: "Refresh a layer added from the catalog as one Undo step, Refresh “<name>”: apply the staged preview refresh_id (or, without one, preview and apply in one job), keeping your values for differing features (keep_mine, the default) or taking the new release's (take_theirs). Matching is by the feature key only; ambiguous and unkeyed features are replaced. Renamed columns keep the layer's column name, so style and label SQL is never rewritten; label overrides follow their features. Refused when the document moved on since the preview (stale), or a column the style or labels use would go missing (missing_columns).",
         arguments: &[
             LAYER,
             opt(
@@ -78,7 +78,7 @@ pub(super) const ROWS: &[Capability] = &[
                     values: &["keep_mine", "take_theirs"],
                 },
                 Unit::None,
-                "What changed features get: your values (keep_mine, the default) or the new release's.",
+                "What differing features get: your values (keep_mine, the default) or the new release's.",
             ),
             opt(
                 "mapping",

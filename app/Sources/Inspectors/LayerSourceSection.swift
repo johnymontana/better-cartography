@@ -16,6 +16,8 @@ struct LayerSourceSection: View {
 
     @State private var loaded: Loaded?
     @State private var copied = false
+    /// The source record the refresh sheet (#360) is open for.
+    @State private var refreshing: CatalogLayerSourceReport?
 
     /// What was read for one layer at one refresh generation.
     private struct Loaded: Equatable {
@@ -77,6 +79,11 @@ struct LayerSourceSection: View {
             }
             HStack {
                 Spacer()
+                // #360, board 16: preview a refresh of this snapshot.
+                Button("Preview Refresh…") { refreshing = report }
+                    .controlSize(.small)
+                    .disabled(document.isLocked)
+                    .help("Fetch the current snapshot of the same request and compare it before anything is replaced")
                 let text = LayerSourceText.copyText(report)
                 Button(copied ? "Copied" : "Copy Attribution") {
                     guard let text else { return }
@@ -91,7 +98,14 @@ struct LayerSourceSection: View {
             LayerOfflineSection(document: document, layerID: report.layerId)
         }
         .padding(12)
+        .sheet(item: $refreshing) { report in
+            LayerRefreshSheet(document: document, report: report)
+        }
     }
+}
+
+extension CatalogLayerSourceReport: Identifiable {
+    var id: String { layerId }
 }
 
 /// The Source section's text, from the engine's report: pure, so tests
