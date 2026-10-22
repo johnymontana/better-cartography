@@ -574,13 +574,35 @@ fn recorded_footprint(recorded: &[TerrainSource], crs: &str) -> Option<carto_cor
 
 /// A layer's sources as requests that keep them as they are recorded
 /// (`expected_revision` set, so a changed file is refused).
+///
+/// The CRS and vertical unit are passed only when the source's provenance
+/// records them as assumed: a detected value would otherwise be recorded as
+/// a caller's override. The recorded assumption is removed from the cloned
+/// provenance because the reader adds it again, so a kept source carries it
+/// once however often it is relinked.
 fn keep_request(source: &TerrainSource) -> TerrainSourceRequest {
+    let assumed = |field: &str| {
+        source
+            .provenance
+            .assumptions
+            .iter()
+            .any(|a| a.field == field)
+    };
+    let horizontal_crs = assumed("horizontal_crs")
+        .then(|| source.horizontal_crs.clone())
+        .flatten();
+    let vertical_unit = assumed("vertical_unit").then_some(source.band.vertical_unit);
+    let mut provenance = source.provenance.clone();
+    provenance.assumptions.retain(|a| {
+        !(a.field == "vertical_unit" && vertical_unit.is_some()
+            || a.field == "horizontal_crs" && horizontal_crs.is_some())
+    });
     TerrainSourceRequest {
         location: source.location.clone(),
         band: source.band.band,
-        horizontal_crs: source.horizontal_crs.clone(),
-        vertical_unit: Some(source.band.vertical_unit),
-        provenance: source.provenance.clone(),
+        horizontal_crs,
+        vertical_unit,
+        provenance,
         expected_revision: source.revision.clone(),
         tile_selection: None,
     }

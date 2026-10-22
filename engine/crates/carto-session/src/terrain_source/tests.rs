@@ -458,6 +458,22 @@ fn relink_repairs_a_moved_file_and_refuses_changed_data() {
     let relinked = s.terrain_document(&id).unwrap();
     assert_eq!(relinked.pipeline, before.pipeline);
     assert_eq!(relinked.sources[0].revision, before.sources[0].revision);
+    // A kept source's provenance is unchanged: the import's one explicit
+    // unit assumption stays one, and the detected CRS is not an override.
+    assert_eq!(relinked.sources[0].provenance, before.sources[0].provenance);
+    assert_eq!(
+        before.sources[0]
+            .provenance
+            .assumptions
+            .iter()
+            .map(|a| a.field.as_str())
+            .collect::<Vec<_>>(),
+        ["vertical_unit"]
+    );
+    assert_eq!(
+        relinked.sources[0].horizontal_crs,
+        before.sources[0].horizontal_crs
+    );
     let TerrainLocation::LinkedFile { path: linked } = &relinked.sources[0].location else {
         panic!("linked")
     };
@@ -501,6 +517,7 @@ fn relink_repairs_a_moved_file_and_refuses_changed_data() {
         TerrainLocation::Managed { .. }
     ));
     assert_eq!(managed.sources[0].revision, before.sources[0].revision);
+    assert_eq!(managed.sources[0].provenance, before.sources[0].provenance);
     assert!(verify_ready(&mut s, &id));
     std::fs::remove_file(&moved).unwrap();
     assert!(verify_ready(&mut s, &id), "the copy needs no linked file");
@@ -513,10 +530,12 @@ fn relink_repairs_a_moved_file_and_refuses_changed_data() {
         },
     )
     .unwrap();
+    let back = s.terrain_document(&id).unwrap();
     assert!(matches!(
-        s.terrain_document(&id).unwrap().sources[0].location,
+        back.sources[0].location,
         TerrainLocation::LinkedFile { .. }
     ));
+    assert_eq!(back.sources[0].provenance, before.sources[0].provenance);
     s.undo().unwrap();
     assert_eq!(s.terrain_document(&id).unwrap(), managed);
 }
