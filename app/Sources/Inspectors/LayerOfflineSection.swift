@@ -223,11 +223,16 @@ enum LayerOfflineText {
         case "resolve_assets": return "Checking source files"
         case "download":
             let total = p.total.map(NetworkJobPresentation.bytes) ?? "an unknown size"
-            return "Downloading · \(p.done.formatted(.number)) of \(total)"
+            return "Downloading · \(NetworkJobPresentation.bytes(p.done)) of \(total)"
         case "verify": return "Verifying SHA-256"
         case "pin": return "Pinning into the project"
         default: return p.stage
         }
+    }
+
+    /// Why Prepare Offline started nothing: the engine's refusal, as given.
+    static func refusal(_ reason: String) -> String {
+        "Not started · \(reason)"
     }
 
     /// The outcome of a finished job.
@@ -258,6 +263,9 @@ enum LayerOfflineText {
 final class LayerOfflineModel {
     private(set) var live: JobRecord?
     private(set) var last: JobRecord?
+    /// The engine's refusal of the last Prepare Offline, until the next
+    /// job or report; nothing started.
+    private(set) var refusal: String?
     /// Bumped when a job ends, so the view reads the report again.
     private(set) var generation = 0
     let layerID: String
@@ -288,17 +296,22 @@ final class LayerOfflineModel {
         relay = nil
     }
 
-    /// Start Prepare Offline; an engine refusal is returned as text.
-    func prepare() -> String? {
-        guard let document, live == nil else { return nil }
+    /// Start Prepare Offline; an engine refusal (nothing started) is kept
+    /// in `refusal` for the section to show.
+    func prepare() {
+        guard let document, live == nil else { return }
         do {
-            started.insert(try document.engine.catalogOfflineRun(layerId: layerID, idempotencyKey: nil))
+            let id = try document.engine.catalogOfflineRun(layerId: layerID, idempotencyKey: nil)
+            refusal = nil
+            started.insert(id)
             for record in document.engine.jobList() { observe(record) }
-            return nil
         } catch {
-            return CatalogText.message(error)
+            refusal = CatalogText.message(error)
         }
     }
+
+    /// The report was read again: an earlier refusal no longer applies.
+    func clearRefusal() { refusal = nil }
 
     func cancel() {
         guard let document, let live, live.state == .queued || live.state == .running else { return }
@@ -316,6 +329,7 @@ final class LayerOfflineModel {
         } else if sequences[record.id] != nil {
             return
         }
+        refusal = nil
         switch record.state {
         case .queued, .running, .cancelling:
             live = record
@@ -329,22 +343,24 @@ final class LayerOfflineModel {
     }
 
     /// A completed job names its layer in the result; before that, the job
-    /// this model started, or one labelled with this layer's name (started
-    /// by the assistant or the CLI's row).
+    /// this model started, or one the engine's registry says works on this
+    /// layer (started by the assistant or another row), by layer id: two
+    /// layers of one name or a rename never cross jobs.
     private func belongs(_ record: JobRecord) -> Bool {
         if let json = record.resultJson,
            let outcome = try? CatalogJSON.decode(CatalogOfflineOutcome.self, from: json) {
             return outcome.layerId == layerID
         }
-        return started.contains(record.id) || labelMatches(record)
+        if started.contains(record.id) { return true }
+        if let known = layers[record.id] { return known == layerID }
+        guard let layer = document?.engine.jobLayerId(jobId: record.id) else { return false }
+        layers[record.id] = layer
+        return layer == layerID
     }
 
     @ObservationIgnored private var started: Set<String> = []
-
-    private func labelMatches(_ record: JobRecord) -> Bool {
-        guard let name = document?.state.layers.first(where: { $0.id == layerID })?.name else { return false }
-        return record.label == "Preparing “\(name)” offline"
-    }
+    /// Job id → the layer the engine says it works on (fixed at registration).
+    @ObservationIgnored private var layers: [String: String] = [:]
 
     private final class Relay: JobObserver, Sendable {
         let forward: @Sendable (UInt64, JobRecord) -> Void
@@ -391,6 +407,7 @@ struct LayerOfflineSection: View {
                 model = LayerOfflineModel(document: document, layerID: layerID)
             }
             model?.attach()
+            model?.clearRefusal()
             load()
         }
         .onDisappear { model?.detach() }
@@ -440,16 +457,18 @@ struct LayerOfflineSection: View {
                     .accessibilityLabel("Cancel Prepare Offline")
             }
         } else {
+            if let refusal = model?.refusal {
+                Label(LayerOfflineText.refusal(refusal), systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.red).textSelection(.enabled)
+            }
             HStack {
-                if let last = model?.last {
+                if let last = model?.last, model?.refusal == nil {
                     Text(LayerOfflineText.outcome(last)).font(.caption)
                         .foregroundStyle(last.state == .completed ? Color.secondary : Color.red)
                         .textSelection(.enabled)
                 }
                 Spacer()
-                Button("Prepare Offline") {
-                    if let refused = model?.prepare() { error = refused }
-                }
+                Button("Prepare Offline") { model?.prepare() }
                 .controlSize(.small)
                 .disabled(!LayerOfflineText.canPrepare(r))
                 .help(LayerOfflineText.canPrepare(r)

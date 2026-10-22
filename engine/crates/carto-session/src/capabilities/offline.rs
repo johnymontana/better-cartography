@@ -90,7 +90,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.run_offline_preparation",
                 "Session.cancel_offline_preparations",
             ],
-            ffi: &["Engine.catalog_offline_run"],
+            ffi: &["Engine.catalog_offline_run", "Engine.job_layer_id"],
             cli: &["catalog prepare-offline"],
             native: &["LayerOfflineSection", "LayerOfflineModel"],
         },

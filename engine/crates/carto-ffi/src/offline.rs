@@ -67,6 +67,17 @@ impl Engine {
         }
         Ok(id)
     }
+
+    /// The id of the layer job `job_id` works on (Prepare Offline, a
+    /// terrain render), so a host matches a job started elsewhere (the
+    /// assistant, another window's row) to its layer by id rather than by
+    /// its label. `None` for a job that names no layer or is no longer
+    /// held. Reads the job registry without the engine lock.
+    pub fn job_layer_id(&self, job_id: String) -> Option<String> {
+        self.job_registry()
+            .job_layer(&job_id)
+            .map(|layer| layer.to_string())
+    }
 }
 
 #[cfg(test)]
@@ -195,11 +206,17 @@ mod tests {
         assert_eq!(running.operation_id.as_deref(), Some("catalog.offline.run"));
         assert_eq!(running.label, "Preparing “Fixture Places” offline");
         assert_eq!(running.progress.unwrap().stage, "download");
+        // The job names its layer by id (not by label) while it runs and
+        // after; a job about no single layer names none.
+        assert_eq!(engine.job_layer_id(id.clone()), Some(layer.clone()));
+        assert_eq!(engine.job_layer_id(add.clone()), None);
+        assert_eq!(engine.job_layer_id("no-such-job".into()), None);
         gate.release();
         let done = wait_for(&engine, &id);
         assert_eq!(done.state, crate::jobs::JobState::Completed, "{done:?}");
         let result: Value = serde_json::from_str(done.result_json.as_deref().unwrap()).unwrap();
         assert_eq!(result["pinned"].as_array().unwrap().len(), 1);
+        assert_eq!(engine.job_layer_id(id.clone()), Some(layer.clone()));
         assert_eq!(
             engine
                 .with(|s| Ok(s.undo_label().map(str::to_owned)))

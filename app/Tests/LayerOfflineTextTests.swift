@@ -82,7 +82,9 @@ struct LayerOfflineTextTests {
     @Test func theJobShowsItsStageAndOutcome() {
         #expect(LayerOfflineText.stage(record(.running, stage: "resolve_assets")) == "Checking source files")
         #expect(LayerOfflineText.stage(record(.running, stage: "download", done: 10, total: 1230))
-                == "Downloading · 10 of \(NetworkJobPresentation.bytes(1230))")
+                == "Downloading · \(NetworkJobPresentation.bytes(10)) of \(NetworkJobPresentation.bytes(1230))")
+        #expect(LayerOfflineText.stage(record(.running, stage: "download", done: 412_345))
+                == "Downloading · \(NetworkJobPresentation.bytes(412_345)) of an unknown size")
         #expect(LayerOfflineText.stage(record(.running, stage: "verify")) == "Verifying SHA-256")
         #expect(LayerOfflineText.stage(record(.running, stage: "pin")) == "Pinning into the project")
         let done = #"{"job_id":"job-1","layer_id":"L1","pinned":[{"location":"http://127.0.0.1/a.geojson","path":"assets/sources/ab.geojson","sha256":"ab","bytes":1230}],"already_pinned":0,"gaps":[],"covered_area":null}"#
@@ -93,5 +95,37 @@ struct LayerOfflineTextTests {
         #expect(LayerOfflineText.outcome(record(.cancelled)) == "Cancelled · nothing was pinned")
         #expect(LayerOfflineText.outcome(record(.failed, diagnostic: "download failed (HTTP 404)"))
                 == "download failed (HTTP 404)")
+    }
+
+    @Test func aRefusalIsShownAsTheEnginesReason() {
+        #expect(LayerOfflineText.refusal("“Roads” was not added from the catalog, so it has no source files to pin")
+                == "Not started · “Roads” was not added from the catalog, so it has no source files to pin")
+    }
+
+    /// The engine refuses a layer it does not know: nothing starts, and the
+    /// model keeps the engine's reason for the section, until a job or a
+    /// fresh report.
+    @Test func anEngineRefusalIsKeptForTheSection() throws {
+        let document = MapDocument(); defer { document.close() }
+        let model = LayerOfflineModel(document: document, layerID: "00000000-0000-0000-0000-000000000000")
+        model.prepare()
+        let refusal = try #require(model.refusal)
+        #expect(!refusal.isEmpty)
+        #expect(model.live == nil)
+        model.clearRefusal()
+        #expect(model.refusal == nil)
+    }
+
+    /// A job the model did not start is this layer's only when the engine
+    /// says so by layer id; a job of the same label is not.
+    @Test func aJobOfTheSameLabelIsNotMatchedByName() {
+        let document = MapDocument(); defer { document.close() }
+        let model = LayerOfflineModel(document: document, layerID: "L1")
+        model.observe(record(.running, stage: "download", done: 10), sequence: 1)
+        #expect(model.live == nil)
+        // Its result names the layer: that settles it.
+        let done = #"{"job_id":"job-1","layer_id":"L1","pinned":[],"already_pinned":0,"gaps":[],"covered_area":null}"#
+        model.observe(record(.completed, result: done), sequence: 2)
+        #expect(model.last?.id == "job-1")
     }
 }

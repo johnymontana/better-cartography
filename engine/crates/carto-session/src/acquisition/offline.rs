@@ -254,6 +254,7 @@ impl Session {
         let flag = cancel.clone();
         let mut spec = JobSpec::import(OFFLINE_OPERATION, request)
             .labelled(format!("Preparing “{}” offline", layer.name))
+            .for_layer(id)
             .on_cancel(move || flag.store(true, Ordering::Release));
         if inline {
             spec = spec.run_inline();
