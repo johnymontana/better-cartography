@@ -54,9 +54,11 @@ use crate::{Session, SessionError, ValidationProblem};
 pub(crate) const CAPABILITIES_LIMIT: usize = 4 * 1024 * 1024;
 /// Most bytes of a DescribeFeatureType, a hits answer or a sample read.
 pub(crate) const SCHEMA_LIMIT: usize = 1024 * 1024;
-/// Most collections described per service; the rest are listed as
-/// unsupported with the reason.
-pub(crate) const MAX_COLLECTIONS: usize = 50;
+/// Most collections described per service (each costs up to three
+/// requests); the rest are listed as unsupported, with the remedy: name the
+/// collection in the URL (`?typeNames=` for a WFS, `/collections/{id}` for
+/// OGC API).
+pub(crate) const MAX_COLLECTIONS: usize = 20;
 /// The largest page this build asks for; a service's lower `CountDefault`
 /// (WFS) wins.
 pub(crate) const PAGE_SIZE: u32 = 1000;
@@ -126,6 +128,34 @@ fn loopback(host: &str) -> bool {
 /// without a trailing `/`, no query, fragment or user information. Refused
 /// at `/url` with code `format` otherwise.
 pub fn canonical_service_url(url: &str) -> Result<String, SessionError> {
+    service_target(url).map(|(base, _)| base)
+}
+
+/// The canonical service URL of `url` and the one collection it names, if
+/// any: a WFS URL's `typeNames` (or `typeName`) or an OGC API
+/// `…/collections/{id}` (`/items`) path. Describing a named collection
+/// reads only it, however many the service lists.
+pub(crate) fn service_target(url: &str) -> Result<(String, Option<String>), SessionError> {
+    let (base, query_collection) = canonical_and_query(url)?;
+    if let Some(name) = query_collection {
+        return Ok((base, Some(name)));
+    }
+    // `…/collections/{id}` or `…/collections/{id}/items`.
+    let trimmed = base.strip_suffix("/items").unwrap_or(&base);
+    if let Some((root, id)) = trimmed.rsplit_once("/collections/")
+        && !id.is_empty()
+        && !id.contains('/')
+    {
+        let id = url::form_urlencoded::parse(format!("x={id}").as_bytes())
+            .next()
+            .map(|(_, v)| v.into_owned())
+            .unwrap_or_else(|| id.to_string());
+        return Ok((root.to_string(), Some(id)));
+    }
+    Ok((base, None))
+}
+
+fn canonical_and_query(url: &str) -> Result<(String, Option<String>), SessionError> {
     let refuse = |message: String| invalid("/url", "format", message);
     let parsed = url::Url::parse(url.trim()).map_err(|e| refuse(format!("not a URL: {e}")))?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
@@ -137,12 +167,25 @@ pub fn canonical_service_url(url: &str) -> Result<String, SessionError> {
     if parsed.fragment().is_some() {
         return Err(refuse("a service URL must not carry a fragment".into()));
     }
+    let mut collection = None;
     if let Some(query) = parsed.query() {
         // A pasted GetCapabilities or landing URL: its standard keys are
-        // dropped; anything else (an API key, a token) is refused.
+        // dropped, `typeNames` names the one feature type to describe;
+        // anything else (an API key, a token) is refused.
         let standard = ["service", "request", "version", "acceptversions", "f"];
-        let other = url::form_urlencoded::parse(query.as_bytes())
-            .any(|(k, _)| !standard.contains(&k.to_ascii_lowercase().as_str()));
+        let mut other = false;
+        for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
+            let key = k.to_ascii_lowercase();
+            if key == "typenames" || key == "typename" {
+                let names: Vec<&str> = v.split(',').filter(|n| !n.trim().is_empty()).collect();
+                if names.len() != 1 {
+                    return Err(refuse("name one feature type in typeNames".into()));
+                }
+                collection = Some(names[0].trim().to_string());
+            } else if !standard.contains(&key.as_str()) {
+                other = true;
+            }
+        }
         if other {
             return Err(refuse(
                 "a service URL must not carry a query string; put keys in a connection \
@@ -169,10 +212,13 @@ pub fn canonical_service_url(url: &str) -> Result<String, SessionError> {
         Some(port) => format!("{host}:{port}"),
         None => host,
     };
-    Ok(format!(
-        "{}://{authority}{}",
-        parsed.scheme(),
-        parsed.path().trim_end_matches('/')
+    Ok((
+        format!(
+            "{}://{authority}{}",
+            parsed.scheme(),
+            parsed.path().trim_end_matches('/')
+        ),
+        collection,
     ))
 }
 
@@ -1127,7 +1173,7 @@ pub fn describe_service(
     limits: &AcquisitionLimits,
     cancel: &AtomicBool,
 ) -> Result<ServiceDescription, SessionError> {
-    let canonical = canonical_service_url(url)?;
+    let (canonical, only) = service_target(url)?;
     let timeout = limits.request_timeout;
     let mut fetch = |at: &str, limit: usize| -> Result<HttpResponse, SessionError> {
         let request = HttpRequest {
@@ -1152,13 +1198,14 @@ pub fn describe_service(
             other => SessionError::Other(format!("could not read {}: {other}", without_query(at))),
         })
     };
-    describe_with(&canonical, &utc_today(), &mut fetch)
+    describe_with(&canonical, only.as_deref(), &utc_today(), &mut fetch)
 }
 
 /// [`describe_service`] with the requests made by `fetch` and the date
 /// given: what tests and the conformance subject run without a network.
 pub(crate) fn describe_with(
     canonical: &str,
+    only: Option<&str>,
     today: &str,
     fetch: &mut Fetch<'_>,
 ) -> Result<ServiceDescription, SessionError> {
@@ -1174,15 +1221,27 @@ pub(crate) fn describe_with(
     };
     let result = match landing {
         Some((object, response, at)) => {
-            describe_ogc(canonical, today, fetch, object, &response, &at)
+            describe_ogc(canonical, only, today, fetch, object, &response, &at)
         }
-        None => describe_wfs(canonical, today, fetch),
+        None => describe_wfs(canonical, only, today, fetch),
     };
-    result.map_err(ServiceFault::into_describe_error)
+    let description = result.map_err(ServiceFault::into_describe_error)?;
+    if let Some(name) = only
+        && description.datasets.is_empty()
+        && description.unsupported.is_empty()
+    {
+        return Err(invalid(
+            "/url",
+            "missing_target",
+            format!("the service lists no collection {name}"),
+        ));
+    }
+    Ok(description)
 }
 
 fn describe_ogc(
     base: &str,
+    only: Option<&str>,
     today: &str,
     fetch: &mut Fetch<'_>,
     landing: serde_json::Map<String, serde_json::Value>,
@@ -1212,11 +1271,17 @@ fn describe_ogc(
     };
     let mut datasets = Vec::new();
     let mut unsupported = Vec::new();
-    for (i, c) in ogc_collections(&collections).into_iter().enumerate() {
+    let listed = ogc_collections(&collections)
+        .into_iter()
+        .filter(|c| only.is_none_or(|name| c.id == name));
+    for (i, c) in listed.enumerate() {
         if i >= MAX_COLLECTIONS {
             unsupported.push(UnsupportedCollection {
                 name: c.id,
-                reason: format!("not described: this build describes the first {MAX_COLLECTIONS} collections of a service"),
+                reason: format!(
+                    "not described: this build describes the first {MAX_COLLECTIONS} \
+                     collections of a service; describe {base}/collections/<id> for this one"
+                ),
             });
             continue;
         }
@@ -1307,6 +1372,7 @@ pub(crate) fn is_crs84(crs: &str) -> bool {
 
 fn describe_wfs(
     base: &str,
+    only: Option<&str>,
     today: &str,
     fetch: &mut Fetch<'_>,
 ) -> Result<ServiceDescription, ServiceFault> {
@@ -1340,14 +1406,19 @@ fn describe_wfs(
     };
     let mut datasets = Vec::new();
     let mut unsupported = Vec::new();
-    for (i, ft) in caps.feature_types.iter().enumerate() {
+    let listed = caps
+        .feature_types
+        .iter()
+        .filter(|ft| only.is_none_or(|name| ft.name == name));
+    for (i, ft) in listed.enumerate() {
         let skip = |reason: String| UnsupportedCollection {
             name: ft.name.clone(),
             reason,
         };
         if i >= MAX_COLLECTIONS {
             unsupported.push(skip(format!(
-                "not described: this build describes the first {MAX_COLLECTIONS} feature types of a service"
+                "not described: this build describes the first {MAX_COLLECTIONS} feature \
+                 types of a service; describe {base}?typeNames=<name> for this one"
             )));
             continue;
         }
@@ -1482,9 +1553,11 @@ fn describe_wfs(
 
 impl Session {
     /// Add `description`'s descriptors to this session's catalog, replacing
-    /// any earlier descriptors of the same service. Short, under the lock;
-    /// nothing reaches the network or the document (no Undo step). Returns
-    /// the descriptors added.
+    /// any earlier descriptors of the same service's collections it names
+    /// (described or unsupported); the service's other collections stay, so
+    /// describing one named collection keeps the rest. Short, under the
+    /// lock; nothing reaches the network or the document (no Undo step).
+    /// Returns the descriptors added.
     pub fn catalog_add_service(
         &mut self,
         description: ServiceDescription,
@@ -1504,13 +1577,19 @@ impl Session {
             }
         }
         let added = description.datasets.clone();
+        let named: Vec<&str> = description
+            .datasets
+            .iter()
+            .filter_map(|d| d.service.as_ref().map(|s| s.collection.as_str()))
+            .chain(description.unsupported.iter().map(|u| u.name.as_str()))
+            .collect();
         self.replace_service_descriptors(|kind, existing| {
             let mut kept: Vec<DatasetDescriptor> = existing
                 .iter()
                 .filter(|d| {
-                    d.service
-                        .as_ref()
-                        .is_none_or(|s| s.service_url != canonical)
+                    d.service.as_ref().is_none_or(|s| {
+                        s.service_url != canonical || !named.contains(&s.collection.as_str())
+                    })
                 })
                 .cloned()
                 .collect();

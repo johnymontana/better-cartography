@@ -1171,7 +1171,7 @@ fn describe_from_fixtures(base: &str) -> ServiceDescription {
                 bytes,
             })
         };
-    crate::catalog_service::describe_with(base, &utc_today(), &mut fetch).unwrap()
+    crate::catalog_service::describe_with(base, None, &utc_today(), &mut fetch).unwrap()
 }
 
 #[test]
@@ -1279,7 +1279,7 @@ fn live_ogc_api_features_import() {
 fn live_wfs_import() {
     if live() {
         live_import(
-            "https://gs-stable.geo-solutions.it/geoserver/wfs",
+            "https://gs-stable.geo-solutions.it/geoserver/wfs?typeNames=topp:states",
             "topp:states",
             [-125.0, 24.0, -66.0, 50.0],
         );

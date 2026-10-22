@@ -195,6 +195,40 @@ fn service_wfs_describe_lists_the_feature_type_with_licence_check() {
     assert!(server.requests().iter().all(|r| r.method == "GET"));
 }
 
+/// A URL that names one collection describes only it: `?typeNames=` for a
+/// WFS, `/collections/{id}` for OGC API. Other query keys stay refused.
+#[test]
+fn service_named_collection_is_described_alone() {
+    assert_eq!(
+        service_target("https://example.org/wfs?SERVICE=WFS&typeNames=usa%3Astates").unwrap(),
+        ("https://example.org/wfs".into(), Some("usa:states".into()))
+    );
+    assert_eq!(
+        service_target("https://example.org/ogc/collections/lakes/items").unwrap(),
+        ("https://example.org/ogc".into(), Some("lakes".into()))
+    );
+    assert_eq!(
+        service_target("https://example.org/ogc/collections/lakes").unwrap(),
+        ("https://example.org/ogc".into(), Some("lakes".into()))
+    );
+    assert!(service_target("https://example.org/wfs?typeNames=a,b").is_err());
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let d = describe(&format!("{base}/collections/places")).unwrap();
+    assert_eq!(d.service_url, base);
+    assert_eq!(d.datasets.len(), 1);
+    // The coverage collection was not named, so it is not listed.
+    assert!(d.unsupported.is_empty(), "{:?}", d.unsupported);
+    let (_, code, message) = problem(describe(&format!("{base}/collections/nope")).unwrap_err());
+    assert_eq!(code, "missing_target");
+    assert!(message.contains("nope"), "{message}");
+    let server = FaultServer::start();
+    let wfs = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let d = describe(&format!("{wfs}?typeNames=fx:places")).unwrap();
+    assert_eq!(d.datasets.len(), 1);
+    assert_eq!(d.service_url, wfs);
+}
+
 #[test]
 fn service_wfs_1_1_0_is_refused() {
     let server = FaultServer::start();
@@ -343,9 +377,15 @@ fn service_catalog_add_replaces_the_same_service_and_keeps_others() {
     // Described again: replaced, not repeated.
     s.catalog_add_service(first.clone()).unwrap();
     assert_eq!(s.catalog().descriptors().count(), bundled + 2);
-    // A service with no datasets left drops its old ones.
+    // A collection the service no longer supports drops its old dataset.
     let mut emptied = first.clone();
     emptied.datasets.clear();
+    emptied
+        .unsupported
+        .push(carto_catalog::UnsupportedCollection {
+            name: "fx:places".into(),
+            reason: "gone".into(),
+        });
     s.catalog_add_service(emptied).unwrap();
     assert_eq!(s.catalog().descriptors().count(), bundled + 1);
     // Search finds a service descriptor offline; nothing goes in the document.
