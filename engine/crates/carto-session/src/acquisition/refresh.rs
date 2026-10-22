@@ -299,6 +299,9 @@ struct Live {
     style: serde_json::Value,
     label_overrides: BTreeMap<i64, LabelOverride>,
     snapshot: SourceSnapshot,
+    /// The layer's source record as read, which the apply's
+    /// [`SetLayerSource`] requires still to be the layer's.
+    record: Option<LayerSource>,
     key: FeatureKey,
 }
 
@@ -460,6 +463,7 @@ impl Session {
             style: serde_json::to_value(style)?,
             label_overrides: overrides.clone(),
             snapshot,
+            record: layer.source.clone(),
             key,
         })
     }
@@ -745,6 +749,7 @@ impl Session {
         let command = SetLayerSource::new(
             live.layer_id,
             candidate_table.clone(),
+            live.record.clone(),
             Some(source),
             overrides,
         );
