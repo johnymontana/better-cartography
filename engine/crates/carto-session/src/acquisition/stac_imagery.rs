@@ -698,6 +698,7 @@ impl RasterRunner for StacImageryRunner {
                     last_modified: probe.last_modified.clone(),
                     bbox: None,
                     pinned: None,
+                    item: None,
                     published_checksum: scene
                         .record
                         .assets

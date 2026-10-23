@@ -66,6 +66,13 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// This provider as the USGS 3DEP provider (#354), so a search's
+    /// selection can be added to it; `None` for every other provider.
+    #[doc(hidden)]
+    fn as_usgs(&self) -> Option<&crate::usgs::UsgsProvider> {
+        None
+    }
+
     /// Blockers specific to the family (tile caps, all-ocean areas); appended by the default plan.
     fn extra_blockers(&self, _descriptor: &DatasetDescriptor, _area: &Area) -> Vec<Blocker> {
         Vec::new()

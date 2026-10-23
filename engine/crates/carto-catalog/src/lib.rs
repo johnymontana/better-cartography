@@ -36,6 +36,7 @@ mod recipe;
 mod service;
 mod snapshot;
 mod stac;
+mod usgs;
 mod xyz;
 
 use schemars::JsonSchema;
@@ -75,9 +76,11 @@ pub use recipe::{
     fixture_recipe, recipe_plan_id,
 };
 pub use snapshot::{
-    Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset, SourceSnapshot,
+    AssetItem, Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset, SourceSnapshot,
 };
 pub use xyz::*;
+// USGS 3DEP through The National Map (#354).
+pub use usgs::*;
 // WFS 2.0.0 and OGC API Features service descriptors (#349).
 pub use service::*;
 // STAC collections and the imagery a plan asks of them (#347).
@@ -147,6 +150,7 @@ struct CatalogSchemas {
     scene_search: SceneSearch,
     scene_search_request: SceneSearchRequest,
     imagery_delivered: ImageryDelivered,
+    elevation_product_search: ElevationProductSearch,
 }
 
 /// `schemas/catalog.schema.json`: the draft 2020-12 JSON Schema whose

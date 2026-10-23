@@ -1,0 +1,110 @@
+//! Find elevation products for an area (#354): search The National Map for
+//! the USGS 3DEP files that cover the area, choose the newest publication
+//! of each 1° cell, and keep that selection as the dataset's release in
+//! this session's catalog, so `catalog.acquisition.preview` plans exactly
+//! those files and `catalog.acquisition.run` adds them as one Undo step.
+//!
+//! Searching contacts tnmaccess.nationalmap.gov, so the row has the
+//! `network` prerequisite and the policy asks first (`policy.download`).
+//! It is an inspection of the provider: nothing reaches the document and
+//! nothing becomes undoable. Refreshing a pinned map is not this row's: a
+//! newer product is added as a new layer and replaces an older DEM through
+//! `terrain.source.set` with `from_layer_id`.
+
+use super::prelude::*;
+
+const AREA_VALUES: &[&str] = &["map_extent", "current_view"];
+
+const ACCEPT_VALUES: &[&str] = &["metadata_missing", "vertical_reference_outside_conus"];
+
+const VIEW_EXTENT: Parameter = opt(
+    "view_extent",
+    ValueType::Json {
+        schema: "project.schema.json#/$defs/Bbox",
+    },
+    Unit::MapUnits,
+    "The current view's extent in map CRS units, as the app's host context reports it: required when area is current_view, refused otherwise.",
+);
+
+pub(super) const ROWS: &[Capability] = &[Capability {
+    id: "catalog.elevation_products.query",
+    version: 1,
+    domain: Domain::Catalog,
+    kind: Kind::Inspect,
+    summary: "Find USGS 3DEP elevation products for the area in The National Map: lists each product it returns (title, publication date, size, bounding box, native resolution, CRS), selects the newest publication of each 1° cell, lists older versions as superseded and anything of another resolution, host or format as excluded with the reason, and reports conflicts (missing metadata, outside NAVD88's area, mixed 1 m projects) the user must accept, and as a warning the 1° cells of the area no listed file covers (an add leaves them empty and its source record is partial). When every blocking conflict is accepted the selection becomes the dataset's pinned release, so catalog.acquisition.preview then plans exactly those files. Contacts tnmaccess.nationalmap.gov, so it asks first; nothing reaches the document. 1 m tiles are listed only; 1/9 arc-second, 2 arc-second and IFSAR are not supported.",
+    arguments: &[
+        arg(
+            "dataset_id",
+            ValueType::String,
+            Unit::None,
+            "usgs.3dep-1as, usgs.3dep-13as or usgs.3dep-1m, as catalog.dataset.query lists them.",
+        ),
+        arg(
+            "area",
+            ValueType::Enum {
+                values: AREA_VALUES,
+            },
+            Unit::None,
+            "map_extent: the document's view extent; current_view: a snapshot of view_extent, frozen now. Sent to The National Map as a lon/lat bounding box.",
+        ),
+        VIEW_EXTENT,
+        opt(
+            "accept",
+            ValueType::Array {
+                of: &ValueType::Enum {
+                    values: ACCEPT_VALUES,
+                },
+            },
+            Unit::None,
+            "Blocking conflicts the user accepts: metadata_missing (the release has no date), vertical_reference_outside_conus (recorded as unknown). mixed_projects cannot be accepted.",
+        ),
+    ],
+    result: ValueType::Json {
+        schema: "catalog.schema.json#/$defs/ElevationProductSearch",
+    },
+    availability: Availability::Implemented,
+    effect: Effect::Inspect,
+    prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Network],
+    cancellable: false,
+    undoable: false,
+    owner: "#354",
+    tests: &[
+        "catalog_elevation_products_query_matches_session_after_approval",
+        "catalog_elevation_products_query_unapproved_makes_no_request",
+        "tnm_query_pages_until_total",
+        "tnm_query_page_cap_refuses",
+        "tnm_query_empty_coverage_is_valid_empty",
+        "tnm_query_mixed_resolution_is_excluded_with_reason",
+        "tnm_query_newest_version_per_cell_selected",
+        "tnm_query_missing_metadata_needs_accept",
+        "tnm_query_1m_mixed_projects_listed_not_addable",
+        "tnm_query_error_array_and_malformed_fail",
+        "tnm_query_foreign_download_host_excluded",
+        "tnm_query_throttled_once_then_answers",
+        "tnm_get_retry_waits_and_inline_cap",
+        "usgs_add_is_one_undo_step_with_snapshot",
+        "usgs_coverage_gap_is_partial_and_named",
+        "usgs_newer_selection_replaces_dem_via_terrain_source_set",
+        "usgs_tetons_benchmark_known_points_and_units",
+        "three_dep_products_and_nad83_zones",
+        "catalog_cli_3dep_query_and_add_on_loopback",
+        "catalog_ffi_queries_elevation_products_off_lock",
+    ],
+    bindings: Bindings {
+        session: &[
+            "Session.catalog_query_elevation_products",
+            "Session.prepare_elevation_query",
+            "Session.catalog_add_elevation_products",
+            "Session.set_catalog_usgs_base_url",
+            "query_elevation_products",
+            "tnm_products_url",
+        ],
+        ffi: &[
+            "Engine.catalog_query_elevation_products",
+            "Engine.catalog_query_elevation_products_cancellable",
+            "Engine.set_catalog_usgs_base_url",
+        ],
+        cli: &["catalog 3dep query", "catalog 3dep add"],
+        native: &["CatalogElevationProductsSection"],
+    },
+}];

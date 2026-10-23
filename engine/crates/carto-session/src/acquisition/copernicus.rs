@@ -219,6 +219,7 @@ impl TerrainRunner for CopernicusRunner {
             assets,
             delivered_detail: Some(delivered_detail),
             no_tile: no_tile.iter().map(|&c| copernicus_tile_name(c)).collect(),
+            no_tile_why: "open ocean",
             transformations: Vec::new(),
             // Ocean cells are not missing data: the release has none there.
             completeness: Completeness::Complete,

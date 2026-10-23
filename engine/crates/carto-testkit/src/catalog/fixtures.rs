@@ -273,6 +273,14 @@ mod tests {
             "stac/items/signed.json",
             "stac/static/catalog.json",
             "stac/static/collection.json",
+            "tnm/products-1as-page-1.json",
+            "tnm/products-1as-page-2.json",
+            "tnm/products-mixed.json",
+            "tnm/products-missing.json",
+            "tnm/products-coastal.json",
+            "tnm/products-empty.json",
+            "tnm/products-error.json",
+            "raster/dem-4269-1as.tif",
         ];
         expected.sort();
         assert_eq!(names, expected);

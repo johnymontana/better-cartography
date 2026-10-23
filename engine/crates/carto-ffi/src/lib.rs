@@ -3589,3 +3589,6 @@ mod recipe;
 
 // Terrain source replace, relink, conflicts and offline, as JSON text (#318).
 mod terrain_source;
+
+// Find USGS 3DEP products in The National Map, as JSON text (#354).
+mod usgs;

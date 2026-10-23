@@ -106,6 +106,7 @@ pub fn overture_fixture_parts() -> Vec<ResolvedAsset> {
         }),
         pinned: None,
         published_checksum: None,
+        item: None,
     };
     vec![
         part(0, 68_220, [10.01, 50.01, 10.19, 50.07]),

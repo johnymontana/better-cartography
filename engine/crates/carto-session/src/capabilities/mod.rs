@@ -45,6 +45,7 @@ pub(crate) mod conformance;
 mod context;
 mod data;
 mod document;
+mod elevation;
 mod eval;
 mod export;
 #[cfg(test)]
@@ -537,6 +538,7 @@ pub fn manifest() -> &'static [Capability] {
             recipe::ROWS,
             service::ROWS,
             stac::ROWS,
+            elevation::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));
@@ -588,7 +590,8 @@ fn is_qualified(s: &str) -> bool {
 fn is_cli_path(s: &str) -> bool {
     !s.is_empty()
         && s.split(' ').all(|word| {
-            word.starts_with(|c: char| c.is_ascii_lowercase())
+            // A word may start with a digit: `carto catalog 3dep query` (#354).
+            word.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
                 && word
                     .chars()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')

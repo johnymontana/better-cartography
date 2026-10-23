@@ -179,6 +179,56 @@ OVERTURE_GAP = 32 * 1024
 OVERTURE_COLUMNS = ["id", "geometry", "bbox.xmin", "bbox.xmax", "bbox.ymin", "bbox.ymax",
                     "names.primary", "taxonomy.primary", "confidence"]
 
+# The National Map products search (#354): synthetic answers near 100 W
+# 40 N with fictional sources, in TNM's shape ({total, items, errors,
+# messages}); downloadURLs use the {{base}} placeholder. The 4269 raster is
+# served as every 1 arc-second file a test adds.
+TNM_ONE = "/StagedProducts/Elevation/1/TIFF/historical"
+TNM_THIRD = "/StagedProducts/Elevation/13/TIFF/historical"
+TNM_METRE = "/StagedProducts/Elevation/1m/Projects"
+TNM_EMPTY_MESSAGE = ("The offset is greater than the total number of results for this query. "
+                     "No items returned.")
+# 16 x 16 Float32 cells of 1/3600 degree in EPSG:4269 (NAD83), the north-west
+# corner at 100 W 40.5 N, inside the 1 degree cell n41w100.
+DEM_4269_ORIGIN = (-100.0, 40.5)
+DEM_4269_NODATA = -999999.0
+
+
+def tnm_cell(name):
+    """The bounding box TNM lists for a 1 degree cell: 6 cells of overlap."""
+    lat = int(name[1:3])
+    lon = -int(name[4:7])
+    margin = 6 / 3600
+    return {"minX": lon - margin, "maxX": lon + 1 + margin, "minY": lat - 1 - margin,
+            "maxY": lat + margin}
+
+
+def tnm_item(source_id, title, url, published, updated, size, box, **drop):
+    item = {
+        "sourceId": source_id, "title": title, "publicationDate": published,
+        "lastUpdated": updated, "sizeInBytes": size, "downloadURL": BASE_PLACEHOLDER + url,
+        "boundingBox": box, "format": "GeoTIFF",
+        "metaUrl": BASE_PLACEHOLDER + "/catalog/item/" + source_id,
+        "extent": "1 x 1 degree" if "/1m/" not in url else "10000 x 10000 meter",
+    }
+    for key in drop:
+        del item[key]
+    return item
+
+
+def tnm_one(source_id, cell, date, published, updated, size, **drop):
+    return tnm_item(source_id, f"USGS 1 Arc Second {cell} {date}",
+                    f"{TNM_ONE}/{cell}/USGS_1_{cell}_{date}.tif", published, updated, size,
+                    tnm_cell(cell), **drop)
+
+
+def tnm_page(total, items, errors=(), messages=None):
+    if messages is None:
+        messages = [f"Retrieved {total} item(s) Retrieved (1 through 50)"]
+    return (dumps({"total": total, "items": items, "errors": list(errors),
+                   "messages": messages}) + "\n").encode()
+
+
 # --- Expected facts: literals, never computed from the output --------------
 
 SPEC = {
@@ -544,6 +594,55 @@ SPEC = {
     "stac/bands/cloudy/B04.tif": {
         "kind": "raster", "crs": "EPSG:32632", "axis_order": "x_y",
         "expected": {'extent': [570000.0, 5538000.0, 580000.0, 5550000.0], 'nodata': 0.0, 'nodata_count': 1, 'value_range': [4001, 4119], 'data_type': 'uint16', 'scale': 0.0001, 'offset': -0.1, 'snapshot_id': 'sha256:11e4bd5e3977d0216c4c0da3c8c0cdf6092d4b62284bc938460cc25037268bed'},
+    },
+    # --- The National Map products search (#354) ------------------------------
+    "tnm/products-1as-page-1.json": {
+        "kind": "service", "crs": "EPSG:4269", "axis_order": "lon_lat",
+        "expected": {"total": 3, "items": ["fx1as0000000000000000002", "fx1as0000000000000000001"],
+                     "snapshot_id": "sha256:e0b26ffd852b17e642cb307b15832327e6ce23b15b2cb8c47e32f51236643363"},
+    },
+    "tnm/products-1as-page-2.json": {
+        "kind": "service", "crs": "EPSG:4269", "axis_order": "lon_lat",
+        "expected": {"total": 3, "items": ["fx1as0000000000000000003"],
+                     "snapshot_id": "sha256:3226b1cea41f2affb192bd3f7cd0ab8d809d905cfa7145e43514bd1ff22080ec"},
+    },
+    "tnm/products-mixed.json": {
+        "kind": "service", "crs": "EPSG:4269", "axis_order": "lon_lat",
+        "expected": {"total": 4, "items": ["fx1as0000000000000000011", "fx13as000000000000000012",
+                                           "fx1m00000000000000000013", "fx1m00000000000000000014"],
+                     "snapshot_id": "sha256:69f8963bfc3929b2eb2d8a03faa42da698f4eb394d4360fd61ac90e87d614ce5"},
+    },
+    "tnm/products-missing.json": {
+        "kind": "service", "crs": "EPSG:4269", "axis_order": "lon_lat",
+        "expected": {"total": 3, "items": ["fx1as0000000000000000021", "fx1as0000000000000000022",
+                                           "fx1as0000000000000000023"],
+                     "missing": {"fx1as0000000000000000021": "sizeInBytes",
+                                 "fx1as0000000000000000022": "publicationDate",
+                                 "fx1as0000000000000000023": "boundingBox"},
+                     "snapshot_id": "sha256:b7d780dd18203a936e0a9a7967a25cca01c6e5a77ecab59db159df205e636ad5"},
+    },
+    "tnm/products-coastal.json": {
+        "kind": "service", "crs": "EPSG:4269", "axis_order": "lon_lat",
+        "expected": {"total": 1, "items": ["fx1as0000000000000000031"],
+                     "snapshot_id": "sha256:e1f125b1f680d61e9bbfa41a8ac11a8ed6f740954cb522ec154a036dca04d1b5"},
+    },
+    "tnm/products-empty.json": {
+        "kind": "service", "crs": "EPSG:4269", "axis_order": "lon_lat",
+        "expected": {"total": 0, "items": [],
+                     "message": "The offset is greater than the total number of results for this query. No items returned.",
+                     "snapshot_id": "sha256:d72c2b5324c5622be7ab95504af80f0154156b57cf7739dd920d293322a3dbf9"},
+    },
+    "tnm/products-error.json": {
+        "kind": "service", "crs": "EPSG:4269", "axis_order": "lon_lat",
+        "expected": {"total": 0, "items": [], "errors": 1, "snapshot_id": "sha256:de26f4396317413f4564cb030a82bfe5aa78b95459f3673d5609acf861dcedfd"},
+    },
+    "raster/dem-4269-1as.tif": {
+        "kind": "raster", "crs": "EPSG:4269", "axis_order": "lon_lat",
+        "expected": {
+            "extent": [-100.0, 40.49555555555556, -99.99555555555555, 40.5], "nodata": -999999.0,
+            "nodata_count": 0, "value_range": [1500.0, 1665.0], "vertical_unit": "metre",
+            "snapshot_id": "sha256:9425d0835b6a307e2ef5c4ec3bfee2d7b9d1e4a17146041c8e26ff3e4bbe744d",
+        },
     },
 }
 
@@ -1344,6 +1443,83 @@ def stac_outputs():
         "stac/static/collection.json": stac_json(stac_collection(True)),
     })
     return files
+def dem_4269_1as():
+    values = [1500.0 + 10 * r + c for r in range(16) for c in range(16)]
+    # GTModelType geographic, RasterType PixelIsArea, GeographicType 4269.
+    geokeys = [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4269]
+    pixel = 1 / 3600
+    x0, y0 = DEM_4269_ORIGIN
+    return tiff(16, 16, values, [pixel, pixel, 0.0], [0.0, 0.0, 0.0, x0, y0, 0.0],
+                geokeys, "metre", nodata=DEM_4269_NODATA)
+
+
+def tnm_products_1as_page(index):
+    """Cell n41w100 in two dated versions, n41w101 in one; total 3 over two pages."""
+    size = len(dem_4269_1as())
+    items = [
+        tnm_one("fx1as0000000000000000002", "n41w100", "20240101", "2024-01-02",
+                "2024-02-01T10:00:00.000-07:00", size),
+        tnm_one("fx1as0000000000000000001", "n41w100", "20200101", "2020-01-02",
+                "2026-09-10T10:00:00.000-06:00", size),
+        tnm_one("fx1as0000000000000000003", "n41w101", "20220101", "2022-01-02",
+                "2022-03-01T10:00:00.000-07:00", size),
+    ]
+    return tnm_page(3, items[:2] if index == 1 else items[2:])
+
+
+def tnm_products_mixed():
+    size = len(dem_4269_1as())
+    metre = [
+        ("fx1m00000000000000000013", 14, 45, 449, "FX_ProjectA_2020", "2021-05-01",
+         {"minX": -100.06, "maxX": -99.94, "minY": 40.45, "maxY": 40.55}),
+        ("fx1m00000000000000000014", 13, 76, 449, "FX_ProjectB_2022", "2023-05-01",
+         {"minX": -102.1, "maxX": -101.98, "minY": 40.45, "maxY": 40.55}),
+    ]
+    items = [
+        tnm_one("fx1as0000000000000000011", "n41w100", "20240101", "2024-01-02",
+                "2024-02-01T10:00:00.000-07:00", size),
+        tnm_item("fx13as000000000000000012", "USGS 1/3 Arc Second n41w100 20240101",
+                 f"{TNM_THIRD}/n41w100/USGS_13_n41w100_20240101.tif", "2024-01-02",
+                 "2024-02-01T10:00:00.000-07:00", 415445573, tnm_cell("n41w100")),
+    ] + [
+        tnm_item(sid, f"USGS 1 Meter {zone} x{x}y{y} {project}",
+                 f"{TNM_METRE}/{project}/TIFF/USGS_1M_{zone}_x{x}y{y}_{project}.tif",
+                 published, published + "T10:00:00.000-06:00", 240000000, box)
+        for sid, zone, x, y, project, published, box in metre
+    ]
+    return tnm_page(len(items), items)
+
+
+def tnm_products_missing():
+    size = len(dem_4269_1as())
+    items = [
+        tnm_one("fx1as0000000000000000021", "n41w100", "20240101", "2024-01-02",
+                "2024-02-01T10:00:00.000-07:00", size, sizeInBytes=True),
+        tnm_one("fx1as0000000000000000022", "n41w101", "20240101", "2024-01-02",
+                "2024-02-01T10:00:00.000-07:00", size, publicationDate=True),
+        tnm_one("fx1as0000000000000000023", "n41w102", "20240101", "2024-01-02",
+                "2024-02-01T10:00:00.000-07:00", size, boundingBox=True),
+    ]
+    return tnm_page(len(items), items)
+
+
+def tnm_products_coastal():
+    """Only cell n41w100 is listed: an area reaching into n41w101 has a gap there."""
+    size = len(dem_4269_1as())
+    items = [
+        tnm_one("fx1as0000000000000000031", "n41w100", "20240101", "2024-01-02",
+                "2024-02-01T10:00:00.000-07:00", size),
+    ]
+    return tnm_page(len(items), items)
+
+
+def tnm_products_empty():
+    return tnm_page(0, [], messages=[TNM_EMPTY_MESSAGE])
+
+
+def tnm_products_error():
+    return tnm_page(0, [], errors=["[BadRequest] Value 'x' of property bbox must be numeric and "
+                                   "have at least four numbers"], messages=[])
 
 
 def outputs():
@@ -1378,6 +1554,16 @@ def outputs():
     for i in range(len(SERVICE_PLACES) // SERVICE_PAGE_SIZE):
         files[f"ogc/wfs-page-{i + 1}.json"] = wfs_page_json(i)
         files[f"ogc/wfs-page-{i + 1}.gml"] = wfs_page_gml(i)
+    files.update({
+        "tnm/products-1as-page-1.json": tnm_products_1as_page(1),
+        "tnm/products-1as-page-2.json": tnm_products_1as_page(2),
+        "tnm/products-mixed.json": tnm_products_mixed(),
+        "tnm/products-missing.json": tnm_products_missing(),
+        "tnm/products-coastal.json": tnm_products_coastal(),
+        "tnm/products-empty.json": tnm_products_empty(),
+        "tnm/products-error.json": tnm_products_error(),
+        "raster/dem-4269-1as.tif": dem_4269_1as(),
+    })
     for (z, x, y), height in TERRARIUM.items():
         files[f"tiles/terrarium/{z}/{x}/{y}.png"] = terrarium_png(height)
     files.update(stac_outputs())
@@ -1689,6 +1875,20 @@ def check_service(name, data, spec):
     """The facts of an ogc/ document, re-read with the standard library."""
     import xml.etree.ElementTree as ET
     expected = spec["expected"]
+    if name.startswith("tnm/"):
+        doc = json.loads(data)
+        require(sorted(doc) == ["errors", "items", "messages", "total"], name, "TNM keys")
+        require(doc["total"] == expected["total"], name, "total")
+        require([i["sourceId"] for i in doc["items"]] == expected["items"], name, "sourceIds")
+        require(len(doc["errors"]) == expected.get("errors", 0), name, "errors")
+        if "message" in expected:
+            require(doc["messages"] == [expected["message"]], name, "message")
+        for source_id, field in expected.get("missing", {}).items():
+            item = [i for i in doc["items"] if i["sourceId"] == source_id][0]
+            require(field not in item, name, f"{source_id} lacks {field}")
+        for item in doc["items"]:
+            require(item["downloadURL"].startswith(BASE_PLACEHOLDER), name, "{{base}} URL")
+        return
     if name.endswith(".json"):
         doc = json.loads(data)
         if "title" in expected:

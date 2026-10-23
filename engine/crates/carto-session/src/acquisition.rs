@@ -96,6 +96,9 @@ mod terrain_tiles;
 mod terrain_tiles_tests;
 #[cfg(test)]
 mod tests;
+mod usgs_3dep;
+#[cfg(test)]
+mod usgs_3dep_tests;
 
 pub use offline::{
     OFFLINE_OPERATION, OfflineOutcome, OfflineSnapshot, PinnedAssetReport, PreparedOffline,
@@ -123,6 +126,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "ogc-features",
     "wfs",
     "stac",
+    "usgs",
 ];
 
 /// The terrain import budget of an elevation acquisition (as
@@ -395,6 +399,7 @@ fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
         "copernicus" => "#353",
         "aws" => "#352",
         "stac" => "#347",
+        "usgs" => "#354",
         _ if stages.contains(&Stage::ReadFooters) => "#340",
         _ if stages.contains(&Stage::ListTiles) => "#353",
         _ => "#58",
@@ -431,6 +436,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
+        "usgs" => Runner::Terrain(&usgs_3dep::ThreeDepRunner),
         _ if descriptor.xyz.is_some() => Runner::Terrain(&terrain_tiles::TerrainTilesRunner),
         _ => Runner::Vector(&pinned_files::PinnedFilesRunner),
     };
@@ -761,7 +767,14 @@ impl Session {
     /// (refused when there is none), at the map's scale now; its sources
     /// are the tiles, filled in after the download.
     fn terrain_spec(&self, plan: &AcquisitionPlan) -> Result<TerrainImportSpec, SessionError> {
-        let crs = terrain::processing_crs_for(&plan.area.bounds).ok_or_else(|| {
+        // 3DEP files are NAD83 lon/lat: a NAD83 UTM zone needs no datum
+        // shift (#354); every other source is WGS 84.
+        let crs = if plan.provider_id == carto_catalog::USGS_PROVIDER_ID {
+            carto_catalog::nad83_utm_crs_for(&plan.area.bounds)
+        } else {
+            terrain::processing_crs_for(&plan.area.bounds)
+        };
+        let crs = crs.ok_or_else(|| {
             problem(
                 "/plan/area",
                 "unsupported",

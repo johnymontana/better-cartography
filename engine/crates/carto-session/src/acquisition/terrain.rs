@@ -70,8 +70,13 @@ pub(crate) struct TerrainDelivered {
     pub delivered_detail: Option<String>,
     /// Tile names the source does not have (ocean / absent zoom tiles).
     pub no_tile: Vec<String>,
+    /// Why the source has no tile there, as the snapshot's transformation
+    /// says it (`open ocean` for Copernicus).
+    pub no_tile_why: &'static str,
     pub transformations: Vec<String>,
-    /// Non-Complete is refused at clip_write, as for vectors.
+    /// Unknown is refused at clip_write, as for vectors. Partial is kept
+    /// deliberately (CAT-05A) only when the runner names the empty cells in
+    /// `no_tile`.
     pub completeness: Completeness,
     /// None for GeoTIFF (#353); Some(Terrarium) for #352.
     pub encoding: Option<TerrainEncoding>,
@@ -128,7 +133,9 @@ pub(crate) fn prepare_terrain_working_copy(
     delivered: TerrainDelivered,
     cx: &StageContext<'_>,
 ) -> Result<(PreparedTerrainImport, SourceSnapshot), SessionError> {
-    if delivered.completeness != Completeness::Complete {
+    let kept_partial = matches!(delivered.completeness, Completeness::Partial { .. })
+        && !delivered.no_tile.is_empty();
+    if delivered.completeness != Completeness::Complete && !kept_partial {
         return Err(verify("the delivered data is incomplete; nothing is added"));
     }
     if delivered.encoding.is_some() {
@@ -264,9 +271,10 @@ pub(crate) fn prepare_terrain_working_copy(
     }
     if !delivered.no_tile.is_empty() {
         transformations.push(format!(
-            "no tile in release {} for {} (open ocean; left empty)",
+            "no tile in release {} for {} ({}; left empty)",
             plan.release.id,
-            delivered.no_tile.join(", ")
+            delivered.no_tile.join(", "),
+            delivered.no_tile_why
         ));
     }
     transformations.extend(delivered.transformations);

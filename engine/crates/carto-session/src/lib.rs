@@ -1656,6 +1656,10 @@ pub struct Session {
     /// The staged catalog refresh preview (#360): one per session, a newer
     /// one replaces it, applying takes it.
     staged_refresh: Option<Box<acquisition::PreparedRefresh>>,
+    /// The National Map products URL the USGS search reads (#354); `None`:
+    /// [`carto_catalog::TNM_PRODUCTS_URL`]. Set only by
+    /// `set_catalog_usgs_base_url` (tests, the CLI's hidden flag).
+    tnm_api_url: Option<String>,
 }
 
 impl Session {
@@ -1725,6 +1729,7 @@ impl Session {
             credential_store: None,
             scene_searches: Default::default(),
             staged_refresh: None,
+            tnm_api_url: None,
         }
     }
 
@@ -1823,6 +1828,9 @@ impl Session {
         }
         if replacement.scene_searches.is_empty() {
             replacement.scene_searches = self.scene_searches.clone();
+        }
+        if replacement.tnm_api_url.is_none() {
+            replacement.tnm_api_url = self.tnm_api_url.clone();
         }
         let same_document = replacement.document_id() == self.document_id();
         replacement.set_change_origin(self.change_origin());
@@ -11560,6 +11568,14 @@ pub use carto_catalog::{
 pub use stac::{
     AssetSelectionError, AssetSelector, BandWant, ItemSearch, PreparedSceneSearch, SceneFilters,
     SearchTraversal, scene_candidate, stac_search,
+};
+// USGS 3DEP: find products in The National Map for an area (#354).
+mod tnm;
+pub use carto_catalog::{
+    ElevationCandidate, ElevationProductSearch, ExcludedProduct, SelectionConflict, TnmSelection,
+};
+pub use tnm::{
+    ElevationProductQuery, PreparedElevationQuery, query_elevation_products, tnm_products_url,
 };
 // Add to Map as a cancellable network job (#336).
 mod acquisition;

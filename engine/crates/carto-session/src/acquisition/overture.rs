@@ -306,6 +306,7 @@ impl AcquisitionRunner for OvertureRunner {
                 bbox: p.bbox,
                 pinned: None,
                 published_checksum: None,
+                item: None,
             })
             .collect();
         Ok(Delivered {

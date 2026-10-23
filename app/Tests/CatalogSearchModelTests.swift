@@ -212,7 +212,11 @@ struct CatalogSearchModelTests {
         #expect(all == model.page?.hits.map(\.datasetId))
         #expect(model.overtureProducts.contains { $0.product == "buildings" })
         model.collection = .elevation
-        #expect(Set(model.visibleHits.map(\.datasetId)) == ["aws.terrain-tiles", "copernicus.glo-30"])
+        #expect(Set(model.visibleHits.map(\.datasetId)) == [
+            "aws.terrain-tiles", "copernicus.glo-30",
+            // #354: USGS 3DEP through The National Map.
+            "usgs.3dep-13as", "usgs.3dep-1as", "usgs.3dep-1as-tetons", "usgs.3dep-1m",
+        ])
         model.collection = .naturalEarth
         #expect(model.visibleHits.allSatisfy { $0.datasetId.hasPrefix("natural-earth.") } && !model.visibleHits.isEmpty)
         model.collection = .overture(product: "places")

@@ -366,6 +366,9 @@ struct CatalogResolvedAsset: Codable, Equatable, Sendable {
     var sha256: String?
     var etag: String?
     var lastModified: String?
+    /// The provider's item (a The National Map product, #354); `nil` when
+    /// the provider lists none.
+    var item: CatalogAssetItem?
 }
 
 /// One bundled dataset, as `catalog_describe` returns it.

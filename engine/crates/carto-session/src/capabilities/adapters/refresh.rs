@@ -259,6 +259,7 @@ mod tests {
                 bbox: None,
                 pinned: None,
                 published_checksum: None,
+                item: None,
             }],
             None,
         );

@@ -372,6 +372,29 @@
       "kind": "raster",
       "sha256": "2aec49c6936979d649f8811949a25bbe57ac725810922ead74d5bf445e8e14aa"
     },
+    "raster/dem-4269-1as.tif": {
+      "axis_order": "lon_lat",
+      "bytes": 1438,
+      "crs": "EPSG:4269",
+      "expected": {
+        "extent": [
+          -100.0,
+          40.49555555555556,
+          -99.99555555555555,
+          40.5
+        ],
+        "nodata": -999999.0,
+        "nodata_count": 0,
+        "snapshot_id": "sha256:9425d0835b6a307e2ef5c4ec3bfee2d7b9d1e4a17146041c8e26ff3e4bbe744d",
+        "value_range": [
+          1500.0,
+          1665.0
+        ],
+        "vertical_unit": "metre"
+      },
+      "kind": "raster",
+      "sha256": "9425d0835b6a307e2ef5c4ec3bfee2d7b9d1e4a17146041c8e26ff3e4bbe744d"
+    },
     "raster/dem-nodata.tif": {
       "axis_order": "lon_lat",
       "bytes": 668,
@@ -1043,6 +1066,113 @@
       },
       "kind": "tile",
       "sha256": "12ffe8b7a226ebf8c4e458b69167e925262fec434d11cf617750c9168ff3afc5"
+    },
+    "tnm/products-1as-page-1.json": {
+      "axis_order": "lon_lat",
+      "bytes": 1110,
+      "crs": "EPSG:4269",
+      "expected": {
+        "items": [
+          "fx1as0000000000000000002",
+          "fx1as0000000000000000001"
+        ],
+        "snapshot_id": "sha256:e0b26ffd852b17e642cb307b15832327e6ce23b15b2cb8c47e32f51236643363",
+        "total": 3
+      },
+      "kind": "service",
+      "sha256": "e0b26ffd852b17e642cb307b15832327e6ce23b15b2cb8c47e32f51236643363"
+    },
+    "tnm/products-1as-page-2.json": {
+      "axis_order": "lon_lat",
+      "bytes": 602,
+      "crs": "EPSG:4269",
+      "expected": {
+        "items": [
+          "fx1as0000000000000000003"
+        ],
+        "snapshot_id": "sha256:3226b1cea41f2affb192bd3f7cd0ab8d809d905cfa7145e43514bd1ff22080ec",
+        "total": 3
+      },
+      "kind": "service",
+      "sha256": "3226b1cea41f2affb192bd3f7cd0ab8d809d905cfa7145e43514bd1ff22080ec"
+    },
+    "tnm/products-coastal.json": {
+      "axis_order": "lon_lat",
+      "bytes": 602,
+      "crs": "EPSG:4269",
+      "expected": {
+        "items": [
+          "fx1as0000000000000000031"
+        ],
+        "snapshot_id": "sha256:e1f125b1f680d61e9bbfa41a8ac11a8ed6f740954cb522ec154a036dca04d1b5",
+        "total": 1
+      },
+      "kind": "service",
+      "sha256": "e1f125b1f680d61e9bbfa41a8ac11a8ed6f740954cb522ec154a036dca04d1b5"
+    },
+    "tnm/products-empty.json": {
+      "axis_order": "lon_lat",
+      "bytes": 140,
+      "crs": "EPSG:4269",
+      "expected": {
+        "items": [],
+        "message": "The offset is greater than the total number of results for this query. No items returned.",
+        "snapshot_id": "sha256:d72c2b5324c5622be7ab95504af80f0154156b57cf7739dd920d293322a3dbf9",
+        "total": 0
+      },
+      "kind": "service",
+      "sha256": "d72c2b5324c5622be7ab95504af80f0154156b57cf7739dd920d293322a3dbf9"
+    },
+    "tnm/products-error.json": {
+      "axis_order": "lon_lat",
+      "bytes": 137,
+      "crs": "EPSG:4269",
+      "expected": {
+        "errors": 1,
+        "items": [],
+        "snapshot_id": "sha256:de26f4396317413f4564cb030a82bfe5aa78b95459f3673d5609acf861dcedfd",
+        "total": 0
+      },
+      "kind": "service",
+      "sha256": "de26f4396317413f4564cb030a82bfe5aa78b95459f3673d5609acf861dcedfd"
+    },
+    "tnm/products-missing.json": {
+      "axis_order": "lon_lat",
+      "bytes": 1447,
+      "crs": "EPSG:4269",
+      "expected": {
+        "items": [
+          "fx1as0000000000000000021",
+          "fx1as0000000000000000022",
+          "fx1as0000000000000000023"
+        ],
+        "missing": {
+          "fx1as0000000000000000021": "sizeInBytes",
+          "fx1as0000000000000000022": "publicationDate",
+          "fx1as0000000000000000023": "boundingBox"
+        },
+        "snapshot_id": "sha256:b7d780dd18203a936e0a9a7967a25cca01c6e5a77ecab59db159df205e636ad5",
+        "total": 3
+      },
+      "kind": "service",
+      "sha256": "b7d780dd18203a936e0a9a7967a25cca01c6e5a77ecab59db159df205e636ad5"
+    },
+    "tnm/products-mixed.json": {
+      "axis_order": "lon_lat",
+      "bytes": 2111,
+      "crs": "EPSG:4269",
+      "expected": {
+        "items": [
+          "fx1as0000000000000000011",
+          "fx13as000000000000000012",
+          "fx1m00000000000000000013",
+          "fx1m00000000000000000014"
+        ],
+        "snapshot_id": "sha256:69f8963bfc3929b2eb2d8a03faa42da698f4eb394d4360fd61ac90e87d614ce5",
+        "total": 4
+      },
+      "kind": "service",
+      "sha256": "69f8963bfc3929b2eb2d8a03faa42da698f4eb394d4360fd61ac90e87d614ce5"
     },
     "vector/dateline.geojson": {
       "axis_order": "lon_lat",
