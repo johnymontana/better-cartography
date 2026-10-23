@@ -84,6 +84,9 @@
     },
     "elevation_product_search": {
       "$ref": "#/$defs/ElevationProductSearch"
+    },
+    "ogc_imagery_request": {
+      "$ref": "#/$defs/OgcImageryRequest"
     }
   },
   "required": [
@@ -113,7 +116,8 @@
     "scene_search",
     "scene_search_request",
     "imagery_delivered",
-    "elevation_product_search"
+    "elevation_product_search",
+    "ogc_imagery_request"
   ],
   "$defs": {
     "DescriptorBundle": {
@@ -1033,6 +1037,17 @@
               "type": "null"
             }
           ]
+        },
+        "ogc_imagery": {
+          "description": "What a WMS or WMTS layer offers (#348); `None` for feature services.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OgcImageryLayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1067,6 +1082,16 @@
           "description": "A STAC API (Item Search) or static catalog of imagery (#347).",
           "type": "string",
           "const": "stac"
+        },
+        {
+          "description": "WMS 1.1.1 or 1.3.0 map imagery (#348).",
+          "type": "string",
+          "const": "wms"
+        },
+        {
+          "description": "WMTS 1.0.0 map tiles (#348).",
+          "type": "string",
+          "const": "wmts"
         }
       ]
     },
@@ -1351,6 +1376,427 @@
         "offset"
       ]
     },
+    "OgcImageryLayer": {
+      "description": "What one WMS or WMTS layer offers, recorded on its descriptor's\n`service.ogc_imagery`.",
+      "type": "object",
+      "properties": {
+        "layer": {
+          "description": "The WMS layer Name or WMTS layer Identifier.",
+          "type": "string"
+        },
+        "crs": {
+          "description": "WMS: the CRSs this build reads (inherited ones included). WMTS: the\nCRS of each linked matrix set.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImageryCrs"
+          }
+        },
+        "unsupported_crs": {
+          "description": "Advertised CRSs this build refuses (AUTO:, compound, unknown).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "formats": {
+          "description": "`image/png` or `image/jpeg` formats as advertised.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "styles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImageryStyle"
+          }
+        },
+        "dimensions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImageryDimension"
+          }
+        },
+        "max_width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "max_height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "opaque": {
+          "type": "boolean"
+        },
+        "min_scale_denominator": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "max_scale_denominator": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "attribution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageryAttribution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "access_constraints": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fees": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "get_map_url": {
+          "description": "WMS GetMap URL, without a query, on the service's own authority.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tile_matrix_sets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TileMatrixSetFacts"
+          }
+        },
+        "resource_urls": {
+          "description": "WMTS `ResourceURL resourceType=\"tile\"` templates in PNG or JPEG, on\nthe service's authority, each with the format it serves.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImageryResourceUrl"
+          }
+        },
+        "get_tile_url": {
+          "description": "WMTS KVP GetTile URL, without a query, same authority.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "crs",
+        "unsupported_crs",
+        "formats",
+        "styles",
+        "dimensions",
+        "opaque",
+        "tile_matrix_sets",
+        "resource_urls"
+      ]
+    },
+    "ImageryCrs": {
+      "description": "A CRS a layer or tile matrix set offers.",
+      "type": "object",
+      "properties": {
+        "identifier": {
+          "description": "As advertised (`EPSG:4326`, `CRS:84`, `urn:ogc:def:crs:EPSG::2056`).",
+          "type": "string"
+        },
+        "code": {
+          "description": "`EPSG:2056`, or `OGC:CRS84`.",
+          "type": "string"
+        },
+        "axis_order": {
+          "$ref": "#/$defs/ImageryAxisOrder"
+        },
+        "unit": {
+          "description": "`metre`, `degree`, …",
+          "type": "string"
+        },
+        "metres_per_unit": {
+          "type": "number",
+          "format": "double"
+        },
+        "bbox": {
+          "description": "The layer's bounding box in this CRS, `[minx, miny, maxx, maxy]`\nwith x east and y north, when the capabilities give one.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "identifier",
+        "code",
+        "axis_order",
+        "unit",
+        "metres_per_unit"
+      ]
+    },
+    "ImageryAxisOrder": {
+      "description": "Which axis a CRS's coordinates name first, as its authority defines it.",
+      "type": "string",
+      "enum": [
+        "east_north",
+        "north_east"
+      ]
+    },
+    "ImageryStyle": {
+      "description": "A named style.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "legend_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_default": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "is_default"
+      ]
+    },
+    "ImageryDimension": {
+      "description": "A WMS or WMTS dimension (time, elevation, or another, lower-cased).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "units": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "default": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extent": {
+          "description": "As written: a list (`a,b,c`), intervals (`start/end/period`) or both.",
+          "type": "string"
+        },
+        "multiple_values": {
+          "type": "boolean"
+        },
+        "nearest_value": {
+          "type": "boolean"
+        },
+        "current": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "extent",
+        "multiple_values",
+        "nearest_value",
+        "current"
+      ]
+    },
+    "ImageryAttribution": {
+      "description": "What the capabilities say a map must credit.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logo_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "TileMatrixSetFacts": {
+      "description": "A WMTS TileMatrixSet a layer links to.",
+      "type": "object",
+      "properties": {
+        "identifier": {
+          "type": "string"
+        },
+        "crs": {
+          "$ref": "#/$defs/ImageryCrs"
+        },
+        "well_known_scale_set": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "matrices": {
+          "description": "Coarsest first, as the capabilities list them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TileMatrix"
+          }
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TileMatrixLimits"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "identifier",
+        "crs",
+        "matrices",
+        "limits"
+      ]
+    },
+    "TileMatrix": {
+      "description": "One WMTS TileMatrix, its corner normalised to x (east), y (north).",
+      "type": "object",
+      "properties": {
+        "identifier": {
+          "type": "string"
+        },
+        "scale_denominator": {
+          "type": "number",
+          "format": "double"
+        },
+        "cell_size": {
+          "description": "CRS units per pixel: `scale_denominator · 0.00028 / metres_per_unit`.",
+          "type": "number",
+          "format": "double"
+        },
+        "top_left": {
+          "description": "`[x, y]` of the matrix's top-left corner.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "tile_width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "tile_height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "matrix_width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "matrix_height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "identifier",
+        "scale_denominator",
+        "cell_size",
+        "top_left",
+        "tile_width",
+        "tile_height",
+        "matrix_width",
+        "matrix_height"
+      ]
+    },
+    "TileMatrixLimits": {
+      "description": "The tiles a layer has in one matrix (`TileMatrixSetLimits`).",
+      "type": "object",
+      "properties": {
+        "tile_matrix": {
+          "type": "string"
+        },
+        "min_row": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "max_row": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "min_col": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "max_col": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "tile_matrix",
+        "min_row",
+        "max_row",
+        "min_col",
+        "max_col"
+      ]
+    },
     "ImageryResourceUrl": {
       "description": "A WMTS `ResourceURL resourceType=\"tile\"`: the format its tiles are in\nand the template, on the service's authority.",
       "type": "object",
@@ -1554,6 +2000,17 @@
             }
           ],
           "default": null
+        },
+        "ogc_imagery": {
+          "description": "WMS/WMTS options (#348): style, CRS, format, dimensions, resolution,\ntile matrix set, transparency, storage, keep_partial; refused for\nother datasets.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OgcImageryRequest"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1880,6 +2337,97 @@
         "band_index"
       ]
     },
+    "OgcImageryRequest": {
+      "description": "What a plan request asks of a WMS or WMTS layer; every field optional.",
+      "type": "object",
+      "properties": {
+        "style": {
+          "description": "A style name the layer lists; `\"\"` asks for the service default.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "crs": {
+          "description": "A CRS identifier the layer lists, as advertised or as `EPSG:n`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "format": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "time": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "elevation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "resolution": {
+          "description": "CRS units per pixel.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "tile_matrix_set": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "transparent": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "storage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OgcImageryStorageMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "keep_partial": {
+          "description": "Publish a result with missing tiles, naming them, instead of failing.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "OgcImageryStorageMode": {
+      "description": "Store a copy of the service's image, or link to the service.",
+      "type": "string",
+      "enum": [
+        "materialize",
+        "live"
+      ]
+    },
     "AcquisitionPlan": {
       "description": "A prepared plan. `acquirable == blockers.is_empty()`.",
       "type": "object",
@@ -1974,6 +2522,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/ServiceOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ogc_imagery": {
+          "description": "The resolved WMS/WMTS request (#348); part of the plan id when\npresent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OgcImageryPlan"
             },
             {
               "type": "null"
@@ -2406,6 +2965,17 @@
               "type": "null"
             }
           ]
+        },
+        "ogc_imagery": {
+          "description": "The WMS/WMTS request identity and what it delivered (#348).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OgcImageryDelivery"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -2573,6 +3143,84 @@
         "width",
         "height",
         "lonlat"
+      ]
+    },
+    "OgcImageryDelivery": {
+      "description": "What an imagery job delivered, recorded on the source snapshot.",
+      "type": "object",
+      "properties": {
+        "plan": {
+          "$ref": "#/$defs/OgcImageryPlan"
+        },
+        "request_count": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "delivered_pixel_size": {
+          "description": "`[dx, dy]` in CRS units per pixel of the stored image.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "missing_tiles": {
+          "description": "`TileMatrix 12 row 5 col 7` or `GetMap chunk x 0 y 256` per gap.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "attribution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageryAttribution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "access_constraints": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fees": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plan",
+        "request_count",
+        "bytes",
+        "delivered_pixel_size",
+        "width",
+        "height",
+        "missing_tiles"
       ]
     },
     "SearchRequest": {

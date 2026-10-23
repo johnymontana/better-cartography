@@ -475,7 +475,11 @@ fn service_image_is_one_raster_layer_one_undo_step_with_request_identity() {
         panic!("a managed file: {source:?}")
     };
     assert!(managed.path.starts_with("assets/rasters/") && managed.path.ends_with(".tif"));
-    let info = carto_data::raster_info(path).unwrap();
+    // #347's rule: the layer names the package path; the store's copy is
+    // found through the managed-raster registry.
+    assert_eq!(path, &std::path::PathBuf::from(&managed.path));
+    let path = carto_data::xyz::raster_file_path(source, None).unwrap();
+    let info = carto_data::raster_info(&path).unwrap();
     assert_eq!((info.width, info.height, info.bands), (250, 125, 4));
     assert_eq!(
         info.geo_transform.unwrap(),
@@ -706,14 +710,50 @@ fn missing_tile_fails_without_keep_partial_and_is_named() {
     assert_eq!(failure.code(), "verify");
 }
 
+/// #731: with `keep_partial`, a result where every tile is missing is
+/// refused as empty, never published as a fully transparent `Partial`.
 #[test]
-fn keep_partial_publishes_partial_named() {
+fn keep_partial_refuses_an_all_missing_result_as_empty() {
     let server = FaultServer::start();
     let (base, d) = serve_wmts(&server);
     let (mut s, id) = planned_session("EPSG:2056", lv95(), d, "fx:relief", true);
     let plan = wmts_lv95_plan(&s, &id, true);
     let i = plan.ogc_imagery.clone().unwrap();
     let tiles = tiles_of(&base, &i);
+    for (_, _, url) in &tiles {
+        server.script(
+            &route(url),
+            vec![Fault::Status {
+                code: 404,
+                body: Vec::new(),
+                headers: Vec::new(),
+            }],
+        );
+    }
+    let failure = fails(
+        &mut s,
+        plan,
+        &format!(
+            "the service returned no image for the area ({} of {} tiles",
+            tiles.len(),
+            tiles.len()
+        ),
+    );
+    assert_eq!(failure.code(), "verify");
+}
+
+#[test]
+fn keep_partial_publishes_partial_named() {
+    let server = FaultServer::start();
+    let (base, d) = serve_wmts(&server);
+    // Wider than lv95(): two tiles go missing and at least one arrives, so
+    // the result is partial, not empty (#731: an empty one is refused).
+    let area = Bbox::new(2_600_000.0, 1_199_000.0, 2_606_000.0, 1_200_000.0);
+    let (mut s, id) = planned_session("EPSG:2056", area, d, "fx:relief", true);
+    let plan = wmts_lv95_plan(&s, &id, true);
+    let i = plan.ogc_imagery.clone().unwrap();
+    let tiles = tiles_of(&base, &i);
+    assert!(tiles.len() > 2, "{tiles:?}");
     for (_, _, url) in &tiles {
         server.set_resource(&route(url), png(read("ogc-imagery/tile-256.png")));
     }
@@ -1200,13 +1240,13 @@ fn stored_rgba(s: &Session, id: &str, crs: &str) -> (carto_data::RasterInfo, Vec
         panic!("a raster layer")
     };
     let carto_core::RasterSource::File {
-        path,
-        managed: Some(_),
+        managed: Some(_), ..
     } = source
     else {
         panic!("a managed file: {source:?}")
     };
-    let reader = carto_data::RasterReader::open(path).unwrap();
+    let path = carto_data::xyz::raster_file_path(source, None).unwrap();
+    let reader = carto_data::RasterReader::open(&path).unwrap();
     let info = reader.info().clone();
     let gt = info.geo_transform.unwrap();
     let extent = Bbox::new(

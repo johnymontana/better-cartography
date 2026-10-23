@@ -219,6 +219,7 @@ pub(crate) fn run(
                     credential: CredentialRef::None,
                     zoom: None,
                     service_options: None,
+                    ogc_imagery: None,
                 })
                 .context("planning an acquisition")?;
             // The shared `catalog add` path runs the plan exactly, in this

@@ -514,6 +514,7 @@ pub(crate) fn request(id: &str, imagery: Option<OgcImageryRequest>) -> PlanReque
         credential: CredentialRef::None,
         zoom: None,
         ogc_imagery: imagery,
+        service_options: None,
     }
 }
 

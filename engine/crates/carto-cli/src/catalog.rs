@@ -109,6 +109,7 @@ pub(crate) enum CatalogAction {
         licence: Box<ServiceLicenceArgs>,
         #[command(flatten)]
         stac: Box<StacArgs>,
+        #[command(flatten)]
         imagery: Box<ImageryArgs>,
     },
     /// Add to Map: run an acquisition plan as a cancellable network job and
@@ -196,6 +197,7 @@ pub(crate) enum CatalogAction {
         licence: Box<ServiceLicenceArgs>,
         #[command(flatten)]
         stac: Box<StacArgs>,
+        #[command(flatten)]
         imagery: Box<ImageryArgs>,
     },
     /// The source record of a layer added from the catalog (#57): `layer`,

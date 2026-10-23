@@ -18,12 +18,23 @@
 //!
 //! The composite is a package file, so the layer works offline after save
 //! and renders before it from the store (`carto_data::xyz::managed_raster_path`).
+//!
+//! Two additions for #348, neither changing the stored path above:
+//!
+//! - A runner may accept a `Partial` delivery
+//!   ([`RasterRunner::accepts_partial`], `false` by default): WMS/WMTS
+//!   when the plan's `keep_partial` is set. Everything else stays refused.
+//! - A live link ([`RasterLinkRunner`]): a runner that stores nothing
+//!   delivers a [`RasterSource::OgcService`]; [`prepare_raster_link`]
+//!   checks it and records the snapshot, and [`commit_raster_link`] adds
+//!   the layer as one Undo step "Add “<name>”", as above but with no
+//!   managed file.
 
 use std::path::{Path, PathBuf};
 
 use carto_catalog::{
     AcquisitionPlan, Completeness, DatasetDescriptor, GeographicBounds, ImageryDelivered,
-    ResolvedAsset, SourceSnapshot, Stage,
+    OgcImageryDelivery, ResolvedAsset, SourceSnapshot, Stage,
 };
 use carto_core::command::{AddLayer, SetView};
 use carto_core::terrain::ManagedTerrainFile;
@@ -51,6 +62,12 @@ pub(crate) trait RasterRunner: Send + Sync {
         descriptor: &DatasetDescriptor,
         cx: &mut StageContext<'_>,
     ) -> Result<RasterDelivered, SessionError>;
+    /// Whether `plan` asked to publish a `Partial` delivery (#348's
+    /// `keep_partial`); `false` unless a runner says otherwise, so a
+    /// non-complete delivery is refused.
+    fn accepts_partial(&self, _plan: &AcquisitionPlan) -> bool {
+        false
+    }
 }
 
 /// What a raster runner delivered.
@@ -63,10 +80,14 @@ pub(crate) struct RasterDelivered {
     pub delivered_detail: Option<String>,
     pub delivered_area: GeographicBounds,
     pub transformations: Vec<String>,
-    /// Anything but `Complete` is refused.
+    /// Anything but `Complete` is refused, except `Partial` when the
+    /// runner [accepts it](RasterRunner::accepts_partial) for the plan.
     pub completeness: Completeness,
     pub style: RasterStyle,
+    /// A STAC composite's scenes, rule, stretch and grid (#347).
     pub imagery: Option<ImageryDelivered>,
+    /// A WMS/WMTS image's request identity and what it delivered (#348).
+    pub ogc_imagery: Option<OgcImageryDelivery>,
 }
 
 /// A verified composite installed in a private store, not yet published.
@@ -86,17 +107,23 @@ fn verify(reason: impl Into<String>) -> SessionError {
 }
 
 /// Check, hash and install `delivered`'s GeoTIFF (`clip_write`'s end) and
-/// record the snapshot; see the module documentation.
+/// record the snapshot; see the module documentation. `accept_partial` is
+/// the runner's [`RasterRunner::accepts_partial`] for the plan.
 pub(crate) fn prepare_raster_working_copy(
     plan: &AcquisitionPlan,
     descriptor: &DatasetDescriptor,
     delivered: RasterDelivered,
+    accept_partial: bool,
     cx: &StageContext<'_>,
 ) -> Result<(PreparedRasterAcquisition, SourceSnapshot), SessionError> {
-    if delivered.completeness != Completeness::Complete {
-        return Err(verify(
-            "the delivered imagery is incomplete; nothing is added",
-        ));
+    match &delivered.completeness {
+        Completeness::Complete => {}
+        Completeness::Partial { .. } if accept_partial => {}
+        _ => {
+            return Err(verify(
+                "the delivered imagery is incomplete; nothing is added",
+            ));
+        }
     }
     if !matches!(delivered.bands, 3 | 4) {
         return Err(verify(format!(
@@ -161,6 +188,7 @@ pub(crate) fn prepare_raster_working_copy(
         retrieved_on: utc_today(),
         credential: plan.credential.clone(),
         imagery: delivered.imagery,
+        ogc_imagery: delivered.ogc_imagery,
     };
     Ok((
         PreparedRasterAcquisition {
@@ -218,22 +246,7 @@ pub(crate) fn commit_raster_acquisition(
         snapshot: serde_json::to_value(snapshot)?,
     });
     let id = layer.id;
-    let view = if session.project.layers.is_empty() {
-        carto_data::layer_window(
-            Bbox::new(lonlat.west, lonlat.south, lonlat.east, lonlat.north),
-            &session.project.crs.to_auth_string(),
-            carto_catalog::AREA_CRS,
-        )
-        .filter(Bbox::is_valid)
-        .map(|ext| ext.padded(0.05))
-        .filter(Bbox::is_valid)
-        .map(|extent| View {
-            extent,
-            ..session.project.view.clone()
-        })
-    } else {
-        None
-    };
+    let view = first_layer_view(session, lonlat);
     let mut assets = Some(
         session
             .terrain_assets
@@ -268,5 +281,139 @@ pub(crate) fn commit_raster_acquisition(
     drop(displaced);
     drop(store);
     tracing::info!(layer = %id, "added catalog imagery layer");
+    session.layer_summary_of(id)
+}
+
+/// The view on `lonlat` when the project has no layer yet, as an import
+/// sets it for a first layer.
+fn first_layer_view(session: &Session, lonlat: GeographicBounds) -> Option<View> {
+    if !session.project.layers.is_empty() {
+        return None;
+    }
+    carto_data::layer_window(
+        Bbox::new(lonlat.west, lonlat.south, lonlat.east, lonlat.north),
+        &session.project.crs.to_auth_string(),
+        carto_catalog::AREA_CRS,
+    )
+    .filter(Bbox::is_valid)
+    .map(|ext| ext.padded(0.05))
+    .filter(Bbox::is_valid)
+    .map(|extent| View {
+        extent,
+        ..session.project.view.clone()
+    })
+}
+
+/// One live-link strategy (#348's WMS/WMTS link): stores nothing, so it
+/// has no `clip_write`.
+pub(crate) trait RasterLinkRunner: Send + Sync {
+    /// The stages, `add_layer` included (run for it).
+    fn stages(&self) -> &'static [Stage];
+    /// Every stage before `add_layer`.
+    fn run(
+        &self,
+        plan: &AcquisitionPlan,
+        descriptor: &DatasetDescriptor,
+        cx: &mut StageContext<'_>,
+    ) -> Result<RasterLinkDelivered, SessionError>;
+}
+
+/// What a live-link runner delivered: always complete (nothing is stored,
+/// so nothing can be missing).
+pub(crate) struct RasterLinkDelivered {
+    /// A [`RasterSource::OgcService`]; the layer reads it as it is viewed.
+    pub source: RasterSource,
+    pub assets: Vec<ResolvedAsset>,
+    pub delivered_detail: Option<String>,
+    pub delivered_area: GeographicBounds,
+    pub transformations: Vec<String>,
+    pub style: RasterStyle,
+    pub ogc_imagery: Option<OgcImageryDelivery>,
+}
+
+/// A checked live link, not yet published.
+pub(crate) struct PreparedRasterLink {
+    source: RasterSource,
+    style: RasterStyle,
+    lonlat: GeographicBounds,
+}
+
+/// Check `delivered`'s link without opening it (GDAL's WMS/WMTS drivers
+/// would read the service outside the job's client) and record the
+/// snapshot, as [`prepare_raster_working_copy`] does for a stored file.
+pub(crate) fn prepare_raster_link(
+    plan: &AcquisitionPlan,
+    descriptor: &DatasetDescriptor,
+    delivered: RasterLinkDelivered,
+) -> Result<(PreparedRasterLink, SourceSnapshot), SessionError> {
+    if !matches!(delivered.source, RasterSource::OgcService { .. }) {
+        return Err(verify("a live imagery link is a WMS or WMTS service link"));
+    }
+    delivered.source.validate().map_err(verify)?;
+    let snapshot = SourceSnapshot {
+        dataset_id: plan.dataset_id.clone(),
+        provider_id: plan.provider_id.clone(),
+        release: plan.release.clone(),
+        plan_id: plan.plan_id.clone(),
+        requested_area: plan.area.clone(),
+        delivered_area: Some(delivered.delivered_area),
+        requested_detail: plan.requested_detail.clone(),
+        delivered_detail: delivered.delivered_detail,
+        delivered_count: None,
+        completeness: Completeness::Complete,
+        resolved_assets: delivered.assets,
+        transformations: delivered.transformations,
+        feature_key: descriptor.feature_key.clone(),
+        licence: plan.licence.clone(),
+        attribution: plan.attribution.clone(),
+        retrieved_on: utc_today(),
+        credential: plan.credential.clone(),
+        imagery: None,
+        ogc_imagery: delivered.ogc_imagery,
+    };
+    Ok((
+        PreparedRasterLink {
+            source: delivered.source,
+            style: delivered.style,
+            lonlat: delivered.delivered_area,
+        },
+        snapshot,
+    ))
+}
+
+/// `add_layer` of a live link: one Undo step "Add “<layer_name>”" adding
+/// the layer (`Layer.source` the snapshot) and, for a first layer, the
+/// view on its extent. No file is adopted.
+pub(crate) fn commit_raster_link(
+    session: &mut Session,
+    prepared: PreparedRasterLink,
+    snapshot: &SourceSnapshot,
+    layer_name: &str,
+) -> Result<LayerSummary, SessionError> {
+    let PreparedRasterLink {
+        source,
+        style,
+        lonlat,
+    } = prepared;
+    session.ensure_raster_database()?;
+    let mut layer = Layer::raster(layer_name, source, style);
+    layer.source = Some(LayerSource::Catalog {
+        snapshot: serde_json::to_value(snapshot)?,
+    });
+    let id = layer.id;
+    let view = first_layer_view(session, lonlat);
+    session.history.transaction_for(
+        &mut session.project,
+        format!("Add “{layer_name}”"),
+        None,
+        |h, p| {
+            h.execute(p, Box::new(AddLayer { layer, index: None }))?;
+            if let Some(view) = view {
+                h.execute(p, Box::new(SetView::new(view)))?;
+            }
+            Ok::<_, SessionError>(())
+        },
+    )?;
+    tracing::info!(layer = %id, "added catalog imagery link");
     session.layer_summary_of(id)
 }

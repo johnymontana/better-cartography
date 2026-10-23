@@ -808,6 +808,7 @@ mod tests {
                     published_checksum: None,
                 },
                 stac: Some(collection()),
+                ogc_imagery: None,
             }),
         }
     }
@@ -846,6 +847,7 @@ mod tests {
             credential: CredentialRef::None,
             zoom: None,
             service_options: options,
+            ogc_imagery: None,
         }
     }
 

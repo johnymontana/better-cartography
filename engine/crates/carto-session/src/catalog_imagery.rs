@@ -831,6 +831,7 @@ fn imagery_descriptor(service: &ServiceFacts<'_>, f: LayerFacts) -> DatasetDescr
             number_matched: None,
             capabilities: caps.clone(),
             ogc_imagery: Some(f.layer),
+            stac: None,
         }),
     }
 }

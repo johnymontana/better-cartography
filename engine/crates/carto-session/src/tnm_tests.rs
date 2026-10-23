@@ -216,6 +216,7 @@ fn tnm_query_empty_coverage_is_valid_empty() {
             credential: carto_catalog::CredentialRef::None,
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         })
         .unwrap();
     assert!(!plan.acquirable);
@@ -391,6 +392,7 @@ fn tnm_query_missing_metadata_needs_accept() {
             credential: carto_catalog::CredentialRef::None,
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         })
         .unwrap();
     assert!(plan.acquirable, "{:?}", plan.blockers);
@@ -455,6 +457,7 @@ fn tnm_query_1m_mixed_projects_listed_not_addable() {
             credential: carto_catalog::CredentialRef::None,
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         })
         .unwrap();
     assert!(!plan.acquirable);

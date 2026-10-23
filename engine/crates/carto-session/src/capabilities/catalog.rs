@@ -398,6 +398,7 @@ pub(super) const ROWS: &[Capability] = &[
             "image_of_wrong_format_is_refused",
             "missing_tile_fails_without_keep_partial_and_is_named",
             "keep_partial_publishes_partial_named",
+            "keep_partial_refuses_an_all_missing_result_as_empty",
             "refused_getmap_is_auth_required_not_throttled",
             "cancel_publishes_nothing",
             "service_image_is_one_raster_layer_one_undo_step_with_request_identity",

@@ -337,7 +337,9 @@ pub fn plan_id_full(
         })
         .into_iter()
         .collect();
-    plan_id_with_extras(dataset_id, release_id, area, clip, layer_name, zoom, &extras)
+    plan_id_with_extras(
+        dataset_id, release_id, area, clip, layer_name, zoom, &extras,
+    )
 }
 
 /// [`plan_id_with`] with more keys (#347's `service_options`, #348's

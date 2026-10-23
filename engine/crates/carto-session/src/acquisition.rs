@@ -351,6 +351,8 @@ enum PreparedWorking {
     Vector(PreparedVectorImport),
     Terrain(PreparedTerrainImport),
     Raster(raster_commit::PreparedRasterAcquisition),
+    /// A checked live WMS/WMTS link (#348): nothing stored.
+    RasterLink(raster_commit::PreparedRasterLink),
 }
 
 impl std::fmt::Debug for AcquisitionSnapshot {
@@ -420,6 +422,9 @@ enum Runner {
     Vector(&'static dyn AcquisitionRunner),
     Terrain(&'static dyn TerrainRunner),
     Raster(&'static dyn raster_commit::RasterRunner),
+    /// A live raster link (#348): stores nothing; its working copy is
+    /// [`Working::Raster`]'s cancel control.
+    RasterLink(&'static dyn raster_commit::RasterLinkRunner),
 }
 
 impl Runner {
@@ -428,6 +433,7 @@ impl Runner {
             Runner::Vector(r) => r.stages(),
             Runner::Terrain(r) => r.stages(),
             Runner::Raster(r) => r.stages(),
+            Runner::RasterLink(r) => r.stages(),
         }
     }
 }
@@ -448,7 +454,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
         "usgs" => Runner::Terrain(&usgs_3dep::ThreeDepRunner),
         "wms" | "wmts" if stages == LIVE_STAGES => {
-            Runner::Raster(&ogc_imagery::OgcImageryLiveRunner)
+            Runner::RasterLink(&ogc_imagery::OgcImageryLiveRunner)
         }
         "wmts" => Runner::Raster(&ogc_imagery::OgcImageryTilesRunner),
         "wms" => Runner::Raster(&ogc_imagery::OgcImageryRunner),
@@ -750,7 +756,7 @@ impl Session {
                     self.snapshot_terrain_import_unrecorded(self.terrain_spec(plan)?, control)?;
                 (Working::Terrain(snapshot), cancel)
             }
-            Runner::Raster(_) => {
+            Runner::Raster(_) | Runner::RasterLink(_) => {
                 let control = TerrainReadControl::new(RASTER_READ_BUDGET)?;
                 // One flag: Cancel reaches the range reads too.
                 let cancel = control.cancellation_token().clone();
@@ -1074,6 +1080,9 @@ impl Session {
                 &snapshot,
                 &plan.layer_name,
             ),
+            PreparedWorking::RasterLink(prepared) => {
+                raster_commit::commit_raster_link(self, prepared, &snapshot, &plan.layer_name)
+            }
         };
         drop(_staging);
         let outcome = result.map(|layer| AcquisitionOutcome {
@@ -1228,9 +1237,20 @@ pub(crate) fn prepare_role(
             }
             (Runner::Raster(runner), Working::Raster(_control)) => {
                 let delivered = runner.run(&plan, &descriptor, &mut cx)?;
-                let (prepared, snapshot) =
-                    raster_commit::prepare_raster_working_copy(&plan, &descriptor, delivered, &cx)?;
+                let (prepared, snapshot) = raster_commit::prepare_raster_working_copy(
+                    &plan,
+                    &descriptor,
+                    delivered,
+                    runner.accepts_partial(&plan),
+                    &cx,
+                )?;
                 (PreparedWorking::Raster(prepared), snapshot, Vec::new())
+            }
+            (Runner::RasterLink(runner), Working::Raster(_control)) => {
+                let delivered = runner.run(&plan, &descriptor, &mut cx)?;
+                let (prepared, snapshot) =
+                    raster_commit::prepare_raster_link(&plan, &descriptor, delivered)?;
+                (PreparedWorking::RasterLink(prepared), snapshot, Vec::new())
             }
             _ => {
                 return Err(SessionError::Other(

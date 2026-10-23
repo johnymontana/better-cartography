@@ -59,7 +59,7 @@ use carto_catalog::{
 use carto_data::map_image::{MapImage, decode_map_image, sniff_image};
 
 use super::pinned_files::Client;
-use super::raster_commit::{RasterAcquired, RasterDelivered, RasterRunner};
+use super::raster_commit::{RasterDelivered, RasterLinkDelivered, RasterLinkRunner, RasterRunner};
 use super::runner::{StageContext, without_query};
 use super::{AcquisitionFailure, utc_today};
 use crate::SessionError;
@@ -299,6 +299,8 @@ fn fetch_image(
         last_modified: response.header("last-modified").map(str::to_owned),
         bbox: None,
         pinned: None,
+        item: None,
+        published_checksum: None,
     });
     let image =
         decode_map_image(response.bytes).map_err(|e| verify_failure(format!("{location}: {e}")))?;
@@ -466,6 +468,15 @@ fn missing_text(missing: &[String], total: usize) -> String {
     format!("{} of {total} tiles: {}", missing.len(), named.join(", "))
 }
 
+/// [`lonlat_of`], required: the raster seam records a delivered area.
+fn delivered_lonlat(extent: [f64; 4], code: &str) -> Result<GeographicBounds, SessionError> {
+    lonlat_of(extent, code).ok_or_else(|| {
+        verify_failure(format!(
+            "the delivered extent in {code} has no lon/lat bounds"
+        ))
+    })
+}
+
 /// The lon/lat bounds of `extent` in `crs`.
 fn lonlat_of(extent: [f64; 4], code: &str) -> Option<GeographicBounds> {
     let definition = if code == "OGC:CRS84" {
@@ -571,6 +582,10 @@ impl RasterRunner for OgcImageryTilesRunner {
     ) -> Result<RasterDelivered, SessionError> {
         run_stored(plan, descriptor, cx)
     }
+
+    fn accepts_partial(&self, plan: &AcquisitionPlan) -> bool {
+        keeps_partial(plan)
+    }
 }
 
 impl RasterRunner for OgcImageryRunner {
@@ -592,6 +607,16 @@ impl RasterRunner for OgcImageryRunner {
     ) -> Result<RasterDelivered, SessionError> {
         run_stored(plan, descriptor, cx)
     }
+
+    fn accepts_partial(&self, plan: &AcquisitionPlan) -> bool {
+        keeps_partial(plan)
+    }
+}
+
+/// Whether the plan asked to keep a partial result (`keep_partial`): the
+/// raster seam then publishes a `Partial` delivery instead of refusing it.
+fn keeps_partial(plan: &AcquisitionPlan) -> bool {
+    plan.ogc_imagery.as_ref().is_some_and(|i| i.keep_partial)
 }
 
 /// The stored-image run of both kinds; see the module documentation.
@@ -861,6 +886,12 @@ fn run_stored(
             Completeness::Complete
         } else {
             let text = missing_text(&missing, total);
+            if missing.len() >= total {
+                // Nothing arrived: an empty image is never a kept partial.
+                return Err(verify_failure(format!(
+                    "the service returned no image for the area ({text}); nothing is added"
+                )));
+            }
             if !imagery.keep_partial {
                 return Err(verify_failure(format!("incomplete: {text}")));
             }
@@ -876,13 +907,15 @@ fn run_stored(
             imagery.crs.code
         );
         Ok(RasterDelivered {
-            acquired: RasterAcquired::GeoTiff { path: staged },
+            geotiff: staged,
+            bands: 4,
             assets,
-            delivered_area: lonlat_of(extent, &imagery.crs.code),
             delivered_detail: Some(detail),
+            delivered_area: delivered_lonlat(extent, &imagery.crs.code)?,
             transformations,
             completeness,
-            attribution: layer.attribution.as_ref().and_then(|a| a.title.clone()),
+            style: carto_core::RasterStyle::default_for(4, Some(4)),
+            imagery: None,
             ogc_imagery: Some(OgcImageryDelivery {
                 plan: imagery.clone(),
                 request_count: requests,
@@ -899,7 +932,7 @@ fn run_stored(
     }
 }
 
-impl RasterRunner for OgcImageryLiveRunner {
+impl RasterLinkRunner for OgcImageryLiveRunner {
     fn stages(&self) -> &'static [Stage] {
         &[Stage::ResolveRelease, Stage::Verify, Stage::AddLayer]
     }
@@ -909,7 +942,7 @@ impl RasterRunner for OgcImageryLiveRunner {
         plan: &AcquisitionPlan,
         descriptor: &DatasetDescriptor,
         cx: &mut StageContext<'_>,
-    ) -> Result<RasterDelivered, SessionError> {
+    ) -> Result<RasterLinkDelivered, SessionError> {
         let imagery = plan
             .ogc_imagery
             .as_ref()
@@ -1020,10 +1053,10 @@ impl RasterRunner for OgcImageryLiveRunner {
             }),
             attribution: layer.attribution.as_ref().and_then(|a| a.title.clone()),
         };
-        Ok(RasterDelivered {
-            acquired: RasterAcquired::Live { source },
+        Ok(RasterLinkDelivered {
+            source,
             assets,
-            delivered_area: lonlat_of(imagery.extent, &imagery.crs.code),
+            delivered_area: delivered_lonlat(imagery.extent, &imagery.crs.code)?,
             delivered_detail: Some(format!(
                 "a live link: the service draws {} {}/px in {} as the map is viewed, the \
                  service's pixel size, not an authoritative ground resolution",
@@ -1039,8 +1072,9 @@ impl RasterRunner for OgcImageryLiveRunner {
                 imagery.layer,
                 imagery.storage.basis
             )],
-            completeness: Completeness::Complete,
-            attribution: layer.attribution.as_ref().and_then(|a| a.title.clone()),
+            // A live link is RGBA, as GDAL's WMS/WMTS datasets of
+            // `<BandsCount>4`.
+            style: carto_core::RasterStyle::default_for(4, Some(4)),
             ogc_imagery: Some(OgcImageryDelivery {
                 plan: imagery.clone(),
                 request_count: 2,

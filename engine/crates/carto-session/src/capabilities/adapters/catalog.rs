@@ -502,6 +502,7 @@ mod tests {
                         selection: None,
                     }),
                 }),
+                ogc_imagery: None,
             })
             .unwrap();
         let args = json!({"dataset_id": id, "area": "current_view", "view_extent": view,
@@ -521,7 +522,7 @@ mod tests {
                 "clip": true, "layer_name": "Imagery", "zoom": 1,
                 "scenes": ["s2-32632"], "priority": "newest", "max_cloud": 20.0,
                 "datetime": "2026-07-01T00:00:00Z/..", "max_scenes": 1, "stretch": "fixed",
-                "stretch_min": 0.0, "stretch_max": 0.3}),
+                "stretch_min": 0.0, "stretch_max": 0.3, "ogc_imagery": {}}),
         );
         let outcome = s.invoke(InvokeRequest::new(
             "catalog.acquisition.preview",
