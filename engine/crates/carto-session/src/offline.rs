@@ -133,6 +133,10 @@ pub enum OfflineGapCode {
     /// to one request on one date, not a file it can serve again byte for
     /// byte; never requested. The layer's working copy is in the project.
     LiveService,
+    /// A STAC band asset (#347): only the area's window of it was read, so
+    /// the full file is not the source copy; never requested. The layer's
+    /// composite is in the package.
+    AoiWindow,
 }
 
 impl OfflineGap {
@@ -279,6 +283,26 @@ impl Session {
                         return AssetPlan::Pinned(file);
                     }
                     repin = true;
+                }
+                // Only a composite's band assets were read by window; its
+                // search pages and item documents were read whole and fall
+                // through to the live-service gap below.
+                let band = snapshot.imagery.as_ref().is_some_and(|imagery| {
+                    imagery
+                        .scenes
+                        .iter()
+                        .flat_map(|scene| &scene.assets)
+                        .any(|a| a.href == location)
+                });
+                if band {
+                    return AssetPlan::Gap(OfflineGap::new(
+                        Some(location),
+                        OfflineGapCode::AoiWindow,
+                        "only the area's window of this asset was read; the full file is not a \
+                         source copy, so nothing is requested, and the layer's composite is in \
+                         the package"
+                            .into(),
+                    ));
                 }
                 if carto_catalog::ServiceKind::of_provider(&snapshot.provider_id).is_some() {
                     return AssetPlan::Gap(OfflineGap::new(
@@ -448,7 +472,11 @@ fn data_readiness(
                 None,
                 vec![path_or_url.clone()],
             ),
-            RasterSource::File { path } => (
+            // A managed composite (#347) is a package file.
+            RasterSource::File {
+                managed: Some(_), ..
+            } => ("raster", OfflineState::Offline, None, Vec::new()),
+            RasterSource::File { path, .. } => (
                 "raster",
                 OfflineState::Offline,
                 None,

@@ -35,6 +35,7 @@ mod provider;
 mod recipe;
 mod service;
 mod snapshot;
+mod stac;
 mod xyz;
 
 use schemars::JsonSchema;
@@ -65,7 +66,7 @@ pub use overture::{
 };
 pub use plan::{
     AcquisitionPlan, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,
-    PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id, plan_id_with,
+    PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id, plan_id_full, plan_id_with,
 };
 pub use provider::{BundledProvider, NO_AREA, Provider};
 pub use recipe::{
@@ -79,6 +80,8 @@ pub use snapshot::{
 pub use xyz::*;
 // WFS 2.0.0 and OGC API Features service descriptors (#349).
 pub use service::*;
+// STAC collections and the imagery a plan asks of them (#347).
+pub use stac::*;
 // A provider of the loopback fixture pack, for running #336's job in tests.
 mod fixture;
 pub use fixture::{
@@ -139,6 +142,11 @@ struct CatalogSchemas {
     recipe_summary: RecipeSummary,
     recipe_plan: RecipePlan,
     service_description: ServiceDescription,
+    stac_collection: StacCollection,
+    service_options: ServiceOptions,
+    scene_search: SceneSearch,
+    scene_search_request: SceneSearchRequest,
+    imagery_delivered: ImageryDelivered,
 }
 
 /// `schemas/catalog.schema.json`: the draft 2020-12 JSON Schema whose

@@ -38,11 +38,27 @@ pub struct GridFacts {
     pub extent: Option<Bbox>,
     /// The pixel size (x, y), positive.
     pub pixel: Option<[f64; 2]>,
+    /// The first band's nodata value, when the file declares one.
+    pub nodata: Option<f64>,
 }
 
 /// Read `path`'s [`GridFacts`] (its header only).
 pub fn grid_facts(path: &Path) -> Result<GridFacts, DataError> {
-    let info = crate::raster::raster_info(path)?;
+    facts_of(crate::raster::open_raster(path)?)
+}
+
+/// [`grid_facts`], GTiff only: of a remote COG behind the terrain range
+/// shim, whose header then names no further source (#347).
+pub fn geotiff_grid_facts(path: &Path) -> Result<GridFacts, DataError> {
+    facts_of(crate::raster::open_geotiff_only(path)?)
+}
+
+fn facts_of(ds: gdal::Dataset) -> Result<GridFacts, DataError> {
+    let info = crate::raster::info_of(&ds)?;
+    let nodata = (info.bands > 0)
+        .then(|| ds.rasterband(1).ok().and_then(|b| b.no_data_value()))
+        .flatten();
+    drop(ds);
     let epsg = info.crs_wkt.as_deref().and_then(|wkt| {
         let srs = gdal::spatial_ref::SpatialRef::from_wkt(wkt).ok()?;
         let name = srs.auth_name()?;
@@ -71,6 +87,7 @@ pub fn grid_facts(path: &Path) -> Result<GridFacts, DataError> {
         epsg,
         extent,
         pixel,
+        nodata,
     })
 }
 

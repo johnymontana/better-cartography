@@ -40,7 +40,8 @@ struct CatalogPlanInspector: View {
                                 recordingLicence = LicenceTarget(id: plan.datasetId, title: plan.title,
                                                                  host: plan.destination.destinationHost,
                                                                  advertised: model.descriptor?.licence.note)
-                            } : nil)
+                            } : nil,
+                            imagery: CatalogStac.isStac(plan.datasetId) ? model : nil)
         } else if let error = model.planError {
             ContentUnavailableView {
                 Label("No Plan for This Area", systemImage: "exclamationmark.triangle")
@@ -66,6 +67,8 @@ struct CatalogPlanForm: View {
     /// A connected service's dataset blocked by its licence (#349): the
     /// Usage section offers Record Licence…, which calls this.
     var recordLicence: (() -> Void)? = nil
+    /// A STAC dataset's model (#347): the Imagery section edits its choices.
+    var imagery: CatalogSearchModel? = nil
     @State private var draftName = ""
 
     var body: some View {
@@ -90,6 +93,9 @@ struct CatalogPlanForm: View {
                         .labelsHidden().multilineTextAlignment(.trailing)
                         .onSubmit { layerName = draftName.isEmpty ? nil : draftName }
                 }
+            }
+            if let imagery {
+                CatalogImagerySection(model: imagery)
             }
             Section("Network") {
                 ForEach(Self.networkRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }

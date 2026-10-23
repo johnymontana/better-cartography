@@ -64,6 +64,7 @@ fn plan(s: &Session) -> AcquisitionPlan {
         layer_name: None,
         credential: CredentialRef::None,
         zoom: None,
+        service_options: None,
     })
     .unwrap()
 }
@@ -229,6 +230,7 @@ fn an_area_without_features_adds_nothing() {
             layer_name: None,
             credential: CredentialRef::None,
             zoom: None,
+            service_options: None,
         })
         .unwrap();
     assert!(plan.acquirable, "{:?}", plan.blockers);
@@ -605,6 +607,7 @@ fn plans_are_checked_before_anything_is_sent() {
             layer_name: None,
             credential: CredentialRef::None,
             zoom: None,
+            service_options: None,
         })
         .unwrap();
     assert!(
@@ -623,6 +626,7 @@ fn plans_are_checked_before_anything_is_sent() {
             layer_name: None,
             credential: CredentialRef::None,
             zoom: None,
+            service_options: None,
         })
         .unwrap();
     edited.blockers.clear();
@@ -664,6 +668,7 @@ fn plans_are_checked_before_anything_is_sent() {
                 layer_name: None,
                 credential: CredentialRef::None,
                 zoom: None,
+                service_options: None,
             })
             .unwrap();
         assert!(plan.acquirable, "{id}");
@@ -727,6 +732,7 @@ fn size_cap_timeout_and_changed_etag_fail_without_publishing() {
             last_modified: None,
             bbox: None,
             pinned: None,
+            published_checksum: None,
         }],
         None,
     );
@@ -1009,6 +1015,7 @@ impl ConformanceSubject for Subject {
                 last_modified: None,
                 bbox: None,
                 pinned: None,
+                published_checksum: None,
             }],
             None,
         );
@@ -1048,6 +1055,7 @@ impl ConformanceSubject for Subject {
                 layer_name: None,
                 credential: CredentialRef::None,
                 zoom: None,
+                service_options: None,
             })
             .map_err(|e| Refusal {
                 reason: e.to_string(),

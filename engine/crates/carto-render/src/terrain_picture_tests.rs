@@ -115,6 +115,7 @@ fn project() -> Project {
             document: TerrainDocument::from_legacy(
                 RasterSource::File {
                     path: "not-opened-by-synthetic-scene.tif".into(),
+                    managed: None,
                 },
                 LegacyTerrainPipeline::default(),
             ),

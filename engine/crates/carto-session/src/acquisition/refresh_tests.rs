@@ -61,6 +61,7 @@ fn unpinned(s: &mut Session, server: &FaultServer) {
             last_modified: None,
             bbox: None,
             pinned: None,
+            published_checksum: None,
         }],
         None,
     );
@@ -105,6 +106,7 @@ fn fixture(server: &FaultServer) -> Fixture {
             layer_name: None,
             credential: CredentialRef::None,
             zoom: None,
+            service_options: None,
         })
         .unwrap();
     let layer = s

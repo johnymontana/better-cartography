@@ -12,6 +12,7 @@ fn layer(name: &str) -> Layer {
             document: TerrainDocument::from_legacy(
                 carto_core::RasterSource::File {
                     path: "not-opened-in-controller-tests.tif".into(),
+                    managed: None,
                 },
                 LegacyTerrainPipeline::default(),
             ),

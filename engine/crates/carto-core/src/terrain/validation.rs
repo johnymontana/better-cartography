@@ -98,7 +98,8 @@ impl ManagedTerrainFile {
     /// `assets/sources/` (#359). Only the asset store's import and adoption
     /// accept the second; a terrain document keeps the strict rule.
     pub fn validate_package_file(&self) -> Result<(), TerrainDiagnostic> {
-        self.validate_under(&["terrain", "sources"])
+        // `assets/rasters/`: a managed imagery composite (#347).
+        self.validate_under(&["terrain", "sources", "rasters"])
     }
 
     pub fn validate(&self) -> Result<(), TerrainDiagnostic> {
@@ -158,7 +159,7 @@ impl TerrainLocation {
                     && *tile_size <= 4096
             }
             TerrainLocation::LegacyRaster { source } => match source {
-                crate::RasterSource::File { path } => {
+                crate::RasterSource::File { path, .. } => {
                     safe_https(&path.to_string_lossy()) || local_file(&path.to_string_lossy())
                 }
                 crate::RasterSource::Pmtiles { path_or_url, .. } => {

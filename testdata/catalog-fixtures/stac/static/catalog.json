@@ -1,0 +1,1 @@
+{"description":"A synthetic static STAC catalog.","id":"fixture-static","links":[{"href":"./collection.json","rel":"child"},{"href":"./catalog.json","rel":"root"}],"stac_version":"1.0.0","title":"Fixture static catalog","type":"Catalog"}

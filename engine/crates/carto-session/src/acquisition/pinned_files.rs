@@ -344,6 +344,17 @@ impl Client<'_> {
         cx: &StageContext<'_>,
         location: &str,
     ) -> Result<Probe, SessionError> {
+        self.probe_capped(cx, location, Some(cx.limits().max_download_bytes))
+    }
+
+    /// [`probe`](Self::probe) without the size cap when `cap` is `None`: a
+    /// file only windows of which are read (#347's STAC band assets).
+    pub(super) fn probe_capped(
+        &self,
+        cx: &StageContext<'_>,
+        location: &str,
+        cap: Option<u64>,
+    ) -> Result<Probe, SessionError> {
         let response = self.send(cx, self.request(cx, location, 0), true)?;
         let (response, length) = if matches!(response.status, 403 | 405 | 501) {
             self.range_probe(cx, location)?
@@ -356,8 +367,7 @@ impl Client<'_> {
         if !(200..300).contains(&response.status) {
             return Err(Self::failed(location, &response).into());
         }
-        let cap = cx.limits().max_download_bytes;
-        if let Some(bytes) = length
+        if let (Some(bytes), Some(cap)) = (length, cap)
             && bytes > cap
         {
             return Err(AcquisitionFailure::SizeCap { bytes, cap }.into());
@@ -555,6 +565,7 @@ impl Client<'_> {
                 last_modified,
                 bbox: None,
                 pinned: None,
+                published_checksum: None,
             },
         })
     }

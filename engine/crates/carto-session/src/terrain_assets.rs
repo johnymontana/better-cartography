@@ -399,6 +399,11 @@ impl TerrainAssetStore {
         fs::create_dir_all(installed.parent().expect("managed parent"))
             .map_err(|e| io(&installed, e))?;
         fs::rename(&candidate, &installed).map_err(|e| io(&installed, e))?;
+        if descriptor.path.starts_with("assets/rasters/") {
+            // A managed imagery composite (#347) renders from here until
+            // the package holds it.
+            carto_data::xyz::register_managed_raster(&descriptor.path, &installed);
+        }
         let lease = ManagedAssetLease {
             descriptor,
             path: installed,

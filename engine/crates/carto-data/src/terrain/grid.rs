@@ -115,6 +115,7 @@ mod tests {
         let mut document = TerrainDocument::from_legacy(
             RasterSource::File {
                 path: "dem.tif".into(),
+                managed: None,
             },
             LegacyTerrainPipeline { nodes: vec![] },
         );

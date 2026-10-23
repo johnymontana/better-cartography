@@ -32,9 +32,11 @@ enum CatalogCollection: Hashable, Sendable {
         case .suggested: true
         case .overture(let product): hit.datasetId == "overture.\(product)"
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
-        case .elevation: hit.geometry.isRaster
+        // STAC imagery (#347) is raster too, but it is a connected service.
+        case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId)
         case .projectFolder: false
         case .services: hit.datasetId.hasPrefix("wfs.") || hit.datasetId.hasPrefix("ogc-features.")
+            || CatalogStac.isStac(hit.datasetId)
         }
     }
 }
@@ -93,6 +95,15 @@ final class CatalogSearchModel {
     private(set) var areaKind: CatalogAreaKind = .mapExtent
     var clip = true { didSet { if clip != oldValue { replan() } } }
     var layerName: String? { didSet { if layerName != oldValue { replan() } } }
+    /// A STAC dataset's imagery (#347): sent with every plan of one.
+    private(set) var imagery = CatalogImageryRequest()
+    /// The latest scene search, after the user clicked Find Scenes….
+    private(set) var sceneSearch: CatalogSceneSearch?
+    private(set) var sceneSearchError: String?
+    private(set) var isSearchingScenes = false
+    @ObservationIgnored private var sceneControl: ServiceDescribeControl?
+    @ObservationIgnored private var sceneSequence: UInt64 = 0
+    @ObservationIgnored private var imageryDatasetId: String?
 
     private(set) var page: CatalogSearchPage?
     /// Every bundled dataset, from the first search with no words: the
@@ -295,6 +306,12 @@ final class CatalogSearchModel {
         // under this selection.
         planSequence &+= 1; isPlanning = false
         layerName = nil
+        // A STAC dataset's scene choices belong to it (#347); reselecting
+        // the same one (after Record Licence…) keeps them.
+        if datasetId != nil, datasetId != imageryDatasetId {
+            resetImagery()
+            imageryDatasetId = datasetId
+        }
         guard let datasetId else { return }
         let client = client
         track { [weak self] in
@@ -358,8 +375,11 @@ final class CatalogSearchModel {
         let sequence = planSequence
         isPlanning = true
         let name = layerName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let request = CatalogPlanRequest(datasetId: datasetId, area: areaKind, clip: clip,
+        var request = CatalogPlanRequest(datasetId: datasetId, area: areaKind, clip: clip,
                                          layerName: name?.isEmpty == false ? name : nil)
+        if CatalogStac.isStac(datasetId) {
+            request.serviceOptions = CatalogServiceOptions(imagery: imagery)
+        }
         let client = client
         let reply: Result<(String, CatalogAcquisitionPlan), Error>
         do {
@@ -382,6 +402,87 @@ final class CatalogSearchModel {
         guard canAdd, let planJSON, let plan else { return nil }
         do { addError = nil; return try launcher.run(planJson: planJSON, planId: plan.planId) }
         catch { addError = CatalogText.message(error); return nil }
+    }
+
+    // MARK: STAC scenes (#347)
+
+    /// Find Scenes…: the one call that searches the STAC API, off the main
+    /// actor; a later click or Cancel supersedes it.
+    func findScenes() {
+        guard let datasetId = selectedDatasetId, CatalogStac.isStac(datasetId) else { return }
+        sceneControl?.cancel()
+        let control = ServiceDescribeControl()
+        sceneControl = control
+        sceneSequence &+= 1
+        let sequence = sceneSequence
+        isSearchingScenes = true
+        sceneSearchError = nil
+        let request = CatalogSceneSearchRequest(datasetId: datasetId, area: areaKind,
+                                                datetime: imagery.datetime, maxCloud: imagery.maxCloud)
+        let client = client
+        track { [weak self] in
+            let reply: Result<CatalogSceneSearch, Error>
+            do {
+                let json = try CatalogJSON.encodeText(request)
+                let text = try await Task.detached { try client.catalogStacSearch(requestJson: json, control: control) }.value
+                reply = .success(try CatalogJSON.decode(CatalogSceneSearch.self, from: text))
+            } catch { reply = .failure(error) }
+            guard let self, sequence == self.sceneSequence, datasetId == self.selectedDatasetId else { return }
+            self.isSearchingScenes = false
+            switch reply {
+            case .success(let search): self.sceneSearch = search
+            case .failure(let error):
+                if !control.isCancelled() { self.sceneSearchError = CatalogText.message(error) }
+            }
+        }
+    }
+
+    func cancelSceneSearch() {
+        sceneControl?.cancel()
+        sceneSequence &+= 1
+        isSearchingScenes = false
+    }
+
+    /// Check or uncheck a scene: the mosaic order is the order checked.
+    func toggleScene(_ itemId: String) {
+        var scenes = imagery.scenes
+        if let i = scenes.firstIndex(of: itemId) { scenes.remove(at: i) } else { scenes.append(itemId) }
+        setScenes(scenes)
+    }
+
+    func setScenes(_ scenes: [String]) {
+        guard scenes != imagery.scenes else { return }
+        imagery.scenes = scenes
+        imagery.maxScenes = nil
+        replan()
+    }
+
+    func setPriority(_ priority: CatalogScenePriority) {
+        guard priority != imagery.priority else { return }
+        imagery.priority = priority
+        replan()
+    }
+
+    func setMaxCloud(_ maxCloud: Double?) {
+        guard maxCloud != imagery.maxCloud else { return }
+        imagery.maxCloud = maxCloud
+        replan()
+    }
+
+    func setStretch(_ stretch: CatalogDisplayStretch) {
+        guard stretch != imagery.stretch else { return }
+        imagery.stretch = stretch
+        replan()
+    }
+
+    /// A STAC dataset's choices start fresh for each dataset.
+    func resetImagery() {
+        sceneControl?.cancel()
+        sceneSequence &+= 1
+        imagery = CatalogImageryRequest()
+        sceneSearch = nil
+        sceneSearchError = nil
+        isSearchingScenes = false
     }
 
     // MARK: Tasks

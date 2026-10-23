@@ -173,13 +173,60 @@ impl Drop for RemoteDirectoryPolicy {
 /// Open `path` ([`gdal_path`]) as a raster, read-only, with GDAL's reason in
 /// the error rather than printed: a file that is missing, unreadable or
 /// not a raster GDAL knows.
-fn open_raster(path: &Path) -> Result<Dataset, GdalError> {
+pub(crate) fn open_raster(path: &Path) -> Result<Dataset, GdalError> {
+    open_raster_with(path, None)
+}
+
+/// [`open_raster`] restricted to GDAL's GTiff driver, with directory listing
+/// and VRT Python off (#347): for a remote COG read through the terrain
+/// range shim, and for a managed raster the engine wrote. GDAL picks a
+/// driver from the bytes, not the `.tif` name, so a served (or planted)
+/// `<VRTDataset>`, or any other format that names further files or URLs,
+/// would otherwise be opened and read its sources through GDAL's own
+/// handlers: outside the shim's budget, cancel token and host, or over the
+/// network from a file that claims to be local. A GTiff names no other
+/// source.
+pub(crate) fn open_geotiff_only(path: &Path) -> Result<Dataset, GdalError> {
+    let _directory = ThreadConfig::set("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR");
+    let _python = ThreadConfig::set("GDAL_VRT_ENABLE_PYTHON", "NO");
+    open_raster_with(path, Some(&["GTiff"]))
+}
+
+/// A thread-local GDAL option, restored to its previous thread-local value
+/// when dropped.
+struct ThreadConfig {
+    key: &'static str,
+    previous: Option<String>,
+}
+
+impl ThreadConfig {
+    fn set(key: &'static str, value: &str) -> Self {
+        const UNSET: &str = "__carto_unset__";
+        let previous = gdal::config::get_thread_local_config_option(key, UNSET)
+            .ok()
+            .filter(|v| v != UNSET);
+        let _ = gdal::config::set_thread_local_config_option(key, value);
+        Self { key, previous }
+    }
+}
+
+impl Drop for ThreadConfig {
+    fn drop(&mut self) {
+        let _ = match &self.previous {
+            Some(v) => gdal::config::set_thread_local_config_option(self.key, v),
+            None => gdal::config::clear_thread_local_config_option(self.key),
+        };
+    }
+}
+
+fn open_raster_with(path: &Path, allowed_drivers: Option<&[&str]>) -> Result<Dataset, GdalError> {
     configure_gdal();
     let _directory_policy = RemoteDirectoryPolicy::for_path(path);
     let options = gdal::DatasetOptions {
         open_flags: gdal::GdalOpenFlags::GDAL_OF_RASTER
             | gdal::GdalOpenFlags::GDAL_OF_READONLY
             | gdal::GdalOpenFlags::GDAL_OF_VERBOSE_ERROR,
+        allowed_drivers,
         ..Default::default()
     };
     // SAFETY: CPLQuietErrorHandler is a valid handler; GDAL still records
@@ -191,7 +238,7 @@ fn open_raster(path: &Path) -> Result<Dataset, GdalError> {
     ds
 }
 
-fn info_of(ds: &Dataset) -> Result<RasterInfo, DataError> {
+pub(crate) fn info_of(ds: &Dataset) -> Result<RasterInfo, DataError> {
     let (width, height) = ds.raster_size();
     let bands = ds.raster_count() as u32;
     let band_type = (bands > 0)
@@ -318,7 +365,16 @@ impl RasterReader {
         if let RasterSource::Pmtiles { path_or_url, .. } = source {
             return Self::open_pmtiles(path_or_url);
         }
-        Self::open(&crate::xyz::raster_source_path(source, package_dir)?)
+        let path = crate::xyz::raster_source_path(source, package_dir)?;
+        // A managed raster is an engine-written GeoTIFF: open it as nothing
+        // else, so a planted file cannot name further (remote) sources.
+        if let RasterSource::File {
+            managed: Some(_), ..
+        } = source
+        {
+            return Self::open_geotiff(&path);
+        }
+        Self::open(&path)
     }
 
     /// Open the raster at `path` (an `http(s)://` URL through `/vsicurl/`).
@@ -333,7 +389,18 @@ impl RasterReader {
         {
             return Self::open_pmtiles(&path.to_string_lossy());
         }
-        let ds = open_raster(path).map_err(|e| raster_error(path, &e))?;
+        Self::from_opened(path, open_raster(path))
+    }
+
+    /// [`open`](Self::open), GTiff only (see [`open_geotiff_only`]): a
+    /// remote COG behind the terrain range shim, or a managed raster. Any
+    /// other format is [`DataError::Raster`].
+    pub fn open_geotiff(path: &Path) -> Result<Self, DataError> {
+        Self::from_opened(path, open_geotiff_only(path))
+    }
+
+    fn from_opened(path: &Path, ds: Result<Dataset, GdalError>) -> Result<Self, DataError> {
+        let ds = ds.map_err(|e| raster_error(path, &e))?;
         if ds.raster_count() == 0 {
             return Err(DataError::Raster {
                 path: path.display().to_string(),
@@ -1100,6 +1167,47 @@ impl GeoTiffWriter {
         ds.flush_cache()?;
         Ok(ds.close()?)
     }
+}
+
+/// Write a one-band Float32 GeoTIFF of `width × height` samples (row-major
+/// from the top left) with `geo_transform` and `crs_wkt`, `nodata` its
+/// nodata value (NaN marks no data): a STAC band window as it was read
+/// (#347), raw values, nothing rescaled. Tiled and DEFLATE-compressed with
+/// the floating-point predictor (a window is mostly integer counts and NaN,
+/// which compress well), through the GTiff driver.
+pub fn write_float32_geotiff(
+    path: &Path,
+    width: usize,
+    height: usize,
+    geo_transform: [f64; 6],
+    crs_wkt: &str,
+    data: &[f32],
+    nodata: f32,
+) -> Result<(), DataError> {
+    if width == 0 || height == 0 || width.checked_mul(height) != Some(data.len()) {
+        return Err(DataError::Other(
+            "a Float32 GeoTIFF needs width × height samples".into(),
+        ));
+    }
+    let driver = DriverManager::get_driver_by_name("GTiff")?;
+    let options = RasterCreationOptions::from_iter([
+        "TILED=YES",
+        "COMPRESS=DEFLATE",
+        "PREDICTOR=3",
+        "NUM_THREADS=ALL_CPUS",
+    ]);
+    let mut ds =
+        driver.create_with_band_type_with_options::<f32, _>(path, width, height, 1, &options)?;
+    ds.set_geo_transform(&geo_transform)?;
+    ds.set_projection(crs_wkt)?;
+    {
+        let mut band = ds.rasterband(1)?;
+        band.set_no_data_value(Some(f64::from(nodata)))?;
+        let mut buffer = Buffer::new((width, height), data.to_vec());
+        band.write((0, 0), (width, height), &mut buffer)?;
+    }
+    ds.flush_cache()?;
+    Ok(ds.close()?)
 }
 
 /// Small rasters written with GDAL's GTiff driver, for tests here and in

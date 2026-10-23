@@ -49,6 +49,10 @@ pub struct ResolvedAsset {
     /// pinned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned: Option<PinnedCopy>,
+    /// The digest the provider publishes for the file (a STAC asset's
+    /// `file:checksum` multihash, #347), as published; never computed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_checksum: Option<String>,
 }
 
 /// A source file kept in the project package (#359): its package-relative
@@ -87,6 +91,10 @@ pub struct SourceSnapshot {
     /// `YYYY-MM-DD`.
     pub retrieved_on: String,
     pub credential: CredentialRef,
+    /// The scenes, assets, mosaic rule, stretch and grid of a STAC
+    /// composite (#347).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imagery: Option<crate::stac::ImageryDelivered>,
 }
 
 /// The transformation an acquisition records when it keeps only the

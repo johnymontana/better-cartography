@@ -64,6 +64,7 @@ fn plan_at(s: &Session, area: [f64; 4], zoom: u8) -> AcquisitionPlan {
         layer_name: None,
         credential: CredentialRef::None,
         zoom: Some(zoom),
+        service_options: None,
     })
     .unwrap()
 }

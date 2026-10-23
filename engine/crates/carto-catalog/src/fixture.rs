@@ -152,6 +152,7 @@ impl FixtureProvider {
                 last_modified: None,
                 bbox: None,
                 pinned: None,
+                published_checksum: None,
             }],
             Some(FIXTURE_FEATURE_COUNT),
         )

@@ -105,6 +105,7 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         ),
         None => None,
     };
+    let service_options = imagery_options(a)?;
     if s.catalog().describe(&dataset_id).is_none() {
         return Ok(unknown_dataset(&dataset_id));
     }
@@ -115,6 +116,7 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         layer_name,
         credential: carto_catalog::CredentialRef::None,
         zoom,
+        service_options,
     })?;
     // No blockers is not "added": catalog.acquisition.run runs the plan,
     // after asking (policy.download); a provider without a runner in this
@@ -134,6 +136,62 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         )
     };
     Ok(Reply::value(result_json(&plan)?, summary))
+}
+
+/// The STAC imagery arguments (#347) as plan options; `None` when none is
+/// given.
+fn imagery_options(
+    a: &mut Arguments,
+) -> Result<Option<carto_catalog::ServiceOptions>, SessionError> {
+    let scenes: Option<Vec<String>> = a.opt("scenes")?;
+    let priority = a.opt_str("priority")?;
+    let max_cloud: Option<f64> = a.opt("max_cloud")?;
+    let datetime = a.opt_str("datetime")?;
+    let max_scenes = a.opt_u64("max_scenes")?;
+    let stretch = a.opt_str("stretch")?;
+    let low: Option<f64> = a.opt("stretch_min")?;
+    let high: Option<f64> = a.opt("stretch_max")?;
+    if scenes.is_none()
+        && priority.is_none()
+        && max_cloud.is_none()
+        && datetime.is_none()
+        && max_scenes.is_none()
+        && stretch.is_none()
+        && low.is_none()
+        && high.is_none()
+    {
+        return Ok(None);
+    }
+    let stretch = match stretch.as_deref() {
+        Some("fixed") => match (low, high) {
+            (Some(min), Some(max)) => carto_catalog::DisplayStretch::Fixed { min, max },
+            _ => {
+                return Err(a.refuse(
+                    "stretch_min",
+                    "required",
+                    "a fixed stretch needs stretch_min and stretch_max".into(),
+                ));
+            }
+        },
+        _ => carto_catalog::DisplayStretch::Percentile {
+            low: low.unwrap_or(2.0),
+            high: high.unwrap_or(98.0),
+        },
+    };
+    Ok(Some(carto_catalog::ServiceOptions {
+        imagery: Some(carto_catalog::ImageryRequest {
+            scenes: scenes.unwrap_or_default(),
+            priority: match priority.as_deref() {
+                Some("newest") => carto_catalog::ScenePriority::Newest,
+                _ => carto_catalog::ScenePriority::LeastCloud,
+            },
+            max_cloud,
+            datetime,
+            max_scenes: max_scenes.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+            stretch,
+            selection: None,
+        }),
+    }))
 }
 
 fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
@@ -372,6 +430,7 @@ mod tests {
                 layer_name: None,
                 credential: Default::default(),
                 zoom: Some(12),
+                service_options: None,
             })
             .unwrap();
         assert_eq!(direct.zoom, Some(12));
@@ -404,6 +463,73 @@ mod tests {
         }
     }
 
+    /// The STAC imagery arguments (#347) become the plan's imagery options,
+    /// as the direct call with the same options; refused for a dataset they
+    /// do not apply to.
+    #[test]
+    fn catalog_acquisition_preview_passes_stac_imagery() {
+        use carto_testkit::catalog::server::FaultServer;
+        let server = FaultServer::start();
+        let base = crate::stac::tests::serve_api(&server);
+        let mut s = Session::new("STAC");
+        s.set_crs("EPSG:4326").unwrap();
+        let [w, south, e, n] = crate::stac::tests::AREA;
+        let view = Bbox::new(w, south, e, n);
+        let id = s.catalog_describe_service(&base).unwrap().datasets[0]
+            .id
+            .clone();
+        s.take_change_events();
+        let direct = s
+            .catalog_plan(PlanRequest {
+                dataset_id: id.clone(),
+                area: AreaKind::CurrentView { extent: view },
+                clip: true,
+                layer_name: None,
+                credential: Default::default(),
+                zoom: None,
+                service_options: Some(carto_catalog::ServiceOptions {
+                    imagery: Some(carto_catalog::ImageryRequest {
+                        scenes: vec!["s2-32632".into(), "partial".into()],
+                        priority: carto_catalog::ScenePriority::Newest,
+                        max_cloud: Some(20.0),
+                        datetime: Some("2026-07-01T00:00:00Z/..".into()),
+                        max_scenes: Some(2),
+                        stretch: carto_catalog::DisplayStretch::Fixed { min: 0.0, max: 0.3 },
+                        selection: None,
+                    }),
+                }),
+            })
+            .unwrap();
+        let args = json!({"dataset_id": id, "area": "current_view", "view_extent": view,
+            "scenes": ["s2-32632", "partial"], "priority": "newest", "max_cloud": 20.0,
+            "datetime": "2026-07-01T00:00:00Z/..", "max_scenes": 2, "stretch": "fixed",
+            "stretch_min": 0.0, "stretch_max": 0.3});
+        assert_inspect_matches(
+            &mut s,
+            "catalog.acquisition.preview",
+            args.clone(),
+            result_json(&direct).unwrap(),
+        );
+        crate::capabilities::conformance::assert_reads_every_argument(
+            &mut s,
+            "catalog.acquisition.preview",
+            json!({"dataset_id": id, "area": "current_view", "view_extent": view,
+                "clip": true, "layer_name": "Imagery", "zoom": 1,
+                "scenes": ["s2-32632"], "priority": "newest", "max_cloud": 20.0,
+                "datetime": "2026-07-01T00:00:00Z/..", "max_scenes": 1, "stretch": "fixed",
+                "stretch_min": 0.0, "stretch_max": 0.3}),
+        );
+        let outcome = s.invoke(InvokeRequest::new(
+            "catalog.acquisition.preview",
+            json!({"dataset_id": "copernicus.glo-30", "area": "map_extent", "max_cloud": 5}),
+        ));
+        assert!(
+            !matches!(outcome, Outcome::Success { .. }),
+            "{}",
+            outcome.to_json()
+        );
+    }
+
     #[test]
     fn catalog_acquisition_preview_matches_session_and_freezes_the_view() {
         let mut s = Session::new("Catalog");
@@ -415,6 +541,7 @@ mod tests {
             layer_name: Some("Footprints".into()),
             credential: Default::default(),
             zoom: None,
+            service_options: None,
         };
         let direct = s.catalog_plan(request.clone()).unwrap();
         assert!(direct.acquirable);
@@ -436,8 +563,11 @@ mod tests {
             full.clone(),
             result_json(&direct).unwrap(),
         );
-        // Every argument is read, zoom included (a tiled dataset's).
-        let tiled = json!({"dataset_id":"aws.terrain-tiles","area":"current_view","view_extent":view,"clip":false,"layer_name":"Relief","zoom":10});
+        // Every argument is read, zoom included (a tiled dataset's), and the
+        // STAC imagery arguments (#347; refused for this dataset, but read).
+        let tiled = json!({"dataset_id":"aws.terrain-tiles","area":"current_view","view_extent":view,"clip":false,"layer_name":"Relief","zoom":10,
+            "scenes":["a"],"priority":"newest","max_cloud":10.0,"datetime":"2026-07-01T00:00:00Z/..",
+            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3});
         assert_reads_every_argument(&mut s, "catalog.acquisition.preview", tiled);
         // A frozen view does not follow the map: after the view changes the
         // snapshot's bounds are the same, but the revision it was read at,

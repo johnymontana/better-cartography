@@ -446,6 +446,42 @@ impl Catalog {
                 )));
             }
         }
+        let stac = descriptor
+            .service
+            .as_ref()
+            .is_some_and(|e| e.stac.is_some());
+        let options = match &request.service_options {
+            Some(options) if options.imagery.is_some() && !stac => {
+                return Err(CatalogError::InvalidRequest(format!(
+                    "service_options.imagery applies only to STAC imagery datasets, not {}",
+                    descriptor.id
+                )));
+            }
+            Some(options) => {
+                let imagery = options
+                    .imagery
+                    .as_ref()
+                    .map(crate::stac::normalize_imagery)
+                    .transpose()
+                    .map_err(|e| {
+                        CatalogError::InvalidRequest(format!("service_options.imagery.{e}"))
+                    })?;
+                Some(crate::stac::ServiceOptions { imagery }).filter(|o| !o.is_empty())
+            }
+            // A STAC plan always records its (default) imagery request.
+            None if stac => Some(crate::stac::ServiceOptions {
+                imagery: Some(
+                    crate::stac::normalize_imagery(&crate::stac::ImageryRequest::default())
+                        .map_err(CatalogError::InvalidRequest)?,
+                ),
+            }),
+            None => None,
+        };
+        if options != request.service_options {
+            let mut normalized = request.clone();
+            normalized.service_options = options;
+            return Ok(provider.plan(descriptor, area, &normalized, &self.cached_on));
+        }
         Ok(provider.plan(descriptor, area, request, &self.cached_on))
     }
 }

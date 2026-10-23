@@ -59,6 +59,15 @@ pub(crate) fn inventory(project: &Project) -> Result<Vec<ManagedTerrainFile>, Se
                     }
                 }
                 LayerKind::Group { children } => visit(children, files)?,
+                // A catalog imagery composite (#347), `assets/rasters/`.
+                LayerKind::Raster { source, .. } => {
+                    if let Some(file) = source.managed_file()
+                        && let Some(old) = files.insert(file.path.clone(), file.clone())
+                        && old != *file
+                    {
+                        return Err(fail("raster layers disagree about a managed file identity"));
+                    }
+                }
                 _ => {}
             }
             // A catalog layer's source files pinned by Prepare Offline
@@ -531,7 +540,10 @@ impl TreeCopy<'_> {
             }
             // Managed files are written from the inventory's leases, so a
             // file Undo released is not carried over from the original.
-            if relative == Path::new("assets/terrain") || relative == Path::new("assets/sources") {
+            if relative == Path::new("assets/terrain")
+                || relative == Path::new("assets/sources")
+                || relative == Path::new("assets/rasters")
+            {
                 continue;
             }
             if relative.parent() == Some(Path::new(package::ASSETS_DIR))

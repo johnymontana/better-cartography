@@ -22,6 +22,76 @@ pub fn tile_cache_path(package_dir: &Path, url: &str) -> PathBuf {
         .join(format!("{:x}", Sha1::digest(url.as_bytes())))
 }
 
+/// Where the managed rasters of this process are (#347): each one's
+/// package-relative path to the installed file of its content, registered
+/// by the session's asset store when it installs one, so an unsaved
+/// document's composite renders from the store and a saved one from either.
+/// Content-addressed (`assets/rasters/<sha256>.tif`), so two documents never
+/// disagree about a path's bytes.
+/// Several installed copies of one content may exist (two documents, or
+/// two adds of the same composite whose private stores come and go): each
+/// is kept, and a lookup takes the first that is still there.
+static MANAGED_RASTERS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, Vec<PathBuf>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Record that `relative` (`assets/rasters/<sha256>.tif`) is installed at
+/// `installed`.
+pub fn register_managed_raster(relative: &str, installed: &Path) {
+    if let Ok(mut map) = MANAGED_RASTERS.lock() {
+        let paths = map.entry(relative.to_string()).or_default();
+        paths.retain(|p| p.exists());
+        if !paths.iter().any(|p| p == installed) {
+            paths.push(installed.to_path_buf());
+        }
+    }
+}
+
+/// The file a managed raster reads: the installed copy registered for its
+/// path while it exists (with the recorded size), else the file in
+/// `package_dir`. A managed raster without either is an error naming it.
+pub fn managed_raster_path(
+    file: &carto_core::terrain::ManagedTerrainFile,
+    package_dir: Option<&Path>,
+) -> Result<PathBuf, DataError> {
+    file.validate_package_file()
+        .map_err(|e| DataError::Other(e.to_string()))?;
+    let sized = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == file.bytes);
+    let registered = MANAGED_RASTERS
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&file.path).cloned())
+        .unwrap_or_default();
+    if let Some(path) = registered.into_iter().find(|p| sized(p)) {
+        return Ok(path);
+    }
+    if let Some(dir) = package_dir {
+        let path = dir.join(&file.path);
+        if sized(&path) {
+            return Ok(path);
+        }
+    }
+    Err(DataError::Other(format!(
+        "the managed raster {} is not in the package; restore the package or add the layer \
+         again",
+        file.path
+    )))
+}
+
+/// The local file a `File` raster source reads, for metadata (bounds):
+/// its managed copy ([`managed_raster_path`]) or its path; `None` for a
+/// tiled source or a managed file that is not available.
+pub fn raster_file_path(source: &RasterSource, package_dir: Option<&Path>) -> Option<PathBuf> {
+    match source {
+        RasterSource::File {
+            managed: Some(file),
+            ..
+        } => managed_raster_path(file, package_dir).ok(),
+        RasterSource::File { path, .. } => Some(path.clone()),
+        _ => None,
+    }
+}
+
 /// The dataset name GDAL opens, also the key for a reader kept between
 /// frames. WMS XML includes the cache location, so Save As changes the key.
 pub fn raster_source_path(
@@ -41,9 +111,12 @@ pub fn raster_source_path(
         ..
     } = source
     else {
-        let RasterSource::File { path } = source else {
+        let RasterSource::File { path, managed } = source else {
             unreachable!()
         };
+        if let Some(file) = managed {
+            return managed_raster_path(file, package_dir);
+        }
         return Ok(path.clone());
     };
     let bottom = url.contains("{-y}");

@@ -298,6 +298,7 @@ pub(crate) fn first_request(endpoint: &ServiceEndpoint, area: &GeographicBounds)
             endpoint.page_size
         ),
         ServiceKind::Wfs => wfs_page_url(endpoint, area, 0),
+        _ => unreachable!("not a features service"),
     }
 }
 
@@ -350,6 +351,7 @@ fn request_text(endpoint: &ServiceEndpoint, area: &GeographicBounds, today: &str
             endpoint.output_format,
             endpoint.version
         ),
+        _ => unreachable!("not a features service"),
     }
 }
 
@@ -553,6 +555,7 @@ impl AcquisitionRunner for OgcFeaturesRunner {
                     traversal.pages.len(),
                     endpoint.page_size
                 ),
+                _ => unreachable!("not a features service"),
             });
         }
         if let Some(m) = traversal.matched
@@ -581,6 +584,7 @@ impl AcquisitionRunner for OgcFeaturesRunner {
             last_modified: p.last_modified.clone(),
             bbox: None,
             pinned: None,
+            published_checksum: None,
         }));
         Ok(Delivered {
             file: merged.path,
@@ -735,6 +739,7 @@ fn resolve(
             }
             Ok(asset)
         }
+        _ => unreachable!("not a features service"),
     }
 }
 
@@ -807,6 +812,7 @@ fn fetch_page(
     let next = match endpoint.kind {
         ServiceKind::OgcFeatures => next,
         ServiceKind::Wfs => wfs_next(endpoint, area, start, returned, matched, said_next)?,
+        _ => unreachable!("not a features service"),
     };
     let mut file = std::fs::File::create(&path).map_err(|error| SessionError::Write {
         path: path.clone(),

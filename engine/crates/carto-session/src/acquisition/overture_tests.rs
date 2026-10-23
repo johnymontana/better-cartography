@@ -99,6 +99,7 @@ fn plan_for(s: &Session, view: [f64; 4]) -> AcquisitionPlan {
         layer_name: None,
         credential: CredentialRef::None,
         zoom: None,
+        service_options: None,
     })
     .unwrap()
 }
@@ -645,6 +646,7 @@ fn overture_live_smoke() {
             layer_name: None,
             credential: CredentialRef::None,
             zoom: None,
+            service_options: None,
         })
         .unwrap();
     let started = std::time::Instant::now();

@@ -66,6 +66,21 @@
     },
     "service_description": {
       "$ref": "#/$defs/ServiceDescription"
+    },
+    "stac_collection": {
+      "$ref": "#/$defs/StacCollection"
+    },
+    "service_options": {
+      "$ref": "#/$defs/ServiceOptions"
+    },
+    "scene_search": {
+      "$ref": "#/$defs/SceneSearch"
+    },
+    "scene_search_request": {
+      "$ref": "#/$defs/SceneSearchRequest"
+    },
+    "imagery_delivered": {
+      "$ref": "#/$defs/ImageryDelivered"
     }
   },
   "required": [
@@ -89,7 +104,12 @@
     "recipe",
     "recipe_summary",
     "recipe_plan",
-    "service_description"
+    "service_description",
+    "stac_collection",
+    "service_options",
+    "scene_search",
+    "scene_search_request",
+    "imagery_delivered"
   ],
   "$defs": {
     "DescriptorBundle": {
@@ -715,6 +735,13 @@
               "type": "null"
             }
           ]
+        },
+        "published_checksum": {
+          "description": "The digest the provider publishes for the file (a STAC asset's\n`file:checksum` multihash, #347), as published; never computed.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -939,6 +966,17 @@
         "capabilities": {
           "description": "The capabilities (WFS) or landing (OGC API) document as read.",
           "$ref": "#/$defs/ResolvedAsset"
+        },
+        "stac": {
+          "description": "How a STAC collection's true colour is read (#347).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StacCollection"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -968,6 +1006,11 @@
           "description": "WFS 2.0.0.",
           "type": "string",
           "const": "wfs"
+        },
+        {
+          "description": "A STAC API (Item Search) or static catalog of imagery (#347).",
+          "type": "string",
+          "const": "stac"
         }
       ]
     },
@@ -977,6 +1020,279 @@
       "enum": [
         "lon_lat",
         "lat_lon"
+      ]
+    },
+    "StacCollection": {
+      "description": "What describing a STAC collection found: how its true colour is read.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/StacMode"
+        },
+        "collection_id": {
+          "type": "string"
+        },
+        "stac_version": {
+          "type": "string"
+        },
+        "item_assets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StacAssetSpec"
+          }
+        },
+        "red": {
+          "$ref": "#/$defs/BandRef"
+        },
+        "green": {
+          "$ref": "#/$defs/BandRef"
+        },
+        "blue": {
+          "$ref": "#/$defs/BandRef"
+        },
+        "info_assets": {
+          "description": "Assets recorded on the snapshot for information only (`scl`), never\nread.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "resolution_m": {
+          "description": "The native pixel size of the bands, in metres.",
+          "type": "number",
+          "format": "double"
+        },
+        "cloud_cover_property": {
+          "description": "`eo:cloud_cover` when the items have it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "datetime_extent": {
+          "description": "The collection's temporal extent, `[start, end]`, open ends `None`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "prefixItems": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "processing_level": {
+          "description": "`L2A`, `L2SP`, as the recipe or the collection names it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "asset_host": {
+          "description": "The one host every band asset of the sample item is on: the\ndescriptor's `network.destination_host`.",
+          "type": "string"
+        },
+        "recipe_id": {
+          "description": "The [`ImageryRecipe`] that pinned the band mapping, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recipe_verified_on": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "collection_id",
+        "stac_version",
+        "item_assets",
+        "red",
+        "green",
+        "blue",
+        "info_assets",
+        "resolution_m",
+        "asset_host"
+      ]
+    },
+    "StacMode": {
+      "description": "How a STAC source is read.",
+      "oneOf": [
+        {
+          "description": "A STAC API with Item Search (GET `/search`).",
+          "type": "string",
+          "const": "api"
+        },
+        {
+          "description": "A static catalog: `catalog.json`, `rel=child` and `rel=item` links.",
+          "type": "string",
+          "const": "static"
+        }
+      ]
+    },
+    "StacAssetSpec": {
+      "description": "One asset of a collection's items, as `item_assets` (or a sample item)\ndeclares it.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "media_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StacBand"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "roles",
+        "bands"
+      ]
+    },
+    "StacBand": {
+      "description": "One band of an asset, from `eo:bands` and `raster:bands`.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "`eo:bands` `name` (`B04`, `OLI_B4`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "common_name": {
+          "description": "`eo:bands` `common_name` (`red`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data_type": {
+          "description": "`raster:bands` `data_type` (`uint16`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nodata": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "offset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "BandRef": {
+      "description": "The band a composite channel reads: which asset, which band of it, and\nhow its raw values become physical values (`raw × scale + offset`).",
+      "type": "object",
+      "properties": {
+        "asset_key": {
+          "type": "string"
+        },
+        "band_index": {
+          "description": "1-based within the asset.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "eo_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "common_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data_type": {
+          "description": "`raster:bands` `data_type` (`uint16`).",
+          "type": "string"
+        },
+        "nodata": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "offset": {
+          "description": "The collection's offset; an item that declares its own (Sentinel-2\nprocessing baseline 04.00 and later) is read with its own.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "asset_key",
+        "band_index",
+        "data_type",
+        "scale",
+        "offset"
       ]
     },
     "Area": {
@@ -1153,6 +1469,18 @@
           "minimum": 0,
           "maximum": 255,
           "default": null
+        },
+        "service_options": {
+          "description": "Provider-specific options (#347: a STAC dataset's imagery); refused\nfor a dataset they do not apply to.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -1211,6 +1539,272 @@
             "profile_id"
           ]
         }
+      ]
+    },
+    "ServiceOptions": {
+      "description": "Provider-specific plan options. Each service family adds its own field\nhere, never on [`PlanRequest`](crate::PlanRequest).",
+      "type": "object",
+      "properties": {
+        "imagery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageryRequest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ImageryRequest": {
+      "description": "The imagery a plan asks of a STAC dataset: explicit scenes, or filters\nthe job searches with.",
+      "type": "object",
+      "properties": {
+        "scenes": {
+          "description": "Item ids, in mosaic order; empty: search with the filters.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "priority": {
+          "$ref": "#/$defs/ScenePriority",
+          "default": "least_cloud"
+        },
+        "max_cloud": {
+          "description": "Most `eo:cloud_cover`, percent (0–100).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "datetime": {
+          "description": "RFC 3339 instant or interval (`a/b`, `../b`, `a/..`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "max_scenes": {
+          "description": "Most scenes mosaicked, 1 to 8; default 1.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "default": null
+        },
+        "stretch": {
+          "$ref": "#/$defs/DisplayStretch",
+          "default": {
+            "kind": "percentile",
+            "low": 2.0,
+            "high": 98.0
+          }
+        },
+        "selection": {
+          "description": "The identity of the explicit scenes as a search reported them\n(filled by the plan from the session's latest scene search): the\njob refuses (`changed`) when an item no longer matches it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImagerySelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ScenePriority": {
+      "description": "Which scene of a mosaic comes first.",
+      "oneOf": [
+        {
+          "description": "Least `eo:cloud_cover` first, then newest.",
+          "type": "string",
+          "const": "least_cloud"
+        },
+        {
+          "description": "Newest `datetime` first.",
+          "type": "string",
+          "const": "newest"
+        }
+      ]
+    },
+    "DisplayStretch": {
+      "description": "How the composite's physical values become 8-bit display values. It is\nrecorded on the snapshot with the per-band range actually used, so the\nsame plan gives the same picture.",
+      "oneOf": [
+        {
+          "description": "Each band from its `low` to its `high` percentile of the composited\nvalues (default 2 to 98).",
+          "type": "object",
+          "properties": {
+            "low": {
+              "type": "number",
+              "format": "double"
+            },
+            "high": {
+              "type": "number",
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "percentile"
+            }
+          },
+          "required": [
+            "kind",
+            "low",
+            "high"
+          ]
+        },
+        {
+          "description": "Every band from `min` to `max` physical value.",
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "number",
+              "format": "double"
+            },
+            "max": {
+              "type": "number",
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "fixed"
+            }
+          },
+          "required": [
+            "kind",
+            "min",
+            "max"
+          ]
+        }
+      ]
+    },
+    "ImagerySelection": {
+      "description": "The pinned identity of explicit scenes.",
+      "type": "object",
+      "properties": {
+        "scenes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SceneRecord"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scenes"
+      ]
+    },
+    "SceneRecord": {
+      "description": "One scene of a composite.",
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "collection": {
+          "type": "string"
+        },
+        "datetime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cloud_cover": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "processing_level": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "epsg": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SceneAsset"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "collection",
+        "assets"
+      ]
+    },
+    "SceneAsset": {
+      "description": "One asset of a scene as it was read (or recorded for information).",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "role": {
+          "description": "`red`, `green`, `blue` or `info`.",
+          "type": "string"
+        },
+        "href": {
+          "description": "Without its query: a signed or expiring URL is never recorded.",
+          "type": "string"
+        },
+        "media_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "band_index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "published_checksum": {
+          "description": "`file:checksum`, a multihash in hex, as published.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "published_size": {
+          "description": "`file:size`, as published.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "role",
+        "href",
+        "band_index"
       ]
     },
     "AcquisitionPlan": {
@@ -1301,6 +1895,17 @@
           "minimum": 0,
           "maximum": 255,
           "default": null
+        },
+        "service_options": {
+          "description": "The provider-specific options the plan was made with, normalized\n(defaults filled in); part of the plan id when present.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1578,6 +2183,17 @@
         },
         "credential": {
           "$ref": "#/$defs/CredentialRef"
+        },
+        "imagery": {
+          "description": "The scenes, assets, mosaic rule, stretch and grid of a STAC\ncomposite (#347).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageryDelivered"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1643,6 +2259,108 @@
             "reason"
           ]
         }
+      ]
+    },
+    "ImageryDelivered": {
+      "description": "What a STAC composite delivered, recorded on its snapshot.",
+      "type": "object",
+      "properties": {
+        "scenes": {
+          "description": "Every scene, in mosaic order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SceneRecord"
+          }
+        },
+        "priority": {
+          "$ref": "#/$defs/ScenePriority"
+        },
+        "rule": {
+          "description": "[`FIRST_VALID_RULE`].",
+          "type": "string"
+        },
+        "stretch": {
+          "$ref": "#/$defs/DisplayStretch"
+        },
+        "stretch_applied": {
+          "description": "`[low, high]` physical values of red, green and blue actually used.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "grid": {
+          "$ref": "#/$defs/CompositeGrid"
+        },
+        "materialisation": {
+          "description": "[`AOI_WINDOW`]: only the area's window of each band was read.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scenes",
+        "priority",
+        "rule",
+        "stretch",
+        "stretch_applied",
+        "grid",
+        "materialisation"
+      ]
+    },
+    "CompositeGrid": {
+      "description": "The grid a composite was written on.",
+      "type": "object",
+      "properties": {
+        "crs": {
+          "description": "`EPSG:326zz`.",
+          "type": "string"
+        },
+        "resolution_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "origin": {
+          "description": "The top-left corner, in `crs`.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "lonlat": {
+          "description": "The grid's lon/lat envelope.",
+          "$ref": "#/$defs/GeographicBounds"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "crs",
+        "resolution_m",
+        "origin",
+        "width",
+        "height",
+        "lonlat"
       ]
     },
     "SearchRequest": {
@@ -2216,6 +2934,206 @@
       "required": [
         "name",
         "reason"
+      ]
+    },
+    "SceneSearch": {
+      "description": "What a scene search found.",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "searched_on": {
+          "description": "`YYYY-MM-DD`.",
+          "type": "string"
+        },
+        "request": {
+          "$ref": "#/$defs/SearchRequestRecord"
+        },
+        "matched": {
+          "description": "The API's `numberMatched` (or `context.matched`), when it says.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SceneCandidate"
+          }
+        },
+        "truncated": {
+          "description": "Why the traversal stopped before the end (a page cap, a next link\nthat is not a same-origin GET); `None` when it reached the end.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requests": {
+          "description": "Requests sent.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "searched_on",
+        "request",
+        "candidates",
+        "requests"
+      ]
+    },
+    "SearchRequestRecord": {
+      "description": "The search as it was sent.",
+      "type": "object",
+      "properties": {
+        "collections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "bbox": {
+          "$ref": "#/$defs/GeographicBounds"
+        },
+        "datetime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "collections",
+        "bbox",
+        "limit"
+      ]
+    },
+    "SceneCandidate": {
+      "description": "One item a search found, as the scene picker shows it.",
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "collection": {
+          "type": "string"
+        },
+        "datetime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cloud_cover": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "covers_area": {
+          "description": "The item's bbox contains the whole area.",
+          "type": "boolean"
+        },
+        "epsg": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "thumbnail": {
+          "description": "The item's thumbnail, without its query.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SceneAsset"
+          }
+        },
+        "problem": {
+          "description": "Why it cannot be composited (a missing band, an unreadable href).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "collection",
+        "covers_area",
+        "assets"
+      ]
+    },
+    "SceneSearchRequest": {
+      "description": "What `catalog.stac.query` takes: a scene search for a STAC dataset and\nan area, sent only when the user asks.",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "area": {
+          "$ref": "#/$defs/AreaKind"
+        },
+        "datetime": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "max_cloud": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "limit": {
+          "description": "Items asked for per page, 1 to 100; default 100.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "area"
       ]
     }
   }

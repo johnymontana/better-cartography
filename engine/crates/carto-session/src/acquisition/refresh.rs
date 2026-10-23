@@ -505,6 +505,7 @@ impl Session {
             // The profile the add used, by reference: never a broader one.
             credential: old.credential.clone(),
             zoom: None,
+            service_options: None,
         };
         let plan = self
             .catalog()

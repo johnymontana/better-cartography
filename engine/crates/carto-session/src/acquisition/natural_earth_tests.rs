@@ -66,6 +66,7 @@ fn plan(s: &Session, area: AreaKind) -> AcquisitionPlan {
         layer_name: None,
         credential: CredentialRef::None,
         zoom: None,
+        service_options: None,
     })
     .unwrap()
 }

@@ -145,7 +145,18 @@ impl Session {
             Frozen::Area(area) => (area, None),
             Frozen::Unsupported { envelope, reason } => (envelope, Some(reason)),
         };
-        let request = self.with_connected_profile(request);
+        let mut request = self.with_connected_profile(request);
+        // Explicit STAC scenes pin the identity the latest search reported
+        // (#347): the job refuses an item that no longer matches it.
+        if let Some(imagery) = request
+            .service_options
+            .as_mut()
+            .and_then(|o| o.imagery.as_mut())
+            && !imagery.scenes.is_empty()
+            && imagery.selection.is_none()
+        {
+            imagery.selection = self.scene_selection(&request.dataset_id, &imagery.scenes);
+        }
         let plan = self.catalog().plan(&request, area).map_err(|e| match e {
             CatalogError::UnknownDataset(id) => {
                 SessionError::Other(format!("no catalog dataset {id}"))
@@ -526,6 +537,7 @@ mod tests {
             layer_name: None,
             credential: Default::default(),
             zoom: None,
+            service_options: None,
         })
     }
 

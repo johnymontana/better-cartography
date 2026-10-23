@@ -38,6 +38,127 @@ use carto_terrain::{TerrainReadControl, TerrainReadError};
 use serde::{Deserialize, Serialize};
 
 pub use inspect::{inspect_elevation_source, validate_local_elevation_sources};
+/// A remote cloud-optimized GeoTIFF opened for windowed reads (#347): its
+/// bytes come by range over the terrain libcurl shim, revision-pinned to
+/// the ETag probed when it was opened, counted against the control's
+/// budget and cancelled by its token. GDAL opens [`vsi_path`](Self::vsi_path)
+/// (`/vsicarto_terrain/<n>.tif`); the file is readable for as long as this
+/// value lives. The bearer, when given, goes in a header only: it never
+/// appears in `vsi_path` or an error.
+pub struct RemoteCog {
+    pub vsi_path: String,
+    pub revision: SourceRevision,
+    object: Arc<range_vsi::RemoteObject>,
+}
+
+impl RemoteCog {
+    /// Probe `url` (one byte range, which must answer with a strong ETag
+    /// and a length) and open it. `expected_etag`, when given, must be the
+    /// ETag served, else [`TerrainReadError::SourceChanged`]; a later range
+    /// that answers another ETag or length is `SourceChanged` too.
+    pub fn open(
+        url: &str,
+        expected_etag: Option<&str>,
+        bearer: Option<&str>,
+        control: &TerrainReadControl,
+    ) -> Result<RemoteCog> {
+        let object = range_vsi::RemoteObject::pin_with(
+            url.to_string(),
+            None,
+            bearer.map(str::to_owned),
+            control,
+        )?;
+        if let (Some(expected), SourceRevision::Remote { etag, .. }) =
+            (expected_etag, &object.revision)
+            && expected != etag
+        {
+            return Err(TerrainReadError::SourceChanged(
+                "the asset's ETag changed since it was probed".into(),
+            ));
+        }
+        Ok(RemoteCog {
+            vsi_path: object.path.clone(),
+            revision: object.revision.clone(),
+            object,
+        })
+    }
+
+    /// [`open`](Self::open) for an object whose length and strong ETag a
+    /// HEAD already gave: no request is sent until GDAL reads.
+    pub fn open_probed(
+        url: &str,
+        etag: &str,
+        length: u64,
+        last_modified: Option<&str>,
+        bearer: Option<&str>,
+        control: &TerrainReadControl,
+    ) -> Result<RemoteCog> {
+        let revision = SourceRevision::Remote {
+            etag: etag.into(),
+            content_length: length,
+            last_modified: last_modified.map(str::to_owned),
+        };
+        let object = range_vsi::RemoteObject::from_probed(
+            url.to_string(),
+            revision,
+            bearer.map(str::to_owned),
+            control,
+        )?;
+        Ok(RemoteCog {
+            vsi_path: object.path.clone(),
+            revision: object.revision.clone(),
+            object,
+        })
+    }
+
+    /// The byte length the probe found.
+    pub fn length(&self) -> u64 {
+        self.object.length()
+    }
+
+    /// Bytes fetched so far by range reads (each range once).
+    pub fn bytes_read(&self) -> u64 {
+        self.object.fetched_bytes()
+    }
+
+    /// The lowercase hex SHA-256 of the whole object when it is at most
+    /// `max_bytes` long, read through the range cache (a small object a
+    /// window read already fetched whole costs no request); `None` for a
+    /// larger one, which is never downloaded whole.
+    pub fn whole_sha256(&self, max_bytes: u64) -> Result<Option<String>> {
+        use sha2::{Digest, Sha256};
+        let length = self.length();
+        if length == 0 || length > max_bytes {
+            return Ok(None);
+        }
+        let mut hasher = Sha256::new();
+        let mut offset = 0u64;
+        let mut buffer = vec![0u8; (length as usize).min(64 * 1024)];
+        while offset < length {
+            let want = ((length - offset) as usize).min(buffer.len());
+            let n = self.object.read_at(offset, &mut buffer[..want])?;
+            if n == 0 {
+                return Err(invalid("the object ended before its length"));
+            }
+            hasher.update(&buffer[..n]);
+            offset += n as u64;
+        }
+        Ok(Some(
+            hasher
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+        ))
+    }
+
+    /// The first error a range read recorded (GDAL reports only that its
+    /// read failed): a budget, a change of the object, a transport failure.
+    pub fn check(&self) -> Result<()> {
+        self.object.check()
+    }
+}
+
 pub use provider::{
     NativeElevationProvider, PreparedElevationSources, prepare_elevation_sources,
     reopen_elevation_sources, reopen_elevation_sources_detailed,

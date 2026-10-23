@@ -112,6 +112,7 @@ fn future_zero_and_malformed_versions_fail_every_project_entry() {
         serde_json::to_value(TerrainDocument::from_legacy(
             RasterSource::File {
                 path: "another.tif".into(),
+                managed: None,
             },
             LegacyTerrainPipeline::classic(),
         ))
@@ -161,6 +162,7 @@ fn migration_preserves_nonterrain_defaults_labels_and_source_kinds() {
         LayerKind::Raster {
             source: RasterSource::File {
                 path: "relative-image.tif".into(),
+                managed: None,
             },
             style: Default::default(),
         },
@@ -194,6 +196,7 @@ fn invalid_typed_terrain_cannot_be_added_or_written_over_a_valid_package() {
     let mut document = TerrainDocument::from_legacy(
         RasterSource::File {
             path: "missing.tif".into(),
+            managed: None,
         },
         LegacyTerrainPipeline::classic(),
     );
@@ -267,6 +270,7 @@ fn typed_nonfinite_parameters_cannot_turn_into_json_null_or_touch_a_package() {
         let document = TerrainDocument::from_legacy(
             RasterSource::File {
                 path: "missing.tif".into(),
+                managed: None,
             },
             LegacyTerrainPipeline {
                 nodes: vec![LegacyTerrainNode::Generalize { radius_px }],

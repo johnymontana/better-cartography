@@ -36,7 +36,7 @@ use crate::CatalogError;
 use crate::area::Area;
 use crate::catalog::Catalog;
 use crate::descriptor::{Coverage, DatasetDescriptor};
-use crate::plan::{AcquisitionPlan, Estimate, Estimates, PlanRequest, Stage};
+use crate::plan::{AcquisitionPlan, Blocker, Estimate, Estimates, PlanRequest, Stage};
 use crate::provider::{NO_AREA, Provider, shared_plan};
 use crate::snapshot::ResolvedAsset;
 
@@ -61,6 +61,8 @@ pub enum ServiceKind {
     OgcFeatures,
     /// WFS 2.0.0.
     Wfs,
+    /// A STAC API (Item Search) or static catalog of imagery (#347).
+    Stac,
 }
 
 impl ServiceKind {
@@ -69,6 +71,7 @@ impl ServiceKind {
         match self {
             ServiceKind::OgcFeatures => OGC_FEATURES_PROVIDER_ID,
             ServiceKind::Wfs => WFS_PROVIDER_ID,
+            ServiceKind::Stac => crate::stac::STAC_PROVIDER_ID,
         }
     }
 
@@ -77,6 +80,7 @@ impl ServiceKind {
         match self {
             ServiceKind::OgcFeatures => "OGC API Features",
             ServiceKind::Wfs => "WFS",
+            ServiceKind::Stac => "STAC",
         }
     }
 
@@ -85,6 +89,7 @@ impl ServiceKind {
         match provider_id {
             OGC_FEATURES_PROVIDER_ID => Some(ServiceKind::OgcFeatures),
             WFS_PROVIDER_ID => Some(ServiceKind::Wfs),
+            crate::stac::STAC_PROVIDER_ID => Some(ServiceKind::Stac),
             _ => None,
         }
     }
@@ -130,6 +135,9 @@ pub struct ServiceEndpoint {
     pub number_matched: Option<u64>,
     /// The capabilities (WFS) or landing (OGC API) document as read.
     pub capabilities: ResolvedAsset,
+    /// How a STAC collection's true colour is read (#347).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stac: Option<crate::stac::StacCollection>,
 }
 
 /// A collection the service lists that this build cannot add, and why.
@@ -226,6 +234,9 @@ impl Provider for ServiceProvider {
             return Estimates::unknown(NO_AREA);
         };
         let endpoint = descriptor.service.as_ref();
+        if let Some(stac) = endpoint.and_then(|e| e.stac.as_ref()) {
+            return stac_estimates(stac, area);
+        }
         let matched = endpoint.and_then(|e| e.number_matched);
         let counted_on = descriptor
             .release
@@ -275,6 +286,71 @@ impl Provider for ServiceProvider {
         let retrieved_on = descriptor.release.date.as_deref().unwrap_or(cached_on);
         shared_plan(self, descriptor, area, request, retrieved_on)
     }
+
+    /// A STAC composite larger than [`MAX_COMPOSITE_PIXELS`](crate::MAX_COMPOSITE_PIXELS)
+    /// at its native resolution is refused at plan time, with the remedy.
+    fn extra_blockers(&self, descriptor: &DatasetDescriptor, area: &Area) -> Vec<Blocker> {
+        let Some(stac) = descriptor.service.as_ref().and_then(|e| e.stac.as_ref()) else {
+            return Vec::new();
+        };
+        stac_pixel_blocker(stac, area).into_iter().collect()
+    }
+}
+
+/// [`Blocker::AreaUnsupported`] when the composite of `area` at the
+/// collection's resolution passes [`MAX_COMPOSITE_PIXELS`](crate::MAX_COMPOSITE_PIXELS).
+fn stac_pixel_blocker(stac: &crate::stac::StacCollection, area: &Area) -> Option<Blocker> {
+    let cap = crate::stac::MAX_COMPOSITE_PIXELS;
+    let pixels = crate::stac::composite_pixels(&area.bounds, stac.resolution_m)?;
+    (pixels > cap).then(|| Blocker::AreaUnsupported {
+        reason: format!(
+            "the composite would be {:.1} megapixels at {} m; at most {} — choose a smaller area",
+            pixels as f64 / 1e6,
+            stac.resolution_m,
+            cap / 1_000_000
+        ),
+    })
+}
+
+/// A STAC composite's estimates: cells, not features; band windows whose
+/// byte count only the job measures; at most an uncompressed RGBA grid.
+fn stac_estimates(stac: &crate::stac::StacCollection, area: &Area) -> Estimates {
+    let pixels = crate::stac::composite_pixels(&area.bounds, stac.resolution_m);
+    let requests = match stac.mode {
+        crate::stac::StacMode::Api => "at least: one search page (or one item per chosen scene)",
+        crate::stac::StacMode::Static => "at least: the collection and its item documents",
+    };
+    Estimates {
+        features: Estimate::unknown(
+            "imagery has cells, not features; see disk for the composite's size",
+        ),
+        download_bytes: Estimate::unknown(
+            "only the area's window of each band is read (byte ranges of cloud-optimized \
+             GeoTIFFs); how many bytes that is depends on each file's tiling and is counted by \
+             the job",
+        ),
+        disk_bytes: match pixels {
+            Some(p) => Estimate::known_with(
+                p.saturating_mul(4),
+                format!(
+                    "at most: about {p} pixels at {} m, 8-bit RGBA before compression; while it \
+                     runs, the job also stages each scene's band windows (compressed Float32, \
+                     three per scene) in temporary space, at most {} MiB",
+                    stac.resolution_m,
+                    crate::stac::MAX_STAGED_WINDOW_BYTES / (1024 * 1024)
+                ),
+            ),
+            None => Estimate::unknown("the area's pixels could not be counted"),
+        },
+        requests: Estimate::known_with(
+            2,
+            format!(
+                "{requests}, then a probe and byte ranges per band asset (three per scene); \
+                 more for a larger area"
+            ),
+        ),
+        tiles: None,
+    }
 }
 
 /// The data type of a service column read from a sample feature rather
@@ -296,6 +372,8 @@ pub fn service_resolve_requests(descriptor: &DatasetDescriptor, endpoint: &Servi
                 .all(|c| c.data_type != SERVICE_SAMPLE_TYPE);
             3 + u64::from(typed)
         }
+        // The first search page (API) or the collection (static).
+        ServiceKind::Stac => 1,
     }
 }
 
@@ -317,6 +395,7 @@ fn service_requests(
             "the landing page, conformance, collection and queryables read again"
         }
         ServiceKind::OgcFeatures => "the landing page, conformance and collection read again",
+        ServiceKind::Stac => "the scene search or items read",
     };
     let fewer = format!("more when the service returns fewer than {page_size} features per page");
     match in_area {
@@ -537,7 +616,9 @@ mod tests {
                     last_modified: None,
                     bbox: None,
                     pinned: None,
+                    published_checksum: None,
                 },
+                stac: None,
             }),
         }
     }
@@ -559,6 +640,7 @@ mod tests {
             layer_name: None,
             credential: CredentialRef::None,
             zoom: None,
+            service_options: None,
         }
     }
 

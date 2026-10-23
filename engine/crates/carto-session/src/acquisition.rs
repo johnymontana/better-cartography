@@ -83,7 +83,13 @@ mod overture;
 #[cfg(test)]
 mod overture_tests;
 mod pinned_files;
+// Service imagery → a managed raster layer (#347; #348 calls it).
+mod raster_commit;
 mod runner;
+// A STAC true-colour composite (#347).
+mod stac_imagery;
+#[cfg(test)]
+mod stac_imagery_tests;
 mod terrain;
 mod terrain_tiles;
 #[cfg(test)]
@@ -94,6 +100,7 @@ mod tests;
 pub use offline::{
     OFFLINE_OPERATION, OfflineOutcome, OfflineSnapshot, PinnedAssetReport, PreparedOffline,
 };
+pub(crate) use ogc_features::usable_next;
 pub(crate) use runner::authority_matches;
 use runner::{AcquisitionRunner, Delivered, StageContext};
 use terrain::TerrainRunner;
@@ -115,11 +122,16 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "overture",
     "ogc-features",
     "wfs",
+    "stac",
 ];
 
 /// The terrain import budget of an elevation acquisition (as
 /// `terrain.layer.import`'s).
 const TERRAIN_BUDGET: u64 = 128 * 1024 * 1024;
+
+/// The read control of a raster composite's capture (#347); its token is
+/// the job's cancel flag, its runner reads under the download cap.
+const RASTER_READ_BUDGET: u64 = 256 * 1024 * 1024;
 
 /// Bounds on one acquisition.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -317,6 +329,9 @@ pub(crate) struct RolePrepared {
 enum Working {
     Vector(VectorImportSnapshot),
     Terrain(TerrainImportSnapshot),
+    /// A managed raster composite (#347): the read control whose token is
+    /// the job's cancel flag.
+    Raster(TerrainReadControl),
 }
 
 /// [`Working`], prepared. One per job and moved, not stored in bulk, so
@@ -325,6 +340,7 @@ enum Working {
 enum PreparedWorking {
     Vector(PreparedVectorImport),
     Terrain(PreparedTerrainImport),
+    Raster(raster_commit::PreparedRasterAcquisition),
 }
 
 impl std::fmt::Debug for AcquisitionSnapshot {
@@ -378,17 +394,20 @@ fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
         "overture" => "#340",
         "copernicus" => "#353",
         "aws" => "#352",
+        "stac" => "#347",
         _ if stages.contains(&Stage::ReadFooters) => "#340",
         _ if stages.contains(&Stage::ListTiles) => "#353",
         _ => "#58",
     }
 }
 
-/// A runner: one that writes a vector working copy, or a terrain one.
+/// A runner: one that writes a vector working copy, a terrain one, or a
+/// managed raster (#347).
 #[derive(Clone, Copy)]
 enum Runner {
     Vector(&'static dyn AcquisitionRunner),
     Terrain(&'static dyn TerrainRunner),
+    Raster(&'static dyn raster_commit::RasterRunner),
 }
 
 impl Runner {
@@ -396,6 +415,7 @@ impl Runner {
         match self {
             Runner::Vector(r) => r.stages(),
             Runner::Terrain(r) => r.stages(),
+            Runner::Raster(r) => r.stages(),
         }
     }
 }
@@ -410,6 +430,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
+        "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
         _ if descriptor.xyz.is_some() => Runner::Terrain(&terrain_tiles::TerrainTilesRunner),
         _ => Runner::Vector(&pinned_files::PinnedFilesRunner),
     };
@@ -708,6 +729,12 @@ impl Session {
                     self.snapshot_terrain_import_unrecorded(self.terrain_spec(plan)?, control)?;
                 (Working::Terrain(snapshot), cancel)
             }
+            Runner::Raster(_) => {
+                let control = TerrainReadControl::new(RASTER_READ_BUDGET)?;
+                // One flag: Cancel reaches the range reads too.
+                let cancel = control.cancellation_token().clone();
+                (Working::Raster(control), cancel)
+            }
         };
         let tile_index = self
             .catalog()
@@ -893,6 +920,8 @@ impl Session {
             credential: plan.credential.clone(),
             // A tiled plan is re-planned at its own zoom (#352).
             zoom: plan.zoom,
+            // A STAC plan with its own normalized imagery request (#347).
+            service_options: plan.service_options.clone(),
         };
         let Ok(expected) = self.catalog().plan(&request, plan.area.clone()) else {
             return Ok(());
@@ -908,6 +937,10 @@ impl Session {
             (expected.provider_id != plan.provider_id, "provider"),
             (expected.credential != plan.credential, "credential"),
             (expected.zoom != plan.zoom, "zoom"),
+            (
+                expected.service_options != plan.service_options,
+                "service options",
+            ),
         ];
         let fields: Vec<&str> = differs
             .iter()
@@ -989,6 +1022,12 @@ impl Session {
             PreparedWorking::Terrain(prepared) => {
                 terrain::commit_terrain_acquisition(self, prepared, &snapshot, &plan.layer_name)
             }
+            PreparedWorking::Raster(prepared) => raster_commit::commit_raster_acquisition(
+                self,
+                prepared,
+                &snapshot,
+                &plan.layer_name,
+            ),
         };
         drop(_staging);
         let outcome = result.map(|layer| AcquisitionOutcome {
@@ -1141,6 +1180,12 @@ pub(crate) fn prepare_role(
                 )?;
                 (PreparedWorking::Terrain(prepared), snapshot, Vec::new())
             }
+            (Runner::Raster(runner), Working::Raster(_control)) => {
+                let delivered = runner.run(&plan, &descriptor, &mut cx)?;
+                let (prepared, snapshot) =
+                    raster_commit::prepare_raster_working_copy(&plan, &descriptor, delivered, &cx)?;
+                (PreparedWorking::Raster(prepared), snapshot, Vec::new())
+            }
             _ => {
                 return Err(SessionError::Other(
                     "the acquisition's runner and working copy disagree".into(),
@@ -1256,6 +1301,7 @@ fn write_working_copy(
         attribution: plan.attribution.clone(),
         retrieved_on: utc_today(),
         credential: plan.credential.clone(),
+        imagery: None,
     };
     Ok((prepared, snapshot, duplicate_ids))
 }

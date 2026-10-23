@@ -389,6 +389,13 @@ pub(crate) fn network_denial(
                     }
                 }
                 LayerKind::Raster { source, .. } => match source {
+                    // A managed raster (a STAC composite, #347) is an
+                    // engine-written GeoTIFF in the package, opened GTiff-only
+                    // (`RasterReader::open_source`), so it names no further
+                    // source: local, as offline readiness says.
+                    RasterSource::File {
+                        managed: Some(_), ..
+                    } => false,
                     // Generic GDAL files can expand VRT/driver control metadata even
                     // under an image suffix. Only explicitly network-authorized
                     // variants may use that unrestricted native source path.
@@ -1069,6 +1076,7 @@ mod tests {
         };
         *source = carto_core::RasterSource::File {
             path: format!("/vsicurl/{}", server.url("/source.tif")).into(),
+            managed: None,
         };
         let path = dir.path().join("old.png");
         std::fs::write(&path, b"old").unwrap();

@@ -167,6 +167,61 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::None,
                 "Tile zoom of a tiled dataset (aws.terrain-tiles 0–15, default 13); refused for others.",
             ),
+            opt(
+                "scenes",
+                ValueType::Array {
+                    of: &ValueType::String,
+                },
+                Unit::None,
+                "A STAC imagery dataset's item ids, in mosaic order (catalog.stac.query lists them); without, the job searches with the filters below. Refused for other datasets.",
+            ),
+            opt(
+                "priority",
+                ValueType::Enum {
+                    values: &["least_cloud", "newest"],
+                },
+                Unit::None,
+                "STAC: which found scene comes first in the mosaic; default least_cloud.",
+            ),
+            opt(
+                "max_cloud",
+                ValueType::Number,
+                Unit::None,
+                "STAC: most eo:cloud_cover, percent (0–100), of a searched scene.",
+            ),
+            opt(
+                "datetime",
+                ValueType::String,
+                Unit::None,
+                "STAC: an RFC 3339 date-time or interval the searched scenes lie in.",
+            ),
+            opt(
+                "max_scenes",
+                ValueType::Integer,
+                Unit::None,
+                "STAC: most searched scenes mosaicked, 1 to 8; default 1.",
+            )
+            .integer_range(1, 8),
+            opt(
+                "stretch",
+                ValueType::Enum {
+                    values: &["percentile", "fixed"],
+                },
+                Unit::None,
+                "STAC: the display stretch, recorded with the range used; default percentile (2 to 98, or stretch_min/stretch_max as percentiles).",
+            ),
+            opt(
+                "stretch_min",
+                ValueType::Number,
+                Unit::None,
+                "STAC: the stretch's low end: a percentile, or a physical value with fixed.",
+            ),
+            opt(
+                "stretch_max",
+                ValueType::Number,
+                Unit::None,
+                "STAC: the stretch's high end: a percentile, or a physical value with fixed.",
+            ),
         ],
         result: ValueType::Json {
             schema: "catalog.schema.json#/$defs/AcquisitionPlan",
@@ -198,6 +253,9 @@ pub(super) const ROWS: &[Capability] = &[
             "aws_plan_at_z13_counts_requests_and_bounds_bytes",
             "too_many_tiles_blocks_with_remedy",
             "catalog_acquisition_preview_passes_the_zoom",
+            "catalog_acquisition_preview_passes_stac_imagery",
+            "plan_id_is_unchanged_without_service_options_and_changes_with_scenes",
+            "stac_pixel_cap_is_a_blocker",
         ],
         bindings: Bindings {
             session: &["Session.catalog_plan"],
@@ -306,6 +364,18 @@ pub(super) const ROWS: &[Capability] = &[
             "gml_pages_become_lon_lat_features_with_their_ids",
             "ogc_html_preferring_server_is_asked_for_json",
             "ogc_lat_lon_json_is_detected_beyond_ninety_degrees",
+            "stac_add_is_one_undo_step_with_managed_composite_and_snapshot",
+            "stac_mixed_crs_scenes_composite_on_one_grid",
+            "stac_missing_band_fails_verify_and_adds_nothing",
+            "stac_partial_coverage_is_alpha_not_filled",
+            "stac_expired_token_is_auth_required_and_no_secret_in_snapshot",
+            "stac_scale_offset_and_nodata_are_applied",
+            "stac_fixed_and_percentile_stretch_are_recorded",
+            "stac_scene_priority_orders_the_mosaic",
+            "stac_cancel_at_each_stage_adds_nothing",
+            "stac_changed_asset_etag_fails_without_publishing",
+            "stac_composite_save_reopen_render_and_undo",
+            "stac_imagery_conforms_to_the_harness",
         ],
         bindings: Bindings {
             session: &[

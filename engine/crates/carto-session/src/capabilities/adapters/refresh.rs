@@ -238,6 +238,7 @@ mod tests {
                 layer_name: None,
                 credential: CredentialRef::None,
                 zoom: None,
+                service_options: None,
             })
             .unwrap();
         let added = s
@@ -257,6 +258,7 @@ mod tests {
                 last_modified: None,
                 bbox: None,
                 pinned: None,
+                published_checksum: None,
             }],
             None,
         );
@@ -470,6 +472,7 @@ mod tests {
             "Relief",
             carto_core::RasterSource::File {
                 path: "/nonexistent/relief.tif".into(),
+                managed: None,
             },
             carto_core::RasterStyle::default(),
         );

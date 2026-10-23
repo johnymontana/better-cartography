@@ -1650,6 +1650,9 @@ pub struct Session {
     /// Where connection profiles' secrets are resolved (#338); `None`: no
     /// profile is connected.
     credential_store: Option<std::sync::Arc<dyn credentials::CredentialStore>>,
+    /// The latest scene search of each STAC dataset (#347), session memory
+    /// only: a plan naming its scenes pins their identity from it.
+    scene_searches: std::collections::BTreeMap<String, carto_catalog::SceneSearch>,
     /// The staged catalog refresh preview (#360): one per session, a newer
     /// one replaces it, applying takes it.
     staged_refresh: Option<Box<acquisition::PreparedRefresh>>,
@@ -1720,6 +1723,7 @@ impl Session {
             database_query_test_configuration: None,
             acquisition_catalog: None,
             credential_store: None,
+            scene_searches: Default::default(),
             staged_refresh: None,
         }
     }
@@ -1816,6 +1820,9 @@ impl Session {
         }
         if replacement.credential_store.is_none() {
             replacement.credential_store = self.credential_store.clone();
+        }
+        if replacement.scene_searches.is_empty() {
+            replacement.scene_searches = self.scene_searches.clone();
         }
         let same_document = replacement.document_id() == self.document_id();
         replacement.set_change_origin(self.change_origin());
@@ -2165,6 +2172,20 @@ impl Session {
     /// One layer's row of [`list_layers`](Self::list_layers).
     pub fn layer(&self, id: &str) -> Result<LayerSummary, SessionError> {
         self.layer_summary(self.existing_layer(id)?)
+    }
+
+    /// [`layer_summary`](Self::layer_summary) for the acquisition seam.
+    pub(crate) fn layer_summary_of(&self, id: LayerId) -> Result<LayerSummary, SessionError> {
+        self.layer_summary(id)
+    }
+
+    /// The in-memory project database a raster layer renders through, as
+    /// an imported raster opens it.
+    pub(crate) fn ensure_raster_database(&mut self) -> Result<(), SessionError> {
+        if self.db.is_none() {
+            self.db = Some(Database::open_in_memory()?);
+        }
+        Ok(())
     }
 
     fn layer_summary(&self, id: LayerId) -> Result<LayerSummary, SessionError> {
@@ -2718,7 +2739,14 @@ impl Session {
         }
         let extent = info.extent_in(&self.project.crs.to_auth_string());
         let style = RasterStyle::default_for(info.bands, info.alpha_band);
-        let layer = Layer::raster(display_name, RasterSource::File { path }, style);
+        let layer = Layer::raster(
+            display_name,
+            RasterSource::File {
+                path,
+                managed: None,
+            },
+            style,
+        );
         let id = layer.id;
         let view = extent
             .filter(|ext| self.project.layers.is_empty() && ext.is_valid())
@@ -3018,10 +3046,11 @@ impl Session {
                 continue;
             }
             if let LayerKind::Raster { source, .. } = &layer.kind {
-                let Some(path) = source.file_path() else {
+                // A managed composite (#347) through its installed copy.
+                let Some(path) = carto_data::xyz::raster_file_path(source, None) else {
                     continue;
                 };
-                if let Some(ext) = carto_data::RasterReader::open(path)
+                if let Some(ext) = carto_data::RasterReader::open(&path)
                     .ok()
                     .and_then(|r| r.extent_in(target_crs))
                 {
@@ -5048,6 +5077,7 @@ mod tests {
         let document = carto_core::terrain::TerrainDocument::from_legacy(
             carto_core::RasterSource::File {
                 path: "missing-relative-dem.tif".into(),
+                managed: None,
             },
             carto_core::terrain::LegacyTerrainPipeline::classic(),
         );
@@ -5079,6 +5109,7 @@ mod tests {
         let document = carto_core::terrain::TerrainDocument::from_legacy(
             carto_core::RasterSource::File {
                 path: "missing-source-must-not-be-opened.tif".into(),
+                managed: None,
             },
             carto_core::terrain::LegacyTerrainPipeline::classic(),
         );
@@ -10695,6 +10726,7 @@ mod tests {
                     };
                     *source = RasterSource::File {
                         path: dir.path().join("replacement.tif"),
+                        managed: None,
                     };
                 }
                 "package" => session.package_dir = Some(dir.path().join("elsewhere.bcarto")),
@@ -11518,6 +11550,17 @@ pub use catalog::CatalogSearchRequest;
 mod catalog_service;
 pub use carto_catalog::{ServiceDescription, ServiceEndpoint, ServiceKind};
 pub use catalog_service::{ServiceLicence, describe_service};
+// STAC discovery and scene search (#347), reusable by #355.
+mod stac;
+pub use carto_catalog::{
+    DisplayStretch, IMAGERY_RECIPES, ImageryDelivered, ImageryRecipe, ImageryRequest,
+    SceneCandidate, ScenePriority, SceneSearch, SceneSearchRequest, ServiceOptions, StacCollection,
+    StacMode,
+};
+pub use stac::{
+    AssetSelectionError, AssetSelector, BandWant, ItemSearch, PreparedSceneSearch, SceneFilters,
+    SearchTraversal, scene_candidate, stac_search,
+};
 // Add to Map as a cancellable network job (#336).
 mod acquisition;
 pub use acquisition::{

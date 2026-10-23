@@ -1,0 +1,93 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Testing
+
+/// STAC imagery (#347): the scene picker's rows decode from the engine's
+/// JSON and present date, cloud, coverage and CRS; a plan request carries
+/// the imagery choices as the engine's `service_options`; a search is the
+/// user's click, never a side effect of selecting a dataset.
+@MainActor
+struct CatalogStacTests {
+    static let search = #"""
+    {"dataset_id":"stac.s2-fixture-01234567","searched_on":"2026-10-22",
+     "request":{"collections":["s2-fixture"],"bbox":{"west":10,"south":50,"east":10.1,"north":50.08},"datetime":null,"limit":100},
+     "matched":4,"truncated":null,"requests":2,
+     "candidates":[
+      {"item_id":"s2-32632","collection":"s2-fixture","datetime":"2026-08-01T10:00:00Z","cloud_cover":5.0,
+       "bbox":{"west":9.97,"south":49.98,"east":10.11,"north":50.09},"covers_area":true,"epsg":32632,
+       "thumbnail":"https://example.org/thumb.jpg",
+       "assets":[{"key":"red","role":"red","href":"https://example.org/B04.tif","media_type":null,"band_index":1,
+                  "published_checksum":"1220ab","published_size":700}],"problem":null},
+      {"item_id":"missing-band","collection":"s2-fixture","datetime":"2026-08-05T10:00:00Z","cloud_cover":3.0,
+       "bbox":null,"covers_area":false,"epsg":32632,"thumbnail":null,"assets":[],
+       "problem":"item missing-band has no green band asset"}]}
+    """#
+
+    @Test func pickerRowsDecodeAndPresentTheScene() throws {
+        let s = try CatalogJSON.decode(CatalogSceneSearch.self, from: Self.search)
+        #expect(s.candidates.map(\.itemId) == ["s2-32632", "missing-band"])
+        let first = s.candidates[0]
+        #expect(first.summary.contains("5% cloud"))
+        #expect(first.summary.contains("covers the area"))
+        #expect(first.summary.contains("EPSG:32632"))
+        #expect(first.assets.first?.publishedChecksum == "1220ab")
+        #expect(s.candidates[1].problem?.contains("green") == true)
+        #expect(CatalogStac.searchSummary(s) == "2 scenes · 1 usable · 4 matched")
+        let label = CatalogSceneRow.accessibilityText(first, position: 0)
+        #expect(label.contains("mosaic position 1"))
+        // Unknown keys and missing optional ones decode (decodeIfPresent).
+        let minimal = try CatalogJSON.decode(CatalogSceneCandidate.self, from: #"{"item_id":"x","extra":1}"#)
+        #expect(minimal.assets.isEmpty && minimal.coversArea == false)
+    }
+
+    @Test func planRequestEncodesImageryAsServiceOptions() throws {
+        var request = CatalogPlanRequest(datasetId: "stac.s2-fixture-01234567", area: .mapExtent)
+        request.serviceOptions = CatalogServiceOptions(imagery: CatalogImageryRequest(
+            scenes: ["s2-32632", "partial"], priority: .newest, maxCloud: 10,
+            stretch: .fixed(min: 0, max: 0.3)))
+        let text = try CatalogJSON.encodeText(request)
+        #expect(text.contains(#""service_options":{"imagery":{"max_cloud":10,"priority":"newest","scenes":["s2-32632","partial"],"stretch":{"kind":"fixed","max":0.3,"min":0}}}"#))
+        // Without imagery a plan request is what it was before #347.
+        let plain = try CatalogJSON.encodeText(CatalogPlanRequest(datasetId: "overture.places", area: .mapExtent))
+        #expect(!plain.contains("service_options"))
+        // The engine accepts the shape (and refuses imagery on a bundled
+        // dataset with its reason).
+        var bundled = CatalogPlanRequest(datasetId: "overture.places", area: .mapExtent)
+        bundled.serviceOptions = CatalogServiceOptions(imagery: CatalogImageryRequest(maxCloud: 5))
+        do {
+            _ = try Engine().catalogPlan(requestJson: try CatalogJSON.encodeText(bundled))
+            Issue.record("imagery options were accepted for a bundled dataset")
+        } catch {
+            #expect(CatalogText.message(error).contains("STAC"))
+        }
+        #expect(CatalogDisplayStretch.standard.title == "Percentile 2–98")
+        let round = try CatalogJSON.decode(CatalogDisplayStretch.self, from: #"{"kind":"percentile","low":2,"high":98}"#)
+        #expect(round == .standard)
+    }
+
+    @Test func stacDatasetsAreServicesNotElevation() throws {
+        let hit = try CatalogJSON.decode(CatalogSearchHit.self, from: #"""
+        {"dataset_id":"stac.s2-fixture-01234567","title":"Fixture Sentinel-2","provider_name":"Fixture",
+         "geometry":{"raster":{"bands":4}},"licence_status":"varies","licence_name":null,"credential":"none",
+         "release_id":"stac-0123","estimates":{"features":{"value":null,"reason":"x"},
+         "download_bytes":{"value":null,"reason":"x"},"disk_bytes":{"value":null,"reason":"x"},
+         "requests":{"value":null,"reason":"x"}},"score":0,"matched":[]}
+        """#)
+        #expect(CatalogCollection.services.contains(hit))
+        #expect(!CatalogCollection.elevation.contains(hit))
+        #expect(CatalogStac.isStac(hit.datasetId))
+    }
+
+    /// Selecting a STAC dataset searches nothing; a cancelled search keeps
+    /// nothing (the engine refuses before sending).
+    @Test func aCancelledSceneSearchSendsNothing() throws {
+        let control = ServiceDescribeControl()
+        control.cancel()
+        #expect(throws: (any Error).self) {
+            _ = try Engine().catalogStacSearch(
+                requestJson: #"{"dataset_id":"stac.none-00000000","area":{"kind":"map_extent"}}"#,
+                control: control)
+        }
+    }
+}

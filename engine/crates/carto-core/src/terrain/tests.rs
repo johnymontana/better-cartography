@@ -918,6 +918,7 @@ fn sources_reject_credentials_and_nonphysical_metadata() {
     let legacy = TerrainDocument::from_legacy(
         RasterSource::File {
             path: wrapped.into(),
+            managed: None,
         },
         LegacyTerrainPipeline::classic(),
     );
@@ -1052,6 +1053,7 @@ fn legacy_lists_are_preserved_and_migration_is_deterministic_without_io() {
             serde_json::from_value(json!({"nodes": nodes})).unwrap();
         let source = RasterSource::File {
             path: "does-not-exist/old-dem.tif".into(),
+            managed: None,
         };
         let first = TerrainDocument::from_legacy(source.clone(), legacy.clone());
         let second = TerrainDocument::from_legacy(source, legacy.clone());
@@ -1083,6 +1085,7 @@ fn known_legacy_shades_keep_their_algorithm_identity() {
         let d = TerrainDocument::from_legacy(
             RasterSource::File {
                 path: "old.tif".into(),
+                managed: None,
             },
             legacy,
         );
@@ -1151,6 +1154,7 @@ fn legacy_exception_cannot_admit_partly_edited_or_forged_incomplete_metadata() {
     let d = TerrainDocument::from_legacy(
         RasterSource::File {
             path: "unavailable.tif".into(),
+            managed: None,
         },
         LegacyTerrainPipeline::classic(),
     );

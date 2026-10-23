@@ -22,7 +22,8 @@ pub const PACK_VERSION: u32 = 1;
 pub const SIZE_CAP: u64 = 256 * 1024;
 /// The href placeholder in `pages/page-*.json` that harnesses rewrite.
 pub const NEXT_PLACEHOLDER: &str = "{{next}}";
-/// The service URL placeholder in `ogc/` documents (#349).
+/// The service URL placeholder in `ogc/` and `stac/` documents (#349,
+/// #347).
 pub const BASE_PLACEHOLDER: &str = "{{base}}";
 
 /// An `ogc/` document with its `{{base}}` placeholder replaced by `base`
@@ -246,6 +247,32 @@ mod tests {
             "ogc/conformance.json",
             "ogc/collections.json",
             "ogc/queryables.json",
+            // STAC (#347)
+            "stac/api/collection-s2.json",
+            "stac/api/conformance.json",
+            "stac/api/landing.json",
+            "stac/api/search-malformed-next.json",
+            "stac/api/search-page-1.json",
+            "stac/api/search-page-2.json",
+            "stac/bands/cloudy/B04.tif",
+            "stac/bands/partial/B02.tif",
+            "stac/bands/partial/B03.tif",
+            "stac/bands/partial/B04.tif",
+            "stac/bands/s2-32632/B02.tif",
+            "stac/bands/s2-32632/B03.tif",
+            "stac/bands/s2-32632/B04.tif",
+            "stac/bands/s2-32632/SCL.tif",
+            "stac/bands/s2-32633/B02.tif",
+            "stac/bands/s2-32633/B03.tif",
+            "stac/bands/s2-32633/B04.tif",
+            "stac/items/cloudy.json",
+            "stac/items/missing-band.json",
+            "stac/items/partial.json",
+            "stac/items/s2-32632.json",
+            "stac/items/s2-32633.json",
+            "stac/items/signed.json",
+            "stac/static/catalog.json",
+            "stac/static/collection.json",
         ];
         expected.sort();
         assert_eq!(names, expected);

@@ -196,6 +196,7 @@ fn invalid_or_unresolved_grid_refuses_before_view_or_history_changes() {
                 *document = TerrainDocument::from_legacy(
                     RasterSource::File {
                         path: "missing-unresolved-dem.tif".into(),
+                        managed: None,
                     },
                     LegacyTerrainPipeline::default(),
                 );
