@@ -1599,3 +1599,12 @@ fn manifest_metadata_cache_initializes_once_for_concurrent_cold_and_warm_readers
     );
     assert_eq!(cache.value(), &serde_json::to_value(document()).unwrap());
 }
+
+/// A CLI binding is lower-case words, a word may start with a digit (#354).
+#[test]
+fn cli_path_words() {
+    assert!(is_cli_path("catalog 3dep query"));
+    assert!(!is_cli_path("catalog 3Dep"));
+    assert!(!is_cli_path("catalog -x"));
+    assert!(!is_cli_path(""));
+}
