@@ -76,16 +76,40 @@ pub struct OgcServiceLink {
     pub cache_key: String,
 }
 
+/// Whether `url` is plain `http` to this Mac: the authority is exactly
+/// `127.0.0.1`, `localhost` or `[::1]`, optionally with a numeric port, and
+/// carries no user info. A prefix match would let `http://localhost.example.org`
+/// or `http://localhost:80@example.org` through.
+fn is_loopback_http(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let (host, port) = match authority.strip_prefix("[::1]") {
+        Some(tail) => ("[::1]", tail),
+        None => match authority.find(':') {
+            Some(i) => authority.split_at(i),
+            None => (authority, ""),
+        },
+    };
+    let port_ok = port.is_empty()
+        || port
+            .strip_prefix(':')
+            .is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    port_ok
+        && matches!(
+            host.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "[::1]"
+        )
+}
+
 impl OgcServiceLink {
     /// Check the link without contacting its server.
     pub fn validate(&self) -> Result<(), String> {
         if !matches!(self.kind.as_str(), "wms" | "wmts") {
             return Err("an OGC service link is wms or wmts".into());
         }
-        let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
-            .iter()
-            .any(|p| self.url.starts_with(p));
-        if !self.url.starts_with("https://") && !loopback {
+        if !self.url.starts_with("https://") && !is_loopback_http(&self.url) {
             return Err("an OGC service link must be https".into());
         }
         if self.url.contains(['?', '#'])
@@ -304,6 +328,26 @@ mod tests {
                 ..link()
             },
             OgcServiceLink {
+                url: "http://localhost.example.org/s".into(),
+                ..link()
+            },
+            OgcServiceLink {
+                url: "http://127.0.0.1.nip.io/s".into(),
+                ..link()
+            },
+            OgcServiceLink {
+                url: "http://localhost:80@example.org/s".into(),
+                ..link()
+            },
+            OgcServiceLink {
+                url: "http://[::1].example.org/s".into(),
+                ..link()
+            },
+            OgcServiceLink {
+                url: "http://localhost:x/s".into(),
+                ..link()
+            },
+            OgcServiceLink {
                 url: "https://wms.example.org/s?key=1".into(),
                 ..link()
             },
@@ -333,6 +377,21 @@ mod tests {
             },
         ] {
             assert!(broken.validate().is_err(), "{broken:?}");
+        }
+        for loopback in [
+            "http://127.0.0.1/s",
+            "http://127.0.0.1:8080/s",
+            "http://localhost/s",
+            "http://localhost:9",
+            "http://[::1]:8080/s",
+            "http://[::1]",
+        ] {
+            let link = OgcServiceLink {
+                url: loopback.into(),
+                ..link()
+            };
+            link.validate()
+                .unwrap_or_else(|e| panic!("{loopback}: {e}"));
         }
     }
 
