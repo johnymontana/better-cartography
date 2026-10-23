@@ -42,8 +42,8 @@ use std::path::{Path, PathBuf};
 use carto_catalog::{
     AOI_WINDOW, AcquisitionPlan, BandRef, Completeness, CompositeGrid, DatasetDescriptor,
     DisplayStretch, FIRST_VALID_RULE, GeographicBounds, ImageryDelivered, ImageryRequest,
-    MAX_COMPOSITE_PIXELS, MAX_MOSAIC_SCENES, ResolvedAsset, ScenePriority, SceneRecord,
-    ServiceEndpoint, StacCollection, Stage,
+    MAX_COMPOSITE_PIXELS, MAX_MOSAIC_SCENES, MAX_STAGED_WINDOW_BYTES, ResolvedAsset, ScenePriority,
+    SceneRecord, ServiceEndpoint, StacCollection, Stage,
 };
 use carto_core::{Bbox, RasterStyle, Resampling};
 use carto_data::terrain::RemoteCog;
@@ -561,6 +561,7 @@ impl RasterRunner for StacImageryRunner {
         let mut windows: Vec<Window> = Vec::new();
         let mut full_bytes: Option<u64> = Some(0);
         let mut read_bytes = 0u64;
+        let mut staged_bytes = 0u64;
         let mut sources: Vec<(usize, usize, carto_data::raster_crop::GridFacts)> = Vec::new();
         let (w, h) = (grid.width, grid.height);
         let crs_wkt = carto_data::crs_wkt(&grid.crs)?;
@@ -605,7 +606,10 @@ impl RasterRunner for StacImageryRunner {
                 }
                 .map_err(|e| read_error(e, &location, &plan.credential, cx))?;
                 full_bytes = full_bytes.map(|t| t + cog.length());
-                let reader = carto_data::RasterReader::open(Path::new(&cog.vsi_path));
+                // GTiff only: a band asset served as a VRT (or any format naming
+                // further files or URLs) would read them outside the range
+                // shim's budget, Cancel and host.
+                let reader = carto_data::RasterReader::open_geotiff(Path::new(&cog.vsi_path));
                 let reader = match reader {
                     Ok(r) => r,
                     Err(e) => {
@@ -645,11 +649,32 @@ impl RasterRunner for StacImageryRunner {
                     &values,
                     f32::NAN,
                 )?;
+                staged_bytes += std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                if staged_bytes > MAX_STAGED_WINDOW_BYTES {
+                    return Err(AcquisitionFailure::SizeCap {
+                        bytes: staged_bytes,
+                        cap: MAX_STAGED_WINDOW_BYTES,
+                    }
+                    .into());
+                }
                 let (scale, offset, nodata, data_type) = band_facts(scene, band);
                 // The source file's own facts (from its header, already
                 // read): what verify compares with the item.
-                let facts = carto_data::raster_crop::grid_facts(Path::new(&cog.vsi_path))
-                    .map_err(|e| verify(format!("{location}: {e}")))?;
+                // A Cancel (or a range failure) between the window read and
+                // this reopen makes the shim refuse the open: report that,
+                // not a verify failure.
+                let facts =
+                    match carto_data::raster_crop::geotiff_grid_facts(Path::new(&cog.vsi_path)) {
+                        Ok(facts) => facts,
+                        Err(e) => {
+                            cog.check()
+                                .map_err(|e| read_error(e, &location, &plan.credential, cx))?;
+                            if cx.cancelled() {
+                                return Err(SessionError::Cancelled);
+                            }
+                            return Err(verify(format!("{location}: {e}")));
+                        }
+                    };
                 sources.push((s, c, facts));
                 let bytes = cog.bytes_read();
                 read_bytes += bytes;

@@ -1363,3 +1363,151 @@ fn stac_declared_nodata_must_match_the_file() {
     let diagnostic = refused(&mut s, p, "verify", "nodata is 0");
     assert!(diagnostic.contains("65535"), "{diagnostic}");
 }
+
+/// A band asset whose bytes are a VRT naming a file on another host is
+/// opened GTiff-only and refused at verify: GDAL never follows the VRT's
+/// source, so nothing reaches the second host (outside the range shim's
+/// budget, Cancel and destination host). Nothing is added.
+#[test]
+fn stac_band_served_as_vrt_is_refused_without_reading_its_sources() {
+    let server = FaultServer::start();
+    let other = FaultServer::start();
+    other.set_resource("/elsewhere.tif", band("stac/bands/s2-32632/B04.tif"));
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let vrt = format!(
+        "<VRTDataset rasterXSize=\"64\" rasterYSize=\"64\">\
+         <SRS>EPSG:32632</SRS>\
+         <GeoTransform>570000, 10, 0, 5540000, 0, -10</GeoTransform>\
+         <VRTRasterBand dataType=\"UInt16\" band=\"1\"><SimpleSource>\
+         <SourceFilename relativeToVRT=\"0\">/vsicurl/{}</SourceFilename>\
+         <SourceBand>1</SourceBand></SimpleSource></VRTRasterBand></VRTDataset>",
+        other.url("/elsewhere.tif")
+    );
+    server.set_resource(
+        "/stac/bands/s2-32632/B04.tif",
+        carto_testkit::catalog::server::Resource::new(vrt.into_bytes(), "\"vrt\"", "image/tiff"),
+    );
+    let p = plan(&s, &id, scenes(&["s2-32632"]));
+    let diagnostic = refused(&mut s, p, "verify", "B04.tif");
+    assert!(
+        diagnostic.contains("not a readable GeoTIFF"),
+        "{diagnostic}"
+    );
+    assert!(
+        other.requests().is_empty(),
+        "the VRT's source host was contacted: {:?}",
+        other.requests()
+    );
+}
+
+/// The agent's render row treats a managed composite as local (as offline
+/// readiness does): `render.png.render` succeeds without network
+/// authority, before and after save and reopen.
+#[test]
+fn stac_composite_renders_through_the_local_render_capability() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    add(&mut s, &id, scenes(&["s2-32632"])).unwrap();
+    let render = |s: &mut Session| {
+        let outcome = crate::capabilities::conformance::invoke_approved(
+            s,
+            crate::InvokeRequest::new(
+                "render.png.render",
+                serde_json::json!({"width": 32, "height": 32}),
+            ),
+        );
+        assert!(
+            matches!(outcome, crate::Outcome::Success { .. }),
+            "{}",
+            outcome.to_json()
+        );
+    };
+    render(&mut s);
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("imagery.bcarto");
+    s.save_package(&package).unwrap();
+    drop(server);
+    let mut reopened = Session::open_package(&package).unwrap();
+    render(&mut reopened);
+}
+
+/// The pinned Sentinel-2 L2A scene of the Tetons smoke run (2026-10-23).
+const LIVE_PINNED_SCENE: &str = "S2B_12TWP_20260605_0_L2A";
+
+/// One composite of the pinned scene with a fixed reflectance stretch:
+/// its recorded imagery and the composite file's SHA-256.
+fn live_pinned_composite() -> (carto_catalog::ImageryDelivered, String) {
+    const API: &str = "https://earth-search.aws.element84.com/v1";
+    const TETONS: [f64; 4] = [-110.85, 43.70, -110.75, 43.80];
+    let mut s = Session::new("Live STAC pinned");
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_view_extent(Bbox::new(TETONS[0], TETONS[1], TETONS[2], TETONS[3]))
+        .unwrap();
+    let d = s
+        .catalog_describe_service(&format!("{API}/collections/sentinel-2-l2a"))
+        .unwrap();
+    let id = d
+        .datasets
+        .first()
+        .expect("Earth Search described")
+        .id
+        .clone();
+    s.set_service_licence(
+        &id,
+        ServiceLicence {
+            name: "unreviewed (live smoke test only)".into(),
+            attribution: format!("{API} sentinel-2-l2a"),
+            url: None,
+            note: Some("the provider's terms were not reviewed for this smoke run".into()),
+        },
+    )
+    .unwrap();
+    let request = ImageryRequest {
+        scenes: vec![LIVE_PINNED_SCENE.into()],
+        stretch: DisplayStretch::Fixed { min: 0.0, max: 0.3 },
+        ..ImageryRequest::default()
+    };
+    let p = s
+        .catalog_plan(PlanRequest {
+            dataset_id: id,
+            area: AreaKind::MapExtent,
+            clip: true,
+            layer_name: Some("Live pinned".into()),
+            credential: CredentialRef::None,
+            zoom: None,
+            service_options: imagery(request),
+        })
+        .unwrap();
+    assert!(p.acquirable, "{:?}", p.blockers);
+    let outcome = run(&mut s, p).unwrap();
+    let layer = s.project.layer(outcome.layer.id.parse().unwrap()).unwrap();
+    let sha = layer_managed(layer).sha256;
+    (outcome.snapshot.imagery.unwrap(), sha)
+}
+
+/// The pinned scene composited twice gives the same grid, scene record,
+/// applied stretch and composite bytes: a reproducible pinned example.
+#[test]
+#[ignore = "live: needs CARTO_LIVE_PROVIDERS=1 and the network"]
+fn live_earth_search_sentinel2_pinned_composite_is_reproducible() {
+    if !live() {
+        return;
+    }
+    let (first, first_sha) = live_pinned_composite();
+    let (second, second_sha) = live_pinned_composite();
+    assert_eq!(first.scenes.len(), 1);
+    assert_eq!(first.scenes[0].item_id, LIVE_PINNED_SCENE);
+    assert_eq!(first.stretch_applied, [[0.0, 0.3]; 3]);
+    assert_eq!(first.scenes, second.scenes);
+    assert_eq!(first.grid, second.grid);
+    assert_eq!(first.stretch_applied, second.stretch_applied);
+    assert_eq!(first_sha, second_sha, "the composite bytes differ");
+    eprintln!(
+        "live pinned {LIVE_PINNED_SCENE}: sha256 {first_sha} grid {}",
+        serde_json::to_string(&first.grid).unwrap()
+    );
+}

@@ -44,7 +44,16 @@ pub struct GridFacts {
 
 /// Read `path`'s [`GridFacts`] (its header only).
 pub fn grid_facts(path: &Path) -> Result<GridFacts, DataError> {
-    let ds = crate::raster::open_raster(path)?;
+    facts_of(crate::raster::open_raster(path)?)
+}
+
+/// [`grid_facts`], GTiff only: of a remote COG behind the terrain range
+/// shim, whose header then names no further source (#347).
+pub fn geotiff_grid_facts(path: &Path) -> Result<GridFacts, DataError> {
+    facts_of(crate::raster::open_geotiff_only(path)?)
+}
+
+fn facts_of(ds: gdal::Dataset) -> Result<GridFacts, DataError> {
     let info = crate::raster::info_of(&ds)?;
     let nodata = (info.bands > 0)
         .then(|| ds.rasterband(1).ok().and_then(|b| b.no_data_value()))

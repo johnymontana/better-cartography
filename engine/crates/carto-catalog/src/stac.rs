@@ -31,6 +31,11 @@ pub const STAC_PROVIDER_ID: &str = "stac";
 pub const MAX_MOSAIC_SCENES: u32 = 8;
 /// Most pixels of one composite (16 megapixels: 40 km square at 10 m).
 pub const MAX_COMPOSITE_PIXELS: u64 = 16_000_000;
+/// Most bytes the band windows of one composite may take in the job's
+/// temporary staging (each a compressed Float32 GeoTIFF of the composite's
+/// grid, three per scene) before they are combined; uncompressed, the
+/// largest composite of the most scenes would be about 1.5 GB.
+pub const MAX_STAGED_WINDOW_BYTES: u64 = 1024 * 1024 * 1024;
 /// The media type a band asset must have: a cloud-optimized GeoTIFF.
 pub const COG_MEDIA_TYPE: &str = "image/tiff; application=geotiff; profile=cloud-optimized";
 /// Items asked for per search page.

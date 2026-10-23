@@ -333,8 +333,11 @@ fn stac_estimates(stac: &crate::stac::StacCollection, area: &Area) -> Estimates 
             Some(p) => Estimate::known_with(
                 p.saturating_mul(4),
                 format!(
-                    "at most: about {p} pixels at {} m, 8-bit RGBA before compression",
-                    stac.resolution_m
+                    "at most: about {p} pixels at {} m, 8-bit RGBA before compression; while it \
+                     runs, the job also stages each scene's band windows (compressed Float32, \
+                     three per scene) in temporary space, at most {} MiB",
+                    stac.resolution_m,
+                    crate::stac::MAX_STAGED_WINDOW_BYTES / (1024 * 1024)
                 ),
             ),
             None => Estimate::unknown("the area's pixels could not be counted"),
