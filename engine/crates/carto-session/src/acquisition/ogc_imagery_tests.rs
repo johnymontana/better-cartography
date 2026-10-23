@@ -1100,3 +1100,131 @@ fn split_png(w: u32, h: u32, split: u32) -> Vec<u8> {
     }
     out
 }
+
+/// A `w × h` baseline JPEG of one colour, through GDAL's JPEG driver.
+fn solid_jpeg(w: usize, h: usize, rgb: [u8; 3]) -> Vec<u8> {
+    use gdal::raster::Buffer;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tile.jpg");
+    let mem = gdal::DriverManager::get_driver_by_name("MEM")
+        .unwrap()
+        .create_with_band_type::<u8, _>("", w, h, 3)
+        .unwrap();
+    for (band, value) in rgb.into_iter().enumerate() {
+        mem.rasterband(band + 1)
+            .unwrap()
+            .write((0, 0), (w, h), &mut Buffer::new((w, h), vec![value; w * h]))
+            .unwrap();
+    }
+    mem.create_copy(
+        &gdal::DriverManager::get_driver_by_name("JPEG").unwrap(),
+        &path,
+        &gdal::raster::RasterCreationOptions::default(),
+    )
+    .unwrap()
+    .close()
+    .unwrap();
+    std::fs::read(&path).unwrap()
+}
+
+/// A layer with a PNG and a JPEG ResourceURL: a JPEG plan requests the
+/// `.jpg` template, never the PNG one, and its tiles are checked as JPEG.
+#[test]
+fn wmts_jpeg_plan_uses_the_jpeg_resource_url() {
+    let server = FaultServer::start();
+    let (base, d) = serve_wmts(&server);
+    let (mut s, id) = planned_session("EPSG:2056", lv95(), d, "fx:relief", true);
+    let plan = plan_with(
+        &s,
+        &id,
+        OgcImageryRequest {
+            resolution: Some(10.0),
+            tile_matrix_set: Some("lv95".into()),
+            format: Some("image/jpeg".into()),
+            ..Default::default()
+        },
+    );
+    let i = plan.ogc_imagery.clone().unwrap();
+    assert_eq!(i.format, "image/jpeg");
+    assert_eq!(i.storage.mode, OgcImageryStorageMode::Materialize);
+    // Only the .jpg URLs answer; a .png request would be a 404 and fail.
+    let jpeg = solid_jpeg(256, 256, [0, 0, 255]);
+    let tiles = tiles_of(&base, &i);
+    assert!(tiles.len() >= 2, "{tiles:?}");
+    for (_, _, png_url) in &tiles {
+        let url = png_url.replace(".png", ".jpg");
+        assert_ne!(&url, png_url);
+        server.set_resource(
+            &route(&url),
+            Resource::new(jpeg.clone(), "\"jpg\"", "image/jpeg"),
+        );
+    }
+    let outcome = run(&mut s, plan).unwrap();
+    assert_eq!(outcome.snapshot.completeness, Completeness::Complete);
+    let delivery = outcome.snapshot.ogc_imagery.as_ref().unwrap();
+    assert_eq!(delivery.plan.format, "image/jpeg");
+    assert!(delivery.missing_tiles.is_empty());
+    let image_assets: Vec<&str> = outcome
+        .snapshot
+        .resolved_assets
+        .iter()
+        .map(|a| a.location.as_str())
+        .filter(|l| l.contains("/tile/"))
+        .collect();
+    assert!(!image_assets.is_empty());
+    assert!(
+        image_assets.iter().all(|l| l.ends_with(".jpg")),
+        "{image_assets:?}"
+    );
+    // The stored image is the JPEG's blue.
+    let (info, rgba) = stored_rgba(&s, &outcome.layer.id, "EPSG:2056");
+    assert_eq!(
+        (info.width, info.height),
+        (i.width as usize, i.height as usize)
+    );
+    assert!(rgba[0].iter().all(|v| *v < 16.0), "red {:?}", &rgba[0][..8]);
+    assert!(
+        rgba[2].iter().all(|v| *v > 240.0),
+        "blue {:?}",
+        &rgba[2][..8]
+    );
+}
+
+/// The managed GeoTIFF of raster layer `id`, read back whole through
+/// carto-data's raster reader in its own CRS: its info and R, G, B, A
+/// bands, row-major.
+fn stored_rgba(s: &Session, id: &str, crs: &str) -> (carto_data::RasterInfo, Vec<Vec<f32>>) {
+    let layer_id: carto_core::LayerId = id.parse().unwrap();
+    let carto_core::LayerKind::Raster { source, .. } = &s.project().layer(layer_id).unwrap().kind
+    else {
+        panic!("a raster layer")
+    };
+    let carto_core::RasterSource::File {
+        path,
+        managed: Some(_),
+    } = source
+    else {
+        panic!("a managed file: {source:?}")
+    };
+    let reader = carto_data::RasterReader::open(path).unwrap();
+    let info = reader.info().clone();
+    let gt = info.geo_transform.unwrap();
+    let extent = Bbox::new(
+        gt[0],
+        gt[3] + gt[5] * info.height as f64,
+        gt[0] + gt[1] * info.width as f64,
+        gt[3],
+    );
+    let window = reader
+        .read_window(
+            crs,
+            extent,
+            info.width,
+            info.height,
+            &[1, 2, 3, 4],
+            carto_core::Resampling::Nearest,
+            false,
+        )
+        .unwrap();
+    (info, window.bands)
+}

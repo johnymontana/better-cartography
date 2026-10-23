@@ -227,12 +227,30 @@ fn wmts_top_left_corner_follows_supported_crs_axes() {
         Some("urn:ogc:def:wkss:OGC:1.0:GoogleMapsCompatible")
     );
     assert_eq!(set("WorldCRS84Quad").limits[0].min_col, 533);
+    // Each ResourceURL keeps the format it serves.
+    let template = |ext: &str| {
+        format!(
+            "{base}/tile/{{Style}}/{{Time}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.{ext}"
+        )
+    };
     assert_eq!(
-        r.resource_url_templates,
-        [format!(
-            "{base}/tile/{{Style}}/{{Time}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.png"
-        )]
+        r.resource_urls,
+        [
+            carto_catalog::ImageryResourceUrl {
+                format: "image/png".into(),
+                template: template("png"),
+            },
+            carto_catalog::ImageryResourceUrl {
+                format: "image/jpeg".into(),
+                template: template("jpg"),
+            },
+        ]
     );
+    assert_eq!(
+        r.tile_template("image/jpeg"),
+        Some(template("jpg").as_str())
+    );
+    assert_eq!(r.tile_template("IMAGE/PNG"), Some(template("png").as_str()));
     assert_eq!(
         r.get_tile_url.as_deref(),
         Some(format!("{base}/kvp").as_str())
@@ -336,6 +354,85 @@ fn imagery_describe_refuses_foreign_hosts_and_formats() {
         )
         .is_err()
     );
+}
+
+/// A WMTS plan's format must have a tile address: a ResourceURL serving
+/// it, or the KVP GetTile. A template of another format is not one.
+#[test]
+fn wmts_format_without_a_tile_address_is_refused_at_plan_time() {
+    let base = "https://tiles.example.org/wmts";
+    let doc =
+        String::from_utf8(service_document("ogc-imagery/wmts-capabilities.xml", base)).unwrap();
+    // Without the KVP GetTile and the JPEG ResourceURL, JPEG has none.
+    let start = doc.find("<ows:OperationsMetadata>").unwrap();
+    let end = doc.find("</ows:OperationsMetadata>").unwrap() + "</ows:OperationsMetadata>".len();
+    let mut png_only = doc.clone();
+    png_only.replace_range(start..end, "");
+    let jpeg = format!(
+        "<ResourceURL format=\"image/jpeg\" resourceType=\"tile\" template=\"{base}/tile/{{Style}}/\
+         {{Time}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.jpg\"/>"
+    );
+    assert!(
+        png_only.contains(&jpeg),
+        "the fixture has a JPEG ResourceURL"
+    );
+    let png_only = png_only.replace(&jpeg, "");
+    let url = imagery_capabilities_url(base, ServiceKind::Wmts, None);
+    let mut fetch = fetch_of(vec![(url, png_only.into_bytes())]);
+    let d = describe_imagery_with(base, ServiceKind::Wmts, None, "2026-10-22", &mut fetch).unwrap();
+    let r = imagery(layer(&d, "fx:relief"));
+    assert_eq!(r.formats, ["image/png", "image/jpeg"]);
+    assert_eq!(r.get_tile_url, None);
+    assert_eq!(r.resource_urls.len(), 1);
+    let (s, id) = planned_session(
+        "EPSG:2056",
+        Bbox::new(2_600_000.0, 1_199_000.0, 2_602_000.0, 1_200_000.0),
+        d,
+        "fx:relief",
+        true,
+    );
+    let asked = |format: &str| OgcImageryRequest {
+        format: Some(format.into()),
+        tile_matrix_set: Some("lv95".into()),
+        resolution: Some(10.0),
+        ..Default::default()
+    };
+    match s.catalog_plan(request(&id, Some(asked("image/jpeg")))) {
+        Err(SessionError::Validation(p)) => {
+            assert_eq!(p[0].path, "/ogc_imagery/format");
+            assert_eq!(
+                p[0].message,
+                "fx:relief has no tile address in image/jpeg: its ResourceURLs serve image/png and \
+                 it has no KVP GetTile"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    // PNG has its template.
+    let plan = s
+        .catalog_plan(request(&id, Some(asked("image/png"))))
+        .unwrap();
+    assert_eq!(plan.ogc_imagery.unwrap().format, "image/png");
+    // With the KVP GetTile back, JPEG goes through it (FORMAT=image/jpeg).
+    let kvp_doc = doc.replace(&jpeg, "");
+    assert_ne!(kvp_doc, doc);
+    let url = imagery_capabilities_url(base, ServiceKind::Wmts, None);
+    let mut fetch = fetch_of(vec![(url, kvp_doc.into_bytes())]);
+    let d = describe_imagery_with(base, ServiceKind::Wmts, None, "2026-10-22", &mut fetch).unwrap();
+    let r = imagery(layer(&d, "fx:relief"));
+    assert_eq!(r.tile_template("image/jpeg"), None);
+    assert!(r.get_tile_url.is_some());
+    let (s, id) = planned_session(
+        "EPSG:2056",
+        Bbox::new(2_600_000.0, 1_199_000.0, 2_602_000.0, 1_200_000.0),
+        d,
+        "fx:relief",
+        true,
+    );
+    let plan = s
+        .catalog_plan(request(&id, Some(asked("image/jpeg"))))
+        .unwrap();
+    assert_eq!(plan.ogc_imagery.unwrap().format, "image/jpeg");
 }
 
 #[test]

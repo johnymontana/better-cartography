@@ -1567,8 +1567,12 @@ IMAGERY_SPEC = {
                                     "WorldCRS84Quad": [-180.0, 90.0], "lv95": [2420000.0, 1350000.0],
                                     "EPSG4326": [90.0, -180.0]},
             "time": {"default": "2026-01-01", "values": ["2025-01-01", "2026-01-01"]},
+            "resource_urls": [
+                ["image/png", "{{base}}/tile/{Style}/{Time}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.png"],
+                ["image/jpeg", "{{base}}/tile/{Style}/{Time}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.jpg"],
+            ],
             "access_constraints": "Internal use only; no stored copies", "fees": "none",
-            "snapshot_id": "sha256:a6afe373fe01aab3544975172de5b5eedb4a3afe246d79fcb9629e43c7c05711",
+            "snapshot_id": "sha256:891c6f46e78d0f428153894c387783075519cbed4731880397317ff2a38fd1a7",
         },
     },
     "ogc-imagery/wms-exception-1.1.1.xml": {
@@ -1737,6 +1741,8 @@ def wmts_capabilities():
         f"{links}"
         '<ResourceURL format="image/png" resourceType="tile" '
         'template="{{base}}/tile/{Style}/{Time}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.png"/>'
+        '<ResourceURL format="image/jpeg" resourceType="tile" '
+        'template="{{base}}/tile/{Style}/{Time}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.jpg"/>'
         "</Layer>",
         matrix_sets,
         "</Contents>",
@@ -1899,6 +1905,9 @@ def check_imagery(name, data, spec):
     dimension = kids(layer, "Dimension")[0]
     require(text(dimension, "Default") == expected["time"]["default"], name, "time default")
     require([v.text for v in kids(dimension, "Value")] == expected["time"]["values"], name, "time values")
+    resource_urls = [[r.get("format"), r.get("template").replace("https://example.invalid/base", "{{base}}")]
+                     for r in kids(layer, "ResourceURL") if r.get("resourceType") == "tile"]
+    require(resource_urls == expected["resource_urls"], name, f"resource URLs {resource_urls}")
     ident = kids(root, "ServiceIdentification")[0]
     require(text(ident, "AccessConstraints") == expected["access_constraints"], name, "AccessConstraints")
     require(text(ident, "Fees") == expected["fees"], name, "Fees")

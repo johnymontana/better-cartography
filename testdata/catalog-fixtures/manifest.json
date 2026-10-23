@@ -256,7 +256,7 @@
     },
     "ogc-imagery/wmts-capabilities.xml": {
       "axis_order": "x_y",
-      "bytes": 4938,
+      "bytes": 5085,
       "crs": "EPSG:2056",
       "expected": {
         "access_constraints": "Internal use only; no stored copies",
@@ -264,7 +264,17 @@
         "layers": [
           "fx:relief"
         ],
-        "snapshot_id": "sha256:a6afe373fe01aab3544975172de5b5eedb4a3afe246d79fcb9629e43c7c05711",
+        "resource_urls": [
+          [
+            "image/png",
+            "{{base}}/tile/{Style}/{Time}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.png"
+          ],
+          [
+            "image/jpeg",
+            "{{base}}/tile/{Style}/{Time}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.jpg"
+          ]
+        ],
+        "snapshot_id": "sha256:891c6f46e78d0f428153894c387783075519cbed4731880397317ff2a38fd1a7",
         "tile_matrix_sets": {
           "EPSG4326": "urn:ogc:def:crs:EPSG::4326",
           "GoogleMapsCompatible": "urn:ogc:def:crs:EPSG::3857",
@@ -299,7 +309,7 @@
         "version": "1.0.0"
       },
       "kind": "service",
-      "sha256": "a6afe373fe01aab3544975172de5b5eedb4a3afe246d79fcb9629e43c7c05711"
+      "sha256": "891c6f46e78d0f428153894c387783075519cbed4731880397317ff2a38fd1a7"
     },
     "ogc/collections.json": {
       "axis_order": "lon_lat",

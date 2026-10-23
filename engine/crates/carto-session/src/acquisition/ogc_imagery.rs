@@ -756,9 +756,8 @@ fn run_stored(
                 total = ((c1 - c0 + 1) as usize) * ((r1 - r0 + 1) as usize);
                 cx.bytes(total as u64, Some(total as u64))?;
                 let template = layer
-                    .resource_url_templates
-                    .first()
-                    .map(|t| request_base(imagery, Some(t)).map(|_| t.clone()))
+                    .tile_template(&imagery.format)
+                    .map(|t| request_base(imagery, Some(t)).map(|_| t.to_string()))
                     .transpose()?;
                 let kvp = match (&template, layer.get_tile_url.as_deref()) {
                     (None, Some(k)) => Some(request_base(imagery, Some(k))?),
@@ -950,7 +949,7 @@ impl RasterRunner for OgcImageryLiveRunner {
                 )?
             }
             Some(m) => {
-                let template = layer.resource_url_templates.first().cloned();
+                let template = layer.tile_template(&imagery.format).map(str::to_string);
                 let kvp = match (&template, layer.get_tile_url.as_deref()) {
                     (None, Some(k)) => Some(request_base(imagery, Some(k))?),
                     _ => None,

@@ -148,6 +148,15 @@ pub struct TileMatrixSetFacts {
     pub limits: Vec<TileMatrixLimits>,
 }
 
+/// A WMTS `ResourceURL resourceType="tile"`: the format its tiles are in
+/// and the template, on the service's authority.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImageryResourceUrl {
+    pub format: String,
+    pub template: String,
+}
+
 /// What one WMS or WMTS layer offers, recorded on its descriptor's
 /// `service.ogc_imagery`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -175,10 +184,23 @@ pub struct OgcImageryLayer {
     /// WMS GetMap URL, without a query, on the service's own authority.
     pub get_map_url: Option<String>,
     pub tile_matrix_sets: Vec<TileMatrixSetFacts>,
-    /// WMTS `ResourceURL resourceType="tile"` templates, same authority.
-    pub resource_url_templates: Vec<String>,
+    /// WMTS `ResourceURL resourceType="tile"` templates in PNG or JPEG, on
+    /// the service's authority, each with the format it serves.
+    pub resource_urls: Vec<ImageryResourceUrl>,
     /// WMTS KVP GetTile URL, without a query, same authority.
     pub get_tile_url: Option<String>,
+}
+
+impl OgcImageryLayer {
+    /// The ResourceURL template that serves `format` (compared without
+    /// case), if the layer has one. A WMTS plan uses it, else the KVP
+    /// GetTile; a template of another format is never used for it.
+    pub fn tile_template(&self, format: &str) -> Option<&str> {
+        self.resource_urls
+            .iter()
+            .find(|r| r.format.trim().eq_ignore_ascii_case(format.trim()))
+            .map(|r| r.template.as_str())
+    }
 }
 
 /// Store a copy of the service's image, or link to the service.

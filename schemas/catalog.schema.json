@@ -1351,6 +1351,23 @@
         "offset"
       ]
     },
+    "ImageryResourceUrl": {
+      "description": "A WMTS `ResourceURL resourceType=\"tile\"`: the format its tiles are in\nand the template, on the service's authority.",
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string"
+        },
+        "template": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "template"
+      ]
+    },
     "Area": {
       "description": "An area frozen at plan time.",
       "type": "object",

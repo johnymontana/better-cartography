@@ -44,12 +44,12 @@
 use carto_catalog::{
     AcquisitionPlan, Blocker, Coverage, CredentialNeed, DatasetDescriptor, Estimate,
     GeographicBounds, Geometry, ImageryAttribution, ImageryAxisOrder, ImageryCrs, ImageryDimension,
-    ImageryStyle, Licence, LicenceStatus, NetworkDisclosure, OgcImageryLayer, OgcImageryPlan,
-    OgcImageryStorage, OgcImageryStorageMode, PlanRequest, RESULT_LIVE_SERVICE_LINK,
-    RESULT_SERVICE_IMAGE, Release, ResolvedAsset, ServiceAxisOrder, ServiceDescription,
-    ServiceEndpoint, ServiceKind, Stage, TileMatrix, TileMatrixLimits, TileMatrixSetFacts,
-    UnsupportedCollection, cache_key, imagery_storage, select_tile_matrix, service_product_id,
-    tile_range, wms_chunks,
+    ImageryResourceUrl, ImageryStyle, Licence, LicenceStatus, NetworkDisclosure, OgcImageryLayer,
+    OgcImageryPlan, OgcImageryStorage, OgcImageryStorageMode, PlanRequest,
+    RESULT_LIVE_SERVICE_LINK, RESULT_SERVICE_IMAGE, Release, ResolvedAsset, ServiceAxisOrder,
+    ServiceDescription, ServiceEndpoint, ServiceKind, Stage, TileMatrix, TileMatrixLimits,
+    TileMatrixSetFacts, UnsupportedCollection, cache_key, imagery_storage, select_tile_matrix,
+    service_product_id, tile_range, wms_chunks,
 };
 
 use crate::catalog_service::{
@@ -1064,7 +1064,7 @@ fn describe_wms(
                     fees: caps.fees.clone(),
                     get_map_url: get_map_url.or_else(|| Some(base.to_string())),
                     tile_matrix_sets: Vec::new(),
-                    resource_url_templates: Vec::new(),
+                    resource_urls: Vec::new(),
                     get_tile_url: None,
                 },
             },
@@ -1157,7 +1157,10 @@ fn describe_wmts(
         let mut foreign = None;
         for (format, template) in &layer.templates {
             match same_authority(base, template) {
-                Some(t) if supported_format(format) => templates.push(t),
+                Some(template) if supported_format(format) => templates.push(ImageryResourceUrl {
+                    format: format.trim().to_string(),
+                    template,
+                }),
                 Some(_) => {}
                 None => foreign = Some(template.clone()),
             }
@@ -1178,6 +1181,21 @@ fn describe_wmts(
             )));
             continue;
         }
+        // The default: PNG where a tile address serves it, else a format
+        // one does (a ResourceURL in it, or the KVP GetTile for any).
+        let addressable = |f: &String| {
+            get_tile_url.is_some()
+                || templates
+                    .iter()
+                    .any(|r: &ImageryResourceUrl| r.format.eq_ignore_ascii_case(f))
+        };
+        let default_format = formats
+            .iter()
+            .filter(|f| addressable(f))
+            .find(|f| format_family(f) == "image/png")
+            .or_else(|| formats.iter().find(|f| addressable(f)))
+            .unwrap_or(&formats[0])
+            .clone();
         if templates.is_empty() && get_tile_url.is_none() {
             unsupported.push(skip(
                 "it has neither a tile ResourceURL nor a KVP GetTile".into(),
@@ -1261,11 +1279,7 @@ fn describe_wmts(
                 summary: layer.abstract_.clone(),
                 keywords: layer.keywords.clone(),
                 geographic: layer.geographic,
-                default_format: formats
-                    .iter()
-                    .find(|f| format_family(f) == "image/png")
-                    .unwrap_or(&formats[0])
-                    .clone(),
+                default_format,
                 default_crs,
                 layer: OgcImageryLayer {
                     layer: layer.identifier.clone(),
@@ -1284,7 +1298,7 @@ fn describe_wmts(
                     fees: caps.fees.clone(),
                     get_map_url: None,
                     tile_matrix_sets: sets,
-                    resource_url_templates: templates,
+                    resource_urls: templates,
                     get_tile_url,
                 },
             },
@@ -1516,6 +1530,25 @@ impl Session {
                     )
                 })?,
         };
+        // A WMTS tile in that format: a ResourceURL serving it, else the
+        // KVP GetTile, which takes FORMAT=. Another format's template is
+        // never used for it.
+        if wmts && layer.tile_template(&format).is_none() && layer.get_tile_url.is_none() {
+            return Err(field_problem(
+                "format",
+                format!(
+                    "{} has no tile address in {format}: its ResourceURLs serve {} and it has \
+                     no KVP GetTile",
+                    layer.layer,
+                    layer
+                        .resource_urls
+                        .iter()
+                        .map(|r| r.format.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ));
+        }
         let map_crs = self.crs();
         // CRS and (WMTS) tile matrix set.
         let (crs, set) = if wmts {

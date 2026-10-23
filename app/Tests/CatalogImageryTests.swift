@@ -69,7 +69,7 @@ struct CatalogImageryTests {
            "multiple_values":false,"nearest_value":false,"current":false}],
          "max_width":256,"max_height":256,"opaque":false,"min_scale_denominator":null,"max_scale_denominator":null,
          "attribution":{"title":"Fixture Survey","url":null,"logo_url":null},"access_constraints":"none","fees":"none",
-         "get_map_url":"https://wms.example.org/wms","tile_matrix_sets":[],"resource_url_templates":[],"get_tile_url":null}
+         "get_map_url":"https://wms.example.org/wms","tile_matrix_sets":[],"resource_urls":[],"get_tile_url":null}
         """#
         let layer = try CatalogJSON.decode(CatalogOgcImageryLayer.self, from: offer)
         #expect(layer.dimensions.first?.values == ["2025-01-01", "2026-01-01"])
