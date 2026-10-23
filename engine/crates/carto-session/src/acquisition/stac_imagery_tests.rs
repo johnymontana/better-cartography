@@ -729,3 +729,578 @@ fn stac_changed_asset_etag_fails_without_publishing() {
     );
 }
 
+
+/// The composite is a package file: rendered before the first save (from
+/// the store), saved, reopened with the server gone and rendered again,
+/// with Undo removing the layer and the file leaving the next save.
+#[test]
+fn stac_composite_save_reopen_render_and_undo() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let outcome = add(&mut s, &id, scenes(&["s2-32632"])).unwrap();
+    let opaque = |png: &[u8]| -> usize {
+        let decoder = png::Decoder::new(std::io::Cursor::new(png));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let bytes = &buf[..info.buffer_size()];
+        let step = info.color_type.samples();
+        // Pixels the composite painted: not the white paper.
+        bytes
+            .chunks(step)
+            .filter(|p| (p[0], p[1], p[2]) != (255, 255, 255))
+            .count()
+    };
+    // Unsaved: rendered from the session's store.
+    let before = s.render_png(64, 64).unwrap();
+    assert!(opaque(&before) > 100, "the composite renders before saving");
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("imagery.bcarto");
+    s.save_package(&package).unwrap();
+    let layer = s.project.layer(outcome.layer.id.parse().unwrap()).unwrap();
+    let managed = layer_managed(layer);
+    let saved = package.join(&managed.path);
+    assert!(saved.is_file(), "{}", saved.display());
+    assert_eq!(
+        crate::acquisition::sha256_file(&saved).unwrap(),
+        managed.sha256
+    );
+    drop(server);
+    let reopened = Session::open_package(&package).unwrap();
+    let layers = reopened.list_layers();
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].kind, "raster");
+    let source = reopened.layer_source(&layers[0].id).unwrap().unwrap();
+    assert_eq!(source.snapshot, outcome.snapshot);
+    let after = reopened.render_png(64, 64).unwrap();
+    assert!(opaque(&after) > 100, "the composite renders after reopening");
+    assert!(reopened.offline_readiness(None).unwrap().ready);
+    // Undo removes the layer; the next save drops the file.
+    drop(reopened);
+    s.undo().unwrap();
+    assert!(s.project.layers.is_empty());
+    let again = dir.path().join("undone.bcarto");
+    s.save_package(&again).unwrap();
+    assert!(!again.join(&managed.path).exists());
+    s.redo().unwrap();
+    let third = dir.path().join("redone.bcarto");
+    s.save_package(&third).unwrap();
+    assert!(third.join(&managed.path).is_file(), "redo keeps the file");
+}
+
+fn layer_managed(layer: &carto_core::Layer) -> carto_core::terrain::ManagedTerrainFile {
+    let LayerKind::Raster { source, .. } = &layer.kind else {
+        panic!("a raster layer")
+    };
+    source.managed_file().cloned().expect("a managed raster")
+}
+
+// --- Conformance --------------------------------------------------------
+
+/// The #335 suite over a real `Session` and the fixture STAC API.
+struct Subject {
+    session: Session,
+    plan: Option<AcquisitionPlan>,
+    base: Option<String>,
+    prepared: Option<PreparedAcquisition>,
+    reached: Arc<Mutex<Vec<String>>>,
+}
+
+impl Subject {
+    fn new() -> Self {
+        let session = session();
+        // Every case carries FIXTURE_CREDENTIAL_REF: resolved to
+        // fixture_secret, sent as a bearer token to the band host only.
+        let store = crate::MemoryCredentialStore::default();
+        store
+            .set(
+                crate::ConnectionProfile {
+                    profile_id: conformance::FIXTURE_CREDENTIAL_REF.into(),
+                    provider_profile: "fixture-stac".into(),
+                },
+                crate::Secret::new(conformance::fixture_secret(
+                    conformance::FIXTURE_CREDENTIAL_REF,
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+        let mut session = session;
+        session.set_credential_store(Some(Arc::new(store)));
+        Subject {
+            session,
+            plan: None,
+            base: None,
+            prepared: None,
+            reached: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+/// The band routes of `s2-32632` the job downloads, in order.
+const SUBJECT_BANDS: [&str; 3] = [
+    "/stac/bands/s2-32632/B04.tif",
+    "/stac/bands/s2-32632/B03.tif",
+    "/stac/bands/s2-32632/B02.tif",
+];
+
+impl ConformanceSubject for Subject {
+    fn stage_names(&self) -> Vec<String> {
+        [
+            "resolve_release",
+            "download",
+            "verify",
+            "clip_write",
+            "add_layer",
+        ]
+        .map(String::from)
+        .to_vec()
+    }
+
+    fn install(&mut self, server: &FaultServer) -> InstalledRoutes {
+        let base = serve_api(server);
+        self.base = Some(base);
+        InstalledRoutes {
+            pages: Vec::new(),
+            assets: SUBJECT_BANDS.iter().map(|r| r.to_string()).collect(),
+            metadata: vec![
+                "/stac/api".into(),
+                "/stac/api/collections/s2-fixture".into(),
+                "/stac/api/collections/s2-fixture/items/s2-32632".into(),
+            ],
+        }
+    }
+
+    fn prepare(&mut self, case: &Case) -> Result<PlanFacts, Refusal> {
+        // The descriptor is the one describe made, replayed from the fixture
+        // documents here (prepare must send nothing).
+        let base = self.base.clone().expect("installed");
+        let mut description = describe_from_fixtures(&base);
+        let d = &mut description.datasets[0];
+        d.detail = Some(case.requested_detail.clone());
+        d.credential = carto_catalog::CredentialNeed::ApiKey {
+            provider_profile: "fixture-stac".into(),
+        };
+        d.licence.status = match case.licence.as_str() {
+            "check" => carto_catalog::LicenceStatus::Check,
+            "varies" => carto_catalog::LicenceStatus::Varies,
+            _ => carto_catalog::LicenceStatus::Known,
+        };
+        if case.licence == "known" {
+            d.licence.name = Some("CC0-1.0".into());
+            d.licence.attribution = Some("Fixture imagery".into());
+        }
+        let id = d.id.clone();
+        self.session
+            .catalog_add_service(description)
+            .map_err(|e| Refusal {
+                reason: e.to_string(),
+            })?;
+        let [w, south, e, n] = case.aoi.bounds;
+        let plan = self
+            .session
+            .catalog_plan(PlanRequest {
+                dataset_id: id,
+                area: AreaKind::CurrentView {
+                    extent: Bbox::new(w, south, e, n),
+                },
+                clip: true,
+                layer_name: Some("Imagery".into()),
+                credential: CredentialRef::Profile {
+                    profile_id: conformance::FIXTURE_CREDENTIAL_REF.into(),
+                },
+                zoom: None,
+                service_options: imagery(scenes(&["s2-32632"])),
+            })
+            .map_err(|e| Refusal {
+                reason: e.to_string(),
+            })?;
+        let b = plan.area.bounds;
+        let estimate = |e: &carto_catalog::Estimate<u64>| match e.value {
+            Some(n) => conformance::Estimate::Known(n),
+            None => conformance::Estimate::Unknown {
+                reason: e.reason.clone().unwrap_or_default(),
+            },
+        };
+        let facts = PlanFacts {
+            provider: plan.provider_id.clone(),
+            product: "s2-fixture".into(),
+            release: Some(plan.release.id.clone()),
+            aoi: AoiFacts {
+                crs: plan.area.crs.clone(),
+                axis_order: plan.area.axis_order.clone(),
+                bounds: [b.west, b.south, b.east, b.north],
+                polygon_wkt: None,
+            },
+            requested_detail: plan.requested_detail.clone().unwrap_or_default(),
+            destinations: vec![plan.destination.destination_host.clone()],
+            sends: vec![plan.destination.sends.clone()],
+            credential_ref: match &plan.credential {
+                CredentialRef::Profile { profile_id } => Some(profile_id.clone()),
+                _ => None,
+            },
+            download: estimate(&plan.estimates.download_bytes),
+            disk: estimate(&plan.estimates.disk_bytes),
+            licence: plan.licence.status.as_str().into(),
+            attribution: plan.attribution.clone(),
+            stages: plan.stages.iter().map(|s| s.as_str().into()).collect(),
+        };
+        self.plan = Some(plan);
+        Ok(facts)
+    }
+
+    fn fetch(&mut self, _facts: &PlanFacts, control: &CaseControl) -> RunFacts {
+        let plan = self.plan.take().expect("prepared");
+        let job: Arc<OnceLock<String>> = Arc::new(OnceLock::new());
+        let registry = self.session.jobs();
+        let (hook_job, hook_control, reached) =
+            (job.clone(), control.clone(), self.reached.clone());
+        let options = AcquisitionOptions {
+            limits: AcquisitionLimits {
+                request_timeout: control.request_timeout,
+                ..AcquisitionLimits::default()
+            },
+            staging_dir: Some(control.staging.clone()),
+            sleeper: Some(Arc::new(super::tests::ClockSleeper(control.clock.clone()))),
+            stage_hook: Some(Arc::new(move |stage: Stage| {
+                hook_control.mark_stage(stage.as_str());
+                reached.lock().unwrap().push(stage.as_str().into());
+                if hook_control.cancelled()
+                    && let Some(id) = hook_job.get()
+                {
+                    let _ = registry.cancel(id);
+                }
+            })),
+        };
+        // The harness cancels a paused body through its flag: bridge it to
+        // the job (as the app's Cancel reaches the registry).
+        let bridge_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let bridge = {
+            let (control, job, registry, done) = (
+                control.clone(),
+                job.clone(),
+                self.session.jobs(),
+                bridge_done.clone(),
+            );
+            std::thread::spawn(move || {
+                while !done.load(std::sync::atomic::Ordering::Acquire) {
+                    if control.cancelled()
+                        && let Some(id) = job.get()
+                    {
+                        let _ = registry.cancel(id);
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            })
+        };
+        let begun = self
+            .session
+            .begin_acquisition(plan, JobRequest::default(), options);
+        let result = begun.and_then(|started| {
+            let snapshot = started.into_new()?;
+            job.set(snapshot.job_id().to_string()).unwrap();
+            snapshot.prepare()
+        });
+        bridge_done.store(true, std::sync::atomic::Ordering::Release);
+        let _ = bridge.join();
+        let mut run = RunFacts::ended(conformance::Completeness::Complete);
+        run.stages_reached = self
+            .reached
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| *s != "add_layer")
+            .cloned()
+            .collect();
+        match result {
+            Ok(prepared) => {
+                for asset in &prepared.snapshot().resolved_assets {
+                    let route = crate::catalog_service::tests::route(&asset.location);
+                    if !SUBJECT_BANDS.contains(&route.as_str()) {
+                        continue;
+                    }
+                    // A window read of a small band file reads it whole:
+                    // its SHA-256 is computed from the bytes read.
+                    let sha = asset.sha256.clone().expect("a small band is hashed");
+                    run.asset_identities.push((
+                        route,
+                        asset.etag.clone().unwrap_or_else(|| format!("sha256:{sha}")),
+                    ));
+                    run.delivered_sha256.push(sha);
+                    run.bytes += asset.bytes.unwrap_or(0);
+                }
+                run.delivered_detail = prepared.snapshot().delivered_detail.clone();
+                self.prepared = Some(prepared);
+            }
+            Err(error) => {
+                run.errors.push(error.to_string());
+                run.status = match error {
+                    SessionError::Cancelled => conformance::Completeness::Cancelled,
+                    SessionError::Acquisition(AcquisitionFailure::Throttled { retry_after_s }) => {
+                        conformance::Completeness::Throttled { retry_after_s }
+                    }
+                    SessionError::Acquisition(AcquisitionFailure::AuthRequired {
+                        credential: CredentialRef::Profile { profile_id },
+                        ..
+                    }) => conformance::Completeness::AuthRequired {
+                        credential_ref: Some(profile_id),
+                    },
+                    SessionError::Acquisition(AcquisitionFailure::AuthRequired { .. }) => {
+                        conformance::Completeness::AuthRequired {
+                            credential_ref: None,
+                        }
+                    }
+                    SessionError::Acquisition(AcquisitionFailure::NotAcquirable { .. }) => {
+                        conformance::Completeness::Refused {
+                            reason: error.to_string(),
+                        }
+                    }
+                    other => conformance::Completeness::Failed {
+                        reason: other.to_string(),
+                    },
+                };
+            }
+        }
+        run
+    }
+
+    fn commit(&mut self, _run: &RunFacts, control: &CaseControl) -> CommitFacts {
+        let Some(prepared) = self.prepared.take() else {
+            return CommitFacts::refused();
+        };
+        let label = self.session.undo_label().map(str::to_owned);
+        let begin = control.seq.mark(conformance::COMMIT_BEGIN);
+        let result = self.session.commit_acquisition(prepared);
+        let end = control.seq.mark(conformance::COMMIT_END);
+        match result {
+            Ok(outcome) => {
+                let one_step = self.session.undo_label() == Some("Add “Imagery”");
+                let mut probe = None;
+                if one_step {
+                    self.session.undo().unwrap();
+                    probe = self.session.undo_label().map(str::to_owned);
+                    self.session.redo().unwrap();
+                }
+                CommitFacts {
+                    committed: true,
+                    undo_steps: u32::from(one_step && probe == label),
+                    commit_begin_seq: Some(begin),
+                    commit_end_seq: Some(end),
+                    provenance: Some(serde_json::to_value(&outcome.snapshot).unwrap()),
+                }
+            }
+            Err(_) => CommitFacts {
+                committed: false,
+                undo_steps: 0,
+                commit_begin_seq: Some(begin),
+                commit_end_seq: Some(end),
+                provenance: None,
+            },
+        }
+    }
+}
+
+/// What describing the fixture API gives, without a request.
+fn describe_from_fixtures(base: &str) -> carto_catalog::ServiceDescription {
+    let server_base = base.trim_end_matches("/stac/api");
+    let doc = |name: &str| carto_testkit::catalog::fixtures::service_document(name, server_base);
+    let collection = doc("stac/api/collection-s2.json");
+    let documents: Vec<(String, Vec<u8>)> = vec![
+        (base.to_string(), doc("stac/api/landing.json")),
+        (format!("{base}/collections"), {
+            format!(
+                "{{\"collections\":[{}],\"links\":[]}}",
+                String::from_utf8(collection.clone()).unwrap().trim()
+            )
+            .into_bytes()
+        }),
+        (format!("{base}/collections/s2-fixture"), collection),
+        (
+            format!("{base}/collections/s2-fixture/items?limit=1"),
+            doc("stac/api/search-page-1.json"),
+        ),
+    ];
+    let mut fetch =
+        |url: &str, _limit: usize| -> Result<carto_data::http::HttpResponse, SessionError> {
+            let bytes = documents
+                .iter()
+                .find(|(u, _)| u == url)
+                .map(|(_, b)| b.clone())
+                .ok_or_else(|| SessionError::Other(format!("no fixture for {url}")))?;
+            let mut headers = std::collections::BTreeMap::new();
+            headers.insert("etag".into(), vec!["\"fixture\"".into()]);
+            Ok(carto_data::http::HttpResponse {
+                status: 200,
+                headers,
+                bytes,
+            })
+        };
+    crate::catalog_service::describe_with(base, None, &utc_today(), &mut fetch).unwrap()
+}
+
+#[test]
+fn stac_imagery_conforms_to_the_harness() {
+    let reports = conformance::run_suite(Subject::new);
+    let names: Vec<&str> = reports.iter().map(|r| r.scenario.as_str()).collect();
+    for expected in [
+        "happy_path",
+        "etag_change_mid_transfer[0]",
+        "cancel_at_stage[resolve_release]",
+        "cancel_at_stage[download]",
+        "cancel_at_stage[verify]",
+        "cancel_at_stage[clip_write]",
+        "cancel_at_stage[add_layer]",
+        "cancel_during_held_body",
+        "rate_limited[30]",
+        "auth_expired",
+        "not_found",
+        "truncated",
+        "malformed",
+        "timeout",
+        "redirect",
+        "licence_check",
+        "licence_varies",
+        "unknown_size",
+    ] {
+        assert!(names.contains(&expected), "{expected} not run: {names:?}");
+    }
+    conformance::assert_conforms(&reports);
+}
+
+// --- Live smoke (opt-in) ----------------------------------------------------
+
+fn live() -> bool {
+    if std::env::var("CARTO_LIVE_PROVIDERS").as_deref() == Ok("1") {
+        return true;
+    }
+    eprintln!("skipped: set CARTO_LIVE_PROVIDERS=1 to contact the live service");
+    false
+}
+
+/// Describe Earth Search, search a 0.1° Tetons box for the clearest scene
+/// and composite it; the result goes to engine/target/catalog-live/stac.json
+/// for the PR's evidence. Not a fixture pass.
+fn live_composite(collection: &str) {
+    const API: &str = "https://earth-search.aws.element84.com/v1";
+    const TETONS: [f64; 4] = [-110.85, 43.70, -110.75, 43.80];
+    let mut s = Session::new("Live STAC");
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_view_extent(Bbox::new(TETONS[0], TETONS[1], TETONS[2], TETONS[3]))
+        .unwrap();
+    let d = s
+        .catalog_describe_service(&format!("{API}/collections/{collection}"))
+        .unwrap();
+    let report = |result: serde_json::Value| {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/catalog-live");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("stac.json");
+        let mut all: serde_json::Value = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_else(|| serde_json::json!({"environment": "live", "runs": {}}));
+        all["runs"][collection] = result;
+        std::fs::write(&path, serde_json::to_vec_pretty(&all).unwrap()).unwrap();
+        eprintln!("live {collection}: {}", serde_json::to_string_pretty(&all["runs"][collection]).unwrap());
+    };
+    let Some(dataset) = d.datasets.first() else {
+        report(serde_json::json!({
+            "date": utc_today(),
+            "described": false,
+            "unsupported": d.unsupported,
+        }));
+        return;
+    };
+    let id = dataset.id.clone();
+    let stac = dataset.service.as_ref().unwrap().stac.clone().unwrap();
+    s.set_service_licence(
+        &id,
+        ServiceLicence {
+            name: "unreviewed (live smoke test only)".into(),
+            attribution: format!("{API} {collection}"),
+            url: None,
+            note: Some("the provider's terms were not reviewed for this smoke run".into()),
+        },
+    )
+    .unwrap();
+    let search = s
+        .catalog_stac_search(carto_catalog::SceneSearchRequest {
+            dataset_id: id.clone(),
+            area: AreaKind::MapExtent,
+            datetime: Some("2026-06-01T00:00:00Z/2026-10-01T00:00:00Z".into()),
+            max_cloud: Some(10.0),
+            limit: Some(50),
+        })
+        .unwrap();
+    let request = ImageryRequest {
+        datetime: Some("2026-06-01T00:00:00Z/2026-10-01T00:00:00Z".into()),
+        max_cloud: Some(10.0),
+        max_scenes: Some(1),
+        ..ImageryRequest::default()
+    };
+    let p = s
+        .catalog_plan(PlanRequest {
+            dataset_id: id,
+            area: AreaKind::MapExtent,
+            clip: true,
+            layer_name: Some(format!("Live {collection}")),
+            credential: CredentialRef::None,
+            zoom: None,
+            service_options: imagery(request),
+        })
+        .unwrap();
+    let result = run(&mut s, p);
+    let mut value = serde_json::json!({
+        "date": utc_today(),
+        "described": true,
+        "recipe": stac.recipe_id,
+        "recipe_verified_on": stac.recipe_verified_on,
+        "bands": [stac.red, stac.green, stac.blue],
+        "asset_host": stac.asset_host,
+        "searched": search.candidates.len(),
+        "matched": search.matched,
+        "first_candidates": search.candidates.iter().take(3).map(|c| serde_json::json!({
+            "item": c.item_id, "datetime": c.datetime, "cloud": c.cloud_cover, "problem": c.problem,
+        })).collect::<Vec<_>>(),
+    });
+    match result {
+        Ok(outcome) => {
+            let png = s.render_png(256, 256).unwrap();
+            let png_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../target/catalog-live/stac-{collection}.png"));
+            std::fs::write(&png_path, &png).unwrap();
+            let imagery = outcome.snapshot.imagery.unwrap();
+            value["outcome"] = serde_json::json!({
+                "delivered_detail": outcome.snapshot.delivered_detail,
+                "scenes": imagery.scenes,
+                "stretch_applied": imagery.stretch_applied,
+                "grid": imagery.grid,
+                "bytes_read": outcome.snapshot.resolved_assets.iter().filter(|a| a.location.ends_with(".tif") || a.location.ends_with(".TIF")).map(|a| a.bytes.unwrap_or(0)).sum::<u64>(),
+                "transformations": outcome.snapshot.transformations,
+                "png": png_path,
+            });
+        }
+        Err(error) => {
+            value["error"] = serde_json::Value::String(error.to_string());
+        }
+    }
+    report(value);
+}
+
+#[test]
+#[ignore = "live: needs CARTO_LIVE_PROVIDERS=1 and the network"]
+fn live_earth_search_sentinel2_composite() {
+    if live() {
+        live_composite("sentinel-2-l2a");
+    }
+}
+
+#[test]
+#[ignore = "live: needs CARTO_LIVE_PROVIDERS=1 and the network"]
+fn live_earth_search_landsat_composite() {
+    if live() {
+        live_composite("landsat-c2-l2");
+    }
+}
+
