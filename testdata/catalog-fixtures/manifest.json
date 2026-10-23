@@ -1096,6 +1096,20 @@
       "kind": "service",
       "sha256": "3226b1cea41f2affb192bd3f7cd0ab8d809d905cfa7145e43514bd1ff22080ec"
     },
+    "tnm/products-coastal.json": {
+      "axis_order": "lon_lat",
+      "bytes": 602,
+      "crs": "EPSG:4269",
+      "expected": {
+        "items": [
+          "fx1as0000000000000000031"
+        ],
+        "snapshot_id": "sha256:e1f125b1f680d61e9bbfa41a8ac11a8ed6f740954cb522ec154a036dca04d1b5",
+        "total": 1
+      },
+      "kind": "service",
+      "sha256": "e1f125b1f680d61e9bbfa41a8ac11a8ed6f740954cb522ec154a036dca04d1b5"
+    },
     "tnm/products-empty.json": {
       "axis_order": "lon_lat",
       "bytes": 140,

@@ -277,6 +277,7 @@ mod tests {
             "tnm/products-1as-page-2.json",
             "tnm/products-mixed.json",
             "tnm/products-missing.json",
+            "tnm/products-coastal.json",
             "tnm/products-empty.json",
             "tnm/products-error.json",
             "raster/dem-4269-1as.tif",

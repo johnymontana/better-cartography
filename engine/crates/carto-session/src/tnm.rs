@@ -32,7 +32,8 @@ use carto_catalog::{
     ACCEPTABLE_CONFLICTS, Area, AreaKind, AssetItem, ElevationCandidate, ElevationProductSearch,
     ExcludedProduct, GeographicBounds, Release, ResolvedAsset, SelectionConflict,
     THREE_DEP_PRODUCTS, TNM_PRODUCTS_URL, ThreeDepProduct, TnmSelection, UNSUPPORTED_PRODUCTS,
-    USGS_PROVIDER_ID, selection_note, three_dep_product, tnm_release_id,
+    USGS_PROVIDER_ID, selection_note, three_dep_product, tnm_release_id, uncovered_cells,
+    uncovered_text,
 };
 use carto_data::http::{HttpError, HttpRequest, HttpResponse};
 use schemars::JsonSchema;
@@ -667,6 +668,8 @@ fn classify(
         reason: "not supported in this build; not searched".into(),
     });
     let mut conflicts = Vec::new();
+    // The 1° cells of the area no selected file covers (`coverage_gap`).
+    let mut gap_note: Option<String> = None;
     let accepted = |code: &str| p.accept.iter().any(|a| a == code);
     let mut conflict = |code: &str, blocking: bool, reason: String| {
         conflicts.push(SelectionConflict {
@@ -746,6 +749,21 @@ fn classify(
                 ),
             );
         }
+        if !selected.is_empty() {
+            let boxes: Vec<GeographicBounds> = selected.iter().map(|c| c.bounds).collect();
+            let gap = uncovered_cells(&p.area.bounds, &boxes);
+            if !gap.is_empty() {
+                conflict(
+                    "coverage_gap",
+                    false,
+                    format!(
+                        "{}; an add is partial and its source record names them",
+                        uncovered_text(&gap)
+                    ),
+                );
+                gap_note = Some(uncovered_text(&gap));
+            }
+        }
     } else {
         let mut distinct: Vec<(&Option<String>, &str)> = projects
             .iter()
@@ -824,7 +842,10 @@ fn classify(
                 date,
                 pinned: true,
                 verified_on: Some(today.into()),
-                note: Some(selection_note(older, today)),
+                note: Some(match &gap_note {
+                    Some(gap) => format!("{}; {gap}", selection_note(older, today)),
+                    None => selection_note(older, today),
+                }),
             },
             assets,
             accepted: accepted_codes,

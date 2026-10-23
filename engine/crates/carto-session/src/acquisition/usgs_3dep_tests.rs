@@ -355,6 +355,103 @@ fn usgs_add_is_one_undo_step_with_snapshot() {
         .unwrap();
 }
 
+/// An area over the fixture that reaches west past n41w100's listed edge
+/// (-100.00166…) into n41w101, a cell The National Map does not list (the
+/// `products-coastal.json` answer, as at a coast or the border).
+const COASTAL: [f64; 4] = [-100.003, 40.4965, -99.996, 40.4995];
+
+/// A gap in TNM's coverage is shown before Add (a non-blocking
+/// `coverage_gap` naming the cell, the release note and the plan's tile
+/// estimate), and the add is kept as one Undo step whose snapshot is
+/// Partial, names the empty cell and records it as a transformation.
+#[test]
+fn usgs_coverage_gap_is_partial_and_named() {
+    let server = FaultServer::start();
+    serve_pages(
+        &server,
+        "3dep-1as",
+        COASTAL,
+        &[tnm_body(&server, "products-coastal.json")],
+    );
+    const ONLY: &str =
+        "/StagedProducts/Elevation/1/TIFF/historical/n41w100/USGS_1_n41w100_20240101.tif";
+    server.set_resource(ONLY, Resource::new(dem(), ETAG, "image/tiff"));
+    let mut s = session_at(&server, COASTAL);
+    let found = s
+        .catalog_query_elevation_products(ElevationProductQuery {
+            dataset_id: DATASET.into(),
+            area: AreaKind::MapExtent,
+            accept: Vec::new(),
+        })
+        .unwrap();
+    let gap_text =
+        "no 3DEP file listed for 1° cell n41w101 (The National Map lists none; left empty)";
+    let gap = found
+        .conflicts
+        .iter()
+        .find(|c| c.code == "coverage_gap")
+        .expect("a coverage_gap conflict");
+    assert!(!gap.blocking);
+    assert!(gap.reason.starts_with(gap_text), "{}", gap.reason);
+    assert!(found.stored, "a gap does not block: {:?}", found.conflicts);
+    let note = found
+        .selection
+        .as_ref()
+        .unwrap()
+        .release
+        .note
+        .clone()
+        .unwrap();
+    assert!(note.ends_with(gap_text), "{note}");
+
+    let plan = plan(&s);
+    assert!(plan.acquirable, "{:?}", plan.blockers);
+    let tiles = plan.estimates.tiles.as_ref().unwrap();
+    assert_eq!(tiles.value, Some(1));
+    assert!(
+        tiles.reason.as_deref().unwrap().ends_with(gap_text),
+        "{:?}",
+        tiles.reason
+    );
+
+    let outcome = add(&mut s, plan.clone());
+    let snapshot = &outcome.snapshot;
+    assert_eq!(
+        snapshot.completeness,
+        Completeness::Partial {
+            missing: gap_text.into()
+        }
+    );
+    assert_eq!(
+        snapshot.transformations,
+        [
+            "cropped each 1° tile to the area plus 2 source cells".to_string(),
+            format!(
+                "no tile in release {} for n41w101 (The National Map lists no 3DEP file there; \
+                 left empty)",
+                plan.release.id
+            ),
+            "selected the newest publication per 1° cell (0 older versions listed, not used)"
+                .to_string(),
+        ]
+    );
+    assert_eq!(snapshot.resolved_assets.len(), 1);
+    let result = last_job(&s).result.unwrap();
+    assert_eq!(result["snapshot"]["completeness"]["kind"], "partial");
+    assert_eq!(
+        s.layer_source(&outcome.layer.id)
+            .unwrap()
+            .unwrap()
+            .snapshot
+            .completeness,
+        snapshot.completeness
+    );
+    assert_eq!(s.list_layers().len(), 1);
+    assert_eq!(s.undo_label(), Some("Add “USGS 3DEP 1 arc-second”"));
+    s.undo().unwrap();
+    assert!(s.list_layers().is_empty());
+}
+
 /// Cancel on entering each of the six stages: nothing is committed or left
 /// staged, and that stage's requests are not sent.
 #[test]

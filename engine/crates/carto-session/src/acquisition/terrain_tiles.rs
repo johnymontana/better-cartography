@@ -224,6 +224,7 @@ impl TerrainRunner for TerrainTilesRunner {
             assets: fetched.into_iter().map(|t| t.asset).collect(),
             delivered_detail: Some(delivered_detail(xyz, zoom)),
             no_tile: Vec::new(),
+            no_tile_why: "",
             transformations,
             completeness: Completeness::Complete,
             // Decoded to metres above, so no packed encoding reaches the seam.

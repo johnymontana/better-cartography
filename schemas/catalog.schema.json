@@ -3383,7 +3383,7 @@
       ]
     },
     "SelectionConflict": {
-      "description": "Something the user decides before the selection can be added.\nCodes: `metadata_missing` (blocking; accepting it pins a release with no\ndate), `vertical_reference_outside_conus` (blocking; accepting it records\nthe vertical reference as unknown), `mixed_projects` (blocking; not\nacceptable in this build) and `size_unknown` (a warning).",
+      "description": "Something the user decides before the selection can be added.\nCodes: `metadata_missing` (blocking; accepting it pins a release with no\ndate), `vertical_reference_outside_conus` (blocking; accepting it records\nthe vertical reference as unknown), `mixed_projects` (blocking; not\nacceptable in this build), `size_unknown` (a warning) and `coverage_gap`\n(a warning naming the 1° cells of the area no listed file covers; an add\nleaves them empty and its snapshot is partial).",
       "type": "object",
       "properties": {
         "code": {

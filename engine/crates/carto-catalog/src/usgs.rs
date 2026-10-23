@@ -200,7 +200,9 @@ pub struct ExcludedProduct {
 /// Codes: `metadata_missing` (blocking; accepting it pins a release with no
 /// date), `vertical_reference_outside_conus` (blocking; accepting it records
 /// the vertical reference as unknown), `mixed_projects` (blocking; not
-/// acceptable in this build) and `size_unknown` (a warning).
+/// acceptable in this build), `size_unknown` (a warning) and `coverage_gap`
+/// (a warning naming the 1° cells of the area no listed file covers; an add
+/// leaves them empty and its snapshot is partial).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SelectionConflict {
@@ -290,6 +292,64 @@ pub fn selection_rule(release: &Release) -> Option<String> {
     let note = release.note.as_deref()?;
     note.starts_with(NEWEST_PER_CELL)
         .then(|| note.split("; ").next().unwrap_or(note).to_string())
+}
+
+/// The name of the 1° cell whose south-west corner is (`lon`, `lat`), as
+/// 3DEP's arc-second paths name it, by its north-west corner (`n41w100` is
+/// 40–41° N, 100–99° W).
+pub fn three_dep_cell_name(lon: i32, lat: i32) -> String {
+    let north = lat + 1;
+    format!(
+        "{}{:02}{}{:03}",
+        if north >= 0 { 'n' } else { 's' },
+        north.unsigned_abs(),
+        if lon >= 0 { 'e' } else { 'w' },
+        lon.unsigned_abs()
+    )
+}
+
+/// The 1° cells of `area` that no rectangle of `files` covers, by name
+/// ([`three_dep_cell_name`]), west to east within south to north. A cell is
+/// covered when one file's bounding box contains the part of the area in
+/// it. The National Map lists nothing where 3DEP has no data (open sea,
+/// beyond the Canadian and Mexican borders), so an add leaves these empty
+/// and its snapshot is partial.
+pub fn uncovered_cells(area: &GeographicBounds, files: &[GeographicBounds]) -> Vec<String> {
+    if !area.is_valid() {
+        return Vec::new();
+    }
+    // A bound on a whole degree belongs to the cell it opens, not the one
+    // it closes.
+    let first = |v: f64| v.floor() as i32;
+    let last = |v: f64| (v.ceil() as i32 - 1).max(v.floor() as i32);
+    let mut missing = Vec::new();
+    for lat in first(area.south)..=last(area.north) {
+        for lon in first(area.west)..=last(area.east) {
+            let part = GeographicBounds {
+                west: area.west.max(f64::from(lon)),
+                south: area.south.max(f64::from(lat)),
+                east: area.east.min(f64::from(lon + 1)),
+                north: area.north.min(f64::from(lat + 1)),
+            };
+            if part.west >= part.east || part.south >= part.north {
+                continue;
+            }
+            if !files.iter().any(|f| f.contains(&part)) {
+                missing.push(three_dep_cell_name(lon, lat));
+            }
+        }
+    }
+    missing
+}
+
+/// What a selection's release note, its `coverage_gap` conflict and a
+/// snapshot's `missing` say of the cells [`uncovered_cells`] found.
+pub fn uncovered_text(cells: &[String]) -> String {
+    format!(
+        "no 3DEP file listed for 1° cell{} {} (The National Map lists none; left empty)",
+        if cells.len() == 1 { "" } else { "s" },
+        cells.join(", ")
+    )
 }
 
 /// The 3DEP datasets, with any selections made by searching.
@@ -409,9 +469,9 @@ impl Provider for UsgsProvider {
     }
 
     fn estimate(&self, descriptor: &DatasetDescriptor, area: Option<&Area>) -> Estimates {
-        if area.is_none() {
+        let Some(area) = area else {
             return Estimates::unknown(NO_AREA);
-        }
+        };
         let files = &descriptor.pinned_assets;
         let raster = "a raster has cells, not features; see tiles for the file count";
         let disk = "the managed copy holds each file cropped to the area; its size is measured \
@@ -455,10 +515,15 @@ impl Provider for UsgsProvider {
                     "one HEAD per file, then one byte-range GET per 256 KiB of a size not listed",
                 ),
             },
-            tiles: Some(Estimate::known_with(
-                n,
-                "files, the newest publication of each 1° cell",
-            )),
+            tiles: Some(Estimate::known_with(n, {
+                let boxes: Vec<GeographicBounds> = files.iter().filter_map(|a| a.bbox).collect();
+                let gap = uncovered_cells(&area.bounds, &boxes);
+                let mut reason = "files, the newest publication of each 1° cell".to_string();
+                if !gap.is_empty() {
+                    reason.push_str(&format!("; {}", uncovered_text(&gap)));
+                }
+                reason
+            })),
         }
     }
 
@@ -586,5 +651,43 @@ mod tests {
         // Europe and the south have no NAD83 UTM code.
         assert_eq!(nad83_utm_crs_for(&b(7.5, 46.0, 7.6, 46.1)), None);
         assert_eq!(nad83_utm_crs_for(&b(-70.0, -33.5, -69.5, -33.0)), None);
+    }
+
+    #[test]
+    fn uncovered_cells_name_the_empty_degrees() {
+        let b = |w: f64, s: f64, e: f64, n: f64| GeographicBounds {
+            west: w,
+            south: s,
+            east: e,
+            north: n,
+        };
+        assert_eq!(three_dep_cell_name(-100, 40), "n41w100");
+        assert_eq!(three_dep_cell_name(7, -34), "s33e007");
+        let margin = 6.0 / 3600.0;
+        let n41w100 = b(
+            -100.0 - margin,
+            40.0 - margin,
+            -99.0 + margin,
+            41.0 + margin,
+        );
+        // Inside one listed cell: nothing missing.
+        assert!(uncovered_cells(&b(-99.9, 40.2, -99.5, 40.8), &[n41w100]).is_empty());
+        // Into n41w101 beyond the listed overlap: that cell is missing.
+        assert_eq!(
+            uncovered_cells(&b(-100.5, 40.2, -99.5, 40.8), &[n41w100]),
+            ["n41w101"]
+        );
+        // Within the 6-cell overlap it is covered.
+        assert!(uncovered_cells(&b(-100.001, 40.2, -99.5, 40.8), &[n41w100]).is_empty());
+        // A bound on a whole degree opens no further cell.
+        assert!(uncovered_cells(&b(-100.0, 40.0, -99.0, 41.0), &[n41w100]).is_empty());
+        assert_eq!(
+            uncovered_cells(&b(-100.5, 40.5, -99.5, 41.5), &[n41w100]),
+            ["n41w101", "n42w101", "n42w100"]
+        );
+        assert_eq!(
+            uncovered_text(&["n41w101".into()]),
+            "no 3DEP file listed for 1° cell n41w101 (The National Map lists none; left empty)"
+        );
     }
 }

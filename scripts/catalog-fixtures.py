@@ -621,6 +621,11 @@ SPEC = {
                                  "fx1as0000000000000000023": "boundingBox"},
                      "snapshot_id": "sha256:b7d780dd18203a936e0a9a7967a25cca01c6e5a77ecab59db159df205e636ad5"},
     },
+    "tnm/products-coastal.json": {
+        "kind": "service", "crs": "EPSG:4269", "axis_order": "lon_lat",
+        "expected": {"total": 1, "items": ["fx1as0000000000000000031"],
+                     "snapshot_id": "sha256:e1f125b1f680d61e9bbfa41a8ac11a8ed6f740954cb522ec154a036dca04d1b5"},
+    },
     "tnm/products-empty.json": {
         "kind": "service", "crs": "EPSG:4269", "axis_order": "lon_lat",
         "expected": {"total": 0, "items": [],
@@ -1498,6 +1503,16 @@ def tnm_products_missing():
     return tnm_page(len(items), items)
 
 
+def tnm_products_coastal():
+    """Only cell n41w100 is listed: an area reaching into n41w101 has a gap there."""
+    size = len(dem_4269_1as())
+    items = [
+        tnm_one("fx1as0000000000000000031", "n41w100", "20240101", "2024-01-02",
+                "2024-02-01T10:00:00.000-07:00", size),
+    ]
+    return tnm_page(len(items), items)
+
+
 def tnm_products_empty():
     return tnm_page(0, [], messages=[TNM_EMPTY_MESSAGE])
 
@@ -1544,6 +1559,7 @@ def outputs():
         "tnm/products-1as-page-2.json": tnm_products_1as_page(2),
         "tnm/products-mixed.json": tnm_products_mixed(),
         "tnm/products-missing.json": tnm_products_missing(),
+        "tnm/products-coastal.json": tnm_products_coastal(),
         "tnm/products-empty.json": tnm_products_empty(),
         "tnm/products-error.json": tnm_products_error(),
         "raster/dem-4269-1as.tif": dem_4269_1as(),

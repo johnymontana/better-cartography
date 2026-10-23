@@ -31,7 +31,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
     version: 1,
     domain: Domain::Catalog,
     kind: Kind::Inspect,
-    summary: "Find USGS 3DEP elevation products for the area in The National Map: lists each product it returns (title, publication date, size, bounding box, native resolution, CRS), selects the newest publication of each 1° cell, lists older versions as superseded and anything of another resolution, host or format as excluded with the reason, and reports conflicts (missing metadata, outside NAVD88's area, mixed 1 m projects) the user must accept. When every blocking conflict is accepted the selection becomes the dataset's pinned release, so catalog.acquisition.preview then plans exactly those files. Contacts tnmaccess.nationalmap.gov, so it asks first; nothing reaches the document. 1 m tiles are listed only; 1/9 arc-second, 2 arc-second and IFSAR are not supported.",
+    summary: "Find USGS 3DEP elevation products for the area in The National Map: lists each product it returns (title, publication date, size, bounding box, native resolution, CRS), selects the newest publication of each 1° cell, lists older versions as superseded and anything of another resolution, host or format as excluded with the reason, and reports conflicts (missing metadata, outside NAVD88's area, mixed 1 m projects) the user must accept, and as a warning the 1° cells of the area no listed file covers (an add leaves them empty and its source record is partial). When every blocking conflict is accepted the selection becomes the dataset's pinned release, so catalog.acquisition.preview then plans exactly those files. Contacts tnmaccess.nationalmap.gov, so it asks first; nothing reaches the document. 1 m tiles are listed only; 1/9 arc-second, 2 arc-second and IFSAR are not supported.",
     arguments: &[
         arg(
             "dataset_id",
@@ -82,6 +82,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
         "tnm_query_foreign_download_host_excluded",
         "tnm_query_throttled_once_then_answers",
         "usgs_add_is_one_undo_step_with_snapshot",
+        "usgs_coverage_gap_is_partial_and_named",
         "usgs_newer_selection_replaces_dem_via_terrain_source_set",
         "usgs_tetons_benchmark_known_points_and_units",
         "three_dep_products_and_nad83_zones",

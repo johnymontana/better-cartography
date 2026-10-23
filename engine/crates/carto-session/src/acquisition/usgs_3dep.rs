@@ -19,10 +19,14 @@
 //!   product's pixel size, nodata -999999 and a declared unit (if any) of
 //!   metres, whose extent lies within its listed bounding box ±1 pixel.
 //!   Nothing is reinterpreted: a mismatch fails.
+//! - The 1° cells of the area that no listed file covers (The National Map
+//!   lists none there: sea, beyond the Canadian or Mexican border) are
+//!   left empty and named: `no_tile`, a transformation, and
+//!   `Completeness::Partial { missing }` on the snapshot.
 
 use carto_catalog::{
-    AcquisitionPlan, Completeness, DatasetDescriptor, ResolvedAsset, Stage, USGS_MAX_TILES,
-    selection_rule, three_dep_product,
+    AcquisitionPlan, Completeness, DatasetDescriptor, GeographicBounds, ResolvedAsset, Stage,
+    USGS_MAX_TILES, selection_rule, three_dep_product, uncovered_cells, uncovered_text,
 };
 
 use super::pinned_files::{Client, Fetch, Probe, file_name};
@@ -258,6 +262,18 @@ impl TerrainRunner for ThreeDepRunner {
             cx.bytes(i as u64 + 1, Some(n))?;
         }
         let transformations = selection_rule(&descriptor.release).into_iter().collect();
+        // The 1° cells of the area no listed file covers: The National Map
+        // has no 3DEP file there (sea, beyond the borders). Kept, named and
+        // partial, as Copernicus keeps its ocean cells named.
+        let boxes: Vec<GeographicBounds> = listed.iter().filter_map(|a| a.bbox).collect();
+        let gap = uncovered_cells(&plan.area.bounds, &boxes);
+        let completeness = if gap.is_empty() {
+            Completeness::Complete
+        } else {
+            Completeness::Partial {
+                missing: uncovered_text(&gap),
+            }
+        };
         Ok(TerrainDelivered {
             tiles,
             assets,
@@ -265,9 +281,10 @@ impl TerrainRunner for ThreeDepRunner {
                 product.native_resolution,
                 product.native_resolution_m,
             )),
-            no_tile: Vec::new(),
+            no_tile: gap,
+            no_tile_why: "The National Map lists no 3DEP file there",
             transformations,
-            completeness: Completeness::Complete,
+            completeness,
             encoding: None,
             mosaic: None,
         })
