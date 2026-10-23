@@ -879,6 +879,7 @@ impl RasterRunner for StacImageryRunner {
             transformations,
             completeness: Completeness::Complete,
             style: RasterStyle::default_for(4, Some(4)),
+            ogc_imagery: None,
             imagery: Some(ImageryDelivered {
                 scenes: records,
                 priority: request.priority,

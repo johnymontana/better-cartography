@@ -818,7 +818,7 @@ pub enum VectorSource {
     },
 }
 
-pub use crate::raster_source::RasterSource;
+pub use crate::raster_source::{OgcServiceLink, RasterSource};
 /// Where an on-demand vector tile set is read. Tile cache tables are
 /// shared by source, while each map layer selects one named source layer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

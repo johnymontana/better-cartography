@@ -163,6 +163,8 @@ impl Session {
             }
             CatalogError::InvalidRequest(message) => SessionError::Other(message),
         })?;
+        // A WMS/WMTS plan's style, CRS, dimensions and size (#348).
+        let plan = self.refine_imagery_plan(&request, plan)?;
         Ok(match unsupported {
             Some(reason) => plan.with_area_unsupported(reason),
             None => plan,
@@ -538,6 +540,7 @@ mod tests {
             credential: Default::default(),
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         })
     }
 

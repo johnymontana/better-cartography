@@ -402,6 +402,8 @@ pub(crate) fn network_denial(
                     RasterSource::File { .. } => true,
                     RasterSource::Pmtiles { path_or_url, .. } => remote_text(path_or_url),
                     RasterSource::Xyz { .. } => true,
+                    // A live WMS/WMTS link (#348) reads its service.
+                    RasterSource::OgcService { .. } => true,
                 },
                 LayerKind::Vector {
                     source: VectorSource::File { path, .. },

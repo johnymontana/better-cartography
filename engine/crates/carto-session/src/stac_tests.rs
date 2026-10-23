@@ -233,6 +233,7 @@ fn stac_api_describe_reads_conformance_collection_and_bands() {
             credential: carto_catalog::CredentialRef::None,
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         })
         .unwrap();
     assert!(!plan.acquirable);
@@ -718,6 +719,7 @@ fn stac_session_search_is_kept_and_pins_scenes_for_the_plan() {
                     ..Default::default()
                 }),
             }),
+            ogc_imagery: None,
         })
         .unwrap();
     let imagery = plan.service_options.unwrap().imagery.unwrap();

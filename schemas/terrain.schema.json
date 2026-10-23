@@ -386,7 +386,113 @@
           "required": [
             "url"
           ]
+        },
+        {
+          "description": "A live WMS or WMTS link (#348): the map reads the service as it is\nviewed, through GDAL's WMS/WMTS drivers with a package disk cache.\nAfter `Xyz` and keyed by `ogc_service`, which no other variant has,\nso untagged decoding never confuses them.",
+          "type": "object",
+          "properties": {
+            "ogc_service": {
+              "$ref": "#/$defs/OgcServiceLink"
+            },
+            "attribution": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "ogc_service"
+          ]
         }
+      ]
+    },
+    "OgcServiceLink": {
+      "description": "What a live WMS/WMTS link requests (#348). No secret, no query: the\nrenderer builds each request from these fields.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "`wms` or `wmts`.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The canonical service URL: https, no query.",
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "layer": {
+          "type": "string"
+        },
+        "style": {
+          "description": "`\"\"` for the service's default style.",
+          "type": "string"
+        },
+        "crs": {
+          "description": "`EPSG:2056`, `OGC:CRS84`, …",
+          "type": "string"
+        },
+        "axis_order": {
+          "description": "`east_north` or `north_east`: the CRS's axis order, which a WMS\n1.3.0 BBOX follows.",
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "transparent": {
+          "type": "boolean"
+        },
+        "time": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "elevation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "tile_matrix_set": {
+          "description": "The WMTS TileMatrixSet; `None` for WMS.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "extent": {
+          "description": "The area's extent in `crs`, x/y: what the link's data window covers.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "cache_key": {
+          "description": "The package cache directory's name (`cache/ogc/<cache_key>`).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "url",
+        "version",
+        "layer",
+        "style",
+        "crs",
+        "axis_order",
+        "format",
+        "transparent",
+        "extent",
+        "cache_key"
       ]
     },
     "SourceRevision": {

@@ -2124,6 +2124,14 @@
           "unit": "none",
           "required": false,
           "doc": "STAC: the stretch's high end: a percentile, or a physical value with fixed."
+        },
+        {
+          "name": "ogc_imagery",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/OgcImageryRequest",
+          "unit": "none",
+          "required": false,
+          "doc": "WMS/WMTS options: style, crs, format, time, elevation, resolution (CRS units per pixel), tile_matrix_set, transparent, storage (materialize|live), keep_partial; refused for other datasets."
         }
       ],
       "result": {
@@ -2163,7 +2171,11 @@
         "catalog_acquisition_preview_passes_the_zoom",
         "catalog_acquisition_preview_passes_stac_imagery",
         "plan_id_is_unchanged_without_service_options_and_changes_with_scenes",
-        "stac_pixel_cap_is_a_blocker"
+        "stac_pixel_cap_is_a_blocker",
+        "imagery_plan_id_changes_with_options_and_keeps_old_ids",
+        "imagery_plan_resolves_defaults_and_refuses_bad_options",
+        "imagery_plan_blocks_an_oversized_area_with_remedy",
+        "catalog_acquisition_preview_passes_ogc_imagery"
       ],
       "bindings": {
         "session": [
@@ -2186,7 +2198,7 @@
       "version": 1,
       "domain": "catalog",
       "kind": "job",
-      "summary": "Add to Map: run a reviewed acquisition plan as one cancellable network job (stages resolve_release … add_layer with byte counts), refused when the plan is blocked, inconsistent or stale (the document changed since it was frozen). Publishes the working copy (with clip, only the features intersecting the area) as one Undo step and returns the source snapshot; Cancel or failure at any stage adds nothing. Elevation datasets publish one terrain layer (managed copy of the area's tiles).",
+      "summary": "Add to Map: run a reviewed acquisition plan as one cancellable network job (stages resolve_release … add_layer with byte counts), refused when the plan is blocked, inconsistent or stale (the document changed since it was frozen). Publishes the working copy (with clip, only the features intersecting the area) as one Undo step and returns the source snapshot; Cancel or failure at any stage adds nothing. Elevation datasets publish one terrain layer (managed copy of the area's tiles). WMS/WMTS datasets publish one raster layer (a service image copy, or a live link when the terms do not permit stored copies).",
       "arguments": [
         {
           "name": "plan_id",
@@ -2299,7 +2311,26 @@
         "stac_cancel_at_each_stage_adds_nothing",
         "stac_changed_asset_etag_fails_without_publishing",
         "stac_composite_save_reopen_render_and_undo",
-        "stac_imagery_conforms_to_the_harness"
+        "stac_imagery_conforms_to_the_harness",
+        "wms_1_1_1_bbox_is_always_x_y",
+        "wms_1_3_0_epsg_4326_bbox_is_lat_lon",
+        "wms_1_3_0_crs84_bbox_is_lon_lat",
+        "wms_1_3_0_projected_bbox_follows_crs_axes",
+        "wmts_lv95_and_crs84_quad_tiles_cover_the_area",
+        "wms_getmap_is_tiled_to_max_size",
+        "service_exception_in_200_fails_with_its_code",
+        "image_of_wrong_format_is_refused",
+        "missing_tile_fails_without_keep_partial_and_is_named",
+        "keep_partial_publishes_partial_named",
+        "keep_partial_refuses_an_all_missing_result_as_empty",
+        "refused_getmap_is_auth_required_not_throttled",
+        "cancel_publishes_nothing",
+        "service_image_is_one_raster_layer_one_undo_step_with_request_identity",
+        "restrictive_terms_default_to_live_link",
+        "live_link_needs_network_offline",
+        "service_raster_has_no_feature_editing",
+        "service_imagery_aligns_with_vector_control",
+        "service_image_survives_save_and_reopen"
       ],
       "bindings": {
         "session": [
@@ -3256,6 +3287,13 @@
           "unit": "none",
           "required": false,
           "doc": "Where the terms are published."
+        },
+        {
+          "name": "permits_storage",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "The terms permit storing copies of a WMS/WMTS layer's images in the map (#348); default false, which keeps a layer whose capabilities advertise terms a live link."
         }
       ],
       "result": {
@@ -3275,7 +3313,8 @@
       "tests": [
         "service_licence_is_user_evidence_not_a_checkbox",
         "catalog_service_licence_set_is_host_only",
-        "catalog_cli_service_describe_and_add_on_loopback"
+        "catalog_cli_service_describe_and_add_on_loopback",
+        "restrictive_terms_default_to_live_link"
       ],
       "bindings": {
         "session": [
@@ -3298,7 +3337,7 @@
       "version": 1,
       "domain": "catalog",
       "kind": "inspect",
-      "summary": "Connect a Service: read a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service's capabilities, or a STAC API (1.0 core and item-search) or static STAC catalog (#347), and list each feature type or collection as a catalog dataset (licence check or varies, which blocks Add until the user records the licence), with columns, geometry, extent, numberMatched and how it is requested; a STAC collection is a true-colour imagery dataset whose red, green and blue bands come from eo:bands/raster:bands (or a bundled recipe that must agree with them), never from file names, and one without that band semantics is listed as unsupported. Contacts the service, so it asks first; a redirect to another host is refused; the descriptors stay in this session only. WFS 1.x, an http (not https) URL, a URL with a query string or user information, and services that need sign-in are refused.",
+      "summary": "Connect a Service: read a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service's capabilities, or a STAC API (1.0 core and item-search) or static STAC catalog (#347), and list each feature type or collection as a catalog dataset (licence check or varies, which blocks Add until the user records the licence), with columns, geometry, extent, numberMatched and how it is requested; a STAC collection is a true-colour imagery dataset whose red, green and blue bands come from eo:bands/raster:bands (or a bundled recipe that must agree with them), never from file names, and one without that band semantics is listed as unsupported. A WMS 1.1.1/1.3.0 or WMTS 1.0.0 GetCapabilities URL (…?SERVICE=WMS&REQUEST=GetCapabilities, …/WMTSCapabilities.xml) lists each named layer as a raster dataset with its CRSs and axis order, styles, formats, time/elevation dimensions, tile matrix sets, attribution and AccessConstraints/Fees (licence varies with that text, or check). Contacts the service, so it asks first; a redirect or a GetMap/tile address on another host is refused; the descriptors stay in this session only. WFS 1.x, an http (not https) URL, a URL with a query string (other than a GetCapabilities URL's own keys) or user information, and services that need sign-in are refused.",
       "arguments": [
         {
           "name": "url",
@@ -3347,7 +3386,14 @@
         "stac_static_catalog_walks_children_within_bounds",
         "stac_collection_without_band_semantics_is_unsupported",
         "stac_recipe_disagreeing_with_metadata_is_unsupported",
-        "stac_kind_product_ids_and_schema_round_trip"
+        "stac_kind_product_ids_and_schema_round_trip",
+        "ogc_crs_reads_axis_order_from_the_authority",
+        "ogc_crs_refuses_auto_compound_and_unknown",
+        "wms_layers_inherit_crs_styles_and_dimensions",
+        "wms_1_1_1_and_1_3_0_describe_the_same_layer",
+        "wmts_top_left_corner_follows_supported_crs_axes",
+        "imagery_describe_refuses_foreign_hosts_and_formats",
+        "imagery_urls_route_to_wms_and_wmts_and_bare_urls_keep_ogc_wfs"
       ],
       "bindings": {
         "session": [

@@ -26,8 +26,11 @@ struct CatalogPlanInspector: View {
                 // #349: the user's own entry clears the licence blocker
                 // (catalog.service_licence.set is host-only).
                 CatalogServiceLicenceSheet(datasetTitle: target.title, destinationHost: target.host,
-                                           advertised: target.advertised) { name, attribution, url in
-                    await model.recordServiceLicence(name: name, attribution: attribution, url: url)
+                                           advertised: target.advertised,
+                                           offersStorage: target.id.hasPrefix("wms.") || target.id.hasPrefix("wmts.")) {
+                    name, attribution, url, permitsStorage in
+                    await model.recordServiceLicence(name: name, attribution: attribution, url: url,
+                                                     permitsStorage: permitsStorage)
                 }
             }
     }
@@ -35,6 +38,7 @@ struct CatalogPlanInspector: View {
     @ViewBuilder private var content: some View {
         if let plan = model.plan {
             CatalogPlanForm(plan: plan, layerName: $model.layerName,
+                            imageryLayer: model.descriptor?.service?.ogcImagery, ogcImagery: $model.ogcImagery,
                             attributionRequired: model.descriptor?.attributionRequired, isPlanning: model.isPlanning,
                             recordLicence: model.canRecordServiceLicence ? {
                                 recordingLicence = LicenceTarget(id: plan.datasetId, title: plan.title,
@@ -60,6 +64,9 @@ struct CatalogPlanInspector: View {
 struct CatalogPlanForm: View {
     let plan: CatalogAcquisitionPlan
     @Binding var layerName: String?
+    /// A WMS/WMTS layer's offer and the options asked of it (#348).
+    var imageryLayer: CatalogOgcImageryLayer? = nil
+    var ogcImagery: Binding<CatalogOgcImageryRequest> = .constant(CatalogOgcImageryRequest())
     /// The descriptor's `attribution_required`; the plan's attribution text
     /// decides when the descriptor is not loaded.
     var attributionRequired: Bool?
@@ -94,6 +101,7 @@ struct CatalogPlanForm: View {
                         .onSubmit { layerName = draftName.isEmpty ? nil : draftName }
                 }
             }
+            if let imageryLayer { CatalogImageryOptionsView(layer: imageryLayer, plan: plan.ogcImagery, request: ogcImagery) }
             if let imagery {
                 CatalogImagerySection(model: imagery)
             }

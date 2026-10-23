@@ -102,6 +102,9 @@ pub fn raster_source_path(
     if let RasterSource::Pmtiles { path_or_url, .. } = source {
         return Ok(format!("PMTiles:{path_or_url}").into());
     }
+    if let RasterSource::OgcService { ogc_service, .. } = source {
+        return Ok(ogc_service_dataset(ogc_service, package_dir).into());
+    }
     let RasterSource::Xyz {
         url,
         min_zoom,
@@ -147,9 +150,245 @@ pub fn raster_source_path(
     Ok(format!("<GDAL_WMS><Service name=\"TMS\"><ServerUrl>{}</ServerUrl></Service><DataWindow><UpperLeftX>-{half}</UpperLeftX><UpperLeftY>{half}</UpperLeftY><LowerRightX>{half}</LowerRightX><LowerRightY>-{half}</LowerRightY><TileLevel>{max_zoom}</TileLevel><TileCountX>1</TileCountX><TileCountY>1</TileCountY><YOrigin>{}</YOrigin></DataWindow><Projection>EPSG:3857</Projection><BlockSizeX>{tile_size}</BlockSizeX><BlockSizeY>{tile_size}</BlockSizeY><OverviewCount>{}</OverviewCount><BandsCount>4</BandsCount><ZeroBlockHttpCodes>204,404,403</ZeroBlockHttpCodes><ZeroBlockOnServerException>true</ZeroBlockOnServerException><MaxConnections>8</MaxConnections><Timeout>30</Timeout><UserAgent>BetterCartography/{}</UserAgent>{cache}</GDAL_WMS>", xml(&url), if bottom {"bottom"} else {"top"}, max_zoom-min_zoom, env!("CARGO_PKG_VERSION")).into())
 }
 
+/// The package cache directory of a live WMS/WMTS link (#348):
+/// `cache/ogc/<cache_key>`, so another layer, style, CRS, dimension,
+/// version or account never shares its tiles.
+pub fn ogc_cache_path(package_dir: &Path, cache_key: &str) -> PathBuf {
+    package_dir.join("cache").join("ogc").join(cache_key)
+}
+
+/// The most a live link's disk cache holds (64 MiB).
+const OGC_CACHE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// The live WMS link's raster size on its long side: the finest the map
+/// reads it at (GDAL makes the overviews).
+const OGC_LIVE_LONG_SIDE: f64 = 16_384.0;
+
+/// The GDAL dataset (`<GDAL_WMS>` or `<GDAL_WMTS>` XML) of a live link.
+/// Rendering only: an acquisition job never opens GDAL's WMS/WMTS drivers.
+///
+/// - WMS: `<BBoxOrder>` is explicit. WMS 1.1.1 always sends x,y
+///   (`xyXY`); WMS 1.3.0 sends the CRS's own axis order, `yxYX` for a
+///   north-first CRS (EPSG:4326, EPSG:31467), `xyXY` otherwise (CRS:84,
+///   EPSG:2056). `TIME` and `ELEVATION` ride on the server URL only when
+///   set. The data window is the link's extent.
+/// - WMTS: the capabilities URL, layer, style, tile matrix set, format and
+///   dimension values; GDAL reads the matrices from the capabilities.
+///
+/// Both use the package cache `cache/ogc/<cache_key>` (at most 64 MiB) and
+/// treat a 204 or 404 tile as empty.
+fn ogc_service_dataset(link: &carto_core::OgcServiceLink, package_dir: Option<&Path>) -> String {
+    let cache = package_dir
+        .map(|dir| {
+            format!(
+                "<Cache><Path>{}</Path><MaxSize>{OGC_CACHE_MAX_BYTES}</MaxSize></Cache>",
+                xml(&ogc_cache_path(dir, &link.cache_key).to_string_lossy())
+            )
+        })
+        .unwrap_or_default();
+    let agent = format!(
+        "<UserAgent>BetterCartography/{}</UserAgent>",
+        env!("CARGO_PKG_VERSION")
+    );
+    let common = format!(
+        "<BandsCount>4</BandsCount><ZeroBlockHttpCodes>204,404</ZeroBlockHttpCodes>\
+         <MaxConnections>4</MaxConnections><Timeout>30</Timeout>{agent}{cache}"
+    );
+    if link.kind == "wmts" {
+        let capabilities = if link.url.to_ascii_lowercase().ends_with(".xml") {
+            link.url.clone()
+        } else {
+            format!(
+                "{}?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0",
+                link.url
+            )
+        };
+        let mut dimensions = String::new();
+        if let Some(time) = &link.time {
+            dimensions.push_str(&format!(
+                "<DimensionValue name=\"Time\">{}</DimensionValue>",
+                xml(time)
+            ));
+        }
+        if let Some(elevation) = &link.elevation {
+            dimensions.push_str(&format!(
+                "<DimensionValue name=\"Elevation\">{}</DimensionValue>",
+                xml(elevation)
+            ));
+        }
+        return format!(
+            "<GDAL_WMTS><GetCapabilitiesUrl>{}</GetCapabilitiesUrl><Layer>{}</Layer>\
+             <Style>{}</Style><TileMatrixSet>{}</TileMatrixSet>{dimensions}<Format>{}</Format>\
+             {common}</GDAL_WMTS>",
+            xml(&capabilities),
+            xml(&link.layer),
+            xml(&link.style),
+            xml(link.tile_matrix_set.as_deref().unwrap_or_default()),
+            xml(&link.format),
+        );
+    }
+    let v130 = link.version == "1.3.0";
+    // WMS 1.1.1: always x,y. WMS 1.3.0: the CRS's axis order.
+    let order = if v130 && link.axis_order == "north_east" {
+        "yxYX"
+    } else {
+        "xyXY"
+    };
+    // CRS84 is sent as the WMS code `CRS:84`.
+    let crs = if link.crs == "OGC:CRS84" {
+        "CRS:84"
+    } else {
+        link.crs.as_str()
+    };
+    let crs_tag = if v130 { "CRS" } else { "SRS" };
+    let mut server = format!("{}?", link.url);
+    let mut params = Vec::new();
+    if let Some(time) = &link.time {
+        params.push(format!("TIME={}", query(time)));
+    }
+    if let Some(elevation) = &link.elevation {
+        params.push(format!("ELEVATION={}", query(elevation)));
+    }
+    server.push_str(&params.join("&"));
+    let [x0, y0, x1, y1] = link.extent;
+    let long = (x1 - x0).max(y1 - y0);
+    let size_x = ((x1 - x0) / long * OGC_LIVE_LONG_SIDE).round().max(1.0) as u64;
+    let size_y = ((y1 - y0) / long * OGC_LIVE_LONG_SIDE).round().max(1.0) as u64;
+    format!(
+        "<GDAL_WMS><Service name=\"WMS\"><Version>{}</Version><ServerUrl>{}</ServerUrl>\
+         <{crs_tag}>{}</{crs_tag}><ImageFormat>{}</ImageFormat><Transparent>{}</Transparent>\
+         <Layers>{}</Layers><Styles>{}</Styles><BBoxOrder>{order}</BBoxOrder></Service>\
+         <DataWindow><UpperLeftX>{x0}</UpperLeftX><UpperLeftY>{y1}</UpperLeftY>\
+         <LowerRightX>{x1}</LowerRightX><LowerRightY>{y0}</LowerRightY><SizeX>{size_x}</SizeX>\
+         <SizeY>{size_y}</SizeY></DataWindow><Projection>{}</Projection><BlockSizeX>256</BlockSizeX>\
+         <BlockSizeY>256</BlockSizeY>{common}</GDAL_WMS>",
+        xml(&link.version),
+        xml(&server),
+        xml(crs),
+        xml(&link.format),
+        if link.transparent { "TRUE" } else { "FALSE" },
+        xml(&link.layer),
+        xml(&link.style),
+        xml(&link.crs),
+    )
+}
+
+/// `value` percent-encoded for a query.
+fn query(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn link(kind: &str, version: &str, crs: &str, axis: &str) -> carto_core::OgcServiceLink {
+        carto_core::OgcServiceLink {
+            kind: kind.into(),
+            url: "https://maps.example.org/service".into(),
+            version: version.into(),
+            layer: "fx:relief".into(),
+            style: "grey".into(),
+            crs: crs.into(),
+            axis_order: axis.into(),
+            format: "image/png".into(),
+            transparent: true,
+            time: Some("2026-01-01".into()),
+            elevation: None,
+            tile_matrix_set: (kind == "wmts").then(|| "lv95".to_string()),
+            extent: [2_600_000.0, 1_200_000.0, 2_602_000.0, 1_201_000.0],
+            cache_key: "ab".repeat(32),
+        }
+    }
+    #[test]
+    fn ogc_live_links_are_gdal_wms_and_wmts_xml() {
+        let wms = |version: &str, crs: &str, axis: &str| {
+            let source = RasterSource::OgcService {
+                ogc_service: Box::new(link("wms", version, crs, axis)),
+                attribution: None,
+            };
+            raster_source_path(&source, Some(Path::new("/tmp/map.bcarto")))
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        let lv95 = wms("1.3.0", "EPSG:2056", "east_north");
+        assert_eq!(
+            lv95,
+            format!(
+                "<GDAL_WMS><Service name=\"WMS\"><Version>1.3.0</Version>\
+                 <ServerUrl>https://maps.example.org/service?TIME=2026-01-01</ServerUrl>\
+                 <CRS>EPSG:2056</CRS><ImageFormat>image/png</ImageFormat>\
+                 <Transparent>TRUE</Transparent><Layers>fx:relief</Layers><Styles>grey</Styles>\
+                 <BBoxOrder>xyXY</BBoxOrder></Service><DataWindow>\
+                 <UpperLeftX>2600000</UpperLeftX><UpperLeftY>1201000</UpperLeftY>\
+                 <LowerRightX>2602000</LowerRightX><LowerRightY>1200000</LowerRightY>\
+                 <SizeX>16384</SizeX><SizeY>8192</SizeY></DataWindow>\
+                 <Projection>EPSG:2056</Projection><BlockSizeX>256</BlockSizeX>\
+                 <BlockSizeY>256</BlockSizeY><BandsCount>4</BandsCount>\
+                 <ZeroBlockHttpCodes>204,404</ZeroBlockHttpCodes><MaxConnections>4</MaxConnections>\
+                 <Timeout>30</Timeout><UserAgent>BetterCartography/{}</UserAgent><Cache>\
+                 <Path>/tmp/map.bcarto/cache/ogc/{}</Path><MaxSize>67108864</MaxSize></Cache>\
+                 </GDAL_WMS>",
+                env!("CARGO_PKG_VERSION"),
+                "ab".repeat(32)
+            )
+        );
+        // 1.3.0 in a north-first CRS: y,x; CRS84 is sent as CRS:84, x,y.
+        assert!(wms("1.3.0", "EPSG:4326", "north_east").contains("<BBoxOrder>yxYX</BBoxOrder>"));
+        assert!(wms("1.3.0", "EPSG:31467", "north_east").contains("<BBoxOrder>yxYX</BBoxOrder>"));
+        let crs84 = wms("1.3.0", "OGC:CRS84", "east_north");
+        assert!(
+            crs84.contains("<CRS>CRS:84</CRS>") && crs84.contains("<BBoxOrder>xyXY</BBoxOrder>")
+        );
+        // 1.1.1: SRS, and always x,y, even in EPSG:4326.
+        let old = wms("1.1.1", "EPSG:4326", "north_east");
+        assert!(
+            old.contains("<SRS>EPSG:4326</SRS>") && old.contains("<BBoxOrder>xyXY</BBoxOrder>")
+        );
+        // No package: no disk cache.
+        let source = RasterSource::OgcService {
+            ogc_service: Box::new(link("wms", "1.3.0", "EPSG:2056", "east_north")),
+            attribution: None,
+        };
+        assert!(
+            !raster_source_path(&source, None)
+                .unwrap()
+                .to_string_lossy()
+                .contains("<Cache>")
+        );
+        let wmts = RasterSource::OgcService {
+            ogc_service: Box::new(link("wmts", "1.0.0", "EPSG:2056", "east_north")),
+            attribution: None,
+        };
+        assert_eq!(
+            raster_source_path(&wmts, Some(Path::new("/p")))
+                .unwrap()
+                .to_string_lossy(),
+            format!(
+                "<GDAL_WMTS><GetCapabilitiesUrl>https://maps.example.org/service?SERVICE=WMTS&amp;\
+                 REQUEST=GetCapabilities&amp;VERSION=1.0.0</GetCapabilitiesUrl>\
+                 <Layer>fx:relief</Layer><Style>grey</Style><TileMatrixSet>lv95</TileMatrixSet>\
+                 <DimensionValue name=\"Time\">2026-01-01</DimensionValue><Format>image/png</Format>\
+                 <BandsCount>4</BandsCount><ZeroBlockHttpCodes>204,404</ZeroBlockHttpCodes>\
+                 <MaxConnections>4</MaxConnections><Timeout>30</Timeout>\
+                 <UserAgent>BetterCartography/{}</UserAgent><Cache><Path>/p/cache/ogc/{}</Path>\
+                 <MaxSize>67108864</MaxSize></Cache></GDAL_WMTS>",
+                env!("CARGO_PKG_VERSION"),
+                "ab".repeat(32)
+            )
+        );
+        assert_eq!(
+            ogc_cache_path(Path::new("p"), "k"),
+            Path::new("p/cache/ogc/k")
+        );
+    }
     fn source(url: &str) -> RasterSource {
         RasterSource::Xyz {
             url: url.into(),

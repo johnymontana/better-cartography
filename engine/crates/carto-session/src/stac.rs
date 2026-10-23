@@ -1695,6 +1695,7 @@ fn describe_collection(
             number_matched: None,
             capabilities: landing.asset.clone(),
             stac: Some(stac),
+            ogc_imagery: None,
         }),
     };
     Ok(Described::Dataset(Box::new(descriptor)))

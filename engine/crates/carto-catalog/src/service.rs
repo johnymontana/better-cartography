@@ -36,6 +36,7 @@ use crate::CatalogError;
 use crate::area::Area;
 use crate::catalog::Catalog;
 use crate::descriptor::{Coverage, DatasetDescriptor};
+use crate::ogc_imagery::OgcImageryLayer;
 use crate::plan::{AcquisitionPlan, Blocker, Estimate, Estimates, PlanRequest, Stage};
 use crate::provider::{NO_AREA, Provider, shared_plan};
 use crate::snapshot::ResolvedAsset;
@@ -44,6 +45,10 @@ use crate::snapshot::ResolvedAsset;
 pub const OGC_FEATURES_PROVIDER_ID: &str = "ogc-features";
 /// The provider id of WFS 2.0.0 services.
 pub const WFS_PROVIDER_ID: &str = "wfs";
+/// The provider id of WMS 1.1.1 and 1.3.0 services (#348).
+pub const WMS_PROVIDER_ID: &str = "wms";
+/// The provider id of WMTS 1.0.0 services (#348).
+pub const WMTS_PROVIDER_ID: &str = "wmts";
 
 /// OGC API Features' default CRS, and a WFS output SRS requested when
 /// advertised: longitude first.
@@ -63,16 +68,38 @@ pub enum ServiceKind {
     Wfs,
     /// A STAC API (Item Search) or static catalog of imagery (#347).
     Stac,
+    /// WMS 1.1.1 or 1.3.0 map imagery (#348).
+    Wms,
+    /// WMTS 1.0.0 map tiles (#348).
+    Wmts,
 }
 
 impl ServiceKind {
+    /// Every kind, one per line: what the session's service catalog is
+    /// rebuilt over.
+    #[rustfmt::skip]
+    pub const ALL: &[ServiceKind] = &[
+        ServiceKind::OgcFeatures,
+        ServiceKind::Wfs,
+        ServiceKind::Stac,
+        ServiceKind::Wms,
+        ServiceKind::Wmts,
+    ];
+
     /// The provider id of the kind's descriptors.
     pub fn provider_id(&self) -> &'static str {
         match self {
             ServiceKind::OgcFeatures => OGC_FEATURES_PROVIDER_ID,
             ServiceKind::Wfs => WFS_PROVIDER_ID,
             ServiceKind::Stac => crate::stac::STAC_PROVIDER_ID,
+            ServiceKind::Wms => WMS_PROVIDER_ID,
+            ServiceKind::Wmts => WMTS_PROVIDER_ID,
         }
+    }
+
+    /// Whether the kind serves map imagery (a raster layer), not features.
+    pub fn is_imagery(&self) -> bool {
+        matches!(self, ServiceKind::Wms | ServiceKind::Wmts)
     }
 
     /// The kind as a person reads it: "OGC API Features", "WFS".
@@ -81,6 +108,8 @@ impl ServiceKind {
             ServiceKind::OgcFeatures => "OGC API Features",
             ServiceKind::Wfs => "WFS",
             ServiceKind::Stac => "STAC",
+            ServiceKind::Wms => "WMS",
+            ServiceKind::Wmts => "WMTS",
         }
     }
 
@@ -90,6 +119,8 @@ impl ServiceKind {
             OGC_FEATURES_PROVIDER_ID => Some(ServiceKind::OgcFeatures),
             WFS_PROVIDER_ID => Some(ServiceKind::Wfs),
             crate::stac::STAC_PROVIDER_ID => Some(ServiceKind::Stac),
+            WMS_PROVIDER_ID => Some(ServiceKind::Wms),
+            WMTS_PROVIDER_ID => Some(ServiceKind::Wmts),
             _ => None,
         }
     }
@@ -138,6 +169,9 @@ pub struct ServiceEndpoint {
     /// How a STAC collection's true colour is read (#347).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stac: Option<crate::stac::StacCollection>,
+    /// What a WMS or WMTS layer offers (#348); `None` for feature services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ogc_imagery: Option<OgcImageryLayer>,
 }
 
 /// A collection the service lists that this build cannot add, and why.
@@ -226,13 +260,35 @@ impl Provider for ServiceProvider {
 
     fn stages(&self, _descriptor: &DatasetDescriptor) -> Vec<Stage> {
         use Stage::*;
-        vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer]
+        match self.kind {
+            ServiceKind::Wmts => vec![
+                ResolveRelease,
+                ListTiles,
+                Download,
+                Verify,
+                ClipWrite,
+                AddLayer,
+            ],
+            _ => vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer],
+        }
     }
 
     fn estimate(&self, descriptor: &DatasetDescriptor, area: Option<&Area>) -> Estimates {
         let Some(area) = area else {
             return Estimates::unknown(NO_AREA);
         };
+        if self.kind.is_imagery() {
+            // The plan's refinement (carto-session) replaces these once the
+            // resolution is chosen.
+            let until = "unknown until the plan's resolution is chosen";
+            return Estimates {
+                features: Estimate::unknown(IMAGERY_NO_FEATURES),
+                download_bytes: Estimate::unknown(IMAGERY_BYTES_UNKNOWN),
+                disk_bytes: Estimate::unknown(until),
+                requests: Estimate::unknown(until),
+                tiles: (self.kind == ServiceKind::Wmts).then(|| Estimate::unknown(until)),
+            };
+        }
         let endpoint = descriptor.service.as_ref();
         if let Some(stac) = endpoint.and_then(|e| e.stac.as_ref()) {
             return stac_estimates(stac, area);
@@ -353,6 +409,11 @@ fn stac_estimates(stac: &crate::stac::StacCollection, area: &Area) -> Estimates 
     }
 }
 
+/// Why an imagery plan's feature estimate is unknown (#348).
+pub const IMAGERY_NO_FEATURES: &str = "imagery has no features";
+/// Why an imagery plan's download estimate is unknown (#348).
+pub const IMAGERY_BYTES_UNKNOWN: &str = "depends on the service's compression";
+
 /// The data type of a service column read from a sample feature rather
 /// than a schema (queryables, DescribeFeatureType).
 pub const SERVICE_SAMPLE_TYPE: &str = "unknown (from a sample)";
@@ -365,6 +426,8 @@ pub const SERVICE_SAMPLE_TYPE: &str = "unknown (from a sample)";
 pub fn service_resolve_requests(descriptor: &DatasetDescriptor, endpoint: &ServiceEndpoint) -> u64 {
     match endpoint.kind {
         ServiceKind::Wfs => 2,
+        // GetCapabilities read again (#348).
+        ServiceKind::Wms | ServiceKind::Wmts => 1,
         ServiceKind::OgcFeatures => {
             let typed = descriptor
                 .columns
@@ -396,6 +459,7 @@ fn service_requests(
         }
         ServiceKind::OgcFeatures => "the landing page, conformance and collection read again",
         ServiceKind::Stac => "the scene search or items read",
+        ServiceKind::Wms | ServiceKind::Wmts => "GetCapabilities read again",
     };
     let fewer = format!("more when the service returns fewer than {page_size} features per page");
     match in_area {
@@ -645,6 +709,7 @@ mod tests {
                     item: None,
                 },
                 stac: None,
+                ogc_imagery: None,
             }),
         }
     }
@@ -667,6 +732,7 @@ mod tests {
             credential: CredentialRef::None,
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         }
     }
 

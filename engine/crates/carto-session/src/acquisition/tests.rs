@@ -65,6 +65,7 @@ fn plan(s: &Session) -> AcquisitionPlan {
         credential: CredentialRef::None,
         zoom: None,
         service_options: None,
+        ogc_imagery: None,
     })
     .unwrap()
 }
@@ -231,6 +232,7 @@ fn an_area_without_features_adds_nothing() {
             credential: CredentialRef::None,
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         })
         .unwrap();
     assert!(plan.acquirable, "{:?}", plan.blockers);
@@ -608,6 +610,7 @@ fn plans_are_checked_before_anything_is_sent() {
             credential: CredentialRef::None,
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         })
         .unwrap();
     assert!(
@@ -627,6 +630,7 @@ fn plans_are_checked_before_anything_is_sent() {
             credential: CredentialRef::None,
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         })
         .unwrap();
     edited.blockers.clear();
@@ -669,6 +673,7 @@ fn plans_are_checked_before_anything_is_sent() {
                 credential: CredentialRef::None,
                 zoom: None,
                 service_options: None,
+                ogc_imagery: None,
             })
             .unwrap();
         assert!(plan.acquirable, "{id}");
@@ -1058,6 +1063,7 @@ impl ConformanceSubject for Subject {
                 credential: CredentialRef::None,
                 zoom: None,
                 service_options: None,
+                ogc_imagery: None,
             })
             .map_err(|e| Refusal {
                 reason: e.to_string(),

@@ -96,6 +96,7 @@ fn request(credential: CredentialRef) -> PlanRequest {
         credential,
         zoom: None,
         service_options: None,
+        ogc_imagery: None,
     }
 }
 

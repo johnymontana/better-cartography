@@ -79,6 +79,7 @@ fn plan_named(s: &Session, dataset: &str, name: Option<&str>) -> AcquisitionPlan
         credential: CredentialRef::None,
         zoom: None,
         service_options: None,
+        ogc_imagery: None,
     })
     .unwrap()
 }
@@ -820,6 +821,7 @@ fn usgs_tetons_benchmark_known_points_and_units() {
             credential: CredentialRef::None,
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         })
         .unwrap();
     assert!(plan.acquirable, "{:?}", plan.blockers);

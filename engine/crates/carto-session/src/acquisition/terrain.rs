@@ -297,6 +297,7 @@ pub(crate) fn prepare_terrain_working_copy(
         retrieved_on,
         credential: plan.credential.clone(),
         imagery: None,
+        ogc_imagery: None,
     };
     Ok((prepared, snapshot))
 }

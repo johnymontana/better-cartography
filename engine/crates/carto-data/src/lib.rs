@@ -14,9 +14,14 @@ pub mod gml;
 // Bounded, cancellable HTTP GET for data acquisition (#336).
 pub mod http;
 pub mod join;
+// OGC service CRS identifiers, axis order and units (#348).
+pub mod ogc_crs;
 pub use join::JoinSummary;
+pub use ogc_crs::{METRES_PER_DEGREE, OgcAxisOrder, OgcCrs, ogc_crs};
+// PNG/JPEG map images decoded through /vsimem (#348).
 mod import_diagnostics;
 mod interrupt_guard;
+pub mod map_image;
 pub use import_diagnostics::{ImportDiagnostics, ImportWarning, ImportedGeometryFacts};
 pub mod pmtiles;
 // The isolated httpfs connection catalog providers read through (#340).

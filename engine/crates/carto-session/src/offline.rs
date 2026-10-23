@@ -237,6 +237,24 @@ impl Session {
                     Ok(snapshot) => {
                         covered_area = snapshot.delivered_area;
                         requested_area = Some(snapshot.requested_area.clone());
+                        // A live WMS/WMTS link (#348) names why it is not
+                        // stored: the storage basis of its plan.
+                        if let (
+                            OfflineState::NeedsNetwork { reason, .. },
+                            LayerKind::Raster {
+                                source: RasterSource::OgcService { ogc_service, .. },
+                                ..
+                            },
+                            Some(imagery),
+                        ) = (&mut state, &layer.kind, snapshot.ogc_imagery.as_ref())
+                        {
+                            covered_area = None;
+                            *reason = format!(
+                                "a live {} link: {}; the map reads the service as it is viewed",
+                                ogc_service.kind.to_uppercase(),
+                                imagery.plan.storage.basis
+                            );
+                        }
                         self.source_pinning(&snapshot)
                     }
                     Err(e) => {
@@ -472,7 +490,7 @@ fn data_readiness(
                 None,
                 vec![path_or_url.clone()],
             ),
-            // A managed composite (#347) is a package file.
+            // A managed copy (#347/#348) is in the package, not linked.
             RasterSource::File {
                 managed: Some(_), ..
             } => ("raster", OfflineState::Offline, None, Vec::new()),
@@ -481,6 +499,24 @@ fn data_readiness(
                 OfflineState::Offline,
                 None,
                 vec![path.display().to_string()],
+            ),
+            // A live WMS/WMTS link (#348): the storage basis is on its
+            // source record; the generic reason is refined there.
+            RasterSource::OgcService { ogc_service, .. } => (
+                "raster",
+                OfflineState::NeedsNetwork {
+                    reason: format!(
+                        "a live {} link: the map reads the service as it is viewed",
+                        ogc_service.kind.to_uppercase()
+                    ),
+                    owner: None,
+                    bytes_estimate: unknown_bytes(
+                        "a live service's images are not stored; their size depends on the \
+                         views drawn and the service's compression",
+                    ),
+                },
+                None,
+                Vec::new(),
             ),
         },
         LayerKind::Terrain { document } => {

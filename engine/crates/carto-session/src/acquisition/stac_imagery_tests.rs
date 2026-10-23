@@ -42,6 +42,7 @@ fn describe(s: &mut Session, base: &str) -> String {
             attribution: "Fixture imagery".into(),
             url: None,
             note: None,
+            permits_storage: false,
         },
     )
     .unwrap();
@@ -72,6 +73,7 @@ fn plan(s: &Session, id: &str, request: ImageryRequest) -> AcquisitionPlan {
             credential: CredentialRef::None,
             zoom: None,
             service_options: imagery(request),
+            ogc_imagery: None,
         })
         .unwrap();
     assert!(plan.acquirable, "{:?}", plan.blockers);
@@ -390,6 +392,7 @@ fn stac_expired_token_is_auth_required_and_no_secret_in_snapshot() {
             attribution: "Fixture imagery".into(),
             url: None,
             note: None,
+            permits_storage: false,
         },
     )
     .unwrap();
@@ -430,6 +433,7 @@ fn stac_expired_token_is_auth_required_and_no_secret_in_snapshot() {
             },
             zoom: None,
             service_options: imagery(scenes(&["signed"])),
+            ogc_imagery: None,
         })
         .unwrap();
     assert!(p.acquirable, "{:?}", p.blockers);
@@ -452,6 +456,7 @@ fn stac_expired_token_is_auth_required_and_no_secret_in_snapshot() {
             },
             zoom: None,
             service_options: imagery(scenes(&["signed"])),
+            ogc_imagery: None,
         })
         .unwrap();
     let diagnostic = refused(&mut s, p, "auth_required", "sign-in required");
@@ -984,6 +989,7 @@ impl ConformanceSubject for Subject {
                 },
                 zoom: None,
                 service_options: imagery(scenes(&["s2-32632"])),
+                ogc_imagery: None,
             })
             .map_err(|e| Refusal {
                 reason: e.to_string(),
@@ -1300,6 +1306,7 @@ fn live_composite(collection: &str) {
             attribution: format!("{API} {collection}"),
             url: None,
             note: Some("the provider's terms were not reviewed for this smoke run".into()),
+            permits_storage: false,
         },
     )
     .unwrap();
@@ -1327,6 +1334,7 @@ fn live_composite(collection: &str) {
             credential: CredentialRef::None,
             zoom: None,
             service_options: imagery(request),
+            ogc_imagery: None,
         })
         .unwrap();
     let result = run(&mut s, p);
@@ -1512,6 +1520,7 @@ fn live_pinned_composite() -> (carto_catalog::ImageryDelivered, String) {
             attribution: format!("{API} sentinel-2-l2a"),
             url: None,
             note: Some("the provider's terms were not reviewed for this smoke run".into()),
+            permits_storage: false,
         },
     )
     .unwrap();
@@ -1529,6 +1538,7 @@ fn live_pinned_composite() -> (carto_catalog::ImageryDelivered, String) {
             credential: CredentialRef::None,
             zoom: None,
             service_options: imagery(request),
+            ogc_imagery: None,
         })
         .unwrap();
     assert!(p.acquirable, "{:?}", p.blockers);

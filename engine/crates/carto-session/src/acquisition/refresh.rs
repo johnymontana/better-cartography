@@ -506,6 +506,7 @@ impl Session {
             credential: old.credential.clone(),
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         };
         let plan = self
             .catalog()

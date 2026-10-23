@@ -424,6 +424,7 @@ fn service_licence_is_user_evidence_not_a_checkbox() {
         attribution: attribution.into(),
         url: None,
         note: None,
+        permits_storage: false,
     };
     let (path, _, _) = problem(
         s.set_service_licence(&id, licence(" ", "Fixture"))

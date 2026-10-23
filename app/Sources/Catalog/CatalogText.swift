@@ -131,6 +131,8 @@ enum CatalogText {
         if result == "clipped_working_copy" {
             return clip ? "Clipped, editable working copy" : "Intersecting features, editable working copy"
         }
+        if result == "service_image" { return "Service image copy (not editable features)" }
+        if result == "live_service_link" { return "Live service link (needs network)" }
         return result
     }
 

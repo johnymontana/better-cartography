@@ -1522,6 +1522,415 @@ def tnm_products_error():
                                    "have at least four numbers"], messages=[])
 
 
+# --- WMS 1.1.1/1.3.0 and WMTS 1.0.0 imagery (#348) ---------------------------
+# Kept in one block, apart from the other providers' entries, so peers append
+# without colliding. Documents carry the {{base}} placeholder.
+
+IMAGERY_SPEC = {
+    "ogc-imagery/wms-1.1.1-capabilities.xml": {
+        "kind": "service", "crs": "EPSG:4326", "axis_order": "lon_lat",
+        "expected": {
+            "version": "1.1.1", "named_layers": ["fx:relief", "fx:contours"],
+            "relief_crs": ["EPSG:4326", "AUTO:42001", "EPSG:2056", "EPSG:31467"],
+            "relief_styles": ["default", "grey"], "relief_dimensions": {"time": "2026-01-01", "elevation": "0"},
+            "contours_dimensions": {"time": "2025-01-01"}, "relief_attribution": "Fixture Survey",
+            "contours_attribution": "Contour Office", "max_size": None,
+            "bbox_xy": {"EPSG:2056": [2485000.0, 1075000.0, 2834000.0, 1296000.0],
+                        "EPSG:31467": [3300000.0, 5000000.0, 3600000.0, 5300000.0]},
+            "geographic": [5.9, 45.8, 10.5, 47.9], "access_constraints": "none", "fees": "none",
+            "snapshot_id": "sha256:c5001a2fc0a228394843293beacc942df9089b7fbf14cf16963ab582a6ee997b",
+        },
+    },
+    "ogc-imagery/wms-1.3.0-capabilities.xml": {
+        "kind": "service", "crs": "EPSG:4326", "axis_order": "lat_lon",
+        "expected": {
+            "version": "1.3.0", "named_layers": ["fx:relief", "fx:contours"],
+            "relief_crs": ["EPSG:4326", "CRS:84", "AUTO2:42001", "EPSG:2056", "EPSG:31467"],
+            "relief_styles": ["default", "grey"], "relief_dimensions": {"time": "2026-01-01", "elevation": "0"},
+            "contours_dimensions": {"time": "2025-01-01"}, "relief_attribution": "Fixture Survey",
+            "contours_attribution": "Contour Office", "max_size": [256, 256],
+            "bbox_xy": {"EPSG:2056": [2485000.0, 1075000.0, 2834000.0, 1296000.0],
+                        "EPSG:31467": [3300000.0, 5000000.0, 3600000.0, 5300000.0]},
+            "geographic": [5.9, 45.8, 10.5, 47.9], "access_constraints": "none", "fees": "none",
+            "snapshot_id": "sha256:df9612315fd23fa7142bcf88ec86aab1e617cde2896261462b6c478dd74275d6",
+        },
+    },
+    "ogc-imagery/wmts-capabilities.xml": {
+        "kind": "service", "crs": "EPSG:2056", "axis_order": "x_y",
+        "expected": {
+            "version": "1.0.0", "layers": ["fx:relief"],
+            "tile_matrix_sets": {"GoogleMapsCompatible": "urn:ogc:def:crs:EPSG::3857",
+                                 "WorldCRS84Quad": "urn:ogc:def:crs:OGC:1.3:CRS84",
+                                 "lv95": "urn:ogc:def:crs:EPSG::2056",
+                                 "EPSG4326": "urn:ogc:def:crs:EPSG::4326"},
+            "top_left_as_written": {"GoogleMapsCompatible": [-20037508.3427892, 20037508.3427892],
+                                    "WorldCRS84Quad": [-180.0, 90.0], "lv95": [2420000.0, 1350000.0],
+                                    "EPSG4326": [90.0, -180.0]},
+            "time": {"default": "2026-01-01", "values": ["2025-01-01", "2026-01-01"]},
+            "resource_urls": [
+                ["image/png", "{{base}}/tile/{Style}/{Time}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.png"],
+                ["image/jpeg", "{{base}}/tile/{Style}/{Time}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.jpg"],
+            ],
+            "access_constraints": "Internal use only; no stored copies", "fees": "none",
+            "snapshot_id": "sha256:891c6f46e78d0f428153894c387783075519cbed4731880397317ff2a38fd1a7",
+        },
+    },
+    "ogc-imagery/wms-exception-1.1.1.xml": {
+        "kind": "service", "crs": "EPSG:4326", "axis_order": "lon_lat",
+        "expected": {"exception_code": "InvalidDimensionValue",
+                     "exception_text": "TIME 1999-01-01 is not available", "snapshot_id": "sha256:e25066b31217918403ee95764bc6f1e860e28745f845dd1298c3b8376f9bd28a"},
+    },
+    "ogc-imagery/ows-exception.xml": {
+        "kind": "service", "crs": "EPSG:2056", "axis_order": "x_y",
+        "expected": {"exception_code": "TileOutOfRange",
+                     "exception_text": "TILEROW is out of range", "snapshot_id": "sha256:60065cc837b4ac50ffa2d6f89f2335bc36c5b18536aaf75ab5bb5aaa12188d56"},
+    },
+    "ogc-imagery/split-256.png": {
+        "kind": "tile", "crs": None, "axis_order": "x_y",
+        "expected": {"size": [256, 256], "split_x": 128, "left_rgba": [255, 0, 0, 255],
+                     "right_rgba": [0, 0, 255, 255], "snapshot_id": "sha256:56285cb0d97f4cd1e77c88bea06ec1e6f48725eb49a20afe1bfc23979d75f6f1"},
+    },
+    "ogc-imagery/quadrant-256.png": {
+        "kind": "tile", "crs": None, "axis_order": "x_y",
+        "expected": {"size": [256, 256], "split_x": 96, "split_y": 160, "left_rgba": [255, 0, 0, 255],
+                     "right_rgba": [0, 0, 255, 255], "snapshot_id": "sha256:1d5083bb4e31910578b7a896b9914924ea94ae28e57e965936da6f99f48e95c1"},
+    },
+    "ogc-imagery/tile-256.png": {
+        "kind": "tile", "crs": None, "axis_order": "x_y",
+        "expected": {"size": [256, 256], "split_x": None, "left_rgba": [0, 160, 0, 255],
+                     "right_rgba": [0, 160, 0, 255], "snapshot_id": "sha256:576558e2ace18db9c5d47a3c4d8c8bd5c5d83594ceda43d8c00a369f5d3f7246"},
+    },
+}
+SPEC.update(IMAGERY_SPEC)
+
+XLINK = 'xmlns:xlink="http://www.w3.org/1999/xlink"'
+
+
+def wms_capabilities(version):
+    """The same two layers as WMS 1.1.1 or 1.3.0: a group (no Name) with
+    CRSs, a style, a time dimension and an Attribution that `fx:relief`
+    inherits; `fx:relief` adds CRSs, a style and an elevation dimension;
+    `fx:contours` replaces the time dimension and the Attribution."""
+    v13 = version == "1.3.0"
+    crs = "CRS" if v13 else "SRS"
+    root = (f'<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms" {XLINK}>' if v13
+            else f'<WMT_MS_Capabilities version="1.1.1" {XLINK}>')
+    end = "</WMS_Capabilities>" if v13 else "</WMT_MS_Capabilities>"
+    service = ("<Service><Name>WMS</Name><Title>Fixture WMS</Title>"
+               '<OnlineResource xlink:type="simple" xlink:href="{{base}}"/>'
+               "<Fees>none</Fees><AccessConstraints>none</AccessConstraints>"
+               + ("<MaxWidth>256</MaxWidth><MaxHeight>256</MaxHeight>" if v13 else "")
+               + "</Service>")
+    get = '<DCPType><HTTP><Get><OnlineResource xlink:type="simple" xlink:href="{{base}}?"/></Get></HTTP></DCPType>'
+    caps_format = "text/xml" if v13 else "application/vnd.ogc.wms_xml"
+    request = (f"<Request><GetCapabilities><Format>{caps_format}</Format>{get}</GetCapabilities>"
+               "<GetMap><Format>image/png</Format><Format>image/jpeg</Format><Format>image/tiff</Format>"
+               f"{get}</GetMap></Request>")
+    exception = "<Exception><Format>XML</Format></Exception>" if v13 else \
+        "<Exception><Format>application/vnd.ogc.se_xml</Format></Exception>"
+    if v13:
+        geographic = ("<EX_GeographicBoundingBox><westBoundLongitude>5.9</westBoundLongitude>"
+                      "<eastBoundLongitude>10.5</eastBoundLongitude><southBoundLatitude>45.8</southBoundLatitude>"
+                      "<northBoundLatitude>47.9</northBoundLatitude></EX_GeographicBoundingBox>")
+        # 1.3.0: a BoundingBox is in its CRS's axis order (EPSG:4326 lat/lon,
+        # EPSG:31467 northing/easting).
+        group_bbox = '<BoundingBox CRS="EPSG:4326" minx="45.8" miny="5.9" maxx="47.9" maxy="10.5"/>'
+        relief_bbox = ('<BoundingBox CRS="EPSG:2056" minx="2485000" miny="1075000" maxx="2834000" maxy="1296000"/>'
+                       '<BoundingBox CRS="EPSG:31467" minx="5000000" miny="3300000" maxx="5300000" maxy="3600000"/>')
+        group_crs = "<CRS>EPSG:4326</CRS><CRS>CRS:84</CRS><CRS>AUTO2:42001</CRS>"
+        time = '<Dimension name="time" units="ISO8601" default="2026-01-01">2025-01-01,2026-01-01</Dimension>'
+        elevation = '<Dimension name="elevation" units="EPSG:5030" default="0">0,100,200</Dimension>'
+        contours_time = '<Dimension name="time" units="ISO8601" default="2025-01-01">2025-01-01</Dimension>'
+    else:
+        geographic = '<LatLonBoundingBox minx="5.9" miny="45.8" maxx="10.5" maxy="47.9"/>'
+        # 1.1.1: a BoundingBox is always x,y (easting/longitude first).
+        group_bbox = '<BoundingBox SRS="EPSG:4326" minx="5.9" miny="45.8" maxx="10.5" maxy="47.9"/>'
+        relief_bbox = ('<BoundingBox SRS="EPSG:2056" minx="2485000" miny="1075000" maxx="2834000" maxy="1296000"/>'
+                       '<BoundingBox SRS="EPSG:31467" minx="3300000" miny="5000000" maxx="3600000" maxy="5300000"/>')
+        group_crs = "<SRS>EPSG:4326</SRS><SRS>AUTO:42001</SRS>"
+        time = ('<Dimension name="time" units="ISO8601"/>'
+                '<Extent name="time" default="2026-01-01">2025-01-01,2026-01-01</Extent>')
+        elevation = ('<Dimension name="elevation" units="EPSG:5030"/>'
+                     '<Extent name="elevation" default="0">0,100,200</Extent>')
+        contours_time = '<Extent name="time" default="2025-01-01">2025-01-01</Extent>'
+    attribution = ('<Attribution><Title>Fixture Survey</Title>'
+                   '<OnlineResource xlink:type="simple" xlink:href="https://example.invalid/survey"/>'
+                   '<LogoURL width="16" height="16"><Format>image/png</Format>'
+                   '<OnlineResource xlink:type="simple" xlink:href="https://example.invalid/logo.png"/>'
+                   "</LogoURL></Attribution>")
+    legend = ('<LegendURL width="20" height="20"><Format>image/png</Format>'
+              '<OnlineResource xlink:type="simple" xlink:href="{{base}}?REQUEST=GetLegendGraphic"/></LegendURL>')
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        root,
+        service,
+        "<Capability>",
+        request,
+        exception,
+        f"<Layer><Title>Fixture group</Title>{group_crs}{geographic}{group_bbox}"
+        "<Style><Name>default</Name><Title>Default</Title></Style>"
+        f"{time}{attribution}",
+        f'<Layer queryable="0" opaque="1"><Name>fx:relief</Name><Title>Fixture relief</Title>'
+        f"<Abstract>A synthetic shaded relief.</Abstract><{crs}>EPSG:2056</{crs}><{crs}>EPSG:31467</{crs}>"
+        f"{geographic}{relief_bbox}<Style><Name>grey</Name><Title>Grey</Title>{legend}</Style>{elevation}"
+        + ("<MinScaleDenominator>1000</MinScaleDenominator><MaxScaleDenominator>5000000</MaxScaleDenominator>"
+           if v13 else "")
+        + "</Layer>",
+        f"<Layer><Name>fx:contours</Name><Title>Fixture contours</Title>{contours_time}"
+        "<Attribution><Title>Contour Office</Title></Attribution></Layer>",
+        "</Layer>",
+        "</Capability>",
+        end,
+    ]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def tile_matrix(identifier, scale, top_left, width, height):
+    return (f"<TileMatrix><ows:Identifier>{identifier}</ows:Identifier>"
+            f"<ScaleDenominator>{scale}</ScaleDenominator><TopLeftCorner>{top_left}</TopLeftCorner>"
+            f"<TileWidth>256</TileWidth><TileHeight>256</TileHeight>"
+            f"<MatrixWidth>{width}</MatrixWidth><MatrixHeight>{height}</MatrixHeight></TileMatrix>")
+
+
+def wmts_capabilities():
+    """One layer linked to four sets: GoogleMapsCompatible, WorldCRS84Quad
+    (CRS84, corner lon/lat), an EPSG:2056 LV95 set (corner E N) and an
+    EPSG:4326 set whose corner is written lat/lon ("90 -180")."""
+    sets = {
+        "GoogleMapsCompatible": ("urn:ogc:def:crs:EPSG::3857",
+                                 "<WellKnownScaleSet>urn:ogc:def:wkss:OGC:1.0:GoogleMapsCompatible</WellKnownScaleSet>",
+                                 [("0", "559082264.0287178", "-20037508.3427892 20037508.3427892", 1, 1),
+                                  ("1", "279541132.0143589", "-20037508.3427892 20037508.3427892", 2, 2)]),
+        "WorldCRS84Quad": ("urn:ogc:def:crs:OGC:1.3:CRS84",
+                           "<WellKnownScaleSet>urn:ogc:def:wkss:OGC:1.0:GoogleCRS84Quad</WellKnownScaleSet>",
+                           [("0", "279541132.0143589", "-180 90", 2, 1),
+                            ("9", "545978.7734655447", "-180 90", 1024, 512),
+                            ("10", "272989.38673277234", "-180 90", 2048, 1024)]),
+        "lv95": ("urn:ogc:def:crs:EPSG::2056", "",
+                 [("20", "357142.85714285716", "2420000 1350000", 38, 13),
+                  ("24", "35714.28571428572", "2420000 1350000", 374, 125)]),
+        "EPSG4326": ("urn:ogc:def:crs:EPSG::4326", "",
+                     [("9", "545978.7734655447", "90 -180", 1024, 512)]),
+    }
+    links = "".join(
+        f"<TileMatrixSetLink><TileMatrixSet>{name}</TileMatrixSet>"
+        + ("<TileMatrixSetLimits><TileMatrixLimits><TileMatrix>9</TileMatrix><MinTileRow>122</MinTileRow>"
+           "<MaxTileRow>122</MaxTileRow><MinTileCol>533</MinTileCol><MaxTileCol>533</MaxTileCol>"
+           "</TileMatrixLimits></TileMatrixSetLimits>" if name == "WorldCRS84Quad" else "")
+        + "</TileMatrixSetLink>"
+        for name in sets)
+    matrix_sets = "".join(
+        f"<TileMatrixSet><ows:Identifier>{name}</ows:Identifier><ows:SupportedCRS>{crs}</ows:SupportedCRS>{wkss}"
+        + "".join(tile_matrix(*m) for m in matrices) + "</TileMatrixSet>"
+        for name, (crs, wkss, matrices) in sets.items())
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" '
+        f'{XLINK} version="1.0.0">',
+        "<ows:ServiceIdentification><ows:Title>Fixture WMTS</ows:Title><ows:ServiceType>OGC WMTS</ows:ServiceType>"
+        "<ows:ServiceTypeVersion>1.0.0</ows:ServiceTypeVersion><ows:Fees>none</ows:Fees>"
+        "<ows:AccessConstraints>Internal use only; no stored copies</ows:AccessConstraints>"
+        "</ows:ServiceIdentification>",
+        '<ows:OperationsMetadata><ows:Operation name="GetTile"><ows:DCP><ows:HTTP>'
+        '<ows:Get xlink:href="{{base}}/kvp?"><ows:Constraint name="GetEncoding"><ows:AllowedValues>'
+        "<ows:Value>KVP</ows:Value></ows:AllowedValues></ows:Constraint></ows:Get>"
+        "</ows:HTTP></ows:DCP></ows:Operation></ows:OperationsMetadata>",
+        "<Contents>",
+        "<Layer><ows:Title>Fixture relief tiles</ows:Title><ows:Identifier>fx:relief</ows:Identifier>"
+        "<ows:WGS84BoundingBox><ows:LowerCorner>5.9 45.8</ows:LowerCorner>"
+        "<ows:UpperCorner>10.5 47.9</ows:UpperCorner></ows:WGS84BoundingBox>"
+        '<Style isDefault="true"><ows:Identifier>default</ows:Identifier></Style>'
+        "<Format>image/png</Format><Format>image/jpeg</Format>"
+        "<Dimension><ows:Identifier>Time</ows:Identifier><Default>2026-01-01</Default>"
+        "<Value>2025-01-01</Value><Value>2026-01-01</Value></Dimension>"
+        f"{links}"
+        '<ResourceURL format="image/png" resourceType="tile" '
+        'template="{{base}}/tile/{Style}/{Time}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.png"/>'
+        '<ResourceURL format="image/jpeg" resourceType="tile" '
+        'template="{{base}}/tile/{Style}/{Time}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.jpg"/>'
+        "</Layer>",
+        matrix_sets,
+        "</Contents>",
+        "</Capabilities>",
+    ]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def wms_exception():
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<ServiceExceptionReport version="1.1.1">\n'
+            '<ServiceException code="InvalidDimensionValue">TIME 1999-01-01 is not available</ServiceException>\n'
+            "</ServiceExceptionReport>\n").encode()
+
+
+def ows_exception():
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows/1.1" version="1.1.0">\n'
+            '<ows:Exception exceptionCode="TileOutOfRange" locator="TILEROW">\n'
+            "<ows:ExceptionText>TILEROW is out of range</ows:ExceptionText>\n"
+            "</ows:Exception>\n</ows:ExceptionReport>\n").encode()
+
+
+def palette_png(rows, palette, width=256, height=256):
+    """A 1-bit palette PNG (stored deflate) with a tRNS alpha per entry."""
+    ihdr = struct.pack(">IIBBBBB", width, height, 1, 3, 0, 0, 0)
+    plte = b"".join(bytes(c[:3]) for c in palette)
+    trns = bytes(c[3] for c in palette)
+    raw = b"".join(b"\0" + row for row in rows)
+    return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"PLTE", plte)
+            + png_chunk(b"tRNS", trns) + png_chunk(b"IDAT", stored_zlib(raw)) + png_chunk(b"IEND", b""))
+
+
+def split_png():
+    """Red left of x = 128, blue from it: the alignment test's edge."""
+    row = b"\x00" * 16 + b"\xff" * 16
+    return palette_png([row] * 256, [(255, 0, 0, 255), (0, 0, 255, 255)])
+
+
+def quadrant_png():
+    """Red where x < 96 and y < 160, blue elsewhere: the WMTS mosaic
+    alignment test's edges, off-centre so a swapped or shifted crop shows."""
+    red_row = b"\x00" * 12 + b"\xff" * 20
+    blue_row = b"\xff" * 32
+    return palette_png([red_row] * 160 + [blue_row] * 96, [(255, 0, 0, 255), (0, 0, 255, 255)])
+
+
+def tile_png():
+    return palette_png([b"\x00" * 32] * 256, [(0, 160, 0, 255)])
+
+
+def imagery_outputs():
+    return {
+        "ogc-imagery/wms-1.1.1-capabilities.xml": wms_capabilities("1.1.1"),
+        "ogc-imagery/wms-1.3.0-capabilities.xml": wms_capabilities("1.3.0"),
+        "ogc-imagery/wmts-capabilities.xml": wmts_capabilities(),
+        "ogc-imagery/wms-exception-1.1.1.xml": wms_exception(),
+        "ogc-imagery/ows-exception.xml": ows_exception(),
+        "ogc-imagery/split-256.png": split_png(),
+        "ogc-imagery/quadrant-256.png": quadrant_png(),
+        "ogc-imagery/tile-256.png": tile_png(),
+    }
+
+
+def read_palette_png(data):
+    """(width, height, rows of RGBA tuples) of a palette PNG from palette_png."""
+    i, chunks = 8, {}
+    while i < len(data):
+        length = struct.unpack(">I", data[i:i + 4])[0]
+        kind = data[i + 4:i + 8]
+        chunks.setdefault(kind, b"")
+        chunks[kind] += data[i + 8:i + 8 + length]
+        i += 12 + length
+    width, height, depth, colour = struct.unpack(">IIBB", chunks[b"IHDR"][:10])
+    if (depth, colour) != (1, 3):
+        raise SpecMismatch("imagery PNGs are 1-bit palette images")
+    plte, trns = chunks[b"PLTE"], chunks[b"tRNS"]
+    palette = [tuple(plte[k:k + 3]) + (trns[k // 3],) for k in range(0, len(plte), 3)]
+    raw = zlib.decompress(chunks[b"IDAT"])
+    stride = 1 + (width + 7) // 8
+    rows = []
+    for y in range(height):
+        line = raw[y * stride:(y + 1) * stride]
+        if line[0] != 0:
+            raise SpecMismatch("filter 0")
+        rows.append([palette[(line[1 + x // 8] >> (7 - x % 8)) & 1] for x in range(width)])
+    return width, height, rows
+
+
+def check_imagery(name, data, spec):
+    """The facts of an ogc-imagery/ file, re-read with the standard library."""
+    import xml.etree.ElementTree as ET
+    expected = spec["expected"]
+    if name.endswith(".png"):
+        width, height, rows = read_palette_png(data)
+        require([width, height] == expected["size"], name, f"size {width}x{height}")
+        split = expected["split_x"] or width
+        # Rows from split_y on are all the right colour (no split_y: none).
+        split_y = expected.get("split_y") or height
+        for y, row in enumerate(rows):
+            left = row[:split] if y < split_y else []
+            right = row[split:] if y < split_y else row
+            require(all(list(p) == expected["left_rgba"] for p in left), name, "left colour")
+            require(all(list(p) == expected["right_rgba"] for p in right), name, "right colour")
+        return
+    root = ET.fromstring(data.replace(b"{{base}}", b"https://example.invalid/base"))
+    local = lambda tag: tag.rsplit("}", 1)[-1]
+    kids = lambda node, tag: [c for c in node if local(c.tag) == tag]
+    text = lambda node, tag: (kids(node, tag) or [None])[0].text if kids(node, tag) else None
+    if "exception_code" in expected:
+        exception = [e for e in root.iter() if local(e.tag) in ("Exception", "ServiceException")][0]
+        code = exception.get("exceptionCode") or exception.get("code")
+        require(code == expected["exception_code"], name, "code")
+        message = exception.text.strip() if local(exception.tag) == "ServiceException" else \
+            [e.text for e in exception if local(e.tag) == "ExceptionText"][0]
+        require(message == expected["exception_text"], name, "text")
+        return
+    require(root.get("version") == expected["version"], name, "version")
+    if "named_layers" in expected:
+        v13 = expected["version"] == "1.3.0"
+        service = kids(root, "Service")[0]
+        require(text(service, "AccessConstraints") == expected["access_constraints"], name, "AccessConstraints")
+        require(text(service, "Fees") == expected["fees"], name, "Fees")
+        size = [int(text(service, "MaxWidth")), int(text(service, "MaxHeight"))] if kids(service, "MaxWidth") else None
+        require(size == expected["max_size"], name, "MaxWidth/MaxHeight")
+        group = kids(kids(root, "Capability")[0], "Layer")[0]
+        require(not kids(group, "Name"), name, "the group layer has no Name")
+        layers = kids(group, "Layer")
+        require([text(l, "Name") for l in layers] == expected["named_layers"], name, "named layers")
+        relief, contours = layers
+        crs_tag = "CRS" if v13 else "SRS"
+        crs = [e.text for e in kids(group, crs_tag)] + [e.text for e in kids(relief, crs_tag)]
+        require(crs == expected["relief_crs"], name, f"inherited CRS {crs}")
+        styles = [text(s, "Name") for s in kids(group, "Style") + kids(relief, "Style")]
+        require(styles == expected["relief_styles"], name, "inherited styles")
+
+        def dimensions(*nodes):
+            found = {}
+            for node in nodes:
+                for d in kids(node, "Dimension" if v13 else "Extent"):
+                    if d.get("default") is not None:
+                        found[d.get("name")] = d.get("default")
+            return found
+        require(dimensions(group, relief) == expected["relief_dimensions"], name, "relief dimensions")
+        require(dimensions(group, contours) == expected["contours_dimensions"], name, "contours dimensions")
+        require(text(kids(group, "Attribution")[0], "Title") == expected["relief_attribution"], name, "attribution")
+        require(text(kids(contours, "Attribution")[0], "Title") == expected["contours_attribution"], name,
+                "replaced attribution")
+        for box in kids(relief, "BoundingBox"):
+            code = box.get(crs_tag)
+            values = [float(box.get(k)) for k in ("minx", "miny", "maxx", "maxy")]
+            if v13 and code == "EPSG:31467":
+                values = [values[1], values[0], values[3], values[2]]
+            require(values == expected["bbox_xy"][code], name, f"{code} bounding box")
+        if v13:
+            g = kids(relief, "EX_GeographicBoundingBox")[0]
+            geo = [float(text(g, k)) for k in ("westBoundLongitude", "southBoundLatitude",
+                                                "eastBoundLongitude", "northBoundLatitude")]
+        else:
+            g = kids(relief, "LatLonBoundingBox")[0]
+            geo = [float(g.get(k)) for k in ("minx", "miny", "maxx", "maxy")]
+        require(geo == expected["geographic"], name, "geographic bounding box")
+        return
+    contents = kids(root, "Contents")[0]
+    layer = kids(contents, "Layer")[0]
+    require([text(l, "Identifier") for l in kids(contents, "Layer")] == expected["layers"], name, "layers")
+    sets = {text(s, "Identifier"): s for s in kids(contents, "TileMatrixSet")}
+    require({k: text(s, "SupportedCRS") for k, s in sets.items()} == expected["tile_matrix_sets"], name, "sets")
+    linked = [text(l, "TileMatrixSet") for l in kids(layer, "TileMatrixSetLink")]
+    require(linked == list(expected["tile_matrix_sets"]), name, "links")
+    for key, corner in expected["top_left_as_written"].items():
+        first = kids(sets[key], "TileMatrix")[0]
+        require([float(v) for v in text(first, "TopLeftCorner").split()] == corner, name, f"{key} corner")
+    dimension = kids(layer, "Dimension")[0]
+    require(text(dimension, "Default") == expected["time"]["default"], name, "time default")
+    require([v.text for v in kids(dimension, "Value")] == expected["time"]["values"], name, "time values")
+    resource_urls = [[r.get("format"), r.get("template").replace("https://example.invalid/base", "{{base}}")]
+                     for r in kids(layer, "ResourceURL") if r.get("resourceType") == "tile"]
+    require(resource_urls == expected["resource_urls"], name, f"resource URLs {resource_urls}")
+    ident = kids(root, "ServiceIdentification")[0]
+    require(text(ident, "AccessConstraints") == expected["access_constraints"], name, "AccessConstraints")
+    require(text(ident, "Fees") == expected["fees"], name, "Fees")
+
+
 def outputs():
     """Every generated file, by pack-relative name."""
     files = {
@@ -1567,6 +1976,7 @@ def outputs():
     for (z, x, y), height in TERRARIUM.items():
         files[f"tiles/terrarium/{z}/{x}/{y}.png"] = terrarium_png(height)
     files.update(stac_outputs())
+    files.update(imagery_outputs())
     return dict(sorted(files.items()))
 
 
@@ -2039,6 +2449,8 @@ def verify(files, check_hashes=True):
         spec = SPEC[name]
         if name.startswith("stac/"):
             check_stac(name, data, spec)
+        elif name.startswith("ogc-imagery/"):
+            check_imagery(name, data, spec)
         elif spec["kind"] == "service":
             check_service(name, data, spec)
         elif name.endswith(".gml"):

@@ -400,6 +400,8 @@ struct CatalogDatasetDescriptor: Codable, Equatable, Sendable {
     /// How a tiled dataset is addressed and what a pixel measures per zoom
     /// (#352); `nil` for anything else.
     var xyz: CatalogXyzTiles?
+    /// A WMS/WMTS layer's offer (#348); `nil` for anything else.
+    var service: CatalogServiceImagery?
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -427,6 +429,7 @@ struct CatalogDatasetDescriptor: Codable, Equatable, Sendable {
         pinnedAssets = try c.decodeIfPresent([CatalogResolvedAsset].self, forKey: .pinnedAssets) ?? []
         featureCount = try c.decodeIfPresent(UInt64.self, forKey: .featureCount)
         xyz = try c.decodeIfPresent(CatalogXyzTiles.self, forKey: .xyz)
+        service = try? c.decodeIfPresent(CatalogServiceImagery.self, forKey: .service)
     }
 }
 
@@ -629,6 +632,8 @@ struct CatalogPlanRequest: Codable, Equatable, Sendable {
     var zoom: UInt8?
     /// A STAC dataset's imagery (#347); `nil` for every other dataset.
     var serviceOptions: CatalogServiceOptions?
+    /// WMS/WMTS options (#348); `nil` for other datasets.
+    var ogcImagery: CatalogOgcImageryRequest?
 }
 
 /// What adding a dataset would do, disclosed before anything is sent.
@@ -656,6 +661,8 @@ struct CatalogAcquisitionPlan: Codable, Equatable, Sendable {
     var zoom: UInt8?
     /// A STAC plan's imagery, normalized by the engine (#347).
     var serviceOptions: CatalogServiceOptions?
+    /// A WMS/WMTS plan's resolved request (#348); part of its id.
+    var ogcImagery: CatalogOgcImageryPlan?
 }
 
 // MARK: Source records (#57)

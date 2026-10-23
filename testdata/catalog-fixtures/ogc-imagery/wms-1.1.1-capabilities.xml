@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<WMT_MS_Capabilities version="1.1.1" xmlns:xlink="http://www.w3.org/1999/xlink">
+<Service><Name>WMS</Name><Title>Fixture WMS</Title><OnlineResource xlink:type="simple" xlink:href="{{base}}"/><Fees>none</Fees><AccessConstraints>none</AccessConstraints></Service>
+<Capability>
+<Request><GetCapabilities><Format>application/vnd.ogc.wms_xml</Format><DCPType><HTTP><Get><OnlineResource xlink:type="simple" xlink:href="{{base}}?"/></Get></HTTP></DCPType></GetCapabilities><GetMap><Format>image/png</Format><Format>image/jpeg</Format><Format>image/tiff</Format><DCPType><HTTP><Get><OnlineResource xlink:type="simple" xlink:href="{{base}}?"/></Get></HTTP></DCPType></GetMap></Request>
+<Exception><Format>application/vnd.ogc.se_xml</Format></Exception>
+<Layer><Title>Fixture group</Title><SRS>EPSG:4326</SRS><SRS>AUTO:42001</SRS><LatLonBoundingBox minx="5.9" miny="45.8" maxx="10.5" maxy="47.9"/><BoundingBox SRS="EPSG:4326" minx="5.9" miny="45.8" maxx="10.5" maxy="47.9"/><Style><Name>default</Name><Title>Default</Title></Style><Dimension name="time" units="ISO8601"/><Extent name="time" default="2026-01-01">2025-01-01,2026-01-01</Extent><Attribution><Title>Fixture Survey</Title><OnlineResource xlink:type="simple" xlink:href="https://example.invalid/survey"/><LogoURL width="16" height="16"><Format>image/png</Format><OnlineResource xlink:type="simple" xlink:href="https://example.invalid/logo.png"/></LogoURL></Attribution>
+<Layer queryable="0" opaque="1"><Name>fx:relief</Name><Title>Fixture relief</Title><Abstract>A synthetic shaded relief.</Abstract><SRS>EPSG:2056</SRS><SRS>EPSG:31467</SRS><LatLonBoundingBox minx="5.9" miny="45.8" maxx="10.5" maxy="47.9"/><BoundingBox SRS="EPSG:2056" minx="2485000" miny="1075000" maxx="2834000" maxy="1296000"/><BoundingBox SRS="EPSG:31467" minx="3300000" miny="5000000" maxx="3600000" maxy="5300000"/><Style><Name>grey</Name><Title>Grey</Title><LegendURL width="20" height="20"><Format>image/png</Format><OnlineResource xlink:type="simple" xlink:href="{{base}}?REQUEST=GetLegendGraphic"/></LegendURL></Style><Dimension name="elevation" units="EPSG:5030"/><Extent name="elevation" default="0">0,100,200</Extent></Layer>
+<Layer><Name>fx:contours</Name><Title>Fixture contours</Title><Extent name="time" default="2025-01-01">2025-01-01</Extent><Attribution><Title>Contour Office</Title></Attribution></Layer>
+</Layer>
+</Capability>
+</WMT_MS_Capabilities>
