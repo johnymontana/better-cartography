@@ -80,8 +80,9 @@ pub(crate) struct RasterDelivered {
     pub delivered_detail: Option<String>,
     pub delivered_area: GeographicBounds,
     pub transformations: Vec<String>,
-    /// Anything but `Complete` is refused, except `Partial` when the
-    /// runner [accepts it](RasterRunner::accepts_partial) for the plan.
+    /// Anything but `Complete` is refused, except a `Partial` naming what
+    /// is missing when the runner [accepts it](RasterRunner::accepts_partial)
+    /// for the plan (CAT-05A, as the terrain seam keeps one).
     pub completeness: Completeness,
     pub style: RasterStyle,
     /// A STAC composite's scenes, rule, stretch and grid (#347).
@@ -116,9 +117,12 @@ pub(crate) fn prepare_raster_working_copy(
     accept_partial: bool,
     cx: &StageContext<'_>,
 ) -> Result<(PreparedRasterAcquisition, SourceSnapshot), SessionError> {
+    // As the terrain seam keeps one: a Partial delivery is kept
+    // deliberately (CAT-05A) only when it names what is missing; Unknown is
+    // always refused.
     match &delivered.completeness {
         Completeness::Complete => {}
-        Completeness::Partial { .. } if accept_partial => {}
+        Completeness::Partial { missing } if accept_partial && !missing.trim().is_empty() => {}
         _ => {
             return Err(verify(
                 "the delivered imagery is incomplete; nothing is added",
