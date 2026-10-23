@@ -531,6 +531,76 @@ fn tnm_query_foreign_download_host_excluded() {
     assert!(found.selection.is_none());
 }
 
+/// A scripted answer for [`get`]: 429s (with an optional `Retry-After`)
+/// then a 200; the result, the requests sent and each wait.
+fn scripted_get(
+    retry_after: &[Option<&str>],
+    max_wait_s: u64,
+) -> (Result<(), String>, usize, Vec<u64>) {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    let mut sent = 0usize;
+    let waits = RefCell::new(Vec::new());
+    let mut fetch = |_: &str, _: usize| -> Result<HttpResponse, SessionError> {
+        let n = sent;
+        sent += 1;
+        let mut headers = BTreeMap::new();
+        let status = match retry_after.get(n) {
+            Some(value) => {
+                if let Some(v) = value {
+                    headers.insert("retry-after".to_string(), vec![v.to_string()]);
+                }
+                429
+            }
+            None => 200,
+        };
+        Ok(HttpResponse {
+            status,
+            headers,
+            bytes: b"{}".to_vec(),
+        })
+    };
+    let wait = |s: u64| waits.borrow_mut().push(s);
+    let result = get(
+        "http://127.0.0.1:1/api/v1/products?x=1",
+        &AcquisitionLimits::default(),
+        max_wait_s,
+        &mut fetch,
+        &wait,
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string());
+    (result, sent, waits.into_inner())
+}
+
+/// A 429 without `Retry-After` is retried once after the default wait; the
+/// inline (locked) search refuses a `Retry-After` over its cap at once,
+/// while the off-lock search waits it out.
+#[test]
+fn tnm_get_retry_waits_and_inline_cap() {
+    // No Retry-After: one retry after the default wait.
+    let (result, sent, waits) = scripted_get(&[None], MAX_RETRY_WAIT_S);
+    assert_eq!(result, Ok(()));
+    assert_eq!((sent, waits), (2, vec![DEFAULT_RETRY_WAIT_S]));
+    // A second 429 is throttled.
+    let (result, sent, _) = scripted_get(&[None, None], MAX_RETRY_WAIT_S);
+    assert!(result.unwrap_err().starts_with("throttled"));
+    assert_eq!(sent, 2);
+    // 30 s: waited off the lock; refused at once inline (one request).
+    let (result, sent, waits) = scripted_get(&[Some("30")], MAX_RETRY_WAIT_S);
+    assert_eq!((result, sent, waits), (Ok(()), 2, vec![30]));
+    let (result, sent, waits) = scripted_get(&[Some("30")], INLINE_MAX_RETRY_WAIT_S);
+    assert!(result.unwrap_err().contains("retry after 30 s"));
+    assert_eq!((sent, waits), (1, vec![]));
+    // Within the inline cap it is waited out.
+    let (result, _, waits) = scripted_get(&[Some("10")], INLINE_MAX_RETRY_WAIT_S);
+    assert_eq!((result, waits), (Ok(()), vec![10]));
+    // Over a minute is refused off the lock too.
+    let (result, sent, _) = scripted_get(&[Some("61")], MAX_RETRY_WAIT_S);
+    assert!(result.is_err());
+    assert_eq!(sent, 1);
+}
+
 /// One 429 is waited out (`Retry-After`), then the page is read.
 #[test]
 fn tnm_query_throttled_once_then_answers() {

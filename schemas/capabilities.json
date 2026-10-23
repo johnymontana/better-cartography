@@ -2692,6 +2692,7 @@
         "tnm_query_error_array_and_malformed_fail",
         "tnm_query_foreign_download_host_excluded",
         "tnm_query_throttled_once_then_answers",
+        "tnm_get_retry_waits_and_inline_cap",
         "usgs_add_is_one_undo_step_with_snapshot",
         "usgs_coverage_gap_is_partial_and_named",
         "usgs_newer_selection_replaces_dem_via_terrain_source_set",

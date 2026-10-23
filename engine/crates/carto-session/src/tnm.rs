@@ -10,7 +10,9 @@
 //!    searchable 3DEP product and the area is frozen now.
 //! 2. [`query_elevation_products`], off the lock: pages of at most 50 until
 //!    `total` (at most [`MAX_TNM_PAGES`]), each body capped at 4 MiB, one
-//!    429 waited out; then every item is classified.
+//!    429 waited out (its `Retry-After` up to a minute, or a second when it
+//!    gives none; the inline search, which holds the lock, waits at most
+//!    [`INLINE_MAX_RETRY_WAIT_S`]); then every item is classified.
 //! 3. [`Session::catalog_add_elevation_products`], under the lock: the
 //!    selection becomes the dataset's release and files, only when every
 //!    blocking conflict is accepted. Nothing reaches the document.
@@ -52,8 +54,14 @@ use crate::{Session, SessionError};
 pub(crate) const TNM_PAGE_SIZE: u64 = 50;
 /// The most pages read; a search that needs more is refused.
 pub(crate) const MAX_TNM_PAGES: u64 = 10;
-/// The longest `Retry-After` waited out once.
-const MAX_RETRY_WAIT_S: u64 = 60;
+/// The longest `Retry-After` waited out once, off the lock (the app).
+pub(crate) const MAX_RETRY_WAIT_S: u64 = 60;
+/// The longest `Retry-After` waited out once by the inline search
+/// (`carto catalog 3dep`, `catalog.elevation_products.query`), which holds
+/// the engine lock: a longer one is refused at once as throttled.
+pub(crate) const INLINE_MAX_RETRY_WAIT_S: u64 = 10;
+/// The wait before the one retry of a 429 without `Retry-After`.
+pub(crate) const DEFAULT_RETRY_WAIT_S: u64 = 1;
 
 /// A search request, as `Session::catalog_query_elevation_products`,
 /// `Engine.catalog_query_elevation_products` and
@@ -221,17 +229,20 @@ impl Session {
 
     /// Prepare, search and store inline: what `carto catalog 3dep` and
     /// `catalog.elevation_products.query` run. The engine lock is held
-    /// across the requests; the app searches off the lock instead
-    /// ([`query_elevation_products`]).
+    /// across the requests (at most [`MAX_TNM_PAGES`]), so a 429 is waited
+    /// out only when it asks for at most [`INLINE_MAX_RETRY_WAIT_S`]; a
+    /// longer `Retry-After` is refused at once as throttled. The app
+    /// searches off the lock instead ([`query_elevation_products`]).
     pub fn catalog_query_elevation_products(
         &mut self,
         q: ElevationProductQuery,
     ) -> Result<ElevationProductSearch, SessionError> {
         let prepared = self.prepare_elevation_query(q)?;
-        let search = query_elevation_products(
+        let search = query_elevation_products_waiting(
             &prepared,
             &AcquisitionLimits::default(),
             &AtomicBool::new(false),
+            INLINE_MAX_RETRY_WAIT_S,
         )?;
         self.catalog_add_elevation_products(search)
     }
@@ -271,14 +282,26 @@ impl Session {
 
 /// Search The National Map for `p`, off the lock: pages of 50 until
 /// `total`, each body capped at 4 MiB, one 429 waited out (`Retry-After`,
-/// at most a minute), `cancel` polled by every request. `total: 0` is a
-/// valid empty result. A non-empty `errors`, a body that is not JSON, a
-/// missing `total`, `items` or `errors`, or more than [`MAX_TNM_PAGES`]
-/// pages is refused, naming why.
+/// at most a minute; [`DEFAULT_RETRY_WAIT_S`] when it gives none), `cancel`
+/// polled by every request. `total: 0` is a valid empty result. A
+/// non-empty `errors`, a body that is not JSON, a missing `total`, `items`
+/// or `errors`, or more than [`MAX_TNM_PAGES`] pages is refused, naming
+/// why.
 pub fn query_elevation_products(
     p: &PreparedElevationQuery,
     limits: &AcquisitionLimits,
     cancel: &AtomicBool,
+) -> Result<ElevationProductSearch, SessionError> {
+    query_elevation_products_waiting(p, limits, cancel, MAX_RETRY_WAIT_S)
+}
+
+/// [`query_elevation_products`] waiting out a `Retry-After` of at most
+/// `max_wait_s`.
+fn query_elevation_products_waiting(
+    p: &PreparedElevationQuery,
+    limits: &AcquisitionLimits,
+    cancel: &AtomicBool,
+    max_wait_s: u64,
 ) -> Result<ElevationProductSearch, SessionError> {
     let timeout = limits.request_timeout;
     let mut fetch = |at: &str, limit: usize| -> Result<HttpResponse, SessionError> {
@@ -316,7 +339,7 @@ pub fn query_elevation_products(
             std::thread::sleep(left.min(Duration::from_millis(50)));
         }
     };
-    query_with(p, &utc_today(), limits, &mut fetch, &wait)
+    query_with(p, &utc_today(), limits, max_wait_s, &mut fetch, &wait)
 }
 
 fn fault(error: ServiceFault) -> SessionError {
@@ -355,10 +378,13 @@ fn malformed(url: &str, what: impl Into<String>) -> SessionError {
     )
 }
 
-/// One GET, waiting out one 429.
-fn get(
+/// One GET, waiting out one 429: its `Retry-After` when that is at most
+/// `max_wait_s`, else [`DEFAULT_RETRY_WAIT_S`] when it gives none (or not
+/// as seconds). A longer wait, or a second 429, is throttled.
+pub(crate) fn get(
     url: &str,
     limits: &AcquisitionLimits,
+    max_wait_s: u64,
     fetch: &mut Fetch<'_>,
     wait: &dyn Fn(u64),
 ) -> Result<HttpResponse, SessionError> {
@@ -372,23 +398,25 @@ fn get(
         let retry = response
             .header("retry-after")
             .and_then(|v| v.trim().parse::<u64>().ok());
-        if throttled >= limits.max_retries_after_429 || retry.is_none_or(|s| s > MAX_RETRY_WAIT_S) {
+        if throttled >= limits.max_retries_after_429 || retry.is_some_and(|s| s > max_wait_s) {
             return Err(AcquisitionFailure::Throttled {
                 retry_after_s: retry,
             }
             .into());
         }
         throttled += 1;
-        wait(retry.unwrap_or(0));
+        wait(retry.unwrap_or(DEFAULT_RETRY_WAIT_S.min(max_wait_s)));
     }
 }
 
 /// [`query_elevation_products`] with the requests made by `fetch`, the date
-/// given and waits made by `wait`.
+/// given and waits made by `wait` (a `Retry-After` of at most
+/// `max_wait_s`).
 pub(crate) fn query_with(
     p: &PreparedElevationQuery,
     today: &str,
     limits: &AcquisitionLimits,
+    max_wait_s: u64,
     fetch: &mut Fetch<'_>,
     wait: &dyn Fn(u64),
 ) -> Result<ElevationProductSearch, SessionError> {
@@ -400,7 +428,7 @@ pub(crate) fn query_with(
     let mut offset = 0u64;
     loop {
         let url = tnm_products_url(&p.api_url, p.product.tnm_dataset, &bounds, offset);
-        let response = get(&url, limits, fetch, wait)?;
+        let response = get(&url, limits, max_wait_s, fetch, wait)?;
         let value: Value = serde_json::from_slice(&response.bytes)
             .map_err(|e| malformed(&url, format!("not JSON ({e})")))?;
         let Value::Object(mut page) = value else {
