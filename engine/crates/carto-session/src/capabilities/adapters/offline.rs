@@ -332,13 +332,17 @@ mod tests {
                 .iter()
                 .any(|j| j.operation_id.as_deref() == Some(RUN))
         );
-        // terrain.offline.run stays unavailable, scheduled with #318.
+        // Remote terrain is #318's terrain.offline.run, a download job too.
         let terrain = find("terrain.offline.run").unwrap();
         assert_eq!(
             terrain.availability,
-            crate::capabilities::Availability::Unavailable {
-                milestone: "M4 #318"
-            }
+            crate::capabilities::Availability::Implemented
         );
+        assert_eq!(terrain.effect, Effect::Download);
+        // Retouch stays unavailable until #317.
+        assert!(matches!(
+            find("terrain.retouch.apply").unwrap().availability,
+            crate::capabilities::Availability::Unavailable { .. }
+        ));
     }
 }

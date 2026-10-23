@@ -16,8 +16,10 @@
 //!   with `prerequisite.terrain_writable`; a layer that is not terrain is
 //!   `denied` with `prerequisite.terrain_layer`.
 //!
-//! The seven Terrain v2 rows (retouch, source replace/relink/conflicts,
-//! offline preparation) stay `unavailable` and have no handler here.
+//! - #318's rows replace or relink a layer's DEM, list the conflicts and
+//!   prepare remote terrain offline ([`crate::terrain_source`]).
+//!
+//! The Terrain v2 retouch rows stay `unavailable` and have no handler here.
 
 use serde_json::{Value, json};
 
@@ -1454,6 +1456,162 @@ fn vector_lineage(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionEr
     ))
 }
 
+// ------------------------------------------- source replacement (#318)
+
+/// The `accept` codes, each a blocking conflict code.
+fn accept_of(a: &mut Arguments) -> Result<Vec<crate::TerrainConflictCode>, SessionError> {
+    let names: Option<Vec<String>> = a.opt("accept")?;
+    names
+        .unwrap_or_default()
+        .iter()
+        .map(|name| match crate::TerrainConflictCode::parse(name) {
+            Some(code) if code.blocking() => Ok(code),
+            _ => Err(a.refuse(
+                "accept",
+                "enum",
+                format!("{name:?} is not a blocking conflict code"),
+            )),
+        })
+        .collect()
+}
+
+/// A replacement or relink's reply.
+fn source_outcome(
+    s: &Session,
+    started: Started<crate::TerrainSourceOutcome>,
+    with_conflicts: bool,
+) -> Result<Reply, SessionError> {
+    let outcome = match started {
+        Started::New(outcome) => outcome,
+        Started::Existing(record) => return existing(&record),
+    };
+    let label = s.undo_label().unwrap_or_default().to_string();
+    let mut value = json!({
+        "job_id": outcome.job_id.as_str(),
+        "layer": result_json(&outcome.layer)?,
+        "warnings": outcome.warnings,
+    });
+    if with_conflicts {
+        let count = s.terrain_document(&outcome.layer.id)?.sources.len();
+        value["conflicts"] = result_json(&outcome.conflicts)?;
+        value["source_count"] = json!(count);
+    }
+    Ok(Reply::value(value, label))
+}
+
+fn source_set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    const ROW: &str = "terrain.source.set";
+    let id = gate!(terrain_layer(s, a, "layer_id", ROW, true));
+    let sources: Option<Vec<TerrainSourceRequest>> = a.opt("sources")?;
+    let sources = sources.unwrap_or_default();
+    local_only(a, "sources", &sources, true)?;
+    let from_layer_id = a.opt_layer_id("from_layer_id")?;
+    let copy = a.opt_bool("copy_into_map")?.unwrap_or(true);
+    let accept = accept_of(a)?;
+    let layer = s.existing_layer(&id)?;
+    s.check_unlocked(layer)?;
+    s.check_terrain_write_constraints(&[layer], crate::constraint_edits::EditIntent::Capability)?;
+    let spec = crate::TerrainReplacementSpec {
+        sources,
+        from_layer_id,
+        ownership: if copy {
+            TerrainSourceOwnership::ManagedCopy
+        } else {
+            TerrainSourceOwnership::Linked
+        },
+        accept,
+    };
+    let control = TerrainReadControl::new(IMPORT_BUDGET)?;
+    #[cfg(test)]
+    let control = s.terrain_job_test_control.clone().unwrap_or(control);
+    let started = s
+        .run_terrain_source_replacement(&id, spec, control, request_of(a))
+        .map_err(|e| remote_member(a, "sources", "terrain.layer_url.import", e))?;
+    source_outcome(s, started, true)
+}
+
+fn source_link_set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    const ROW: &str = "terrain.source_link.set";
+    let id = gate!(terrain_layer(s, a, "layer_id", ROW, true));
+    let mode = a.str("mode")?;
+    let path = match a.opt_str("path")? {
+        Some(_) => Some(a.local_path("path")?),
+        None => None,
+    };
+    let index = a.opt_u64("source_index")?.unwrap_or(0);
+    let mode = match (mode.as_str(), path) {
+        ("linked", Some(path)) => crate::TerrainLinkMode::Linked { path },
+        ("linked", None) => {
+            return Err(a.refuse(
+                "path",
+                "missing_required",
+                "mode linked needs the path of the file to link".into(),
+            ));
+        }
+        _ => crate::TerrainLinkMode::Managed,
+    };
+    let layer = s.existing_layer(&id)?;
+    s.check_unlocked(layer)?;
+    s.check_terrain_write_constraints(&[layer], crate::constraint_edits::EditIntent::Capability)?;
+    let control = TerrainReadControl::new(IMPORT_BUDGET)?;
+    #[cfg(test)]
+    let control = s.terrain_job_test_control.clone().unwrap_or(control);
+    let index = usize::try_from(index).unwrap_or(usize::MAX);
+    let started = s
+        .run_terrain_relink(&id, mode, index, control, request_of(a))
+        .map_err(|e| remote_member(a, "path", "terrain.offline.run", e))?;
+    source_outcome(s, started, false)
+}
+
+fn source_conflict_list(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    const ROW: &str = "terrain.source_conflict.list";
+    let id = gate!(terrain_layer(s, a, "layer_id", ROW, false));
+    let sources: Option<Vec<TerrainSourceRequest>> = a.opt("sources")?;
+    if let Some(sources) = &sources {
+        local_only(a, "sources", sources, true)?;
+    }
+    let control = TerrainReadControl::new(IMPORT_BUDGET)?;
+    let report = s
+        .terrain_source_conflicts(&id, sources.as_deref(), &control)
+        .map_err(|e| remote_member(a, "sources", "terrain.layer_url.import", e))?;
+    let blocking = report.conflicts.iter().filter(|c| c.blocking).count();
+    let summary = format!(
+        "{} conflict(s), {blocking} blocking; retouch: {}",
+        report.conflicts.len(),
+        report.retouch
+    );
+    Ok(Reply::value(result_json(&report)?, summary))
+}
+
+fn offline_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    const ROW: &str = "terrain.offline.run";
+    let id = gate!(terrain_layer(s, a, "layer_id", ROW, true));
+    let request = request_of(a);
+    if let Some(record) = s.existing_job(&request) {
+        return existing(&record);
+    }
+    let layer = s.existing_layer(&id)?;
+    s.check_unlocked(layer)?;
+    s.check_terrain_write_constraints(&[layer], crate::constraint_edits::EditIntent::Capability)?;
+    #[allow(unused_mut)]
+    let mut options = crate::TerrainOfflineOptions::default();
+    #[cfg(test)]
+    {
+        options.url_resolver = s.terrain_job_test_url_resolver.clone();
+    }
+    let outcome = match s.run_terrain_offline(&id, request, options)? {
+        Started::New(outcome) => outcome,
+        Started::Existing(record) => return existing(&record),
+    };
+    let summary = format!(
+        "Prepared “{}” offline: {} file(s) copied into the map, {} bytes downloaded",
+        s.layer(&id)?.name,
+        outcome.materialised.len(),
+        outcome.bytes
+    );
+    Ok(Reply::value(result_json(&outcome)?, summary))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("terrain.baseline.revert", baseline_revert),
     ("terrain.benchmark.run", benchmark_run),
@@ -1484,6 +1642,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("terrain.node.set_enabled", node_set_enabled),
     ("terrain.node.set_parameter", node_set_parameter),
     ("terrain.node.set_port", node_set_port),
+    ("terrain.offline.run", offline_run),
     ("terrain.operation.cancel", operation_cancel),
     ("terrain.output.set", output_set),
     ("terrain.pipeline.check", pipeline_check),
@@ -1503,7 +1662,10 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("terrain.render_status.get", render_status_get),
     ("terrain.scale.set", scale_set),
     ("terrain.source.describe", source_describe),
+    ("terrain.source.set", source_set),
     ("terrain.source.verify", source_verify),
+    ("terrain.source_conflict.list", source_conflict_list),
+    ("terrain.source_link.set", source_link_set),
     ("terrain.source_url.describe", source_url_describe),
     ("terrain.vector_lineage.get", vector_lineage),
     ("terrain.tint.add", tint_add),

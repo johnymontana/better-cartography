@@ -530,6 +530,19 @@ pub fn decode_terrarium_tile(
     decode_to_tiff(png, TerrainEncoding::Terrarium, tile_size, out_tif, control)
 }
 
+/// [`decode_terrarium_tile`] for either packed encoding (#318's offline
+/// preparation of a Terrarium or Mapbox Terrain-RGB template), with the
+/// same decoder the terrain-tile source uses.
+pub fn decode_terrain_tile(
+    png: &[u8],
+    encoding: TerrainEncoding,
+    tile_size: u32,
+    out_tif: &Path,
+    control: &TerrainReadControl,
+) -> Result<()> {
+    decode_to_tiff(png, encoding, tile_size, out_tif, control)
+}
+
 /// One decoded tile of a [`write_terrarium_mosaic`] mosaic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TerrariumTile {

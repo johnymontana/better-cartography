@@ -1835,7 +1835,10 @@ mod tests {
             engine("agent.history.list", ""),
             engine("layer.opacity.set", ""),
         ];
-        t.preconditions = vec![engine("terrain.source_conflict.list", "")];
+        // #318 implemented the last unavailable inspection
+        // (terrain.source_conflict.list); a pending-adapter inspection is
+        // unavailable the same way.
+        t.preconditions = vec![engine("agent.history.list", "")];
         let report = validate_task(&t, dir.path());
         assert_eq!(
             codes(&report),
@@ -1850,7 +1853,7 @@ mod tests {
             ]
         );
         let m = |i: usize| report.problems[i].message.as_str();
-        assert!(m(0).contains("M4 #318"), "{}", m(0));
+        assert!(m(0).contains("#404"), "{}", m(0));
         assert!(m(1).contains("carto capability list"), "{}", m(1));
         assert!(m(2).contains("#404"), "{}", m(2));
         assert!(m(2).contains(LIST_IMPLEMENTED), "{}", m(2));

@@ -3484,3 +3484,8 @@ pub use terrain::{ApplyTerrainEdit, SetTerrainPreset};
 // Refresh a catalog layer (#360): its table, source record and overrides in one step.
 mod layer_source;
 pub use layer_source::SetLayerSource;
+
+// Replace, relink or materialise a terrain layer's DEM (#318): its sources,
+// managed files and source record in one step.
+mod terrain_source;
+pub use terrain_source::{SetTerrainSource, TerrainSourceChangeKind};

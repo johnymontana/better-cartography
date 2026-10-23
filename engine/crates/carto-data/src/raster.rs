@@ -1157,6 +1157,27 @@ pub mod test_rasters {
         ds.close().unwrap();
     }
 
+    /// A 16 × 16 Float32 GeoTIFF in EPSG:2056 at 10 m from (2 600 000,
+    /// 1 200 000), heights `(i − 50) · factor` metres rising row by row:
+    /// the terrain tests' Swiss gradient, `factor` 1, and a steeper one for
+    /// a DEM replacement on the same grid (#318).
+    pub fn write_lv95_gradient(path: &Path, factor: f32) {
+        let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+        let mut ds = driver
+            .create_with_band_type::<f32, _>(path, 16, 16, 1)
+            .unwrap();
+        ds.set_projection(&super::crs_wkt("EPSG:2056").unwrap())
+            .unwrap();
+        ds.set_geo_transform(&[2_600_000., 10., 0., 1_200_000., 0., -10.])
+            .unwrap();
+        let data: Vec<f32> = (0..256).map(|i| (i as f32 - 50.) * factor).collect();
+        ds.rasterband(1)
+            .unwrap()
+            .write((0, 0), (16, 16), &mut Buffer::new((16, 16), data))
+            .unwrap();
+        ds.close().unwrap();
+    }
+
     /// The RGB fixture's side, in pixels; it covers 0°–32° E and N.
     pub const RGB_SIDE: usize = 64;
 

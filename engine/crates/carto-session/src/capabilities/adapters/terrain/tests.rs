@@ -11,6 +11,8 @@ mod editor_preview;
 mod lineage;
 mod lineage_sequence;
 mod source_stop;
+// #318: replace, relink, conflicts and offline preparation.
+mod source_change;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};

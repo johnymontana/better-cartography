@@ -5,7 +5,17 @@ import SwiftUI
 
 struct TerrainImportSheet: View {
     let document: MapDocument
+    /// The terrain layer whose DEM this sheet replaces (#318); `nil` imports
+    /// a new layer. Replacing keeps the layer's grid, pipeline and settings,
+    /// so only the source fields are shown.
+    var replacing: String? = nil
     let close: () -> Void
+    @State private var conflicts: TerrainSourceConflicts?
+    /// The source fields `conflicts` was listed for: Prepare needs a Check
+    /// of the source as it is now.
+    @State private var checkedSource: [String]?
+    @State private var accepted: Set<String> = []
+    @State private var preparedSource: PreparedTerrainSource?
     @State private var source = ""
     @State private var remote = false
     @State private var name = "Terrain"
@@ -39,17 +49,81 @@ struct TerrainImportSheet: View {
                                  band: band, assumeHorizontalCrs: crs.isEmpty ? nil : crs,
                                  assumeVerticalUnit: assumedUnit, attribution: "")
     }
+    /// What the conflict list depends on: the candidate source.
+    private var sourceConfiguration: [String] { [source, String(remote), band, sourceCRS, unit] }
     private var canPrepare: Bool {
-        sourceSpec != nil && !processingCRS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if replacing != nil {
+            return sourceSpec != nil && !remote && conflicts != nil && checkedSource == sourceConfiguration
+        }
+        return sourceSpec != nil && !processingCRS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (Double(resolution) ?? 0) > 0 && (Double(mapScale) ?? 0) > 0
     }
     private var configuration: [String] {
-        [source, String(remote), band, sourceCRS, unit, processingCRS, resolution, mapScale, String(managed)]
+        [source, String(remote), band, sourceCRS, unit, processingCRS, resolution, mapScale, String(managed),
+         accepted.sorted().joined(separator: ",")]
+    }
+    private var title: String {
+        guard let replacing else { return "Import Terrain" }
+        let name = document.state.layers.first { $0.id == replacing }?.name ?? "terrain"
+        return "Replace DEM of “\(name)”"
     }
 
     var body: some View {
+        if replacing != nil { replacementBody } else { importBody }
+    }
+
+    /// Replace DEM (#318): the new source only; the layer's processing grid,
+    /// pipeline and settings carry over. The engine lists the conflicts;
+    /// each blocking one needs its own Accept toggle before Replace.
+    private var replacementBody: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Import Terrain").font(.headline)
+            Text(title).font(.headline)
+            Form {
+                HStack {
+                    TextField("Elevation file", text: candidate($source))
+                    Button("Choose…", action: chooseFile)
+                }
+                TextField("Band", text: candidate($band))
+                TextField("Source CRS override", text: candidate($sourceCRS), prompt: Text("Use detected CRS"))
+                Picker("Height units", selection: candidate($unit)) {
+                    Text("Use detected units").tag("detected")
+                    Text("Metres").tag("metres")
+                    Text("International feet").tag("feet")
+                    Text("US survey feet").tag("surveyFeet")
+                }
+                Toggle("Copy elevation into map", isOn: configured($managed))
+            }.disabled(request.isLoading)
+            Text("The new DEM is prepared on this layer's processing grid. Relief settings, tone, tint, masks and the map scale are kept; generated contours stay as they are.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let conflicts { TerrainConflictList(conflicts: conflicts, accepted: configured($accepted)) }
+            else if sourceSpec != nil {
+                Text("Check the new DEM to see what it changes before preparing it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let preparedSource {
+                let summary = preparedSource.summary()
+                Text("Ready: \(summary.sourceCount) source(s) on the \(summary.width ?? 0) × \(summary.height ?? 0) grid")
+                    .font(.callout)
+                ForEach(summary.diagnostics, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+            }
+            if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+            HStack {
+                if request.isLoading { ProgressView().controlSize(.small); Text(operationName) }
+                Spacer()
+                Button("Cancel") { invalidate(); close() }.keyboardShortcut(.cancelAction)
+                Button("Check", action: checkConflicts).disabled(sourceSpec == nil || request.isLoading)
+                Button("Prepare", action: prepareReplacement).disabled(!canPrepare || request.isLoading)
+                Button("Replace", action: replace).keyboardShortcut(.defaultAction)
+                    .disabled(preparedSource == nil || request.isLoading)
+            }
+        }
+        .padding(24).frame(width: 590)
+        .onDisappear { invalidate() }
+    }
+
+    private var importBody: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.headline)
             Form {
                 Picker("Source", selection: configured($remote)) {
                     Text("Local file").tag(false)
@@ -121,19 +195,106 @@ struct TerrainImportSheet: View {
             binding.wrappedValue = value
         })
     }
+    /// A binding for a field of the candidate source: changing it also
+    /// drops the conflict list and every acceptance, which were for the
+    /// previous source, so a new source is checked before it is prepared.
+    private func candidate<T: Equatable>(_ binding: Binding<T>) -> Binding<T> {
+        Binding(get: { binding.wrappedValue }, set: { value in
+            guard value != binding.wrappedValue else { return }
+            sourceChanged()
+            binding.wrappedValue = value
+        })
+    }
+    private func sourceChanged() {
+        invalidate()
+        conflicts = nil
+        checkedSource = nil
+        accepted = []
+    }
     private func chooseFile() {
         let panel = NSOpenPanel()
         panel.title = "Choose Elevation Data"
         panel.message = "Choose a numeric GeoTIFF or VRT elevation source."
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        invalidate()
+        sourceChanged()
         source = url.path
         name = url.deletingPathExtension().lastPathComponent
+        if replacing != nil { checkConflicts() }
     }
     private func invalidate() {
         control?.cancel(); control = nil
         request.cancel(); prepared = nil; preparedConfiguration = nil; info = nil; error = nil
+        preparedSource = nil
+    }
+    private func checkConflicts() {
+        guard let replacing, let sourceSpec else { return }
+        do {
+            let json = try document.engine.terrainSourceConflictsForSpecs(layerId: replacing, sources: [sourceSpec])
+            let listed = try CatalogJSON.decode(TerrainSourceConflicts.self, from: json)
+            // Keep only acceptances of blocking conflicts this source has.
+            let blocking = Set(listed.conflicts.filter(\.blocking).map(\.code))
+            if !accepted.isSubset(of: blocking) { invalidate() }
+            accepted.formIntersection(blocking)
+            conflicts = listed
+            checkedSource = sourceConfiguration
+            error = nil
+        } catch {
+            conflicts = nil
+            checkedSource = nil
+            self.error = CatalogText.message(error)
+        }
+    }
+    private func prepareReplacement() {
+        guard let replacing, let sourceSpec, canPrepare else { return }
+        invalidate()
+        checkConflicts()
+        // Only what the user accepted on the list now shown for this source.
+        guard conflicts != nil, checkedSource == sourceConfiguration else { return }
+        let accept = Array(accepted).sorted()
+        do {
+            let control = try TerrainOperationControl()
+            self.control = control
+            guard document.terrainRequests.register(request) else { return }
+            let admission = try document.beginNativeEngineEdit()
+            try document.engine.setTerrainWritable(writable: !document.isLocked)
+            let operation = try document.engine.beginTerrainSourceReplacement(
+                layerId: replacing,
+                options: TerrainReplacementOptions(sources: [sourceSpec], fromLayerId: nil,
+                                                   copyIntoMap: managed, accept: accept),
+                control: control)
+            let capturedConfiguration = configuration
+            operationName = "Preparing the new elevation…"
+            request.start(nativeAdmission: admission, cancelPreparation: { control.cancel() }, prepare: {
+                try operation.prepare()
+            }, apply: { result in
+                guard configuration == capturedConfiguration else { return }
+                preparedSource = result
+                preparedConfiguration = capturedConfiguration
+            }, failure: { error = CatalogText.message($0) })
+        } catch {
+            admissionFailed(error)
+        }
+    }
+    private func admissionFailed(_ error: Error) {
+        self.error = CatalogText.message(error)
+    }
+    private func replace() {
+        guard let preparedSource, !document.terrainRequests.isClosed else { return }
+        guard preparedConfiguration == configuration else {
+            invalidate()
+            error = "The settings changed. Prepare the new elevation again."
+            return
+        }
+        do {
+            let admission = try document.beginNativeEngineEdit()
+            defer { admission.finish() }
+            try document.engine.setTerrainWritable(writable: !document.isLocked)
+            let layer = try document.engine.commitPreparedTerrainSource(prepared: preparedSource)
+            document.registerEngineUndo(actionName: "Replace DEM of “\(layer.name)”")
+            document.changed()
+            close()
+        } catch { self.preparedSource = nil; self.error = CatalogText.message(error) }
     }
     private func inspect() {
         guard let sourceSpec else { return }

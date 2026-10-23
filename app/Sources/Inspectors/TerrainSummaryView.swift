@@ -38,6 +38,8 @@ struct TerrainSummaryView: View {
                 Button("Terrain Settings…") { document.showTerrainSettings(layerID: id) }
                 Button("Generate Contours…") { document.showContourGeneration(layerID: id) }
                 Button("Generate Class Polygons…") { document.showTerrainClassGeneration(layerID: id) }
+                Divider()
+                TerrainSourceSection(document: document, layerID: id)
             }
             .padding(12)
             .onChange(of: state.refreshGeneration, initial: true) {

@@ -1046,6 +1046,13 @@ const SAFE_JOBS: &[&str] = &[
     // staging) and publishes the group through one History commit; Download
     // approval is still required.
     "catalog.recipe.run",
+    // #318 prepares through terrain.layer.import's registered snapshot (read
+    // cancellation, private store) and publishes one History step; the
+    // offline job registers its read cancellation and checks Stop at every
+    // stage and byte. Download approval is still required for the network.
+    "terrain.source.set",
+    "terrain.source_link.set",
+    "terrain.offline.run",
 ];
 
 #[cfg(test)]

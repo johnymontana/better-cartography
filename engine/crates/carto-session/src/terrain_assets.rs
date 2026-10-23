@@ -454,7 +454,11 @@ impl TerrainAssetStore {
                     .ok_or_else(|| fail("linked terrain path is not UTF-8"))?
                     .to_owned();
             }
-            if ownership == TerrainSourceOwnership::ManagedCopy {
+            // A managed source already is a copy in the package (#318: a
+            // relink or offline preparation keeps a layer's managed sources).
+            if ownership == TerrainSourceOwnership::ManagedCopy
+                && !matches!(source.location, TerrainLocation::Managed { .. })
+            {
                 let TerrainLocation::LinkedFile { path } = &source.location else {
                     return Err(fail(
                         "Copy into map currently requires a local numeric TIFF; keep remote/VRT sources linked",

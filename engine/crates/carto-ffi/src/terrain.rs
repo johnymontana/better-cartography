@@ -82,7 +82,7 @@ pub struct TerrainSourceSpec {
     pub attribution: String,
 }
 impl TerrainSourceSpec {
-    fn into_request(self) -> core::TerrainSourceRequest {
+    pub(crate) fn into_request(self) -> core::TerrainSourceRequest {
         let mut selection = None;
         let location = match self.location {
             TerrainSourceLocationSpec::LinkedFile { path } => {
@@ -273,7 +273,10 @@ pub struct TerrainSummarySpec {
     pub diagnostics: Vec<String>,
 }
 impl TerrainSummarySpec {
-    fn from_document(document: &core::TerrainDocument, mut diagnostics: Vec<String>) -> Self {
+    pub(crate) fn from_document(
+        document: &core::TerrainDocument,
+        mut diagnostics: Vec<String>,
+    ) -> Self {
         let grid = document
             .processing
             .as_ref()

@@ -143,12 +143,78 @@ struct CatalogOfflineOutcome: Codable, Equatable, Sendable {
     var coveredArea: CatalogGeographicBounds?
 }
 
+/// `terrain.offline.run`'s result (`TerrainOfflineOutcome`, #318), in
+/// `JobRecord.resultJson`.
+struct TerrainOfflineOutcome: Codable, Equatable, Sendable {
+    struct Materialised: Codable, Equatable, Sendable {
+        var location: String
+        var path: String
+        var sha256: String
+        var bytes: UInt64
+    }
+    var jobId: String
+    var layerId: String
+    var materialised: [Materialised]
+    var requestedArea: CatalogGeographicBounds
+    var coveredArea: CatalogGeographicBounds
+    var bytes: UInt64
+    var encoding: String
+}
+
 // MARK: Text
 
 /// The offline rows' text, from the engine's report and job records: pure,
 /// so tests check it without a view. Every reason is the engine's.
 enum LayerOfflineText {
     static let operationID = "catalog.offline.run"
+
+    /// The job a section follows: a catalog layer's pinning (#359) or a
+    /// remote terrain layer's copy into the map (#318).
+    static func operationID(for operation: LayerOfflineModel.Operation) -> String {
+        switch operation {
+        case .catalog: operationID
+        case .terrain: "terrain.offline.run"
+        }
+    }
+
+    /// Whether Prepare Offline has anything to do for a remote terrain
+    /// layer: its readiness says it needs the network.
+    static func canPrepareTerrain(_ r: CatalogLayerOfflineReadiness) -> Bool {
+        if case .needsNetwork = r.state { return r.kind == "terrain" }
+        return false
+    }
+
+    /// The terrain job's stage line while it runs.
+    static func terrainStage(_ record: JobRecord) -> String {
+        if record.state == .cancelling || record.cancelRequested { return "Cancelling · nothing is copied" }
+        guard let p = record.progress else { return "Waiting to start" }
+        switch p.stage {
+        case "resolve_assets": return "Checking the remote elevation"
+        case "download":
+            let total = p.total.map(NetworkJobPresentation.bytes) ?? "an unknown size"
+            return "Downloading · \(NetworkJobPresentation.bytes(p.done)) of \(total)"
+        case "verify": return "Verifying the elevation"
+        case "materialise": return "Copying into the map"
+        case "commit": return "Adding to the map"
+        default: return p.stage
+        }
+    }
+
+    /// The outcome of a finished terrain job.
+    static func terrainOutcome(_ record: JobRecord) -> String {
+        switch record.state {
+        case .completed:
+            guard let json = record.resultJson,
+                  let o = try? CatalogJSON.decode(TerrainOfflineOutcome.self, from: json) else {
+                return "Prepared"
+            }
+            let files = o.materialised.count == 1 ? "1 file" : "\(o.materialised.count) files"
+            return "Copied \(files) into the map · \(CatalogText.bytes(o.bytes)) downloaded · covers \(area(o.coveredArea))"
+        case .cancelled: return "Cancelled · nothing was copied"
+        case .failed, .unknownEffect: return record.diagnostic ?? "Failed · nothing was copied"
+        default: return terrainStage(record)
+        }
+    }
 
     /// `9.9–10.1° E, 49.9–50.1° N`.
     static func area(_ b: CatalogGeographicBounds) -> String {
@@ -261,6 +327,10 @@ enum LayerOfflineText {
 /// registry. No preparation logic lives here.
 @MainActor @Observable
 final class LayerOfflineModel {
+    /// Which job the model follows and starts.
+    enum Operation: Sendable { case catalog, terrain }
+
+    let operation: Operation
     private(set) var live: JobRecord?
     private(set) var last: JobRecord?
     /// The engine's refusal of the last Prepare Offline, until the next
@@ -275,14 +345,15 @@ final class LayerOfflineModel {
     @ObservationIgnored private var sequences: [String: UInt64] = [:]
     @ObservationIgnored private var ended: Set<String> = []
 
-    init(document: MapDocument, layerID: String) {
+    init(document: MapDocument, layerID: String, operation: Operation = .catalog) {
         self.document = document
         self.layerID = layerID
+        self.operation = operation
     }
 
     func attach() {
         guard let document, subscription == nil, let bridge = document.agentJobBridge else { return }
-        let relay = Relay { [weak self] sequence, record in
+        let relay = Relay(operationID: LayerOfflineText.operationID(for: operation)) { [weak self] sequence, record in
             Task { @MainActor in self?.observe(record, sequence: sequence) }
         }
         self.relay = relay
@@ -301,7 +372,10 @@ final class LayerOfflineModel {
     func prepare() {
         guard let document, live == nil else { return }
         do {
-            let id = try document.engine.catalogOfflineRun(layerId: layerID, idempotencyKey: nil)
+            let id = switch operation {
+            case .catalog: try document.engine.catalogOfflineRun(layerId: layerID, idempotencyKey: nil)
+            case .terrain: try document.engine.terrainOfflineRun(layerId: layerID, idempotencyKey: nil)
+            }
             refusal = nil
             started.insert(id)
             for record in document.engine.jobList() { observe(record) }
@@ -321,7 +395,7 @@ final class LayerOfflineModel {
     /// Apply `record` when it is this layer's preparation; never moves a job
     /// back from a terminal state.
     func observe(_ record: JobRecord, sequence: UInt64? = nil) {
-        guard record.operationId == LayerOfflineText.operationID,
+        guard record.operationId == LayerOfflineText.operationID(for: operation),
               !ended.contains(record.id), belongs(record) else { return }
         if let sequence {
             if let seen = sequences[record.id], seen >= sequence { return }
@@ -347,9 +421,12 @@ final class LayerOfflineModel {
     /// layer (started by the assistant or another row), by layer id: two
     /// layers of one name or a rename never cross jobs.
     private func belongs(_ record: JobRecord) -> Bool {
-        if let json = record.resultJson,
-           let outcome = try? CatalogJSON.decode(CatalogOfflineOutcome.self, from: json) {
-            return outcome.layerId == layerID
+        if let json = record.resultJson {
+            let layer: String? = switch operation {
+            case .catalog: (try? CatalogJSON.decode(CatalogOfflineOutcome.self, from: json))?.layerId
+            case .terrain: (try? CatalogJSON.decode(TerrainOfflineOutcome.self, from: json))?.layerId
+            }
+            if let layer { return layer == layerID }
         }
         if started.contains(record.id) { return true }
         if let known = layers[record.id] { return known == layerID }
@@ -363,10 +440,14 @@ final class LayerOfflineModel {
     @ObservationIgnored private var layers: [String: String] = [:]
 
     private final class Relay: JobObserver, Sendable {
+        let operationID: String
         let forward: @Sendable (UInt64, JobRecord) -> Void
-        init(_ forward: @escaping @Sendable (UInt64, JobRecord) -> Void) { self.forward = forward }
+        init(operationID: String, _ forward: @escaping @Sendable (UInt64, JobRecord) -> Void) {
+            self.operationID = operationID
+            self.forward = forward
+        }
         func jobChanged(event: JobEvent) {
-            guard event.job.operationId == LayerOfflineText.operationID else { return }
+            guard event.job.operationId == operationID else { return }
             forward(event.sequence, event.job)
         }
     }
@@ -382,6 +463,9 @@ final class LayerOfflineModel {
 struct LayerOfflineSection: View {
     let document: MapDocument
     let layerID: String
+    /// `.terrain` in a terrain layer's Data tab (#318): Prepare Offline
+    /// copies its remote DEM into the map.
+    var operation: LayerOfflineModel.Operation = .catalog
 
     @State private var model: LayerOfflineModel?
     @State private var report: CatalogLayerOfflineReadiness?
@@ -402,9 +486,9 @@ struct LayerOfflineSection: View {
         }
         .task(id: key) {
             // The section is reused when another layer is selected.
-            if model?.layerID != layerID {
+            if model?.layerID != layerID || model?.operation != operation {
                 model?.detach()
-                model = LayerOfflineModel(document: document, layerID: layerID)
+                model = LayerOfflineModel(document: document, layerID: layerID, operation: operation)
             }
             model?.attach()
             model?.clearRefusal()
@@ -439,9 +523,36 @@ struct LayerOfflineSection: View {
             Label(line, systemImage: "exclamationmark.circle")
                 .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
         }
-        if LayerOfflineText.sourceFiles(r) != nil {
+        if operation == .catalog, LayerOfflineText.sourceFiles(r) != nil {
+            job(r)
+        } else if operation == .terrain,
+                  LayerOfflineText.canPrepareTerrain(r) || model?.live != nil || model?.last != nil {
             job(r)
         }
+    }
+
+    private func canPrepare(_ r: CatalogLayerOfflineReadiness) -> Bool {
+        switch operation {
+        case .catalog: LayerOfflineText.canPrepare(r)
+        case .terrain: LayerOfflineText.canPrepareTerrain(r)
+        }
+    }
+
+    private func prepareHelp(_ r: CatalogLayerOfflineReadiness) -> String {
+        switch (operation, canPrepare(r)) {
+        case (.catalog, true): "Download and pin this layer's source files into the project"
+        case (.catalog, false): "Nothing to pin"
+        case (.terrain, true): "Download the elevation this layer's grid needs into the map"
+        case (.terrain, false): "The elevation is already on this Mac"
+        }
+    }
+
+    private func stage(_ record: JobRecord) -> String {
+        operation == .terrain ? LayerOfflineText.terrainStage(record) : LayerOfflineText.stage(record)
+    }
+
+    private func outcome(_ record: JobRecord) -> String {
+        operation == .terrain ? LayerOfflineText.terrainOutcome(record) : LayerOfflineText.outcome(record)
     }
 
     @ViewBuilder private func job(_ r: CatalogLayerOfflineReadiness) -> some View {
@@ -449,7 +560,7 @@ struct LayerOfflineSection: View {
         if let live {
             HStack {
                 ProgressView(value: fraction(live)) {
-                    Text(LayerOfflineText.stage(live)).font(.caption).monospacedDigit()
+                    Text(stage(live)).font(.caption).monospacedDigit()
                 }
                 Button("Cancel") { model?.cancel() }
                     .controlSize(.small)
@@ -463,17 +574,15 @@ struct LayerOfflineSection: View {
             }
             HStack {
                 if let last = model?.last, model?.refusal == nil {
-                    Text(LayerOfflineText.outcome(last)).font(.caption)
+                    Text(outcome(last)).font(.caption)
                         .foregroundStyle(last.state == .completed ? Color.secondary : Color.red)
                         .textSelection(.enabled)
                 }
                 Spacer()
                 Button("Prepare Offline") { model?.prepare() }
                 .controlSize(.small)
-                .disabled(!LayerOfflineText.canPrepare(r))
-                .help(LayerOfflineText.canPrepare(r)
-                      ? "Download and pin this layer's source files into the project"
-                      : "Nothing to pin")
+                .disabled(!canPrepare(r))
+                .help(prepareHelp(r))
             }
         }
     }

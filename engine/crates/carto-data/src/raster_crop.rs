@@ -81,8 +81,23 @@ pub fn grid_facts(path: &Path) -> Result<GridFacts, DataError> {
 /// processing reads neighbours), then clamped to the source. The source's
 /// CRS, geotransform phase and nodata are kept; rows are read in strips.
 /// A rotated geotransform or a window outside the source is refused.
+/// Band 1 is copied; see [`crop_band_geotiff`] for another.
 pub fn crop_lonlat_geotiff(
     src: &Path,
+    bounds: Bbox,
+    margin_px: u32,
+    dst: &Path,
+) -> Result<CropInfo, DataError> {
+    crop_band_geotiff(src, 1, bounds, margin_px, dst)
+}
+
+/// [`crop_lonlat_geotiff`] of the one-based source band `band`, written as
+/// the copy's only band. The band's raw values are copied unchanged with
+/// its nodata, unit, scale and offset, so `raw * scale + offset` is the
+/// same height in the copy as in the source.
+pub fn crop_band_geotiff(
+    src: &Path,
+    band: u32,
     bounds: Bbox,
     margin_px: u32,
     dst: &Path,
@@ -93,8 +108,11 @@ pub fn crop_lonlat_geotiff(
         message,
     };
     let source = Dataset::open(src).map_err(|e| fail(e.to_string()))?;
-    if source.raster_count() < 1 {
-        return Err(fail("no raster band".into()));
+    if band < 1 || band as usize > source.raster_count() {
+        return Err(fail(format!(
+            "no band {band} (the raster has {})",
+            source.raster_count()
+        )));
     }
     let gt = source
         .geo_transform()
@@ -127,9 +145,10 @@ pub fn crop_lonlat_geotiff(
     let (w, h) = ((c1 - c0) as usize, (r1 - r0) as usize);
     let origin = [gt[0] + c0 as f64 * dx, gt[3] + r0 as f64 * dy];
 
-    let band = source.rasterband(1)?;
+    let band = source.rasterband(band as usize)?;
     let nodata = band.no_data_value();
     let unit = band.unit();
+    let (scale, offset) = (band.scale(), band.offset());
     let driver = DriverManager::get_driver_by_name("GTiff")?;
     let options = RasterCreationOptions::from_iter([
         "TILED=YES",
@@ -144,6 +163,12 @@ pub fn crop_lonlat_geotiff(
         let mut target = out.rasterband(1)?;
         if let Some(nodata) = nodata {
             target.set_no_data_value(Some(nodata))?;
+        }
+        if let Some(scale) = scale.filter(|s| *s != 1.0) {
+            target.set_scale(scale)?;
+        }
+        if let Some(offset) = offset.filter(|o| *o != 0.0) {
+            target.set_offset(offset)?;
         }
         if !unit.is_empty()
             && let Ok(unit) = std::ffi::CString::new(unit)
@@ -265,5 +290,54 @@ mod tests {
         // One outside it is refused.
         let away = Bbox::new(x0 + 1.0, y0, x0 + 2.0, y0 + 1.0);
         assert!(crop_lonlat_geotiff(&src, away, 2, &dir.path().join("away.tif")).is_err());
+    }
+
+    /// A second, scaled Int16 band is cropped as the copy's only band with
+    /// its raw values, scale, offset and nodata, so heights are unchanged.
+    #[test]
+    fn band_crop_keeps_the_chosen_band_and_its_scale_and_offset() {
+        crate::raster::configure_gdal();
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("two.tif");
+        {
+            let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+            let mut ds = driver
+                .create_with_band_type::<i16, _>(&src, 8, 8, 2)
+                .unwrap();
+            ds.set_geo_transform(&[100.0, 10.0, 0.0, 200.0, 0.0, -10.0])
+                .unwrap();
+            let srs = gdal::spatial_ref::SpatialRef::from_epsg(2056).unwrap();
+            ds.set_spatial_ref(&srs).unwrap();
+            let mut first = ds.rasterband(1).unwrap();
+            let mut zeros = Buffer::new((8, 8), vec![0i16; 64]);
+            first.write((0, 0), (8, 8), &mut zeros).unwrap();
+            let mut second = ds.rasterband(2).unwrap();
+            let values: Vec<i16> = (0..64).map(|v| v * 10 - 5).collect();
+            let mut data = Buffer::new((8, 8), values);
+            second.write((0, 0), (8, 8), &mut data).unwrap();
+            second.set_scale(0.1).unwrap();
+            second.set_offset(500.0).unwrap();
+            second.set_no_data_value(Some(-32768.0)).unwrap();
+        }
+        let dst = dir.path().join("crop.tif");
+        // Columns 2..5, rows 1..4 with no margin.
+        let bounds = Bbox::new(121.0, 161.0, 149.0, 189.0);
+        let info = crop_band_geotiff(&src, 2, bounds, 0, &dst).unwrap();
+        assert_eq!(info.size, [3, 3]);
+        let out = Dataset::open(&dst).unwrap();
+        assert_eq!(out.raster_count(), 1);
+        let band = out.rasterband(1).unwrap();
+        assert_eq!(band.scale(), Some(0.1));
+        assert_eq!(band.offset(), Some(500.0));
+        assert_eq!(band.no_data_value(), Some(-32768.0));
+        let got = band.read_as::<f32>((0, 0), (3, 3), (3, 3), None).unwrap();
+        let want: Vec<f32> = [1, 2, 3]
+            .iter()
+            .flat_map(|r| (2..5).map(move |c| ((r * 8 + c) * 10 - 5) as f32))
+            .collect();
+        assert_eq!(got.data(), want.as_slice());
+        // A band the raster lacks is refused.
+        assert!(crop_band_geotiff(&src, 3, bounds, 0, &dir.path().join("x.tif")).is_err());
+        assert!(crop_band_geotiff(&src, 0, bounds, 0, &dir.path().join("x.tif")).is_err());
     }
 }

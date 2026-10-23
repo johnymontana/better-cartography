@@ -12034,7 +12034,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "job",
-      "summary": "Terrain v2: prepare remote terrain sources for offline use automatically; not in this build.",
+      "summary": "Prepare a remote terrain layer (an HTTPS COG or a Terrarium/Mapbox tile template) for offline use: the part of its DEM its processing grid needs is downloaded (stages resolve_assets, download, verify, materialise, commit), cropped on whole pixels or mosaicked, and copied into the map as a managed source on the same grid; pipeline and settings are kept. No credential is sent or recorded. Cancel or any failure (404, a changed file, the size cap, a timeout) copies nothing. One Undo step “Prepare “<name>” Offline”; catalog.offline.describe then reports the layer offline. A layer without a remote source is validation_error unsupported.",
       "arguments": [
         {
           "name": "layer_id",
@@ -12046,23 +12046,47 @@
       ],
       "result": {
         "type": "object",
-        "shape": "Nothing; success or an error."
+        "shape": "TerrainOfflineOutcome {job_id, layer_id, materialised: [{location, path (assets/terrain/<sha256>.tif), sha256, bytes}], requested_area (the grid's lon/lat envelope), covered_area (the copied pixels' lon/lat envelope), bytes, encoding: geotiff|terrarium|mapbox_terrain_rgb}; a replayed idempotency key returns the recorded job."
       },
       "availability": {
-        "state": "unavailable",
-        "milestone": "M4 #318"
+        "state": "implemented"
       },
-      "effect": "file_overwrite",
-      "prerequisites": [],
+      "effect": "download",
+      "prerequisites": [
+        "open_document",
+        "terrain_layer",
+        "terrain_writable",
+        "unlocked",
+        "network"
+      ],
       "cancellable": true,
-      "undoable": false,
-      "owner": "#477",
-      "tests": [],
+      "undoable": true,
+      "owner": "#318",
+      "tests": [
+        "terrain_offline_run_is_a_download_job_the_policy_gates",
+        "prepare_offline_copies_a_remote_dem_and_the_reopened_package_renders",
+        "cancel_at_each_terrain_offline_stage_commits_nothing",
+        "terrain_offline_refuses_local_layers_and_stale_documents",
+        "prepare_offline_mosaics_terrarium_tiles",
+        "terrain_offline_ffi_runs_off_lock"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
-        "native": []
+        "session": [
+          "Session.begin_terrain_offline",
+          "Session.commit_terrain_offline",
+          "Session.run_terrain_offline",
+          "Session.cancel_terrain_offline_preparations"
+        ],
+        "ffi": [
+          "Engine.terrain_offline_run"
+        ],
+        "cli": [
+          "terrain source offline"
+        ],
+        "native": [
+          "LayerOfflineModel",
+          "TerrainSourceSection"
+        ]
       }
     },
     {
@@ -13288,10 +13312,10 @@
     },
     {
       "id": "terrain.source.set",
-      "version": 1,
+      "version": 2,
       "domain": "terrain",
-      "kind": "action",
-      "summary": "Terrain v2: replace a terrain layer's elevation source, keeping its pipeline; not in this build.",
+      "kind": "job",
+      "summary": "Replace a terrain layer's DEM with new local sources, or with another terrain layer's delivered sources (from_layer_id: a catalog acquisition's terrain, its source record taken with it), keeping the pipeline (relief, tone, tint, masks), processing grid, preprocessing and map scale; generated contours and class layers stay and keep their lineage (not regenerated). The new sources are prepared by the terrain.layer.import preparation on the layer's own grid. Blocking conflicts (terrain.source_conflict.list: crs_differs, vertical_unit_differs, resolution_coarser, coverage_incomplete: the candidate misses part of the grid the current DEM covers) refuse the call (validation_error conflict at /sources, the message naming {\"codes\": [...]}) unless each is in accept. Retouch preservation is a no-op until #317. A remote source is validation_error enum at /sources (add it with terrain.layer_url.import, prepare it offline, then use from_layer_id). One Undo step “Replace DEM of “<name>””. Runs inline as one import job; Cancel commits nothing.",
       "arguments": [
         {
           "name": "layer_id",
@@ -13299,26 +13323,101 @@
           "unit": "none",
           "required": true,
           "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "sources",
+          "type": "array",
+          "of": {
+            "type": "object",
+            "shape": "TerrainSourceRequest as terrain.source.describe takes it; location linked_file or managed"
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "The new local sources, mosaicked in order; exactly one of sources and from_layer_id."
+        },
+        {
+          "name": "from_layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": false,
+          "doc": "Another terrain layer whose local sources (and source record) replace this layer's."
+        },
+        {
+          "name": "copy_into_map",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Copy linked sources into the map (default true) rather than linking them."
+        },
+        {
+          "name": "accept",
+          "type": "array",
+          "of": {
+            "type": "enum",
+            "values": [
+              "crs_differs",
+              "vertical_unit_differs",
+              "resolution_coarser",
+              "coverage_incomplete"
+            ]
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "The blocking conflicts to replace the DEM despite."
         }
       ],
       "result": {
-        "type": "boolean"
+        "type": "object",
+        "shape": "{job_id, layer (the layer's row of layer.tree.list), warnings: [string], conflicts: TerrainSourceConflicts as terrain.source_conflict.list returns it, source_count}; a replayed idempotency key returns the job record."
       },
       "availability": {
-        "state": "unavailable",
-        "milestone": "M4 #318"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
-      "prerequisites": [],
-      "cancellable": false,
+      "prerequisites": [
+        "open_document",
+        "terrain_layer",
+        "terrain_writable",
+        "unlocked",
+        "file_read"
+      ],
+      "cancellable": true,
       "undoable": true,
-      "owner": "#477",
-      "tests": [],
+      "owner": "#318",
+      "tests": [
+        "terrain_source_set_matches_session",
+        "replace_keeps_pipeline_settings_and_contours_and_undo_restores_the_source",
+        "crs_conflict_blocks_until_accepted",
+        "accepted_crs_conflict_replaces_through_the_m2_preparation",
+        "replacement_needs_one_local_candidate",
+        "replace_from_another_layer_takes_its_sources_and_record",
+        "terrain_source_applies_undoes_and_redoes_document_and_record",
+        "terrain_source_refuses_a_stale_document",
+        "terrain_source_refuses_a_stale_record",
+        "terrain_source_refuses_a_layer_that_is_not_terrain",
+        "terrain_cli_source_set_conflicts_and_relink_save_once"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
-        "native": []
+        "session": [
+          "Session.begin_terrain_source_replacement",
+          "Session.commit_terrain_source_replacement",
+          "Session.run_terrain_source_replacement"
+        ],
+        "ffi": [
+          "Engine.begin_terrain_source_replacement",
+          "TerrainSourceOperation.prepare",
+          "TerrainSourceOperation.job_id",
+          "PreparedTerrainSource.summary",
+          "PreparedTerrainSource.conflicts_json",
+          "Engine.commit_prepared_terrain_source"
+        ],
+        "cli": [
+          "terrain source set"
+        ],
+        "native": [
+          "MapDocument.replaceTerrainSource",
+          "TerrainSourceSection"
+        ]
       }
     },
     {
@@ -13392,7 +13491,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "inspect",
-      "summary": "Terrain v2: review conflicts between recorded and current source revisions; not in this build.",
+      "summary": "What replacing a terrain layer's DEM with candidate sources would conflict with, and what stands already: crs_differs, vertical_unit_differs, resolution_coarser (a candidate pixel larger than the grid's cell) and coverage_incomplete (the candidate does not cover the part of the processing grid the current DEM covers, one candidate pixel of slack; a grid fitted to whole cells may overhang its own DEM) block terrain.source.set until accepted; derived_layers (generated contours/classes whose lineage names the current sources) and linked_file_missing are informational. Reads local files only (a remote candidate is validation_error enum at /sources); changes nothing. Retouch: none in this build (#317).",
       "arguments": [
         {
           "name": "layer_id",
@@ -13400,35 +13499,62 @@
           "unit": "none",
           "required": true,
           "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "sources",
+          "type": "array",
+          "of": {
+            "type": "object",
+            "shape": "TerrainSourceRequest as terrain.source.describe takes it; location linked_file or managed"
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "A candidate replacement; without it only the standing conflicts are listed."
         }
       ],
       "result": {
         "type": "object",
-        "shape": "Conflicts."
+        "shape": "TerrainSourceConflicts {layer_id, layer_name, recorded: {crs, vertical_unit, pixel_size_m|null, extent: [minx,miny,maxx,maxy]|null, locations: [string], location_kinds: [linked_file|managed|https|terrain_tiles|legacy_raster]}, candidate: same shape|null, conflicts: [{code, blocking, reason, detail}], blocking, retouch: \"none in this build (#317)\"}."
       },
       "availability": {
-        "state": "unavailable",
-        "milestone": "M4 #318"
+        "state": "implemented"
       },
       "effect": "inspect",
-      "prerequisites": [],
+      "prerequisites": [
+        "open_document",
+        "terrain_layer",
+        "file_read"
+      ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#477",
-      "tests": [],
+      "owner": "#318",
+      "tests": [
+        "terrain_source_conflict_list_matches_session",
+        "crs_conflict_blocks_until_accepted",
+        "terrain_cli_source_set_conflicts_and_relink_save_once"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
-        "native": []
+        "session": [
+          "Session.terrain_source_conflicts"
+        ],
+        "ffi": [
+          "Engine.terrain_source_conflicts",
+          "Engine.terrain_source_conflicts_for_specs"
+        ],
+        "cli": [
+          "terrain source conflicts"
+        ],
+        "native": [
+          "TerrainImportSheet"
+        ]
       }
     },
     {
       "id": "terrain.source_link.set",
-      "version": 1,
+      "version": 2,
       "domain": "terrain",
-      "kind": "action",
-      "summary": "Terrain v2: relink a moved or changed linked source; not in this build.",
+      "kind": "job",
+      "summary": "Relink a terrain layer's source to a moved file (mode linked, path: a file whose SHA-256 equals the recorded one), or copy a linked source into the map (mode managed). A file with other bytes is validation_error source_changed at /path and nothing changes: changed data is a new DEM, replace it with terrain.source.set. Pipeline, grid and settings are kept. One Undo step “Relink DEM of “<name>”” or “Copy DEM of “<name>” into map”. Runs inline as one import job.",
       "arguments": [
         {
           "name": "layer_id",
@@ -13436,26 +13562,73 @@
           "unit": "none",
           "required": true,
           "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "mode",
+          "type": "enum",
+          "values": [
+            "linked",
+            "managed"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "linked: link the file at path; managed: copy the linked file into the map."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": false,
+          "doc": "Required with mode linked: the file to link, with the recorded SHA-256."
+        },
+        {
+          "name": "source_index",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Which of the layer's sources (default 0), as terrain.layer.get lists them.",
+          "minimum": 0,
+          "maximum": 1023
         }
       ],
       "result": {
-        "type": "boolean"
+        "type": "object",
+        "shape": "{job_id, layer (the layer's row of layer.tree.list), warnings: [string]}; a replayed idempotency key returns the job record."
       },
       "availability": {
-        "state": "unavailable",
-        "milestone": "M4 #318"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
-      "prerequisites": [],
-      "cancellable": false,
+      "prerequisites": [
+        "open_document",
+        "terrain_layer",
+        "terrain_writable",
+        "unlocked",
+        "file_read"
+      ],
+      "cancellable": true,
       "undoable": true,
-      "owner": "#477",
-      "tests": [],
+      "owner": "#318",
+      "tests": [
+        "terrain_source_link_set_matches_session",
+        "relink_repairs_a_moved_file_and_refuses_changed_data",
+        "terrain_source_labels_name_the_operation",
+        "terrain_cli_source_set_conflicts_and_relink_save_once"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
-        "native": []
+        "session": [
+          "Session.begin_terrain_relink",
+          "Session.run_terrain_relink"
+        ],
+        "ffi": [
+          "Engine.begin_terrain_relink"
+        ],
+        "cli": [
+          "terrain source relink"
+        ],
+        "native": [
+          "MapDocument.relinkTerrainSource"
+        ]
       }
     },
     {

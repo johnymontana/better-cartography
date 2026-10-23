@@ -41,6 +41,9 @@ class MapDocument: DraftAwareDocument {
     nonisolated private let openingPublication = Mutex<DocumentFileIdentityRegistry.Publication?>(nil)
     @MainActor lazy var state = DocumentState()
     @MainActor lazy var terrainRequests = DocumentRequests()
+    /// Relink… and Copy into Map preparations by layer id (#318). Strong:
+    /// `terrainRequests` only tracks them weakly for cancel and close.
+    @MainActor var terrainSourceRequests: [String: MetadataRequest] = [:]
     /// Bounded UI presentation of reconciled receipts; never a history authority.
     @MainActor lazy var inspectorHistory = MapHistoryPresentation()
     /// Pushes the selection and view into the engine as host context (#323).

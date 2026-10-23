@@ -336,6 +336,15 @@ impl PreparedTerrainImport {
     pub fn warnings(&self) -> &[String] {
         &self.warnings
     }
+    /// The import's job, for a caller that ends it itself (#318's source
+    /// changes commit through [`Session::commit_terrain_source_change`]).
+    pub(crate) fn take_job(&mut self) -> Option<JobHandle> {
+        self.job.take()
+    }
+    /// Whether the import's read control was cancelled.
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.control.check_cancelled().is_err()
+    }
 }
 
 /// The shared local-only resolver, retained for callers configuring a snapshot.
@@ -972,6 +981,91 @@ impl Session {
             .into_iter()
             .find(|l| l.id == id.to_string())
             .ok_or_else(|| error("new terrain layer unavailable"))
+    }
+    /// Swap terrain layer `layer`'s sources and managed files for those of
+    /// `prepared` (#318: replace, relink, copy into the map, prepare
+    /// offline) as one Undo step named by `kind`, with the layer's source
+    /// record going from `old_source` to `new_source` in the same step. The
+    /// replacement is `expected` with only `sources` and `managed_files`
+    /// taken from the prepared document: pipeline, processing grid,
+    /// preprocessing, map scale and legacy notes carry over. Refused, with
+    /// nothing changed, when the document closed or was replaced, the layer
+    /// is locked or its terrain document is no longer `expected` (edits
+    /// elsewhere are kept). The caller ends any job itself. Returns the new
+    /// document.
+    pub(crate) fn commit_terrain_source_change(
+        &mut self,
+        prepared: PreparedTerrainImport,
+        layer: LayerId,
+        kind: carto_core::command::TerrainSourceChangeKind,
+        expected: TerrainDocument,
+        old_source: Option<carto_core::LayerSource>,
+        new_source: Option<carto_core::LayerSource>,
+    ) -> Result<TerrainDocument, SessionError> {
+        self.terrain_writable()?;
+        prepared.lifecycle.check()?;
+        prepared.control.check_cancelled()?;
+        if self.terrain_authoring.instance != prepared.instance
+            || !Arc::ptr_eq(&self.terrain_authoring.lifecycle, &prepared.lifecycle)
+        {
+            return Err(error("prepared terrain belongs to a different document"));
+        }
+        self.check_unlocked(layer)?;
+        let name = self
+            .project
+            .layer(layer)
+            .map(|l| l.name.clone())
+            .ok_or_else(|| SessionError::LayerNotFound(layer.to_string()))?;
+        if self.terrain_document(&layer.to_string())? != expected {
+            return Err(error(
+                "the terrain layer changed while its new source was prepared; prepare again",
+            ));
+        }
+        let mut replacement = expected.clone();
+        replacement.sources = prepared.document.sources.clone();
+        replacement.managed_files = prepared.document.managed_files.clone();
+        replacement.validate_storage().map_err(diagnostics)?;
+        let mut assets = Some(
+            self.terrain_assets
+                .prepare_adoption(&prepared._store, &replacement.managed_files)?,
+        );
+        let command = carto_core::command::SetTerrainSource::new(
+            layer,
+            kind,
+            expected,
+            replacement.clone(),
+            old_source,
+            new_source,
+        );
+        let current_assets = &mut self.terrain_assets;
+        let result = self.history.transaction_for_with_publication(
+            &mut self.project,
+            kind.label(&name),
+            None,
+            |h, p| {
+                h.execute(p, Box::new(command))?;
+                Ok::<_, SessionError>(())
+            },
+            || {
+                assets
+                    .take()
+                    .map(|assets| std::mem::replace(current_assets, assets))
+            },
+        );
+        if result.is_err()
+            && self
+                .terrain_document(&layer.to_string())
+                .is_ok_and(|d| d == replacement)
+            && let Some(assets) = assets.take()
+        {
+            // Keep a partial publication's referenced data recoverable.
+            self.terrain_assets = assets;
+        }
+        let (_, displaced_assets) = result?;
+        drop(displaced_assets);
+        drop(prepared);
+        self.invalidate_terrain_edits();
+        Ok(replacement)
     }
     pub fn apply_terrain_edit(&mut self, edit: TerrainEdit) -> Result<bool, SessionError> {
         let command = self.prepare_terrain_replacement(edit)?;
