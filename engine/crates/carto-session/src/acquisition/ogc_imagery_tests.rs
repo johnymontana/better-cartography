@@ -1228,3 +1228,143 @@ fn stored_rgba(s: &Session, id: &str, crs: &str) -> (carto_data::RasterInfo, Vec
         .unwrap();
     (info, window.bands)
 }
+
+/// The WMTS mosaic's georeferencing: every tile is `quadrant-256.png` (red
+/// where x < 96 and y < 160 in the tile, blue elsewhere), so each output
+/// pixel's colour says which tile pixel it came from. The GeoTIFF's
+/// geotransform must be the plan's window, and every pixel must be the
+/// tile pixel the matrix puts at its CRS position. In LV95 (EPSG:2056, the
+/// corner written east first) and in EPSG:4326, whose corner is written
+/// north first ("90 -180"): the runner's own corner swap is under test.
+#[test]
+fn wmts_mosaic_pixels_land_at_their_crs_position() {
+    struct Case {
+        crs: &'static str,
+        area: Bbox,
+        set: &'static str,
+        matrix: &'static str,
+        /// The matrix's top-left corner as x, y.
+        top_left: [f64; 2],
+        /// The window's first matrix pixel, column and row (literal).
+        px0: i64,
+        py0: i64,
+        size: (u32, u32),
+        row: u32,
+        cols: [u32; 2],
+    }
+    let cases = [
+        Case {
+            crs: "EPSG:2056",
+            area: lv95(),
+            set: "lv95",
+            matrix: "24",
+            top_left: [2_420_000.0, 1_350_000.0],
+            // (2600000 - 2420000) / 10 and (1350000 - 1200000) / 10.
+            px0: 18_000,
+            py0: 15_000,
+            size: (200, 100),
+            row: 58,
+            cols: [70, 71],
+        },
+        Case {
+            crs: "EPSG:4326",
+            area: Bbox::new(7.45, 46.85, 7.80, 46.95),
+            set: "EPSG4326",
+            matrix: "9",
+            top_left: [-180.0, 90.0],
+            // floor((7.45 + 180) / cell) and floor((90 - 46.95) / cell),
+            // cell = 545978.7734655447 × 0.00028 / METRES_PER_DEGREE.
+            px0: 136_496,
+            py0: 31_348,
+            size: (256, 73),
+            row: 122,
+            cols: [533, 534],
+        },
+    ];
+    let quadrant = read("ogc-imagery/quadrant-256.png");
+    for c in cases {
+        let server = FaultServer::start();
+        let (base, d) = serve_wmts(&server);
+        let (mut s, id) = planned_session(c.crs, c.area, d, "fx:relief", true);
+        let plan = plan_with(
+            &s,
+            &id,
+            OgcImageryRequest {
+                tile_matrix_set: Some(c.set.into()),
+                ..Default::default()
+            },
+        );
+        let i = plan.ogc_imagery.clone().unwrap();
+        assert_eq!(i.tile_matrix.as_deref(), Some(c.matrix), "{}", c.crs);
+        assert_eq!((i.width, i.height), c.size, "{}", c.crs);
+        let cell = i.pixel_size;
+        let [tlx, tly] = c.top_left;
+        let close = |a: f64, b: f64| (a - b).abs() <= cell * 1e-6;
+        assert!(close(i.extent[0], tlx + c.px0 as f64 * cell), "{}", c.crs);
+        assert!(close(i.extent[3], tly - c.py0 as f64 * cell), "{}", c.crs);
+        // Only the tiles the window touches answer: a runner that asks
+        // for others fails on a 404.
+        let template = format!(
+            "{base}/tile/{{Style}}/{{Time}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.png"
+        );
+        for col in c.cols[0]..=c.cols[1] {
+            let url = get_tile_url(&i, Some(&template), None, c.matrix, c.row, col).unwrap();
+            server.set_resource(&route(&url), png(quadrant.clone()));
+        }
+        let outcome = run(&mut s, plan).unwrap();
+        assert_eq!(
+            outcome.snapshot.completeness,
+            Completeness::Complete,
+            "{}",
+            c.crs
+        );
+        let (info, rgba) = stored_rgba(&s, &outcome.layer.id, c.crs);
+        assert_eq!(
+            info.geo_transform.unwrap(),
+            [i.extent[0], cell, 0.0, i.extent[3], 0.0, -cell],
+            "{}",
+            c.crs
+        );
+        assert_eq!(
+            (info.width, info.height),
+            (c.size.0 as usize, c.size.1 as usize)
+        );
+        // Every pixel is the tile pixel at its matrix position.
+        let (w, h) = (info.width, info.height);
+        for y in 0..h {
+            for x in 0..w {
+                let (mx, my) = (c.px0 + x as i64, c.py0 + y as i64);
+                let red = mx.rem_euclid(256) < 96 && my.rem_euclid(256) < 160;
+                let got = [rgba[0][y * w + x], rgba[2][y * w + x]];
+                let want = if red { [255.0, 0.0] } else { [0.0, 255.0] };
+                assert_eq!(got, want, "{}: pixel ({x}, {y})", c.crs);
+            }
+        }
+        // The colour edges at their CRS coordinates: the first tile's red
+        // ends at matrix column cols[0] × 256 + 96, the second tile's red
+        // starts at cols[1] × 256, and red ends at row × 256 + 160.
+        let gt = info.geo_transform.unwrap();
+        let first_blue = (0..w).find(|&x| rgba[0][x] == 0.0).unwrap();
+        let next_red = (first_blue..w).find(|&x| rgba[0][x] == 255.0).unwrap();
+        let below = (0..h).find(|&y| rgba[0][y * w] == 0.0).unwrap();
+        let edge = |k: u32, offset: f64| tlx + (f64::from(k) * 256.0 + offset) * cell;
+        assert!(
+            close(gt[0] + first_blue as f64 * gt[1], edge(c.cols[0], 96.0)),
+            "{}: east edge of red at column {first_blue}",
+            c.crs
+        );
+        assert!(
+            close(gt[0] + next_red as f64 * gt[1], edge(c.cols[1], 0.0)),
+            "{}: next tile at column {next_red}",
+            c.crs
+        );
+        assert!(
+            close(
+                gt[3] + below as f64 * gt[5],
+                tly - (f64::from(c.row) * 256.0 + 160.0) * cell
+            ),
+            "{}: south edge of red at row {below}",
+            c.crs
+        );
+    }
+}

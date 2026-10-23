@@ -288,6 +288,7 @@ mod tests {
             "ogc-imagery/wms-exception-1.1.1.xml",
             "ogc-imagery/ows-exception.xml",
             "ogc-imagery/split-256.png",
+            "ogc-imagery/quadrant-256.png",
             "ogc-imagery/tile-256.png",
         ];
         expected.sort();

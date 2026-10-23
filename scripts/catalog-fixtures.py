@@ -1590,6 +1590,11 @@ IMAGERY_SPEC = {
         "expected": {"size": [256, 256], "split_x": 128, "left_rgba": [255, 0, 0, 255],
                      "right_rgba": [0, 0, 255, 255], "snapshot_id": "sha256:56285cb0d97f4cd1e77c88bea06ec1e6f48725eb49a20afe1bfc23979d75f6f1"},
     },
+    "ogc-imagery/quadrant-256.png": {
+        "kind": "tile", "crs": None, "axis_order": "x_y",
+        "expected": {"size": [256, 256], "split_x": 96, "split_y": 160, "left_rgba": [255, 0, 0, 255],
+                     "right_rgba": [0, 0, 255, 255], "snapshot_id": "sha256:1d5083bb4e31910578b7a896b9914924ea94ae28e57e965936da6f99f48e95c1"},
+    },
     "ogc-imagery/tile-256.png": {
         "kind": "tile", "crs": None, "axis_order": "x_y",
         "expected": {"size": [256, 256], "split_x": None, "left_rgba": [0, 160, 0, 255],
@@ -1781,6 +1786,14 @@ def split_png():
     return palette_png([row] * 256, [(255, 0, 0, 255), (0, 0, 255, 255)])
 
 
+def quadrant_png():
+    """Red where x < 96 and y < 160, blue elsewhere: the WMTS mosaic
+    alignment test's edges, off-centre so a swapped or shifted crop shows."""
+    red_row = b"\x00" * 12 + b"\xff" * 20
+    blue_row = b"\xff" * 32
+    return palette_png([red_row] * 160 + [blue_row] * 96, [(255, 0, 0, 255), (0, 0, 255, 255)])
+
+
 def tile_png():
     return palette_png([b"\x00" * 32] * 256, [(0, 160, 0, 255)])
 
@@ -1793,6 +1806,7 @@ def imagery_outputs():
         "ogc-imagery/wms-exception-1.1.1.xml": wms_exception(),
         "ogc-imagery/ows-exception.xml": ows_exception(),
         "ogc-imagery/split-256.png": split_png(),
+        "ogc-imagery/quadrant-256.png": quadrant_png(),
         "ogc-imagery/tile-256.png": tile_png(),
     }
 
@@ -1830,9 +1844,13 @@ def check_imagery(name, data, spec):
         width, height, rows = read_palette_png(data)
         require([width, height] == expected["size"], name, f"size {width}x{height}")
         split = expected["split_x"] or width
-        for row in rows:
-            require(all(list(p) == expected["left_rgba"] for p in row[:split]), name, "left colour")
-            require(all(list(p) == expected["right_rgba"] for p in row[split:]), name, "right colour")
+        # Rows from split_y on are all the right colour (no split_y: none).
+        split_y = expected.get("split_y") or height
+        for y, row in enumerate(rows):
+            left = row[:split] if y < split_y else []
+            right = row[split:] if y < split_y else row
+            require(all(list(p) == expected["left_rgba"] for p in left), name, "left colour")
+            require(all(list(p) == expected["right_rgba"] for p in right), name, "right colour")
         return
     root = ET.fromstring(data.replace(b"{{base}}", b"https://example.invalid/base"))
     local = lambda tag: tag.rsplit("}", 1)[-1]

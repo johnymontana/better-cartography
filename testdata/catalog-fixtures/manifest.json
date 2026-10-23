@@ -70,6 +70,34 @@
       "kind": "service",
       "sha256": "60065cc837b4ac50ffa2d6f89f2335bc36c5b18536aaf75ab5bb5aaa12188d56"
     },
+    "ogc-imagery/quadrant-256.png": {
+      "axis_order": "x_y",
+      "bytes": 8548,
+      "crs": null,
+      "expected": {
+        "left_rgba": [
+          255,
+          0,
+          0,
+          255
+        ],
+        "right_rgba": [
+          0,
+          0,
+          255,
+          255
+        ],
+        "size": [
+          256,
+          256
+        ],
+        "snapshot_id": "sha256:1d5083bb4e31910578b7a896b9914924ea94ae28e57e965936da6f99f48e95c1",
+        "split_x": 96,
+        "split_y": 160
+      },
+      "kind": "tile",
+      "sha256": "1d5083bb4e31910578b7a896b9914924ea94ae28e57e965936da6f99f48e95c1"
+    },
     "ogc-imagery/split-256.png": {
       "axis_order": "x_y",
       "bytes": 8548,
