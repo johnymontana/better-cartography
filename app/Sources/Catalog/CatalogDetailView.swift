@@ -21,6 +21,10 @@ struct CatalogDetailView: View {
                     if CatalogStac.isStac(d.id) {
                         CatalogStacScenePicker(model: model)
                     }
+                    // #354: USGS 3DEP finds its files in The National Map.
+                    if d.providerId == "usgs", d.pinnedAssets.isEmpty {
+                        CatalogElevationProductsSection(model: model, descriptor: d, client: model.document.engine)
+                    }
                 }
                 .padding(20)
             }
