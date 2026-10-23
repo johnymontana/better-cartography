@@ -17,7 +17,7 @@ use carto_testkit::catalog::conformance::{
 use carto_testkit::catalog::server::{Fault, FaultServer};
 
 use super::*;
-use crate::stac::tests::{AREA, band, doc, search_route, serve_api};
+use crate::stac::tests::{AREA, band, doc, serve_api};
 use crate::{AreaKind, Bbox, JobState, PlanRequest, ServiceLicence};
 
 /// A lon/lat map viewing the conformance area, empty (so the first layer
@@ -262,7 +262,8 @@ fn stac_mixed_crs_scenes_composite_on_one_grid() {
     let outcome = add(&mut s, &id, scenes(&["partial", "s2-32633"])).unwrap();
     let imagery = outcome.snapshot.imagery.as_ref().unwrap();
     assert_eq!(imagery.grid.crs, "EPSG:32632");
-    assert_eq!((imagery.grid.width, imagery.grid.height), (9, 11));
+    // The area mapped exactly and grown to whole 1000 m pixels.
+    assert_eq!((imagery.grid.width, imagery.grid.height), (8, 10));
     assert_eq!(imagery.grid.origin, [571000.0, 5549000.0]);
     assert_eq!(
         imagery
@@ -464,7 +465,7 @@ fn stac_scale_offset_and_nodata_are_applied() {
     let path = composite_path(&s, &outcome.layer.id);
     // Composite (col, row) lies in scene pixel (col + 1, row + 1): the grid
     // starts at 571 000 E, 5 549 000 N; the scene at 570 000, 5 550 000.
-    for (col, row) in [(0usize, 0usize), (3, 2), (8, 10)] {
+    for (col, row) in [(0usize, 0usize), (3, 2), (7, 9)] {
         let (sc, sr) = (col + 1, row + 1);
         let expected = ((10 * sr + sc) as f64 * 0.0001 / 0.0255 * 255.0).round() as u8;
         assert_eq!(pixel(&path, col, row)[0], expected, "({col}, {row})");
@@ -729,7 +730,6 @@ fn stac_changed_asset_etag_fails_without_publishing() {
     );
 }
 
-
 /// The composite is a package file: rendered before the first save (from
 /// the store), saved, reopened with the server gone and rendered again,
 /// with Undo removing the layer and the file leaving the next save.
@@ -775,7 +775,10 @@ fn stac_composite_save_reopen_render_and_undo() {
     let source = reopened.layer_source(&layers[0].id).unwrap().unwrap();
     assert_eq!(source.snapshot, outcome.snapshot);
     let after = reopened.render_png(64, 64).unwrap();
-    assert!(opaque(&after) > 100, "the composite renders after reopening");
+    assert!(
+        opaque(&after) > 100,
+        "the composite renders after reopening"
+    );
     assert!(reopened.offline_readiness(None).unwrap().ready);
     // Undo removes the layer; the next save drops the file.
     drop(reopened);
@@ -1026,7 +1029,10 @@ impl ConformanceSubject for Subject {
                     let sha = asset.sha256.clone().expect("a small band is hashed");
                     run.asset_identities.push((
                         route,
-                        asset.etag.clone().unwrap_or_else(|| format!("sha256:{sha}")),
+                        asset
+                            .etag
+                            .clone()
+                            .unwrap_or_else(|| format!("sha256:{sha}")),
                     ));
                     run.delivered_sha256.push(sha);
                     run.bytes += asset.bytes.unwrap_or(0);
@@ -1193,7 +1199,8 @@ fn live_composite(collection: &str) {
         .catalog_describe_service(&format!("{API}/collections/{collection}"))
         .unwrap();
     let report = |result: serde_json::Value| {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/catalog-live");
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/catalog-live");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("stac.json");
         let mut all: serde_json::Value = std::fs::read(&path)
@@ -1202,7 +1209,10 @@ fn live_composite(collection: &str) {
             .unwrap_or_else(|| serde_json::json!({"environment": "live", "runs": {}}));
         all["runs"][collection] = result;
         std::fs::write(&path, serde_json::to_vec_pretty(&all).unwrap()).unwrap();
-        eprintln!("live {collection}: {}", serde_json::to_string_pretty(&all["runs"][collection]).unwrap());
+        eprintln!(
+            "live {collection}: {}",
+            serde_json::to_string_pretty(&all["runs"][collection]).unwrap()
+        );
     };
     let Some(dataset) = d.datasets.first() else {
         report(serde_json::json!({
@@ -1303,4 +1313,3 @@ fn live_earth_search_landsat_composite() {
         live_composite("landsat-c2-l2");
     }
 }
-

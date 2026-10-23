@@ -4192,7 +4192,10 @@ mod tests {
         project.layers = vec![
             Layer::raster(
                 "dem",
-                carto_core::RasterSource::File { path, managed: None },
+                carto_core::RasterSource::File {
+                    path,
+                    managed: None,
+                },
                 carto_core::RasterStyle::default(),
             ),
             Layer::raster(

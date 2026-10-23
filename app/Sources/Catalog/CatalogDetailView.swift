@@ -14,9 +14,15 @@ struct CatalogDetailView: View {
     var body: some View {
         if let d = model.descriptor {
             ScrollView {
-                CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
-                                       preview: preview, areaKind: model.areaKind)
-                    .padding(20)
+                VStack(alignment: .leading, spacing: 18) {
+                    CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
+                                           preview: preview, areaKind: model.areaKind)
+                    // #347: a STAC dataset's scenes, searched on request.
+                    if CatalogStac.isStac(d.id) {
+                        CatalogStacScenePicker(model: model)
+                    }
+                }
+                .padding(20)
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .trailing, spacing: 0) {

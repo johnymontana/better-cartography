@@ -31,6 +31,7 @@ mod render;
 mod service;
 #[cfg(test)]
 mod shared_tests;
+mod stac;
 mod style;
 mod terrain;
 mod tile;
@@ -62,4 +63,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     refresh::HANDLERS,
     recipe::HANDLERS,
     service::HANDLERS,
+    stac::HANDLERS,
 ];

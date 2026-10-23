@@ -11558,8 +11558,8 @@ pub use carto_catalog::{
     StacMode,
 };
 pub use stac::{
-    AssetSelectionError, AssetSelector, BandWant, ItemSearch, SceneFilters, SearchTraversal,
-    scene_candidate, stac_search,
+    AssetSelectionError, AssetSelector, BandWant, ItemSearch, PreparedSceneSearch, SceneFilters,
+    SearchTraversal, scene_candidate, stac_search,
 };
 // Add to Map as a cancellable network job (#336).
 mod acquisition;

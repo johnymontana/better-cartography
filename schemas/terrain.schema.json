@@ -308,7 +308,19 @@
           "type": "object",
           "properties": {
             "path": {
+              "description": "Absolute, a URL, or (a managed file) relative to the package.",
               "type": "string"
+            },
+            "managed": {
+              "description": "The package file this layer owns (#347: a catalog imagery\ncomposite, `assets/rasters/<sha256>.tif`); `path` is then that\nrelative path.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ManagedTerrainFile"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [

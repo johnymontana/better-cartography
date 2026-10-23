@@ -501,7 +501,7 @@ impl<'a> StacClient<'a> {
                 }
             }
         }
-        out.matched = Some(out.items.len() as u64).filter(|_| out.truncated.is_none());
+        out.matched = out.truncated.is_none().then_some(out.items.len() as u64);
         Ok(out)
     }
 

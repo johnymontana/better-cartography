@@ -107,6 +107,8 @@ pub(crate) enum CatalogAction {
         service: Option<String>,
         #[command(flatten)]
         licence: Box<ServiceLicenceArgs>,
+        #[command(flatten)]
+        stac: Box<StacArgs>,
     },
     /// Add to Map: run an acquisition plan as a cancellable network job and
     /// save the package once the layer is added. With <DATASET_ID> the plan
@@ -191,6 +193,8 @@ pub(crate) enum CatalogAction {
         service: Option<String>,
         #[command(flatten)]
         licence: Box<ServiceLicenceArgs>,
+        #[command(flatten)]
+        stac: Box<StacArgs>,
     },
     /// The source record of a layer added from the catalog (#57): `layer`,
     /// `provider`, `dataset`, `release`, `plan`, `requested area`,
@@ -339,6 +343,176 @@ pub(crate) enum CatalogAction {
         #[command(subcommand)]
         action: ServiceAction,
     },
+    /// STAC imagery scenes (#347).
+    Stac {
+        #[command(subcommand)]
+        action: StacAction,
+    },
+}
+
+/// `carto catalog stac …`.
+#[derive(Subcommand, Debug)]
+pub(crate) enum StacAction {
+    /// Search a STAC imagery dataset's scenes over the package's map extent
+    /// (or a view snapshot): `search <dataset_id> bbox <w,s,e,n> datetime
+    /// <x|any> matched <n|unknown>`, then one `scene <item_id> <datetime>
+    /// cloud <pct|unknown> covers <yes|no> epsg <code|unknown>` per
+    /// candidate (with `  problem <why>` when it cannot be composited) and
+    /// `truncated: <why>` when the search stopped early. Sends requests to
+    /// the STAC API; saves nothing. --service describes the API first, in
+    /// this process (the CLI keeps no service between runs).
+    Search {
+        package: PathBuf,
+        dataset_id: String,
+        #[arg(long, value_enum, default_value_t = PlanArea::MapExtent)]
+        area: PlanArea,
+        /// The current view's extent in map CRS units, for
+        /// --area current-view.
+        #[arg(long, value_parser = crate::parse_extent, allow_hyphen_values = true)]
+        view_extent: Option<Bbox>,
+        /// The place's name, for --area place.
+        #[arg(long)]
+        place_name: Option<String>,
+        /// The place's bounds in lon/lat degrees, for --area place.
+        #[arg(long, value_parser = crate::parse_extent, allow_hyphen_values = true)]
+        place_bounds: Option<Bbox>,
+        /// An RFC 3339 date-time or interval (`2026-07-01T00:00:00Z/..`).
+        #[arg(long)]
+        datetime: Option<String>,
+        /// Most eo:cloud_cover, percent.
+        #[arg(long)]
+        max_cloud: Option<f64>,
+        /// Items per search page, 1 to 100.
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Describe this STAC API or catalog first, in this process.
+        #[arg(long)]
+        service: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// The imagery a plan asks of a STAC dataset (#347), on `catalog plan`
+/// and `catalog add`.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub(crate) struct StacArgs {
+    /// Item ids to mosaic, in order (`carto catalog stac search` lists
+    /// them); without, the job searches with the filters below.
+    #[arg(long, value_delimiter = ',')]
+    scenes: Vec<String>,
+    /// Which searched scene comes first.
+    #[arg(long, value_enum)]
+    priority: Option<StacPriority>,
+    /// Most eo:cloud_cover, percent, of a searched scene.
+    #[arg(long)]
+    max_cloud: Option<f64>,
+    /// An RFC 3339 date-time or interval the searched scenes lie in.
+    #[arg(long)]
+    datetime: Option<String>,
+    /// Most searched scenes mosaicked, 1 to 8 (default 1).
+    #[arg(long)]
+    max_scenes: Option<u32>,
+    /// The display stretch (default percentile 2–98).
+    #[arg(long, value_enum)]
+    stretch: Option<StacStretch>,
+    /// The stretch's range, `lo,hi`: percentiles, or physical values with
+    /// --stretch fixed.
+    #[arg(long, value_delimiter = ',', num_args = 1, allow_hyphen_values = true)]
+    stretch_range: Vec<f64>,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StacPriority {
+    LeastCloud,
+    Newest,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StacStretch {
+    Percentile,
+    Fixed,
+}
+
+impl StacArgs {
+    /// The plan's service options; `None` when no flag is given.
+    fn service_options(&self) -> Result<Option<carto_session::ServiceOptions>> {
+        let given = !self.scenes.is_empty()
+            || self.priority.is_some()
+            || self.max_cloud.is_some()
+            || self.datetime.is_some()
+            || self.max_scenes.is_some()
+            || self.stretch.is_some()
+            || !self.stretch_range.is_empty();
+        if !given {
+            return Ok(None);
+        }
+        let range = match self.stretch_range.as_slice() {
+            [] => None,
+            [lo, hi] => Some((*lo, *hi)),
+            _ => bail!("--stretch-range takes lo,hi"),
+        };
+        let stretch = match (self.stretch, range) {
+            (Some(StacStretch::Fixed), Some((min, max))) => {
+                carto_session::DisplayStretch::Fixed { min, max }
+            }
+            (Some(StacStretch::Fixed), None) => {
+                bail!("--stretch fixed needs --stretch-range lo,hi")
+            }
+            (_, Some((low, high))) => carto_session::DisplayStretch::Percentile { low, high },
+            (_, None) => carto_session::DisplayStretch::default(),
+        };
+        Ok(Some(carto_session::ServiceOptions {
+            imagery: Some(carto_session::ImageryRequest {
+                scenes: self.scenes.clone(),
+                priority: match self.priority {
+                    Some(StacPriority::Newest) => carto_session::ScenePriority::Newest,
+                    _ => carto_session::ScenePriority::LeastCloud,
+                },
+                max_cloud: self.max_cloud,
+                datetime: self.datetime.clone(),
+                max_scenes: self.max_scenes,
+                stretch,
+                selection: None,
+            }),
+        }))
+    }
+}
+
+/// `carto catalog stac search`'s lines.
+fn scene_lines(search: &carto_session::SceneSearch) -> Vec<String> {
+    let b = search.request.bbox;
+    let mut out = vec![format!(
+        "search {} bbox {},{},{},{} datetime {} matched {}",
+        search.dataset_id,
+        b.west,
+        b.south,
+        b.east,
+        b.north,
+        search.request.datetime.as_deref().unwrap_or("any"),
+        search
+            .matched
+            .map_or_else(|| "unknown".to_string(), |n| n.to_string())
+    )];
+    for c in &search.candidates {
+        out.push(format!(
+            "scene {} {} cloud {} covers {} epsg {}",
+            c.item_id,
+            c.datetime.as_deref().unwrap_or("unknown"),
+            c.cloud_cover
+                .map_or_else(|| "unknown".to_string(), |v| format!("{v}")),
+            if c.covers_area { "yes" } else { "no" },
+            c.epsg
+                .map_or_else(|| "unknown".to_string(), |e| e.to_string())
+        ));
+        if let Some(problem) = &c.problem {
+            out.push(format!("  problem {problem}"));
+        }
+    }
+    if let Some(why) = &search.truncated {
+        out.push(format!("truncated: {why}"));
+    }
+    out
 }
 
 /// `carto catalog service …`.
@@ -630,6 +804,7 @@ pub(crate) fn add(
         overture_base_url,
         service,
         licence,
+        stac,
     } = action
     else {
         unreachable!("add runs CatalogAction::Add")
@@ -685,7 +860,7 @@ pub(crate) fn add(
                     layer_name: name,
                     credential: credential_ref(profile),
                     zoom,
-                    service_options: None,
+                    service_options: stac.service_options()?,
                 })
                 .context("planning an acquisition")?;
             if !json {
@@ -785,6 +960,7 @@ pub(crate) fn lines(
             zoom,
             service,
             licence,
+            stac,
         } => {
             let area = plan_area(area, view_extent, (place_name, place_bounds))?;
             let mut session = open(&package)?;
@@ -808,7 +984,7 @@ pub(crate) fn lines(
                     layer_name: name,
                     credential: credential_ref(profile),
                     zoom,
-                    service_options: None,
+                    service_options: stac.service_options()?,
                 })
                 .context("planning an acquisition")?;
             if json {
@@ -956,6 +1132,44 @@ pub(crate) fn lines(
             };
             crate::save_cli_session(&mut session, &package, false)?;
             Ok(out)
+        }
+        CatalogAction::Stac {
+            action:
+                StacAction::Search {
+                    package,
+                    dataset_id,
+                    area,
+                    view_extent,
+                    place_name,
+                    place_bounds,
+                    datetime,
+                    max_cloud,
+                    limit,
+                    service,
+                    json,
+                },
+        } => {
+            let area = plan_area(area, view_extent, (place_name, place_bounds))?;
+            let mut session = open(&package)?;
+            describe_into(
+                &mut session,
+                service.as_deref(),
+                Some(&dataset_id),
+                &ServiceLicenceArgs::default(),
+            )?;
+            let search = session
+                .catalog_stac_search(carto_session::SceneSearchRequest {
+                    dataset_id,
+                    area,
+                    datetime,
+                    max_cloud,
+                    limit,
+                })
+                .context("searching scenes")?;
+            if json {
+                return Ok(vec![serde_json::to_string(&search)?]);
+            }
+            Ok(scene_lines(&search))
         }
         CatalogAction::Service {
             action: ServiceAction::Describe { url, json },
@@ -1704,6 +1918,39 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
         format!("release {}", release_text(&p.release)),
         format!("area {}", area_text(&p.area)),
     ];
+    // A STAC composite's scenes, filters and stretch (#347).
+    if let Some(imagery) = p.service_options.as_ref().and_then(|o| o.imagery.as_ref()) {
+        if imagery.scenes.is_empty() {
+            out.push(format!(
+                "scenes search {} {}, at most {}{}{}",
+                imagery.priority.as_str(),
+                "first",
+                imagery.max_scenes.unwrap_or(1),
+                imagery
+                    .datetime
+                    .as_deref()
+                    .map(|d| format!(", datetime {d}"))
+                    .unwrap_or_default(),
+                imagery
+                    .max_cloud
+                    .map(|c| format!(", cloud at most {c}%"))
+                    .unwrap_or_default()
+            ));
+        } else {
+            out.push(format!("scenes {}", imagery.scenes.join(",")));
+        }
+        out.push(match imagery.stretch {
+            carto_session::DisplayStretch::Percentile { low, high } => {
+                format!("stretch percentile {low}–{high}")
+            }
+            carto_session::DisplayStretch::Fixed { min, max } => {
+                format!("stretch fixed {min}–{max}")
+            }
+        });
+        if let Some(detail) = &p.requested_detail {
+            out.push(format!("detail {detail}"));
+        }
+    }
     // A tiled plan's zoom and what its pixels measure there.
     if let Some(zoom) = p.zoom {
         out.push(format!("zoom {zoom}"));
@@ -2548,6 +2795,191 @@ mod tests {
     /// #349 on loopback: `catalog service describe` lists the collection
     /// blocked by licence check; `plan --service` shows the blocker; `add
     /// --service` with the licence entered adds it and saves once.
+    /// #347 on loopback: describe a STAC fixture API, search its scenes,
+    /// plan a two-scene composite with a fixed stretch and add it; the
+    /// package is saved once with the composite in assets/rasters/.
+    #[test]
+    fn catalog_cli_stac_search_plan_and_add_on_loopback() {
+        use carto_testkit::catalog::fixtures::{read, service_document};
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        let root = server.base_url();
+        let doc = |name: &str| service_document(name, &root);
+        let json = |bytes: Vec<u8>| Resource::new(bytes, "\"s\"", "application/json");
+        server.set_resource("/stac/api", json(doc("stac/api/landing.json")));
+        server.set_resource(
+            "/stac/api/collections/s2-fixture",
+            json(doc("stac/api/collection-s2.json")),
+        );
+        let page1 = doc("stac/api/search-page-1.json");
+        server.set_resource(
+            "/stac/api/collections/s2-fixture/items?limit=1",
+            json(page1.clone()),
+        );
+        server.set_resource(
+            "/stac/api/search?collections=s2-fixture&bbox=10,50,10.1,50.08&limit=100",
+            json(page1),
+        );
+        server.set_resource(
+            "/stac/api/search?page=2",
+            json(doc("stac/api/search-page-2.json")),
+        );
+        for item in ["partial", "s2-32633"] {
+            server.set_resource(
+                &format!("/stac/api/collections/s2-fixture/items/{item}"),
+                json(doc(&format!("stac/items/{item}.json"))),
+            );
+            for b in ["B04", "B03", "B02"] {
+                let name = format!("stac/bands/{item}/{b}.tif");
+                server.set_resource(
+                    &format!("/{name}"),
+                    Resource::new(read(&name), &format!("\"{item}-{b}\""), "image/tiff"),
+                );
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("m.bcarto");
+        let mut s = Session::new("STAC");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+        let base = server.url("/stac/api");
+        let collection = format!("{base}/collections/s2-fixture");
+
+        let out = run_lines(&["service", "describe", &collection]);
+        assert_eq!(
+            out[0],
+            format!("service STAC 1.0.0 {base}  Fixture STAC API")
+        );
+        let line = out
+            .iter()
+            .find(|l| l.starts_with("stac.s2-fixture-"))
+            .unwrap();
+        let id = line.split_whitespace().next().unwrap().to_string();
+        assert!(line.contains("raster  licence varies"), "{line}");
+
+        let scenes = run_lines(&["stac", "search", p, &id, "--service", &collection]);
+        assert_eq!(
+            scenes[0],
+            format!("search {id} bbox 10,50,10.1,50.08 datetime any matched 4")
+        );
+        assert!(
+            scenes.contains(
+                &"scene s2-32632 2026-08-01T10:00:00Z cloud 5 covers yes epsg 32632".to_string()
+            ),
+            "{scenes:?}"
+        );
+        assert!(
+            scenes.contains(
+                &"scene partial 2026-07-20T10:00:00Z cloud 2 covers no epsg 32632".to_string()
+            ),
+            "{scenes:?}"
+        );
+        let refused = lines(
+            action(&[
+                "stac",
+                "search",
+                p,
+                &id,
+                "--service",
+                &collection,
+                "--datetime",
+                "yesterday",
+            ]),
+            open,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("not a date-time"),
+            "{refused:#}"
+        );
+
+        let licence = [
+            "--service",
+            collection.as_str(),
+            "--licence-name",
+            "CC0-1.0",
+            "--licence-attribution",
+            "Fixture imagery",
+        ];
+        let mut plan_args = vec!["plan", p, id.as_str()];
+        plan_args.extend(licence);
+        plan_args.extend([
+            "--scenes",
+            "partial,s2-32633",
+            "--stretch",
+            "fixed",
+            "--stretch-range",
+            "0,0.3",
+        ]);
+        let plan = run_lines(&plan_args);
+        assert!(
+            plan.contains(&"scenes partial,s2-32633".to_string()),
+            "{plan:?}"
+        );
+        assert!(
+            plan.contains(&"stretch fixed 0–0.3".to_string()),
+            "{plan:?}"
+        );
+        assert!(
+            plan.contains(&"detail 1000 m native (collection metadata)".to_string()),
+            "{plan:?}"
+        );
+        assert!(
+            plan.last().unwrap().starts_with("acquirable yes"),
+            "{plan:?}"
+        );
+
+        let mut add_args = vec!["add", p, id.as_str()];
+        add_args.extend(licence);
+        add_args.extend([
+            "--scenes",
+            "partial,s2-32633",
+            "--stretch",
+            "fixed",
+            "--stretch-range",
+            "0,0.3",
+            "--name",
+            "Imagery",
+        ]);
+        let out = lines(action(&add_args), open).unwrap();
+        let stages: Vec<&String> = out.iter().filter(|l| l.starts_with("stage ")).collect();
+        assert_eq!(
+            stages
+                .iter()
+                .map(|l| l.split_whitespace().nth(1).unwrap())
+                .collect::<Vec<_>>(),
+            [
+                "resolve_release",
+                "download",
+                "verify",
+                "clip_write",
+                "add_layer"
+            ],
+            "{out:?}"
+        );
+        let added = out.last().unwrap();
+        assert!(added.starts_with("added "), "{out:?}");
+        let reopened = open(&package).unwrap();
+        let layers = reopened.list_layers();
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].kind, "raster");
+        let rasters: Vec<_> = std::fs::read_dir(package.join("assets/rasters"))
+            .unwrap()
+            .collect();
+        assert_eq!(rasters.len(), 1);
+        let source = run_lines(&["source", p, &layers[0].id]);
+        assert!(
+            source
+                .iter()
+                .any(|l| l.contains("full assets were not downloaded")),
+            "{source:?}"
+        );
+    }
+
     #[test]
     fn catalog_cli_service_describe_and_add_on_loopback() {
         use carto_testkit::catalog::fixtures::{page_with_next, service_document};

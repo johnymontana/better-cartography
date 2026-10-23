@@ -150,12 +150,11 @@ impl Grid {
 fn composite_grid(area: &GeographicBounds, resolution: f64) -> Result<Grid, SessionError> {
     let crs = super::terrain::processing_crs_for(area)
         .ok_or_else(|| verify("no projected metric CRS suits this area for a composite"))?;
-    let extent = carto_data::layer_window(
+    let extent = envelope(
         Bbox::new(area.west, area.south, area.east, area.north),
-        &crs,
         carto_catalog::AREA_CRS,
+        &crs,
     )
-    .filter(Bbox::is_valid)
     .ok_or_else(|| verify(format!("the area could not be mapped into {crs}")))?;
     let min_x = (extent.min_x / resolution).floor() * resolution;
     let max_x = (extent.max_x / resolution).ceil() * resolution;
@@ -175,7 +174,7 @@ fn composite_grid(area: &GeographicBounds, resolution: f64) -> Result<Grid, Sess
         .into());
     }
     let snapped = Bbox::new(min_x, min_y, max_x, max_y);
-    let lonlat = carto_data::layer_window(snapped, carto_catalog::AREA_CRS, &crs)
+    let lonlat = envelope(snapped, &crs, carto_catalog::AREA_CRS)
         .map(GeographicBounds::from_bbox)
         .unwrap_or(*area);
     Ok(Grid {
@@ -186,6 +185,37 @@ fn composite_grid(area: &GeographicBounds, resolution: f64) -> Result<Grid, Sess
         height,
         lonlat,
     })
+}
+
+/// The exact envelope of `rect` (in `from`) mapped into `to`: 33 points on
+/// each edge, unpadded. `None` when a point does not map.
+fn envelope(rect: Bbox, from: &str, to: &str) -> Option<Bbox> {
+    const N: usize = 32;
+    let mut points = Vec::with_capacity(4 * (N + 1));
+    for i in 0..=N {
+        let t = i as f64 / N as f64;
+        let x = rect.min_x + t * (rect.max_x - rect.min_x);
+        let y = rect.min_y + t * (rect.max_y - rect.min_y);
+        points.extend([
+            [x, rect.min_y],
+            [x, rect.max_y],
+            [rect.min_x, y],
+            [rect.max_x, y],
+        ]);
+    }
+    let mapped = carto_data::transform_points(&points, from, to);
+    let mut out = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for p in mapped {
+        let [x, y] = p?;
+        out = [out[0].min(x), out[1].min(y), out[2].max(x), out[3].max(y)];
+    }
+    let bbox = Bbox::new(out[0], out[1], out[2], out[3]);
+    bbox.is_valid().then_some(bbox)
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
@@ -715,7 +745,7 @@ impl RasterRunner for StacImageryRunner {
         let records: Vec<SceneRecord> = scenes.iter().map(|s| s.record.clone()).collect();
         let stretch_text = match request.stretch {
             DisplayStretch::Percentile { low, high } => format!(
-                "stretched each band from its {low}th to {high}th percentile of the composited \
+                "stretched each band from percentile {low} to percentile {high} of the composited \
                  values: red {:.4}–{:.4}, green {:.4}–{:.4}, blue {:.4}–{:.4}",
                 applied[0][0],
                 applied[0][1],

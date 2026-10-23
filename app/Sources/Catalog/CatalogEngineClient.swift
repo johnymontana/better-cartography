@@ -16,10 +16,17 @@ protocol CatalogEngineClient: Sendable {
     /// describe adds nothing to the catalog.
     func catalogDescribeService(url: String, control: ServiceDescribeControl) throws -> String
     func catalogSetServiceLicence(requestJson: String) throws -> String
+    /// Search a STAC dataset's scenes (#347), only when the user clicks
+    /// Find Scenes…; `control.cancel()` stops it and keeps nothing.
+    func catalogStacSearch(requestJson: String, control: ServiceDescribeControl) throws -> String
 }
 
 extension Engine: CatalogEngineClient {
     func catalogDescribeService(url: String, control: ServiceDescribeControl) throws -> String {
         try catalogDescribeServiceCancellable(url: url, control: control)
+    }
+
+    func catalogStacSearch(requestJson: String, control: ServiceDescribeControl) throws -> String {
+        try catalogStacSearchCancellable(requestJson: requestJson, control: control)
     }
 }

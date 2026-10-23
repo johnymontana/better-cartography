@@ -2055,6 +2055,75 @@
           "unit": "none",
           "required": false,
           "doc": "Tile zoom of a tiled dataset (aws.terrain-tiles 0–15, default 13); refused for others."
+        },
+        {
+          "name": "scenes",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "A STAC imagery dataset's item ids, in mosaic order (catalog.stac.query lists them); without, the job searches with the filters below. Refused for other datasets."
+        },
+        {
+          "name": "priority",
+          "type": "enum",
+          "values": [
+            "least_cloud",
+            "newest"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "STAC: which found scene comes first in the mosaic; default least_cloud."
+        },
+        {
+          "name": "max_cloud",
+          "type": "number",
+          "unit": "none",
+          "required": false,
+          "doc": "STAC: most eo:cloud_cover, percent (0–100), of a searched scene."
+        },
+        {
+          "name": "datetime",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "STAC: an RFC 3339 date-time or interval the searched scenes lie in."
+        },
+        {
+          "name": "max_scenes",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "STAC: most searched scenes mosaicked, 1 to 8; default 1.",
+          "minimum": 1,
+          "maximum": 8
+        },
+        {
+          "name": "stretch",
+          "type": "enum",
+          "values": [
+            "percentile",
+            "fixed"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "STAC: the display stretch, recorded with the range used; default percentile (2 to 98, or stretch_min/stretch_max as percentiles)."
+        },
+        {
+          "name": "stretch_min",
+          "type": "number",
+          "unit": "none",
+          "required": false,
+          "doc": "STAC: the stretch's low end: a percentile, or a physical value with fixed."
+        },
+        {
+          "name": "stretch_max",
+          "type": "number",
+          "unit": "none",
+          "required": false,
+          "doc": "STAC: the stretch's high end: a percentile, or a physical value with fixed."
         }
       ],
       "result": {
@@ -2091,7 +2160,10 @@
         "plan_id_is_unchanged_without_zoom_and_changes_with_it",
         "aws_plan_at_z13_counts_requests_and_bounds_bytes",
         "too_many_tiles_blocks_with_remedy",
-        "catalog_acquisition_preview_passes_the_zoom"
+        "catalog_acquisition_preview_passes_the_zoom",
+        "catalog_acquisition_preview_passes_stac_imagery",
+        "plan_id_is_unchanged_without_service_options_and_changes_with_scenes",
+        "stac_pixel_cap_is_a_blocker"
       ],
       "bindings": {
         "session": [
@@ -2215,7 +2287,19 @@
         "ogc_features_conform_to_the_harness",
         "gml_pages_become_lon_lat_features_with_their_ids",
         "ogc_html_preferring_server_is_asked_for_json",
-        "ogc_lat_lon_json_is_detected_beyond_ninety_degrees"
+        "ogc_lat_lon_json_is_detected_beyond_ninety_degrees",
+        "stac_add_is_one_undo_step_with_managed_composite_and_snapshot",
+        "stac_mixed_crs_scenes_composite_on_one_grid",
+        "stac_missing_band_fails_verify_and_adds_nothing",
+        "stac_partial_coverage_is_alpha_not_filled",
+        "stac_expired_token_is_auth_required_and_no_secret_in_snapshot",
+        "stac_scale_offset_and_nodata_are_applied",
+        "stac_fixed_and_percentile_stretch_are_recorded",
+        "stac_scene_priority_orders_the_mosaic",
+        "stac_cancel_at_each_stage_adds_nothing",
+        "stac_changed_asset_etag_fails_without_publishing",
+        "stac_composite_save_reopen_render_and_undo",
+        "stac_imagery_conforms_to_the_harness"
       ],
       "bindings": {
         "session": [
@@ -3106,7 +3190,7 @@
       "version": 1,
       "domain": "catalog",
       "kind": "inspect",
-      "summary": "Connect a Service: read a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service's capabilities and list each feature type or collection as a catalog dataset (licence check, which blocks Add until the user records the licence), with columns, geometry, extent, numberMatched and how it is requested. Contacts the service, so it asks first; a redirect to another host is refused; the descriptors stay in this session only. WFS 1.x, an http (not https) URL, a URL with a query string or user information, and services that need sign-in are refused.",
+      "summary": "Connect a Service: read a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service's capabilities, or a STAC API (1.0 core and item-search) or static STAC catalog (#347), and list each feature type or collection as a catalog dataset (licence check or varies, which blocks Add until the user records the licence), with columns, geometry, extent, numberMatched and how it is requested; a STAC collection is a true-colour imagery dataset whose red, green and blue bands come from eo:bands/raster:bands (or a bundled recipe that must agree with them), never from file names, and one without that band semantics is listed as unsupported. Contacts the service, so it asks first; a redirect to another host is refused; the descriptors stay in this session only. WFS 1.x, an http (not https) URL, a URL with a query string or user information, and services that need sign-in are refused.",
       "arguments": [
         {
           "name": "url",
@@ -3149,7 +3233,13 @@
         "service_providers_replace_their_kind_and_forward_the_rest",
         "catalog_cli_service_describe_and_add_on_loopback",
         "catalog_ffi_describes_a_service_off_lock",
-        "http_same_origin_follows_only_its_own_redirects"
+        "http_same_origin_follows_only_its_own_redirects",
+        "stac_api_describe_reads_conformance_collection_and_bands",
+        "stac_without_item_search_conformance_is_refused_with_its_classes",
+        "stac_static_catalog_walks_children_within_bounds",
+        "stac_collection_without_band_semantics_is_unsupported",
+        "stac_recipe_disagreeing_with_metadata_is_unsupported",
+        "stac_kind_product_ids_and_schema_round_trip"
       ],
       "bindings": {
         "session": [
@@ -3263,6 +3353,111 @@
         ],
         "native": [
           "LayerSourcesList"
+        ]
+      }
+    },
+    {
+      "id": "catalog.stac.query",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Search a STAC imagery dataset's scenes over an area (STAC API Item Search with GET, or a static catalog's items, bounded; nothing is sent until asked): each candidate gives its item id, date, eo:cloud_cover, whether it covers the whole area, its CRS, the band assets it would read (hrefs without query) and why it cannot be composited, if so. A datetime (RFC 3339 instant or interval) and a cloud cap filter it; a truncated search says why. Contacts the API, so it asks first. The result stays in this session; a plan naming its scenes pins their identity from it.",
+      "arguments": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "A STAC dataset, as catalog.service_url.describe lists it (stac.<product>)."
+        },
+        {
+          "name": "area",
+          "type": "enum",
+          "values": [
+            "map_extent",
+            "current_view",
+            "place"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "map_extent: the document's view extent; current_view: a snapshot of view_extent."
+        },
+        {
+          "name": "view_extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": false,
+          "doc": "The current view's extent in map CRS units: required when area is current_view, refused otherwise."
+        },
+        {
+          "name": "datetime",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "An RFC 3339 date-time or interval (2026-07-01T00:00:00Z/.. with .. for an open end); checked before anything is sent."
+        },
+        {
+          "name": "max_cloud",
+          "type": "number",
+          "unit": "none",
+          "required": false,
+          "doc": "Most eo:cloud_cover, percent (0–100): scenes above it are left out."
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Items per search page, 1 to 100; default 100.",
+          "minimum": 1,
+          "maximum": 100
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/SceneSearch"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "network"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#347",
+      "tests": [
+        "catalog_stac_query_matches_session_after_approval",
+        "catalog_stac_query_unapproved_makes_no_request",
+        "stac_search_pages_follow_get_next_links",
+        "stac_malformed_or_post_next_link_is_truncated",
+        "stac_datetime_is_validated_before_sending",
+        "stac_candidates_strip_signed_queries",
+        "stac_static_catalog_walks_children_within_bounds",
+        "stac_session_search_is_kept_and_pins_scenes_for_the_plan",
+        "catalog_ffi_stac_search_off_lock",
+        "catalog_cli_stac_search_plan_and_add_on_loopback"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_stac_search",
+          "Session.prepare_scene_search",
+          "Session.catalog_add_scene_search",
+          "stac_search",
+          "scene_candidate"
+        ],
+        "ffi": [
+          "Engine.catalog_stac_search",
+          "Engine.catalog_stac_search_cancellable"
+        ],
+        "cli": [
+          "catalog stac search"
+        ],
+        "native": [
+          "CatalogStacScenePicker"
         ]
       }
     },

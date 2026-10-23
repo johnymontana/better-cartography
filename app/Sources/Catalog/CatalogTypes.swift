@@ -624,6 +624,8 @@ struct CatalogPlanRequest: Codable, Equatable, Sendable {
     /// The tile zoom of a tiled dataset; `nil` uses its default (z13 for
     /// AWS Terrain Tiles) and is the only value for other datasets.
     var zoom: UInt8?
+    /// A STAC dataset's imagery (#347); `nil` for every other dataset.
+    var serviceOptions: CatalogServiceOptions?
 }
 
 /// What adding a dataset would do, disclosed before anything is sent.
@@ -649,6 +651,8 @@ struct CatalogAcquisitionPlan: Codable, Equatable, Sendable {
     var cachedOn: String
     /// The tile zoom of a tiled dataset's plan; part of its id.
     var zoom: UInt8?
+    /// A STAC plan's imagery, normalized by the engine (#347).
+    var serviceOptions: CatalogServiceOptions?
 }
 
 // MARK: Source records (#57)

@@ -19,7 +19,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Inspect,
-        summary: "Connect a Service: read a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service's capabilities and list each feature type or collection as a catalog dataset (licence check, which blocks Add until the user records the licence), with columns, geometry, extent, numberMatched and how it is requested. Contacts the service, so it asks first; a redirect to another host is refused; the descriptors stay in this session only. WFS 1.x, an http (not https) URL, a URL with a query string or user information, and services that need sign-in are refused.",
+        summary: "Connect a Service: read a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service's capabilities, or a STAC API (1.0 core and item-search) or static STAC catalog (#347), and list each feature type or collection as a catalog dataset (licence check or varies, which blocks Add until the user records the licence), with columns, geometry, extent, numberMatched and how it is requested; a STAC collection is a true-colour imagery dataset whose red, green and blue bands come from eo:bands/raster:bands (or a bundled recipe that must agree with them), never from file names, and one without that band semantics is listed as unsupported. Contacts the service, so it asks first; a redirect to another host is refused; the descriptors stay in this session only. WFS 1.x, an http (not https) URL, a URL with a query string or user information, and services that need sign-in are refused.",
         arguments: &[arg(
             "url",
             ValueType::Url,
@@ -55,6 +55,12 @@ pub(super) const ROWS: &[Capability] = &[
             "catalog_cli_service_describe_and_add_on_loopback",
             "catalog_ffi_describes_a_service_off_lock",
             "http_same_origin_follows_only_its_own_redirects",
+            "stac_api_describe_reads_conformance_collection_and_bands",
+            "stac_without_item_search_conformance_is_refused_with_its_classes",
+            "stac_static_catalog_walks_children_within_bounds",
+            "stac_collection_without_band_semantics_is_unsupported",
+            "stac_recipe_disagreeing_with_metadata_is_unsupported",
+            "stac_kind_product_ids_and_schema_round_trip",
         ],
         bindings: Bindings {
             session: &[

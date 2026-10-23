@@ -269,6 +269,44 @@ impl Engine {
         encoded(serde_json::to_string(&description))
     }
 
+    /// Search a STAC imagery dataset's scenes (#347): `request_json` is a
+    /// `SceneSearchRequest` (`{"dataset_id", "area", "datetime"?,
+    /// "max_cloud"?, "limit"?}`); the reply is the `SceneSearch` JSON. The
+    /// area is frozen and checked under the engine lock, the search runs
+    /// off it, and the result is kept in this engine (a plan naming its
+    /// scenes pins their identity). Nothing reaches the document.
+    pub fn catalog_stac_search(&self, request_json: String) -> Result<String, EngineError> {
+        self.catalog_stac_search_cancellable(request_json, ServiceDescribeControl::new())
+    }
+
+    /// [`catalog_stac_search`](Self::catalog_stac_search) that
+    /// `control.cancel()` stops: the request in flight ends, and once
+    /// cancelled nothing is kept (the picker was dismissed). A cancelled
+    /// search is `EngineError::Failed("cancelled")`.
+    pub fn catalog_stac_search_cancellable(
+        &self,
+        request_json: String,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let request: carto_session::SceneSearchRequest =
+            serde_json::from_str(&request_json).map_err(|e| invalid("scene search request", e))?;
+        let prepared = self.with(|s| s.prepare_scene_search(request))?;
+        let search = prepared
+            .run(
+                &carto_session::AcquisitionLimits::default(),
+                &control.cancelled,
+            )
+            .map_err(EngineError::from)?;
+        let search = self.with(|s| {
+            if control.is_cancelled() {
+                return Err(carto_session::SessionError::Cancelled);
+            }
+            s.catalog_add_scene_search(search.clone());
+            Ok(search)
+        })?;
+        encoded(serde_json::to_string(&search))
+    }
+
     /// Record the licence the user entered for a service dataset:
     /// `request_json` is `{"dataset_id", "name", "attribution", "url"?,
     /// "note"?}`; the reply is the updated `DatasetDescriptor` JSON. Host
@@ -549,6 +587,107 @@ mod tests {
                 .is_err()
         );
         assert_eq!(server.requests().len(), requests);
+    }
+
+    /// #347 through the FFI: describe a STAC fixture API, search its scenes
+    /// off the lock (kept in the engine, a plan pins them), record the
+    /// licence and add one composite off the lock as one undoable layer.
+    #[test]
+    fn catalog_ffi_stac_search_off_lock() {
+        use carto_testkit::catalog::fixtures::{read, service_document};
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        let root = server.base_url();
+        let doc = |name: &str| service_document(name, &root);
+        let json = |bytes: Vec<u8>| Resource::new(bytes, "\"s\"", "application/json");
+        server.set_resource("/stac/api", json(doc("stac/api/landing.json")));
+        let collection = doc("stac/api/collection-s2.json");
+        server.set_resource("/stac/api/collections/s2-fixture", json(collection));
+        let page1 = doc("stac/api/search-page-1.json");
+        server.set_resource(
+            "/stac/api/collections/s2-fixture/items?limit=1",
+            json(page1.clone()),
+        );
+        server.set_resource(
+            "/stac/api/search?collections=s2-fixture&bbox=10,50,10.1,50.08&limit=100",
+            json(page1),
+        );
+        server.set_resource(
+            "/stac/api/search?page=2",
+            json(doc("stac/api/search-page-2.json")),
+        );
+        server.set_resource(
+            "/stac/api/collections/s2-fixture/items/s2-32632",
+            json(doc("stac/items/s2-32632.json")),
+        );
+        for b in ["B04", "B03", "B02"] {
+            let name = format!("stac/bands/s2-32632/{b}.tif");
+            server.set_resource(
+                &format!("/{name}"),
+                Resource::new(read(&name), &format!("\"{b}\""), "image/tiff"),
+            );
+        }
+        let engine = Engine::new();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        let base = server.url("/stac/api");
+        let reply: serde_json::Value = serde_json::from_str(
+            &engine
+                .catalog_describe_service(format!("{base}/collections/s2-fixture"))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reply["kind"], "stac");
+        let id = reply["datasets"][0]["id"].as_str().unwrap().to_string();
+        let area = json!({"kind": "current_view",
+            "extent": {"min_x": 10.0, "min_y": 50.0, "max_x": 10.1, "max_y": 50.08}});
+        let search: carto_session::SceneSearch = serde_json::from_str(
+            &engine
+                .catalog_stac_search(json!({"dataset_id": id, "area": area}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(search.dataset_id, id);
+        assert_eq!(search.candidates.len(), 4);
+        assert!(
+            search
+                .candidates
+                .iter()
+                .all(|c| c.assets.iter().all(|a| !a.href.contains('?')))
+        );
+        // A cancelled search keeps nothing.
+        let control = super::ServiceDescribeControl::new();
+        control.cancel();
+        assert!(
+            engine
+                .catalog_stac_search_cancellable(
+                    json!({"dataset_id": id, "area": area}).to_string(),
+                    control
+                )
+                .is_err()
+        );
+        engine
+            .catalog_set_service_licence(
+                json!({"dataset_id": id, "name": "CC0-1.0", "attribution": "Fixture"}).to_string(),
+            )
+            .unwrap();
+        let plan = engine
+            .catalog_plan(
+                json!({"dataset_id": id, "area": area, "layer_name": "Imagery",
+                    "service_options": {"imagery": {"scenes": ["s2-32632"]}}})
+                .to_string(),
+            )
+            .unwrap();
+        let parsed: AcquisitionPlan = serde_json::from_str(&plan).unwrap();
+        let imagery = parsed.service_options.unwrap().imagery.unwrap();
+        assert!(imagery.selection.is_some(), "pinned from the kept search");
+        let job = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+        let record = wait_for(&engine, &job);
+        assert_eq!(record.state, crate::jobs::JobState::Completed, "{record:?}");
+        let layers = engine.list_layers();
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].kind, "raster");
+        assert_eq!(engine.undo().unwrap().as_deref(), Some("Add “Imagery”"));
+        assert!(engine.list_layers().is_empty());
     }
 
     fn wait_for(engine: &Engine, id: &str) -> crate::jobs::JobRecord {

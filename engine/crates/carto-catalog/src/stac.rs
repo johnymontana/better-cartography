@@ -504,7 +504,9 @@ pub fn validate_datetime(datetime: &str) -> Result<(), String> {
             }
             if !open(a)
                 && !open(b)
-                && rfc3339_seconds(a).zip(rfc3339_seconds(b)).is_some_and(|(x, y)| x > y)
+                && rfc3339_seconds(a)
+                    .zip(rfc3339_seconds(b))
+                    .is_some_and(|(x, y)| x > y)
             {
                 return Err(format!("the interval {text:?} ends before it starts"));
             }
@@ -634,7 +636,11 @@ pub fn datetime_matches(filter: &str, datetime: Option<&str>) -> bool {
         return false;
     };
     let filter = filter.trim();
-    let bound = |s: &str| (!s.is_empty() && s != "..").then(|| rfc3339_seconds(s)).flatten();
+    let bound = |s: &str| {
+        (!s.is_empty() && s != "..")
+            .then(|| rfc3339_seconds(s))
+            .flatten()
+    };
     match filter.split_once('/') {
         None => rfc3339_seconds(filter).is_some_and(|t| (t - at).abs() < 1e-3),
         Some((a, b)) => {

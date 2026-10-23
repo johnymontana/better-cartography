@@ -30,6 +30,9 @@ final class GatedCatalogClient: CatalogEngineClient {
     func catalogSetServiceLicence(requestJson: String) throws -> String {
         try engine.catalogSetServiceLicence(requestJson: requestJson)
     }
+    func catalogStacSearch(requestJson: String, control: ServiceDescribeControl) throws -> String {
+        try engine.catalogStacSearch(requestJson: requestJson, control: control)
+    }
 }
 
 /// A synchronous wait, called from a detached task's synchronous body.

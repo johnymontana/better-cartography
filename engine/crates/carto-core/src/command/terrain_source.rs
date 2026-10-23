@@ -157,7 +157,10 @@ mod tests {
 
     fn document(path: &str) -> TerrainDocument {
         TerrainDocument::from_legacy(
-            RasterSource::File { path: path.into(), managed: None },
+            RasterSource::File {
+                path: path.into(),
+                managed: None,
+            },
             LegacyTerrainPipeline {
                 nodes: vec![LegacyTerrainNode::Hillshade {
                     azimuth_deg: 315.,
