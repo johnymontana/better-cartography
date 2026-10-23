@@ -13,6 +13,7 @@ mod catalog;
 mod changeset;
 mod data;
 mod document;
+mod elevation;
 mod eval;
 mod host;
 mod jobs;
@@ -64,4 +65,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     recipe::HANDLERS,
     service::HANDLERS,
     stac::HANDLERS,
+    elevation::HANDLERS,
 ];

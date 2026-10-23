@@ -145,6 +145,7 @@ impl TerrainRunner for TerrainTilesRunner {
                     bbox: None,
                     pinned: None,
                     published_checksum: None,
+                    item: None,
                 },
                 png,
             });

@@ -450,6 +450,9 @@ impl Provider for Forwarding {
     fn forwarded_from(&self) -> Option<&Arc<Catalog>> {
         Some(&self.base)
     }
+    fn as_usgs(&self) -> Option<&crate::usgs::UsgsProvider> {
+        self.inner().as_usgs()
+    }
     fn extra_blockers(
         &self,
         descriptor: &DatasetDescriptor,
@@ -503,6 +506,28 @@ impl Catalog {
         for s in services {
             providers.push(Box::new(s));
         }
+        Catalog::from_providers(providers, base.cached_on())
+    }
+}
+
+impl Catalog {
+    /// `base`'s providers with `provider` in place of the one of its id
+    /// (added when `base` has none); every other base provider is
+    /// forwarded unchanged, as [`with_service_providers`](Self::with_service_providers)
+    /// does (#354: a USGS provider with a search's selection).
+    pub fn with_replaced_provider(
+        base: &Arc<Catalog>,
+        provider: Box<dyn Provider>,
+    ) -> Result<Catalog, CatalogError> {
+        let mut providers: Vec<Box<dyn Provider>> = Vec::new();
+        for p in base.providers().filter(|p| p.id() != provider.id()) {
+            let base = p.forwarded_from().unwrap_or(base).clone();
+            providers.push(Box::new(Forwarding {
+                base,
+                id: p.id().to_string(),
+            }));
+        }
+        providers.push(provider);
         Catalog::from_providers(providers, base.cached_on())
     }
 }
@@ -617,6 +642,7 @@ mod tests {
                     bbox: None,
                     pinned: None,
                     published_checksum: None,
+                    item: None,
                 },
                 stac: None,
             }),

@@ -490,6 +490,7 @@ pub(crate) fn document_asset(url: &str, response: &HttpResponse) -> ResolvedAsse
         bbox: None,
         pinned: None,
         published_checksum: None,
+        item: None,
     }
 }
 

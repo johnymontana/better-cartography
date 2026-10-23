@@ -804,6 +804,7 @@ mod tests {
                     last_modified: None,
                     bbox: None,
                     pinned: None,
+                    item: None,
                     published_checksum: None,
                 },
                 stac: Some(collection()),

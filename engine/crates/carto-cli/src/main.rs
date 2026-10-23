@@ -16,6 +16,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
 mod capability;
 mod catalog;
+mod catalog_3dep;
 mod catalog_recipe;
 mod changeset;
 mod eval;

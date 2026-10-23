@@ -733,6 +733,7 @@ fn size_cap_timeout_and_changed_etag_fail_without_publishing() {
             bbox: None,
             pinned: None,
             published_checksum: None,
+            item: None,
         }],
         None,
     );
@@ -1016,6 +1017,7 @@ impl ConformanceSubject for Subject {
                 bbox: None,
                 pinned: None,
                 published_checksum: None,
+                item: None,
             }],
             None,
         );

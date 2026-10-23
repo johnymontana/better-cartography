@@ -53,6 +53,30 @@ pub struct ResolvedAsset {
     /// `file:checksum` multihash, #347), as published; never computed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published_checksum: Option<String>,
+    /// The provider's item this file belongs to (a The National Map
+    /// product, #354): its id, title and dates as the provider listed them;
+    /// omitted when the provider lists no items. Additive; #347 (STAC)
+    /// reuses it for an item's id and datetime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<AssetItem>,
+}
+
+/// The provider's record of one listed item (#354): what identifies a
+/// product beyond its file, kept exactly as listed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetItem {
+    /// The provider's item id (The National Map's `sourceId`).
+    pub id: String,
+    pub title: Option<String>,
+    /// The publication date, `YYYY-MM-DD` (TNM `publicationDate`).
+    pub published: Option<String>,
+    /// When the provider last updated the item's record, as given (TNM
+    /// `lastUpdated`); a metadata edit changes it, so it is not content
+    /// identity.
+    pub updated: Option<String>,
+    /// The item's metadata page, without a query.
+    pub metadata_url: Option<String>,
 }
 
 /// A source file kept in the project package (#359): its package-relative

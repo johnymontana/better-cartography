@@ -38,8 +38,11 @@ pub struct GridFacts {
     pub extent: Option<Bbox>,
     /// The pixel size (x, y), positive.
     pub pixel: Option<[f64; 2]>,
-    /// The first band's nodata value, when the file declares one.
+    /// The first band's nodata value, when it declares one (#354).
     pub nodata: Option<f64>,
+    /// The first band's unit as declared (`m`, `metre`, `ft`); `None` when
+    /// it declares none (#354).
+    pub unit: Option<String>,
 }
 
 /// Read `path`'s [`GridFacts`] (its header only).
@@ -55,9 +58,12 @@ pub fn geotiff_grid_facts(path: &Path) -> Result<GridFacts, DataError> {
 
 fn facts_of(ds: gdal::Dataset) -> Result<GridFacts, DataError> {
     let info = crate::raster::info_of(&ds)?;
-    let nodata = (info.bands > 0)
-        .then(|| ds.rasterband(1).ok().and_then(|b| b.no_data_value()))
-        .flatten();
+    let band = (info.bands > 0).then(|| ds.rasterband(1).ok()).flatten();
+    let nodata = band.as_ref().and_then(|b| b.no_data_value());
+    let unit = band
+        .as_ref()
+        .map(|b| b.unit().trim().to_string())
+        .filter(|u| !u.is_empty());
     drop(ds);
     let epsg = info.crs_wkt.as_deref().and_then(|wkt| {
         let srs = gdal::spatial_ref::SpatialRef::from_wkt(wkt).ok()?;
@@ -88,6 +94,7 @@ fn facts_of(ds: gdal::Dataset) -> Result<GridFacts, DataError> {
         extent,
         pixel,
         nodata,
+        unit,
     })
 }
 

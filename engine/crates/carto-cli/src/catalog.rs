@@ -343,6 +343,13 @@ pub(crate) enum CatalogAction {
         #[command(subcommand)]
         action: ServiceAction,
     },
+    /// USGS 3DEP elevation through The National Map (#354): `query` finds
+    /// the products for the area, `add` adds the selection.
+    #[command(name = "3dep")]
+    ThreeDep {
+        #[command(subcommand)]
+        action: crate::catalog_3dep::ThreeDepAction,
+    },
     /// STAC imagery scenes (#347).
     Stac {
         #[command(subcommand)]
@@ -662,6 +669,10 @@ pub(crate) fn run(action: CatalogAction, events: bool) -> Result<()> {
         let print: Sink = Arc::new(|line: String| println!("{line}"));
         return crate::catalog_recipe::run(action, crate::open_cli_session, events, print);
     }
+    if let CatalogAction::ThreeDep { action } = action {
+        let print: Sink = Arc::new(|line: String| println!("{line}"));
+        return crate::catalog_3dep::run(action, crate::open_cli_session, events, print);
+    }
     for line in lines(action, crate::open_cli_session)? {
         println!("{line}");
     }
@@ -906,6 +917,56 @@ pub(crate) fn add(
     Ok(())
 }
 
+/// Run `plan` in `session` as `add` does, printing its plan lines, stages
+/// and `added <layer_id>` (or `--json`'s record) and saving `package` once
+/// the layer is added: `carto catalog 3dep add` (#354).
+pub(crate) fn add_session(
+    mut session: Session,
+    package: &Path,
+    plan: AcquisitionPlan,
+    json: bool,
+    events: bool,
+    sink: Sink,
+) -> Result<()> {
+    if !json {
+        for line in plan_lines(&plan) {
+            sink(line);
+        }
+    }
+    if !plan.acquirable {
+        let reasons: Vec<String> = plan.blockers.iter().map(|b| b.reason()).collect();
+        bail!("the plan cannot be acquired: {}", reasons.join("; "));
+    }
+    let stages = Arc::new(StageLines {
+        sink: sink.clone(),
+        current: Mutex::new(None),
+        job: Mutex::new(None),
+    });
+    if !json {
+        session.set_job_observer(Some(stages.clone()));
+    }
+    let result =
+        session.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default());
+    session.set_job_observer(None);
+    stages.flush();
+    let outcome = match result.context("adding to the map")? {
+        Started::New(outcome) => outcome,
+        Started::Existing(record) => bail!("job {} already ran", record.id),
+    };
+    if json {
+        let record = session
+            .job_record(outcome.job_id.as_str())
+            .context("the job's record")?;
+        sink(serde_json::to_string(
+            &serde_json::json!({"job": record, "outcome": outcome}),
+        )?);
+    } else {
+        sink(format!("added {}", outcome.layer.id));
+    }
+    crate::save_cli_session(&mut session, package, events)?;
+    Ok(())
+}
+
 /// What `run` prints, with packages opened by `open`.
 pub(crate) fn lines(
     action: CatalogAction,
@@ -992,6 +1053,7 @@ pub(crate) fn lines(
             }
             Ok(plan_lines(&plan))
         }
+        CatalogAction::ThreeDep { action } => crate::catalog_3dep::lines(action, open),
         CatalogAction::Recipe { action } => {
             let collected = Arc::new(Mutex::new(Vec::new()));
             let into = collected.clone();

@@ -100,6 +100,11 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             // Land cover's licence stays unreviewed.
             let checked = d.licence.status == LicenceStatus::Known;
             assert_eq!(d.licence.checked_on.is_some(), checked, "{}", d.id);
+        } else if d.provider_id == USGS_PROVIDER_ID {
+            // #354 checked The National Map's endpoint, dataset names and
+            // the benchmark's file live on 2026-10-22.
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-22"));
+            assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-22"));
         } else {
             assert_eq!(d.release.verified_on, None, "{}", d.id);
         }
@@ -209,7 +214,14 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
     let ids: Vec<&str> = page.hits.iter().map(|h| h.dataset_id.as_str()).collect();
     assert_eq!(
         ids,
-        ["aws.terrain-tiles", "copernicus.glo-30"],
+        [
+            "aws.terrain-tiles",
+            "copernicus.glo-30",
+            "usgs.3dep-13as",
+            "usgs.3dep-1as",
+            "usgs.3dep-1as-tetons",
+            "usgs.3dep-1m"
+        ],
         "ties by id"
     );
     assert!(page.hits[0].matched.iter().any(|m| m.field == "geometry"));
@@ -629,6 +641,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
             bbox: None,
             pinned: None,
             published_checksum: None,
+            item: None,
         }],
         transformations: vec![crate::KEPT_INTERSECTING_AREA.into()],
         feature_key: None,
@@ -714,7 +727,7 @@ fn every_family_declares_its_stage_table() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
             "natural-earth" => &natural_earth,
-            "copernicus" | "aws" => &tiles,
+            "copernicus" | "aws" | "usgs" => &tiles,
             other => panic!("no stage table for provider {other}"),
         };
         let plan = catalog.plan(&request(&d.id), alps.clone()).unwrap();
@@ -893,6 +906,7 @@ fn fixture_provider_plans_a_runnable_pinned_file() {
         bbox: None,
         pinned: None,
         published_checksum: None,
+        item: None,
     };
     let provider = FixtureProvider::new("http://127.0.0.1:9/", vec![asset], Some(8));
     let catalog = Catalog::from_providers(vec![Box::new(provider)], "2026-10-19").unwrap();

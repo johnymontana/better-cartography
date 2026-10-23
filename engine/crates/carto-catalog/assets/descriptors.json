@@ -1628,6 +1628,337 @@
       "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
       "pinned_assets": [],
       "feature_count": null
+    },
+    {
+      "id": "usgs.3dep-1as",
+      "provider_id": "usgs",
+      "provider_name": "U.S. Geological Survey (3DEP)",
+      "product": "3dep-1as",
+      "title": "USGS 3DEP 1 arc-second",
+      "summary": "Bare-earth elevation at 1 arc-second (about 30 m) for the United States, as 1° GeoTIFF cells from the USGS 3D Elevation Program, found through The National Map.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "described": "United States, its territories and parts of Canada and Mexico (The National Map); Find Products lists what covers the area"
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": "2026-10-22",
+        "note": "No fixed release: The National Map lists several dated publications of each 1° cell. Find Products searches it for the area and pins the newest publication per cell by sourceId and URL; that selection is the plan's release. The products endpoint, dataset name and fields were checked live on 2026-10-22."
+      },
+      "licence": {
+        "status": "known",
+        "name": "U.S. Public Domain (USGS-authored data)",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, 3D Elevation Program",
+        "checked_on": "2026-10-22",
+        "restrictions": [],
+        "note": "USGS-authored or produced data and information are considered to be in the U.S. Public Domain; USGS asks that proper credit be given (copyrights-and-credits page, read 2026-10-22). Attribution is requested, not required. Owner review of this wording is pending (#354)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "Float32",
+          "doc": "Bare-earth height in metres; NAVD88 in the conterminous United States (other vertical datums elsewhere). Nodata -999999."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "dtm",
+        "vertical_unit": "metres",
+        "vertical_reference": "NAVD88",
+        "native_resolution_m": 30.0,
+        "nodata": "-999999"
+      },
+      "detail": "30 m (1 arc-second)",
+      "source_location": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/",
+      "network": {
+        "destination_host": "prd-tnm.s3.amazonaws.com",
+        "sends": "Find Products sends the area's bounding box and the product name to tnmaccess.nationalmap.gov (The National Map products search); Add then sends HTTPS HEAD and byte-range requests for the selected GeoTIFF files to prd-tnm.s3.amazonaws.com",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "elevation",
+        "dem",
+        "dtm",
+        "terrain",
+        "heights",
+        "relief",
+        "bare earth",
+        "usgs",
+        "3dep",
+        "national map",
+        "ned",
+        "1 arc-second",
+        "30 m"
+      ],
+      "estimate_basis": "Sizes and the file count come from The National Map's sizeInBytes for the files a search selected; before a search they are unknown. Files are read whole.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "usgs.3dep-13as",
+      "provider_id": "usgs",
+      "provider_name": "U.S. Geological Survey (3DEP)",
+      "product": "3dep-13as",
+      "title": "USGS 3DEP 1/3 arc-second",
+      "summary": "Bare-earth elevation at 1/3 arc-second (about 10 m) for the United States, as 1° GeoTIFF cells from the USGS 3D Elevation Program. A cell is about 400 MB, above this build's 256 MiB download limit, so an add is blocked with that reason; choose 1 arc-second.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "described": "United States, its territories and parts of Canada and Mexico (The National Map); Find Products lists what covers the area"
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": "2026-10-22",
+        "note": "No fixed release: The National Map lists several dated publications of each 1° cell. Find Products searches it for the area and pins the newest publication per cell by sourceId and URL; that selection is the plan's release. The products endpoint, dataset name and fields were checked live on 2026-10-22."
+      },
+      "licence": {
+        "status": "known",
+        "name": "U.S. Public Domain (USGS-authored data)",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, 3D Elevation Program",
+        "checked_on": "2026-10-22",
+        "restrictions": [],
+        "note": "USGS-authored or produced data and information are considered to be in the U.S. Public Domain; USGS asks that proper credit be given (copyrights-and-credits page, read 2026-10-22). Attribution is requested, not required. Owner review of this wording is pending (#354)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "Float32",
+          "doc": "Bare-earth height in metres; NAVD88 in the conterminous United States (other vertical datums elsewhere). Nodata -999999."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "dtm",
+        "vertical_unit": "metres",
+        "vertical_reference": "NAVD88",
+        "native_resolution_m": 10.0,
+        "nodata": "-999999"
+      },
+      "detail": "10 m (1/3 arc-second)",
+      "source_location": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/",
+      "network": {
+        "destination_host": "prd-tnm.s3.amazonaws.com",
+        "sends": "Find Products sends the area's bounding box and the product name to tnmaccess.nationalmap.gov (The National Map products search); Add then sends HTTPS HEAD and byte-range requests for the selected GeoTIFF files to prd-tnm.s3.amazonaws.com",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "elevation",
+        "dem",
+        "dtm",
+        "terrain",
+        "heights",
+        "relief",
+        "bare earth",
+        "usgs",
+        "3dep",
+        "national map",
+        "ned",
+        "1/3 arc-second",
+        "10 m"
+      ],
+      "estimate_basis": "Sizes and the file count come from The National Map's sizeInBytes for the files a search selected; before a search they are unknown. Files are read whole. A 1/3 arc-second cell is about 400 MB; a selection above the 256 MiB download limit is blocked.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "usgs.3dep-1m",
+      "provider_id": "usgs",
+      "provider_name": "U.S. Geological Survey (3DEP)",
+      "product": "3dep-1m",
+      "title": "USGS 3DEP 1 meter (listed only)",
+      "summary": "Bare-earth elevation at 1 m from 3DEP lidar projects, as 10 km tiles in each project's NAD83 UTM zone. Find Products lists them for comparison; adding them is not in this build.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "described": "Lidar project areas of the United States; Find Products lists what covers the area"
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": "2026-10-22",
+        "note": "No fixed release: each lidar project publishes its own tiles in its own UTM zone. Listed for comparison only in this build; the products endpoint was checked live on 2026-10-22."
+      },
+      "licence": {
+        "status": "known",
+        "name": "U.S. Public Domain (USGS-authored data)",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, 3D Elevation Program",
+        "checked_on": "2026-10-22",
+        "restrictions": [],
+        "note": "USGS-authored or produced data and information are considered to be in the U.S. Public Domain; USGS asks that proper credit be given (copyrights-and-credits page, read 2026-10-22). Attribution is requested, not required. Owner review of this wording is pending (#354)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "Float32",
+          "doc": "Bare-earth height in metres; NAVD88 in the conterminous United States (other vertical datums elsewhere). Nodata -999999."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "dtm",
+        "vertical_unit": "metres",
+        "vertical_reference": "NAVD88",
+        "native_resolution_m": 1.0,
+        "nodata": "-999999"
+      },
+      "detail": "1 m (lidar project tiles)",
+      "source_location": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/",
+      "network": {
+        "destination_host": "prd-tnm.s3.amazonaws.com",
+        "sends": "Find Products sends the area's bounding box and the product name to tnmaccess.nationalmap.gov (The National Map products search); Add then sends HTTPS HEAD and byte-range requests for the selected GeoTIFF files to prd-tnm.s3.amazonaws.com",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "elevation",
+        "dem",
+        "dtm",
+        "terrain",
+        "heights",
+        "relief",
+        "bare earth",
+        "usgs",
+        "3dep",
+        "national map",
+        "ned",
+        "1 meter",
+        "1 m",
+        "lidar"
+      ],
+      "estimate_basis": "Project tiles are listed with their sizes by Find Products; this build does not add them.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "usgs.3dep-1as-tetons",
+      "provider_id": "usgs",
+      "provider_name": "U.S. Geological Survey (3DEP)",
+      "product": "3dep-1as-tetons",
+      "title": "USGS 3DEP 1 arc-second · Tetons benchmark (n44w111)",
+      "summary": "The pinned 2025-01-22 publication of the 1 arc-second n44w111 cell (Teton Range and Jackson Hole), the Tetons fixture pack's DEM: a fixed product, bounding box and date that reproduce the same import without a search.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "bounds": {
+          "west": -111.00166666698249,
+          "south": 42.998333332817936,
+          "east": -109.99833333361585,
+          "north": 44.00166666708395
+        }
+      },
+      "release": {
+        "id": "20250122",
+        "date": "2025-01-23",
+        "pinned": true,
+        "verified_on": "2026-10-22",
+        "note": "TNM sourceId 679aed9dd34ea8c18376f2da, publicationDate 2025-01-23, lastUpdated 2025-01-29T20:10:23.324-07:00. The same bytes (ETag \"5756e4befa4d0505d999285aa309ef33\", 51403376 bytes, SHA-256 ec3e6b49…) as testdata/tetons/sources.json's USGS_1_n44w111.tif; checked live on 2026-10-22."
+      },
+      "licence": {
+        "status": "known",
+        "name": "U.S. Public Domain (USGS-authored data)",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, 3D Elevation Program",
+        "checked_on": "2026-10-22",
+        "restrictions": [],
+        "note": "USGS-authored or produced data and information are considered to be in the U.S. Public Domain; USGS asks that proper credit be given (copyrights-and-credits page, read 2026-10-22). Attribution is requested, not required. Owner review of this wording is pending (#354)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "Float32",
+          "doc": "Bare-earth height in metres; NAVD88 in the conterminous United States (other vertical datums elsewhere). Nodata -999999."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "dtm",
+        "vertical_unit": "metres",
+        "vertical_reference": "NAVD88",
+        "native_resolution_m": 30.0,
+        "nodata": "-999999"
+      },
+      "detail": "30 m (1 arc-second)",
+      "source_location": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/historical/n44w111/",
+      "network": {
+        "destination_host": "prd-tnm.s3.amazonaws.com",
+        "sends": "HTTPS HEAD and byte-range requests for the one pinned GeoTIFF to prd-tnm.s3.amazonaws.com; no search is sent",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "elevation",
+        "dem",
+        "dtm",
+        "terrain",
+        "heights",
+        "relief",
+        "bare earth",
+        "usgs",
+        "3dep",
+        "national map",
+        "ned",
+        "tetons",
+        "teton",
+        "jackson hole",
+        "wyoming",
+        "benchmark",
+        "n44w111"
+      ],
+      "estimate_basis": "The pinned file's size is measured (51403376 bytes); it is read whole, so the download is its size whatever the area inside it.",
+      "pinned_assets": [
+        {
+          "location": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/historical/n44w111/USGS_1_n44w111_20250122.tif",
+          "bytes": 51403376,
+          "sha256": "ec3e6b490cdd5035af94952a0d6b4415c42b15da6a85ebeae75edaeb51c9afe5",
+          "etag": "\"5756e4befa4d0505d999285aa309ef33\"",
+          "last_modified": "Wed, 29 Jan 2025 19:50:13 GMT",
+          "bbox": {
+            "west": -111.00166666698249,
+            "south": 42.998333332817936,
+            "east": -109.99833333361585,
+            "north": 44.00166666708395
+          },
+          "item": {
+            "id": "679aed9dd34ea8c18376f2da",
+            "title": "USGS 1 Arc Second n44w111 20250122",
+            "published": "2025-01-23",
+            "updated": "2025-01-29T20:10:23.324-07:00",
+            "metadata_url": "https://www.sciencebase.gov/catalog/item/679aed9dd34ea8c18376f2da"
+          }
+        }
+      ],
+      "feature_count": null
     }
   ]
 }

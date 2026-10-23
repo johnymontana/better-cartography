@@ -81,6 +81,9 @@
     },
     "imagery_delivered": {
       "$ref": "#/$defs/ImageryDelivered"
+    },
+    "elevation_product_search": {
+      "$ref": "#/$defs/ElevationProductSearch"
     }
   },
   "required": [
@@ -109,7 +112,8 @@
     "service_options",
     "scene_search",
     "scene_search_request",
-    "imagery_delivered"
+    "imagery_delivered",
+    "elevation_product_search"
   ],
   "$defs": {
     "DescriptorBundle": {
@@ -742,6 +746,17 @@
             "string",
             "null"
           ]
+        },
+        "item": {
+          "description": "The provider's item this file belongs to (a The National Map\nproduct, #354): its id, title and dates as the provider listed them;\nomitted when the provider lists no items. Additive; #347 (STAC)\nreuses it for an item's id and datetime.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssetItem"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -770,6 +785,47 @@
         "path",
         "sha256",
         "bytes"
+      ]
+    },
+    "AssetItem": {
+      "description": "The provider's record of one listed item (#354): what identifies a\nproduct beyond its file, kept exactly as listed.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The provider's item id (The National Map's `sourceId`).",
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "published": {
+          "description": "The publication date, `YYYY-MM-DD` (TNM `publicationDate`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updated": {
+          "description": "When the provider last updated the item's record, as given (TNM\n`lastUpdated`); a metadata edit changes it, so it is not content\nidentity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metadata_url": {
+          "description": "The item's metadata page, without a query.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
       ]
     },
     "XyzTiles": {
@@ -3134,6 +3190,265 @@
       "required": [
         "dataset_id",
         "area"
+      ]
+    },
+    "ElevationProductSearch": {
+      "description": "What a search of The National Map found for one dataset and area.",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "tnm_dataset": {
+          "type": "string"
+        },
+        "area": {
+          "description": "The area, frozen in EPSG:4326 lon/lat; TNM's `bbox` is its\nminX,minY,maxX,maxY.",
+          "$ref": "#/$defs/Area"
+        },
+        "request_url": {
+          "description": "The first page's URL.",
+          "type": "string"
+        },
+        "pages": {
+          "description": "Each page read, with its local SHA-256.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResolvedAsset"
+          }
+        },
+        "total": {
+          "description": "TNM's `total`.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ElevationCandidate"
+          }
+        },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExcludedProduct"
+          }
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SelectionConflict"
+          }
+        },
+        "selection": {
+          "description": "Present only when every blocking conflict is accepted and a file is\nselected.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TnmSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stored": {
+          "description": "Whether the selection is the session catalog's now.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "tnm_dataset",
+        "area",
+        "request_url",
+        "pages",
+        "total",
+        "candidates",
+        "excluded",
+        "conflicts",
+        "stored"
+      ]
+    },
+    "ElevationCandidate": {
+      "description": "One product The National Map listed for the area.",
+      "type": "object",
+      "properties": {
+        "source_id": {
+          "description": "TNM `sourceId`.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "publication_date": {
+          "description": "`publicationDate`, as listed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_updated": {
+          "description": "`lastUpdated`, as listed (changes on metadata edits).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "download_url": {
+          "description": "`downloadURL`, without a query.",
+          "type": "string"
+        },
+        "size_bytes": {
+          "description": "`sizeInBytes`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bounds": {
+          "description": "`boundingBox`, lon/lat.",
+          "$ref": "#/$defs/GeographicBounds"
+        },
+        "format": {
+          "type": "string"
+        },
+        "metadata_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cell": {
+          "description": "The 1° cell (`n44w111`) or the 1 m tile (`12 x49y482`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "horizontal_crs": {
+          "type": "string"
+        },
+        "native_resolution": {
+          "type": "string"
+        },
+        "selected": {
+          "description": "The newest publication of its cell: what an add reads.",
+          "type": "boolean"
+        },
+        "superseded_by": {
+          "description": "The sourceId of the newer publication that replaces it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "title",
+        "download_url",
+        "bounds",
+        "format",
+        "horizontal_crs",
+        "native_resolution",
+        "selected"
+      ]
+    },
+    "ExcludedProduct": {
+      "description": "A listed product the search does not offer, with why.",
+      "type": "object",
+      "properties": {
+        "source_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "reason"
+      ]
+    },
+    "SelectionConflict": {
+      "description": "Something the user decides before the selection can be added.\nCodes: `metadata_missing` (blocking; accepting it pins a release with no\ndate), `vertical_reference_outside_conus` (blocking; accepting it records\nthe vertical reference as unknown), `mixed_projects` (blocking; not\nacceptable in this build) and `size_unknown` (a warning).",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "blocking",
+        "accepted",
+        "reason"
+      ]
+    },
+    "TnmSelection": {
+      "description": "The files a search selected for one dataset, pinned.",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "area": {
+          "description": "The area searched, lon/lat.",
+          "$ref": "#/$defs/GeographicBounds"
+        },
+        "searched_on": {
+          "description": "`YYYY-MM-DD`.",
+          "type": "string"
+        },
+        "release": {
+          "description": "`tnm-<12 hex>` over the selected sourceIds and URLs\n([`tnm_release_id`]); dated by the newest publication.",
+          "$ref": "#/$defs/Release"
+        },
+        "assets": {
+          "description": "The selected files: location, `sizeInBytes`, bbox and item.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResolvedAsset"
+          }
+        },
+        "accepted": {
+          "description": "The conflict codes the user accepted.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "area",
+        "searched_on",
+        "release",
+        "assets",
+        "accepted"
       ]
     }
   }

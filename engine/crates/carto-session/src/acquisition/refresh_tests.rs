@@ -62,6 +62,7 @@ fn unpinned(s: &mut Session, server: &FaultServer) {
             bbox: None,
             pinned: None,
             published_checksum: None,
+            item: None,
         }],
         None,
     );

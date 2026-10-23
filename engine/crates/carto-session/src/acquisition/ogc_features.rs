@@ -585,6 +585,7 @@ impl AcquisitionRunner for OgcFeaturesRunner {
             bbox: None,
             pinned: None,
             published_checksum: None,
+            item: None,
         }));
         Ok(Delivered {
             file: merged.path,

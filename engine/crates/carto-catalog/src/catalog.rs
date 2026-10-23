@@ -188,6 +188,11 @@ impl Catalog {
         }
         let mut providers: Vec<Box<dyn Provider>> = Vec::new();
         for (id, descriptors) in by_provider {
+            if id == crate::usgs::USGS_PROVIDER_ID {
+                // USGS 3DEP (#354): plans from a search's selection.
+                providers.push(Box::new(crate::usgs::UsgsProvider::new(descriptors)));
+                continue;
+            }
             let provider = BundledProvider::new(id.clone(), descriptors).ok_or_else(|| {
                 CatalogError::InvalidRequest(format!("no provider {id:?} in this build"))
             })?;

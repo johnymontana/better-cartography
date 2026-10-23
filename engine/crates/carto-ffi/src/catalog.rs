@@ -207,7 +207,8 @@ impl Engine {
 /// nothing to the catalog.
 #[derive(uniffi::Object, Default)]
 pub struct ServiceDescribeControl {
-    cancelled: std::sync::atomic::AtomicBool,
+    /// Also polled by the elevation products search (#354, `usgs.rs`).
+    pub(crate) cancelled: std::sync::atomic::AtomicBool,
 }
 
 #[uniffi::export]
