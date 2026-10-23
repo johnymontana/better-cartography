@@ -395,6 +395,515 @@
       "kind": "raster",
       "sha256": "30c9f630720aeab1ff1891dc7b42c0d27bb51cf4e24eaf1ac8f000cb58feea04"
     },
+    "stac/api/collection-s2.json": {
+      "axis_order": "lon_lat",
+      "bytes": 1415,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "collection": "s2-fixture",
+        "item_assets": [
+          "blue",
+          "green",
+          "red",
+          "scl"
+        ],
+        "licence_link": "https://example.org/fixture-terms",
+        "snapshot_id": "sha256:2918eb0fc5ad1ce433b923416fbe56a71050d34e02d7d2bac9e2b134afb4c453"
+      },
+      "kind": "service",
+      "sha256": "2918eb0fc5ad1ce433b923416fbe56a71050d34e02d7d2bac9e2b134afb4c453"
+    },
+    "stac/api/conformance.json": {
+      "axis_order": "lon_lat",
+      "bytes": 148,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "conforms": [
+          "core",
+          "item-search",
+          "collections"
+        ],
+        "snapshot_id": "sha256:e159b1114096c4e23e62fea54c20cf6d9b162509d694dadcce2b341ce38c82b2"
+      },
+      "kind": "service",
+      "sha256": "e159b1114096c4e23e62fea54c20cf6d9b162509d694dadcce2b341ce38c82b2"
+    },
+    "stac/api/landing.json": {
+      "axis_order": "lon_lat",
+      "bytes": 512,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "conforms": [
+          "core",
+          "item-search",
+          "collections"
+        ],
+        "snapshot_id": "sha256:ec5d0ab061fb69bce490d7fdfae7663793e721971365987b55b198926e9c0022",
+        "stac_version": "1.0.0"
+      },
+      "kind": "service",
+      "sha256": "ec5d0ab061fb69bce490d7fdfae7663793e721971365987b55b198926e9c0022"
+    },
+    "stac/api/search-malformed-next.json": {
+      "axis_order": "lon_lat",
+      "bytes": 2216,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "items": [
+          "s2-32632"
+        ],
+        "next_methods": [
+          "GET",
+          "POST"
+        ],
+        "number_matched": 4,
+        "snapshot_id": "sha256:2b4daf7cf3f6baac9c39ac1acf031b3e859db48381a871e57676d76dbd5093c4"
+      },
+      "kind": "service",
+      "sha256": "2b4daf7cf3f6baac9c39ac1acf031b3e859db48381a871e57676d76dbd5093c4"
+    },
+    "stac/api/search-page-1.json": {
+      "axis_order": "lon_lat",
+      "bytes": 3804,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "items": [
+          "s2-32632",
+          "s2-32633"
+        ],
+        "next": "{{base}}/stac/api/search?page=2",
+        "number_matched": 4,
+        "snapshot_id": "sha256:5fe1413ded81086902f00b1ca99227107d6bf6bcace9232145af747da88a55b9"
+      },
+      "kind": "service",
+      "sha256": "5fe1413ded81086902f00b1ca99227107d6bf6bcace9232145af747da88a55b9"
+    },
+    "stac/api/search-page-2.json": {
+      "axis_order": "lon_lat",
+      "bytes": 3435,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "items": [
+          "cloudy",
+          "partial"
+        ],
+        "next": null,
+        "number_matched": 4,
+        "snapshot_id": "sha256:69e57fde806397706ff64f350e27b9dce67bc7da4728afe400d16217f3c4ddf8"
+      },
+      "kind": "service",
+      "sha256": "69e57fde806397706ff64f350e27b9dce67bc7da4728afe400d16217f3c4ddf8"
+    },
+    "stac/bands/cloudy/B04.tif": {
+      "axis_order": "x_y",
+      "bytes": 700,
+      "crs": "EPSG:32632",
+      "expected": {
+        "data_type": "uint16",
+        "extent": [
+          570000.0,
+          5538000.0,
+          580000.0,
+          5550000.0
+        ],
+        "nodata": 0.0,
+        "nodata_count": 1,
+        "offset": -0.1,
+        "scale": 0.0001,
+        "snapshot_id": "sha256:11e4bd5e3977d0216c4c0da3c8c0cdf6092d4b62284bc938460cc25037268bed",
+        "value_range": [
+          4001,
+          4119
+        ]
+      },
+      "kind": "raster",
+      "sha256": "11e4bd5e3977d0216c4c0da3c8c0cdf6092d4b62284bc938460cc25037268bed"
+    },
+    "stac/bands/partial/B02.tif": {
+      "axis_order": "x_y",
+      "bytes": 580,
+      "crs": "EPSG:32632",
+      "expected": {
+        "data_type": "uint16",
+        "extent": [
+          575000.0,
+          5538000.0,
+          580000.0,
+          5550000.0
+        ],
+        "nodata": 0.0,
+        "nodata_count": 1,
+        "offset": -0.1,
+        "scale": 0.0001,
+        "snapshot_id": "sha256:31c4f046a7238049745c8c35c2d2f65298e540cd42445ca6a72e53c48abbe4a1",
+        "value_range": [
+          3601,
+          3714
+        ]
+      },
+      "kind": "raster",
+      "sha256": "31c4f046a7238049745c8c35c2d2f65298e540cd42445ca6a72e53c48abbe4a1"
+    },
+    "stac/bands/partial/B03.tif": {
+      "axis_order": "x_y",
+      "bytes": 580,
+      "crs": "EPSG:32632",
+      "expected": {
+        "data_type": "uint16",
+        "extent": [
+          575000.0,
+          5538000.0,
+          580000.0,
+          5550000.0
+        ],
+        "nodata": 0.0,
+        "nodata_count": 1,
+        "offset": -0.1,
+        "scale": 0.0001,
+        "snapshot_id": "sha256:c026037450264bce012de869eef34bbeaef32a48e3fcd5b473562b56128c7bcb",
+        "value_range": [
+          3301,
+          3414
+        ]
+      },
+      "kind": "raster",
+      "sha256": "c026037450264bce012de869eef34bbeaef32a48e3fcd5b473562b56128c7bcb"
+    },
+    "stac/bands/partial/B04.tif": {
+      "axis_order": "x_y",
+      "bytes": 580,
+      "crs": "EPSG:32632",
+      "expected": {
+        "data_type": "uint16",
+        "extent": [
+          575000.0,
+          5538000.0,
+          580000.0,
+          5550000.0
+        ],
+        "nodata": 0.0,
+        "nodata_count": 1,
+        "offset": -0.1,
+        "scale": 0.0001,
+        "snapshot_id": "sha256:83aa9aba8e4de0a6eee88f82665de8c279f7281c61e8854a288e1165dda2d145",
+        "value_range": [
+          3001,
+          3114
+        ]
+      },
+      "kind": "raster",
+      "sha256": "83aa9aba8e4de0a6eee88f82665de8c279f7281c61e8854a288e1165dda2d145"
+    },
+    "stac/bands/s2-32632/B02.tif": {
+      "axis_order": "x_y",
+      "bytes": 700,
+      "crs": "EPSG:32632",
+      "expected": {
+        "data_type": "uint16",
+        "extent": [
+          570000.0,
+          5538000.0,
+          580000.0,
+          5550000.0
+        ],
+        "nodata": 0.0,
+        "nodata_count": 1,
+        "offset": -0.1,
+        "scale": 0.0001,
+        "snapshot_id": "sha256:52b5128d5be1642afdc4277eac266abc499baeeafe616bd2e449e8264aef8bdd",
+        "value_range": [
+          1601,
+          1719
+        ]
+      },
+      "kind": "raster",
+      "sha256": "52b5128d5be1642afdc4277eac266abc499baeeafe616bd2e449e8264aef8bdd"
+    },
+    "stac/bands/s2-32632/B03.tif": {
+      "axis_order": "x_y",
+      "bytes": 700,
+      "crs": "EPSG:32632",
+      "expected": {
+        "data_type": "uint16",
+        "extent": [
+          570000.0,
+          5538000.0,
+          580000.0,
+          5550000.0
+        ],
+        "nodata": 0.0,
+        "nodata_count": 1,
+        "offset": -0.1,
+        "scale": 0.0001,
+        "snapshot_id": "sha256:25cd56970614e21a7f014d2407c21bd1e08b9c3b7491b221632d72a42ed1a393",
+        "value_range": [
+          1301,
+          1419
+        ]
+      },
+      "kind": "raster",
+      "sha256": "25cd56970614e21a7f014d2407c21bd1e08b9c3b7491b221632d72a42ed1a393"
+    },
+    "stac/bands/s2-32632/B04.tif": {
+      "axis_order": "x_y",
+      "bytes": 700,
+      "crs": "EPSG:32632",
+      "expected": {
+        "data_type": "uint16",
+        "extent": [
+          570000.0,
+          5538000.0,
+          580000.0,
+          5550000.0
+        ],
+        "nodata": 0.0,
+        "nodata_count": 1,
+        "offset": -0.1,
+        "scale": 0.0001,
+        "snapshot_id": "sha256:05b4ab39ee08ba1e117e8ff9a733ac28f5247c04249dd26826b5306cf7cc1cbd",
+        "value_range": [
+          1001,
+          1119
+        ]
+      },
+      "kind": "raster",
+      "sha256": "05b4ab39ee08ba1e117e8ff9a733ac28f5247c04249dd26826b5306cf7cc1cbd"
+    },
+    "stac/bands/s2-32632/SCL.tif": {
+      "axis_order": "x_y",
+      "bytes": 582,
+      "crs": "EPSG:32632",
+      "expected": {
+        "data_type": "uint16",
+        "extent": [
+          570000.0,
+          5538000.0,
+          580000.0,
+          5550000.0
+        ],
+        "nodata": 0.0,
+        "nodata_count": 0,
+        "snapshot_id": "sha256:8789c15fe974c1458b83d6ebe526eea40d6579f429aa8f631a2baeea2117a754",
+        "value_range": [
+          4,
+          6
+        ]
+      },
+      "kind": "raster",
+      "sha256": "8789c15fe974c1458b83d6ebe526eea40d6579f429aa8f631a2baeea2117a754"
+    },
+    "stac/bands/s2-32633/B02.tif": {
+      "axis_order": "x_y",
+      "bytes": 680,
+      "crs": "EPSG:32633",
+      "expected": {
+        "data_type": "uint16",
+        "extent": [
+          141000.0,
+          5549000.0,
+          151000.0,
+          5560000.0
+        ],
+        "nodata": 0.0,
+        "nodata_count": 1,
+        "offset": -0.1,
+        "scale": 0.0001,
+        "snapshot_id": "sha256:597f7ea6e8e7caade16d58aebbba072862d475d9aac281f347df74c3baa983ec",
+        "value_range": [
+          2601,
+          2709
+        ]
+      },
+      "kind": "raster",
+      "sha256": "597f7ea6e8e7caade16d58aebbba072862d475d9aac281f347df74c3baa983ec"
+    },
+    "stac/bands/s2-32633/B03.tif": {
+      "axis_order": "x_y",
+      "bytes": 680,
+      "crs": "EPSG:32633",
+      "expected": {
+        "data_type": "uint16",
+        "extent": [
+          141000.0,
+          5549000.0,
+          151000.0,
+          5560000.0
+        ],
+        "nodata": 0.0,
+        "nodata_count": 1,
+        "offset": -0.1,
+        "scale": 0.0001,
+        "snapshot_id": "sha256:24db5e4d8e736b935a7e6ca7fb2b856194fb6b98a6a3dd94cf676261d102303f",
+        "value_range": [
+          2301,
+          2409
+        ]
+      },
+      "kind": "raster",
+      "sha256": "24db5e4d8e736b935a7e6ca7fb2b856194fb6b98a6a3dd94cf676261d102303f"
+    },
+    "stac/bands/s2-32633/B04.tif": {
+      "axis_order": "x_y",
+      "bytes": 680,
+      "crs": "EPSG:32633",
+      "expected": {
+        "data_type": "uint16",
+        "extent": [
+          141000.0,
+          5549000.0,
+          151000.0,
+          5560000.0
+        ],
+        "nodata": 0.0,
+        "nodata_count": 1,
+        "offset": -0.1,
+        "scale": 0.0001,
+        "snapshot_id": "sha256:e6f9004e7ec4bfe280f203803fd508fae68355c0b9ba6c515c6fa0a1c3715eed",
+        "value_range": [
+          2001,
+          2109
+        ]
+      },
+      "kind": "raster",
+      "sha256": "e6f9004e7ec4bfe280f203803fd508fae68355c0b9ba6c515c6fa0a1c3715eed"
+    },
+    "stac/items/cloudy.json": {
+      "axis_order": "lon_lat",
+      "bytes": 1672,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "assets": [
+          "red",
+          "green",
+          "blue"
+        ],
+        "cloud": 80.0,
+        "epsg": 32632,
+        "item": "cloudy",
+        "snapshot_id": "sha256:5f6afb1cd9a42787403189210ae2b21581ac12fe6120c33fbc0fd1bbb2702540"
+      },
+      "kind": "service",
+      "sha256": "5f6afb1cd9a42787403189210ae2b21581ac12fe6120c33fbc0fd1bbb2702540"
+    },
+    "stac/items/missing-band.json": {
+      "axis_order": "lon_lat",
+      "bytes": 1263,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "assets": [
+          "red",
+          "blue"
+        ],
+        "cloud": 3.0,
+        "epsg": 32632,
+        "item": "missing-band",
+        "snapshot_id": "sha256:23955ab288683a2446c3e7aaa44cec8b3b7c5b2d984c2ad5d720c43462436002"
+      },
+      "kind": "service",
+      "sha256": "23955ab288683a2446c3e7aaa44cec8b3b7c5b2d984c2ad5d720c43462436002"
+    },
+    "stac/items/partial.json": {
+      "axis_order": "lon_lat",
+      "bytes": 1673,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "assets": [
+          "red",
+          "green",
+          "blue"
+        ],
+        "cloud": 2.0,
+        "epsg": 32632,
+        "item": "partial",
+        "snapshot_id": "sha256:153d13fd2fcd6097a5e4381c790c8e1df5243b748becbd68b27213afb182c4dc"
+      },
+      "kind": "service",
+      "sha256": "153d13fd2fcd6097a5e4381c790c8e1df5243b748becbd68b27213afb182c4dc"
+    },
+    "stac/items/s2-32632.json": {
+      "axis_order": "lon_lat",
+      "bytes": 1967,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "assets": [
+          "red",
+          "green",
+          "blue",
+          "scl"
+        ],
+        "cloud": 5.0,
+        "epsg": 32632,
+        "item": "s2-32632",
+        "snapshot_id": "sha256:07bc53ffd7b45b6341c01759252d6cc4639e4cff7a7fb505583111b9a87565de"
+      },
+      "kind": "service",
+      "sha256": "07bc53ffd7b45b6341c01759252d6cc4639e4cff7a7fb505583111b9a87565de"
+    },
+    "stac/items/s2-32633.json": {
+      "axis_order": "lon_lat",
+      "bytes": 1677,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "assets": [
+          "red",
+          "green",
+          "blue"
+        ],
+        "cloud": 12.0,
+        "epsg": 32633,
+        "item": "s2-32633",
+        "snapshot_id": "sha256:06f92899f3d72e396ef923a5aff4a5708bf7093c4545231582ea3cd99e3b6bc5"
+      },
+      "kind": "service",
+      "sha256": "06f92899f3d72e396ef923a5aff4a5708bf7093c4545231582ea3cd99e3b6bc5"
+    },
+    "stac/items/signed.json": {
+      "axis_order": "lon_lat",
+      "bytes": 1802,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "assets": [
+          "red",
+          "green",
+          "blue"
+        ],
+        "cloud": 4.0,
+        "epsg": 32632,
+        "item": "signed",
+        "signed_query": "X-Amz-Signature=fixture&X-Amz-Expires=3600",
+        "snapshot_id": "sha256:18d6409dd5d2a2623419e5804126fea011c7daa62c90ef05ae2d67faa18c31a1"
+      },
+      "kind": "service",
+      "sha256": "18d6409dd5d2a2623419e5804126fea011c7daa62c90ef05ae2d67faa18c31a1"
+    },
+    "stac/static/catalog.json": {
+      "axis_order": "lon_lat",
+      "bytes": 238,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "children": [
+          "./collection.json"
+        ],
+        "snapshot_id": "sha256:4d563524b2bd0d81eb0ea6eeb066817b138e794cc4c57bb7b1bfde33ecb68205"
+      },
+      "kind": "service",
+      "sha256": "4d563524b2bd0d81eb0ea6eeb066817b138e794cc4c57bb7b1bfde33ecb68205"
+    },
+    "stac/static/collection.json": {
+      "axis_order": "lon_lat",
+      "bytes": 1548,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "collection": "s2-fixture",
+        "item_links": [
+          "../items/s2-32632.json",
+          "../items/s2-32633.json"
+        ],
+        "snapshot_id": "sha256:7d9fb318ae3b9d0fdda5956a2b15cd97295d58d8261ab94e3e7a9bd300daa77a"
+      },
+      "kind": "service",
+      "sha256": "7d9fb318ae3b9d0fdda5956a2b15cd97295d58d8261ab94e3e7a9bd300daa77a"
+    },
     "tiles/terrarium/1/0/0.png": {
       "axis_order": "x_y",
       "bytes": 852,

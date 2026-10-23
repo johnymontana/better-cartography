@@ -444,6 +444,107 @@ SPEC = {
         "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
         "expected": {"columns": {"name": "string"}, "snapshot_id": "sha256:845c4949a8d1daf77f28ebbf53d6021a87782e89597c73a58765e524f58122c1"},
     },
+    # --- STAC (#347) ---------------------------------------------------------
+    "stac/api/landing.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'stac_version': '1.0.0', 'conforms': ['core', 'item-search', 'collections'], 'snapshot_id': 'sha256:ec5d0ab061fb69bce490d7fdfae7663793e721971365987b55b198926e9c0022'},
+    },
+    "stac/api/conformance.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'conforms': ['core', 'item-search', 'collections'], 'snapshot_id': 'sha256:e159b1114096c4e23e62fea54c20cf6d9b162509d694dadcce2b341ce38c82b2'},
+    },
+    "stac/api/collection-s2.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'collection': 's2-fixture', 'item_assets': ['blue', 'green', 'red', 'scl'], 'licence_link': 'https://example.org/fixture-terms', 'snapshot_id': 'sha256:2918eb0fc5ad1ce433b923416fbe56a71050d34e02d7d2bac9e2b134afb4c453'},
+    },
+    "stac/api/search-page-1.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'items': ['s2-32632', 's2-32633'], 'number_matched': 4, 'next': '{{base}}/stac/api/search?page=2', 'snapshot_id': 'sha256:5fe1413ded81086902f00b1ca99227107d6bf6bcace9232145af747da88a55b9'},
+    },
+    "stac/api/search-page-2.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'items': ['cloudy', 'partial'], 'number_matched': 4, 'next': None, 'snapshot_id': 'sha256:69e57fde806397706ff64f350e27b9dce67bc7da4728afe400d16217f3c4ddf8'},
+    },
+    "stac/api/search-malformed-next.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'items': ['s2-32632'], 'number_matched': 4, 'next_methods': ['GET', 'POST'], 'snapshot_id': 'sha256:2b4daf7cf3f6baac9c39ac1acf031b3e859db48381a871e57676d76dbd5093c4'},
+    },
+    "stac/static/catalog.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'children': ['./collection.json'], 'snapshot_id': 'sha256:4d563524b2bd0d81eb0ea6eeb066817b138e794cc4c57bb7b1bfde33ecb68205'},
+    },
+    "stac/static/collection.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'collection': 's2-fixture', 'item_links': ['../items/s2-32632.json', '../items/s2-32633.json'], 'snapshot_id': 'sha256:7d9fb318ae3b9d0fdda5956a2b15cd97295d58d8261ab94e3e7a9bd300daa77a'},
+    },
+    "stac/items/s2-32632.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'item': 's2-32632', 'epsg': 32632, 'cloud': 5.0, 'assets': ['red', 'green', 'blue', 'scl'], 'snapshot_id': 'sha256:07bc53ffd7b45b6341c01759252d6cc4639e4cff7a7fb505583111b9a87565de'},
+    },
+    "stac/items/s2-32633.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'item': 's2-32633', 'epsg': 32633, 'cloud': 12.0, 'assets': ['red', 'green', 'blue'], 'snapshot_id': 'sha256:06f92899f3d72e396ef923a5aff4a5708bf7093c4545231582ea3cd99e3b6bc5'},
+    },
+    "stac/items/partial.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'item': 'partial', 'epsg': 32632, 'cloud': 2.0, 'assets': ['red', 'green', 'blue'], 'snapshot_id': 'sha256:153d13fd2fcd6097a5e4381c790c8e1df5243b748becbd68b27213afb182c4dc'},
+    },
+    "stac/items/cloudy.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'item': 'cloudy', 'epsg': 32632, 'cloud': 80.0, 'assets': ['red', 'green', 'blue'], 'snapshot_id': 'sha256:5f6afb1cd9a42787403189210ae2b21581ac12fe6120c33fbc0fd1bbb2702540'},
+    },
+    "stac/items/missing-band.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'item': 'missing-band', 'epsg': 32632, 'cloud': 3.0, 'assets': ['red', 'blue'], 'snapshot_id': 'sha256:23955ab288683a2446c3e7aaa44cec8b3b7c5b2d984c2ad5d720c43462436002'},
+    },
+    "stac/items/signed.json": {
+        "kind": "service", "crs": "OGC:CRS84", "axis_order": "lon_lat",
+        "expected": {'item': 'signed', 'epsg': 32632, 'cloud': 4.0, 'assets': ['red', 'green', 'blue'], 'signed_query': 'X-Amz-Signature=fixture&X-Amz-Expires=3600', 'snapshot_id': 'sha256:18d6409dd5d2a2623419e5804126fea011c7daa62c90ef05ae2d67faa18c31a1'},
+    },
+    "stac/bands/s2-32632/B04.tif": {
+        "kind": "raster", "crs": "EPSG:32632", "axis_order": "x_y",
+        "expected": {'extent': [570000.0, 5538000.0, 580000.0, 5550000.0], 'nodata': 0.0, 'nodata_count': 1, 'value_range': [1001, 1119], 'data_type': 'uint16', 'scale': 0.0001, 'offset': -0.1, 'snapshot_id': 'sha256:05b4ab39ee08ba1e117e8ff9a733ac28f5247c04249dd26826b5306cf7cc1cbd'},
+    },
+    "stac/bands/s2-32632/B03.tif": {
+        "kind": "raster", "crs": "EPSG:32632", "axis_order": "x_y",
+        "expected": {'extent': [570000.0, 5538000.0, 580000.0, 5550000.0], 'nodata': 0.0, 'nodata_count': 1, 'value_range': [1301, 1419], 'data_type': 'uint16', 'scale': 0.0001, 'offset': -0.1, 'snapshot_id': 'sha256:25cd56970614e21a7f014d2407c21bd1e08b9c3b7491b221632d72a42ed1a393'},
+    },
+    "stac/bands/s2-32632/B02.tif": {
+        "kind": "raster", "crs": "EPSG:32632", "axis_order": "x_y",
+        "expected": {'extent': [570000.0, 5538000.0, 580000.0, 5550000.0], 'nodata': 0.0, 'nodata_count': 1, 'value_range': [1601, 1719], 'data_type': 'uint16', 'scale': 0.0001, 'offset': -0.1, 'snapshot_id': 'sha256:52b5128d5be1642afdc4277eac266abc499baeeafe616bd2e449e8264aef8bdd'},
+    },
+    "stac/bands/s2-32632/SCL.tif": {
+        "kind": "raster", "crs": "EPSG:32632", "axis_order": "x_y",
+        "expected": {'extent': [570000.0, 5538000.0, 580000.0, 5550000.0], 'nodata': 0.0, 'nodata_count': 0, 'value_range': [4, 6], 'data_type': 'uint16', 'snapshot_id': 'sha256:8789c15fe974c1458b83d6ebe526eea40d6579f429aa8f631a2baeea2117a754'},
+    },
+    "stac/bands/s2-32633/B04.tif": {
+        "kind": "raster", "crs": "EPSG:32633", "axis_order": "x_y",
+        "expected": {'extent': [141000.0, 5549000.0, 151000.0, 5560000.0], 'nodata': 0.0, 'nodata_count': 1, 'value_range': [2001, 2109], 'data_type': 'uint16', 'scale': 0.0001, 'offset': -0.1, 'snapshot_id': 'sha256:e6f9004e7ec4bfe280f203803fd508fae68355c0b9ba6c515c6fa0a1c3715eed'},
+    },
+    "stac/bands/s2-32633/B03.tif": {
+        "kind": "raster", "crs": "EPSG:32633", "axis_order": "x_y",
+        "expected": {'extent': [141000.0, 5549000.0, 151000.0, 5560000.0], 'nodata': 0.0, 'nodata_count': 1, 'value_range': [2301, 2409], 'data_type': 'uint16', 'scale': 0.0001, 'offset': -0.1, 'snapshot_id': 'sha256:24db5e4d8e736b935a7e6ca7fb2b856194fb6b98a6a3dd94cf676261d102303f'},
+    },
+    "stac/bands/s2-32633/B02.tif": {
+        "kind": "raster", "crs": "EPSG:32633", "axis_order": "x_y",
+        "expected": {'extent': [141000.0, 5549000.0, 151000.0, 5560000.0], 'nodata': 0.0, 'nodata_count': 1, 'value_range': [2601, 2709], 'data_type': 'uint16', 'scale': 0.0001, 'offset': -0.1, 'snapshot_id': 'sha256:597f7ea6e8e7caade16d58aebbba072862d475d9aac281f347df74c3baa983ec'},
+    },
+    "stac/bands/partial/B04.tif": {
+        "kind": "raster", "crs": "EPSG:32632", "axis_order": "x_y",
+        "expected": {'extent': [575000.0, 5538000.0, 580000.0, 5550000.0], 'nodata': 0.0, 'nodata_count': 1, 'value_range': [3001, 3114], 'data_type': 'uint16', 'scale': 0.0001, 'offset': -0.1, 'snapshot_id': 'sha256:83aa9aba8e4de0a6eee88f82665de8c279f7281c61e8854a288e1165dda2d145'},
+    },
+    "stac/bands/partial/B03.tif": {
+        "kind": "raster", "crs": "EPSG:32632", "axis_order": "x_y",
+        "expected": {'extent': [575000.0, 5538000.0, 580000.0, 5550000.0], 'nodata': 0.0, 'nodata_count': 1, 'value_range': [3301, 3414], 'data_type': 'uint16', 'scale': 0.0001, 'offset': -0.1, 'snapshot_id': 'sha256:c026037450264bce012de869eef34bbeaef32a48e3fcd5b473562b56128c7bcb'},
+    },
+    "stac/bands/partial/B02.tif": {
+        "kind": "raster", "crs": "EPSG:32632", "axis_order": "x_y",
+        "expected": {'extent': [575000.0, 5538000.0, 580000.0, 5550000.0], 'nodata': 0.0, 'nodata_count': 1, 'value_range': [3601, 3714], 'data_type': 'uint16', 'scale': 0.0001, 'offset': -0.1, 'snapshot_id': 'sha256:31c4f046a7238049745c8c35c2d2f65298e540cd42445ca6a72e53c48abbe4a1'},
+    },
+    "stac/bands/cloudy/B04.tif": {
+        "kind": "raster", "crs": "EPSG:32632", "axis_order": "x_y",
+        "expected": {'extent': [570000.0, 5538000.0, 580000.0, 5550000.0], 'nodata': 0.0, 'nodata_count': 1, 'value_range': [4001, 4119], 'data_type': 'uint16', 'scale': 0.0001, 'offset': -0.1, 'snapshot_id': 'sha256:11e4bd5e3977d0216c4c0da3c8c0cdf6092d4b62284bc938460cc25037268bed'},
+    },
 }
 
 # --- Writers -----------------------------------------------------------------
@@ -534,16 +635,27 @@ SHORT, LONG, ASCII, DOUBLE = 3, 4, 2, 12
 TYPE_SIZE = {SHORT: 2, LONG: 4, ASCII: 1, DOUBLE: 8}
 
 
-def tiff(width, height, values, scale, tiepoint, geokeys, unit, nodata=None):
-    """A little-endian, uncompressed, single-strip Float32 GeoTIFF."""
-    pixels = b"".join(struct.pack("<f", v) for v in values)
-    assert len(pixels) == width * height * 4
-    metadata = ('<GDALMetadata>\n  <Item name="UNITTYPE" sample="0" role="unittype">'
-                f"{unit}</Item>\n</GDALMetadata>\n").encode() + b"\0"
+def tiff(width, height, values, scale, tiepoint, geokeys, unit, nodata=None,
+         sample_format=3, bits=32, value_scale=None, value_offset=None):
+    """A little-endian, uncompressed, single-strip GeoTIFF: Float32 by
+    default; `sample_format` 1 and `bits` 16 write UInt16 (a STAC band,
+    #347), `value_scale`/`value_offset` its GDAL scale and offset."""
+    fmt = {(3, 32): "<f", (1, 16): "<H"}[(sample_format, bits)]
+    pixels = b"".join(struct.pack(fmt, v) for v in values)
+    assert len(pixels) == width * height * bits // 8
+    items = []
+    if unit is not None:
+        items.append(f'<Item name="UNITTYPE" sample="0" role="unittype">{unit}</Item>')
+    if value_offset is not None:
+        items.append(f'<Item name="OFFSET" sample="0" role="offset">{value_offset!r}</Item>')
+    if value_scale is not None:
+        items.append(f'<Item name="SCALE" sample="0" role="scale">{value_scale!r}</Item>')
+    metadata = ("<GDALMetadata>\n" + "".join(f"  {i}\n" for i in items)
+                + "</GDALMetadata>\n").encode() + b"\0"
     entries = [
         (256, SHORT, [width]),
         (257, SHORT, [height]),
-        (258, SHORT, [32]),
+        (258, SHORT, [bits]),
         (259, SHORT, [1]),
         (262, SHORT, [1]),
         (273, LONG, None),  # StripOffsets, filled below
@@ -551,7 +663,7 @@ def tiff(width, height, values, scale, tiepoint, geokeys, unit, nodata=None):
         (278, SHORT, [height]),
         (279, LONG, [len(pixels)]),
         (284, SHORT, [1]),
-        (339, SHORT, [3]),
+        (339, SHORT, [sample_format]),
         (33550, DOUBLE, scale),
         (33922, DOUBLE, tiepoint),
         (34735, SHORT, geokeys),
@@ -1004,6 +1116,236 @@ def ogc_queryables():
     }}) + "\n").encode()
 
 
+# --- STAC (#347) --------------------------------------------------------------
+#
+# A STAC API (two search pages, a malformed next link) and a static catalog
+# of one Sentinel-2-like collection over the conformance AOI
+# (10.0..10.1 E, 50.0..50.08 N, UTM 32N), with tiny UInt16 band files at a
+# synthetic 1000 m: raw values with GDAL_NODATA 0 and GDAL scale/offset
+# metadata matching the items' raster:bands. Hrefs use {{base}}.
+
+STAC_RES = 1000.0
+STAC_SCALE = 0.0001
+STAC_OFFSET = -0.1
+# item id -> (epsg, x0, y0, width, height, cloud, datetime, own band files,
+# extra); an item's assets are STAC_ASSETS[item] (default: its own files).
+STAC_ITEMS = {
+    "s2-32632": (32632, 570000.0, 5550000.0, 10, 12, 5.0, "2026-08-01T10:00:00Z",
+                 ("B04", "B03", "B02", "SCL"), {}),
+    "s2-32633": (32633, 141000.0, 5560000.0, 10, 11, 12.0, "2026-08-03T10:00:00Z",
+                 ("B04", "B03", "B02"), {}),
+    "partial": (32632, 575000.0, 5550000.0, 5, 12, 2.0, "2026-07-20T10:00:00Z",
+                ("B04", "B03", "B02"), {}),
+    "cloudy": (32632, 570000.0, 5550000.0, 10, 12, 80.0, "2026-08-20T10:00:00Z",
+               ("B04",), {}),
+    "missing-band": (32632, 570000.0, 5550000.0, 10, 12, 3.0, "2026-08-05T10:00:00Z",
+                     (), {}),
+    "signed": (32632, 570000.0, 5550000.0, 10, 12, 4.0, "2026-08-10T10:00:00Z",
+               (), {"signed": True}),
+}
+# Which band files an item's assets point at: (item, band) -> (file item, band).
+STAC_FILES = {
+    ("cloudy", "B03"): ("s2-32632", "B03"),
+    ("cloudy", "B02"): ("s2-32632", "B02"),
+    ("missing-band", "B04"): ("s2-32632", "B04"),
+    ("missing-band", "B02"): ("s2-32632", "B02"),
+    ("signed", "B04"): ("s2-32632", "B04"),
+    ("signed", "B03"): ("s2-32632", "B03"),
+    ("signed", "B02"): ("s2-32632", "B02"),
+}
+STAC_ASSETS = {
+    "cloudy": ("B04", "B03", "B02"),
+    "missing-band": ("B04", "B02"),
+    "signed": ("B04", "B03", "B02"),
+}
+STAC_COMMON = {"B04": "red", "B03": "green", "B02": "blue"}
+STAC_KEY = {"B04": "red", "B03": "green", "B02": "blue", "SCL": "scl"}
+STAC_CONFORMANCE = [
+    "https://api.stacspec.org/v1.0.0/core",
+    "https://api.stacspec.org/v1.0.0/item-search",
+    "https://api.stacspec.org/v1.0.0/collections",
+]
+
+
+def stac_band_value(item, band, row, col):
+    """Raw UInt16 of a band pixel: distinct per item and band; 0 is nodata."""
+    base = {"s2-32632": 1000, "s2-32633": 2000, "partial": 3000, "cloudy": 4000}[item]
+    shift = {"B04": 0, "B03": 300, "B02": 600, "SCL": 0}[band]
+    if band == "SCL":
+        return 4 + (row + col) % 3
+    # One nodata cell per band file, so nodata handling is exercised.
+    if (row, col) == (0, 0):
+        return 0
+    return base + shift + 10 * row + col
+
+
+def stac_band(item, band):
+    epsg, x0, y0, w, h, *_ = STAC_ITEMS[item]
+    values = [stac_band_value(item, band, r, c) for r in range(h) for c in range(w)]
+    # GTModelType projected, RasterType PixelIsArea, ProjectedCSType epsg.
+    geokeys = [1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, epsg]
+    scl = band == "SCL"
+    return tiff(w, h, values, [STAC_RES, STAC_RES, 0.0], [0.0, 0.0, 0.0, x0, y0, 0.0],
+                geokeys, None, nodata=0, sample_format=1, bits=16,
+                value_scale=None if scl else STAC_SCALE,
+                value_offset=None if scl else STAC_OFFSET)
+
+
+def stac_band_files():
+    files = {}
+    for item, (_, _, _, _, _, _, _, bands, _) in STAC_ITEMS.items():
+        for band in bands:
+            files[f"stac/bands/{item}/{band}.tif"] = stac_band(item, band)
+    return files
+
+
+def stac_lonlat_bbox(item):
+    """The item's lon/lat bbox, literal (computed once with PROJ and
+    rounded outward to 1e-4 degrees)."""
+    return STAC_BBOX[item]
+
+
+STAC_BBOX = {
+    "s2-32632": [9.9765, 49.9889, 10.1186, 50.0982],
+    "s2-32633": [9.966, 49.9844, 10.1302, 50.0986],
+    "partial": [10.0462, 49.9889, 10.1186, 50.0982],
+    "cloudy": [9.9765, 49.9889, 10.1186, 50.0982],
+    "missing-band": [9.9765, 49.9889, 10.1186, 50.0982],
+    "signed": [9.9765, 49.9889, 10.1186, 50.0982],
+}
+
+
+def multihash(data):
+    """`file:checksum`: sha2-256 multihash (0x12, 0x20) in hex."""
+    return "1220" + hashlib.sha256(data).hexdigest()
+
+
+def stac_item(item, bands_bytes):
+    epsg, x0, y0, w, h, cloud, when, bands, extra = STAC_ITEMS[item]
+    assets = {}
+    for band in STAC_ASSETS.get(item, bands):
+        src_item, src_band = STAC_FILES.get((item, band), (item, band))
+        name = f"stac/bands/{src_item}/{src_band}.tif"
+        href = BASE_PLACEHOLDER + "/" + name
+        if extra.get("signed"):
+            href += "?X-Amz-Signature=fixture&X-Amz-Expires=3600"
+        asset = {
+            "href": href,
+            "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+            "roles": ["data"],
+            "file:checksum": multihash(bands_bytes[name]),
+            "file:size": len(bands_bytes[name]),
+        }
+        if band == "SCL":
+            asset["raster:bands"] = [{"data_type": "uint8", "nodata": 0}]
+        else:
+            asset["title"] = f"{STAC_COMMON[band].title()} ({band})"
+            asset["eo:bands"] = [{"name": band, "common_name": STAC_COMMON[band]}]
+            asset["raster:bands"] = [{"data_type": "uint16", "nodata": 0, "scale": STAC_SCALE,
+                                      "offset": STAC_OFFSET, "spatial_resolution": STAC_RES}]
+        assets[STAC_KEY[band]] = asset
+    return {
+        "type": "Feature",
+        "stac_version": "1.0.0",
+        "stac_extensions": [],
+        "id": item,
+        "collection": "s2-fixture",
+        "bbox": stac_lonlat_bbox(item),
+        "geometry": None,
+        "properties": {"datetime": when, "eo:cloud_cover": cloud, "proj:epsg": epsg,
+                       "processing:level": "L2A"},
+        "assets": assets,
+        "links": [
+            {"rel": "self", "href": f"{BASE_PLACEHOLDER}/stac/items/{item}.json"},
+            {"rel": "collection", "href": f"{BASE_PLACEHOLDER}/stac/static/collection.json"},
+        ],
+    }
+
+
+def stac_collection(static):
+    item_assets = {}
+    for band in ("B04", "B03", "B02"):
+        item_assets[STAC_KEY[band]] = {
+            "title": f"{STAC_COMMON[band].title()} ({band})",
+            "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+            "roles": ["data"],
+            "eo:bands": [{"name": band, "common_name": STAC_COMMON[band]}],
+            "raster:bands": [{"data_type": "uint16", "nodata": 0, "scale": STAC_SCALE,
+                              "offset": STAC_OFFSET, "spatial_resolution": STAC_RES}],
+        }
+    item_assets["scl"] = {"type": "image/tiff; application=geotiff; profile=cloud-optimized",
+                          "roles": ["data"], "raster:bands": [{"data_type": "uint8", "nodata": 0}]}
+    links = [{"rel": "license", "href": "https://example.org/fixture-terms",
+              "title": "Fixture imagery terms"}]
+    if static:
+        links += [{"rel": "item", "href": "../items/s2-32632.json"},
+                  {"rel": "item", "href": "../items/s2-32633.json"},
+                  {"rel": "root", "href": "./catalog.json"}]
+    return {
+        "type": "Collection",
+        "stac_version": "1.0.0",
+        "id": "s2-fixture",
+        "title": "Fixture Sentinel-2 L2A",
+        "description": "Synthetic true-colour bands over the conformance area (#347).",
+        "license": "various",
+        "extent": {"spatial": {"bbox": [[9.9, 49.9, 10.2, 50.2]]},
+                   "temporal": {"interval": [["2026-07-01T00:00:00Z", None]]}},
+        "summaries": {"constellation": ["fixture"]},
+        "item_assets": item_assets,
+        "links": links,
+    }
+
+
+def stac_json(value):
+    return (dumps(value) + "\n").encode()
+
+
+def stac_outputs():
+    bands = stac_band_files()
+    items = {f"stac/items/{i}.json": stac_json(stac_item(i, bands)) for i in STAC_ITEMS}
+    page = lambda ids, links, matched: stac_json({
+        "type": "FeatureCollection",
+        "features": [stac_item(i, bands) for i in ids],
+        "links": links,
+        "numberMatched": matched,
+        "numberReturned": len(ids),
+    })
+    files = dict(bands)
+    files.update(items)
+    files.update({
+        "stac/api/landing.json": stac_json({
+            "type": "Catalog", "stac_version": "1.0.0", "id": "fixture-api",
+            "title": "Fixture STAC API", "description": "A synthetic STAC API (#347).",
+            "conformsTo": STAC_CONFORMANCE,
+            "links": [{"rel": "self", "href": BASE_PLACEHOLDER + "/stac/api"},
+                      {"rel": "conformance", "href": BASE_PLACEHOLDER + "/stac/api/conformance"},
+                      {"rel": "data", "href": BASE_PLACEHOLDER + "/stac/api/collections"},
+                      {"rel": "search", "href": BASE_PLACEHOLDER + "/stac/api/search",
+                       "method": "GET"}],
+        }),
+        "stac/api/conformance.json": stac_json({"conformsTo": STAC_CONFORMANCE}),
+        "stac/api/collection-s2.json": stac_json(stac_collection(False)),
+        "stac/api/search-page-1.json": page(
+            ["s2-32632", "s2-32633"],
+            [{"rel": "next", "href": BASE_PLACEHOLDER + "/stac/api/search?page=2",
+              "method": "GET"}], 4),
+        "stac/api/search-page-2.json": page(["cloudy", "partial"], [], 4),
+        "stac/api/search-malformed-next.json": page(
+            ["s2-32632"],
+            [{"rel": "next", "href": "https://elsewhere.example/stac/search?page=2"},
+             {"rel": "next", "href": BASE_PLACEHOLDER + "/stac/api/search", "method": "POST",
+              "body": {"token": "page-2"}}], 4),
+        "stac/static/catalog.json": stac_json({
+            "type": "Catalog", "stac_version": "1.0.0", "id": "fixture-static",
+            "title": "Fixture static catalog", "description": "A synthetic static STAC catalog.",
+            "links": [{"rel": "child", "href": "./collection.json"},
+                      {"rel": "root", "href": "./catalog.json"}],
+        }),
+        "stac/static/collection.json": stac_json(stac_collection(True)),
+    })
+    return files
+
+
 def outputs():
     """Every generated file, by pack-relative name."""
     files = {
@@ -1038,6 +1380,7 @@ def outputs():
         files[f"ogc/wfs-page-{i + 1}.gml"] = wfs_page_gml(i)
     for (z, x, y), height in TERRARIUM.items():
         files[f"tiles/terrarium/{z}/{x}/{y}.png"] = terrarium_png(height)
+    files.update(stac_outputs())
     return dict(sorted(files.items()))
 
 
@@ -1394,6 +1737,83 @@ def check_service(name, data, spec):
         require(text == expected["exception_text"], name, "ExceptionText")
 
 
+def check_stac(name, data, spec):
+    """The facts of a stac/ document or band, re-read with the standard
+    library (#347)."""
+    expected = spec["expected"]
+    if name.endswith(".tif"):
+        count = struct.unpack_from("<H", data, 8)[0]
+        tags = {}
+        for i in range(count):
+            tag, kind, n, value = struct.unpack_from("<HHII", data, 10 + 12 * i)
+            size = TYPE_SIZE[kind] * n
+            raw = data[10 + 12 * i + 8:10 + 12 * i + 8 + size] if size <= 4 else data[value:value + size]
+            tags[tag] = (kind, n, raw)
+        width = struct.unpack_from("<H", tags[256][2])[0]
+        height = struct.unpack_from("<H", tags[257][2])[0]
+        require(struct.unpack_from("<H", tags[258][2])[0] == 16, name, "16 bits")
+        require(struct.unpack_from("<H", tags[339][2])[0] == 1, name, "unsigned")
+        offset = struct.unpack_from("<I", tags[273][2])[0]
+        values = struct.unpack_from(f"<{width * height}H", data, offset)
+        sx, sy, _ = struct.unpack("<3d", tags[33550][2])
+        _, _, _, x0, y0, _ = struct.unpack("<6d", tags[33922][2])
+        extent = [x0, y0 - height * sy, x0 + width * sx, y0]
+        require(close(extent, expected["extent"]), name, f"extent {extent}")
+        require(tags[42113][2].rstrip(b"\0").decode() == "0", name, "GDAL_NODATA 0")
+        valid = [v for v in values if v != 0]
+        require(len(values) - len(valid) == expected["nodata_count"], name, "nodata count")
+        require([min(valid), max(valid)] == expected["value_range"], name, f"range {min(valid)}..{max(valid)}")
+        meta = tags[42112][2].decode()
+        if "scale" in expected:
+            require(f'role="scale">{expected["scale"]!r}<' in meta, name, "scale")
+            require(f'role="offset">{expected["offset"]!r}<' in meta, name, "offset")
+        epsg = struct.unpack_from("<16H", tags[34735][2])[-1]
+        require(f"EPSG:{epsg}" == spec["crs"], name, f"EPSG:{epsg}")
+        return
+    doc = json.loads(data)
+    if "stac_version" in expected:
+        require(doc["stac_version"] == expected["stac_version"], name, "stac_version")
+    if "conforms" in expected:
+        got = [c.rsplit("/", 1)[-1] for c in doc["conformsTo"]]
+        require(got == expected["conforms"], name, f"conformance {got}")
+    if "collection" in expected:
+        require(doc["id"] == expected["collection"], name, "collection id")
+    if "item_assets" in expected:
+        require(sorted(doc["item_assets"]) == expected["item_assets"], name, "item_assets")
+    if "licence_link" in expected:
+        hrefs = [l["href"] for l in doc["links"] if l["rel"] == "license"]
+        require(hrefs == [expected["licence_link"]], name, "licence link")
+    if "items" in expected:
+        require([f["id"] for f in doc["features"]] == expected["items"], name, "items")
+        require(doc["numberMatched"] == expected["number_matched"], name, "numberMatched")
+    if "next" in expected:
+        nexts = [l["href"] for l in doc["links"] if l["rel"] == "next"]
+        require(nexts == ([expected["next"]] if expected["next"] else []), name, "next")
+    if "next_methods" in expected:
+        methods = [l.get("method", "GET") for l in doc["links"] if l["rel"] == "next"]
+        require(methods == expected["next_methods"], name, f"next methods {methods}")
+    if "children" in expected:
+        require([l["href"] for l in doc["links"] if l["rel"] == "child"] == expected["children"], name, "children")
+    if "item_links" in expected:
+        require([l["href"] for l in doc["links"] if l["rel"] == "item"] == expected["item_links"], name, "item links")
+    if "item" in expected:
+        require(doc["id"] == expected["item"], name, "item id")
+        require(doc["properties"]["proj:epsg"] == expected["epsg"], name, "proj:epsg")
+        require(doc["properties"]["eo:cloud_cover"] == expected["cloud"], name, "eo:cloud_cover")
+        require(sorted(doc["assets"]) == sorted(expected["assets"]), name, f"assets {sorted(doc['assets'])}")
+        for key, asset in doc["assets"].items():
+            if key == "scl":
+                continue
+            common = asset["eo:bands"][0]["common_name"]
+            require(common == key, name, f"{key} is {common}")
+        query = expected.get("signed_query")
+        for asset in doc["assets"].values():
+            if query:
+                require(asset["href"].endswith("?" + query), name, "signed href")
+            else:
+                require("?" not in asset["href"], name, "unsigned href")
+
+
 def check_gml_page(name, data, spec):
     import xml.etree.ElementTree as ET
     expected = spec["expected"]
@@ -1417,7 +1837,9 @@ def verify(files, check_hashes=True):
     require(sorted(files) == sorted(SPEC), "pack", "outputs and SPEC name the same files")
     for name, data in files.items():
         spec = SPEC[name]
-        if spec["kind"] == "service":
+        if name.startswith("stac/"):
+            check_stac(name, data, spec)
+        elif spec["kind"] == "service":
             check_service(name, data, spec)
         elif name.endswith(".gml"):
             check_gml_page(name, data, spec)
