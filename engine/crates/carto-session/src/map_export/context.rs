@@ -699,7 +699,7 @@ mod tests {
         session.project.layers.push(Layer::new(
             "Raster",
             LayerKind::Raster {
-                source: RasterSource::File { path: path.into() },
+                source: RasterSource::File { path: path.into(), managed: None },
                 style: RasterStyle::default(),
             },
         ));

@@ -2718,7 +2718,7 @@ impl Session {
         }
         let extent = info.extent_in(&self.project.crs.to_auth_string());
         let style = RasterStyle::default_for(info.bands, info.alpha_band);
-        let layer = Layer::raster(display_name, RasterSource::File { path }, style);
+        let layer = Layer::raster(display_name, RasterSource::File { path, managed: None }, style);
         let id = layer.id;
         let view = extent
             .filter(|ext| self.project.layers.is_empty() && ext.is_valid())
@@ -5048,6 +5048,7 @@ mod tests {
         let document = carto_core::terrain::TerrainDocument::from_legacy(
             carto_core::RasterSource::File {
                 path: "missing-relative-dem.tif".into(),
+                managed: None,
             },
             carto_core::terrain::LegacyTerrainPipeline::classic(),
         );
@@ -5079,6 +5080,7 @@ mod tests {
         let document = carto_core::terrain::TerrainDocument::from_legacy(
             carto_core::RasterSource::File {
                 path: "missing-source-must-not-be-opened.tif".into(),
+                managed: None,
             },
             carto_core::terrain::LegacyTerrainPipeline::classic(),
         );
@@ -10695,6 +10697,7 @@ mod tests {
                     };
                     *source = RasterSource::File {
                         path: dir.path().join("replacement.tif"),
+                        managed: None,
                     };
                 }
                 "package" => session.package_dir = Some(dir.path().join("elsewhere.bcarto")),

@@ -465,6 +465,7 @@ mod tests {
             "remote",
             RasterSource::File {
                 path: "https://example.test/cog".into(),
+                managed: None,
             },
             RasterStyle::default(),
         )
@@ -562,6 +563,7 @@ mod tests {
         };
         *source = RasterSource::File {
             path: "other.tif".into(),
+            managed: None,
         };
         let mut changed_crs = project.clone();
         changed_crs.crs = carto_core::Crs::WGS84;

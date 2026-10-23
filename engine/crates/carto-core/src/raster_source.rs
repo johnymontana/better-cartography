@@ -6,7 +6,13 @@ use std::path::{Path, PathBuf};
 #[serde(untagged)]
 pub enum RasterSource {
     File {
+        /// Absolute, a URL, or (a managed file) relative to the package.
         path: PathBuf,
+        /// The package file this layer owns (#347: a catalog imagery
+        /// composite, `assets/rasters/<sha256>.tif`); `path` is then that
+        /// relative path.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        managed: Option<crate::terrain::ManagedTerrainFile>,
     },
     Pmtiles {
         path_or_url: String,
@@ -37,8 +43,15 @@ const fn default_tile_size() -> u32 {
 impl RasterSource {
     pub fn file_path(&self) -> Option<&Path> {
         match self {
-            Self::File { path } => Some(path),
+            Self::File { path, .. } => Some(path),
             Self::Xyz { .. } | Self::Pmtiles { .. } => None,
+        }
+    }
+    /// The package file a managed raster owns.
+    pub fn managed_file(&self) -> Option<&crate::terrain::ManagedTerrainFile> {
+        match self {
+            Self::File { managed, .. } => managed.as_ref(),
+            _ => None,
         }
     }
     pub fn attribution(&self) -> Option<&str> {

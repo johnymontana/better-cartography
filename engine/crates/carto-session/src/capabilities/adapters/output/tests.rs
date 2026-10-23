@@ -367,6 +367,7 @@ fn output_network_capable_route_makes_no_request_before_explicit_approval() {
     };
     *source = carto_core::RasterSource::File {
         path: format!("/vsicurl/{}", server.url("/source.tif")).into(),
+        managed: None,
     };
     let output = dir.path().join("authorized.png");
     let args = json!({"path":output,"format":"png","width":48,"height":32,"dpi":72.});
@@ -579,6 +580,7 @@ fn output_existing_key_reports_actual_job_before_reopening_changed_sources() {
         "Changed sources",
         carto_core::RasterSource::File {
             path: dir.path().join("missing.vrt"),
+            managed: None,
         },
         Default::default(),
     ));

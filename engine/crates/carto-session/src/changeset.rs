@@ -4061,6 +4061,7 @@ mod tests {
         let document = carto_core::terrain::TerrainDocument::from_legacy(
             carto_core::RasterSource::File {
                 path: "missing-relative-dem.tif".into(),
+                managed: None,
             },
             carto_core::terrain::LegacyTerrainPipeline::classic(),
         );

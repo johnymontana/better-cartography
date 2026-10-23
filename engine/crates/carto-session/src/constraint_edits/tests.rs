@@ -701,6 +701,7 @@ fn constraint_raster_region_refuses_before_remote_metadata_acquisition() {
         carto_core::LayerKind::Raster {
             source: carto_core::RasterSource::File {
                 path: format!("http://{}/dem.tif", listener.local_addr().unwrap()).into(),
+                managed: None,
             },
             style: crate::RasterStyle::default(),
         },

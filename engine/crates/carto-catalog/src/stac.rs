@@ -585,6 +585,12 @@ pub fn normalize_imagery(request: &ImageryRequest) -> Result<ImageryRequest, Str
     Ok(out)
 }
 
+/// A STAC descriptor's `detail`, the plan's requested detail: the
+/// collection's native pixel size (`10 m native (recipe)`).
+pub fn native_detail(resolution_m: f64) -> String {
+    format!("{resolution_m} m native (recipe)")
+}
+
 /// The composite's approximate size in pixels for `bounds` at
 /// `resolution_m` (the plan's estimate; the job computes the exact grid).
 pub fn composite_pixels(bounds: &GeographicBounds, resolution_m: f64) -> Option<u64> {
@@ -688,7 +694,7 @@ mod tests {
             columns: Vec::new(),
             sample_rows: Vec::new(),
             elevation: None,
-            detail: None,
+            detail: Some(native_detail(10.0)),
             source_location: API.into(),
             network: NetworkDisclosure {
                 destination_host: "sentinel-cogs.s3.us-west-2.amazonaws.com".into(),

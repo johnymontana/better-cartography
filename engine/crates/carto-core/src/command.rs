@@ -2949,6 +2949,7 @@ mod tests {
             "dem",
             RasterSource::File {
                 path: "dem.tif".into(),
+                managed: None,
             },
             RasterStyle::default(),
         );

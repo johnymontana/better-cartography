@@ -155,12 +155,7 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
                 blockers.extend(xyz_blocker(&area, z));
                 Some(xyz.detail_at(z, (area.bounds.south + area.bounds.north) / 2.0))
             }
-            _ => descriptor
-                .service
-                .as_ref()
-                .and_then(|e| e.stac.as_ref())
-                .map(|stac| format!("{} m native (recipe)", stac.resolution_m))
-                .or_else(|| descriptor.detail.clone()),
+            _ => descriptor.detail.clone(),
         };
         AcquisitionPlan {
             plan_id: plan_id_full(

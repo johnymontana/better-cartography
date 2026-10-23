@@ -829,6 +829,7 @@ fn output_standalone_local_relief_does_not_require_unrelated_raster_network_auth
         "Unrelated generic raster",
         carto_core::RasterSource::File {
             path: dir.path().join("never-open-this.vrt"),
+            managed: None,
         },
         Default::default(),
     ));

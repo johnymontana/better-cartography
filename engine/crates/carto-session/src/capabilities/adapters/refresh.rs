@@ -472,6 +472,7 @@ mod tests {
             "Relief",
             carto_core::RasterSource::File {
                 path: "/nonexistent/relief.tif".into(),
+                managed: None,
             },
             carto_core::RasterStyle::default(),
         );

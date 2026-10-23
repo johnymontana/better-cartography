@@ -1069,6 +1069,7 @@ mod tests {
         };
         *source = carto_core::RasterSource::File {
             path: format!("/vsicurl/{}", server.url("/source.tif")).into(),
+            managed: None,
         };
         let path = dir.path().join("old.png");
         std::fs::write(&path, b"old").unwrap();

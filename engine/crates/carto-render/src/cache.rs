@@ -1337,6 +1337,7 @@ mod tests {
             "image",
             carto_core::RasterSource::File {
                 path: "unused.tif".into(),
+                managed: None,
             },
             carto_core::RasterStyle::default(),
         );
@@ -1422,6 +1423,7 @@ mod tests {
             "remote",
             carto_core::RasterSource::File {
                 path: "cog.tif".into(),
+                managed: None,
             },
             carto_core::RasterStyle::default(),
         );
@@ -1443,6 +1445,7 @@ mod tests {
             "blocker",
             carto_core::RasterSource::File {
                 path: "other.tif".into(),
+                managed: None,
             },
             carto_core::RasterStyle::default(),
         );
@@ -1540,6 +1543,7 @@ mod tests {
             "slow",
             carto_core::RasterSource::File {
                 path: "slow.tif".into(),
+                managed: None,
             },
             carto_core::RasterStyle::default(),
         ));
@@ -1644,6 +1648,7 @@ mod tests {
             "slow",
             carto_core::RasterSource::File {
                 path: "slow.tif".into(),
+                managed: None,
             },
             carto_core::RasterStyle::default(),
         ));

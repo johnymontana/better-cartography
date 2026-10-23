@@ -97,6 +97,7 @@ fn terrain(name: &str) -> Layer {
             document: TerrainDocument::from_legacy(
                 RasterSource::File {
                     path: "not-read-by-scene.tif".into(),
+                    managed: None,
                 },
                 LegacyTerrainPipeline::default(),
             ),

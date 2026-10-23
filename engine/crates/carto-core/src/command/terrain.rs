@@ -121,6 +121,7 @@ mod tests {
         TerrainDocument::from_legacy(
             RasterSource::File {
                 path: "dem.tif".into(),
+                managed: None,
             },
             LegacyTerrainPipeline {
                 nodes: vec![LegacyTerrainNode::Hillshade {

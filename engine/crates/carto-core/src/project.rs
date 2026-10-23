@@ -904,6 +904,7 @@ mod tests {
                     document: TerrainDocument::from_legacy(
                         RasterSource::File {
                             path: "dem.tif".into(),
+                            managed: None,
                         },
                         LegacyTerrainPipeline::classic(),
                     ),
@@ -988,6 +989,7 @@ mod tests {
             "rgb",
             RasterSource::File {
                 path: "rgb.tif".into(),
+                managed: None,
             },
             RasterStyle::default_for(4, Some(4)),
         );

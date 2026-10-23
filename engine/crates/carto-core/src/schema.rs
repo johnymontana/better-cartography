@@ -343,6 +343,7 @@ mod tests {
             LayerKind::Raster {
                 source: RasterSource::File {
                     path: "image.tif".into(),
+                    managed: None,
                 },
                 style: crate::style::RasterStyle::default_for(4, Some(4)),
             },
@@ -353,6 +354,7 @@ mod tests {
                 document: TerrainDocument::from_legacy(
                     RasterSource::File {
                         path: "dem.tif".into(),
+                        managed: None,
                     },
                     TerrainPipeline {
                         nodes: vec![

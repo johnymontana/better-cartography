@@ -4116,6 +4116,7 @@ mod tests {
     fn every_undrawable_visible_layer_warns_once() {
         let raster = || carto_core::RasterSource::File {
             path: "dem.tif".into(),
+            managed: None,
         };
         let file = |name: &str| {
             Layer::vector(
@@ -4191,13 +4192,14 @@ mod tests {
         project.layers = vec![
             Layer::raster(
                 "dem",
-                carto_core::RasterSource::File { path },
+                carto_core::RasterSource::File { path, managed: None },
                 carto_core::RasterStyle::default(),
             ),
             Layer::raster(
                 "gone",
                 carto_core::RasterSource::File {
                     path: tmp.path().join("gone.tif"),
+                    managed: None,
                 },
                 carto_core::RasterStyle::default(),
             ),

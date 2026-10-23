@@ -444,6 +444,7 @@ const OUTLINE_STYLE: &str = r##"{"rules": [{"name": "outline", "symbol": {"layer
 fn raster_layers(file: &str, style: carto_core::RasterStyle) -> Vec<Layer> {
     let source = carto_core::RasterSource::File {
         path: raster_fixture(file),
+        managed: None,
     };
     vec![
         Layer::raster(file, source, style),

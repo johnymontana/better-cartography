@@ -448,7 +448,7 @@ fn data_readiness(
                 None,
                 vec![path_or_url.clone()],
             ),
-            RasterSource::File { path } => (
+            RasterSource::File { path, .. } => (
                 "raster",
                 OfflineState::Offline,
                 None,

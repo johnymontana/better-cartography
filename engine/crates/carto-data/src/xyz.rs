@@ -41,7 +41,7 @@ pub fn raster_source_path(
         ..
     } = source
     else {
-        let RasterSource::File { path } = source else {
+        let RasterSource::File { path, .. } = source else {
             unreachable!()
         };
         return Ok(path.clone());
