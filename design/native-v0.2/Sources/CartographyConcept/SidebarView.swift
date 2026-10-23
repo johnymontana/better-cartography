@@ -10,6 +10,7 @@ struct SidebarView: View {
                 case .map: layers
                 case .catalog: catalog
                 case .processing: processing
+                case .layout: LayoutSidebar(model: model)
                 }
             }
             .listStyle(.sidebar)
@@ -20,6 +21,7 @@ struct SidebarView: View {
                 Label("Layers", systemImage: "square.3.layers.3d").tag(Workspace.map)
                 Label("Catalog", systemImage: "books.vertical").tag(Workspace.catalog)
                 Label("Geoprocessing", systemImage: "gearshape.2").tag(Workspace.processing)
+                Label("Layout", systemImage: "doc.richtext").tag(Workspace.layout)
             }
             .controlSize(.small)
             .pickerStyle(.segmented)
@@ -110,12 +112,12 @@ struct SidebarView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Image(systemName: model.workspace == .catalog ? "network" : "cpu")
+            Image(systemName: model.workspace == .catalog ? "network" : model.workspace == .layout ? "ruler" : "cpu")
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
-                Text(model.workspace == .catalog ? "Catalog" : model.workspace == .processing ? "Local processing" : "On-device assistant")
+                Text(model.workspace == .catalog ? "Catalog" : model.workspace == .processing ? "Local processing" : model.workspace == .layout ? "Layout" : "On-device assistant")
                     .font(.caption.weight(.medium))
-                Text(model.workspace == .catalog ? "Descriptors cached · Oct 14" : model.workspace == .processing ? "8 cores · no network" : "Ready · runs locally")
+                Text(model.workspace == .catalog ? "Descriptors cached · Oct 14" : model.workspace == .processing ? "8 cores · no network" : model.workspace == .layout ? "Physical points · mm/in/pt explicit" : "Ready · runs locally")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -185,6 +187,7 @@ struct SidebarView: View {
             }
             if id == .trail {
                 Button("Edit Anchors") { model.selection = .trail; model.tool = .direct }
+                Button("Freeze to Artwork…") { model.showFreeze = true }
             }
         }
     }

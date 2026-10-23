@@ -10,9 +10,9 @@ Read [experience principles](experience-principles.md), [shell](application-shel
 
 ## Current design basis: native concept v0.2
 
-On 2026-10-16 the owner adopted the runnable SwiftUI concept in [design/native-v0.2](../../design/native-v0.2/README.md) as the basis for the product design. It supersedes the v0.1 HTML fixtures as the visual and interaction reference for the shell, assistant surfaces, catalog, geoprocessing and vector editing. The v0.1 specifications below keep their requirement IDs as behavioural contracts.
+On 2026-10-16 the owner adopted the runnable SwiftUI concept in [design/native-v0.2](../../design/native-v0.2/README.md) as the basis for the product design. It supersedes the v0.1 HTML fixtures as the visual and interaction reference for the shell, assistant surfaces, catalog, geoprocessing and vector editing. The v0.1 specifications below keep their requirement IDs as behavioural contracts. As of 2026-10-23 the concept also covers the M5 layout and production surfaces (pages and map frames, frame-linked furniture, dynamic legend, preflight, soft proof and export, boards 18–23) as **exploratory direction for M5**, not an owner-adopted contract.
 
-- **Boards:** ten annotated boards in [design/native-v0.2/boards](../../design/native-v0.2/boards/), each callout citing requirement IDs.
+- **Boards:** annotated boards in [design/native-v0.2/boards](../../design/native-v0.2/boards/), each callout citing requirement IDs or issue numbers.
 - **Adoption:** [native adoption plan](reviews/698-native-adoption-plan.md). In milestone order: M3.1 shell and assistant → M4 catalog → M5 vector and page → M3.5 geoprocessing (terrain) → M5.5 analysis (sequence revised 2026-10-16).
 - **Baseline:** [v0.3 consolidated baseline](baseline.md), decisions DB-13 to DB-19.
 

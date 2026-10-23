@@ -34,8 +34,15 @@ Annotated boards in `boards/`; each callout cites the requirement or issue it il
 | [15 Catalog: connect](boards/15-catalog-connect.jpg) | "Requires API key" state, Keychain connection, what the plan shows |
 | [16 Source refresh](boards/16-source-refresh.jpg) | Release-to-release preview, schema changes, your edits, one Undo step |
 | [17 Catalog: Project Folder](boards/17-catalog-project-folder.jpg) | Local files in the catalog; nothing sent over the network |
+| [18 Layout workspace](boards/18-layout.jpg) | Pages sidebar, A2 poster, map frames, furniture, margins and bleed |
+| [19 Frame contents mode](boards/19-frame-contents.jpg) | Distinct modes for moving a frame and panning its map; Escape returns |
+| [20 Dynamic legend](boards/20-legend.jpg) | Style-linked entries, manual overrides, orphaned-override reconciliation |
+| [21 Preflight](boards/21-preflight.jpg) | Object-level diagnostics, severity, locate and repair actions |
+| [22 Soft proof](boards/22-proof.jpg) | Proof profile, separations, overprint preview; values unchanged |
+| [23 Export](boards/23-export.jpg) | Presets, preflight gate, staged progress, atomic delivery |
 
-Boards 11–13 are reserved for the compact window states (#764).
+Boards 11–13 are reserved for the compact window states (#764). Boards 18–23 cover the M5
+layout and production surfaces; regenerate them with `tools/capture.sh --layout-only`.
 
 `screenshots/` holds the raw window captures (light, plus three dark). To regenerate both after
 changing the concept, run `tools/capture.sh` while the Mac is idle. It launches each `--demo`
@@ -49,6 +56,7 @@ design/native-v0.2/run.sh                     # build (release) and open as an .
                                               #    nodes | bend | catalog | fetch | imported
                                               #    processing | terrain | viewshed | facilities | derived
                                               #    elevation | connect | refresh | local
+                                              #    layout | frame | legend | preflight | proof | export | freeze
                                               # add --dark for dark appearance
 .build/release/CartographyConcept --demo compact-800 --size 800x500
 .build/release/CartographyConcept --demo compact-900 --size 900x500
@@ -182,6 +190,88 @@ Product invariants kept from the v0.2 baseline: local-only inference (DB-01/DB-0
 activity and Stop (DB-04), bounded proposals vs direct edits (DB-05), newer manual edits win
 (DB-07), Undo language (DB-12), Escape hides or dismisses the transient and never stops the agent, discards a proposal or denies a permission (D2).
 
+### Layout and production (M5 #59–#68)
+
+*Added 2026-10-23 as exploratory M5 direction; not yet owner-adopted. Grounded in ArcGIS Pro /
+QGIS layout patterns (frame-linked surrounds, distinct frame/contents modes) and
+InDesign/Affinity/Acrobat preflight and Illustrator/Photoshop proofing practice.*
+
+The fourth sidebar tab (⇧⌘L) is the page editor: the sidebar lists **Pages** and the items on the
+current page, the main area shows the page on the pasteboard with margins and bleed guides, and
+the inspector gains three tabs — **Layout**, **Preflight** and **Proof**. Physical units are the
+contract (#59): pages store mm and physical points, never px.
+
+- **One map, many frames (#59).** There is no second map to keep in sync: every frame views the
+  same shared source snapshot with its own extent, scale policy, CRS and clip. The locator is the
+  *same* Larkspur Range content at 1:250 000 in Web Mercator — detail layers drop out by scale
+  range, and anything beyond that is an explicit, undoable **frame override** listed in the
+  inspector (the locator hides peak labels, contours and route artwork). *Add Locator Frame*
+  (sidebar or Layout menu) demonstrates the recipe: suggested 10× smaller scale, overrides
+  applied, extent indicator linked — one undo step.
+- **Two pages, two frame modes.** The A2 poster carries the main frame (1:25 000, UTM 32N,
+  graticule) and the locator; a second A4 page holds a 1:10 000 trailhead inset. Clicking a frame
+  selects it; double-click or *Edit Map Contents* enters contents mode, where dragging pans the
+  map inside the frame while the frame stays put — Escape returns, matching ArcGIS Pro's
+  activation pattern without its modal ribbon (#61). The **extent indicator** is live: panning
+  the main frame's contents moves its footprint on the locator, transformed into the locator's
+  CRS — densified and clipped, never a drawn rectangle (#378). Rotation stays visibly unavailable
+  until #171.
+- **Frame-linked furniture (#377).** The scale bar is computed from its linked frame's scale at
+  the frame centre and says so on the page; the north arrow offers true/grid north (grid
+  convergence −0.4°) and deliberately no magnetic north.
+- **Dynamic legend with preserved overrides (#60).** Entries follow the linked frame's styles —
+  imported Places and derived Steepness add rows automatically. *Rename…* stores a manual
+  override that survives style changes; an override whose rule disappears is shown **orphaned**
+  with an explicit *Reconcile*, never silently dropped or misleadingly retained.
+- **Typography (#65/#373).** Text blocks carry named character/paragraph styles, and overset is
+  a visible red + marker on the page plus an *Expand Box* repair — no invisible truncation.
+- **Attribution (#379).** The credit block is regenerated from source records with deduplication
+  (three Overture layers produce one credit) and feeds preflight.
+- **Preflight (board 21, #382).** Live, structured findings with stable codes, severity and an
+  object target: BLEED-01 (error, blocks export), FONT-01 substitution, TXT-01 overset, IMG-02
+  effective resolution (no repair exists — pixels can't be invented), CLR-01 spot not in output
+  intent, ATTR-01 note. *Locate* selects the object; remedies are real undoable document edits
+  that re-evaluate the list — nothing is silently fixed; accepted warnings stay in the report.
+  This follows InDesign/Affinity live-preflight and Acrobat fixup practice, scoped to the
+  document model instead of patching a finished PDF.
+- **Soft proof (board 22, #380).** Proof Colors tints the page to a FOGRA39-style simulation with
+  paper/black options and an overprint-preview toggle; the Separations list (C, M, Y, K, Reflex
+  Blue spot) hides plates on screen only. The badge and subtitle state plainly that color values
+  are unchanged — proofing is a persisted presentation choice, never a rewrite.
+- **Export (board 23, #383).** Presets (A2 PDF/X-4 with FOGRA39 output intent, multipage PDF,
+  PNG proof) with page range, raster DPI and font policy. The preflight gate disables Export
+  while an error stands and records accepted warnings. Stages — prepare immutable snapshot →
+  revalidate preflight → render pages → write staged file → validate — run off the main thread
+  with truthful progress; cancel or failure never replaces an existing file.
+- **Freeze to art (#371).** *Freeze High Route to Artwork…* (layer context menu or Layout menu)
+  previews scope, final quality and provenance, keeps the live layer hidden by default, and
+  applies as one undo step.
+
+Templates (#385), atlas generation (#386), Studio batch jobs (#387), SVG round-trip (#375) and
+legacy import (#384) are named in the sidebar as not in this concept; pen/shape authoring (#63)
+is covered by the existing anchor editing.
+
+## Click path — layout and production
+
+1. Switch to the **Layout** tab (⇧⌘L). The A2 poster shows the main frame, a locator viewing the
+   same snapshot at 1:250 000 with the main frame's live footprint, legend, scale bar, north
+   arrow, notes and attribution.
+2. Click the main frame, drag it — it moves on the page. Double-click it (or *Edit Map Contents*)
+   and drag again — the map pans inside the frame, and the locator's extent indicator follows;
+   the mode badge says so; Escape returns.
+3. Select the **locator**: the inspector shows the shared snapshot source, its frame overrides
+   (peak labels, contours and route artwork hidden) and the extent-indicator link. Toggle an
+   override and ⌘Z it. Layout ▸ **Add Locator Frame** adds another one with the same recipe.
+3. Select the **Legend**: rename an entry, then open the `legend` demo to see an orphaned override
+   and *Reconcile*. Select the **Scale Bar** and switch its linked frame.
+4. Open the **Preflight** tab. Locate TXT-01, then *Expand the text box* — the finding clears and
+   Edit ▸ Undo restores it. Accept IMG-02 (no repair exists). Fix BLEED-01.
+5. Open the **Proof** tab, turn on Proof Colors, hide the Black plate — page text fades; colors
+   in the document are untouched.
+6. Layout ▸ **Export…** (⌘E): with the bleed error standing, Export is disabled; fix it, accept
+   the warnings, export, then try **Cancel** on a second run — nothing is written.
+7. Layers ▸ High Route context menu ▸ **Freeze to Artwork…**; read the scope and loss report, apply, ⌘Z.
+
 ## Click path — catalog and vector
 
 1. Click **Find huts & springs** in the composer suggestions; the catalog opens with the query interpreted.
@@ -221,6 +311,13 @@ Map rendering is a SwiftUI `Canvas` stand-in for the engine display list; terrai
 procedural and fictional. The planner is keyword-scripted. Tools other than selection are visual
 only. Compact-width behaviour, VoiceOver and keyboard focus order still need native review.
 At narrow widths with the inspector open, the assistant card overlaps the page.
+
+The layout pages share one fictional terrain snapshot: frames differ in extent, scale, CRS label
+and overrides, but no real reprojection or second data source stands behind the locator, and the
+region boundary is invented. Plate hiding is indicative rather than color-managed, and preflight
+diagnostics are scripted from document state, not an engine pass. Frame rotation (#171),
+templates (#385), atlas (#386), Studio batch (#387), SVG import (#375), PDF/EPS/AI migration
+(#384), cross-document clipboard (#376) and linked raster assets (#374) are out of the concept.
 
 Overture release IDs, feature counts, sizes and category names are illustrative; no network request
 is made. Arrow-key nudging, marquee selection, split/join and text editing are not in the concept.
