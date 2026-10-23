@@ -284,7 +284,17 @@ impl Session {
                     }
                     repin = true;
                 }
-                if snapshot.imagery.is_some() {
+                // Only a composite's band assets were read by window; its
+                // search pages and item documents were read whole and fall
+                // through to the live-service gap below.
+                let band = snapshot.imagery.as_ref().is_some_and(|imagery| {
+                    imagery
+                        .scenes
+                        .iter()
+                        .flat_map(|scene| &scene.assets)
+                        .any(|a| a.href == location)
+                });
+                if band {
                     return AssetPlan::Gap(OfflineGap::new(
                         Some(location),
                         OfflineGapCode::AoiWindow,

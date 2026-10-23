@@ -241,6 +241,26 @@ fn stac_add_is_one_undo_step_with_managed_composite_and_snapshot() {
         "{:?}",
         snap.transformations
     );
+    // Offline: only the band assets are AOI windows; the search and item
+    // documents, read whole, are a live service's answers.
+    for (asset, plan) in snap.resolved_assets.iter().zip(s.asset_plans(snap)) {
+        let crate::offline::AssetPlan::Gap(gap) = plan else {
+            panic!("{asset:?} is a gap")
+        };
+        let expected = if asset.location.ends_with(".tif") {
+            crate::offline::OfflineGapCode::AoiWindow
+        } else {
+            crate::offline::OfflineGapCode::LiveService
+        };
+        assert_eq!(gap.code, expected, "{}", asset.location);
+    }
+    // Only a window was read: no band asset claims a whole-file SHA-256
+    // unless the window read already fetched every byte of it.
+    for a in &bands {
+        if a.sha256.is_some() {
+            assert_eq!(a.bytes, Some(700), "{a:?}");
+        }
+    }
     // The view moved to the first layer's extent; Undo removes both.
     let path = composite_path(&s, &outcome.layer.id);
     assert!(path.is_file());
@@ -1312,4 +1332,34 @@ fn live_earth_search_landsat_composite() {
     if live() {
         live_composite("landsat-c2-l2");
     }
+}
+
+/// An item whose declared `raster:bands` nodata is not the file's own is
+/// refused at verify, naming both; nothing is added.
+#[test]
+fn stac_declared_nodata_must_match_the_file() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let item = String::from_utf8(doc(&server, "stac/items/s2-32632.json")).unwrap();
+    let red = "\"raster:bands\":[{\"data_type\":\"uint16\",\"nodata\":0,";
+    let at = item.find("\"red\":").unwrap();
+    let pos = at + item[at..].find(red).unwrap();
+    let edited = format!(
+        "{}\"raster:bands\":[{{\"data_type\":\"uint16\",\"nodata\":65535,{}",
+        &item[..pos],
+        &item[pos + red.len()..]
+    );
+    server.set_resource(
+        "/stac/api/collections/s2-fixture/items/s2-32632",
+        carto_testkit::catalog::server::Resource::new(
+            edited.into_bytes(),
+            "\"v2\"",
+            "application/json",
+        ),
+    );
+    let p = plan(&s, &id, scenes(&["s2-32632"]));
+    let diagnostic = refused(&mut s, p, "verify", "nodata is 0");
+    assert!(diagnostic.contains("65535"), "{diagnostic}");
 }

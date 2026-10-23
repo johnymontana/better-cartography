@@ -173,7 +173,7 @@ impl Drop for RemoteDirectoryPolicy {
 /// Open `path` ([`gdal_path`]) as a raster, read-only, with GDAL's reason in
 /// the error rather than printed: a file that is missing, unreadable or
 /// not a raster GDAL knows.
-fn open_raster(path: &Path) -> Result<Dataset, GdalError> {
+pub(crate) fn open_raster(path: &Path) -> Result<Dataset, GdalError> {
     configure_gdal();
     let _directory_policy = RemoteDirectoryPolicy::for_path(path);
     let options = gdal::DatasetOptions {
@@ -191,7 +191,7 @@ fn open_raster(path: &Path) -> Result<Dataset, GdalError> {
     ds
 }
 
-fn info_of(ds: &Dataset) -> Result<RasterInfo, DataError> {
+pub(crate) fn info_of(ds: &Dataset) -> Result<RasterInfo, DataError> {
     let (width, height) = ds.raster_size();
     let bands = ds.raster_count() as u32;
     let band_type = (bands > 0)

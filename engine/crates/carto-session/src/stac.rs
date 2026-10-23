@@ -296,34 +296,77 @@ impl<'a> StacClient<'a> {
     /// `/collections/{collection}/items/{id}` (API), or the static
     /// collection's item with that id.
     pub fn item(&mut self, collection: &str, id: &str) -> Result<Object, ServiceFault> {
+        let mut items = self.items(collection, &[id.to_string()])?;
+        Ok(items.remove(0))
+    }
+
+    /// The items `ids` of `collection`, in that order. API: one
+    /// `/collections/{collection}/items/{id}` each. Static: one walk to the
+    /// collection, then its `rel=item` links in turn until every id is
+    /// found, at most [`MAX_STATIC_DOCUMENTS`] documents in all (the walk
+    /// included), as [`search`](Self::search) reads. An id the collection
+    /// does not list is a 404 naming it.
+    pub fn items(&mut self, collection: &str, ids: &[String]) -> Result<Vec<Object>, ServiceFault> {
         match self.mode {
-            StacMode::Api => {
-                let url = self.url(&format!(
-                    "/collections/{}/items/{}",
-                    path_segment(collection),
-                    path_segment(id)
-                ));
-                Ok(self.get(&url)?.0)
-            }
+            StacMode::Api => ids
+                .iter()
+                .map(|id| {
+                    let url = self.url(&format!(
+                        "/collections/{}/items/{}",
+                        path_segment(collection),
+                        path_segment(id)
+                    ));
+                    Ok(self.get(&url)?.0)
+                })
+                .collect(),
             StacMode::Static => {
-                let (doc, at) = self.collection_document(collection)?;
+                let walk = self.walk_collections(Some(collection))?;
+                let mut read = walk.documents;
+                let Some((doc, at)) = walk.collections.into_iter().next() else {
+                    return Err(ServiceFault::Unsupported(format!(
+                        "the catalog lists no collection {collection}"
+                    )));
+                };
                 let own = authority(&self.base).unwrap_or_default();
+                let mut found: Vec<Option<Object>> = vec![None; ids.len()];
                 for link in links(&doc, "item") {
+                    if found.iter().all(Option::is_some) {
+                        break;
+                    }
                     let Some(href) = text(link.get("href")).and_then(|h| resolve(&at, &h)) else {
                         continue;
                     };
                     let Ok(href) = usable(&href, &own) else {
                         continue;
                     };
+                    if read >= MAX_STATIC_DOCUMENTS {
+                        return Err(ServiceFault::Unsupported(format!(
+                            "stopped at {MAX_STATIC_DOCUMENTS} documents, the most this build \
+                             reads of a static catalog, before every chosen item was found"
+                        )));
+                    }
                     let (item, _) = self.get(&href)?;
-                    if item.get("id").and_then(Value::as_str) == Some(id) {
-                        return Ok(with_self(item, &href));
+                    read += 1;
+                    let Some(i) = item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .and_then(|got| ids.iter().position(|id| id == got))
+                    else {
+                        continue;
+                    };
+                    if found[i].is_none() {
+                        found[i] = Some(with_self(item, &href));
                     }
                 }
-                Err(ServiceFault::Status {
-                    status: 404,
-                    location: format!("{} item {id}", without_query(&at)),
-                })
+                ids.iter()
+                    .zip(found)
+                    .map(|(id, item)| {
+                        item.ok_or_else(|| ServiceFault::Status {
+                            status: 404,
+                            location: format!("{} item {id}", without_query(&at)),
+                        })
+                    })
+                    .collect()
             }
         }
     }
@@ -908,6 +951,16 @@ pub(crate) fn item_epsg(item: &Object) -> Option<u32> {
         .strip_prefix("EPSG:")?
         .parse()
         .ok()
+}
+
+/// Whether `thumbnail` is on the API's authority (`service_url`'s) or the
+/// band host, the two hosts a STAC dataset's network disclosure names.
+fn thumbnail_host_disclosed(thumbnail: &str, service_url: &str, asset_host: &str) -> bool {
+    let Some(at) = authority(thumbnail) else {
+        return false;
+    };
+    authority(service_url).is_some_and(|api| api == at)
+        || (!asset_host.is_empty() && at == asset_host)
 }
 
 /// The scene picker's row for `item` of `collection`: its date, cloud
@@ -1654,7 +1707,8 @@ fn describe_collection(
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SceneFilters {
     pub datetime: Option<String>,
-    /// Most `eo:cloud_cover`, percent: candidates above it are left out.
+    /// Most `eo:cloud_cover`, percent: candidates above it, or without a
+    /// cloud cover, are left out (as the job's search leaves them out).
     pub max_cloud: Option<f64>,
     /// Items per page, 1 to 100.
     pub limit: Option<u32>,
@@ -1764,10 +1818,21 @@ pub(crate) fn stac_search_with(
             },
         };
         candidate.covers_area = candidate.bbox.is_some_and(|b| b.contains(&area.bounds));
-        if let (Some(max), Some(cloud)) = (filters.max_cloud, candidate.cloud_cover)
-            && cloud > max
+        // With a cloud limit, a scene above it or without a cloud cover is
+        // left out, as the job's own search leaves it out: the picker never
+        // offers a scene a filter-only plan would not use.
+        if let Some(max) = filters.max_cloud
+            && candidate.cloud_cover.is_none_or(|cloud| cloud > max)
         {
             continue;
+        }
+        // The thumbnail is shown only from a host the dataset's network
+        // disclosure names (the API's or the band host); any other is
+        // dropped rather than contacted.
+        if let Some(thumbnail) = &candidate.thumbnail
+            && !thumbnail_host_disclosed(thumbnail, &endpoint.service_url, &collection.asset_host)
+        {
+            candidate.thumbnail = None;
         }
         candidates.push(candidate);
     }

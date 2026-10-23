@@ -9,7 +9,10 @@
 
 use super::prelude::*;
 
-const AREA_VALUES: &[&str] = &["map_extent", "current_view", "place"];
+/// As the other catalog rows: a place is searched from the CLI or the app
+/// (`Session::catalog_stac_search`), which resolve its bounds; the agent
+/// has no place lookup, so the row offers no value that could not succeed.
+const AREA_VALUES: &[&str] = &["map_extent", "current_view"];
 
 pub(super) const ROWS: &[Capability] = &[Capability {
     id: "catalog.stac.query",

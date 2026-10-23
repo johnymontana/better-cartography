@@ -3375,8 +3375,7 @@
           "type": "enum",
           "values": [
             "map_extent",
-            "current_view",
-            "place"
+            "current_view"
           ],
           "unit": "none",
           "required": true,

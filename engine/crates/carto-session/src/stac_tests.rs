@@ -739,3 +739,33 @@ fn stac_session_search_is_kept_and_pins_scenes_for_the_plan() {
     assert_eq!(problem(error).1, "unsupported");
     assert_eq!(server.requests().len(), before);
 }
+
+/// A thumbnail is kept only from the API's host or the band host, the two
+/// the dataset's network disclosure names; any other is dropped, never
+/// contacted.
+#[test]
+fn stac_thumbnail_only_from_disclosed_hosts() {
+    let api = "https://earth-search.aws.element84.com/v1";
+    let bands = "sentinel-cogs.s3.us-west-2.amazonaws.com";
+    assert!(thumbnail_host_disclosed(
+        "https://earth-search.aws.element84.com/v1/thumb.png",
+        api,
+        bands
+    ));
+    assert!(thumbnail_host_disclosed(
+        "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a/preview.jpg",
+        api,
+        bands
+    ));
+    assert!(!thumbnail_host_disclosed(
+        "https://landsatlook.usgs.gov/data/thumb.jpeg",
+        api,
+        bands
+    ));
+    assert!(!thumbnail_host_disclosed("not a url", api, ""));
+    assert!(!thumbnail_host_disclosed(
+        "https://elsewhere.example/t.png",
+        api,
+        ""
+    ));
+}

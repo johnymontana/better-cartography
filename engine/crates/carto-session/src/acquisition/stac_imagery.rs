@@ -7,7 +7,7 @@
 //!   `file:checksum`, `file:size`, the item's `datetime` and `proj:epsg`
 //!   must still be the pinned ones, else [`AcquisitionFailure::Changed`].
 //!   Without scenes the plan's filters are searched again: items above
-//!   `max_cloud` are dropped, the rest ordered by the plan's priority
+//!   `max_cloud`, or without a cloud cover when it is set, are dropped, the rest ordered by the plan's priority
 //!   (`least_cloud`: cloud cover, then newest; `newest`: datetime) and the
 //!   first `max_scenes` kept. No scene: [`AcquisitionFailure::NoFeatures`],
 //!   nothing is added.
@@ -21,10 +21,11 @@
 //!   assets are never downloaded; their sizes are recorded as information.
 //! - `verify`: each staged window is one band of the grid's size, the
 //!   source file's CRS is the item's `proj:epsg`, its data type and nodata
-//!   are the declared ones, and some window holds a valid sample.
+//!   (when both the file and the item declare one) are the declared ones, and some window holds a valid sample.
 //! - `clip_write`: values are `raw × scale + offset` (each item's declared
-//!   `raster:bands`, else the collection's); the first valid sample in scene
-//!   order wins per pixel; the display stretch (2–98 percentiles of the
+//!   `raster:bands`, else the collection's); per pixel, the first scene in
+//!   scene order whose red, green and blue are all valid there supplies all
+//!   three (a pixel never mixes scenes); the display stretch (2–98 percentiles of the
 //!   composited values per band by default, or a fixed range) maps them to
 //!   8 bits, written strip by strip as an RGBA GeoTIFF whose alpha is 0
 //!   where a band has no value. Nothing else: no cloud masking, no
@@ -371,7 +372,9 @@ fn resolve_scenes(
                 .unwrap_or_default(),
             request
                 .max_cloud
-                .map(|c| format!(" with at most {c}% cloud"))
+                .map(|c| format!(
+                    " with at most {c}% cloud (scenes without a cloud cover left out)"
+                ))
                 .unwrap_or_default(),
             match request.priority {
                 ScenePriority::LeastCloud => "least cloud first, then newest",
@@ -381,16 +384,29 @@ fn resolve_scenes(
         );
         scenes = found;
     } else {
-        for (i, id) in request.scenes.iter().enumerate() {
-            let item = client
-                .item(&collection.collection_id, id)
-                .map_err(|e| match e {
-                    ServiceFault::Status { status: 404, .. } => AcquisitionFailure::Changed {
-                        location: format!("item {id} of {}", collection.collection_id),
+        // One walk of a static catalog for all the scenes, bounded as a
+        // search is; one request per scene from an API.
+        let items = client
+            .items(&collection.collection_id, &request.scenes)
+            .map_err(|e| match e {
+                ServiceFault::Status {
+                    status: 404,
+                    location,
+                } => {
+                    // Both modes' 404 locations end with the missing id.
+                    let what = request
+                        .scenes
+                        .iter()
+                        .find(|id| location.ends_with(id.as_str()))
+                        .map_or(location.clone(), |id| format!("item {id}"));
+                    AcquisitionFailure::Changed {
+                        location: format!("{what} of {}", collection.collection_id),
                     }
-                    .into(),
-                    other => fault(other, &credential),
-                })?;
+                    .into()
+                }
+                other => fault(other, &credential),
+            })?;
+        for (i, (id, item)) in request.scenes.iter().zip(items).enumerate() {
             let record = record_of(&item, collection)?;
             if record.item_id != *id {
                 return Err(verify(format!(
@@ -637,10 +653,18 @@ impl RasterRunner for StacImageryRunner {
                 sources.push((s, c, facts));
                 let bytes = cog.bytes_read();
                 read_bytes += bytes;
-                let sha256 = cog
-                    .whole_sha256(256 * 1024)
-                    .map_err(|e| read_error(e, &location, &plan.credential, cx))?
-                    .filter(|_| cog.bytes_read() == bytes);
+                // Only a window is read, so a band asset records no
+                // SHA-256, unless the window read already fetched every
+                // byte of the file (a small one): then its hash comes from
+                // the range cache with no further request, and the bytes
+                // counted above are all there were.
+                let sha256 = if bytes >= cog.length() {
+                    cog.whole_sha256(cog.length())
+                        .map_err(|e| read_error(e, &location, &plan.credential, cx))?
+                        .filter(|_| cog.bytes_read() == bytes)
+                } else {
+                    None
+                };
                 assets.push(ResolvedAsset {
                     location: location.clone(),
                     bytes: Some(bytes),
@@ -714,6 +738,17 @@ impl RasterRunner for StacImageryRunner {
                     "{name}: the file is {} but the item declares {}",
                     facts.band_type.as_deref().unwrap_or("unknown"),
                     window.data_type
+                )));
+            }
+            // The file's nodata must be the declared one (when both are
+            // known): a different one would count fill as data, or data
+            // as fill.
+            if let (Some(declared), Some(file)) = (window.nodata, facts.nodata)
+                && declared != file
+                && !(declared.is_nan() && file.is_nan())
+            {
+                return Err(verify(format!(
+                    "{name}: the file's nodata is {file} but the item declares {declared}"
                 )));
             }
             let reader = carto_data::RasterReader::open(&window.path)?;
@@ -891,8 +926,11 @@ fn window_rows(
     Ok(values)
 }
 
-/// Rows `y..y + rows` of the mosaic, per channel: the first valid sample
-/// in scene order.
+/// Rows `y..y + rows` of the mosaic: at each pixel, all three channels of
+/// the first scene (in scene order) whose red, green and blue are all
+/// valid there. A pixel never mixes bands from different scenes (a
+/// scene's bands can have different nodata footprints, at swath edges
+/// say), so every opaque pixel is one observation.
 fn mosaic_rows(
     grid: &Grid,
     windows: &[Window],
@@ -906,16 +944,29 @@ fn mosaic_rows(
         vec![f32::NAN; cells],
         vec![f32::NAN; cells],
     ];
+    let mut filled = vec![false; cells];
     for scene in 0..scenes {
-        for (c, channel) in out.iter_mut().enumerate() {
+        let mut channels: Vec<Vec<f32>> = Vec::with_capacity(3);
+        for c in 0..3 {
             let Some(window) = windows.iter().find(|w| w.scene == scene && w.channel == c) else {
-                continue;
+                break;
             };
-            let values = window_rows(window, grid, y, rows)?;
-            for (o, v) in channel.iter_mut().zip(values) {
-                if o.is_nan() && v.is_finite() {
-                    *o = v;
-                }
+            channels.push(window_rows(window, grid, y, rows)?);
+        }
+        // A scene missing a channel's window contributes nothing.
+        if channels.len() != 3 {
+            continue;
+        }
+        for i in 0..cells {
+            if filled[i] {
+                continue;
+            }
+            let (r, g, b) = (channels[0][i], channels[1][i], channels[2][i]);
+            if r.is_finite() && g.is_finite() && b.is_finite() {
+                out[0][i] = r;
+                out[1][i] = g;
+                out[2][i] = b;
+                filled[i] = true;
             }
         }
     }
@@ -1056,4 +1107,68 @@ fn composite(
     }
     writer.finish()?;
     Ok(applied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(dir: &Path, grid: &Grid, scene: usize, channel: usize, values: &[f32]) -> Window {
+        let path = dir.join(format!("{scene}-{channel}.tif"));
+        let wkt = carto_data::crs_wkt(&grid.crs).unwrap();
+        carto_data::write_float32_geotiff(
+            &path,
+            grid.width,
+            grid.height,
+            grid.geo_transform(),
+            &wkt,
+            values,
+            f32::NAN,
+        )
+        .unwrap();
+        Window {
+            path,
+            scene,
+            channel,
+            scale: 1.0,
+            offset: 0.0,
+            nodata: Some(0.0),
+            data_type: "uint16".into(),
+        }
+    }
+
+    /// Scene 0's blue is nodata at pixel 0 while its red and green are
+    /// valid; scene 1 covers pixel 0 in every band. Pixel 0 must be all
+    /// scene 1 (never scene 0's red with scene 1's blue), pixel 1 all
+    /// scene 0.
+    #[test]
+    fn mosaic_never_mixes_bands_from_different_scenes() {
+        let dir = tempfile::tempdir().unwrap();
+        let grid = Grid {
+            crs: "EPSG:32632".into(),
+            resolution: 10.0,
+            origin: [500_000.0, 5_000_020.0],
+            width: 2,
+            height: 2,
+            lonlat: GeographicBounds {
+                west: 9.0,
+                south: 45.0,
+                east: 9.001,
+                north: 45.001,
+            },
+        };
+        let windows = vec![
+            window(dir.path(), &grid, 0, 0, &[100.0, 101.0, 0.0, 0.0]),
+            window(dir.path(), &grid, 0, 1, &[110.0, 111.0, 0.0, 0.0]),
+            window(dir.path(), &grid, 0, 2, &[0.0, 121.0, 0.0, 0.0]),
+            window(dir.path(), &grid, 1, 0, &[200.0, 201.0, 202.0, 0.0]),
+            window(dir.path(), &grid, 1, 1, &[210.0, 211.0, 212.0, 0.0]),
+            window(dir.path(), &grid, 1, 2, &[220.0, 221.0, 222.0, 0.0]),
+        ];
+        let [r, g, b] = mosaic_rows(&grid, &windows, 2, 0, 2).unwrap();
+        assert_eq!([r[0], g[0], b[0]], [200.0, 210.0, 220.0]);
+        assert_eq!([r[1], g[1], b[1]], [101.0, 111.0, 121.0]);
+        assert_eq!([r[2], g[2], b[2]], [202.0, 212.0, 222.0]);
+        assert!(r[3].is_nan() && g[3].is_nan() && b[3].is_nan());
+    }
 }

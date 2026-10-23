@@ -11,16 +11,7 @@ use crate::{Session, SessionError};
 fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let dataset_id = a.str("dataset_id")?;
     let area = a.str("area")?;
-    let area = if area == "place" {
-        return Ok(Reply::Outcome(Outcome::problem(
-            "/area",
-            "unsupported",
-            "a place area is planned with catalog.acquisition.preview; search with map_extent or \
-             current_view",
-        )));
-    } else {
-        super::catalog::area_kind(a, Some(area))?.unwrap_or(AreaKind::MapExtent)
-    };
+    let area = super::catalog::area_kind(a, Some(area))?.unwrap_or(AreaKind::MapExtent);
     let datetime = a.opt_str("datetime")?;
     let max_cloud: Option<f64> = a.opt("max_cloud")?;
     let limit = a
