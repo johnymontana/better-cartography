@@ -9,6 +9,8 @@ struct InspectorView: View {
             PlanInspector(model: model)
         } else if model.workspace == .processing {
             ProcessingInspector(model: model)
+        } else if model.workspace == .layout {
+            LayoutInspector(model: model)
         } else {
             VStack(spacing: 0) {
                 Picker("", selection: $model.inspectorTab) {
@@ -302,6 +304,7 @@ struct InspectorView: View {
                     case .assistant: ("sparkles", .accentColor)
                     case .network: ("arrow.down.circle.fill", .orange)
                     case .processing: ("gearshape.2.fill", .purple)
+                    case .export: ("square.and.arrow.up.fill", .teal)
                     }
                     Image(systemName: icon)
                         .font(.caption)

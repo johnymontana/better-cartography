@@ -1,714 +1,894 @@
 [
-  {
-    "image": "proposal.png",
-    "out": "01-shell-and-proposal.png",
-    "title": "Shell and collaborative proposal",
-    "subtitle": "Native window: source-list sidebar, unified toolbar, map on a print page, trailing inspector. The assistant is part of the workspace, not a chat pane.",
-    "callouts": [
-      {
-        "x": 248,
-        "y": 62,
-        "label": "Workspace switcher",
-        "text": "Layers · Catalog · Geoprocessing in the sidebar. Switching keeps the map selection. SH-01, CAT-01"
-      },
-      {
-        "x": 200,
-        "y": 268,
-        "label": "Layer state at a glance",
-        "text": "Sparkle = changed by the pending proposal; lock = protected from the assistant; eye = visibility. SH-03, COLLAB-002"
-      },
-      {
-        "x": 365,
-        "y": 46,
-        "label": "Tool picker",
-        "text": "Select, Edit Anchors, Add Anchor, Text, Pan in the unified toolbar. VEC-01"
-      },
-      {
-        "x": 640,
-        "y": 26,
-        "label": "Document state in the subtitle",
-        "text": "“Previewing proposal — not applied”, or selection · scale · CRS when idle. SH-06"
-      },
-      {
-        "x": 1240,
-        "y": 26,
-        "label": "Persistent activity",
-        "text": "Preparing n of m with Stop, Proposal ready, or a download/processing job. Visible with any panel hidden. #727, COLLAB-004"
-      },
-      {
-        "x": 250,
-        "y": 83,
-        "label": "Preview badge",
-        "text": "The canvas shows the proposed state with a soft glow on affected artwork. Nothing is committed. COLLAB-003, #501"
-      },
-      {
-        "x": 1122,
-        "y": 150,
-        "label": "Proposal card",
-        "text": "Title, rationale, before → after table, Before/After compare (⌘'), Apply as one Undo step (⌘↩), Discard. Esc only hides the card; the proposal stays pending (D2). #330, #508"
-      },
-      {
-        "x": 700,
-        "y": 860,
-        "label": "Composer (⌘K)",
-        "text": "Floating glass field over the canvas. The selection is attached as a removable chip; suggestions appear on focus. #507"
-      },
-      {
-        "x": 1290,
-        "y": 250,
-        "label": "Inspector",
-        "text": "Native grouped form: appearance stack, stroke and casing, and a pending-proposal row. Style · Data · History tabs. SH-02, VEC-04"
-      },
-      {
-        "x": 330,
-        "y": 700,
-        "label": "Map on a print page",
-        "text": "Page and frame on a pasteboard, as in professional design tools. The real page model is M5 #61."
-      },
-      {
-        "x": 140,
-        "y": 866,
-        "label": "Local model status",
-        "text": "States plainly that the assistant runs on this Mac. DB-01, DB-08"
-      }
-    ]
-  },
-  {
-    "image": "proposal-dark.png",
-    "out": "02-shell-dark.png",
-    "title": "Dark appearance",
-    "subtitle": "System materials and semantic colors adapt automatically. Map artwork keeps its print colors; only chrome changes.",
-    "callouts": [
-      {
-        "x": 248,
-        "y": 62,
-        "label": "Sidebar material",
-        "text": "Standard source-list vibrancy in light and dark."
-      },
-      {
-        "x": 1122,
-        "y": 150,
-        "label": "Glass over the canvas",
-        "text": "Floating surfaces use Liquid Glass and stay legible over both the map and the pasteboard."
-      },
-      {
-        "x": 600,
-        "y": 470,
-        "label": "Document colors unchanged",
-        "text": "Appearance never recolors the map or its export. Design system: document vs chrome colors."
-      },
-      {
-        "x": 1290,
-        "y": 250,
-        "label": "Semantic controls",
-        "text": "Forms, sliders, toggles and color wells are system controls, so contrast and focus follow the platform."
-      }
-    ]
-  },
-  {
-    "image": "thinking.png",
-    "out": "03-assistant-preparing.png",
-    "title": "Assistant: preparing",
-    "subtitle": "Preparation streams its plan and never touches the map; Stop stays reachable from the card, the composer, the toolbar and ⌘.",
-    "callouts": [
-      {
-        "x": 1122,
-        "y": 100,
-        "label": "Plan steps stream in",
-        "text": "Reading context, keeping protected layers, comparing, drafting. Each step comes from the actual plan, not filler text. COLLAB-001"
-      },
-      {
-        "x": 1095,
-        "y": 216,
-        "label": "Stop is always one click",
-        "text": "Also ⌘. and in the toolbar. Stopping reports “the map was not changed”. COLLAB-004"
-      },
-      {
-        "x": 1240,
-        "y": 26,
-        "label": "Toolbar progress",
-        "text": "Preparing · 3 of 4 with Stop, even when the card scrolls away or the inspector is hidden. #727"
-      },
-      {
-        "x": 700,
-        "y": 860,
-        "label": "Composer while busy",
-        "text": "Shows “Working on it…”; manual editing stays available. DB-07"
-      }
-    ]
-  },
-  {
-    "image": "catalog.png",
-    "out": "04-catalog.png",
-    "title": "Catalog: find and add data",
-    "subtitle": "Natural-language search over cached descriptors, explained results and an honest acquisition plan. Nothing touches the network until Add to Map.",
-    "callouts": [
-      {
-        "x": 248,
-        "y": 62,
-        "label": "Catalog workspace",
-        "text": "Collections for Overture Maps, open data and the project folder. CAT-01"
-      },
-      {
-        "x": 690,
-        "y": 88,
-        "label": "Describe the data",
-        "text": "“huts, viewpoints and water sources along the route”, interpreted on device. CAT-01"
-      },
-      {
-        "x": 470,
-        "y": 130,
-        "label": "Understood as",
-        "text": "Editable chips for data, categories, area and release. The interpretation is visible, not hidden. COLLAB-002"
-      },
-      {
-        "x": 445,
-        "y": 205,
-        "label": "Explained result",
-        "text": "Provider, geometry, licence status, estimate for your area and why it matches. Unknown stays unknown. CAT-01"
-      },
-      {
-        "x": 880,
-        "y": 280,
-        "label": "Coverage preview",
-        "text": "Requested area (map extent, route corridor or view snapshot) drawn over the project's terrain. Labelled as not downloaded. CAT-02"
-      },
-      {
-        "x": 700,
-        "y": 640,
-        "label": "Facts, schema, sample rows",
-        "text": "Release, coverage, detail, estimates, licence and checked date; columns and sample rows. CAT-01"
-      },
-      {
-        "x": 1420,
-        "y": 306,
-        "label": "Acquisition plan in the inspector",
-        "text": "Destination, what is sent (byte ranges that may reveal the area), credentials, estimates and usage terms. CAT-03"
-      },
-      {
-        "x": 1000,
-        "y": 872,
-        "label": "Add to Map",
-        "text": "Authorizes and starts the disclosed plan. Disabled when the licence is unresolved. CAT-03, CAT-04"
-      }
-    ]
-  },
-  {
-    "image": "fetch.png",
-    "out": "05-catalog-fetch.png",
-    "title": "Acquisition job and provenance",
-    "subtitle": "A network job, distinct from the on-device assistant, with real stages. Nothing is published until validation passes, and Undo explains what it cannot recall.",
-    "callouts": [
-      {
-        "x": 1060,
-        "y": 50,
-        "label": "Job in the toolbar",
-        "text": "“Adding Places” with Cancel, alongside any assistant activity. CAT-04"
-      },
-      {
-        "x": 944,
-        "y": 600,
-        "label": "Real stages",
-        "text": "Resolve release → read GeoParquet footers → download row groups (KB progress) → verify schema/CRS/counts → clip and write a working copy → add layer. CAT-04"
-      },
-      {
-        "x": 1110,
-        "y": 596,
-        "label": "Network label",
-        "text": "Clearly separate from local inference. DB-08"
-      },
-      {
-        "x": 1110,
-        "y": 797,
-        "label": "Cancel",
-        "text": "Reports exactly what was discarded; nothing is added. CAT-05"
-      },
-      {
-        "x": 1420,
-        "y": 306,
-        "label": "Plan stays visible",
-        "text": "The disclosed plan remains inspectable while the job runs. CAT-03"
-      }
-    ]
-  },
-  {
-    "image": "imported.png",
-    "out": "06-imported-layers.png",
-    "title": "Imported Overture layers",
-    "subtitle": "Points of interest, buildings and roads arrive as editable working copies with pinned sources and attribution.",
-    "callouts": [
-      {
-        "x": 238,
-        "y": 275,
-        "label": "Imported layers",
-        "text": "Download badge, feature counts, and their own visibility. Undo removes the import in one step. CAT-06"
-      },
-      {
-        "x": 238,
-        "y": 800,
-        "label": "Pinned sources",
-        "text": "Overture Places, Buildings and Transportation at release 2026-09-17.0 (illustrative). CAT-06"
-      },
-      {
-        "x": 520,
-        "y": 600,
-        "label": "Cartographic symbols",
-        "text": "Badge, glyph or dot styles from SF Symbols, by category. Roads cased, tracks dashed. VEC-04"
-      },
-      {
-        "x": 940,
-        "y": 640,
-        "label": "Legend updates",
-        "text": "New symbol classes are added to the page legend."
-      },
-      {
-        "x": 1425,
-        "y": 330,
-        "label": "Symbol inspector",
-        "text": "Style, labels and categories with counts. CAT-06"
-      },
-      {
-        "x": 1425,
-        "y": 800,
-        "label": "Provenance",
-        "text": "Provider, dataset, release, requested vs delivered area, licence and attribution with Copy. CAT-06"
-      }
-    ]
-  },
-  {
-    "image": "nodes.png",
-    "out": "07-vector-editing.png",
-    "title": "Precise vector editing",
-    "subtitle": "Anchor editing with typed anchors, handles, numeric ground coordinates, source-aware snapping and an ordered appearance stack.",
-    "callouts": [
-      {
-        "x": 308,
-        "y": 26,
-        "label": "Edit Anchors tool",
-        "text": "Explicit entry into node editing (⌥⌘A). VEC-01, VEC-02"
-      },
-      {
-        "x": 456,
-        "y": 88,
-        "label": "Path bar",
-        "text": "Corner / smooth / symmetric, add anchor, delete, reverse, snap, show source, Assist ✦. VEC-02, VEC-03"
-      },
-      {
-        "x": 640,
-        "y": 128,
-        "label": "Anchor readout",
-        "text": "Anchor n of m, type, easting/northing and distance to source while editing. VEC-02"
-      },
-      {
-        "x": 659,
-        "y": 322,
-        "label": "Typed anchors and handles",
-        "text": "Square = corner, circle = smooth, diamond = symmetric. Smooth keeps handles collinear; each drag is one Undo step. VEC-02"
-      },
-      {
-        "x": 380,
-        "y": 620,
-        "label": "Source geometry",
-        "text": "The surveyed trails.gpkg line in magenta. Artwork and data stay visibly distinct, and anchors snap to source vertices. VEC-06"
-      },
-      {
-        "x": 1425,
-        "y": 158,
-        "label": "Numeric anchor editing",
-        "text": "Easting/northing in metres, handle length and bearing, Snap to Source, Delete. VEC-02"
-      },
-      {
-        "x": 1425,
-        "y": 486,
-        "label": "Path facts",
-        "text": "Anchor count, length and live maximum deviation from source. VEC-06"
-      },
-      {
-        "x": 1425,
-        "y": 745,
-        "label": "Appearance stack",
-        "text": "Ordered stroke and casing; casing is total outer width. VEC-04"
-      }
-    ]
-  },
-  {
-    "image": "bend.png",
-    "out": "08-geometry-proposal.png",
-    "title": "Assistant geometry proposal",
-    "subtitle": "“Ease the bend at the pass” previews as a ghost of the current path under the proposed one, with the effect on source fidelity stated.",
-    "callouts": [
-      {
-        "x": 1040,
-        "y": 120,
-        "label": "Geometry diff",
-        "text": "Anchor type change, endpoints fixed and max deviation from source before → after. VEC-05"
-      },
-      {
-        "x": 560,
-        "y": 330,
-        "label": "Ghost of the current path",
-        "text": "Dashed current path, proposed anchors shown in the accent color. VEC-05"
-      },
-      {
-        "x": 280,
-        "y": 128,
-        "label": "Editing stays available",
-        "text": "The path bar remains; editing makes the proposal out of date rather than overwritten. COLLAB-003"
-      }
-    ]
-  },
-  {
-    "image": "processing.png",
-    "out": "09-geoprocessing.png",
-    "title": "Geoprocessing: goal → recipe → run → review",
-    "subtitle": "The assistant drafts an editable recipe; it runs on this Mac; results are computed, charted, explained from the table and staged before they reach the map.",
-    "callouts": [
-      {
-        "x": 238,
-        "y": 264,
-        "label": "Recipes",
-        "text": "Terrain and analysis recipes, unsupported ones listed honestly, and recent runs. GEO-01"
-      },
-      {
-        "x": 262,
-        "y": 88,
-        "label": "Describe the analysis",
-        "text": "“How steep is each km of the High Route?” drafts a recipe step by step. GEO-01"
-      },
-      {
-        "x": 575,
-        "y": 296,
-        "label": "Inline decision",
-        "text": "Source line or edited artwork? Shows the measured deviation instead of guessing. GEO-01A"
-      },
-      {
-        "x": 570,
-        "y": 462,
-        "label": "Step cards",
-        "text": "Every step is visible and explained, including an explicit processing CRS in metres. GEO-02"
-      },
-      {
-        "x": 570,
-        "y": 808,
-        "label": "Staged output",
-        "text": "Not in the map until added; Add creates one undoable layer with its recipe. GEO-04"
-      },
-      {
-        "x": 1105,
-        "y": 204,
-        "label": "Computed figures",
-        "text": "Tiles from the actual result, not model prose. GEO-04"
-      },
-      {
-        "x": 1105,
-        "y": 584,
-        "label": "Summary from the table",
-        "text": "Written from computed values and labelled as such. COLLAB-001"
-      },
-      {
-        "x": 840,
-        "y": 744,
-        "label": "Charts and table",
-        "text": "Swift Charts profile and per-section bars with thresholds; table with Copy as CSV. GEO-03"
-      },
-      {
-        "x": 1280,
-        "y": 264,
-        "label": "Parameters and environment",
-        "text": "Editable parameters; runs on this Mac, no network, pinned inputs. Changing a parameter marks results out of date. GEO-05"
-      }
-    ]
-  },
-  {
-    "image": "derived.png",
-    "out": "10-derived-layer.png",
-    "title": "Derived layer with lineage",
-    "subtitle": "The analysis result becomes cartography: the route drawn by steepness class, with a legend and a recipe you can reopen.",
-    "callouts": [
-      {
-        "x": 238,
-        "y": 268,
-        "label": "Derived layer",
-        "text": "Marked as derived on this Mac. GEO-04"
-      },
-      {
-        "x": 720,
-        "y": 376,
-        "label": "Classified route",
-        "text": "Easy / moderate / steep per section, drawn from the source line."
-      },
-      {
-        "x": 956,
-        "y": 632,
-        "label": "Legend classes",
-        "text": "Added automatically for the new layer."
-      },
-      {
-        "x": 1425,
-        "y": 400,
-        "label": "Lineage",
-        "text": "Every recipe step with its parameters. GEO-04, #432"
-      },
-      {
-        "x": 1192,
-        "y": 677,
-        "label": "Open Recipe",
-        "text": "Returns to Geoprocessing with the same parameters for a rerun."
-      }
-    ]
-  },
-  {
-    "image": "compact-800.png",
-    "out": "11-compact-800.png",
-    "title": "Compact shell · 800 × 500",
-    "subtitle": "Both panels collapse. Toolbar buttons reveal one overlay at a time; the proposal stays anchored above its narrower composer. D3, SH-01/02, COLLAB-003.",
-    "callouts": [
-      {
-        "x": 114,
-        "y": 25,
-        "label": "Layers overlay",
-        "text": "Below 900 pt Layers gives its width to the canvas. Its toolbar button opens a temporary leading overlay. D3, SH-01"
-      },
-      {
-        "x": 773,
-        "y": 25,
-        "label": "Inspector overlay",
-        "text": "Below 1100 pt the inspector is an overlay opened from its toolbar button. Selection and drafts retain the same owner. D3, SH-02"
-      },
-      {
-        "x": 570,
-        "y": 260,
-        "label": "Card above the composer",
-        "text": "The pending proposal remains unapplied. A bounded scrolling card keeps comparison and explicit actions reachable. Escape only hides; Stop remains explicit. D2, COLLAB-003/004"
-      },
-      {
-        "x": 400,
-        "y": 455,
-        "label": "Narrower composer",
-        "text": "The field follows the available canvas width. Context stays attached and suggestion chips scroll instead of forcing the window wider. #507, D3"
-      }
-    ]
-  },
-  {
-    "image": "compact-900.png",
-    "out": "12-compact-900.png",
-    "title": "Compact shell · 900 × 500",
-    "subtitle": "At the sidebar threshold Layers remains docked; the inspector opens as a temporary overlay over the canvas. D3, SH-01/02.",
-    "callouts": [
-      {
-        "x": 120,
-        "y": 220,
-        "label": "Sidebar remains docked",
-        "text": "Widths at or above 900 pt retain Layers when requested. Below 900 it becomes a leading overlay. D3"
-      },
-      {
-        "x": 745,
-        "y": 140,
-        "label": "Inspector as an overlay",
-        "text": "Opened explicitly by the trailing toolbar button. Closing this presentation changes neither map selection nor pending assistant work. D2, D3"
-      },
-      {
-        "x": 430,
-        "y": 455,
-        "label": "Composer stays with the canvas",
-        "text": "Its available width narrows with the canvas; cards share its trailing anchor above it. The overlay can be closed to return to the proposal. #507, COLLAB-003"
-      }
-    ]
-  },
-  {
-    "image": "compact-1100.png",
-    "out": "13-compact-1100.png",
-    "title": "Shell threshold · 1100 × 500",
-    "subtitle": "At 1100 pt both requested panels dock. A simulated pending inspector edit overrides collapse during later resizing. D3, SH-01/02.",
-    "callouts": [
-      {
-        "x": 125,
-        "y": 200,
-        "label": "Layers docked",
-        "text": "Normal collapse order is inspector first below 1100, then Layers below 900. Equality retains the requested panel. D3"
-      },
-      {
-        "x": 945,
-        "y": 72,
-        "label": "Pending-edit exercise",
-        "text": "Choose Simulate pending inspector edit, type valid or invalid unfinished text, then resize to 900 and 800. The inspector stays docked and Layers yields first. Escape never commits or discards. D2, D3"
-      },
-      {
-        "x": 540,
-        "y": 455,
-        "label": "Minimum-height composition",
-        "text": "The toolbar is included in this 500 pt outer frame. Compact cards use bounded scrolling above the composer; the inspector form scrolls independently. D3"
-      }
-    ]
-  },
-  {
-    "image": "elevation.png",
-    "out": "14-catalog-elevation.png",
-    "title": "Catalog: elevation sources",
-    "subtitle": "Elevation cards show what the numbers mean: surface vs bare earth, vertical datum, native vs delivered resolution, and a pinned release.",
-    "callouts": [
-      {
-        "x": 238,
-        "y": 390,
-        "label": "Elevation collection",
-        "text": "Copernicus GLO-30, AWS Terrain Tiles and OpenTopography: the M4 core set plus the first credentialed source. CAT-01"
-      },
-      {
-        "x": 487,
-        "y": 352,
-        "label": "Credential state on the card",
-        "text": "A source that needs an API key says so before you open it."
-      },
-      {
-        "x": 643,
-        "y": 591,
-        "label": "Pinned release",
-        "text": "“2021 release (pinned)”. Tiled sources say “No fixed release” instead of pretending. CAT-01"
-      },
-      {
-        "x": 568,
-        "y": 613,
-        "label": "Surface and vertical",
-        "text": "Surface model (DSM) vs bare earth; metres and geoid (EGM2008). CAT-02"
-      },
-      {
-        "x": 568,
-        "y": 666,
-        "label": "Native vs delivered",
-        "text": "30 m native, 30 m delivered, not resampled. Resampling never invents detail. CAT-02"
-      },
-      {
-        "x": 1425,
-        "y": 400,
-        "label": "Plan: what is sent",
-        "text": "Destination, HTTPS byte ranges for 1° tiles, no credentials, and what the request can reveal. CAT-03"
-      }
-    ]
-  },
-  {
-    "image": "connect.png",
-    "out": "15-catalog-connect.png",
-    "title": "Catalog: connect a provider that needs a key",
-    "subtitle": "Credentials are a native connection, not a chat message. The key lives in the Keychain; the plan only names the profile.",
-    "callouts": [
-      {
-        "x": 487,
-        "y": 352,
-        "label": "Requires API key",
-        "text": "Shown on the result before anything is opened."
-      },
-      {
-        "x": 940,
-        "y": 300,
-        "label": "Connect sheet",
-        "text": "Opened by Connect… in place of Add to Map. #338"
-      },
-      {
-        "x": 520,
-        "y": 399,
-        "label": "Secure entry",
-        "text": "A secure field; the key is saved as a Keychain profile."
-      },
-      {
-        "x": 520,
-        "y": 437,
-        "label": "Single destination",
-        "text": "The key is sent only to the provider's host."
-      },
-      {
-        "x": 505,
-        "y": 534,
-        "label": "Never shown",
-        "text": "Not in the plan, logs or project files, and never given to the assistant. CAT-05"
-      },
-      {
-        "x": 1425,
-        "y": 500,
-        "label": "Plan credentials",
-        "text": "“Requires API key · not connected”, then “Profile “OpenTopography” · key hidden”."
-      }
-    ]
-  },
-  {
-    "image": "refresh.png",
-    "out": "16-source-refresh.png",
-    "title": "Source refresh preview",
-    "subtitle": "Refresh shows exactly what will change, what happens to your edits, and that Undo restores the previous snapshot, before anything is replaced.",
-    "callouts": [
-      {
-        "x": 448,
-        "y": 207,
-        "label": "Release to release",
-        "text": "Opened from Preview Refresh… in the layer's Source section. Same provider; a newer pinned release. #360"
-      },
-      {
-        "x": 448,
-        "y": 280,
-        "label": "Counts",
-        "text": "Added, removed, changed and unchanged features for the requested area. CAT-06"
-      },
-      {
-        "x": 448,
-        "y": 388,
-        "label": "Schema changes",
-        "text": "A renamed field is shown, and labels can follow the new field or stay as they are."
-      },
-      {
-        "x": 448,
-        "y": 535,
-        "label": "Your edits",
-        "text": "Features you edited by hand are listed. Keep my edits is the default; never matched by name alone."
-      },
-      {
-        "x": 448,
-        "y": 650,
-        "label": "What it costs",
-        "text": "Download size and destination; the current snapshot stays so Undo restores it exactly."
-      },
-      {
-        "x": 975,
-        "y": 692,
-        "label": "One undo step",
-        "text": "Refresh applies as one Undo step and records a network entry in History."
-      }
-    ]
-  },
-  {
-    "image": "local.png",
-    "out": "17-catalog-project-folder.png",
-    "title": "Catalog: files on this Mac",
-    "subtitle": "Project Folder lists local files with the same card, detail and plan, and makes clear that importing them sends nothing.",
-    "callouts": [
-      {
-        "x": 238,
-        "y": 486,
-        "label": "On This Mac",
-        "text": "Project Folder is local file import in the catalog (decision recorded with this board)."
-      },
-      {
-        "x": 548,
-        "y": 211,
-        "label": "Local result",
-        "text": "Same explained card: geometry, count and licence (your file)."
-      },
-      {
-        "x": 1425,
-        "y": 350,
-        "label": "No network",
-        "text": "Destination This Mac; sends nothing."
-      },
-      {
-        "x": 1425,
-        "y": 528,
-        "label": "No download",
-        "text": "Estimates say “None · local file”; the import still makes a working copy."
-      },
-      {
-        "x": 548,
-        "y": 808,
-        "label": "Sample rows from the file",
-        "text": "Read from the file itself; catalog sources ship their samples with the descriptor."
-      }
-    ]
-  }
+ {
+  "image": "proposal.png",
+  "out": "01-shell-and-proposal.png",
+  "title": "Shell and collaborative proposal",
+  "subtitle": "Native window: source-list sidebar, unified toolbar, map on a print page, trailing inspector. The assistant is part of the workspace, not a chat pane.",
+  "callouts": [
+   {
+    "x": 248,
+    "y": 62,
+    "label": "Workspace switcher",
+    "text": "Layers \u00b7 Catalog \u00b7 Geoprocessing in the sidebar. Switching keeps the map selection. SH-01, CAT-01"
+   },
+   {
+    "x": 200,
+    "y": 268,
+    "label": "Layer state at a glance",
+    "text": "Sparkle = changed by the pending proposal; lock = protected from the assistant; eye = visibility. SH-03, COLLAB-002"
+   },
+   {
+    "x": 365,
+    "y": 46,
+    "label": "Tool picker",
+    "text": "Select, Edit Anchors, Add Anchor, Text, Pan in the unified toolbar. VEC-01"
+   },
+   {
+    "x": 640,
+    "y": 26,
+    "label": "Document state in the subtitle",
+    "text": "\u201cPreviewing proposal \u2014 not applied\u201d, or selection \u00b7 scale \u00b7 CRS when idle. SH-06"
+   },
+   {
+    "x": 1240,
+    "y": 26,
+    "label": "Persistent activity",
+    "text": "Preparing n of m with Stop, Proposal ready, or a download/processing job. Visible with any panel hidden. #727, COLLAB-004"
+   },
+   {
+    "x": 250,
+    "y": 83,
+    "label": "Preview badge",
+    "text": "The canvas shows the proposed state with a soft glow on affected artwork. Nothing is committed. COLLAB-003, #501"
+   },
+   {
+    "x": 1122,
+    "y": 150,
+    "label": "Proposal card",
+    "text": "Title, rationale, before \u2192 after table, Before/After compare (\u2318'), Apply as one Undo step (\u2318\u21a9), Discard. Esc only hides the card; the proposal stays pending (D2). #330, #508"
+   },
+   {
+    "x": 700,
+    "y": 860,
+    "label": "Composer (\u2318K)",
+    "text": "Floating glass field over the canvas. The selection is attached as a removable chip; suggestions appear on focus. #507"
+   },
+   {
+    "x": 1290,
+    "y": 250,
+    "label": "Inspector",
+    "text": "Native grouped form: appearance stack, stroke and casing, and a pending-proposal row. Style \u00b7 Data \u00b7 History tabs. SH-02, VEC-04"
+   },
+   {
+    "x": 330,
+    "y": 700,
+    "label": "Map on a print page",
+    "text": "Page and frame on a pasteboard, as in professional design tools. The real page model is M5 #61."
+   },
+   {
+    "x": 140,
+    "y": 866,
+    "label": "Local model status",
+    "text": "States plainly that the assistant runs on this Mac. DB-01, DB-08"
+   }
+  ]
+ },
+ {
+  "image": "proposal-dark.png",
+  "out": "02-shell-dark.png",
+  "title": "Dark appearance",
+  "subtitle": "System materials and semantic colors adapt automatically. Map artwork keeps its print colors; only chrome changes.",
+  "callouts": [
+   {
+    "x": 248,
+    "y": 62,
+    "label": "Sidebar material",
+    "text": "Standard source-list vibrancy in light and dark."
+   },
+   {
+    "x": 1122,
+    "y": 150,
+    "label": "Glass over the canvas",
+    "text": "Floating surfaces use Liquid Glass and stay legible over both the map and the pasteboard."
+   },
+   {
+    "x": 600,
+    "y": 470,
+    "label": "Document colors unchanged",
+    "text": "Appearance never recolors the map or its export. Design system: document vs chrome colors."
+   },
+   {
+    "x": 1290,
+    "y": 250,
+    "label": "Semantic controls",
+    "text": "Forms, sliders, toggles and color wells are system controls, so contrast and focus follow the platform."
+   }
+  ]
+ },
+ {
+  "image": "thinking.png",
+  "out": "03-assistant-preparing.png",
+  "title": "Assistant: preparing",
+  "subtitle": "Preparation streams its plan and never touches the map; Stop stays reachable from the card, the composer, the toolbar and \u2318.",
+  "callouts": [
+   {
+    "x": 1122,
+    "y": 100,
+    "label": "Plan steps stream in",
+    "text": "Reading context, keeping protected layers, comparing, drafting. Each step comes from the actual plan, not filler text. COLLAB-001"
+   },
+   {
+    "x": 1095,
+    "y": 216,
+    "label": "Stop is always one click",
+    "text": "Also \u2318. and in the toolbar. Stopping reports \u201cthe map was not changed\u201d. COLLAB-004"
+   },
+   {
+    "x": 1240,
+    "y": 26,
+    "label": "Toolbar progress",
+    "text": "Preparing \u00b7 3 of 4 with Stop, even when the card scrolls away or the inspector is hidden. #727"
+   },
+   {
+    "x": 700,
+    "y": 860,
+    "label": "Composer while busy",
+    "text": "Shows \u201cWorking on it\u2026\u201d; manual editing stays available. DB-07"
+   }
+  ]
+ },
+ {
+  "image": "catalog.png",
+  "out": "04-catalog.png",
+  "title": "Catalog: find and add data",
+  "subtitle": "Natural-language search over cached descriptors, explained results and an honest acquisition plan. Nothing touches the network until Add to Map.",
+  "callouts": [
+   {
+    "x": 248,
+    "y": 62,
+    "label": "Catalog workspace",
+    "text": "Collections for Overture Maps, open data and the project folder. CAT-01"
+   },
+   {
+    "x": 690,
+    "y": 88,
+    "label": "Describe the data",
+    "text": "\u201chuts, viewpoints and water sources along the route\u201d, interpreted on device. CAT-01"
+   },
+   {
+    "x": 470,
+    "y": 130,
+    "label": "Understood as",
+    "text": "Editable chips for data, categories, area and release. The interpretation is visible, not hidden. COLLAB-002"
+   },
+   {
+    "x": 445,
+    "y": 205,
+    "label": "Explained result",
+    "text": "Provider, geometry, licence status, estimate for your area and why it matches. Unknown stays unknown. CAT-01"
+   },
+   {
+    "x": 880,
+    "y": 280,
+    "label": "Coverage preview",
+    "text": "Requested area (map extent, route corridor or view snapshot) drawn over the project's terrain. Labelled as not downloaded. CAT-02"
+   },
+   {
+    "x": 700,
+    "y": 640,
+    "label": "Facts, schema, sample rows",
+    "text": "Release, coverage, detail, estimates, licence and checked date; columns and sample rows. CAT-01"
+   },
+   {
+    "x": 1420,
+    "y": 306,
+    "label": "Acquisition plan in the inspector",
+    "text": "Destination, what is sent (byte ranges that may reveal the area), credentials, estimates and usage terms. CAT-03"
+   },
+   {
+    "x": 1000,
+    "y": 872,
+    "label": "Add to Map",
+    "text": "Authorizes and starts the disclosed plan. Disabled when the licence is unresolved. CAT-03, CAT-04"
+   }
+  ]
+ },
+ {
+  "image": "fetch.png",
+  "out": "05-catalog-fetch.png",
+  "title": "Acquisition job and provenance",
+  "subtitle": "A network job, distinct from the on-device assistant, with real stages. Nothing is published until validation passes, and Undo explains what it cannot recall.",
+  "callouts": [
+   {
+    "x": 1060,
+    "y": 50,
+    "label": "Job in the toolbar",
+    "text": "\u201cAdding Places\u201d with Cancel, alongside any assistant activity. CAT-04"
+   },
+   {
+    "x": 944,
+    "y": 600,
+    "label": "Real stages",
+    "text": "Resolve release \u2192 read GeoParquet footers \u2192 download row groups (KB progress) \u2192 verify schema/CRS/counts \u2192 clip and write a working copy \u2192 add layer. CAT-04"
+   },
+   {
+    "x": 1110,
+    "y": 596,
+    "label": "Network label",
+    "text": "Clearly separate from local inference. DB-08"
+   },
+   {
+    "x": 1110,
+    "y": 797,
+    "label": "Cancel",
+    "text": "Reports exactly what was discarded; nothing is added. CAT-05"
+   },
+   {
+    "x": 1420,
+    "y": 306,
+    "label": "Plan stays visible",
+    "text": "The disclosed plan remains inspectable while the job runs. CAT-03"
+   }
+  ]
+ },
+ {
+  "image": "imported.png",
+  "out": "06-imported-layers.png",
+  "title": "Imported Overture layers",
+  "subtitle": "Points of interest, buildings and roads arrive as editable working copies with pinned sources and attribution.",
+  "callouts": [
+   {
+    "x": 238,
+    "y": 275,
+    "label": "Imported layers",
+    "text": "Download badge, feature counts, and their own visibility. Undo removes the import in one step. CAT-06"
+   },
+   {
+    "x": 238,
+    "y": 800,
+    "label": "Pinned sources",
+    "text": "Overture Places, Buildings and Transportation at release 2026-09-17.0 (illustrative). CAT-06"
+   },
+   {
+    "x": 520,
+    "y": 600,
+    "label": "Cartographic symbols",
+    "text": "Badge, glyph or dot styles from SF Symbols, by category. Roads cased, tracks dashed. VEC-04"
+   },
+   {
+    "x": 940,
+    "y": 640,
+    "label": "Legend updates",
+    "text": "New symbol classes are added to the page legend."
+   },
+   {
+    "x": 1425,
+    "y": 330,
+    "label": "Symbol inspector",
+    "text": "Style, labels and categories with counts. CAT-06"
+   },
+   {
+    "x": 1425,
+    "y": 800,
+    "label": "Provenance",
+    "text": "Provider, dataset, release, requested vs delivered area, licence and attribution with Copy. CAT-06"
+   }
+  ]
+ },
+ {
+  "image": "nodes.png",
+  "out": "07-vector-editing.png",
+  "title": "Precise vector editing",
+  "subtitle": "Anchor editing with typed anchors, handles, numeric ground coordinates, source-aware snapping and an ordered appearance stack.",
+  "callouts": [
+   {
+    "x": 308,
+    "y": 26,
+    "label": "Edit Anchors tool",
+    "text": "Explicit entry into node editing (\u2325\u2318A). VEC-01, VEC-02"
+   },
+   {
+    "x": 456,
+    "y": 88,
+    "label": "Path bar",
+    "text": "Corner / smooth / symmetric, add anchor, delete, reverse, snap, show source, Assist \u2726. VEC-02, VEC-03"
+   },
+   {
+    "x": 640,
+    "y": 128,
+    "label": "Anchor readout",
+    "text": "Anchor n of m, type, easting/northing and distance to source while editing. VEC-02"
+   },
+   {
+    "x": 659,
+    "y": 322,
+    "label": "Typed anchors and handles",
+    "text": "Square = corner, circle = smooth, diamond = symmetric. Smooth keeps handles collinear; each drag is one Undo step. VEC-02"
+   },
+   {
+    "x": 380,
+    "y": 620,
+    "label": "Source geometry",
+    "text": "The surveyed trails.gpkg line in magenta. Artwork and data stay visibly distinct, and anchors snap to source vertices. VEC-06"
+   },
+   {
+    "x": 1425,
+    "y": 158,
+    "label": "Numeric anchor editing",
+    "text": "Easting/northing in metres, handle length and bearing, Snap to Source, Delete. VEC-02"
+   },
+   {
+    "x": 1425,
+    "y": 486,
+    "label": "Path facts",
+    "text": "Anchor count, length and live maximum deviation from source. VEC-06"
+   },
+   {
+    "x": 1425,
+    "y": 745,
+    "label": "Appearance stack",
+    "text": "Ordered stroke and casing; casing is total outer width. VEC-04"
+   }
+  ]
+ },
+ {
+  "image": "bend.png",
+  "out": "08-geometry-proposal.png",
+  "title": "Assistant geometry proposal",
+  "subtitle": "\u201cEase the bend at the pass\u201d previews as a ghost of the current path under the proposed one, with the effect on source fidelity stated.",
+  "callouts": [
+   {
+    "x": 1040,
+    "y": 120,
+    "label": "Geometry diff",
+    "text": "Anchor type change, endpoints fixed and max deviation from source before \u2192 after. VEC-05"
+   },
+   {
+    "x": 560,
+    "y": 330,
+    "label": "Ghost of the current path",
+    "text": "Dashed current path, proposed anchors shown in the accent color. VEC-05"
+   },
+   {
+    "x": 280,
+    "y": 128,
+    "label": "Editing stays available",
+    "text": "The path bar remains; editing makes the proposal out of date rather than overwritten. COLLAB-003"
+   }
+  ]
+ },
+ {
+  "image": "processing.png",
+  "out": "09-geoprocessing.png",
+  "title": "Geoprocessing: goal \u2192 recipe \u2192 run \u2192 review",
+  "subtitle": "The assistant drafts an editable recipe; it runs on this Mac; results are computed, charted, explained from the table and staged before they reach the map.",
+  "callouts": [
+   {
+    "x": 238,
+    "y": 264,
+    "label": "Recipes",
+    "text": "Terrain and analysis recipes, unsupported ones listed honestly, and recent runs. GEO-01"
+   },
+   {
+    "x": 262,
+    "y": 88,
+    "label": "Describe the analysis",
+    "text": "\u201cHow steep is each km of the High Route?\u201d drafts a recipe step by step. GEO-01"
+   },
+   {
+    "x": 575,
+    "y": 296,
+    "label": "Inline decision",
+    "text": "Source line or edited artwork? Shows the measured deviation instead of guessing. GEO-01A"
+   },
+   {
+    "x": 570,
+    "y": 462,
+    "label": "Step cards",
+    "text": "Every step is visible and explained, including an explicit processing CRS in metres. GEO-02"
+   },
+   {
+    "x": 570,
+    "y": 808,
+    "label": "Staged output",
+    "text": "Not in the map until added; Add creates one undoable layer with its recipe. GEO-04"
+   },
+   {
+    "x": 1105,
+    "y": 204,
+    "label": "Computed figures",
+    "text": "Tiles from the actual result, not model prose. GEO-04"
+   },
+   {
+    "x": 1105,
+    "y": 584,
+    "label": "Summary from the table",
+    "text": "Written from computed values and labelled as such. COLLAB-001"
+   },
+   {
+    "x": 840,
+    "y": 744,
+    "label": "Charts and table",
+    "text": "Swift Charts profile and per-section bars with thresholds; table with Copy as CSV. GEO-03"
+   },
+   {
+    "x": 1280,
+    "y": 264,
+    "label": "Parameters and environment",
+    "text": "Editable parameters; runs on this Mac, no network, pinned inputs. Changing a parameter marks results out of date. GEO-05"
+   }
+  ]
+ },
+ {
+  "image": "derived.png",
+  "out": "10-derived-layer.png",
+  "title": "Derived layer with lineage",
+  "subtitle": "The analysis result becomes cartography: the route drawn by steepness class, with a legend and a recipe you can reopen.",
+  "callouts": [
+   {
+    "x": 238,
+    "y": 268,
+    "label": "Derived layer",
+    "text": "Marked as derived on this Mac. GEO-04"
+   },
+   {
+    "x": 720,
+    "y": 376,
+    "label": "Classified route",
+    "text": "Easy / moderate / steep per section, drawn from the source line."
+   },
+   {
+    "x": 956,
+    "y": 632,
+    "label": "Legend classes",
+    "text": "Added automatically for the new layer."
+   },
+   {
+    "x": 1425,
+    "y": 400,
+    "label": "Lineage",
+    "text": "Every recipe step with its parameters. GEO-04, #432"
+   },
+   {
+    "x": 1192,
+    "y": 677,
+    "label": "Open Recipe",
+    "text": "Returns to Geoprocessing with the same parameters for a rerun."
+   }
+  ]
+ },
+ {
+  "image": "compact-800.png",
+  "out": "11-compact-800.png",
+  "title": "Compact shell \u00b7 800 \u00d7 500",
+  "subtitle": "Both panels collapse. Toolbar buttons reveal one overlay at a time; the proposal stays anchored above its narrower composer. D3, SH-01/02, COLLAB-003.",
+  "callouts": [
+   {
+    "x": 114,
+    "y": 25,
+    "label": "Layers overlay",
+    "text": "Below 900 pt Layers gives its width to the canvas. Its toolbar button opens a temporary leading overlay. D3, SH-01"
+   },
+   {
+    "x": 773,
+    "y": 25,
+    "label": "Inspector overlay",
+    "text": "Below 1100 pt the inspector is an overlay opened from its toolbar button. Selection and drafts retain the same owner. D3, SH-02"
+   },
+   {
+    "x": 570,
+    "y": 260,
+    "label": "Card above the composer",
+    "text": "The pending proposal remains unapplied. A bounded scrolling card keeps comparison and explicit actions reachable. Escape only hides; Stop remains explicit. D2, COLLAB-003/004"
+   },
+   {
+    "x": 400,
+    "y": 455,
+    "label": "Narrower composer",
+    "text": "The field follows the available canvas width. Context stays attached and suggestion chips scroll instead of forcing the window wider. #507, D3"
+   }
+  ]
+ },
+ {
+  "image": "compact-900.png",
+  "out": "12-compact-900.png",
+  "title": "Compact shell \u00b7 900 \u00d7 500",
+  "subtitle": "At the sidebar threshold Layers remains docked; the inspector opens as a temporary overlay over the canvas. D3, SH-01/02.",
+  "callouts": [
+   {
+    "x": 120,
+    "y": 220,
+    "label": "Sidebar remains docked",
+    "text": "Widths at or above 900 pt retain Layers when requested. Below 900 it becomes a leading overlay. D3"
+   },
+   {
+    "x": 745,
+    "y": 140,
+    "label": "Inspector as an overlay",
+    "text": "Opened explicitly by the trailing toolbar button. Closing this presentation changes neither map selection nor pending assistant work. D2, D3"
+   },
+   {
+    "x": 430,
+    "y": 455,
+    "label": "Composer stays with the canvas",
+    "text": "Its available width narrows with the canvas; cards share its trailing anchor above it. The overlay can be closed to return to the proposal. #507, COLLAB-003"
+   }
+  ]
+ },
+ {
+  "image": "compact-1100.png",
+  "out": "13-compact-1100.png",
+  "title": "Shell threshold \u00b7 1100 \u00d7 500",
+  "subtitle": "At 1100 pt both requested panels dock. A simulated pending inspector edit overrides collapse during later resizing. D3, SH-01/02.",
+  "callouts": [
+   {
+    "x": 125,
+    "y": 200,
+    "label": "Layers docked",
+    "text": "Normal collapse order is inspector first below 1100, then Layers below 900. Equality retains the requested panel. D3"
+   },
+   {
+    "x": 945,
+    "y": 72,
+    "label": "Pending-edit exercise",
+    "text": "Choose Simulate pending inspector edit, type valid or invalid unfinished text, then resize to 900 and 800. The inspector stays docked and Layers yields first. Escape never commits or discards. D2, D3"
+   },
+   {
+    "x": 540,
+    "y": 455,
+    "label": "Minimum-height composition",
+    "text": "The toolbar is included in this 500 pt outer frame. Compact cards use bounded scrolling above the composer; the inspector form scrolls independently. D3"
+   }
+  ]
+ },
+ {
+  "image": "elevation.png",
+  "out": "14-catalog-elevation.png",
+  "title": "Catalog: elevation sources",
+  "subtitle": "Elevation cards show what the numbers mean: surface vs bare earth, vertical datum, native vs delivered resolution, and a pinned release.",
+  "callouts": [
+   {
+    "x": 238,
+    "y": 390,
+    "label": "Elevation collection",
+    "text": "Copernicus GLO-30, AWS Terrain Tiles and OpenTopography: the M4 core set plus the first credentialed source. CAT-01"
+   },
+   {
+    "x": 487,
+    "y": 352,
+    "label": "Credential state on the card",
+    "text": "A source that needs an API key says so before you open it."
+   },
+   {
+    "x": 643,
+    "y": 591,
+    "label": "Pinned release",
+    "text": "\u201c2021 release (pinned)\u201d. Tiled sources say \u201cNo fixed release\u201d instead of pretending. CAT-01"
+   },
+   {
+    "x": 568,
+    "y": 613,
+    "label": "Surface and vertical",
+    "text": "Surface model (DSM) vs bare earth; metres and geoid (EGM2008). CAT-02"
+   },
+   {
+    "x": 568,
+    "y": 666,
+    "label": "Native vs delivered",
+    "text": "30 m native, 30 m delivered, not resampled. Resampling never invents detail. CAT-02"
+   },
+   {
+    "x": 1425,
+    "y": 400,
+    "label": "Plan: what is sent",
+    "text": "Destination, HTTPS byte ranges for 1\u00b0 tiles, no credentials, and what the request can reveal. CAT-03"
+   }
+  ]
+ },
+ {
+  "image": "connect.png",
+  "out": "15-catalog-connect.png",
+  "title": "Catalog: connect a provider that needs a key",
+  "subtitle": "Credentials are a native connection, not a chat message. The key lives in the Keychain; the plan only names the profile.",
+  "callouts": [
+   {
+    "x": 487,
+    "y": 352,
+    "label": "Requires API key",
+    "text": "Shown on the result before anything is opened."
+   },
+   {
+    "x": 940,
+    "y": 300,
+    "label": "Connect sheet",
+    "text": "Opened by Connect\u2026 in place of Add to Map. #338"
+   },
+   {
+    "x": 520,
+    "y": 399,
+    "label": "Secure entry",
+    "text": "A secure field; the key is saved as a Keychain profile."
+   },
+   {
+    "x": 520,
+    "y": 437,
+    "label": "Single destination",
+    "text": "The key is sent only to the provider's host."
+   },
+   {
+    "x": 505,
+    "y": 534,
+    "label": "Never shown",
+    "text": "Not in the plan, logs or project files, and never given to the assistant. CAT-05"
+   },
+   {
+    "x": 1425,
+    "y": 500,
+    "label": "Plan credentials",
+    "text": "\u201cRequires API key \u00b7 not connected\u201d, then \u201cProfile \u201cOpenTopography\u201d \u00b7 key hidden\u201d."
+   }
+  ]
+ },
+ {
+  "image": "refresh.png",
+  "out": "16-source-refresh.png",
+  "title": "Source refresh preview",
+  "subtitle": "Refresh shows exactly what will change, what happens to your edits, and that Undo restores the previous snapshot, before anything is replaced.",
+  "callouts": [
+   {
+    "x": 448,
+    "y": 207,
+    "label": "Release to release",
+    "text": "Opened from Preview Refresh\u2026 in the layer's Source section. Same provider; a newer pinned release. #360"
+   },
+   {
+    "x": 448,
+    "y": 280,
+    "label": "Counts",
+    "text": "Added, removed, changed and unchanged features for the requested area. CAT-06"
+   },
+   {
+    "x": 448,
+    "y": 388,
+    "label": "Schema changes",
+    "text": "A renamed field is shown, and labels can follow the new field or stay as they are."
+   },
+   {
+    "x": 448,
+    "y": 535,
+    "label": "Your edits",
+    "text": "Features you edited by hand are listed. Keep my edits is the default; never matched by name alone."
+   },
+   {
+    "x": 448,
+    "y": 650,
+    "label": "What it costs",
+    "text": "Download size and destination; the current snapshot stays so Undo restores it exactly."
+   },
+   {
+    "x": 975,
+    "y": 692,
+    "label": "One undo step",
+    "text": "Refresh applies as one Undo step and records a network entry in History."
+   }
+  ]
+ },
+ {
+  "image": "local.png",
+  "out": "17-catalog-project-folder.png",
+  "title": "Catalog: files on this Mac",
+  "subtitle": "Project Folder lists local files with the same card, detail and plan, and makes clear that importing them sends nothing.",
+  "callouts": [
+   {
+    "x": 238,
+    "y": 486,
+    "label": "On This Mac",
+    "text": "Project Folder is local file import in the catalog (decision recorded with this board)."
+   },
+   {
+    "x": 548,
+    "y": 211,
+    "label": "Local result",
+    "text": "Same explained card: geometry, count and licence (your file)."
+   },
+   {
+    "x": 1425,
+    "y": 350,
+    "label": "No network",
+    "text": "Destination This Mac; sends nothing."
+   },
+   {
+    "x": 1425,
+    "y": 528,
+    "label": "No download",
+    "text": "Estimates say \u201cNone \u00b7 local file\u201d; the import still makes a working copy."
+   },
+   {
+    "x": 548,
+    "y": 808,
+    "label": "Sample rows from the file",
+    "text": "Read from the file itself; catalog sources ship their samples with the descriptor."
+   }
+  ]
+ },
+ {
+  "image": "layout.png",
+  "out": "18-layout.png",
+  "title": "Layout workspace \u00b7 A2 poster",
+  "subtitle": "The fourth workspace composes physical pages: map frames, furniture and text on a pasteboard with margins and bleed. #59, #61.",
+  "callouts": [
+   {
+    "x": 130,
+    "y": 190,
+    "label": "Pages sidebar",
+    "text": "Two pages \u2014 the A2 poster and an A4 trailhead inset \u2014 with the items on the current page listed below. #59, #61"
+   },
+   {
+    "x": 640,
+    "y": 240,
+    "label": "Map frame with graticule",
+    "text": "Fixed 1:25 000 in UTM 32N with a 1 km projected grid. Layout state is physical points; px appears only at output DPI. Every frame reads the shared snapshot r7. #59, #378"
+   },
+   {
+    "x": 925,
+    "y": 270,
+    "label": "Locator \u00b7 shared snapshot",
+    "text": "A second frame viewing the SAME source snapshot at 1:250 000 in another CRS. Detail drops out by scale range plus explicit overrides; the main frame's footprint is transformed live, not drawn. #59, #378"
+   },
+   {
+    "x": 430,
+    "y": 530,
+    "label": "Dynamic legend",
+    "text": "Entries follow the linked frame's styles. Manual text overrides are preserved across style changes and reconciled when orphaned. #60"
+   },
+   {
+    "x": 700,
+    "y": 585,
+    "label": "Frame-linked scale bar",
+    "text": "Computed from the linked frame's scale at the frame centre, and says so on the page. #377"
+   },
+   {
+    "x": 798,
+    "y": 250,
+    "label": "True/grid north arrow",
+    "text": "Grid north applies the computed convergence (\u22120.4\u00b0); magnetic north is not offered because declination is not modelled. #377"
+   },
+   {
+    "x": 520,
+    "y": 700,
+    "label": "Generated attribution",
+    "text": "Credits regenerated from source records, deduplicated across three Overture layers, and checked by preflight. #379"
+   },
+   {
+    "x": 1115,
+    "y": 110,
+    "label": "Layout \u00b7 Preflight \u00b7 Proof",
+    "text": "One inspector: page setup and furniture, live object-level preflight, and the soft proof. #380, #382"
+   }
+  ]
+ },
+ {
+  "image": "frame.png",
+  "out": "19-frame-contents.png",
+  "title": "Frame versus contents mode",
+  "subtitle": "Moving a frame and panning its map are distinct modes \u2014 the frame never jumps when you meant to pan. Escape returns to the frame. #61.",
+  "callouts": [
+   {
+    "x": 330,
+    "y": 100,
+    "label": "Contents-mode badge",
+    "text": "Dragging pans the map inside the frame; the locator's extent indicator follows the pan. Escape returns to moving the frame \u2014 D2 presentation-only dismissal. #61, #378"
+   },
+   {
+    "x": 640,
+    "y": 590,
+    "label": "Frame edge",
+    "text": "A heavier edge marks contents mode; selection handles are hidden until you return to the frame."
+   },
+   {
+    "x": 1115,
+    "y": 330,
+    "label": "Frame controls",
+    "text": "Shared-snapshot source, fixed/fit scale, CRS, clip, graticule and explicit frame overrides. Rotation stays explicitly unavailable until #171. #59"
+   }
+  ]
+ },
+ {
+  "image": "legend.png",
+  "out": "20-legend.png",
+  "title": "Dynamic legend with preserved overrides",
+  "subtitle": "Entries follow the linked frame's styles; your edits survive revisions, and removed rules reconcile instead of vanishing. #60.",
+  "callouts": [
+   {
+    "x": 430,
+    "y": 530,
+    "label": "Entries from content",
+    "text": "Imported Places and derived layers add rows automatically; swatches render the actual symbols."
+   },
+   {
+    "x": 1115,
+    "y": 380,
+    "label": "Overrides and orphans",
+    "text": "Rename stores an override keyed to the entry's stable ID. A removed rule shows orphaned with Reconcile \u2014 never silently dropped, never misleadingly kept. #60"
+   }
+  ]
+ },
+ {
+  "image": "preflight.png",
+  "out": "21-preflight.png",
+  "title": "Production preflight",
+  "subtitle": "Live, structured findings with stable codes and object targets. Remedies are real undoable edits; nothing is silently repaired. #382.",
+  "callouts": [
+   {
+    "x": 1115,
+    "y": 130,
+    "label": "Severity summary",
+    "text": "Errors block export, warnings require explicit acceptance, notes inform. Accepted warnings stay in the report. #382"
+   },
+   {
+    "x": 1115,
+    "y": 330,
+    "label": "Locate and repair",
+    "text": "Locate selects the offending object; a remedy is an ordinary undoable document edit, so the finding clears by re-evaluation. #382"
+   },
+   {
+    "x": 1115,
+    "y": 560,
+    "label": "No invented repair",
+    "text": "Effective resolution has no Fix button \u2014 pixels cannot be fabricated. Relink or accept, with the reason in the finding. #382"
+   }
+  ]
+ },
+ {
+  "image": "proof.png",
+  "out": "22-proof.png",
+  "title": "Soft proof and separations",
+  "subtitle": "Proofing simulates the press sheet on screen. It is a persisted presentation choice \u2014 document colors are never rewritten. #380.",
+  "callouts": [
+   {
+    "x": 330,
+    "y": 100,
+    "label": "Proof badge",
+    "text": "The proof profile is named wherever the page is shown, so a proofed screen is never mistaken for the document. #380"
+   },
+   {
+    "x": 1115,
+    "y": 230,
+    "label": "Proof controls",
+    "text": "Profile, rendering intent, paper and black simulation, overprint preview \u2014 the Acrobat/Illustrator set, minus trapping and halftones, which the concept says it does not simulate. #380"
+   },
+   {
+    "x": 1115,
+    "y": 470,
+    "label": "Separations",
+    "text": "Hide process and spot plates on screen only; the spot plate keeps its identity. Toggling proof leaves authoring values unchanged. #380"
+   }
+  ]
+ },
+ {
+  "image": "export.png",
+  "out": "23-export.png",
+  "title": "Production export",
+  "subtitle": "Presets carry the print contract; preflight gates delivery; the file appears only complete. #382, #383.",
+  "callouts": [
+   {
+    "x": 720,
+    "y": 300,
+    "label": "Preset and policy",
+    "text": "PDF/X-4 with the FOGRA39 output intent, page range, raster DPI and font policy. Unsupported combinations explain why. #383"
+   },
+   {
+    "x": 720,
+    "y": 540,
+    "label": "Preflight gate",
+    "text": "Export stays disabled while an error stands; warnings are accepted explicitly and recorded in the export report. #382, #383"
+   },
+   {
+    "x": 720,
+    "y": 650,
+    "label": "Atomic delivery",
+    "text": "Prepare an immutable snapshot, revalidate, render, write a staged file, validate \u2014 only then publish. Cancel or failure never replaces a good file. #383"
+   }
+  ]
+ }
 ]

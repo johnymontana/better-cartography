@@ -1,10 +1,11 @@
 #!/bin/sh
 # Regenerate captures/boards only when the Mac is idle. Requires Screen Recording.
 # --compact-only updates boards 11–13 without rewriting the existing boards.
+# --layout-only updates the M5 boards 18–23 (layout, frame, legend, preflight, proof, export).
 set -eu
 cd "$(dirname "$0")/.."
-COMPACT_ONLY=0
-case "${1-}" in --compact-only) COMPACT_ONLY=1 ;; "") ;; *) echo "Usage: $0 [--compact-only]" >&2; exit 64 ;; esac
+MODE=all
+case "${1-}" in --compact-only) MODE=compact ;; --layout-only) MODE=layout ;; "") ;; *) echo "Usage: $0 [--compact-only | --layout-only]" >&2; exit 64 ;; esac
 swift build -c release
 TMP=$(mktemp -d)
 PID=""
@@ -35,29 +36,49 @@ cap() {
   kill "$PID"; wait "$PID" 2>/dev/null || true; PID=""
   sleep 0.5
 }
-if [ "$COMPACT_ONLY" -eq 0 ]; then
+capsheet() {
+  # screencapture -R is unreliable on this toolchain; capture the sheet window itself.
+  state=$1; name=$2
+  require_idle
+  "$BIN" --demo "$state" >/dev/null 2>&1 & PID=$!
+  sleep 4.5
+  require_idle
+  window=$("$TMP/winsheet" "$PID")
+  [ -n "$window" ] || { echo "No owned concept sheet for $state" >&2; exit 1; }
+  screencapture -x -o -l "$window" "$TMP/cap/$name.png"
+  kill "$PID"; wait "$PID" 2>/dev/null || true; PID=""
+  sleep 0.5
+}
+if [ "$MODE" = all ]; then
   for s in none thinking proposal question stale nodes bend catalog fetch imported processing terrain viewshed facilities derived elevation local; do cap "$s" "$s"; done
   for s in proposal catalog processing; do cap "$s" "$s-dark" --dark; done
-  swiftc -O tools/winbounds.swift -o "$TMP/winbounds"
-  for s in connect refresh; do
-    require_idle
-    "$BIN" --demo "$s" >/dev/null 2>&1 & PID=$!
-    sleep 4.5
-    require_idle
-    bounds=$("$TMP/winbounds" "$PID")
-    [ -n "$bounds" ] || { echo "No owned concept window for $s" >&2; exit 1; }
-    screencapture -x -R "$bounds" "$TMP/cap/$s.png"
-    kill "$PID"; wait "$PID" 2>/dev/null || true; PID=""
-    sleep 0.5
-  done
+  swiftc -O tools/winsheet.swift -o "$TMP/winsheet"
+  # Sheet windows are captured directly; screencapture -R is unreliable on this toolchain.
+  # Note: boards 15/16 callouts assume the old region capture; re-annotate if regenerated.
+  for s in connect refresh; do capsheet "$s" "$s"; done
 fi
-for width in 800 900 1100; do cap "compact-$width" "compact-$width" --size "${width}x500"; done
-if [ "$COMPACT_ONLY" -eq 1 ]; then
+if [ "$MODE" = layout ]; then
+  swiftc -O tools/winsheet.swift -o "$TMP/winsheet"
+  for s in layout frame legend preflight proof; do cap "$s" "$s"; done
+  for s in export freeze; do capsheet "$s" "$s"; done
+fi
+if [ "$MODE" = all ] || [ "$MODE" = compact ]; then
+  for width in 800 900 1100; do cap "compact-$width" "compact-$width" --size "${width}x500"; done
+fi
+if [ "$MODE" = compact ]; then
   python3 - "$TMP/boards.json" <<'PY'
 import json, sys
 from pathlib import Path
 boards = json.loads(Path('tools/boards.json').read_text())
 Path(sys.argv[1]).write_text(json.dumps([b for b in boards if b['image'].startswith('compact-')]))
+PY
+elif [ "$MODE" = layout ]; then
+  python3 - "$TMP/boards.json" <<'PY'
+import json, sys
+from pathlib import Path
+keep = ('layout', 'frame', 'legend', 'preflight', 'proof', 'export', 'freeze')
+boards = json.loads(Path('tools/boards.json').read_text())
+Path(sys.argv[1]).write_text(json.dumps([b for b in boards if b['image'].split('.')[0] in keep]))
 PY
 else
   cp tools/boards.json "$TMP/boards.json"

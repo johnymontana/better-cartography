@@ -16,8 +16,10 @@ struct ContentView: View {
                 case .map: workspace.transition(.opacity)
                 case .catalog: CatalogView(model: model).transition(.opacity)
                 case .processing: ProcessingView(model: model).transition(.opacity)
+                case .layout: LayoutView(model: model).transition(.opacity)
                 }
                 fetchAndToast
+                exportOverlay
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if model.layout.inspectorDocked {
@@ -38,13 +40,19 @@ struct ContentView: View {
             }
         }
         .toolbar { toolbar }
-        .navigationTitle(model.workspace == .map ? "Larkspur Range" : model.workspace == .catalog ? "Catalog" : "Geoprocessing")
+        .navigationTitle(model.workspace == .map ? "Larkspur Range" : model.workspace == .catalog ? "Catalog" : model.workspace == .processing ? "Geoprocessing" : "Layout")
         .navigationSubtitle(subtitle)
         .sheet(isPresented: Binding(get: { model.connectFor != nil }, set: { if !$0 { model.connectFor = nil } })) {
             ConnectSheet(model: model)
         }
         .sheet(isPresented: Binding(get: { model.refreshSource != nil }, set: { if !$0 { model.refreshSource = nil } })) {
             RefreshSheet(model: model)
+        }
+        .sheet(isPresented: $model.showExport) {
+            ExportSheet(model: model)
+        }
+        .sheet(isPresented: $model.showFreeze) {
+            FreezeSheet(model: model)
         }
         .onChange(of: model.composerFocusRequest) { composerFocused = true }
         .onExitCommand {
@@ -104,6 +112,11 @@ struct ContentView: View {
     private var subtitle: String {
         if model.workspace == .catalog { return "Find and add data to Larkspur Range" }
         if model.workspace == .processing { return "Analyse Larkspur Range on this Mac" }
+        if model.workspace == .layout {
+            let p = model.layoutState.page
+            let proof = model.proof.on ? " · Proofing \(model.proof.profile)" : ""
+            return "\(p.name) · \(Int(p.sizeMM.width))×\(Int(p.sizeMM.height)) mm\(proof)"
+        }
         if model.isPreviewing { return "Previewing proposal — not applied" }
         let sel: String
         switch model.selection {
@@ -195,6 +208,20 @@ struct ContentView: View {
         .allowsHitTesting(model.fetch != nil)
     }
 
+    private var exportOverlay: some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                ExportCard(model: model)
+            }
+            .padding(.trailing, 16)
+            .padding(.bottom, 78)
+        }
+        .animation(.snappy, value: model.export?.stage)
+        .allowsHitTesting(model.export != nil)
+    }
+
     private var zoomPill: some View {
         HStack(spacing: 2) {
             Button { model.zoom = max(0.5, model.zoom - 0.15) } label: { Image(systemName: "minus") }
@@ -240,8 +267,8 @@ struct ContentView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Menu {
-                Button("PDF for Print…") {}
-                Button("PNG…") {}
+                Button("PDF for Print…") { model.showExport = true }
+                Button("PNG…") { model.showExport = true }
                 Button("GeoPackage…") {}
             } label: {
                 Label("Export", systemImage: "square.and.arrow.up")

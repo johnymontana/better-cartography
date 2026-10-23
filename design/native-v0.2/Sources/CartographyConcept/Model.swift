@@ -150,7 +150,7 @@ enum Tool: String, CaseIterable, Identifiable {
     }
 }
 
-enum Workspace: String { case map, catalog, processing }
+enum Workspace: String { case map, catalog, processing, layout }
 enum ConceptPanel { case sidebar, inspector }
 
 // MARK: - Assistant
@@ -190,7 +190,7 @@ enum AssistantPhase {
 }
 
 struct HistoryEntry: Identifiable {
-    enum Actor { case you, assistant, network, processing }
+    enum Actor { case you, assistant, network, processing, export }
     let id = UUID()
     let actor: Actor
     var title: String
@@ -201,6 +201,7 @@ struct HistoryEntry: Identifiable {
 private struct Snapshot {
     let state: MapState
     let hidden: Set<LayerID>
+    let layout: LayoutState
     let label: String
 }
 
@@ -283,6 +284,7 @@ final class ConceptModel {
     @discardableResult func dismissTransient() -> Bool {
         if panelOverlay != nil { panelOverlay = nil; return true }
         if gesture != nil { cancelGesture(); return true }
+        if frameContents != nil { frameContents = nil; return true }
         if !cardHidden {
             switch phase {
             case .idle: break
@@ -320,6 +322,20 @@ final class ConceptModel {
     var demoKeyFilled = false
     var refreshSource: LayerID?
     private var fetchTask: Task<Void, Never>?
+
+    // Layout and production (M5)
+    var layoutState = LayoutState.poster
+    var layoutSelection: String?
+    /// ID of the frame whose contents are being edited; nil = moving frames on the page (#61).
+    var frameContents: String?
+    var proof = ProofState()
+    var acceptedFindings: Set<String> = []
+    var showExport = false
+    var showFreeze = false
+    var export: ExportJob?
+    private var exportTask: Task<Void, Never>?
+    private var layoutGesture: (label: String, pushed: Bool)?
+    private var layoutGestureBase: LayoutState?
 
     // Geoprocessing
     var recipe: Recipe = .steepness
@@ -420,6 +436,29 @@ final class ConceptModel {
         case "imported":
             state.imported = [.overtureRoads, .overtureBuildings, .overturePlaces]
             selection = .overturePlaces
+        case "layout":
+            workspace = .layout
+        case "frame":
+            workspace = .layout
+            layoutSelection = "main"
+            frameContents = "main"
+        case "legend":
+            workspace = .layout
+            state.imported = [.overturePlaces]
+            layoutSelection = "legend"
+            layoutState.legendOverrides = ["steep": "Steep (guides' rule)"]
+        case "preflight":
+            workspace = .layout
+            inspectorTab = 1
+        case "proof":
+            workspace = .layout
+            inspectorTab = 2
+            proof.on = true
+        case "export":
+            workspace = .layout
+            showExport = true
+        case "freeze":
+            showFreeze = true
         default: break
         }
     }
@@ -523,14 +562,14 @@ final class ConceptModel {
     }
 
     func push(_ label: String) {
-        undoStack.append(Snapshot(state: state, hidden: hidden, label: label))
+        undoStack.append(Snapshot(state: state, hidden: hidden, layout: layoutState, label: label))
         redoStack.removeAll()
     }
 
     func undo() {
         guard let s = undoStack.popLast() else { return }
-        redoStack.append(Snapshot(state: state, hidden: hidden, label: s.label))
-        state = s.state; hidden = s.hidden; lastEdit = nil
+        redoStack.append(Snapshot(state: state, hidden: hidden, layout: layoutState, label: s.label))
+        state = s.state; hidden = s.hidden; layoutState = s.layout; lastEdit = nil
         clampNodeSelection()
         if let sel = selection, sel.isImported, !state.imported.contains(sel) { selection = nil }
         flash("Undid \(s.label)")
@@ -538,8 +577,8 @@ final class ConceptModel {
 
     func redo() {
         guard let s = redoStack.popLast() else { return }
-        undoStack.append(Snapshot(state: state, hidden: hidden, label: s.label))
-        state = s.state; hidden = s.hidden; lastEdit = nil
+        undoStack.append(Snapshot(state: state, hidden: hidden, layout: layoutState, label: s.label))
+        state = s.state; hidden = s.hidden; layoutState = s.layout; lastEdit = nil
         clampNodeSelection()
         flash("Redid \(s.label)")
     }
@@ -733,6 +772,117 @@ final class ConceptModel {
         flash(f.fraction > 0
               ? "Canceled — nothing was added. \(f.receivedKB) KB already received was discarded."
               : "Canceled — nothing was downloaded or added.")
+    }
+
+    // MARK: Layout and production (M5)
+
+    /// One undo step per layout edit, same contract as map edits (#61/#383).
+    func layoutEdit(_ label: String, _ change: (inout LayoutState) -> Void) {
+        var next = layoutState
+        change(&next)
+        guard next != layoutState else { return }
+        push(label)
+        lastEdit = nil
+        history.append(HistoryEntry(actor: .you, title: label, detail: layoutState.page.name, date: .now))
+        layoutState = next
+    }
+
+    func beginLayoutGesture(_ label: String) {
+        layoutGesture = (label, false)
+        layoutGestureBase = layoutState
+    }
+
+    func updateLayoutGesture(_ change: (inout LayoutPage) -> Void) {
+        guard var g = layoutGesture else { return }
+        if !g.pushed { push(g.label); g.pushed = true; layoutGesture = g }
+        change(&layoutState.pages[layoutState.selectedPage])
+    }
+
+    func endLayoutGesture() {
+        if let g = layoutGesture, g.pushed {
+            history.append(HistoryEntry(actor: .you, title: g.label, detail: layoutState.page.name, date: .now))
+        }
+        layoutGesture = nil; layoutGestureBase = nil
+    }
+
+    /// A preflight remedy is a real document edit: undoable, and the finding clears
+    /// because the list is re-evaluated from state — never hidden (#382).
+    func applyPreflightFix(_ d: Diagnostic) {
+        switch d.id {
+        case "BLEED-01": layoutEdit("Set Bleed to 3 mm") { $0.pages[0].bleedMM = 3 }
+        case "FONT-01": layoutEdit("Use Helvetica Neue for Title") { $0.fontFixed = true }
+        case "TXT-01": layoutEdit("Expand Text Box") { s in
+            if let i = s.pages[0].items.firstIndex(where: { $0.id == "note" }) {
+                s.pages[0].items[i].rect.size.height += 0.05
+                s.pages[0].items[i].overset = false
+            }
+        }
+        case "CLR-01": layoutEdit("Map Spot to Process in Preset") { $0.spotMappedToProcess = true }
+        default: break
+        }
+        flash("Applied — preflight re-evaluated the document")
+    }
+
+    func startExport(preset: String) {
+        guard export == nil else { return }
+        showExport = false
+        let stages = ["Prepare immutable snapshot · r7",
+                      "Revalidate preflight",
+                      "Render page 1 of 2 · A2 at 300 ppi",
+                      "Render page 2 of 2",
+                      "Write PDF to a staged file",
+                      "Validate boxes, fonts and output intent"]
+        export = ExportJob(preset: preset, stages: stages, stage: 0, fraction: 0)
+        exportTask = Task {
+            for k in 0..<stages.count {
+                withAnimation(.snappy) { self.export?.stage = k }
+                try? await Task.sleep(for: .milliseconds(Int.random(in: 500...850)))
+                guard !Task.isCancelled else { return }
+            }
+            guard !Task.isCancelled else { return }
+            withAnimation(.smooth) { self.export = nil }
+            history.append(HistoryEntry(actor: .export, title: "Exported \(preset)",
+                                        detail: "2 pages · validated · accepted warnings recorded in the report", date: .now))
+            flash("Export complete — written atomically; the document was not changed")
+        }
+    }
+
+    func cancelExport() {
+        exportTask?.cancel()
+        withAnimation(.snappy) { export = nil }
+        flash("Canceled — no file was written and no existing file was replaced")
+    }
+
+    /// Insert ▸ Map Frame: a locator preset on the shared source snapshot — suggested
+    /// scale, detail groups hidden by override, extent indicator linked (#59/#378).
+    func addLocatorFrame() {
+        workspace = .layout
+        let id = "locator-\(Int(Date().timeIntervalSince1970))"
+        layoutEdit("Add Locator Frame") { s in
+            guard let main = s.pages[s.selectedPage].items.first(where: { $0.kind == .frame }) else { return }
+            let scale = main.scaleDenominator * 10
+            let thousands = Int(scale / 1000)
+            s.pages[s.selectedPage].items.insert(
+                LayoutItem(id: id, kind: .locator, name: "Locator · 1:\(thousands) 000",
+                           rect: CGRect(x: 0.68, y: 0.055, width: 0.24, height: 0.155),
+                           scaleDenominator: scale, crs: "WGS 84 / Web Mercator",
+                           contentZoom: 0.62,
+                           hiddenGroups: ["Peak labels", "Contours", "Route artwork"],
+                           extentIndicatorFor: main.id),
+                at: 1)
+        }
+        layoutSelection = id
+        flash("Locator added — same snapshot, 10× smaller scale, extent indicator linked")
+    }
+
+    func freezeRoute(keepOriginal: Bool) {
+        showFreeze = false
+        push("Freeze High Route to Artwork")
+        lastEdit = nil
+        history.append(HistoryEntry(actor: .you, title: "Froze High Route to Artwork",
+                                    detail: "1 compound path · labels stay editable · live layer \(keepOriginal ? "kept hidden" : "replaced")",
+                                    date: .now))
+        flash("Frozen as one step · ⌘Z restores the live-only state")
     }
 }
 

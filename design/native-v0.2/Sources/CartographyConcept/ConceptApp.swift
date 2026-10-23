@@ -84,6 +84,20 @@ struct ConceptApp: App {
                 Toggle("Show Source Geometry", isOn: Bindable(model).showSource)
                 Toggle("Snap to Source", isOn: Bindable(model).snapToSource)
             }
+            CommandMenu("Layout") {
+                Button("Show Layout") { model.workspace = .layout }
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                Divider()
+                Button("Add Locator Frame") { model.addLocatorFrame() }
+                    .disabled(model.workspace != .layout)
+                Divider()
+                Button("Export…") { model.showExport = true }
+                    .keyboardShortcut("e", modifiers: .command)
+                Button("Freeze High Route to Artwork…") { model.showFreeze = true }
+                Divider()
+                Button(model.proof.on ? "Turn Proof Off" : "Proof Colors") { model.proof.on.toggle() }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+            }
             CommandGroup(after: .sidebar) {
                 Button("Toggle Layers") { model.toggleSidebar() }
                     .keyboardShortcut("s", modifiers: [.command, .option])
