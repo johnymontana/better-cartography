@@ -279,6 +279,7 @@ mod tests {
             layer_name: layer_name.map(str::to_owned),
             credential: CredentialRef::None,
             zoom: None,
+            service_options: None,
         })
         .unwrap()
     }
@@ -465,6 +466,7 @@ mod tests {
                 layer_name: None,
                 credential: CredentialRef::None,
                 zoom: None,
+                service_options: None,
             })
             .unwrap();
         assert!(!plan.acquirable);

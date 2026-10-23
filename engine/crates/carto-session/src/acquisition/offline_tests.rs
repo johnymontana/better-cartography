@@ -73,6 +73,7 @@ fn plan(s: &Session, dataset: &str, view: [f64; 4], zoom: Option<u8>) -> Acquisi
             layer_name: None,
             credential: CredentialRef::None,
             zoom,
+            service_options: None,
         })
         .unwrap();
     assert!(plan.acquirable, "{:?}", plan.blockers);

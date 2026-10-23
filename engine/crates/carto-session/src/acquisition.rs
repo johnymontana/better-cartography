@@ -893,6 +893,8 @@ impl Session {
             credential: plan.credential.clone(),
             // A tiled plan is re-planned at its own zoom (#352).
             zoom: plan.zoom,
+            // A STAC plan with its own normalized imagery request (#347).
+            service_options: plan.service_options.clone(),
         };
         let Ok(expected) = self.catalog().plan(&request, plan.area.clone()) else {
             return Ok(());
@@ -908,6 +910,10 @@ impl Session {
             (expected.provider_id != plan.provider_id, "provider"),
             (expected.credential != plan.credential, "credential"),
             (expected.zoom != plan.zoom, "zoom"),
+            (
+                expected.service_options != plan.service_options,
+                "service options",
+            ),
         ];
         let fields: Vec<&str> = differs
             .iter()
@@ -1256,6 +1262,7 @@ fn write_working_copy(
         attribution: plan.attribution.clone(),
         retrieved_on: utc_today(),
         credential: plan.credential.clone(),
+        imagery: None,
     };
     Ok((prepared, snapshot, duplicate_ids))
 }

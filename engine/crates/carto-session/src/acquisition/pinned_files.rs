@@ -555,6 +555,7 @@ impl Client<'_> {
                 last_modified,
                 bbox: None,
                 pinned: None,
+                published_checksum: None,
             },
         })
     }

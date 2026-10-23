@@ -95,6 +95,7 @@ mod tests {
                 layer_name: None,
                 credential: CredentialRef::None,
                 zoom: None,
+                service_options: None,
             })
             .unwrap();
         let added = s

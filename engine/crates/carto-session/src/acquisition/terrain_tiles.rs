@@ -144,6 +144,7 @@ impl TerrainRunner for TerrainTilesRunner {
                     last_modified: response.header("last-modified").map(str::to_owned),
                     bbox: None,
                     pinned: None,
+                    published_checksum: None,
                 },
                 png,
             });

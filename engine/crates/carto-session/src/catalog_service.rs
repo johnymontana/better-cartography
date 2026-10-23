@@ -489,6 +489,7 @@ pub(crate) fn document_asset(url: &str, response: &HttpResponse) -> ResolvedAsse
         last_modified: response.header("last-modified").map(str::to_owned),
         bbox: None,
         pinned: None,
+        published_checksum: None,
     }
 }
 
@@ -1170,6 +1171,7 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
             version: match service.kind {
                 ServiceKind::OgcFeatures => "1.0".into(),
                 ServiceKind::Wfs => "2.0.0".into(),
+                ServiceKind::Stac => unreachable!("a STAC descriptor is made by describe_stac"),
             },
             collection: c.name,
             output_format: c.output_format,
@@ -1181,6 +1183,7 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
             conformance: service.conformance.to_vec(),
             number_matched: c.number_matched,
             capabilities: capabilities.clone(),
+            stac: None,
         }),
     }
 }

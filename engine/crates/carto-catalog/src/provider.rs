@@ -28,7 +28,7 @@ use crate::copernicus::{COPERNICUS_MAX_TILES, CopernicusTileIndex, TileCell};
 use crate::descriptor::{Coverage, CredentialNeed, DatasetDescriptor, LicenceStatus};
 use crate::plan::{
     AcquisitionPlan, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,
-    PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id_with,
+    PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id_full,
 };
 use crate::xyz::{MAX_XYZ_TILES, XYZ_TILE_BYTE_LIMIT, xyz_area_pixels, xyz_range};
 
@@ -155,16 +155,22 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
                 blockers.extend(xyz_blocker(&area, z));
                 Some(xyz.detail_at(z, (area.bounds.south + area.bounds.north) / 2.0))
             }
-            _ => descriptor.detail.clone(),
+            _ => descriptor
+                .service
+                .as_ref()
+                .and_then(|e| e.stac.as_ref())
+                .map(|stac| format!("{} m native (recipe)", stac.resolution_m))
+                .or_else(|| descriptor.detail.clone()),
         };
         AcquisitionPlan {
-            plan_id: plan_id_with(
+            plan_id: plan_id_full(
                 &descriptor.id,
                 &descriptor.release.id,
                 &area,
                 request.clip,
                 &layer_name,
                 zoom,
+                request.service_options.as_ref(),
             ),
             dataset_id: descriptor.id.clone(),
             title: descriptor.title.clone(),
@@ -185,6 +191,7 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             blockers,
             cached_on: cached_on.into(),
             zoom,
+            service_options: request.service_options.clone(),
         }
     }
 }

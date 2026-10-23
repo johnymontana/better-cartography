@@ -685,6 +685,7 @@ pub(crate) fn add(
                     layer_name: name,
                     credential: credential_ref(profile),
                     zoom,
+                    service_options: None,
                 })
                 .context("planning an acquisition")?;
             if !json {
@@ -807,6 +808,7 @@ pub(crate) fn lines(
                     layer_name: name,
                     credential: credential_ref(profile),
                     zoom,
+                    service_options: None,
                 })
                 .context("planning an acquisition")?;
             if json {

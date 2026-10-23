@@ -33,6 +33,7 @@ fn request(id: &str) -> PlanRequest {
         layer_name: None,
         credential: CredentialRef::None,
         zoom: None,
+        service_options: None,
     }
 }
 
@@ -627,6 +628,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
             last_modified: None,
             bbox: None,
             pinned: None,
+            published_checksum: None,
         }],
         transformations: vec![crate::KEPT_INTERSECTING_AREA.into()],
         feature_key: None,
@@ -634,6 +636,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
         attribution: plan.attribution.clone(),
         retrieved_on: "2026-10-18".into(),
         credential: CredentialRef::None,
+        imagery: None,
     };
     let json = serde_json::to_value(&snapshot).unwrap();
     validate("SourceSnapshot", &json);
@@ -889,6 +892,7 @@ fn fixture_provider_plans_a_runnable_pinned_file() {
         last_modified: None,
         bbox: None,
         pinned: None,
+        published_checksum: None,
     };
     let provider = FixtureProvider::new("http://127.0.0.1:9/", vec![asset], Some(8));
     let catalog = Catalog::from_providers(vec![Box::new(provider)], "2026-10-19").unwrap();
@@ -920,6 +924,7 @@ fn fixture_provider_plans_a_runnable_pinned_file() {
         layer_name: None,
         credential: CredentialRef::None,
         zoom: None,
+        service_options: None,
     };
     let plan = catalog.plan(&request, area.clone()).unwrap();
     assert!(plan.acquirable && plan.is_consistent());
@@ -1182,6 +1187,7 @@ fn attribution_text_prefers_the_snapshot_then_the_licence() {
         attribution: Some("  © Snapshot credit \n".into()),
         retrieved_on: "2026-10-20".into(),
         credential: CredentialRef::None,
+        imagery: None,
     };
     assert_eq!(
         snapshot.attribution_text().as_deref(),

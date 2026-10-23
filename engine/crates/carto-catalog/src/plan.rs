@@ -214,6 +214,10 @@ pub struct PlanRequest {
     /// its `xyz.default_zoom`); refused for a dataset without tiles.
     #[serde(default)]
     pub zoom: Option<u8>,
+    /// Provider-specific options (#347: a STAC dataset's imagery); refused
+    /// for a dataset they do not apply to.
+    #[serde(default)]
+    pub service_options: Option<crate::stac::ServiceOptions>,
 }
 
 /// A prepared plan. `acquirable == blockers.is_empty()`.
@@ -251,6 +255,10 @@ pub struct AcquisitionPlan {
     /// Part of the plan id when present.
     #[serde(default)]
     pub zoom: Option<u8>,
+    /// The provider-specific options the plan was made with, normalized
+    /// (defaults filled in); part of the plan id when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_options: Option<crate::stac::ServiceOptions>,
 }
 
 /// The id of a plan: the lowercase hex SHA-256 of the compact JSON of
@@ -277,6 +285,38 @@ pub fn plan_id_with(
     layer_name: &str,
     zoom: Option<u8>,
 ) -> String {
+    plan_id_full(dataset_id, release_id, area, clip, layer_name, zoom, None)
+}
+
+/// `value` with every object's keys sorted, recursively: the same bytes in
+/// every process whatever the map's ordering feature.
+fn sorted(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut entries: Vec<(String, serde_json::Value)> = map.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            serde_json::Value::Object(entries.into_iter().map(|(k, v)| (k, sorted(v))).collect())
+        }
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(sorted).collect())
+        }
+        other => other,
+    }
+}
+
+/// [`plan_id_with`] of a plan with provider-specific options (#347): the
+/// canonical JSON gains a `"service_options"` key (sorted before `zoom`,
+/// its nested keys sorted recursively) only when they are `Some` and not
+/// empty, so every plan without them keeps its id.
+pub fn plan_id_full(
+    dataset_id: &str,
+    release_id: &str,
+    area: &Area,
+    clip: bool,
+    layer_name: &str,
+    zoom: Option<u8>,
+    service_options: Option<&crate::stac::ServiceOptions>,
+) -> String {
     let mut canonical = serde_json::Map::new();
     canonical.insert(
         "area".into(),
@@ -286,6 +326,12 @@ pub fn plan_id_with(
     canonical.insert("dataset_id".into(), dataset_id.into());
     canonical.insert("layer_name".into(), layer_name.into());
     canonical.insert("release_id".into(), release_id.into());
+    if let Some(options) = service_options.filter(|o| !o.is_empty()) {
+        canonical.insert(
+            "service_options".into(),
+            sorted(serde_json::to_value(options).expect("service options serialize")),
+        );
+    }
     if let Some(zoom) = zoom {
         canonical.insert("zoom".into(), zoom.into());
     }
@@ -306,16 +352,17 @@ impl AcquisitionPlan {
             && self.plan_id == self.expected_id()
     }
 
-    /// The id the plan's contents give ([`plan_id_with`]): what every
+    /// The id the plan's contents give ([`plan_id_full`]): what every
     /// caller that recomputes an id compares with.
     pub fn expected_id(&self) -> String {
-        plan_id_with(
+        plan_id_full(
             &self.dataset_id,
             &self.release.id,
             &self.area,
             self.clip,
             &self.layer_name,
             self.zoom,
+            self.service_options.as_ref(),
         )
     }
 

@@ -115,6 +115,7 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         layer_name,
         credential: carto_catalog::CredentialRef::None,
         zoom,
+        service_options: None,
     })?;
     // No blockers is not "added": catalog.acquisition.run runs the plan,
     // after asking (policy.download); a provider without a runner in this
@@ -372,6 +373,7 @@ mod tests {
                 layer_name: None,
                 credential: Default::default(),
                 zoom: Some(12),
+                service_options: None,
             })
             .unwrap();
         assert_eq!(direct.zoom, Some(12));
@@ -415,6 +417,7 @@ mod tests {
             layer_name: Some("Footprints".into()),
             credential: Default::default(),
             zoom: None,
+            service_options: None,
         };
         let direct = s.catalog_plan(request.clone()).unwrap();
         assert!(direct.acquirable);

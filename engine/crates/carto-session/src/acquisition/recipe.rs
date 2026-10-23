@@ -272,6 +272,7 @@ impl Session {
                     layer_name: Some(role.layer_name.clone()),
                     credential: carto_catalog::CredentialRef::None,
                     zoom: role.zoom,
+                    service_options: None,
                 })?),
             };
             if let Some(plan) = &plan

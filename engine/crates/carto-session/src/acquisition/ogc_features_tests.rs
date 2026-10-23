@@ -83,6 +83,7 @@ fn plan(s: &Session, id: &str) -> AcquisitionPlan {
         layer_name: None,
         credential: CredentialRef::None,
         zoom: None,
+        service_options: None,
     })
     .unwrap()
 }
@@ -1378,6 +1379,7 @@ impl ConformanceSubject for Subject {
                 layer_name: None,
                 credential: CredentialRef::None,
                 zoom: None,
+                service_options: None,
             })
             .map_err(|e| Refusal {
                 reason: e.to_string(),

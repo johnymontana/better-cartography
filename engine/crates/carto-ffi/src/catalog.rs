@@ -336,6 +336,7 @@ mod tests {
                     layer_name: None,
                     credential: Default::default(),
                     zoom: None,
+                    service_options: None,
                 })
             })
             .unwrap();
