@@ -1,0 +1,131 @@
+//! Connect a Service (#349): describe a WFS 2.0.0 or OGC API Features
+//! endpoint the user names, and record the licence they checked for one of
+//! its datasets.
+//!
+//! Describing contacts the network, so its row has the `network`
+//! prerequisite and the policy asks first (`policy.download`, the URL as
+//! destination), as `tile.pmtiles_url.describe` does. It is an inspection
+//! of the service that caches the descriptors in the session (never the
+//! document; nothing becomes undoable). A service dataset starts with
+//! licence `check`, which blocks Add; only the user clears it, by entering
+//! the licence they read (`catalog.service_licence.set`, host-only with the
+//! user's consent): the assistant cannot.
+
+use super::prelude::*;
+
+pub(super) const ROWS: &[Capability] = &[
+    Capability {
+        id: "catalog.service_url.describe",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Connect a Service: read a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service's capabilities and list each feature type or collection as a catalog dataset (licence check, which blocks Add until the user records the licence), with columns, geometry, extent, numberMatched and how it is requested. Contacts the service, so it asks first; a redirect to another host is refused; the descriptors stay in this session only. WFS 1.x, an http (not https) URL, a URL with a query string or user information, and services that need sign-in are refused.",
+        arguments: &[arg(
+            "url",
+            ValueType::Url,
+            Unit::None,
+            "The service's base URL: https://example.org/geoserver/wfs or an OGC API landing page.",
+        )],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/ServiceDescription",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::Network],
+        cancellable: false,
+        undoable: false,
+        owner: "#349",
+        tests: &[
+            "catalog_service_url_describe_matches_session_after_approval",
+            "catalog_service_url_describe_unapproved_makes_no_request",
+            "service_urls_are_canonical_and_refuse_secrets",
+            "service_wfs_describe_lists_the_feature_type_with_licence_check",
+            "service_wfs_1_1_0_is_refused",
+            "service_exception_in_a_200_is_reported_not_parsed",
+            "service_sign_in_is_refused_for_user_entered_services",
+            "service_ogc_describe_reads_conformance_collections_and_queryables",
+            "service_ogc_without_geojson_conformance_is_refused_with_its_classes",
+            "service_xml_with_a_dtd_is_refused",
+            "service_catalog_add_replaces_the_same_service_and_keeps_others",
+            "service_named_collection_is_described_alone",
+            "service_product_ids_are_valid_and_stable",
+            "service_check_or_varies_blocks_the_plan_with_the_reason",
+            "service_estimates_are_explained",
+            "service_providers_replace_their_kind_and_forward_the_rest",
+            "catalog_cli_service_describe_and_add_on_loopback",
+            "catalog_ffi_describes_a_service_off_lock",
+            "http_same_origin_follows_only_its_own_redirects",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.catalog_describe_service",
+                "Session.catalog_add_service",
+                "describe_service",
+            ],
+            ffi: &[
+                "Engine.catalog_describe_service",
+                "Engine.catalog_describe_service_cancellable",
+                "ServiceDescribeControl.cancel",
+                "ServiceDescribeControl.is_cancelled",
+            ],
+            cli: &["catalog service describe"],
+            native: &["CatalogServiceSheet"],
+        },
+    },
+    Capability {
+        id: "catalog.service_licence.set",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Action,
+        summary: "Record the licence the user checked for a service dataset (name and attribution required, optional URL): its licence becomes known, \"entered by the user on <date>\", and Add is no longer blocked by it. In the app: the plan inspector's Record Licence… on a blocked service dataset. Host-only with the user's consent: the assistant cannot clear a licence blocker. Bundled datasets are refused.",
+        arguments: &[
+            arg(
+                "dataset_id",
+                ValueType::String,
+                Unit::None,
+                "A service dataset, as catalog.service_url.describe lists it (wfs.<product>, ogc-features.<product>).",
+            ),
+            arg(
+                "name",
+                ValueType::String,
+                Unit::None,
+                "The licence's name, as the service's terms give it.",
+            ),
+            arg(
+                "attribution",
+                ValueType::String,
+                Unit::None,
+                "The credit a map must show.",
+            ),
+            opt(
+                "url",
+                ValueType::Url,
+                Unit::None,
+                "Where the terms are published.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/DatasetDescriptor",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::SettingsChange,
+        prerequisites: &[Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#349",
+        tests: &[
+            "service_licence_is_user_evidence_not_a_checkbox",
+            "catalog_service_licence_set_is_host_only",
+            "catalog_cli_service_describe_and_add_on_loopback",
+        ],
+        bindings: Bindings {
+            session: &["Session.set_service_licence"],
+            ffi: &["Engine.catalog_set_service_licence"],
+            cli: &["catalog service licence"],
+            native: &[
+                "CatalogServiceLicenceSheet",
+                "CatalogSearchModel.recordServiceLicence",
+            ],
+        },
+    },
+];

@@ -33,6 +33,7 @@ mod overture;
 mod plan;
 mod provider;
 mod recipe;
+mod service;
 mod snapshot;
 mod xyz;
 
@@ -76,6 +77,8 @@ pub use snapshot::{
     Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset, SourceSnapshot,
 };
 pub use xyz::*;
+// WFS 2.0.0 and OGC API Features service descriptors (#349).
+pub use service::*;
 // A provider of the loopback fixture pack, for running #336's job in tests.
 mod fixture;
 pub use fixture::{
@@ -135,6 +138,7 @@ struct CatalogSchemas {
     recipe: BasemapRecipe,
     recipe_summary: RecipeSummary,
     recipe_plan: RecipePlan,
+    service_description: ServiceDescription,
 }
 
 /// `schemas/catalog.schema.json`: the draft 2020-12 JSON Schema whose

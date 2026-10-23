@@ -293,6 +293,12 @@ impl Catalog {
         self.providers
     }
 
+    /// The providers, in id order (#349 builds a catalog that forwards
+    /// to them).
+    pub fn providers(&self) -> impl Iterator<Item = &dyn Provider> {
+        self.providers.iter().map(|p| p.as_ref())
+    }
+
     /// When the bundled descriptors were cached.
     pub fn cached_on(&self) -> &str {
         &self.cached_on

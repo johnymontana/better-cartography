@@ -1,0 +1,1 @@
+{"description":"A synthetic OGC API Features service (#349).","links":[{"href":"{{base}}","rel":"self","type":"application/json"},{"href":"{{base}}/conformance","rel":"conformance","type":"application/json"},{"href":"{{base}}/collections","rel":"data","type":"application/json"}],"title":"Fixture features"}

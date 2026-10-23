@@ -202,6 +202,98 @@ impl Engine {
     }
 }
 
+/// Cancels one Connect a Service describe (#349) without the engine lock:
+/// the sheet's Cancel. A cancelled describe stops its request and adds
+/// nothing to the catalog.
+#[derive(uniffi::Object, Default)]
+pub struct ServiceDescribeControl {
+    cancelled: std::sync::atomic::AtomicBool,
+}
+
+#[uniffi::export]
+impl ServiceDescribeControl {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    /// Connect a Service (#349): describe the WFS 2.0.0 or OGC API Features
+    /// service at `url` off the engine lock (it reads the network), then add
+    /// its descriptors to this engine's catalog under the lock, briefly. The
+    /// reply is the `ServiceDescription` JSON; each dataset is then found by
+    /// `catalog_search` and planned like any other, blocked by licence
+    /// `check` until `catalog_set_service_licence`. Refusals (a URL with a
+    /// query or user information, plain http, WFS 1.x, a service exception,
+    /// sign-in) are `EngineError::Failed` with the reason. Nothing reaches
+    /// the document; the descriptors last as long as this engine.
+    pub fn catalog_describe_service(&self, url: String) -> Result<String, EngineError> {
+        self.catalog_describe_service_cancellable(url, ServiceDescribeControl::new())
+    }
+
+    /// [`catalog_describe_service`](Self::catalog_describe_service) that
+    /// `control.cancel()` stops: the request in flight ends, and once
+    /// cancelled nothing is added to the catalog, even when the describe
+    /// itself had finished (the sheet was dismissed: a cancel never commits
+    /// late). A cancelled describe is `EngineError::Failed("cancelled")`.
+    pub fn catalog_describe_service_cancellable(
+        &self,
+        url: String,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let description = carto_session::describe_service(
+            &url,
+            &carto_session::AcquisitionLimits::default(),
+            &control.cancelled,
+        )
+        .map_err(EngineError::from)?;
+        let description = self.with(|s| {
+            // Checked under the lock: a cancel that came first adds nothing.
+            if control.is_cancelled() {
+                return Err(carto_session::SessionError::Cancelled);
+            }
+            s.catalog_add_service(description.clone())?;
+            Ok(description)
+        })?;
+        encoded(serde_json::to_string(&description))
+    }
+
+    /// Record the licence the user entered for a service dataset:
+    /// `request_json` is `{"dataset_id", "name", "attribution", "url"?,
+    /// "note"?}`; the reply is the updated `DatasetDescriptor` JSON. Host
+    /// only: the app calls it from the user's own entry, never the
+    /// assistant.
+    pub fn catalog_set_service_licence(&self, request_json: String) -> Result<String, EngineError> {
+        let mut request: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&request_json)
+                .map_err(|e| invalid("service licence request", e))?;
+        let dataset_id = match request.remove("dataset_id") {
+            Some(serde_json::Value::String(id)) => id,
+            _ => {
+                return Err(EngineError::Failed(
+                    "service licence request: dataset_id is required".into(),
+                ));
+            }
+        };
+        let licence: carto_session::ServiceLicence =
+            serde_json::from_value(serde_json::Value::Object(request))
+                .map_err(|e| invalid("service licence request", e))?;
+        let descriptor = self.with(|s| s.set_service_licence(&dataset_id, licence))?;
+        encoded(serde_json::to_string(&descriptor))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use carto_session::{AcquisitionPlan, CatalogSearchPage, DatasetDescriptor};
@@ -331,6 +423,131 @@ mod tests {
             )
             .unwrap();
         (engine, plan)
+    }
+
+    /// #349 through the FFI: describe an OGC API Features fixture service,
+    /// find its collection by search, plan it (blocked by licence check),
+    /// record the licence and add it off the lock as one layer.
+    #[test]
+    fn catalog_ffi_describes_a_service_off_lock() {
+        use carto_testkit::catalog::fixtures::{page_with_next, service_document};
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        let base = server.url("/ogc");
+        let json = |bytes: Vec<u8>| Resource::new(bytes, "\"f\"", "application/json");
+        server.set_resource("/ogc", json(service_document("ogc/landing.json", &base)));
+        server.set_resource(
+            "/ogc/conformance",
+            json(service_document("ogc/conformance.json", &base)),
+        );
+        server.set_resource(
+            "/ogc/collections",
+            json(service_document("ogc/collections.json", &base)),
+        );
+        server.set_resource(
+            "/ogc/collections/places",
+            json(service_document("ogc/collections.json", &base)),
+        );
+        server.set_resource(
+            "/ogc/collections/places/queryables",
+            json(service_document("ogc/queryables.json", &base)),
+        );
+        server.set_resource(
+            "/ogc/collections/places/items?limit=1",
+            json(page_with_next(1, None)),
+        );
+        server.set_resource(
+            "/ogc/collections/places/items?bbox=10,50,10.1,50.08&limit=1000",
+            json(page_with_next(1, Some(&server.url("/ogc/n/2")))),
+        );
+        server.set_resource(
+            "/ogc/n/2",
+            json(page_with_next(2, Some(&server.url("/ogc/n/3")))),
+        );
+        server.set_resource("/ogc/n/3", json(page_with_next(3, None)));
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, _) = fixture(&server, dir.path());
+        let reply: serde_json::Value =
+            serde_json::from_str(&engine.catalog_describe_service(base.clone()).unwrap()).unwrap();
+        assert_eq!(reply["kind"], "ogc_features");
+        let id = reply["datasets"][0]["id"].as_str().unwrap().to_string();
+        assert!(id.starts_with("ogc-features.places-"), "{id}");
+        let page: CatalogSearchPage = serde_json::from_str(
+            &engine
+                .catalog_search(json!({"text":"fixture service"}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(page.hits.iter().any(|h| h.dataset_id == id));
+        let request = json!({"dataset_id": id, "area": {"kind": "current_view",
+            "extent": {"min_x": 10.0, "min_y": 50.0, "max_x": 10.1, "max_y": 50.08}}})
+        .to_string();
+        let blocked: AcquisitionPlan =
+            serde_json::from_str(&engine.catalog_plan(request.clone()).unwrap()).unwrap();
+        assert!(!blocked.acquirable);
+        assert!(
+            engine
+                .catalog_set_service_licence(
+                    json!({"dataset_id": id, "name": "", "attribution": "x"}).to_string()
+                )
+                .is_err()
+        );
+        let updated: DatasetDescriptor = serde_json::from_str(
+            &engine
+                .catalog_set_service_licence(
+                    json!({"dataset_id": id, "name": "CC0-1.0", "attribution": "Fixture"})
+                        .to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(updated.licence.status, carto_session::LicenceStatus::Known);
+        let plan = engine.catalog_plan(request).unwrap();
+        let job = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+        let record = wait_for(&engine, &job);
+        assert_eq!(record.state, crate::jobs::JobState::Completed, "{record:?}");
+        assert!(
+            engine
+                .list_layers()
+                .iter()
+                .any(|l| l.name == "Fixture service places")
+        );
+        assert_eq!(
+            engine.undo().unwrap().as_deref(),
+            Some("Add “Fixture service places”")
+        );
+        assert!(
+            !engine
+                .list_layers()
+                .iter()
+                .any(|l| l.name == "Fixture service places")
+        );
+        // Review of #820: a describe cancelled (the sheet dismissed) adds
+        // nothing, even when its requests had all been answered.
+        let control = super::ServiceDescribeControl::new();
+        control.cancel();
+        let before = engine
+            .catalog_search(json!({"text":"fixture service"}).to_string())
+            .unwrap();
+        assert!(
+            engine
+                .catalog_describe_service_cancellable(base.clone(), control)
+                .is_err()
+        );
+        assert_eq!(
+            engine
+                .catalog_search(json!({"text":"fixture service"}).to_string())
+                .unwrap(),
+            before
+        );
+        // A URL with a key in its query is refused before any request.
+        let requests = server.requests().len();
+        assert!(
+            engine
+                .catalog_describe_service(format!("{base}?apikey=secret"))
+                .is_err()
+        );
+        assert_eq!(server.requests().len(), requests);
     }
 
     fn wait_for(engine: &Engine, id: &str) -> crate::jobs::JobRecord {

@@ -1,0 +1,4 @@
+{"features":[
+{"geometry":{"coordinates":[10.012,50.012],"type":"Point"},"id":"places.1","properties":{"name":"Ash","population":120},"type":"Feature"},
+{"geometry":{"coordinates":[10.022,50.022],"type":"Point"},"id":"places.2","properties":{"name":"Beech","population":80},"type":"Feature"}
+],"numberMatched":4,"numberReturned":2,"type":"FeatureCollection"}

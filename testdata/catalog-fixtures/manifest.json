@@ -58,6 +58,232 @@
       "kind": "aoi",
       "sha256": "f717c53a374a36e96b6913d7570c6d8eb60c9ed99c092e7da5019f2bedcb13a9"
     },
+    "ogc/collections.json": {
+      "axis_order": "lon_lat",
+      "bytes": 371,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "collections": [
+          "places",
+          "coverage"
+        ],
+        "extent": [
+          10.0,
+          50.0,
+          10.1,
+          50.08
+        ],
+        "snapshot_id": "sha256:dfe47d8f955c2bffb2b56ca45434e9115a1737d8734b0d15a80824ed79e2e890"
+      },
+      "kind": "service",
+      "sha256": "dfe47d8f955c2bffb2b56ca45434e9115a1737d8734b0d15a80824ed79e2e890"
+    },
+    "ogc/conformance.json": {
+      "axis_order": "lon_lat",
+      "bytes": 144,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "conforms": [
+          "core",
+          "geojson"
+        ],
+        "snapshot_id": "sha256:e4826b10284c3ad4cc377a6d73f249971b0e63db890adb57fa8947b5df7834e7"
+      },
+      "kind": "service",
+      "sha256": "e4826b10284c3ad4cc377a6d73f249971b0e63db890adb57fa8947b5df7834e7"
+    },
+    "ogc/landing.json": {
+      "axis_order": "lon_lat",
+      "bytes": 308,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "snapshot_id": "sha256:36b7acfd85de24a492f3f54d81935324447b33f03c92ec32ed2600e1ea9befb4",
+        "title": "Fixture features"
+      },
+      "kind": "service",
+      "sha256": "36b7acfd85de24a492f3f54d81935324447b33f03c92ec32ed2600e1ea9befb4"
+    },
+    "ogc/queryables.json": {
+      "axis_order": "lon_lat",
+      "bytes": 175,
+      "crs": "OGC:CRS84",
+      "expected": {
+        "columns": {
+          "name": "string"
+        },
+        "snapshot_id": "sha256:845c4949a8d1daf77f28ebbf53d6021a87782e89597c73a58765e524f58122c1"
+      },
+      "kind": "service",
+      "sha256": "845c4949a8d1daf77f28ebbf53d6021a87782e89597c73a58765e524f58122c1"
+    },
+    "ogc/wfs-capabilities-1.1.0.xml": {
+      "axis_order": "lat_lon",
+      "bytes": 253,
+      "crs": "EPSG:4326",
+      "expected": {
+        "feature_types": [
+          "fx:places"
+        ],
+        "snapshot_id": "sha256:d562e21c867936eafffc853e5fa38796671da5f41d707e9c7932eab8ff24e01e",
+        "version": "1.1.0"
+      },
+      "kind": "service",
+      "sha256": "d562e21c867936eafffc853e5fa38796671da5f41d707e9c7932eab8ff24e01e"
+    },
+    "ogc/wfs-capabilities.xml": {
+      "axis_order": "lat_lon",
+      "bytes": 1562,
+      "crs": "EPSG:4326",
+      "expected": {
+        "count_default": 2,
+        "default_crs": "urn:ogc:def:crs:EPSG::4326",
+        "extent": [
+          10.012,
+          50.012,
+          10.042,
+          50.042
+        ],
+        "feature_types": [
+          "fx:places"
+        ],
+        "output_formats": [
+          "application/gml+xml; version=3.2",
+          "application/json"
+        ],
+        "paging": true,
+        "snapshot_id": "sha256:dff923b24eb8dbc30f6c26a51174d195e03069c3ce047eb5c4965e51072b7c56",
+        "version": "2.0.0"
+      },
+      "kind": "service",
+      "sha256": "dff923b24eb8dbc30f6c26a51174d195e03069c3ce047eb5c4965e51072b7c56"
+    },
+    "ogc/wfs-describe.xsd": {
+      "axis_order": "lat_lon",
+      "bytes": 744,
+      "crs": "EPSG:4326",
+      "expected": {
+        "columns": {
+          "name": "xsd:string",
+          "population": "xsd:int"
+        },
+        "geometry": "gml:PointPropertyType",
+        "snapshot_id": "sha256:1fe0ef6f1111541173a33c2f417074af972abfabef06b57b17ab00293af0374f"
+      },
+      "kind": "service",
+      "sha256": "1fe0ef6f1111541173a33c2f417074af972abfabef06b57b17ab00293af0374f"
+    },
+    "ogc/wfs-exception.xml": {
+      "axis_order": "lat_lon",
+      "bytes": 306,
+      "crs": "EPSG:4326",
+      "expected": {
+        "exception_code": "InvalidParameterValue",
+        "exception_text": "TYPENAMES fx:nope does not exist",
+        "snapshot_id": "sha256:88398316638ac9f5a6797d07783e68973c06584c68dc1ba5a1c09f05578b86ca"
+      },
+      "kind": "service",
+      "sha256": "88398316638ac9f5a6797d07783e68973c06584c68dc1ba5a1c09f05578b86ca"
+    },
+    "ogc/wfs-hits.xml": {
+      "axis_order": "lat_lon",
+      "bytes": 305,
+      "crs": "EPSG:4326",
+      "expected": {
+        "feature_count": 0,
+        "number_matched": 4,
+        "snapshot_id": "sha256:f83f24a281c0bd9b5baddb2480f2b498224e9b6fbab02a8a2a9f04f4f7ec7024"
+      },
+      "kind": "service",
+      "sha256": "f83f24a281c0bd9b5baddb2480f2b498224e9b6fbab02a8a2a9f04f4f7ec7024"
+    },
+    "ogc/wfs-page-1.gml": {
+      "axis_order": "lat_lon",
+      "bytes": 836,
+      "crs": "EPSG:4326",
+      "expected": {
+        "duplicate_ids": [],
+        "extent": [
+          10.012,
+          50.012,
+          10.022,
+          50.022
+        ],
+        "feature_count": 2,
+        "missing_id_count": 0,
+        "number_matched": 4,
+        "pages": 2,
+        "snapshot_id": "sha256:2a8d26cf7091bd11e6e5b252bed5958a0f2dc3e163e15a5aa1d3feb14fdb1288",
+        "unique_ids": 2
+      },
+      "kind": "page",
+      "sha256": "2a8d26cf7091bd11e6e5b252bed5958a0f2dc3e163e15a5aa1d3feb14fdb1288"
+    },
+    "ogc/wfs-page-1.json": {
+      "axis_order": "lon_lat",
+      "bytes": 359,
+      "crs": "EPSG:4326",
+      "expected": {
+        "duplicate_ids": [],
+        "extent": [
+          10.012,
+          50.012,
+          10.022,
+          50.022
+        ],
+        "feature_count": 2,
+        "missing_id_count": 0,
+        "number_matched": 4,
+        "pages": 2,
+        "snapshot_id": "sha256:1809c57d54e0e48fc12a08884e4e2b0d0f6de8791d5d4fd9c43d2de15aae8089",
+        "unique_ids": 2
+      },
+      "kind": "page",
+      "sha256": "1809c57d54e0e48fc12a08884e4e2b0d0f6de8791d5d4fd9c43d2de15aae8089"
+    },
+    "ogc/wfs-page-2.gml": {
+      "axis_order": "lat_lon",
+      "bytes": 840,
+      "crs": "EPSG:4326",
+      "expected": {
+        "duplicate_ids": [],
+        "extent": [
+          10.032,
+          50.032,
+          10.042,
+          50.042
+        ],
+        "feature_count": 2,
+        "missing_id_count": 0,
+        "number_matched": 4,
+        "pages": 2,
+        "snapshot_id": "sha256:eaf6a838f8c67ef70353862193122e624cbbd601339d0bf719244d55b6151ea5",
+        "unique_ids": 2
+      },
+      "kind": "page",
+      "sha256": "eaf6a838f8c67ef70353862193122e624cbbd601339d0bf719244d55b6151ea5"
+    },
+    "ogc/wfs-page-2.json": {
+      "axis_order": "lon_lat",
+      "bytes": 363,
+      "crs": "EPSG:4326",
+      "expected": {
+        "duplicate_ids": [],
+        "extent": [
+          10.032,
+          50.032,
+          10.042,
+          50.042
+        ],
+        "feature_count": 2,
+        "missing_id_count": 0,
+        "number_matched": 4,
+        "pages": 2,
+        "snapshot_id": "sha256:d8704a9cf7d53a8608a2a138c11f485c17fe652f6204a040f837bb074f30499f",
+        "unique_ids": 2
+      },
+      "kind": "page",
+      "sha256": "d8704a9cf7d53a8608a2a138c11f485c17fe652f6204a040f837bb074f30499f"
+    },
     "pages/page-1.json": {
       "axis_order": "lon_lat",
       "bytes": 531,

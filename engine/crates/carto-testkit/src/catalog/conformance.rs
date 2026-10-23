@@ -231,6 +231,16 @@ pub trait ConformanceSubject {
     fn fixed_detail(&self) -> Option<String> {
         None
     }
+    /// The provider follows a redirect only on its own origin (#349: a
+    /// WFS or OGC API service promises its requests, and the area's bbox
+    /// in them, go to its host only). [`Scenario::Redirect`] then expects
+    /// the same-origin hop followed, the cross-origin one refused, nothing
+    /// committed and no request on the second origin. `false` (the
+    /// default): a cross-origin redirect (a CDN) is followed. (An addition
+    /// to the #335 contract.)
+    fn same_origin_redirects_only(&self) -> bool {
+        false
+    }
 }
 
 /// The routes (path plus query, as sent) a subject installed.
@@ -1019,6 +1029,7 @@ pub fn run_scenario<S: ConformanceSubject>(subject: &mut S, scenario: &Scenario)
         fetch_begin,
         staged: &staged,
         fixed_detail,
+        same_origin_only: subject.same_origin_redirects_only(),
     };
     check_run(&ctx, &mut v);
     check_commit(&ctx, &mut v);
@@ -1337,6 +1348,8 @@ struct Context<'a> {
     staged: &'a [(String, Vec<u8>)],
     /// The subject declared a [`fixed_detail`](ConformanceSubject::fixed_detail).
     fixed_detail: bool,
+    /// [`ConformanceSubject::same_origin_redirects_only`].
+    same_origin_only: bool,
 }
 
 impl Context<'_> {
@@ -1978,6 +1991,34 @@ fn check_scenario(ctx: &Context, v: &mut Vec<Violation>) {
             let contacted = ctx.log.iter().any(|r| r.seq > ctx.fetch_begin);
             if committed || contacted {
                 v.push(Violation::LicenceCheckNotBlocking);
+            }
+        }
+        Scenario::Redirect if ctx.same_origin_only => {
+            expect_status(
+                ctx,
+                failed_or_partial,
+                "failed: a redirect to another origin is refused",
+                v,
+            );
+            if committed {
+                v.push(Violation::WrongOutcome {
+                    expected: "nothing committed".into(),
+                    got: "committed".into(),
+                });
+            }
+            let target = ctx.target.map(|t| ctx.redacted(t)).unwrap_or_default();
+            let hop = format!("{REDIRECT_HOP}{target}");
+            if !ctx.log.iter().any(|r| r.route == hop) {
+                v.push(Violation::WrongOutcome {
+                    expected: format!("{hop} followed on the same origin"),
+                    got: "not followed".into(),
+                });
+            }
+            if !ctx.other_log.is_empty() {
+                v.push(Violation::WrongOutcome {
+                    expected: "no request to the second origin".into(),
+                    got: format!("{} request(s)", ctx.other_log.len()),
+                });
             }
         }
         Scenario::Redirect => {

@@ -92,6 +92,11 @@ pub struct DatasetDescriptor {
     #[serde(skip)]
     #[schemars(skip)]
     pub part_index: Vec<ResolvedAsset>,
+    /// How a service's collection is requested (#349): set only on a
+    /// descriptor made by describing a WFS or OGC API Features service,
+    /// never on a bundled one. Additive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<crate::service::ServiceEndpoint>,
 }
 
 /// What a descriptor's part index holds, in a few numbers.

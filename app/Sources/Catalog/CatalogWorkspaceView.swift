@@ -161,6 +161,9 @@ private struct CatalogChipView: View {
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
+                if model.hasServices {
+                    Text(CatalogCollection.services.title).tag(CatalogCollection.services)
+                }
             }
         case .area:
             if findingPlace {
@@ -303,6 +306,7 @@ struct CatalogResultRow: View {
 @MainActor
 struct CatalogCollectionsView: View {
     @Bindable var model: CatalogSearchModel
+    @State private var connectingService = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -319,6 +323,15 @@ struct CatalogCollectionsView: View {
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
+                    if model.hasServices {
+                        Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
+                    }
+                    Button { connectingService = true } label: {
+                        Label("Connect a Service…", systemImage: "plus.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .selectionDisabled()
+                    .accessibilityHint("Describe a WFS or OGC API Features service by URL")
                 }
                 Section("On This Mac") {
                     Label(CatalogCollection.projectFolder.title, systemImage: "folder").tag(CatalogCollection.projectFolder)
@@ -329,6 +342,9 @@ struct CatalogCollectionsView: View {
             CatalogFooter(cachedOn: model.page?.cachedOn)
         }
         .onAppear { if model.page == nil { model.search() } }
+        .sheet(isPresented: $connectingService) {
+            CatalogServiceSheet(client: model.engineClient) { _ in model.servicesDescribed() }
+        }
     }
 
     static func symbol(_ product: String) -> String {

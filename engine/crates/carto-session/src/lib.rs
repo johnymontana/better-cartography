@@ -11513,6 +11513,11 @@ pub use carto_catalog::{
     SearchPage as CatalogSearchPage, SourceSnapshot, Stage,
 };
 pub use catalog::CatalogSearchRequest;
+// Connect a Service (#349): WFS 2.0.0 and OGC API Features descriptors,
+// described on request and kept in the session.
+mod catalog_service;
+pub use carto_catalog::{ServiceDescription, ServiceEndpoint, ServiceKind};
+pub use catalog_service::{ServiceLicence, describe_service};
 // Add to Map as a cancellable network job (#336).
 mod acquisition;
 pub use acquisition::{

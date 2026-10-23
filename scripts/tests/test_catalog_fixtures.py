@@ -51,8 +51,8 @@ class CatalogFixtures(unittest.TestCase):
             self.assertEqual(entry["bytes"], len(data), name)
             self.assertEqual(entry["sha256"], digest, name)
             self.assertEqual(entry["expected"]["snapshot_id"], "sha256:" + digest, name)
-            self.assertIn(entry["kind"], {"vector", "raster", "tile", "aoi", "page", "table"})
-            self.assertIn(entry["axis_order"], {"lon_lat", "x_y"})
+            self.assertIn(entry["kind"], {"vector", "raster", "tile", "aoi", "page", "table", "service"})
+            self.assertIn(entry["axis_order"], {"lon_lat", "x_y", "lat_lon"})
         self.assertLess(total + len((PACK / "manifest.json").read_bytes()), 256 * 1024)
 
     def test_a_changed_fixture_fails_instead_of_approving_itself(self):

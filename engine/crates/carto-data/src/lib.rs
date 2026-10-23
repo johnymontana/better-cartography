@@ -9,6 +9,8 @@ pub mod db;
 pub mod derived_vector;
 mod domain;
 pub mod generalization;
+// GML pages of a WFS GetFeature, read through DuckDB spatial's GDAL (#349).
+pub mod gml;
 // Bounded, cancellable HTTP GET for data acquisition (#336).
 pub mod http;
 pub mod join;

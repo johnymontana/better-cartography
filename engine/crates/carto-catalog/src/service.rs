@@ -1,0 +1,780 @@
+//! Service descriptors (#349): WFS 2.0.0 and OGC API Features endpoints a
+//! user names by URL ("Connect a Service…").
+//!
+//! The fixed decisions, repeated here so they do not drift:
+//!
+//! - Bundled descriptors keep shipping with the app and search works
+//!   offline. A service descriptor is the only network-derived descriptor:
+//!   it is made only by an explicit describe call (carto-session's
+//!   `describe_service`), cached in the session (never in the document or
+//!   the bundle) and carries `cached_on` and `release.verified_on` set to
+//!   the retrieval date.
+//! - Licence `check` blocks Add. A service descriptor starts as `check`; it
+//!   is `varies`, with the advertised AccessConstraints, Fees or licence
+//!   link text in `note`, when the capabilities advertise terms. No generic
+//!   acknowledgement clears either.
+//! - The area is frozen at plan time as EPSG:4326 `lon_lat` (the existing
+//!   [`Area`]); it is converted to the service's axis order only when the
+//!   request is built.
+//! - Requested and delivered detail stay distinct: a service descriptor has
+//!   no `detail`, so `requested_detail` is `None`, and the job records no
+//!   `delivered_detail`.
+//! - An unknown estimate stays unknown with a reason.
+//! - Credentials are opaque references; a user-entered service needs none
+//!   in this build (`credential: none`).
+//!
+//! This module is pure data: nothing here reaches the network. The stages
+//! are the pinned-file list, so `runner_for` dispatches by provider id.
+
+use std::sync::Arc;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::CatalogError;
+use crate::area::Area;
+use crate::catalog::Catalog;
+use crate::descriptor::{Coverage, DatasetDescriptor};
+use crate::plan::{AcquisitionPlan, Estimate, Estimates, PlanRequest, Stage};
+use crate::provider::{NO_AREA, Provider, shared_plan};
+use crate::snapshot::ResolvedAsset;
+
+/// The provider id of OGC API Features services.
+pub const OGC_FEATURES_PROVIDER_ID: &str = "ogc-features";
+/// The provider id of WFS 2.0.0 services.
+pub const WFS_PROVIDER_ID: &str = "wfs";
+
+/// OGC API Features' default CRS, and a WFS output SRS requested when
+/// advertised: longitude first.
+pub const CRS84: &str = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
+/// EPSG:4326 as a WFS 2.0 urn: latitude first.
+pub const EPSG_4326_URN: &str = "urn:ogc:def:crs:EPSG::4326";
+/// GML 3.2, the output format every WFS 2.0.0 server offers.
+pub const GML_32: &str = "application/gml+xml; version=3.2";
+
+/// Which protocol a service speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceKind {
+    /// OGC API - Features - Part 1: Core, with GeoJSON.
+    OgcFeatures,
+    /// WFS 2.0.0.
+    Wfs,
+}
+
+impl ServiceKind {
+    /// The provider id of the kind's descriptors.
+    pub fn provider_id(&self) -> &'static str {
+        match self {
+            ServiceKind::OgcFeatures => OGC_FEATURES_PROVIDER_ID,
+            ServiceKind::Wfs => WFS_PROVIDER_ID,
+        }
+    }
+
+    /// The kind as a person reads it: "OGC API Features", "WFS".
+    pub fn title(&self) -> &'static str {
+        match self {
+            ServiceKind::OgcFeatures => "OGC API Features",
+            ServiceKind::Wfs => "WFS",
+        }
+    }
+
+    /// The kind of a provider id.
+    pub fn of_provider(provider_id: &str) -> Option<ServiceKind> {
+        match provider_id {
+            OGC_FEATURES_PROVIDER_ID => Some(ServiceKind::OgcFeatures),
+            WFS_PROVIDER_ID => Some(ServiceKind::Wfs),
+            _ => None,
+        }
+    }
+}
+
+/// The axis order of a request's bounding box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceAxisOrder {
+    LonLat,
+    LatLon,
+}
+
+/// How a service's collection is requested: what the job reads, recorded
+/// on a service descriptor as `service`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceEndpoint {
+    pub kind: ServiceKind,
+    /// Canonical: no query, fragment or user information.
+    pub service_url: String,
+    /// `1.0` (OGC API Features Core) or `2.0.0` (WFS).
+    pub version: String,
+    /// The OGC collection id, or the WFS typeName (prefixed).
+    pub collection: String,
+    /// `application/geo+json`, `application/json` or
+    /// `application/gml+xml; version=3.2`.
+    pub output_format: String,
+    /// The WFS `SRSNAME` sent; `None` for OGC API (CRS84 by default).
+    pub srs_name: Option<String>,
+    /// The CRS of the request's bounding box: [`EPSG_4326_URN`] or
+    /// [`CRS84`].
+    pub bbox_crs: String,
+    pub bbox_axis_order: ServiceAxisOrder,
+    /// Next links (OGC API) or `ImplementsResultPaging` (WFS).
+    pub paging: bool,
+    /// Features asked for per page.
+    pub page_size: u32,
+    /// The OGC conformance classes, or the WFS constraints read.
+    pub conformance: Vec<String>,
+    /// Features in the whole collection when it was described; `None` when
+    /// the service did not say.
+    pub number_matched: Option<u64>,
+    /// The capabilities (WFS) or landing (OGC API) document as read.
+    pub capabilities: ResolvedAsset,
+}
+
+/// A collection the service lists that this build cannot add, and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnsupportedCollection {
+    pub name: String,
+    pub reason: String,
+}
+
+/// What describing a service found: one descriptor per collection or
+/// feature type it can add.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceDescription {
+    pub service_url: String,
+    pub kind: ServiceKind,
+    pub version: String,
+    pub title: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub retrieved_on: String,
+    /// The terms the capabilities advertise (AccessConstraints, Fees, a
+    /// licence link), as read; `None` when they advertise none.
+    pub licence_text: Option<String>,
+    pub output_formats: Vec<String>,
+    pub datasets: Vec<DatasetDescriptor>,
+    pub unsupported: Vec<UnsupportedCollection>,
+}
+
+/// The product id of a service's collection: `<slug>-<h8>`. `slug` is the
+/// collection (or typeName) lowercased, every character outside
+/// `[a-z0-9_-]` replaced by `_`, cut to 40 characters; `h8` is the first 8
+/// hex characters of the SHA-256 of `"<canonical service url>\n<collection>"`.
+/// `wfs.usa_states-1a2b3c4d` is a dataset id of one.
+pub fn service_product_id(service_url: &str, collection: &str) -> String {
+    let slug: String = collection
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(40)
+        .collect();
+    let digest = Sha256::digest(format!("{service_url}\n{collection}").as_bytes());
+    let h8: String = digest.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    format!("{slug}-{h8}")
+}
+
+/// The descriptors one service gave, as one provider (`ogc-features` or
+/// `wfs`). Stages are the pinned-file list; estimates are computed offline
+/// from what describe counted.
+pub struct ServiceProvider {
+    kind: ServiceKind,
+    descriptors: Vec<DatasetDescriptor>,
+}
+
+impl ServiceProvider {
+    pub fn new(kind: ServiceKind, mut descriptors: Vec<DatasetDescriptor>) -> ServiceProvider {
+        descriptors.sort_by(|a, b| a.id.cmp(&b.id));
+        ServiceProvider { kind, descriptors }
+    }
+
+    pub fn kind(&self) -> ServiceKind {
+        self.kind
+    }
+}
+
+/// The reason every service estimate of bytes gives.
+const SERVICE_BYTES_UNKNOWN: &str =
+    "a service does not say how large its pages are; counted while the job pages through it";
+const SERVICE_DISK_UNKNOWN: &str =
+    "the working copy's size depends on what lies inside the area; measured during the job";
+
+impl Provider for ServiceProvider {
+    fn id(&self) -> &str {
+        self.kind.provider_id()
+    }
+
+    fn descriptors(&self) -> &[DatasetDescriptor] {
+        &self.descriptors
+    }
+
+    fn stages(&self, _descriptor: &DatasetDescriptor) -> Vec<Stage> {
+        use Stage::*;
+        vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer]
+    }
+
+    fn estimate(&self, descriptor: &DatasetDescriptor, area: Option<&Area>) -> Estimates {
+        let Some(area) = area else {
+            return Estimates::unknown(NO_AREA);
+        };
+        let endpoint = descriptor.service.as_ref();
+        let matched = endpoint.and_then(|e| e.number_matched);
+        let counted_on = descriptor
+            .release
+            .date
+            .as_deref()
+            .unwrap_or("when described");
+        let covers = match &descriptor.coverage {
+            Coverage::Bounds(extent) => area.bounds.contains(extent),
+            Coverage::Global => {
+                area.bounds.west <= -180.0
+                    && area.bounds.east >= 180.0
+                    && area.bounds.south <= -90.0
+                    && area.bounds.north >= 90.0
+            }
+            Coverage::Described(_) => false,
+        };
+        let features = match (matched, covers) {
+            (Some(n), true) => Estimate::known(n),
+            (Some(n), false) => Estimate::unknown(format!(
+                "the collection has {n} features (counted {counted_on}); how many lie in the \
+                 area is counted by the job"
+            )),
+            (None, _) => Estimate::unknown("the service did not count the collection's features"),
+        };
+        let requests = match endpoint {
+            Some(e) => service_requests(descriptor, e, if covers { matched } else { None }),
+            None => Estimate::unknown("not a service dataset"),
+        };
+        Estimates {
+            features,
+            download_bytes: Estimate::unknown(SERVICE_BYTES_UNKNOWN),
+            disk_bytes: Estimate::unknown(SERVICE_DISK_UNKNOWN),
+            requests,
+            tiles: None,
+        }
+    }
+
+    /// The shared plan, with `cached_on` the date the service was read
+    /// (the descriptor's release date), not the bundle's.
+    fn plan(
+        &self,
+        descriptor: &DatasetDescriptor,
+        area: Area,
+        request: &PlanRequest,
+        cached_on: &str,
+    ) -> AcquisitionPlan {
+        let retrieved_on = descriptor.release.date.as_deref().unwrap_or(cached_on);
+        shared_plan(self, descriptor, area, request, retrieved_on)
+    }
+}
+
+/// The data type of a service column read from a sample feature rather
+/// than a schema (queryables, DescribeFeatureType).
+pub const SERVICE_SAMPLE_TYPE: &str = "unknown (from a sample)";
+
+/// The requests the job's `resolve_release` makes before the first page,
+/// when every service answer is JSON on the first try: WFS reads
+/// GetCapabilities and DescribeFeatureType; OGC API reads the landing
+/// page, `/conformance` and the collection, then `/queryables` unless the
+/// columns came from a sample.
+pub fn service_resolve_requests(descriptor: &DatasetDescriptor, endpoint: &ServiceEndpoint) -> u64 {
+    match endpoint.kind {
+        ServiceKind::Wfs => 2,
+        ServiceKind::OgcFeatures => {
+            let typed = descriptor
+                .columns
+                .iter()
+                .all(|c| c.data_type != SERVICE_SAMPLE_TYPE);
+            3 + u64::from(typed)
+        }
+    }
+}
+
+/// A service dataset's request estimate. Nothing offline bounds it from
+/// above: a service may return fewer features per page than asked for (an
+/// OGC API `limit` it caps, a WFS server-side maximum), and an OGC API
+/// server answering HTML is asked once more with `f=json`. So the value is
+/// a lower bound, and says so.
+fn service_requests(
+    descriptor: &DatasetDescriptor,
+    endpoint: &ServiceEndpoint,
+    in_area: Option<u64>,
+) -> Estimate<u64> {
+    let resolve = service_resolve_requests(descriptor, endpoint);
+    let page_size = u64::from(endpoint.page_size.max(1));
+    let what = match endpoint.kind {
+        ServiceKind::Wfs => "GetCapabilities and DescribeFeatureType read again",
+        ServiceKind::OgcFeatures if resolve == 4 => {
+            "the landing page, conformance, collection and queryables read again"
+        }
+        ServiceKind::OgcFeatures => "the landing page, conformance and collection read again",
+    };
+    let fewer = format!("more when the service returns fewer than {page_size} features per page");
+    match in_area {
+        Some(n) => Estimate::known_with(
+            resolve + n.div_ceil(page_size).max(1),
+            format!(
+                "at least: {what}, then one request per {page_size} of the {n} features; {fewer}"
+            ),
+        ),
+        None => Estimate::known_with(
+            resolve + 1,
+            format!(
+                "at least: {what}, then one or more pages; how many lie in the area is counted \
+                 by the job, and {fewer}"
+            ),
+        ),
+    }
+}
+
+/// A base provider reached through an `Arc<Catalog>`: how
+/// [`Catalog::with_service_providers`] keeps the bundled providers without
+/// rebuilding them.
+struct Forwarding {
+    base: Arc<Catalog>,
+    id: String,
+}
+
+impl Forwarding {
+    fn inner(&self) -> &dyn Provider {
+        self.base
+            .provider(&self.id)
+            .expect("a forwarded provider is in its base catalog")
+    }
+}
+
+impl Provider for Forwarding {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn descriptors(&self) -> &[DatasetDescriptor] {
+        self.inner().descriptors()
+    }
+    fn stages(&self, descriptor: &DatasetDescriptor) -> Vec<Stage> {
+        self.inner().stages(descriptor)
+    }
+    fn estimate(&self, descriptor: &DatasetDescriptor, area: Option<&Area>) -> Estimates {
+        self.inner().estimate(descriptor, area)
+    }
+    fn tile_index(&self) -> Option<Arc<crate::CopernicusTileIndex>> {
+        self.inner().tile_index()
+    }
+    fn forwarded_from(&self) -> Option<&Arc<Catalog>> {
+        Some(&self.base)
+    }
+    fn extra_blockers(
+        &self,
+        descriptor: &DatasetDescriptor,
+        area: &Area,
+    ) -> Vec<crate::plan::Blocker> {
+        self.inner().extra_blockers(descriptor, area)
+    }
+    fn estimate_at(
+        &self,
+        descriptor: &DatasetDescriptor,
+        area: Option<&Area>,
+        zoom: Option<u8>,
+    ) -> Estimates {
+        self.inner().estimate_at(descriptor, area, zoom)
+    }
+    fn plan(
+        &self,
+        descriptor: &DatasetDescriptor,
+        area: Area,
+        request: &crate::plan::PlanRequest,
+        cached_on: &str,
+    ) -> crate::plan::AcquisitionPlan {
+        self.inner().plan(descriptor, area, request, cached_on)
+    }
+}
+
+impl Catalog {
+    /// `base`'s providers, each [`ServiceProvider`] replacing the base's
+    /// provider of the same id; every other base provider is forwarded
+    /// unchanged. The bundle date stays the base's: a service descriptor
+    /// carries its own `cached_on` (the retrieval date) in its release.
+    pub fn with_service_providers(
+        base: &Arc<Catalog>,
+        services: Vec<ServiceProvider>,
+    ) -> Result<Catalog, CatalogError> {
+        let mut providers: Vec<Box<dyn Provider>> = Vec::new();
+        for p in base.providers() {
+            if services.iter().any(|s| s.id() == p.id()) {
+                continue;
+            }
+            // A provider the base itself forwards is forwarded from where
+            // it lives, so rebuilding a catalog from the previous one (each
+            // describe, each licence edit) never chains or keeps the
+            // previous catalogs alive.
+            let base = p.forwarded_from().unwrap_or(base).clone();
+            providers.push(Box::new(Forwarding {
+                base,
+                id: p.id().to_string(),
+            }));
+        }
+        for s in services {
+            providers.push(Box::new(s));
+        }
+        Catalog::from_providers(providers, base.cached_on())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use carto_core::Bbox;
+
+    use super::*;
+    use crate::{
+        AreaKind, Blocker, Column, CredentialNeed, CredentialRef, GeographicBounds, Geometry,
+        Licence, LicenceStatus, NetworkDisclosure, PlanRequest, Release, is_dataset_id,
+    };
+
+    const URL: &str = "https://example.org/geoserver/wfs";
+
+    fn area(west: f64, south: f64, east: f64, north: f64) -> Area {
+        Area::freeze(
+            AreaKind::MapExtent,
+            GeographicBounds {
+                west,
+                south,
+                east,
+                north,
+            },
+            "EPSG:4326",
+            Bbox::new(west, south, east, north),
+            1,
+        )
+        .unwrap()
+    }
+
+    fn descriptor(
+        licence: LicenceStatus,
+        note: Option<&str>,
+        matched: Option<u64>,
+    ) -> DatasetDescriptor {
+        let product = service_product_id(URL, "usa:states");
+        DatasetDescriptor {
+            id: format!("wfs.{product}"),
+            provider_id: "wfs".into(),
+            provider_name: "example.org".into(),
+            product,
+            title: "States".into(),
+            summary: "US states".into(),
+            geometry: Geometry::Polygons,
+            coverage: Coverage::Bounds(GeographicBounds {
+                west: -125.0,
+                south: 24.0,
+                east: -66.0,
+                north: 50.0,
+            }),
+            release: Release {
+                id: "capabilities-0123456789abcdef".into(),
+                date: Some("2026-10-21".into()),
+                pinned: false,
+                verified_on: Some("2026-10-21".into()),
+                note: Some("a live service has no release".into()),
+            },
+            licence: Licence {
+                status: licence,
+                name: None,
+                url: None,
+                attribution: None,
+                checked_on: None,
+                restrictions: Vec::new(),
+                note: note.map(str::to_owned),
+            },
+            attribution_required: false,
+            columns: vec![Column {
+                name: "STATE_NAME".into(),
+                data_type: "xsd:string".into(),
+                doc: None,
+            }],
+            sample_rows: Vec::new(),
+            elevation: None,
+            detail: None,
+            source_location: URL.into(),
+            network: NetworkDisclosure {
+                destination_host: "example.org".into(),
+                sends: "HTTPS GET requests with the area's bounding box".into(),
+                can_reveal_area: true,
+            },
+            credential: CredentialNeed::None,
+            feature_key: None,
+            keywords: vec!["wfs".into()],
+            estimate_basis: "numberMatched".into(),
+            pinned_assets: Vec::new(),
+            feature_count: None,
+            xyz: None,
+            parts: None,
+            part_index: Vec::new(),
+            service: Some(ServiceEndpoint {
+                kind: ServiceKind::Wfs,
+                service_url: URL.into(),
+                version: "2.0.0".into(),
+                collection: "usa:states".into(),
+                output_format: "application/json".into(),
+                srs_name: Some(EPSG_4326_URN.into()),
+                bbox_crs: EPSG_4326_URN.into(),
+                bbox_axis_order: ServiceAxisOrder::LatLon,
+                paging: true,
+                page_size: 1000,
+                conformance: vec!["ImplementsResultPaging".into()],
+                number_matched: matched,
+                capabilities: ResolvedAsset {
+                    location: URL.into(),
+                    bytes: Some(10),
+                    sha256: Some("00".into()),
+                    etag: None,
+                    last_modified: None,
+                    bbox: None,
+                    pinned: None,
+                },
+            }),
+        }
+    }
+
+    fn catalog(d: DatasetDescriptor) -> Catalog {
+        let base = Arc::new(Catalog::from_json(crate::BUNDLED_DESCRIPTORS).unwrap());
+        Catalog::with_service_providers(
+            &base,
+            vec![ServiceProvider::new(ServiceKind::Wfs, vec![d])],
+        )
+        .unwrap()
+    }
+
+    fn request(id: &str) -> PlanRequest {
+        PlanRequest {
+            dataset_id: id.into(),
+            area: AreaKind::MapExtent,
+            clip: true,
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+        }
+    }
+
+    #[test]
+    fn service_product_ids_are_valid_and_stable() {
+        let a = service_product_id(URL, "usa:states");
+        assert_eq!(a, service_product_id(URL, "usa:states"));
+        assert!(a.starts_with("usa_states-"), "{a}");
+        assert_eq!(a.len(), "usa_states-".len() + 8);
+        assert!(is_dataset_id(&format!("wfs.{a}")));
+        assert!(is_dataset_id(&format!("ogc-features.{a}")));
+        // Another service or another collection gives another id.
+        assert_ne!(a, service_product_id("https://other.org/wfs", "usa:states"));
+        assert_ne!(a, service_product_id(URL, "usa:counties"));
+        // Odd characters become `_`, and the slug is cut at 40.
+        let long = service_product_id(URL, &"Ä b.C/".repeat(20));
+        let (slug, hash) = long.rsplit_once('-').unwrap();
+        assert_eq!(slug.chars().count(), 40);
+        assert!(slug.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+        assert!(hash.chars().all(|c| c.is_ascii_hexdigit()) && hash.len() == 8);
+        assert!(is_dataset_id(&format!("wfs.{long}")));
+        // Frozen literally: the hash is of "<url>\n<collection>".
+        let digest = Sha256::digest(format!("{URL}\nusa:states").as_bytes());
+        assert_eq!(
+            &a[11..],
+            &format!(
+                "{:02x}{:02x}{:02x}{:02x}",
+                digest[0], digest[1], digest[2], digest[3]
+            )
+        );
+    }
+
+    #[test]
+    fn service_check_or_varies_blocks_the_plan_with_the_reason() {
+        let mut read_today = descriptor(LicenceStatus::Check, None, Some(49));
+        read_today.release.date = Some("2026-11-02".into());
+        let check = catalog(read_today);
+        let id = check
+            .descriptors()
+            .find(|d| d.provider_id == "wfs")
+            .unwrap()
+            .id
+            .clone();
+        let plan = check
+            .plan(&request(&id), area(-130.0, 20.0, -60.0, 55.0))
+            .unwrap();
+        assert!(!plan.acquirable);
+        assert!(matches!(
+            &plan.blockers[..],
+            [Blocker::LicenceToCheck { .. }]
+        ));
+        assert_eq!(plan.requested_detail, None);
+        assert_eq!(plan.provider_id, "wfs");
+        // The plan says when the service was read, not the bundle's date.
+        assert_eq!(plan.cached_on, "2026-11-02");
+        assert_ne!(check.cached_on(), "2026-11-02");
+        assert!(plan.is_consistent());
+        let stages: Vec<&str> = plan.stages.iter().map(Stage::as_str).collect();
+        assert_eq!(
+            stages,
+            [
+                "resolve_release",
+                "download",
+                "verify",
+                "clip_write",
+                "add_layer"
+            ]
+        );
+
+        let varies = catalog(descriptor(
+            LicenceStatus::Varies,
+            Some("AccessConstraints: internal use only"),
+            Some(49),
+        ));
+        let plan = varies
+            .plan(&request(&id), area(-130.0, 20.0, -60.0, 55.0))
+            .unwrap();
+        assert!(!plan.acquirable);
+        assert_eq!(
+            plan.blockers[0].reason(),
+            "licence varies: AccessConstraints: internal use only"
+        );
+    }
+
+    #[test]
+    fn service_estimates_are_explained() {
+        let c = catalog(descriptor(LicenceStatus::Check, None, Some(49)));
+        let d = c
+            .descriptors()
+            .find(|d| d.provider_id == "wfs")
+            .unwrap()
+            .clone();
+        let provider = c.provider("wfs").unwrap();
+        // The area holds the whole collection: its count is the estimate.
+        let all = provider.estimate(&d, Some(&area(-130.0, 20.0, -60.0, 55.0)));
+        assert!(all.all_explained());
+        assert_eq!(all.features.value, Some(49));
+        // A lower bound: GetCapabilities and DescribeFeatureType, then one
+        // page of 1000; a service may return fewer per page.
+        assert_eq!(all.requests.value, Some(3));
+        let reason = all.requests.reason.as_deref().unwrap();
+        assert!(reason.starts_with("at least"), "{reason}");
+        assert!(
+            reason.contains("fewer than 1000 features per page"),
+            "{reason}"
+        );
+        assert_eq!(all.download_bytes.value, None);
+        assert_eq!(all.disk_bytes.value, None);
+        // A part of it: unknown, with the collection's count and its date.
+        let part = provider.estimate(&d, Some(&area(-100.0, 30.0, -90.0, 40.0)));
+        assert!(part.all_explained());
+        assert_eq!(part.features.value, None);
+        assert_eq!(
+            part.features.reason.as_deref(),
+            Some(
+                "the collection has 49 features (counted 2026-10-21); how many lie in the area \
+                 is counted by the job"
+            )
+        );
+        // A part of it: the resolve requests and one page, at least.
+        assert_eq!(part.requests.value, Some(3));
+        assert!(
+            part.requests
+                .reason
+                .as_deref()
+                .unwrap()
+                .starts_with("at least")
+        );
+        // Not counted: still a lower bound, explained.
+        let uncounted = catalog(descriptor(LicenceStatus::Check, None, None));
+        let d = uncounted
+            .descriptors()
+            .find(|d| d.provider_id == "wfs")
+            .unwrap()
+            .clone();
+        let e = uncounted
+            .provider("wfs")
+            .unwrap()
+            .estimate(&d, Some(&area(-100.0, 30.0, -90.0, 40.0)));
+        assert!(e.all_explained());
+        assert_eq!(e.requests.value, Some(3));
+        // OGC API with typed columns reads four documents before paging.
+        let mut ogc = d.clone();
+        let endpoint = ogc.service.as_mut().unwrap();
+        endpoint.kind = ServiceKind::OgcFeatures;
+        assert_eq!(
+            service_resolve_requests(&ogc, ogc.service.as_ref().unwrap()),
+            4
+        );
+        ogc.columns[0].data_type = SERVICE_SAMPLE_TYPE.into();
+        assert_eq!(
+            service_resolve_requests(&ogc, ogc.service.as_ref().unwrap()),
+            3
+        );
+        assert_eq!(provider.estimate(&d, None), Estimates::unknown(NO_AREA));
+    }
+
+    #[test]
+    fn service_providers_replace_their_kind_and_forward_the_rest() {
+        let base = Arc::new(Catalog::from_json(crate::BUNDLED_DESCRIPTORS).unwrap());
+        let first = Catalog::with_service_providers(
+            &base,
+            vec![ServiceProvider::new(
+                ServiceKind::Wfs,
+                vec![descriptor(LicenceStatus::Check, None, None)],
+            )],
+        )
+        .unwrap();
+        let bundled = base.descriptors().count();
+        assert_eq!(first.descriptors().count(), bundled + 1);
+        assert_eq!(first.cached_on(), base.cached_on());
+        // Bundled plans are unchanged through the forwarding provider.
+        let ne = "natural-earth.ne_110m_admin_0_countries";
+        let a = area(-10.0, 40.0, 20.0, 55.0);
+        assert_eq!(
+            first.plan(&request(ne), a.clone()).unwrap(),
+            base.plan(&request(ne), a).unwrap()
+        );
+        // A second WFS provider replaces the first.
+        let second = Catalog::with_service_providers(
+            &base,
+            vec![ServiceProvider::new(ServiceKind::Wfs, Vec::new())],
+        )
+        .unwrap();
+        assert_eq!(second.descriptors().count(), bundled);
+        let ids: Vec<&str> = first.providers().map(|p| p.id()).collect();
+        assert!(ids.contains(&"wfs") && ids.contains(&"overture"), "{ids:?}");
+        // Rebuilding from the previous result never chains: every forwarded
+        // provider still forwards to the base, and the earlier catalogs are
+        // released.
+        let mut current = Arc::new(first);
+        for _ in 0..5 {
+            let next = Catalog::with_service_providers(
+                &current,
+                vec![ServiceProvider::new(
+                    ServiceKind::Wfs,
+                    vec![descriptor(LicenceStatus::Check, None, None)],
+                )],
+            )
+            .unwrap();
+            let previous = std::mem::replace(&mut current, Arc::new(next));
+            assert_eq!(Arc::strong_count(&previous), 1);
+        }
+        for p in current.providers().filter(|p| p.id() != "wfs") {
+            assert!(
+                Arc::ptr_eq(p.forwarded_from().unwrap(), &base),
+                "{}",
+                p.id()
+            );
+        }
+        assert_eq!(
+            current
+                .plan(&request(ne), area(-10.0, 40.0, 20.0, 55.0))
+                .unwrap(),
+            base.plan(&request(ne), area(-10.0, 40.0, 20.0, 55.0))
+                .unwrap()
+        );
+    }
+}

@@ -1,0 +1,97 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import SwiftUI
+
+/// Record Licence (#349, `catalog.service_licence.set`, host-only): the
+/// licence the user read in a connected service's terms, for one of its
+/// datasets. Board 15's connection-sheet layout (header, form, note,
+/// Cancel / Record), as `CatalogServiceSheet` and `CatalogConnectSheet`.
+/// Only the user's entry clears the "licence to check" blocker; the
+/// assistant cannot. The engine validates and owns every value; this sheet
+/// sends nothing over the network.
+@MainActor
+struct CatalogServiceLicenceSheet: View {
+    let datasetTitle: String
+    let destinationHost: String
+    /// The service's own words, when it advertised any.
+    var advertised: String?
+    /// Records the entry; returns the engine's refusal, or `nil` when it
+    /// was recorded.
+    let record: (_ name: String, _ attribution: String, _ url: String?) async -> String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var attribution = ""
+    @State private var url = ""
+    @State private var recording = false
+    @State private var error: String?
+
+    static let note = "Record the licence as the service's terms state it. It is kept with this window's catalog, shown on the plan as entered by you, and the attribution is credited on the map. The assistant cannot record a licence."
+
+    static func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var canRecord: Bool { !Self.trimmed(name).isEmpty && !Self.trimmed(attribution).isEmpty && !recording }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark.seal")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.accentColor.gradient, in: .rect(cornerRadius: 9))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Record Licence").font(.title3.weight(.semibold))
+                    Text("\(datasetTitle) · \(destinationHost)").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            if let advertised {
+                Text("Terms advertised: \(advertised)")
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Form {
+                TextField("Licence", text: $name, prompt: Text("CC-BY-4.0"))
+                    .accessibilityHint("The licence's name, as the service's terms give it")
+                TextField("Attribution", text: $attribution, prompt: Text("© Example Agency"))
+                    .accessibilityHint("The credit a map must show")
+                TextField("Terms URL", text: $url, prompt: Text("Optional, https://…"))
+                    .accessibilityHint("Where the terms are published; optional")
+            }
+            .formStyle(.grouped)
+            .frame(height: 170)
+            Label(Self.note, systemImage: "info.circle")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                if recording { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Record") { submit() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canRecord)
+            }
+        }
+        .padding(24)
+        .frame(width: 480)
+    }
+
+    private func submit() {
+        guard canRecord else { return }
+        let link = Self.trimmed(url)
+        recording = true; error = nil
+        Task { @MainActor in
+            let refusal = await record(Self.trimmed(name), Self.trimmed(attribution), link.isEmpty ? nil : link)
+            recording = false
+            if let refusal { error = refusal } else { dismiss() }
+        }
+    }
+}

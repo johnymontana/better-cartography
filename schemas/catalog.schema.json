@@ -63,6 +63,9 @@
     },
     "recipe_plan": {
       "$ref": "#/$defs/RecipePlan"
+    },
+    "service_description": {
+      "$ref": "#/$defs/ServiceDescription"
     }
   },
   "required": [
@@ -85,7 +88,8 @@
     "recipe_bundle",
     "recipe",
     "recipe_summary",
-    "recipe_plan"
+    "recipe_plan",
+    "service_description"
   ],
   "$defs": {
     "DescriptorBundle": {
@@ -258,6 +262,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/PartIndexSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "service": {
+          "description": "How a service's collection is requested (#349): set only on a\ndescriptor made by describing a WFS or OGC API Features service,\nnever on a bundled one. Additive.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceEndpoint"
             },
             {
               "type": "null"
@@ -856,6 +871,112 @@
       "additionalProperties": false,
       "required": [
         "count"
+      ]
+    },
+    "ServiceEndpoint": {
+      "description": "How a service's collection is requested: what the job reads, recorded\non a service descriptor as `service`.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ServiceKind"
+        },
+        "service_url": {
+          "description": "Canonical: no query, fragment or user information.",
+          "type": "string"
+        },
+        "version": {
+          "description": "`1.0` (OGC API Features Core) or `2.0.0` (WFS).",
+          "type": "string"
+        },
+        "collection": {
+          "description": "The OGC collection id, or the WFS typeName (prefixed).",
+          "type": "string"
+        },
+        "output_format": {
+          "description": "`application/geo+json`, `application/json` or\n`application/gml+xml; version=3.2`.",
+          "type": "string"
+        },
+        "srs_name": {
+          "description": "The WFS `SRSNAME` sent; `None` for OGC API (CRS84 by default).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bbox_crs": {
+          "description": "The CRS of the request's bounding box: [`EPSG_4326_URN`] or\n[`CRS84`].",
+          "type": "string"
+        },
+        "bbox_axis_order": {
+          "$ref": "#/$defs/ServiceAxisOrder"
+        },
+        "paging": {
+          "description": "Next links (OGC API) or `ImplementsResultPaging` (WFS).",
+          "type": "boolean"
+        },
+        "page_size": {
+          "description": "Features asked for per page.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "conformance": {
+          "description": "The OGC conformance classes, or the WFS constraints read.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "number_matched": {
+          "description": "Features in the whole collection when it was described; `None` when\nthe service did not say.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "capabilities": {
+          "description": "The capabilities (WFS) or landing (OGC API) document as read.",
+          "$ref": "#/$defs/ResolvedAsset"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "service_url",
+        "version",
+        "collection",
+        "output_format",
+        "bbox_crs",
+        "bbox_axis_order",
+        "paging",
+        "page_size",
+        "conformance",
+        "capabilities"
+      ]
+    },
+    "ServiceKind": {
+      "description": "Which protocol a service speaks.",
+      "oneOf": [
+        {
+          "description": "OGC API - Features - Part 1: Core, with GeoJSON.",
+          "type": "string",
+          "const": "ogc_features"
+        },
+        {
+          "description": "WFS 2.0.0.",
+          "type": "string",
+          "const": "wfs"
+        }
+      ]
+    },
+    "ServiceAxisOrder": {
+      "description": "The axis order of a request's bounding box.",
+      "type": "string",
+      "enum": [
+        "lon_lat",
+        "lat_lon"
       ]
     },
     "Area": {
@@ -2017,6 +2138,83 @@
       "additionalProperties": false,
       "required": [
         "role",
+        "reason"
+      ]
+    },
+    "ServiceDescription": {
+      "description": "What describing a service found: one descriptor per collection or\nfeature type it can add.",
+      "type": "object",
+      "properties": {
+        "service_url": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ServiceKind"
+        },
+        "version": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retrieved_on": {
+          "description": "`YYYY-MM-DD`.",
+          "type": "string"
+        },
+        "licence_text": {
+          "description": "The terms the capabilities advertise (AccessConstraints, Fees, a\nlicence link), as read; `None` when they advertise none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "output_formats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "datasets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DatasetDescriptor"
+          }
+        },
+        "unsupported": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnsupportedCollection"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "service_url",
+        "kind",
+        "version",
+        "retrieved_on",
+        "output_formats",
+        "datasets",
+        "unsupported"
+      ]
+    },
+    "UnsupportedCollection": {
+      "description": "A collection the service lists that this build cannot add, and why.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
         "reason"
       ]
     }

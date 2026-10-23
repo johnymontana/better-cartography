@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<WFS_Capabilities version="1.1.0" xmlns="http://www.opengis.net/wfs" xmlns:ows="http://www.opengis.net/ows">
+<FeatureTypeList><FeatureType><Name>fx:places</Name></FeatureType></FeatureTypeList>
+</WFS_Capabilities>

@@ -1,0 +1,74 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Testing
+
+/// Connect a Service (#349): the sheet's reply decodes, the collection lists
+/// only service datasets, and a refused URL reaches the user's text without
+/// any request (the engine refuses a query string before sending).
+@MainActor
+struct CatalogServiceTests {
+    @Test func servicesCollectionHoldsOnlyServiceDatasets() throws {
+        let page = try CatalogJSON.decode(CatalogSearchPage.self, from: try Engine().catalogSearch(requestJson: #"{"text":""}"#))
+        #expect(!page.hits.isEmpty)
+        // No bundled dataset is a service dataset.
+        #expect(page.hits.filter(CatalogCollection.services.contains).isEmpty)
+        #expect(CatalogCollection.services.title == "Connected Services")
+    }
+
+    @Test func descriptionDecodesFromEngineJSON() throws {
+        let json = #"""
+        {"service_url":"https://example.org/wfs","kind":"wfs","version":"2.0.0","title":"Fixture WFS",
+         "retrieved_on":"2026-10-21","licence_text":null,"output_formats":["application/json"],
+         "datasets":[{"id":"wfs.fx_places-01234567","title":"Places","extra":1}],
+         "unsupported":[{"name":"fx:raster","reason":"no GML geometry"}]}
+        """#
+        let d = try CatalogJSON.decode(CatalogServiceDescription.self, from: json)
+        #expect(d.kindTitle == "WFS 2.0.0")
+        #expect(d.datasets.map(\.id) == ["wfs.fx_places-01234567"])
+        #expect(d.unsupported.first?.reason == "no GML geometry")
+    }
+
+    /// Review of #820: a describe cancelled before it ran sends nothing and
+    /// adds nothing; the sheet cancels on Cancel and on dismissal.
+    @Test func aCancelledDescribeAddsNothing() throws {
+        let engine = Engine()
+        let control = ServiceDescribeControl()
+        control.cancel()
+        #expect(control.isCancelled())
+        #expect(throws: (any Error).self) {
+            _ = try engine.catalogDescribeService(url: "https://example.org/wfs", control: control)
+        }
+    }
+
+    /// The licence request is the engine's `{dataset_id, name, attribution,
+    /// url?}`; a bundled dataset is refused with the engine's reason.
+    @Test func recordLicenceRequestEncodesAndBundledDatasetsAreRefused() throws {
+        let request = ServiceLicenceRequest(datasetId: "wfs.fx_places-01234567", name: "CC0-1.0",
+                                            attribution: "Fixture", url: nil)
+        let text = try CatalogJSON.encodeText(request)
+        #expect(text == #"{"attribution":"Fixture","dataset_id":"wfs.fx_places-01234567","name":"CC0-1.0"}"#)
+        let bundled = ServiceLicenceRequest(datasetId: "overture.buildings", name: "ODbL",
+                                            attribution: "Overture", url: nil)
+        do {
+            _ = try Engine().catalogSetServiceLicence(requestJson: try CatalogJSON.encodeText(bundled))
+            Issue.record("a bundled dataset's licence was recorded")
+        } catch {
+            #expect(CatalogText.message(error).contains("bundled"))
+        }
+        #expect(CatalogServiceLicenceSheet.trimmed("  CC-BY  ") == "CC-BY")
+    }
+
+    @Test func aURLWithAKeyIsRefusedWithTheReason() throws {
+        let engine = Engine()
+        do {
+            _ = try engine.catalogDescribeService(url: "https://example.org/wfs?apikey=secret",
+                                                  control: ServiceDescribeControl())
+            Issue.record("a URL with a query string was described")
+        } catch {
+            let message = CatalogText.message(error)
+            #expect(message.contains("connection profile"))
+            #expect(!message.contains("secret"))
+        }
+    }
+}

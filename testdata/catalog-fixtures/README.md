@@ -58,6 +58,14 @@ sha256 and the 256 KiB cap) and `carto-data/tests/catalog_fixtures.rs`
 | `tiles/vector/0/0/0.mvt` | One `places` layer with three points and `provider_id` properties. |
 | `vector/overture/part-0.parquet` | Overture-shaped GeoParquet (#340): 8 places in two row groups, the first inside 10.0–10.1 E / 50.0–50.08 N, the second at 10.15–10.19 E, 32 KiB apart and 32 KiB before the footer. Columns `id`, WKB `geometry`, `bbox{xmin,xmax,ymin,ymax}` (FLOAT), `names.primary`, `taxonomy.primary`, `confidence`; `geo` metadata with `covering.bbox`; min/max statistics on every leaf. |
 | `vector/overture/part-1.parquet` | A second part: one row group of 2 places near 20 E 60 N, outside the first part's area. |
+| `ogc/wfs-capabilities.xml` | A WFS 2.0.0 capabilities document (#349): one feature type `fx:places`, DefaultCRS `urn:ogc:def:crs:EPSG::4326` (lat/lon), GML 3.2 and `application/json` output, `ImplementsResultPaging` TRUE, `CountDefault` 2. |
+| `ogc/wfs-capabilities-1.1.0.xml` | The same service as WFS 1.1.0, which this build refuses. |
+| `ogc/wfs-describe.xsd` | DescribeFeatureType of `fx:places`: `name` `xsd:string`, `population` `xsd:int`, geometry `gml:PointPropertyType`. |
+| `ogc/wfs-hits.xml` | `GetFeature resultType=hits`: `numberMatched="4"`, no members. |
+| `ogc/wfs-exception.xml` | An `ows:ExceptionReport` (`InvalidParameterValue`), served with HTTP 200 by the tests. |
+| `ogc/wfs-page-{1,2}.json` | The four places as two GeoJSON GetFeature pages (ids `places.1`–`places.4`, lon/lat). |
+| `ogc/wfs-page-{1,2}.gml` | The same pages as GML 3.2 in the lat/lon urn (`<gml:pos>lat lon</gml:pos>`). |
+| `ogc/landing.json`, `conformance.json`, `collections.json`, `queryables.json` | An OGC API Features service: Core + GeoJSON conformance, collections `places` (features) and `coverage` (not features), queryable `name`. Links carry the placeholder `{{base}}`. Its items are `pages/page-{1,2,3}.json`. |
 | `manifest.json` | Size, sha256, kind, CRS, axis order and expected facts of each file. |
 
 ## Live provider suites

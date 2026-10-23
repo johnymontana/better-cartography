@@ -11,6 +11,8 @@ enum CatalogCollection: Hashable, Sendable {
     case naturalEarth
     case elevation
     case projectFolder
+    /// Datasets of the services described in this window (#349).
+    case services
 
     var title: String {
         switch self {
@@ -19,6 +21,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .naturalEarth: "Natural Earth"
         case .elevation: "Elevation"
         case .projectFolder: "Project Folder"
+        case .services: "Connected Services"
         }
     }
 
@@ -31,8 +34,17 @@ enum CatalogCollection: Hashable, Sendable {
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         case .elevation: hit.geometry.isRaster
         case .projectFolder: false
+        case .services: hit.datasetId.hasPrefix("wfs.") || hit.datasetId.hasPrefix("ogc-features.")
         }
     }
+}
+
+/// What `Engine.catalogSetServiceLicence` takes (#349).
+struct ServiceLicenceRequest: Encodable, Equatable, Sendable {
+    var datasetId: String
+    var name: String
+    var attribution: String
+    var url: String?
 }
 
 /// One editable search chip (data, category, area, release). #777 fills
@@ -117,6 +129,52 @@ final class CatalogSearchModel {
     /// The page's hits in the chosen collection, in the engine's order.
     var visibleHits: [CatalogSearchHit] { (page?.hits ?? []).filter(collection.contains) }
 
+    /// The engine client, for Connect a Service's sheet.
+    var engineClient: any CatalogEngineClient { client }
+
+    /// Whether this window has described a service: the sidebar lists its
+    /// collection then.
+    private(set) var hasServices = false
+
+    /// A service was described (#349): its datasets are in the engine's
+    /// catalog now; browse them.
+    func servicesDescribed() {
+        hasServices = true
+        browse(.services)
+    }
+
+    /// Whether the selected dataset is a connected service's whose plan is
+    /// blocked by its licence: the plan inspector offers Record Licence
+    /// (`catalog.service_licence.set`, the user's own entry).
+    var canRecordServiceLicence: Bool {
+        guard let id = selectedDatasetId, id.hasPrefix("wfs.") || id.hasPrefix("ogc-features."),
+              let plan else { return false }
+        return plan.blockers.contains {
+            switch $0 {
+            case .licenceToCheck, .licenceVaries: true
+            default: false
+            }
+        }
+    }
+
+    /// Record the licence the user entered for the selected service
+    /// dataset, then describe and plan it again. Returns the engine's
+    /// refusal as text, or `nil` when it was recorded.
+    func recordServiceLicence(name: String, attribution: String, url: String?) async -> String? {
+        guard let datasetId = selectedDatasetId else { return "Choose a dataset first." }
+        let client = client
+        do {
+            let request = ServiceLicenceRequest(datasetId: datasetId, name: name, attribution: attribution, url: url)
+            let json = try CatalogJSON.encodeText(request)
+            _ = try await Task.detached { try client.catalogSetServiceLicence(requestJson: json) }.value
+        } catch { return CatalogText.message(error) }
+        guard datasetId == selectedDatasetId else { return nil }
+        // Describe and plan again: the licence blocker is gone.
+        selectedDatasetId = nil
+        select(datasetId)
+        return nil
+    }
+
     /// The Overture products of the bundle, for the sidebar.
     var overtureProducts: [(product: String, title: String)] {
         index.filter { $0.datasetId.hasPrefix("overture.") }
@@ -148,7 +206,7 @@ final class CatalogSearchModel {
         let value = chip.value.trimmingCharacters(in: .whitespacesAndNewlines)
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .projectFolder]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { collection = .suggested } else if let match { collection = match }

@@ -129,6 +129,10 @@ pub enum OfflineGapCode {
     Changed,
     OverCap,
     Transport,
+    /// A WFS or OGC API Features answer (#349): a live service's response
+    /// to one request on one date, not a file it can serve again byte for
+    /// byte; never requested. The layer's working copy is in the project.
+    LiveService,
 }
 
 impl OfflineGap {
@@ -275,6 +279,16 @@ impl Session {
                         return AssetPlan::Pinned(file);
                     }
                     repin = true;
+                }
+                if carto_catalog::ServiceKind::of_provider(&snapshot.provider_id).is_some() {
+                    return AssetPlan::Gap(OfflineGap::new(
+                        Some(location),
+                        OfflineGapCode::LiveService,
+                        "a live service's answer to the request on the retrieval date, not a \
+                         file it serves again byte for byte; nothing is requested, and the \
+                         layer's working copy is in the project"
+                            .into(),
+                    ));
                 }
                 let Some(sha256) = asset.sha256.clone() else {
                     return AssetPlan::Gap(OfflineGap::new(
