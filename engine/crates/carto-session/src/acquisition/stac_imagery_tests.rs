@@ -751,8 +751,10 @@ fn stac_changed_asset_etag_fails_without_publishing() {
 }
 
 /// The composite is a package file: rendered before the first save (from
-/// the store), saved, reopened with the server gone and rendered again,
-/// with Undo removing the layer and the file leaving the next save.
+/// the store), saved, and Undo removing the layer and the file leaving the
+/// next save. Then the first session is dropped, so its store and the copy
+/// it registered are gone, and the package is reopened with the server gone
+/// and rendered from the reopened document's own copy.
 #[test]
 fn stac_composite_save_reopen_render_and_undo() {
     let server = FaultServer::start();
@@ -776,32 +778,28 @@ fn stac_composite_save_reopen_render_and_undo() {
     // Unsaved: rendered from the session's store.
     let before = s.render_png(64, 64).unwrap();
     assert!(opaque(&before) > 100, "the composite renders before saving");
+    let layer = s.project.layer(outcome.layer.id.parse().unwrap()).unwrap();
+    let managed = layer_managed(layer);
+    // The copy the session's store holds (and registered).
+    let first_copy = {
+        let leases = s.terrain_assets.require(std::slice::from_ref(&managed));
+        leases.unwrap()[0].path().to_path_buf()
+    };
+    assert_eq!(
+        composite_path(&s, &outcome.layer.id),
+        first_copy,
+        "unsaved, the composite resolves to the session's store"
+    );
     let dir = tempfile::tempdir().unwrap();
     let package = dir.path().join("imagery.bcarto");
     s.save_package(&package).unwrap();
-    let layer = s.project.layer(outcome.layer.id.parse().unwrap()).unwrap();
-    let managed = layer_managed(layer);
     let saved = package.join(&managed.path);
     assert!(saved.is_file(), "{}", saved.display());
     assert_eq!(
         crate::acquisition::sha256_file(&saved).unwrap(),
         managed.sha256
     );
-    drop(server);
-    let reopened = Session::open_package(&package).unwrap();
-    let layers = reopened.list_layers();
-    assert_eq!(layers.len(), 1);
-    assert_eq!(layers[0].kind, "raster");
-    let source = reopened.layer_source(&layers[0].id).unwrap().unwrap();
-    assert_eq!(source.snapshot, outcome.snapshot);
-    let after = reopened.render_png(64, 64).unwrap();
-    assert!(
-        opaque(&after) > 100,
-        "the composite renders after reopening"
-    );
-    assert!(reopened.offline_readiness(None).unwrap().ready);
     // Undo removes the layer; the next save drops the file.
-    drop(reopened);
     s.undo().unwrap();
     assert!(s.project.layers.is_empty());
     let again = dir.path().join("undone.bcarto");
@@ -811,6 +809,45 @@ fn stac_composite_save_reopen_render_and_undo() {
     let third = dir.path().join("redone.bcarto");
     s.save_package(&third).unwrap();
     assert!(third.join(&managed.path).is_file(), "redo keeps the file");
+    // Gone with the first session: its store, and so the copy it
+    // registered, which the reopened document must not depend on.
+    drop(s);
+    assert!(
+        !first_copy.exists(),
+        "the first session's copy outlived it: {}",
+        first_copy.display()
+    );
+    drop(server);
+    let reopened = Session::open_package(&package).unwrap();
+    let layers = reopened.list_layers();
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].kind, "raster");
+    let source = reopened.layer_source(&layers[0].id).unwrap().unwrap();
+    assert_eq!(source.snapshot, outcome.snapshot);
+    // The reopened document resolves its own copy: the one its store
+    // imported from the package, or the package's file.
+    let resolved = composite_path(&reopened, &layers[0].id);
+    let own_copy = reopened
+        .terrain_assets
+        .require(std::slice::from_ref(&managed))
+        .expect("the reopened store imported the composite")[0]
+        .path()
+        .to_path_buf();
+    let package_copy = std::fs::canonicalize(&package).unwrap().join(&managed.path);
+    assert!(
+        resolved == own_copy || resolved == package_copy,
+        "the reopened composite resolves to {}, not to the reopened store's copy ({}) or the \
+         package's ({})",
+        resolved.display(),
+        own_copy.display(),
+        package_copy.display()
+    );
+    let after = reopened.render_png(64, 64).unwrap();
+    assert!(
+        opaque(&after) > 100,
+        "the composite renders after reopening"
+    );
+    assert!(reopened.offline_readiness(None).unwrap().ready);
 }
 
 fn layer_managed(layer: &carto_core::Layer) -> carto_core::terrain::ManagedTerrainFile {
