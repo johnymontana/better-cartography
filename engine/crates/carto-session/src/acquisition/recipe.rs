@@ -273,6 +273,7 @@ impl Session {
                     credential: carto_catalog::CredentialRef::None,
                     zoom: role.zoom,
                     service_options: None,
+                    ogc_imagery: None,
                 })?),
             };
             if let Some(plan) = &plan

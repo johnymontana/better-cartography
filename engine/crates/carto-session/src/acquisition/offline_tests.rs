@@ -74,6 +74,7 @@ fn plan(s: &Session, dataset: &str, view: [f64; 4], zoom: Option<u8>) -> Acquisi
             credential: CredentialRef::None,
             zoom,
             service_options: None,
+            ogc_imagery: None,
         })
         .unwrap();
     assert!(plan.acquirable, "{:?}", plan.blockers);

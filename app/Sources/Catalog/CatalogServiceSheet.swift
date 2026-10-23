@@ -36,6 +36,8 @@ struct CatalogServiceDescription: Decodable, Equatable, Sendable {
         switch kind {
         case "wfs": "WFS \(version)"
         case "ogc_features": "OGC API Features \(version)"
+        case "wms": "WMS \(version)"
+        case "wmts": "WMTS \(version)"
         default: "\(kind) \(version)"
         }
     }

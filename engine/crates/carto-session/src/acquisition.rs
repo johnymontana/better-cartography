@@ -79,6 +79,10 @@ mod offline_tests;
 mod ogc_features;
 #[cfg(test)]
 mod ogc_features_tests;
+// WMS/WMTS imagery (#348).
+mod ogc_imagery;
+#[cfg(test)]
+mod ogc_imagery_tests;
 mod overture;
 #[cfg(test)]
 mod overture_tests;
@@ -127,6 +131,8 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "wfs",
     "stac",
     "usgs",
+    "wms",
+    "wmts",
 ];
 
 /// The terrain import budget of an elevation acquisition (as
@@ -400,6 +406,7 @@ fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
         "aws" => "#352",
         "stac" => "#347",
         "usgs" => "#354",
+        "wms" | "wmts" => "#348",
         _ if stages.contains(&Stage::ReadFooters) => "#340",
         _ if stages.contains(&Stage::ListTiles) => "#353",
         _ => "#58",
@@ -425,6 +432,9 @@ impl Runner {
     }
 }
 
+/// The live-link stages of an imagery plan (#348).
+const LIVE_STAGES: &[Stage] = &[Stage::ResolveRelease, Stage::Verify, Stage::AddLayer];
+
 /// The runner for a plan's dataset (ADR 0014's table): by provider, one arm
 /// each, then checked against the plan's stage list; `None` when the stages
 /// are not the runner's. A tiled dataset (`xyz`, #352) runs on the
@@ -437,6 +447,11 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
         "usgs" => Runner::Terrain(&usgs_3dep::ThreeDepRunner),
+        "wms" | "wmts" if stages == LIVE_STAGES => {
+            Runner::Raster(&ogc_imagery::OgcImageryLiveRunner)
+        }
+        "wmts" => Runner::Raster(&ogc_imagery::OgcImageryTilesRunner),
+        "wms" => Runner::Raster(&ogc_imagery::OgcImageryRunner),
         _ if descriptor.xyz.is_some() => Runner::Terrain(&terrain_tiles::TerrainTilesRunner),
         _ => Runner::Vector(&pinned_files::PinnedFilesRunner),
     };
@@ -935,10 +950,27 @@ impl Session {
             zoom: plan.zoom,
             // A STAC plan with its own normalized imagery request (#347).
             service_options: plan.service_options.clone(),
+            // An imagery plan with its own resolved options (#348).
+            ogc_imagery: plan
+                .ogc_imagery
+                .as_ref()
+                .map(|i| carto_catalog::OgcImageryRequest {
+                    style: Some(i.style.clone()),
+                    crs: Some(i.crs.identifier.clone()),
+                    format: Some(i.format.clone()),
+                    time: i.time.clone(),
+                    elevation: i.elevation.clone(),
+                    resolution: Some(i.requested_resolution),
+                    tile_matrix_set: i.tile_matrix_set.clone(),
+                    transparent: Some(i.transparent),
+                    storage: Some(i.storage.mode),
+                    keep_partial: i.keep_partial,
+                }),
         };
         let Ok(expected) = self.catalog().plan(&request, plan.area.clone()) else {
             return Ok(());
         };
+        let expected = self.refine_imagery_plan(&request, expected)?;
         let differs = [
             (expected.blockers != plan.blockers, "blockers"),
             (expected.acquirable != plan.acquirable, "acquirable"),
@@ -954,6 +986,7 @@ impl Session {
                 expected.service_options != plan.service_options,
                 "service options",
             ),
+            (expected.ogc_imagery != plan.ogc_imagery, "ogc_imagery"),
         ];
         let fields: Vec<&str> = differs
             .iter()
@@ -1315,6 +1348,7 @@ fn write_working_copy(
         retrieved_on: utc_today(),
         credential: plan.credential.clone(),
         imagery: None,
+        ogc_imagery: None,
     };
     Ok((prepared, snapshot, duplicate_ids))
 }

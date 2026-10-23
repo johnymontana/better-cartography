@@ -194,6 +194,7 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             cached_on: cached_on.into(),
             zoom,
             service_options: request.service_options.clone(),
+            ogc_imagery: None,
         }
     }
 }

@@ -66,6 +66,7 @@ fn plan_for(s: &Session, area: AreaKind) -> AcquisitionPlan {
         credential: CredentialRef::None,
         zoom: None,
         service_options: None,
+        ogc_imagery: None,
     })
     .unwrap()
 }
@@ -524,6 +525,7 @@ fn copernicus_without_clip_keeps_the_whole_tile() {
             credential: CredentialRef::None,
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         })
         .unwrap();
     let outcome = s

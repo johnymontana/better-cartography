@@ -34,6 +34,7 @@ fn request(id: &str) -> PlanRequest {
         credential: CredentialRef::None,
         zoom: None,
         service_options: None,
+        ogc_imagery: None,
     }
 }
 
@@ -650,6 +651,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
         retrieved_on: "2026-10-18".into(),
         credential: CredentialRef::None,
         imagery: None,
+        ogc_imagery: None,
     };
     let json = serde_json::to_value(&snapshot).unwrap();
     validate("SourceSnapshot", &json);
@@ -939,6 +941,7 @@ fn fixture_provider_plans_a_runnable_pinned_file() {
         credential: CredentialRef::None,
         zoom: None,
         service_options: None,
+        ogc_imagery: None,
     };
     let plan = catalog.plan(&request, area.clone()).unwrap();
     assert!(plan.acquirable && plan.is_consistent());
@@ -1202,6 +1205,7 @@ fn attribution_text_prefers_the_snapshot_then_the_licence() {
         retrieved_on: "2026-10-20".into(),
         credential: CredentialRef::None,
         imagery: None,
+        ogc_imagery: None,
     };
     assert_eq!(
         snapshot.attribution_text().as_deref(),

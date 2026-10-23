@@ -42,12 +42,17 @@ struct CatalogServiceTests {
     }
 
     /// The licence request is the engine's `{dataset_id, name, attribution,
-    /// url?}`; a bundled dataset is refused with the engine's reason.
+    /// url?, permits_storage}` (#348 added `permits_storage`, which the
+    /// engine defaults to false); a bundled dataset is refused with the
+    /// engine's reason.
     @Test func recordLicenceRequestEncodesAndBundledDatasetsAreRefused() throws {
         let request = ServiceLicenceRequest(datasetId: "wfs.fx_places-01234567", name: "CC0-1.0",
                                             attribution: "Fixture", url: nil)
         let text = try CatalogJSON.encodeText(request)
-        #expect(text == #"{"attribution":"Fixture","dataset_id":"wfs.fx_places-01234567","name":"CC0-1.0"}"#)
+        #expect(text == #"{"attribution":"Fixture","dataset_id":"wfs.fx_places-01234567","name":"CC0-1.0","permits_storage":false}"#)
+        let storing = ServiceLicenceRequest(datasetId: "wms.fx_relief-01234567", name: "Terms",
+                                            attribution: "Fixture", url: nil, permitsStorage: true)
+        #expect(try CatalogJSON.encodeText(storing).contains(#""permits_storage":true"#))
         let bundled = ServiceLicenceRequest(datasetId: "overture.buildings", name: "ODbL",
                                             attribution: "Overture", url: nil)
         do {

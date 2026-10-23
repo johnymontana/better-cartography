@@ -106,6 +106,8 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         None => None,
     };
     let service_options = imagery_options(a)?;
+    // WMS/WMTS options (#348), as catalog.schema.json's OgcImageryRequest.
+    let ogc_imagery: Option<carto_catalog::OgcImageryRequest> = a.opt("ogc_imagery")?;
     if s.catalog().describe(&dataset_id).is_none() {
         return Ok(unknown_dataset(&dataset_id));
     }
@@ -117,6 +119,7 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         credential: carto_catalog::CredentialRef::None,
         zoom,
         service_options,
+        ogc_imagery,
     })?;
     // No blockers is not "added": catalog.acquisition.run runs the plan,
     // after asking (policy.download); a provider without a runner in this
@@ -431,6 +434,7 @@ mod tests {
                 credential: Default::default(),
                 zoom: Some(12),
                 service_options: None,
+                ogc_imagery: None,
             })
             .unwrap();
         assert_eq!(direct.zoom, Some(12));
@@ -530,6 +534,46 @@ mod tests {
         );
     }
 
+    /// `ogc_imagery` reaches a WMS layer's plan as the session's own, and a
+    /// bad option is refused.
+    #[test]
+    fn catalog_acquisition_preview_passes_ogc_imagery() {
+        use crate::catalog_imagery::tests::{planned_session, request, wms_description};
+        let (mut s, id) = planned_session(
+            "EPSG:2056",
+            Bbox::new(2_600_000.0, 1_199_000.0, 2_602_000.0, 1_200_000.0),
+            wms_description("https://maps.example.org/wms", "1.3.0"),
+            "fx:relief",
+            false,
+        );
+        let options = carto_catalog::OgcImageryRequest {
+            resolution: Some(10.0),
+            ..Default::default()
+        };
+        let direct = s.catalog_plan(request(&id, Some(options))).unwrap();
+        assert_eq!(
+            direct.ogc_imagery.as_ref().unwrap().requested_resolution,
+            10.0
+        );
+        let args = json!({"dataset_id":id,"area":"map_extent","ogc_imagery":{"resolution":10.0}});
+        s.take_change_events();
+        assert_inspect_matches(
+            &mut s,
+            "catalog.acquisition.preview",
+            args,
+            result_json(&direct).unwrap(),
+        );
+        let outcome = s.invoke(InvokeRequest::new(
+            "catalog.acquisition.preview",
+            json!({"dataset_id":id,"area":"map_extent","ogc_imagery":{"format":"image/tiff"}}),
+        ));
+        assert!(
+            !matches!(outcome, Outcome::Success { .. }),
+            "{}",
+            outcome.to_json()
+        );
+    }
+
     #[test]
     fn catalog_acquisition_preview_matches_session_and_freezes_the_view() {
         let mut s = Session::new("Catalog");
@@ -542,6 +586,7 @@ mod tests {
             credential: Default::default(),
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         };
         let direct = s.catalog_plan(request.clone()).unwrap();
         assert!(direct.acquirable);
@@ -563,11 +608,13 @@ mod tests {
             full.clone(),
             result_json(&direct).unwrap(),
         );
-        // Every argument is read, zoom included (a tiled dataset's), and the
-        // STAC imagery arguments (#347; refused for this dataset, but read).
+        // Every argument is read, zoom included (a tiled dataset's), the
+        // STAC imagery arguments (#347) and ogc_imagery (#348): refused for
+        // this dataset, but read (catalog_acquisition_preview_passes_stac_imagery
+        // and catalog_acquisition_preview_passes_ogc_imagery cover their use).
         let tiled = json!({"dataset_id":"aws.terrain-tiles","area":"current_view","view_extent":view,"clip":false,"layer_name":"Relief","zoom":10,
             "scenes":["a"],"priority":"newest","max_cloud":10.0,"datetime":"2026-07-01T00:00:00Z/..",
-            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3});
+            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3,"ogc_imagery":{}});
         assert_reads_every_argument(&mut s, "catalog.acquisition.preview", tiled);
         // A frozen view does not follow the map: after the view changes the
         // snapshot's bounds are the same, but the revision it was read at,

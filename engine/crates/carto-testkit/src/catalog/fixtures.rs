@@ -281,6 +281,14 @@ mod tests {
             "tnm/products-empty.json",
             "tnm/products-error.json",
             "raster/dem-4269-1as.tif",
+            // WMS/WMTS imagery (#348).
+            "ogc-imagery/wms-1.1.1-capabilities.xml",
+            "ogc-imagery/wms-1.3.0-capabilities.xml",
+            "ogc-imagery/wmts-capabilities.xml",
+            "ogc-imagery/wms-exception-1.1.1.xml",
+            "ogc-imagery/ows-exception.xml",
+            "ogc-imagery/split-256.png",
+            "ogc-imagery/tile-256.png",
         ];
         expected.sort();
         assert_eq!(names, expected);

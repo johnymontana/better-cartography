@@ -94,9 +94,11 @@ fn known_crs(crs: &Crs) -> bool {
 
 impl ManagedTerrainFile {
     /// [`validate`](Self::validate) for any package-managed file: a terrain
-    /// asset under `assets/terrain/` or a pinned catalog source file under
-    /// `assets/sources/` (#359). Only the asset store's import and adoption
-    /// accept the second; a terrain document keeps the strict rule.
+    /// asset under `assets/terrain/`, a pinned catalog source file under
+    /// `assets/sources/` (#359) or an acquired raster under
+    /// `assets/rasters/` (#347/#348). Only the asset store's import and
+    /// adoption accept the last two; a terrain document keeps the strict
+    /// rule.
     pub fn validate_package_file(&self) -> Result<(), TerrainDiagnostic> {
         // `assets/rasters/`: a managed imagery composite (#347).
         self.validate_under(&["terrain", "sources", "rasters"])
@@ -166,6 +168,8 @@ impl TerrainLocation {
                     safe_https(path_or_url) || local_file(path_or_url)
                 }
                 crate::RasterSource::Xyz { url, .. } => safe_https(url),
+                // A live WMS/WMTS image (#348) is never an elevation source.
+                crate::RasterSource::OgcService { .. } => false,
             },
         };
 

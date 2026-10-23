@@ -2186,7 +2186,7 @@
       "version": 1,
       "domain": "catalog",
       "kind": "job",
-      "summary": "Add to Map: run a reviewed acquisition plan as one cancellable network job (stages resolve_release … add_layer with byte counts), refused when the plan is blocked, inconsistent or stale (the document changed since it was frozen). Publishes the working copy (with clip, only the features intersecting the area) as one Undo step and returns the source snapshot; Cancel or failure at any stage adds nothing. Elevation datasets publish one terrain layer (managed copy of the area's tiles).",
+      "summary": "Add to Map: run a reviewed acquisition plan as one cancellable network job (stages resolve_release … add_layer with byte counts), refused when the plan is blocked, inconsistent or stale (the document changed since it was frozen). Publishes the working copy (with clip, only the features intersecting the area) as one Undo step and returns the source snapshot; Cancel or failure at any stage adds nothing. Elevation datasets publish one terrain layer (managed copy of the area's tiles). WMS/WMTS datasets publish one raster layer (a service image copy, or a live link when the terms do not permit stored copies).",
       "arguments": [
         {
           "name": "plan_id",
@@ -3256,6 +3256,13 @@
           "unit": "none",
           "required": false,
           "doc": "Where the terms are published."
+        },
+        {
+          "name": "permits_storage",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "The terms permit storing copies of a WMS/WMTS layer's images in the map (#348); default false, which keeps a layer whose capabilities advertise terms a live link."
         }
       ],
       "result": {
@@ -3275,7 +3282,8 @@
       "tests": [
         "service_licence_is_user_evidence_not_a_checkbox",
         "catalog_service_licence_set_is_host_only",
-        "catalog_cli_service_describe_and_add_on_loopback"
+        "catalog_cli_service_describe_and_add_on_loopback",
+        "restrictive_terms_default_to_live_link"
       ],
       "bindings": {
         "session": [

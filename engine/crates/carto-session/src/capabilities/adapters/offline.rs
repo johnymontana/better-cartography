@@ -131,6 +131,7 @@ mod tests {
                 credential: CredentialRef::None,
                 zoom: None,
                 service_options: None,
+                ogc_imagery: None,
             })
             .unwrap();
         let added = s

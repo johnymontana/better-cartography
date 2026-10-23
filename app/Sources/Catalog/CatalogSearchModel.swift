@@ -35,7 +35,7 @@ enum CatalogCollection: Hashable, Sendable {
         // STAC imagery (#347) is raster too, but it is a connected service.
         case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId)
         case .projectFolder: false
-        case .services: hit.datasetId.hasPrefix("wfs.") || hit.datasetId.hasPrefix("ogc-features.")
+        case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
             || CatalogStac.isStac(hit.datasetId)
         }
     }
@@ -47,6 +47,8 @@ struct ServiceLicenceRequest: Encodable, Equatable, Sendable {
     var name: String
     var attribution: String
     var url: String?
+    /// The terms permit storing copies of a WMS/WMTS layer's images (#348).
+    var permitsStorage = false
 }
 
 /// One editable search chip (data, category, area, release). #777 fills
@@ -104,6 +106,8 @@ final class CatalogSearchModel {
     @ObservationIgnored private var sceneControl: ServiceDescribeControl?
     @ObservationIgnored private var sceneSequence: UInt64 = 0
     @ObservationIgnored private var imageryDatasetId: String?
+    /// A WMS/WMTS dataset's options (#348); each change plans again.
+    var ogcImagery = CatalogOgcImageryRequest() { didSet { if ogcImagery != oldValue { replan() } } }
 
     private(set) var page: CatalogSearchPage?
     /// Every bundled dataset, from the first search with no words: the
@@ -158,7 +162,8 @@ final class CatalogSearchModel {
     /// blocked by its licence: the plan inspector offers Record Licence
     /// (`catalog.service_licence.set`, the user's own entry).
     var canRecordServiceLicence: Bool {
-        guard let id = selectedDatasetId, id.hasPrefix("wfs.") || id.hasPrefix("ogc-features."),
+        guard let id = selectedDatasetId,
+              ["wfs.", "ogc-features.", "wms.", "wmts."].contains(where: { id.hasPrefix($0) }),
               let plan else { return false }
         return plan.blockers.contains {
             switch $0 {
@@ -171,11 +176,13 @@ final class CatalogSearchModel {
     /// Record the licence the user entered for the selected service
     /// dataset, then describe and plan it again. Returns the engine's
     /// refusal as text, or `nil` when it was recorded.
-    func recordServiceLicence(name: String, attribution: String, url: String?) async -> String? {
+    func recordServiceLicence(name: String, attribution: String, url: String?,
+                              permitsStorage: Bool = false) async -> String? {
         guard let datasetId = selectedDatasetId else { return "Choose a dataset first." }
         let client = client
         do {
-            let request = ServiceLicenceRequest(datasetId: datasetId, name: name, attribution: attribution, url: url)
+            let request = ServiceLicenceRequest(datasetId: datasetId, name: name, attribution: attribution, url: url,
+                                                permitsStorage: permitsStorage)
             let json = try CatalogJSON.encodeText(request)
             _ = try await Task.detached { try client.catalogSetServiceLicence(requestJson: json) }.value
         } catch { return CatalogText.message(error) }
@@ -312,6 +319,7 @@ final class CatalogSearchModel {
             resetImagery()
             imageryDatasetId = datasetId
         }
+        ogcImagery = CatalogOgcImageryRequest()
         guard let datasetId else { return }
         let client = client
         track { [weak self] in
@@ -375,8 +383,10 @@ final class CatalogSearchModel {
         let sequence = planSequence
         isPlanning = true
         let name = layerName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isOgcImagery = descriptor?.service?.ogcImagery != nil
         var request = CatalogPlanRequest(datasetId: datasetId, area: areaKind, clip: clip,
-                                         layerName: name?.isEmpty == false ? name : nil)
+                                         layerName: name?.isEmpty == false ? name : nil,
+                                         ogcImagery: isOgcImagery && !ogcImagery.isEmpty ? ogcImagery : nil)
         if CatalogStac.isStac(datasetId) {
             request.serviceOptions = CatalogServiceOptions(imagery: imagery)
         }

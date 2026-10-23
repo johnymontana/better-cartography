@@ -119,6 +119,9 @@ pub struct SourceSnapshot {
     /// composite (#347).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imagery: Option<crate::stac::ImageryDelivered>,
+    /// The WMS/WMTS request identity and what it delivered (#348).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ogc_imagery: Option<crate::ogc_imagery::OgcImageryDelivery>,
 }
 
 /// The transformation an acquisition records when it keeps only the

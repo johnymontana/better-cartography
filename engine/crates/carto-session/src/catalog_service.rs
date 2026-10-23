@@ -93,6 +93,11 @@ pub struct ServiceLicence {
     pub url: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
+    /// The terms permit storing copies of a WMS/WMTS layer's images in the
+    /// package (#348); default false. Recorded as the licence restriction
+    /// [`carto_catalog::STORAGE_PERMITTED_BY_USER`].
+    #[serde(default)]
+    pub permits_storage: bool,
 }
 
 pub(crate) fn invalid(path: &str, code: &str, message: impl Into<String>) -> SessionError {
@@ -335,7 +340,10 @@ impl ServiceFault {
             ServiceFault::Malformed { location, what } => invalid(
                 "/url",
                 "unsupported",
-                format!("{location} is not a WFS 2.0.0, OGC API Features or STAC service: {what}"),
+                format!(
+                    "{location} is not a WFS 2.0.0, OGC API Features or STAC service: {what}; for \
+                     a WMS or WMTS paste its GetCapabilities URL"
+                ),
             ),
             ServiceFault::Unsupported(message) => invalid("/url", "unsupported", message),
             ServiceFault::Session(error) => error,
@@ -1173,6 +1181,8 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
                 ServiceKind::OgcFeatures => "1.0".into(),
                 ServiceKind::Wfs => "2.0.0".into(),
                 ServiceKind::Stac => unreachable!("a STAC descriptor is made by describe_stac"),
+                // Imagery descriptors are built by catalog_imagery (#348).
+                ServiceKind::Wms | ServiceKind::Wmts => String::new(),
             },
             collection: c.name,
             output_format: c.output_format,
@@ -1185,6 +1195,7 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
             number_matched: c.number_matched,
             capabilities: capabilities.clone(),
             stac: None,
+            ogc_imagery: None,
         }),
     }
 }
@@ -1200,6 +1211,10 @@ pub fn describe_service(
     cancel: &AtomicBool,
 ) -> Result<ServiceDescription, SessionError> {
     let (canonical, only) = service_target(url)?;
+    // A pasted WMS/WMTS GetCapabilities URL (#348) keeps its kind and
+    // version, which the canonical URL drops.
+    let imagery = crate::catalog_imagery::imagery_kind_hint(url)
+        .map(|kind| (kind, crate::catalog_imagery::imagery_version_hint(url)));
     let timeout = limits.request_timeout;
     let mut fetch = |at: &str, limit: usize| -> Result<HttpResponse, SessionError> {
         let request = HttpRequest {
@@ -1224,7 +1239,37 @@ pub fn describe_service(
             other => SessionError::Other(format!("could not read {}: {other}", without_query(at))),
         })
     };
-    describe_with(&canonical, only.as_deref(), &utc_today(), &mut fetch)
+    match imagery {
+        Some((kind, version)) => describe_imagery_with(
+            &canonical,
+            kind,
+            version.as_deref(),
+            &utc_today(),
+            &mut fetch,
+        ),
+        None => describe_with(&canonical, only.as_deref(), &utc_today(), &mut fetch),
+    }
+}
+
+/// [`describe_service`] of a WMS or WMTS (#348), with the requests made by
+/// `fetch`: what tests run without a network.
+pub(crate) fn describe_imagery_with(
+    canonical: &str,
+    kind: ServiceKind,
+    version: Option<&str>,
+    today: &str,
+    fetch: &mut Fetch<'_>,
+) -> Result<ServiceDescription, SessionError> {
+    crate::catalog_imagery::describe_imagery(canonical, kind, version, None, today, fetch).map_err(
+        |fault| match fault {
+            ServiceFault::Malformed { location, what } => invalid(
+                "/url",
+                "unsupported",
+                format!("{location} is not a {} 1.x service: {what}", kind.title()),
+            ),
+            other => other.into_describe_error(),
+        },
+    )
 }
 
 /// [`describe_service`] with the requests made by `fetch` and the date
@@ -1722,7 +1767,11 @@ impl Session {
             url: url.map(str::to_owned),
             attribution: Some(attribution.into()),
             checked_on: Some(today),
-            restrictions: Vec::new(),
+            restrictions: if licence.permits_storage {
+                vec![carto_catalog::STORAGE_PERMITTED_BY_USER.to_string()]
+            } else {
+                Vec::new()
+            },
             note: Some(
                 match licence
                     .note
@@ -1766,11 +1815,7 @@ impl Session {
             ),
         };
         let mut providers = Vec::new();
-        for kind in [
-            ServiceKind::OgcFeatures,
-            ServiceKind::Wfs,
-            ServiceKind::Stac,
-        ] {
+        for &kind in ServiceKind::ALL {
             let existing: Vec<DatasetDescriptor> = base
                 .provider(kind.provider_id())
                 .map(|p| p.descriptors().to_vec())

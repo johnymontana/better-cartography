@@ -109,6 +109,7 @@ pub(crate) enum CatalogAction {
         licence: Box<ServiceLicenceArgs>,
         #[command(flatten)]
         stac: Box<StacArgs>,
+        imagery: Box<ImageryArgs>,
     },
     /// Add to Map: run an acquisition plan as a cancellable network job and
     /// save the package once the layer is added. With <DATASET_ID> the plan
@@ -195,6 +196,7 @@ pub(crate) enum CatalogAction {
         licence: Box<ServiceLicenceArgs>,
         #[command(flatten)]
         stac: Box<StacArgs>,
+        imagery: Box<ImageryArgs>,
     },
     /// The source record of a layer added from the catalog (#57): `layer`,
     /// `provider`, `dataset`, `release`, `plan`, `requested area`,
@@ -555,6 +557,10 @@ pub(crate) enum ServiceAction {
         attribution: String,
         #[arg(long)]
         url: Option<String>,
+        /// The terms permit storing copies of a WMS/WMTS layer's images
+        /// (#348).
+        #[arg(long)]
+        permits_storage: bool,
     },
 }
 
@@ -571,6 +577,87 @@ pub(crate) struct ServiceLicenceArgs {
     /// Where the terms are published.
     #[arg(long, requires = "licence_name")]
     licence_url: Option<String>,
+    /// The terms permit storing copies of a WMS/WMTS layer's images in the
+    /// map (#348); without it a layer whose capabilities advertise terms
+    /// stays a live link.
+    #[arg(long, requires = "licence_name")]
+    licence_permits_storage: bool,
+}
+
+/// WMS/WMTS options of `catalog plan` and `catalog add` (#348): they build
+/// the plan request's `ogc_imagery` and are refused for other datasets. One
+/// dataset is one layer: there is no `--layers` (multi-layer GetMap is out
+/// of scope).
+#[derive(clap::Args, Debug, Clone, Default)]
+pub(crate) struct ImageryArgs {
+    /// A style the layer lists ("" for the service's default).
+    #[arg(long)]
+    style: Option<String>,
+    /// A CRS the layer offers (`EPSG:2056`, `CRS:84`).
+    #[arg(long)]
+    crs: Option<String>,
+    /// `image/png` or `image/jpeg`, as the layer lists it.
+    #[arg(long)]
+    format: Option<String>,
+    /// The time dimension's value (default: the layer's default).
+    #[arg(long)]
+    time: Option<String>,
+    /// The elevation dimension's value (default: the layer's default).
+    #[arg(long)]
+    elevation: Option<String>,
+    /// CRS units per pixel (default: 2048 pixels on the area's long side).
+    #[arg(long)]
+    resolution: Option<f64>,
+    /// A WMTS tile matrix set the layer links to.
+    #[arg(long)]
+    tile_matrix_set: Option<String>,
+    /// Ask for an opaque image (TRANSPARENT=FALSE).
+    #[arg(long)]
+    opaque: bool,
+    /// Store the image (`materialize`) or link to the service (`live`);
+    /// default what the terms allow.
+    #[arg(long, value_enum)]
+    storage: Option<StorageArg>,
+    /// Publish a result with missing tiles, naming them, instead of failing.
+    #[arg(long)]
+    keep_partial: bool,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StorageArg {
+    Materialize,
+    Live,
+}
+
+impl ImageryArgs {
+    /// The plan request's `ogc_imagery`; `None` when no flag is given.
+    fn request(&self) -> Option<carto_session::OgcImageryRequest> {
+        let any = self.style.is_some()
+            || self.crs.is_some()
+            || self.format.is_some()
+            || self.time.is_some()
+            || self.elevation.is_some()
+            || self.resolution.is_some()
+            || self.tile_matrix_set.is_some()
+            || self.opaque
+            || self.storage.is_some()
+            || self.keep_partial;
+        any.then(|| carto_session::OgcImageryRequest {
+            style: self.style.clone(),
+            crs: self.crs.clone(),
+            format: self.format.clone(),
+            time: self.time.clone(),
+            elevation: self.elevation.clone(),
+            resolution: self.resolution,
+            tile_matrix_set: self.tile_matrix_set.clone(),
+            transparent: self.opaque.then_some(false),
+            storage: self.storage.map(|s| match s {
+                StorageArg::Materialize => carto_session::OgcImageryStorageMode::Materialize,
+                StorageArg::Live => carto_session::OgcImageryStorageMode::Live,
+            }),
+            keep_partial: self.keep_partial,
+        })
+    }
 }
 
 /// Describe `service` into `session`'s catalog and, when the licence is
@@ -599,6 +686,7 @@ fn describe_into(
                     attribution: attribution.clone(),
                     url: licence.licence_url.clone(),
                     note: None,
+                    permits_storage: licence.licence_permits_storage,
                 },
             )
             .context("recording the licence")?;
@@ -816,6 +904,7 @@ pub(crate) fn add(
         service,
         licence,
         stac,
+        imagery,
     } = action
     else {
         unreachable!("add runs CatalogAction::Add")
@@ -872,6 +961,7 @@ pub(crate) fn add(
                     credential: credential_ref(profile),
                     zoom,
                     service_options: stac.service_options()?,
+                    ogc_imagery: imagery.request(),
                 })
                 .context("planning an acquisition")?;
             if !json {
@@ -1022,6 +1112,7 @@ pub(crate) fn lines(
             service,
             licence,
             stac,
+            imagery,
         } => {
             let area = plan_area(area, view_extent, (place_name, place_bounds))?;
             let mut session = open(&package)?;
@@ -1046,6 +1137,7 @@ pub(crate) fn lines(
                     credential: credential_ref(profile),
                     zoom,
                     service_options: stac.service_options()?,
+                    ogc_imagery: imagery.request(),
                 })
                 .context("planning an acquisition")?;
             if json {
@@ -1260,6 +1352,7 @@ pub(crate) fn lines(
                     name,
                     attribution,
                     url,
+                    permits_storage,
                 },
         } => {
             let mut session = open(&package)?;
@@ -1271,6 +1364,7 @@ pub(crate) fn lines(
                     licence_name: Some(name),
                     licence_attribution: Some(attribution),
                     licence_url: url,
+                    licence_permits_storage: permits_storage,
                 },
             )?;
             let mut out = describe_lines(&session.catalog_describe(&dataset)?);
@@ -2012,6 +2106,59 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
         if let Some(detail) = &p.requested_detail {
             out.push(format!("detail {detail}"));
         }
+    }
+    // A WMS/WMTS plan's request (#348): CRS and axis order, the detail
+    // asked for, the image size, the requests and the storage with why.
+    if let Some(i) = &p.ogc_imagery {
+        out.push(format!(
+            "imagery {} {} layer {} style {} format {}{}",
+            i.kind.title(),
+            i.version,
+            i.layer,
+            if i.style.is_empty() {
+                "(default)"
+            } else {
+                i.style.as_str()
+            },
+            i.format,
+            if i.transparent {
+                " transparent"
+            } else {
+                " opaque"
+            }
+        ));
+        out.push(format!(
+            "crs {} ({}, axis order {})",
+            i.crs.identifier,
+            i.crs.code,
+            match i.crs.axis_order {
+                carto_session::ImageryAxisOrder::EastNorth => "east, north",
+                carto_session::ImageryAxisOrder::NorthEast => "north, east",
+            }
+        ));
+        if let Some(set) = &i.tile_matrix_set {
+            out.push(format!(
+                "tile matrix set {set} matrix {}",
+                i.tile_matrix.as_deref().unwrap_or("none")
+            ));
+        }
+        for (name, value) in [("time", &i.time), ("elevation", &i.elevation)] {
+            if let Some(v) = value {
+                out.push(format!("{name} {v}"));
+            }
+        }
+        if let Some(detail) = &p.requested_detail {
+            out.push(format!("resolution {detail}"));
+        }
+        out.push(format!("image {}×{} pixels", i.width, i.height));
+        out.push(format!(
+            "storage {} ({})",
+            match i.storage.mode {
+                carto_session::OgcImageryStorageMode::Materialize => "service image copy",
+                carto_session::OgcImageryStorageMode::Live => "live service link",
+            },
+            i.storage.basis
+        ));
     }
     // A tiled plan's zoom and what its pixels measure there.
     if let Some(zoom) = p.zoom {
@@ -3179,6 +3326,175 @@ mod tests {
             "{error:#}"
         );
         assert_eq!(server.requests().len(), requests);
+    }
+
+    /// WMS imagery on loopback (#348): `catalog service describe` reads the
+    /// GetCapabilities URL, `catalog plan` prints the imagery lines, and
+    /// `catalog add --service … --resolution … --licence-…` adds one raster
+    /// layer and saves the package once.
+    #[test]
+    fn catalog_cli_wms_describe_plan_and_add_on_loopback() {
+        use carto_testkit::catalog::fixtures::service_document;
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        let base = server.url("/wms");
+        let caps = format!("{base}?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.1.1");
+        server.set_resource(
+            &caps[caps.find("/wms").unwrap()..],
+            Resource::new(
+                service_document("ogc-imagery/wms-1.1.1-capabilities.xml", &base),
+                "\"c\"",
+                "application/xml",
+            ),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("m.bcarto");
+        let mut s = Session::new("Imagery");
+        s.set_crs("EPSG:2056").unwrap();
+        s.set_view_extent(Bbox::new(
+            2_600_000.0,
+            1_199_000.0,
+            2_602_000.0,
+            1_200_000.0,
+        ))
+        .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+
+        let out = run_lines(&["service", "describe", &caps]);
+        assert_eq!(out[0], format!("service WMS 1.1.1 {base}  Fixture WMS"));
+        let line = out
+            .iter()
+            .find(|l| l.starts_with("wms.fx_relief-"))
+            .unwrap();
+        let id = line.split_whitespace().next().unwrap().to_string();
+        assert!(
+            line.contains("raster") && line.contains("licence check"),
+            "{line}"
+        );
+        // Planned: the imagery lines, blocked by the licence until recorded.
+        let plan = run_lines(&[
+            "plan",
+            p,
+            &id,
+            "--service",
+            &caps,
+            "--resolution",
+            "8",
+            "--style",
+            "grey",
+            "--licence-name",
+            "Fixture terms",
+            "--licence-attribution",
+            "Fixture Survey",
+        ]);
+        for expected in [
+            "imagery WMS 1.1.1 layer fx:relief style grey format image/png opaque",
+            "crs EPSG:2056 (EPSG:2056, axis order east, north)",
+            "resolution requested 8 metre/px in EPSG:2056",
+            "image 250×125 pixels",
+            "requests 2 (GetCapabilities read again, then 1 GetMap request(s))",
+        ] {
+            assert!(
+                plan.iter().any(|l| l == expected),
+                "{expected:?} not in {plan:?}"
+            );
+        }
+        assert!(
+            plan.iter().any(|l| l.starts_with(
+                "storage service image copy (the capabilities advertise no AccessConstraints"
+            )),
+            "{plan:?}"
+        );
+        assert!(
+            plan.last().unwrap().starts_with("acquirable yes"),
+            "{plan:?}"
+        );
+        // --style on a vector dataset is refused.
+        let error = lines(
+            action(&[
+                "plan",
+                p,
+                "natural-earth.ne_110m_admin_0_countries",
+                "--style",
+                "x",
+            ]),
+            open,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not a WMS or WMTS dataset"),
+            "{error:#}"
+        );
+        // Added: one raster layer, saved once.
+        let json: serde_json::Value = serde_json::from_str(
+            &run_lines(&[
+                "plan",
+                p,
+                &id,
+                "--service",
+                &caps,
+                "--resolution",
+                "8",
+                "--style",
+                "grey",
+                "--licence-name",
+                "Fixture terms",
+                "--licence-attribution",
+                "Fixture Survey",
+                "--json",
+            ])[0],
+        )
+        .unwrap();
+        let imagery: carto_session::OgcImageryPlan =
+            serde_json::from_value(json["ogc_imagery"].clone()).unwrap();
+        let getmap = format!(
+            "/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=fx%3Arelief&STYLES=grey&SRS=EPSG%3A2056\
+             &BBOX={},{},{},{}&WIDTH=250&HEIGHT=125&FORMAT=image%2Fpng&TRANSPARENT=FALSE\
+             &EXCEPTIONS=application%2Fvnd.ogc.se_xml&TIME=2026-01-01&ELEVATION=0",
+            imagery.extent[0], imagery.extent[1], imagery.extent[2], imagery.extent[3]
+        );
+        let mut image = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut image, 250, 125);
+            e.set_color(png::ColorType::Rgba);
+            e.set_depth(png::BitDepth::Eight);
+            let mut w = e.write_header().unwrap();
+            w.write_image_data(&[40u8; 250 * 125 * 4]).unwrap();
+        }
+        server.set_resource(&getmap, Resource::new(image, "\"m\"", "image/png"));
+        let out = lines(
+            action(&[
+                "add",
+                p,
+                &id,
+                "--service",
+                &caps,
+                "--resolution",
+                "8",
+                "--style",
+                "grey",
+                "--licence-name",
+                "Fixture terms",
+                "--licence-attribution",
+                "Fixture Survey",
+            ]),
+            open,
+        )
+        .unwrap();
+        assert!(out.last().unwrap().starts_with("added "), "{out:?}");
+        let saved = open(&package).unwrap();
+        let layers = saved.list_layers();
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].kind, "raster");
+        let source = saved.layer_source(&layers[0].id).unwrap().unwrap();
+        assert_eq!(source.snapshot.provider_id, "wms");
+        assert_eq!(
+            source.snapshot.ogc_imagery.as_ref().unwrap().plan.style,
+            "grey"
+        );
+        assert_eq!(server.requests_for(&getmap).len(), 1);
     }
 
     #[test]

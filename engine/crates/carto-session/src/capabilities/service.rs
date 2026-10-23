@@ -19,7 +19,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Inspect,
-        summary: "Connect a Service: read a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service's capabilities, or a STAC API (1.0 core and item-search) or static STAC catalog (#347), and list each feature type or collection as a catalog dataset (licence check or varies, which blocks Add until the user records the licence), with columns, geometry, extent, numberMatched and how it is requested; a STAC collection is a true-colour imagery dataset whose red, green and blue bands come from eo:bands/raster:bands (or a bundled recipe that must agree with them), never from file names, and one without that band semantics is listed as unsupported. Contacts the service, so it asks first; a redirect to another host is refused; the descriptors stay in this session only. WFS 1.x, an http (not https) URL, a URL with a query string or user information, and services that need sign-in are refused.",
+        summary: "Connect a Service: read a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service's capabilities, or a STAC API (1.0 core and item-search) or static STAC catalog (#347), and list each feature type or collection as a catalog dataset (licence check or varies, which blocks Add until the user records the licence), with columns, geometry, extent, numberMatched and how it is requested; a STAC collection is a true-colour imagery dataset whose red, green and blue bands come from eo:bands/raster:bands (or a bundled recipe that must agree with them), never from file names, and one without that band semantics is listed as unsupported. A WMS 1.1.1/1.3.0 or WMTS 1.0.0 GetCapabilities URL (…?SERVICE=WMS&REQUEST=GetCapabilities, …/WMTSCapabilities.xml) lists each named layer as a raster dataset with its CRSs and axis order, styles, formats, time/elevation dimensions, tile matrix sets, attribution and AccessConstraints/Fees (licence varies with that text, or check). Contacts the service, so it asks first; a redirect or a GetMap/tile address on another host is refused; the descriptors stay in this session only. WFS 1.x, an http (not https) URL, a URL with a query string (other than a GetCapabilities URL's own keys) or user information, and services that need sign-in are refused.",
         arguments: &[arg(
             "url",
             ValueType::Url,
@@ -61,6 +61,13 @@ pub(super) const ROWS: &[Capability] = &[
             "stac_collection_without_band_semantics_is_unsupported",
             "stac_recipe_disagreeing_with_metadata_is_unsupported",
             "stac_kind_product_ids_and_schema_round_trip",
+            "ogc_crs_reads_axis_order_from_the_authority",
+            "ogc_crs_refuses_auto_compound_and_unknown",
+            "wms_layers_inherit_crs_styles_and_dimensions",
+            "wms_1_1_1_and_1_3_0_describe_the_same_layer",
+            "wmts_top_left_corner_follows_supported_crs_axes",
+            "imagery_describe_refuses_foreign_hosts_and_formats",
+            "imagery_urls_route_to_wms_and_wmts_and_bare_urls_keep_ogc_wfs",
         ],
         bindings: Bindings {
             session: &[
@@ -109,6 +116,12 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::None,
                 "Where the terms are published.",
             ),
+            opt(
+                "permits_storage",
+                ValueType::Boolean,
+                Unit::None,
+                "The terms permit storing copies of a WMS/WMTS layer's images in the map (#348); default false, which keeps a layer whose capabilities advertise terms a live link.",
+            ),
         ],
         result: ValueType::Json {
             schema: "catalog.schema.json#/$defs/DatasetDescriptor",
@@ -123,6 +136,7 @@ pub(super) const ROWS: &[Capability] = &[
             "service_licence_is_user_evidence_not_a_checkbox",
             "catalog_service_licence_set_is_host_only",
             "catalog_cli_service_describe_and_add_on_loopback",
+            "restrictive_terms_default_to_live_link",
         ],
         bindings: Bindings {
             session: &["Session.set_service_licence"],

@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::area::{Area, AreaKind};
 use crate::descriptor::{Licence, NetworkDisclosure, Release};
+use crate::ogc_imagery::{OgcImageryPlan, OgcImageryRequest};
 
 /// The only result kind of M4: a clipped, editable working copy.
 pub const RESULT_CLIPPED_WORKING_COPY: &str = "clipped_working_copy";
@@ -218,6 +219,11 @@ pub struct PlanRequest {
     /// for a dataset they do not apply to.
     #[serde(default)]
     pub service_options: Option<crate::stac::ServiceOptions>,
+    /// WMS/WMTS options (#348): style, CRS, format, dimensions, resolution,
+    /// tile matrix set, transparency, storage, keep_partial; refused for
+    /// other datasets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ogc_imagery: Option<OgcImageryRequest>,
 }
 
 /// A prepared plan. `acquirable == blockers.is_empty()`.
@@ -259,6 +265,10 @@ pub struct AcquisitionPlan {
     /// (defaults filled in); part of the plan id when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_options: Option<crate::stac::ServiceOptions>,
+    /// The resolved WMS/WMTS request (#348); part of the plan id when
+    /// present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ogc_imagery: Option<OgcImageryPlan>,
 }
 
 /// The id of a plan: the lowercase hex SHA-256 of the compact JSON of
@@ -317,24 +327,47 @@ pub fn plan_id_full(
     zoom: Option<u8>,
     service_options: Option<&crate::stac::ServiceOptions>,
 ) -> String {
-    let mut canonical = serde_json::Map::new();
-    canonical.insert(
+    let extras: Vec<(&str, serde_json::Value)> = service_options
+        .filter(|o| !o.is_empty())
+        .map(|options| {
+            (
+                "service_options",
+                sorted(serde_json::to_value(options).expect("service options serialize")),
+            )
+        })
+        .into_iter()
+        .collect();
+    plan_id_with_extras(dataset_id, release_id, area, clip, layer_name, zoom, &extras)
+}
+
+/// [`plan_id_with`] with more keys (#347's `service_options`, #348's
+/// `ogc_imagery`): every key of the canonical JSON, these included, is
+/// inserted in sorted order, so a plan without extras keeps its id.
+pub fn plan_id_with_extras(
+    dataset_id: &str,
+    release_id: &str,
+    area: &Area,
+    clip: bool,
+    layer_name: &str,
+    zoom: Option<u8>,
+    extras: &[(&str, serde_json::Value)],
+) -> String {
+    let mut sorted = std::collections::BTreeMap::<String, serde_json::Value>::new();
+    sorted.insert(
         "area".into(),
         serde_json::to_value(area).expect("an area serializes"),
     );
-    canonical.insert("clip".into(), clip.into());
-    canonical.insert("dataset_id".into(), dataset_id.into());
-    canonical.insert("layer_name".into(), layer_name.into());
-    canonical.insert("release_id".into(), release_id.into());
-    if let Some(options) = service_options.filter(|o| !o.is_empty()) {
-        canonical.insert(
-            "service_options".into(),
-            sorted(serde_json::to_value(options).expect("service options serialize")),
-        );
-    }
+    sorted.insert("clip".into(), clip.into());
+    sorted.insert("dataset_id".into(), dataset_id.into());
+    sorted.insert("layer_name".into(), layer_name.into());
+    sorted.insert("release_id".into(), release_id.into());
     if let Some(zoom) = zoom {
-        canonical.insert("zoom".into(), zoom.into());
+        sorted.insert("zoom".into(), zoom.into());
     }
+    for (key, value) in extras {
+        sorted.insert((*key).into(), value.clone());
+    }
+    let canonical: serde_json::Map<String, serde_json::Value> = sorted.into_iter().collect();
     let text = serde_json::to_string(&serde_json::Value::Object(canonical))
         .expect("canonical JSON serializes");
     Sha256::digest(text.as_bytes())
@@ -355,14 +388,27 @@ impl AcquisitionPlan {
     /// The id the plan's contents give ([`plan_id_full`]): what every
     /// caller that recomputes an id compares with.
     pub fn expected_id(&self) -> String {
-        plan_id_full(
+        let mut extras = Vec::new();
+        if let Some(options) = self.service_options.as_ref().filter(|o| !o.is_empty()) {
+            extras.push((
+                "service_options",
+                sorted(serde_json::to_value(options).expect("service options serialize")),
+            ));
+        }
+        if let Some(imagery) = &self.ogc_imagery {
+            extras.push((
+                "ogc_imagery",
+                serde_json::to_value(imagery).expect("an imagery plan serializes"),
+            ));
+        }
+        plan_id_with_extras(
             &self.dataset_id,
             &self.release.id,
             &self.area,
             self.clip,
             &self.layer_name,
             self.zoom,
-            self.service_options.as_ref(),
+            &extras,
         )
     }
 

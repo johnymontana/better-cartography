@@ -67,6 +67,7 @@ fn plan(s: &Session, area: AreaKind) -> AcquisitionPlan {
         credential: CredentialRef::None,
         zoom: None,
         service_options: None,
+        ogc_imagery: None,
     })
     .unwrap()
 }

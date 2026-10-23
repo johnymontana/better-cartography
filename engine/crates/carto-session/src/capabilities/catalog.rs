@@ -222,6 +222,14 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::None,
                 "STAC: the stretch's high end: a percentile, or a physical value with fixed.",
             ),
+            opt(
+                "ogc_imagery",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/OgcImageryRequest",
+                },
+                Unit::None,
+                "WMS/WMTS options: style, crs, format, time, elevation, resolution (CRS units per pixel), tile_matrix_set, transparent, storage (materialize|live), keep_partial; refused for other datasets.",
+            ),
         ],
         result: ValueType::Json {
             schema: "catalog.schema.json#/$defs/AcquisitionPlan",
@@ -256,6 +264,10 @@ pub(super) const ROWS: &[Capability] = &[
             "catalog_acquisition_preview_passes_stac_imagery",
             "plan_id_is_unchanged_without_service_options_and_changes_with_scenes",
             "stac_pixel_cap_is_a_blocker",
+            "imagery_plan_id_changes_with_options_and_keeps_old_ids",
+            "imagery_plan_resolves_defaults_and_refuses_bad_options",
+            "imagery_plan_blocks_an_oversized_area_with_remedy",
+            "catalog_acquisition_preview_passes_ogc_imagery",
         ],
         bindings: Bindings {
             session: &["Session.catalog_plan"],
@@ -269,7 +281,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Job,
-        summary: "Add to Map: run a reviewed acquisition plan as one cancellable network job (stages resolve_release … add_layer with byte counts), refused when the plan is blocked, inconsistent or stale (the document changed since it was frozen). Publishes the working copy (with clip, only the features intersecting the area) as one Undo step and returns the source snapshot; Cancel or failure at any stage adds nothing. Elevation datasets publish one terrain layer (managed copy of the area's tiles).",
+        summary: "Add to Map: run a reviewed acquisition plan as one cancellable network job (stages resolve_release … add_layer with byte counts), refused when the plan is blocked, inconsistent or stale (the document changed since it was frozen). Publishes the working copy (with clip, only the features intersecting the area) as one Undo step and returns the source snapshot; Cancel or failure at any stage adds nothing. Elevation datasets publish one terrain layer (managed copy of the area's tiles). WMS/WMTS datasets publish one raster layer (a service image copy, or a live link when the terms do not permit stored copies).",
         arguments: &[
             arg(
                 "plan_id",
@@ -376,6 +388,24 @@ pub(super) const ROWS: &[Capability] = &[
             "stac_changed_asset_etag_fails_without_publishing",
             "stac_composite_save_reopen_render_and_undo",
             "stac_imagery_conforms_to_the_harness",
+            "wms_1_1_1_bbox_is_always_x_y",
+            "wms_1_3_0_epsg_4326_bbox_is_lat_lon",
+            "wms_1_3_0_crs84_bbox_is_lon_lat",
+            "wms_1_3_0_projected_bbox_follows_crs_axes",
+            "wmts_lv95_and_crs84_quad_tiles_cover_the_area",
+            "wms_getmap_is_tiled_to_max_size",
+            "service_exception_in_200_fails_with_its_code",
+            "image_of_wrong_format_is_refused",
+            "missing_tile_fails_without_keep_partial_and_is_named",
+            "keep_partial_publishes_partial_named",
+            "refused_getmap_is_auth_required_not_throttled",
+            "cancel_publishes_nothing",
+            "service_image_is_one_raster_layer_one_undo_step_with_request_identity",
+            "restrictive_terms_default_to_live_link",
+            "live_link_needs_network_offline",
+            "service_raster_has_no_feature_editing",
+            "service_imagery_aligns_with_vector_control",
+            "service_image_survives_save_and_reopen",
         ],
         bindings: Bindings {
             session: &[

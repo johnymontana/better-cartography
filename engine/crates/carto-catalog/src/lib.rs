@@ -29,6 +29,7 @@ mod connection;
 mod copernicus;
 mod descriptor;
 mod natural_earth;
+mod ogc_imagery;
 mod overture;
 mod plan;
 mod provider;
@@ -68,6 +69,7 @@ pub use overture::{
 pub use plan::{
     AcquisitionPlan, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,
     PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id, plan_id_full, plan_id_with,
+    plan_id_with_extras,
 };
 pub use provider::{BundledProvider, NO_AREA, Provider};
 pub use recipe::{
@@ -85,6 +87,8 @@ pub use usgs::*;
 pub use service::*;
 // STAC collections and the imagery a plan asks of them (#347).
 pub use stac::*;
+// WMS and WMTS map imagery (#348).
+pub use ogc_imagery::*;
 // A provider of the loopback fixture pack, for running #336's job in tests.
 mod fixture;
 pub use fixture::{
@@ -151,6 +155,7 @@ struct CatalogSchemas {
     scene_search_request: SceneSearchRequest,
     imagery_delivered: ImageryDelivered,
     elevation_product_search: ElevationProductSearch,
+    ogc_imagery_request: OgcImageryRequest,
 }
 
 /// `schemas/catalog.schema.json`: the draft 2020-12 JSON Schema whose

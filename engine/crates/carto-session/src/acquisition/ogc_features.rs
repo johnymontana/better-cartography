@@ -302,6 +302,11 @@ pub(crate) fn first_request(endpoint: &ServiceEndpoint, area: &GeographicBounds)
     }
 }
 
+/// Imagery services (#348) run on `ogc_imagery`'s runner, never this one:
+/// `runner_for` dispatches by provider id and [`OgcFeaturesRunner::run`]
+/// refuses them first.
+const IMAGERY_ELSEWHERE: &str = "a WMS or WMTS layer runs on the imagery runner";
+
 /// A WFS GetFeature page starting at `start`.
 fn wfs_page_url(endpoint: &ServiceEndpoint, area: &GeographicBounds, start: u64) -> String {
     let mut params = vec![
@@ -428,6 +433,12 @@ impl AcquisitionRunner for OgcFeaturesRunner {
             }
             .into());
         };
+        if endpoint.kind.is_imagery() {
+            return Err(AcquisitionFailure::Verify {
+                reason: IMAGERY_ELSEWHERE.into(),
+            }
+            .into());
+        }
         let client = Client {
             credential: &plan.credential,
         };
@@ -656,6 +667,10 @@ fn resolve(
             .collect()
     };
     match endpoint.kind {
+        ServiceKind::Wms | ServiceKind::Wmts => Err(AcquisitionFailure::Verify {
+            reason: IMAGERY_ELSEWHERE.into(),
+        }
+        .into()),
         ServiceKind::OgcFeatures => {
             let landing_url = endpoint.capabilities.location.clone();
             let (_, landing) = get_json(cx, client, &landing_url, limit)?;

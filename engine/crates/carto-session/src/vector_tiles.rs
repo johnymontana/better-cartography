@@ -133,7 +133,9 @@ impl Session {
                     !matches!(
                         &layer.kind,
                         LayerKind::Raster {
-                            source: RasterSource::Xyz { .. } | RasterSource::Pmtiles { .. },
+                            source: RasterSource::Xyz { .. }
+                                | RasterSource::Pmtiles { .. }
+                                | RasterSource::OgcService { .. },
                             ..
                         }
                     )

@@ -66,6 +66,10 @@ sha256 and the 256 KiB cap) and `carto-data/tests/catalog_fixtures.rs`
 | `ogc/wfs-page-{1,2}.json` | The four places as two GeoJSON GetFeature pages (ids `places.1`–`places.4`, lon/lat). |
 | `ogc/wfs-page-{1,2}.gml` | The same pages as GML 3.2 in the lat/lon urn (`<gml:pos>lat lon</gml:pos>`). |
 | `ogc/landing.json`, `conformance.json`, `collections.json`, `queryables.json` | An OGC API Features service: Core + GeoJSON conformance, collections `places` (features) and `coverage` (not features), queryable `name`. Links carry the placeholder `{{base}}`. Its items are `pages/page-{1,2,3}.json`. |
+| `ogc-imagery/wms-{1.1.1,1.3.0}-capabilities.xml` | The same WMS (#348) in both versions: a group layer without a Name (CRS `EPSG:4326` plus `CRS:84` in 1.3.0, an `AUTO` CRS this build refuses, style `default`, a time dimension, Attribution “Fixture Survey” with a LogoURL) and two named layers. `fx:relief` adds `EPSG:2056` and `EPSG:31467` (bounding boxes x,y in 1.1.1, in each CRS's axis order in 1.3.0), style `grey` and an elevation dimension; `fx:contours` replaces the time dimension and the Attribution. AccessConstraints and Fees `none`; 1.3.0 has MaxWidth/MaxHeight 256. GetMap URLs carry `{{base}}`. |
+| `ogc-imagery/wmts-capabilities.xml` | A WMTS 1.0.0 layer `fx:relief` linked to GoogleMapsCompatible, WorldCRS84Quad (CRS84, corner `-180 90`, limits on matrix 9), an EPSG:2056 LV95 set (corner `2420000 1350000`) and an EPSG:4326 set whose corner is written lat/lon (`90 -180`); a ResourceURL tile template and a KVP GetTile; a Time dimension; restrictive AccessConstraints (“Internal use only; no stored copies”). |
+| `ogc-imagery/wms-exception-1.1.1.xml`, `ows-exception.xml` | A WMS 1.1.1 `ServiceExceptionReport` and an `ows:ExceptionReport`, served with HTTP 200 by the tests. |
+| `ogc-imagery/split-256.png`, `tile-256.png` | 256×256 palette PNGs: red left of x = 128 and blue from it (the alignment test's edge); one green tile. |
 | `manifest.json` | Size, sha256, kind, CRS, axis order and expected facts of each file. |
 
 ## Live provider suites

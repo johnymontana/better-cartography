@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ServiceExceptionReport version="1.1.1">
+<ServiceException code="InvalidDimensionValue">TIME 1999-01-01 is not available</ServiceException>
+</ServiceExceptionReport>

@@ -27,3 +27,5 @@ tracing-subscriber = { workspace = true }
 [dev-dependencies]
 carto-terrain = { workspace = true }
 carto-testkit = { workspace = true, features = ["catalog"] }
+# A WMS GetMap answer in the imagery loopback test (#348); already in the lock.
+png = "0.18"

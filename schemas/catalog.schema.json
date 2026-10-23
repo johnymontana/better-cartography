@@ -2148,6 +2148,145 @@
         }
       ]
     },
+    "OgcImageryPlan": {
+      "description": "The resolved imagery request of a plan: everything the job sends.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ServiceKind"
+        },
+        "endpoint": {
+          "description": "The canonical service URL.",
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "layer": {
+          "type": "string"
+        },
+        "style": {
+          "description": "`\"\"` asks for the service's default style.",
+          "type": "string"
+        },
+        "crs": {
+          "description": "The CRS sent, its identifier as advertised.",
+          "$ref": "#/$defs/ImageryCrs"
+        },
+        "format": {
+          "type": "string"
+        },
+        "transparent": {
+          "type": "boolean"
+        },
+        "time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "elevation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requested_resolution": {
+          "description": "CRS units per pixel asked for.",
+          "type": "number",
+          "format": "double"
+        },
+        "tile_matrix_set": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tile_matrix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pixel_size": {
+          "description": "CRS units per pixel that will be delivered (a WMTS matrix's cell).",
+          "type": "number",
+          "format": "double"
+        },
+        "extent": {
+          "description": "The output image's bounds in `crs`, x/y: the area's envelope in the\nservice CRS, snapped outward to whole pixels.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "requests": {
+          "description": "Requests the job sends, the capabilities read again included.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "storage": {
+          "$ref": "#/$defs/OgcImageryStorage"
+        },
+        "keep_partial": {
+          "type": "boolean"
+        },
+        "cache_key": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "endpoint",
+        "version",
+        "layer",
+        "style",
+        "crs",
+        "format",
+        "transparent",
+        "requested_resolution",
+        "pixel_size",
+        "extent",
+        "width",
+        "height",
+        "requests",
+        "storage",
+        "keep_partial",
+        "cache_key"
+      ]
+    },
+    "OgcImageryStorage": {
+      "description": "The storage the terms allow, and why ([`imagery_storage`]).",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/OgcImageryStorageMode"
+        },
+        "basis": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "basis"
+      ]
+    },
     "SourceSnapshot": {
       "description": "The source record of one acquired layer.",
       "type": "object",

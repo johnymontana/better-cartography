@@ -15,13 +15,17 @@ struct CatalogServiceLicenceSheet: View {
     let destinationHost: String
     /// The service's own words, when it advertised any.
     var advertised: String?
+    /// A WMS/WMTS dataset (#348): the sheet asks whether the terms permit
+    /// storing copies of its images.
+    var offersStorage = false
     /// Records the entry; returns the engine's refusal, or `nil` when it
     /// was recorded.
-    let record: (_ name: String, _ attribution: String, _ url: String?) async -> String?
+    let record: (_ name: String, _ attribution: String, _ url: String?, _ permitsStorage: Bool) async -> String?
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var attribution = ""
     @State private var url = ""
+    @State private var permitsStorage = false
     @State private var recording = false
     @State private var error: String?
 
@@ -58,9 +62,13 @@ struct CatalogServiceLicenceSheet: View {
                     .accessibilityHint("The credit a map must show")
                 TextField("Terms URL", text: $url, prompt: Text("Optional, https://…"))
                     .accessibilityHint("Where the terms are published; optional")
+                if offersStorage {
+                    Toggle("Terms permit storing copies", isOn: $permitsStorage)
+                        .accessibilityHint("Only when the service's terms say stored copies are allowed; otherwise the layer stays a live link")
+                }
             }
             .formStyle(.grouped)
-            .frame(height: 170)
+            .frame(height: offersStorage ? 210 : 170)
             Label(Self.note, systemImage: "info.circle")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -89,7 +97,8 @@ struct CatalogServiceLicenceSheet: View {
         let link = Self.trimmed(url)
         recording = true; error = nil
         Task { @MainActor in
-            let refusal = await record(Self.trimmed(name), Self.trimmed(attribution), link.isEmpty ? nil : link)
+            let refusal = await record(Self.trimmed(name), Self.trimmed(attribution), link.isEmpty ? nil : link,
+                                       offersStorage && permitsStorage)
             recording = false
             if let refusal { error = refusal } else { dismiss() }
         }

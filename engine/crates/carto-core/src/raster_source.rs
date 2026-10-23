@@ -32,6 +32,88 @@ pub enum RasterSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attribution: Option<String>,
     },
+    /// A live WMS or WMTS link (#348): the map reads the service as it is
+    /// viewed, through GDAL's WMS/WMTS drivers with a package disk cache.
+    /// After `Xyz` and keyed by `ogc_service`, which no other variant has,
+    /// so untagged decoding never confuses them.
+    OgcService {
+        ogc_service: Box<OgcServiceLink>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attribution: Option<String>,
+    },
+}
+
+/// What a live WMS/WMTS link requests (#348). No secret, no query: the
+/// renderer builds each request from these fields.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OgcServiceLink {
+    /// `wms` or `wmts`.
+    pub kind: String,
+    /// The canonical service URL: https, no query.
+    pub url: String,
+    pub version: String,
+    pub layer: String,
+    /// `""` for the service's default style.
+    pub style: String,
+    /// `EPSG:2056`, `OGC:CRS84`, …
+    pub crs: String,
+    /// `east_north` or `north_east`: the CRS's axis order, which a WMS
+    /// 1.3.0 BBOX follows.
+    pub axis_order: String,
+    pub format: String,
+    pub transparent: bool,
+    #[serde(default)]
+    pub time: Option<String>,
+    #[serde(default)]
+    pub elevation: Option<String>,
+    /// The WMTS TileMatrixSet; `None` for WMS.
+    #[serde(default)]
+    pub tile_matrix_set: Option<String>,
+    /// The area's extent in `crs`, x/y: what the link's data window covers.
+    pub extent: [f64; 4],
+    /// The package cache directory's name (`cache/ogc/<cache_key>`).
+    pub cache_key: String,
+}
+
+impl OgcServiceLink {
+    /// Check the link without contacting its server.
+    pub fn validate(&self) -> Result<(), String> {
+        if !matches!(self.kind.as_str(), "wms" | "wmts") {
+            return Err("an OGC service link is wms or wmts".into());
+        }
+        let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+            .iter()
+            .any(|p| self.url.starts_with(p));
+        if !self.url.starts_with("https://") && !loopback {
+            return Err("an OGC service link must be https".into());
+        }
+        if self.url.contains(['?', '#'])
+            || self
+                .url
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err("an OGC service link's URL has no query, fragment or whitespace".into());
+        }
+        if self.layer.trim().is_empty() || self.layer.chars().any(char::is_control) {
+            return Err("an OGC service link needs a layer".into());
+        }
+        if !matches!(self.axis_order.as_str(), "east_north" | "north_east") {
+            return Err("an OGC service link's axis order is east_north or north_east".into());
+        }
+        let [x0, y0, x1, y1] = self.extent;
+        if !(self.extent.iter().all(|v| v.is_finite()) && x0 < x1 && y0 < y1) {
+            return Err("an OGC service link needs a finite extent".into());
+        }
+        if self.kind == "wmts" && self.tile_matrix_set.as_deref().is_none_or(str::is_empty) {
+            return Err("a WMTS link names its tile matrix set".into());
+        }
+        if self.cache_key.len() != 64 || !self.cache_key.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err("an OGC service link's cache key is a SHA-256".into());
+        }
+        Ok(())
+    }
 }
 const fn default_max_zoom() -> u8 {
     19
@@ -45,6 +127,7 @@ impl RasterSource {
         match self {
             Self::File { path, .. } => Some(path),
             Self::Xyz { .. } | Self::Pmtiles { .. } => None,
+            Self::OgcService { .. } => None,
         }
     }
     /// The package file a managed raster owns.
@@ -59,11 +142,15 @@ impl RasterSource {
             Self::Xyz { attribution, .. } | Self::Pmtiles { attribution, .. } => {
                 attribution.as_deref()
             }
+            Self::OgcService { attribution, .. } => attribution.as_deref(),
             _ => None,
         }
     }
     /// Check a template without contacting its server.
     pub fn validate(&self) -> Result<(), String> {
+        if let Self::OgcService { ogc_service, .. } = self {
+            return ogc_service.validate();
+        }
         if let Self::Pmtiles { path_or_url, .. } = self {
             if path_or_url.trim().is_empty() || path_or_url.chars().any(char::is_control) {
                 return Err("a PMTiles source needs a file path or HTTP URL".into());
@@ -173,6 +260,79 @@ mod tests {
         for values in [(5, 4, 256), (0, 23, 256), (0, 19, 0), (0, 22, 512)] {
             let source: RasterSource = serde_json::from_value(serde_json::json!({"url":"https://a/{z}/{x}/{y}","min_zoom":values.0,"max_zoom":values.1,"tile_size":values.2})).unwrap();
             assert!(source.validate().is_err());
+        }
+    }
+
+    fn link() -> OgcServiceLink {
+        OgcServiceLink {
+            kind: "wms".into(),
+            url: "https://wms.example.org/service".into(),
+            version: "1.3.0".into(),
+            layer: "relief".into(),
+            style: String::new(),
+            crs: "EPSG:2056".into(),
+            axis_order: "east_north".into(),
+            format: "image/png".into(),
+            transparent: true,
+            time: None,
+            elevation: None,
+            tile_matrix_set: None,
+            extent: [2_600_000.0, 1_200_000.0, 2_601_000.0, 1_201_000.0],
+            cache_key: "0".repeat(64),
+        }
+    }
+
+    #[test]
+    fn ogc_service_links_round_trip_untagged_and_validate() {
+        let source = RasterSource::OgcService {
+            ogc_service: Box::new(link()),
+            attribution: Some("© Example".into()),
+        };
+        source.validate().unwrap();
+        let json = serde_json::to_string(&source).unwrap();
+        assert!(json.starts_with(r#"{"ogc_service":"#), "{json}");
+        assert_eq!(serde_json::from_str::<RasterSource>(&json).unwrap(), source);
+        assert_eq!(source.attribution(), Some("© Example"));
+        assert_eq!(source.file_path(), None);
+        // Older variants still decode as themselves.
+        let xyz: RasterSource =
+            serde_json::from_str(r#"{"url":"https://t.example/{z}/{x}/{y}.png"}"#).unwrap();
+        assert!(matches!(xyz, RasterSource::Xyz { .. }));
+        for broken in [
+            OgcServiceLink {
+                url: "http://wms.example.org/s".into(),
+                ..link()
+            },
+            OgcServiceLink {
+                url: "https://wms.example.org/s?key=1".into(),
+                ..link()
+            },
+            OgcServiceLink {
+                layer: " ".into(),
+                ..link()
+            },
+            OgcServiceLink {
+                extent: [1.0, 0.0, 0.0, 1.0],
+                ..link()
+            },
+            OgcServiceLink {
+                extent: [0.0, 0.0, f64::INFINITY, 1.0],
+                ..link()
+            },
+            OgcServiceLink {
+                kind: "wmts".into(),
+                ..link()
+            },
+            OgcServiceLink {
+                kind: "wcs".into(),
+                ..link()
+            },
+            OgcServiceLink {
+                cache_key: "x".into(),
+                ..link()
+            },
+        ] {
+            assert!(broken.validate().is_err(), "{broken:?}");
         }
     }
 

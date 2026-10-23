@@ -67,6 +67,7 @@ fn describe_and_plan(s: &mut Session, base: &str) -> AcquisitionPlan {
             attribution: "Fixture service".into(),
             url: None,
             note: None,
+            permits_storage: false,
         },
     )
     .unwrap();
@@ -84,6 +85,7 @@ fn plan(s: &Session, id: &str) -> AcquisitionPlan {
         credential: CredentialRef::None,
         zoom: None,
         service_options: None,
+        ogc_imagery: None,
     })
     .unwrap()
 }
@@ -749,6 +751,7 @@ fn describe_plan_without_describe(s: &mut Session) -> AcquisitionPlan {
             attribution: "Fixture service".into(),
             url: None,
             note: None,
+            permits_storage: false,
         },
     )
     .unwrap();
@@ -1349,6 +1352,7 @@ impl ConformanceSubject for Subject {
                             attribution: "Fixture service".into(),
                             url: None,
                             note: None,
+                            permits_storage: false,
                         },
                     )
                     .map_err(|e| Refusal {
@@ -1380,6 +1384,7 @@ impl ConformanceSubject for Subject {
                 credential: CredentialRef::None,
                 zoom: None,
                 service_options: None,
+                ogc_imagery: None,
             })
             .map_err(|e| Refusal {
                 reason: e.to_string(),
@@ -1654,6 +1659,7 @@ fn live_import(url: &str, collection: &str, area: [f64; 4]) {
             attribution: url.into(),
             url: None,
             note: Some("a demo service whose terms were not reviewed".into()),
+            permits_storage: false,
         },
     )
     .unwrap();

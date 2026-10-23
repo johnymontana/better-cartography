@@ -108,6 +108,7 @@ fn fixture(server: &FaultServer) -> Fixture {
             credential: CredentialRef::None,
             zoom: None,
             service_options: None,
+            ogc_imagery: None,
         })
         .unwrap();
     let layer = s
