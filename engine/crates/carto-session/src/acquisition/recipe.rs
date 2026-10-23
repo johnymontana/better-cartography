@@ -498,7 +498,7 @@ impl Session {
         let go_on = job.progress(RECIPE_ADD_GROUP_STAGE, 0, None);
         let last_vector = completed.iter().rev().find_map(|(_, r)| match &r.working {
             PreparedWorking::Vector(v) => Some(v),
-            PreparedWorking::Terrain(_) => None,
+            PreparedWorking::Terrain(_) | PreparedWorking::Raster(_) => None,
         });
         let checked = if !go_on || cancel.load(Ordering::Acquire) || job.cancel_requested() {
             Err(SessionError::Cancelled)
@@ -606,6 +606,12 @@ impl Session {
                     assets = Some(child.assets);
                     keep_alive.push(child.keep_alive);
                     child.layer
+                }
+                // No recipe names a service imagery dataset (#347).
+                PreparedWorking::Raster(_) => {
+                    return Err(SessionError::Other(
+                        "a basemap recipe cannot add a service imagery layer in this build".into(),
+                    ));
                 }
             };
             added.push(RecipeRoleOutcome {
@@ -737,13 +743,13 @@ impl RecipeSnapshot {
                 Working::Vector(vector) => {
                     match completed.iter().rev().find_map(|(_, r)| match &r.working {
                         PreparedWorking::Vector(v) => Some(v),
-                        PreparedWorking::Terrain(_) => None,
+                        PreparedWorking::Terrain(_) | PreparedWorking::Raster(_) => None,
                     }) {
                         Some(previous) => vector.chain_onto(previous),
                         None => Ok(()),
                     }
                 }
-                Working::Terrain(_) => Ok(()),
+                Working::Terrain(_) | Working::Raster(_) => Ok(()),
             };
             let result = chained
                 .and_then(|()| prepare_role(&job, Some(&role), capture, &options))

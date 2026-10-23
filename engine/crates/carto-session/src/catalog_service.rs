@@ -335,7 +335,9 @@ impl ServiceFault {
             ServiceFault::Malformed { location, what } => invalid(
                 "/url",
                 "unsupported",
-                format!("{location} is not a WFS 2.0.0 or OGC API Features service: {what}"),
+                format!(
+                    "{location} is not a WFS 2.0.0, OGC API Features or STAC service: {what}"
+                ),
             ),
             ServiceFault::Unsupported(message) => invalid("/url", "unsupported", message),
             ServiceFault::Session(error) => error,
@@ -1236,6 +1238,24 @@ pub(crate) fn describe_with(
 ) -> Result<ServiceDescription, SessionError> {
     // OGC API Features answers its landing page with JSON links.
     let landing = match fetch_json(fetch, &ogc_url(canonical, ""), CAPABILITIES_LIMIT) {
+        // A STAC API landing page or static catalog (#347).
+        Ok((object, response, at)) if crate::stac::is_stac_landing(&object) => {
+            let description = crate::stac::describe_stac_from(
+                canonical, only, today, fetch, object, &response, &at,
+            )
+            .map_err(ServiceFault::into_describe_error)?;
+            if let Some(name) = only
+                && description.datasets.is_empty()
+                && description.unsupported.is_empty()
+            {
+                return Err(invalid(
+                    "/url",
+                    "missing_target",
+                    format!("the catalog lists no collection {name}"),
+                ));
+            }
+            return Ok(description);
+        }
         Ok((object, response, at)) if object.get("links").is_some_and(|l| l.is_array()) => {
             Some((object, response, at))
         }
@@ -1747,7 +1767,7 @@ impl Session {
             ),
         };
         let mut providers = Vec::new();
-        for kind in [ServiceKind::OgcFeatures, ServiceKind::Wfs] {
+        for kind in [ServiceKind::OgcFeatures, ServiceKind::Wfs, ServiceKind::Stac] {
             let existing: Vec<DatasetDescriptor> = base
                 .provider(kind.provider_id())
                 .map(|p| p.descriptors().to_vec())

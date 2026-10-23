@@ -161,10 +161,10 @@ pub struct ImageryRecipe {
 /// The bundled true-colour recipes, verified against Earth Search's
 /// collection JSON (`https://earth-search.aws.element84.com/v1/collections/<id>`)
 /// on 2026-10-22: `item_assets.red|green|blue` `raster:bands`
-/// `{nodata: 0, data_type: uint16}`; Sentinel-2 L2A scale 0.0001 (its
-/// items since processing baseline 04.00 declare offset −0.1, the
-/// collection's `item_assets` 0), Landsat C2 L2 scale 0.0000275 offset
-/// −0.2. Earth Search's Landsat band hrefs are `s3://usgs-landsat`
+/// `{nodata: 0, data_type: uint16}`; Sentinel-2 L2A scale 0.0001 offset 0
+/// in the collection's `item_assets` (its items since processing baseline
+/// 04.00 declare their own offset −0.1, which the job applies per scene and
+/// records), Landsat C2 L2 scale 0.0000275 offset −0.2. Earth Search's Landsat band hrefs are `s3://usgs-landsat`
 /// requester-pays objects, which this build cannot read; describing it
 /// says so.
 pub const IMAGERY_RECIPES: &[ImageryRecipe] = &[
@@ -176,7 +176,7 @@ pub const IMAGERY_RECIPES: &[ImageryRecipe] = &[
         green: "green",
         blue: "blue",
         scale: 0.0001,
-        offset: -0.1,
+        offset: 0.0,
         nodata: 0.0,
         data_type: "uint16",
         resolution_m: 10.0,
@@ -502,7 +502,10 @@ pub fn validate_datetime(datetime: &str) -> Result<(), String> {
                     return Err(format!("{end:?} is not a date-time: {usage}"));
                 }
             }
-            if !open(a) && !open(b) && a.ends_with('Z') && b.ends_with('Z') && a > b {
+            if !open(a)
+                && !open(b)
+                && rfc3339_seconds(a).zip(rfc3339_seconds(b)).is_some_and(|(x, y)| x > y)
+            {
                 return Err(format!("the interval {text:?} ends before it starts"));
             }
             Ok(())
@@ -585,10 +588,69 @@ pub fn normalize_imagery(request: &ImageryRequest) -> Result<ImageryRequest, Str
     Ok(out)
 }
 
+/// Seconds since 1970-01-01T00:00:00Z of an RFC 3339 date-time
+/// ([`validate_datetime`]'s instants), with its fraction; `None` otherwise.
+pub fn rfc3339_seconds(text: &str) -> Option<f64> {
+    let text = text.trim();
+    if !is_instant(text) {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| text[r].parse::<i64>().ok();
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (hh, mm, ss) = (n(11..13)?, n(14..16)?, n(17..19)?);
+    // Days from the civil date (H. Hinnant's `days_from_civil`).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let mut rest = &text[19..];
+    let mut fraction = 0.0;
+    if let Some(f) = rest.strip_prefix('.') {
+        let k = f.bytes().take_while(u8::is_ascii_digit).count();
+        fraction = format!("0.{}", &f[..k]).parse::<f64>().ok()?;
+        rest = &f[k..];
+    }
+    let offset = match rest.as_bytes() {
+        [b'Z' | b'z'] => 0,
+        [sign, ..] => {
+            let h = rest[1..3].parse::<i64>().ok()?;
+            let m = rest[4..6].parse::<i64>().ok()?;
+            let o = h * 3600 + m * 60;
+            if *sign == b'-' { -o } else { o }
+        }
+        _ => return None,
+    };
+    Some((days * 86_400 + hh * 3600 + mm * 60 + ss - offset) as f64 + fraction)
+}
+
+/// Whether an item's `datetime` lies in `filter` (an instant: the same
+/// moment; an interval: within it, ends included, open ends unbounded).
+/// An item without a readable date-time matches no filter.
+pub fn datetime_matches(filter: &str, datetime: Option<&str>) -> bool {
+    let Some(at) = datetime.and_then(rfc3339_seconds) else {
+        return false;
+    };
+    let filter = filter.trim();
+    let bound = |s: &str| (!s.is_empty() && s != "..").then(|| rfc3339_seconds(s)).flatten();
+    match filter.split_once('/') {
+        None => rfc3339_seconds(filter).is_some_and(|t| (t - at).abs() < 1e-3),
+        Some((a, b)) => {
+            bound(a).is_none_or(|start| at >= start) && bound(b).is_none_or(|end| at <= end)
+        }
+    }
+}
+
 /// A STAC descriptor's `detail`, the plan's requested detail: the
 /// collection's native pixel size (`10 m native (recipe)`).
-pub fn native_detail(resolution_m: f64) -> String {
-    format!("{resolution_m} m native (recipe)")
+pub fn native_detail(resolution_m: f64, recipe: bool) -> String {
+    if recipe {
+        format!("{resolution_m} m native (recipe)")
+    } else {
+        format!("{resolution_m} m native (collection metadata)")
+    }
 }
 
 /// The composite's approximate size in pixels for `bounds` at
@@ -694,7 +756,7 @@ mod tests {
             columns: Vec::new(),
             sample_rows: Vec::new(),
             elevation: None,
-            detail: Some(native_detail(10.0)),
+            detail: Some(native_detail(10.0, true)),
             source_location: API.into(),
             network: NetworkDisclosure {
                 destination_host: "sentinel-cogs.s3.us-west-2.amazonaws.com".into(),
@@ -1032,5 +1094,17 @@ mod tests {
         ] {
             assert!(validate_datetime(bad).is_err(), "{bad}");
         }
+        assert_eq!(rfc3339_seconds("1970-01-01T00:00:00Z"), Some(0.0));
+        assert_eq!(
+            rfc3339_seconds("2026-10-21T18:32:01Z"),
+            rfc3339_seconds("2026-10-21T20:32:01+02:00")
+        );
+        assert_eq!(rfc3339_seconds("2000-03-01T00:00:00Z"), Some(951_868_800.0));
+        let at = Some("2026-08-01T10:00:00Z");
+        assert!(datetime_matches("2026-07-01T00:00:00Z/..", at));
+        assert!(datetime_matches("../2026-08-01T10:00:00Z", at));
+        assert!(!datetime_matches("2026-09-01T00:00:00Z/..", at));
+        assert!(datetime_matches("2026-08-01T10:00:00Z", at));
+        assert!(!datetime_matches("2026-07-01T00:00:00Z/..", None));
     }
 }

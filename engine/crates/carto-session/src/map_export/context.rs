@@ -450,8 +450,8 @@ fn raster_bounds(
             match &layer.kind {
                 LayerKind::Group { children } => walk(children, depth + 1, hash, control)?,
                 LayerKind::Raster { source, .. } => {
-                    if let Some(path) = source.file_path() {
-                        let reader = carto_data::RasterReader::open(path).map_err(|_| {
+                    if let Some(path) = carto_data::xyz::raster_file_path(source, None) {
+                        let reader = carto_data::RasterReader::open(&path).map_err(|_| {
                             reopen("Raster bounds cannot be verified; use a readable source")
                         })?;
                         let info = reader.info();

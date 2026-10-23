@@ -1102,6 +1102,41 @@ impl GeoTiffWriter {
     }
 }
 
+/// Write a one-band Float32 GeoTIFF of `width × height` samples (row-major
+/// from the top left) with `geo_transform` and `crs_wkt`, `nodata` its
+/// nodata value (NaN marks no data): a STAC band window as it was read
+/// (#347), raw values, nothing rescaled. Uncompressed, tiled, through the
+/// GTiff driver.
+pub fn write_float32_geotiff(
+    path: &Path,
+    width: usize,
+    height: usize,
+    geo_transform: [f64; 6],
+    crs_wkt: &str,
+    data: &[f32],
+    nodata: f32,
+) -> Result<(), DataError> {
+    if width == 0 || height == 0 || width.checked_mul(height) != Some(data.len()) {
+        return Err(DataError::Other(
+            "a Float32 GeoTIFF needs width × height samples".into(),
+        ));
+    }
+    let driver = DriverManager::get_driver_by_name("GTiff")?;
+    let options = RasterCreationOptions::from_iter(["TILED=YES", "COMPRESS=NONE"]);
+    let mut ds =
+        driver.create_with_band_type_with_options::<f32, _>(path, width, height, 1, &options)?;
+    ds.set_geo_transform(&geo_transform)?;
+    ds.set_projection(crs_wkt)?;
+    {
+        let mut band = ds.rasterband(1)?;
+        band.set_no_data_value(Some(f64::from(nodata)))?;
+        let mut buffer = Buffer::new((width, height), data.to_vec());
+        band.write((0, 0), (width, height), &mut buffer)?;
+    }
+    ds.flush_cache()?;
+    Ok(ds.close()?)
+}
+
 /// Small rasters written with GDAL's GTiff driver, for tests here and in
 /// the crates above (no binary fixtures are committed).
 #[doc(hidden)]

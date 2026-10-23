@@ -121,6 +121,20 @@ pub(crate) fn fetch(
     limit: usize,
     control: &TerrainReadControl,
 ) -> Result<Payload> {
+    fetch_with(url, range, validator, None, limit, control)
+}
+
+/// [`fetch`] with an optional `Authorization: Bearer` header (#347: a STAC
+/// asset whose host wants the plan's credential). The token goes in that
+/// header only; no diagnostic names it.
+pub(crate) fn fetch_with(
+    url: &str,
+    range: Option<(u64, usize)>,
+    validator: Option<&str>,
+    bearer: Option<&str>,
+    limit: usize,
+    control: &TerrainReadControl,
+) -> Result<Payload> {
     control.check_cancelled()?;
     if limit == 0 || limit > MAX_PAYLOAD {
         return Err(invalid(
@@ -160,6 +174,12 @@ pub(crate) fn fetch(
     if let Some(value) = validator {
         validate_etag(value)?;
         headers.push_str(&format!("If-Match: {value}\r\n"));
+    }
+    if let Some(token) = bearer {
+        if token.is_empty() || token.contains(['\r', '\n', '\0']) || token.len() > 8192 {
+            return Err(invalid("the credential cannot be sent as a header"));
+        }
+        headers.push_str(&format!("Authorization: Bearer {token}\r\n"));
     }
     let headers = CString::new(headers).map_err(|_| invalid("invalid HTTP request headers"))?;
     let mut http_status = 0;
@@ -310,8 +330,13 @@ pub(crate) fn content_range(payload: &Payload, offset: u64, length: usize) -> Re
     Ok(total)
 }
 
-pub(crate) fn probe(url: &str, control: &TerrainReadControl) -> Result<SourceRevision> {
-    let response = fetch(url, Some((0, 1)), None, 1, control)?;
+/// [`probe`] with an optional bearer token ([`fetch_with`]).
+pub(crate) fn probe_with(
+    url: &str,
+    bearer: Option<&str>,
+    control: &TerrainReadControl,
+) -> Result<SourceRevision> {
+    let response = fetch_with(url, Some((0, 1)), None, bearer, 1, control)?;
     if response.missing.is_some() {
         return Err(invalid("remote terrain source is missing"));
     }

@@ -1,0 +1,1002 @@
+//! A STAC true-colour composite (#347): `resolve_release → download →
+//! verify → clip_write → add_layer`, committed through [`super::raster_commit`].
+//!
+//! - `resolve_release`: explicit scenes are read item by item
+//!   (`/collections/{c}/items/{id}`) and, when the plan pinned their
+//!   identity from a search, each band asset's href (without query),
+//!   `file:checksum`, `file:size`, the item's `datetime` and `proj:epsg`
+//!   must still be the pinned ones, else [`AcquisitionFailure::Changed`].
+//!   Without scenes the plan's filters are searched again: items above
+//!   `max_cloud` are dropped, the rest ordered by the plan's priority
+//!   (`least_cloud`: cloud cover, then newest; `newest`: datetime) and the
+//!   first `max_scenes` kept. No scene: [`AcquisitionFailure::NoFeatures`],
+//!   nothing is added.
+//! - `download`: each band asset is probed (a HEAD through the pinned-file
+//!   client: its length and strong ETag, a 429 waited once, 401/403 sign-in)
+//!   and then only the area's window of it is read, by byte range through
+//!   the terrain range reader ([`carto_data::terrain::RemoteCog`]), revision
+//!   pinned to the probed ETag, counted against the download cap and
+//!   cancelled with the job. Each window is staged as raw Float32 values on
+//!   the composite's grid (`staging/<n>-<item>/<band>.tif`). The full
+//!   assets are never downloaded; their sizes are recorded as information.
+//! - `verify`: each staged window is one band of the grid's size, the
+//!   source file's CRS is the item's `proj:epsg`, its data type and nodata
+//!   are the declared ones, and some window holds a valid sample.
+//! - `clip_write`: values are `raw × scale + offset` (each item's declared
+//!   `raster:bands`, else the collection's); the first valid sample in scene
+//!   order wins per pixel; the display stretch (2–98 percentiles of the
+//!   composited values per band by default, or a fixed range) maps them to
+//!   8 bits, written strip by strip as an RGBA GeoTIFF whose alpha is 0
+//!   where a band has no value. Nothing else: no cloud masking, no
+//!   reflectance conversion beyond scale and offset, info assets (`scl`)
+//!   recorded and never read.
+//!
+//! The grid: the area's WGS 84 UTM zone (`terrain::processing_crs_for`) at
+//! the collection's native resolution, origin snapped to a multiple of it,
+//! the frozen lon/lat area mapped by its edges and grown outward to whole
+//! pixels, at most `MAX_COMPOSITE_PIXELS`.
+
+use std::path::{Path, PathBuf};
+
+use carto_catalog::{
+    AOI_WINDOW, AcquisitionPlan, BandRef, Completeness, CompositeGrid, DatasetDescriptor,
+    DisplayStretch, FIRST_VALID_RULE, GeographicBounds, ImageryDelivered, ImageryRequest,
+    MAX_COMPOSITE_PIXELS, MAX_MOSAIC_SCENES, ResolvedAsset, SceneRecord, ScenePriority,
+    ServiceEndpoint, StacCollection, Stage,
+};
+use carto_core::{Bbox, RasterStyle, Resampling};
+use carto_data::terrain::RemoteCog;
+use carto_terrain::TerrainReadError;
+use serde_json::{Map, Value};
+
+use super::pinned_files::Client;
+use super::raster_commit::{RasterDelivered, RasterRunner};
+use super::runner::{StageContext, without_query};
+use super::AcquisitionFailure;
+use crate::SessionError;
+use crate::catalog_service::ServiceFault;
+use crate::stac::{ItemSearch, StacClient, item_asset_href, item_band, scene_candidate};
+use crate::terrain::TerrainReadControl;
+
+type Object = Map<String, Value>;
+
+/// Rows of the composite processed at once.
+const STRIP_ROWS: usize = 256;
+
+pub(crate) struct StacImageryRunner;
+
+fn verify(reason: impl Into<String>) -> SessionError {
+    AcquisitionFailure::Verify {
+        reason: reason.into(),
+    }
+    .into()
+}
+
+/// A service fault during the job as the job reports it.
+fn fault(error: ServiceFault, credential: &carto_catalog::CredentialRef) -> SessionError {
+    match error {
+        ServiceFault::Session(e) => e,
+        ServiceFault::SignIn => AcquisitionFailure::AuthRequired {
+            credential: credential.clone(),
+            reason: super::AuthReason::Refused,
+        }
+        .into(),
+        ServiceFault::Status { status, location } => AcquisitionFailure::Transport {
+            status: Some(status),
+            message: format!("{location}: unexpected response"),
+        }
+        .into(),
+        ServiceFault::Exception { code, text, .. } => AcquisitionFailure::Transport {
+            status: None,
+            message: format!("service exception {code}: {text}"),
+        }
+        .into(),
+        ServiceFault::Malformed { location, what } => {
+            verify(format!("{location}: {what}"))
+        }
+        ServiceFault::Unsupported(message) => verify(message),
+    }
+}
+
+/// One scene of the mosaic, with what the job reads of it.
+struct Scene {
+    record: SceneRecord,
+    item: Object,
+}
+
+/// One band window, staged.
+struct Window {
+    path: PathBuf,
+    scene: usize,
+    channel: usize,
+    scale: f64,
+    offset: f64,
+    nodata: Option<f64>,
+    data_type: String,
+}
+
+/// The composite's grid.
+#[derive(Debug, Clone)]
+struct Grid {
+    crs: String,
+    resolution: f64,
+    origin: [f64; 2],
+    width: usize,
+    height: usize,
+    lonlat: GeographicBounds,
+}
+
+impl Grid {
+    fn extent(&self) -> Bbox {
+        Bbox::new(
+            self.origin[0],
+            self.origin[1] - self.height as f64 * self.resolution,
+            self.origin[0] + self.width as f64 * self.resolution,
+            self.origin[1],
+        )
+    }
+
+    fn geo_transform(&self) -> [f64; 6] {
+        [
+            self.origin[0],
+            self.resolution,
+            0.0,
+            self.origin[1],
+            0.0,
+            -self.resolution,
+        ]
+    }
+}
+
+/// The grid of `plan`'s area at `resolution` metres: see the module docs.
+fn composite_grid(area: &GeographicBounds, resolution: f64) -> Result<Grid, SessionError> {
+    let crs = super::terrain::processing_crs_for(area).ok_or_else(|| {
+        verify("no projected metric CRS suits this area for a composite")
+    })?;
+    let extent = carto_data::layer_window(
+        Bbox::new(area.west, area.south, area.east, area.north),
+        &crs,
+        carto_catalog::AREA_CRS,
+    )
+    .filter(Bbox::is_valid)
+    .ok_or_else(|| verify(format!("the area could not be mapped into {crs}")))?;
+    let min_x = (extent.min_x / resolution).floor() * resolution;
+    let max_x = (extent.max_x / resolution).ceil() * resolution;
+    let min_y = (extent.min_y / resolution).floor() * resolution;
+    let max_y = (extent.max_y / resolution).ceil() * resolution;
+    let width = ((max_x - min_x) / resolution).round() as usize;
+    let height = ((max_y - min_y) / resolution).round() as usize;
+    if width == 0 || height == 0 {
+        return Err(verify("the area is smaller than one pixel"));
+    }
+    let pixels = (width as u64).saturating_mul(height as u64);
+    if pixels > MAX_COMPOSITE_PIXELS {
+        return Err(AcquisitionFailure::SizeCap {
+            bytes: pixels.saturating_mul(4),
+            cap: MAX_COMPOSITE_PIXELS * 4,
+        }
+        .into());
+    }
+    let snapped = Bbox::new(min_x, min_y, max_x, max_y);
+    let lonlat = carto_data::layer_window(snapped, carto_catalog::AREA_CRS, &crs)
+        .map(GeographicBounds::from_bbox)
+        .unwrap_or(*area);
+    Ok(Grid {
+        crs,
+        resolution,
+        origin: [min_x, max_y],
+        width,
+        height,
+        lonlat,
+    })
+}
+
+fn text(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// The scene record of `item`: what the snapshot lists of it.
+fn record_of(item: &Object, collection: &StacCollection) -> Result<SceneRecord, SessionError> {
+    let candidate = scene_candidate(item, collection).map_err(|e| verify(e.to_string()))?;
+    if let Some(problem) = &candidate.problem {
+        return Err(verify(format!("item {}: {problem}", candidate.item_id)));
+    }
+    let processing_level = item
+        .get("properties")
+        .and_then(|p| {
+            text(p.get("processing:level"))
+                .or_else(|| text(p.get("s2:processing_baseline")).map(|b| format!("baseline {b}")))
+        })
+        .or_else(|| collection.processing_level.clone());
+    Ok(SceneRecord {
+        item_id: candidate.item_id,
+        collection: candidate.collection,
+        datetime: candidate.datetime,
+        cloud_cover: candidate.cloud_cover,
+        processing_level,
+        epsg: candidate.epsg,
+        assets: candidate.assets,
+    })
+}
+
+/// Why `now` differs from the `pinned` identity of the same item.
+fn changed_from(pinned: &SceneRecord, now: &SceneRecord) -> Option<String> {
+    if pinned.datetime != now.datetime {
+        return Some(format!(
+            "its datetime is {} (was {})",
+            now.datetime.as_deref().unwrap_or("none"),
+            pinned.datetime.as_deref().unwrap_or("none")
+        ));
+    }
+    if pinned.epsg != now.epsg {
+        return Some("its CRS (proj:epsg) changed".into());
+    }
+    for asset in pinned.assets.iter().filter(|a| a.role != "info") {
+        let Some(current) = now.assets.iter().find(|a| a.role == asset.role) else {
+            return Some(format!("its {} band is gone", asset.role));
+        };
+        if current.href != asset.href {
+            return Some(format!("its {} band moved to {}", asset.role, current.href));
+        }
+        if current.published_checksum != asset.published_checksum {
+            return Some(format!("its {} band's file:checksum changed", asset.role));
+        }
+        if current.published_size != asset.published_size {
+            return Some(format!("its {} band's file:size changed", asset.role));
+        }
+    }
+    None
+}
+
+/// The plan's imagery request (a STAC plan always has one).
+fn imagery(plan: &AcquisitionPlan) -> ImageryRequest {
+    plan.service_options
+        .as_ref()
+        .and_then(|o| o.imagery.clone())
+        .unwrap_or_default()
+}
+
+/// `resolve_release`: the scenes, in mosaic order, and the documents read.
+fn resolve_scenes(
+    plan: &AcquisitionPlan,
+    endpoint: &ServiceEndpoint,
+    collection: &StacCollection,
+    cx: &mut StageContext<'_>,
+) -> Result<(Vec<Scene>, Vec<ResolvedAsset>, String), SessionError> {
+    let request = imagery(plan);
+    let credential = plan.credential.clone();
+    let client_rules = Client {
+        credential: &plan.credential,
+    };
+    let job_cx: &StageContext<'_> = cx;
+    let mut requests = 0u64;
+    let mut fetch = |url: &str, limit: usize| -> Result<carto_data::http::HttpResponse, SessionError> {
+        requests += 1;
+        let _ = requests;
+        let http = carto_data::http::HttpRequest {
+            url,
+            range: None,
+            if_match: None,
+            bearer: None,
+            limit,
+            timeout: job_cx.limits().request_timeout,
+        };
+        client_rules.send_same_origin(job_cx, http)
+    };
+    let mut client = StacClient::new(&endpoint.service_url, collection.mode, &mut fetch);
+    let mut scenes = Vec::new();
+    let rule;
+    if request.scenes.is_empty() {
+        let mut search = ItemSearch::new(&collection.collection_id, plan.area.bounds);
+        search.datetime = request.datetime.clone();
+        let traversal = client.search(&search).map_err(|e| fault(e, &credential))?;
+        let mut found: Vec<Scene> = Vec::new();
+        for item in traversal.items {
+            let Ok(record) = record_of(&item, collection) else {
+                continue;
+            };
+            if let (Some(max), Some(cloud)) = (request.max_cloud, record.cloud_cover)
+                && cloud > max
+            {
+                continue;
+            }
+            if request.max_cloud.is_some() && record.cloud_cover.is_none() {
+                continue;
+            }
+            found.push(Scene { record, item });
+        }
+        let newest = |a: &Scene, b: &Scene| {
+            let t = |s: &Scene| {
+                s.record
+                    .datetime
+                    .as_deref()
+                    .and_then(carto_catalog::rfc3339_seconds)
+                    .unwrap_or(f64::MIN)
+            };
+            t(b).total_cmp(&t(a)).then_with(|| a.record.item_id.cmp(&b.record.item_id))
+        };
+        match request.priority {
+            ScenePriority::Newest => found.sort_by(newest),
+            ScenePriority::LeastCloud => found.sort_by(|a, b| {
+                let c = |s: &Scene| s.record.cloud_cover.unwrap_or(f64::MAX);
+                c(a).total_cmp(&c(b)).then_with(|| newest(a, b))
+            }),
+        }
+        let keep = request
+            .max_scenes
+            .unwrap_or(1)
+            .clamp(1, MAX_MOSAIC_SCENES) as usize;
+        found.truncate(keep);
+        rule = format!(
+            "searched {} over the area{}{}, ordered {} and kept the first {}",
+            collection.collection_id,
+            request
+                .datetime
+                .as_deref()
+                .map(|d| format!(" for {d}"))
+                .unwrap_or_default(),
+            request
+                .max_cloud
+                .map(|c| format!(" with at most {c}% cloud"))
+                .unwrap_or_default(),
+            match request.priority {
+                ScenePriority::LeastCloud => "least cloud first, then newest",
+                ScenePriority::Newest => "newest first",
+            },
+            keep
+        );
+        scenes = found;
+    } else {
+        for (i, id) in request.scenes.iter().enumerate() {
+            let item = client
+                .item(&collection.collection_id, id)
+                .map_err(|e| match e {
+                    ServiceFault::Status { status: 404, .. } => AcquisitionFailure::Changed {
+                        location: format!("item {id} of {}", collection.collection_id),
+                    }
+                    .into(),
+                    other => fault(other, &credential),
+                })?;
+            let record = record_of(&item, collection)?;
+            if record.item_id != *id {
+                return Err(verify(format!("asked for item {id}, the API answered {}", record.item_id)));
+            }
+            if let Some(pinned) = request
+                .selection
+                .as_ref()
+                .and_then(|s| s.scenes.get(i))
+                && let Some(why) = changed_from(pinned, &record)
+            {
+                return Err(AcquisitionFailure::Changed {
+                    location: format!("item {id} ({why}); search again"),
+                }
+                .into());
+            }
+            scenes.push(Scene { record, item });
+        }
+        rule = format!(
+            "the {} scene(s) chosen, in the order given",
+            request.scenes.len()
+        );
+    }
+    let documents = std::mem::take(&mut client.documents);
+    drop(client);
+    if scenes.is_empty() {
+        return Err(AcquisitionFailure::NoFeatures.into());
+    }
+    Ok((scenes, documents, rule))
+}
+
+/// The band facts the job applies to `scene`'s `channel`: the item's own
+/// `raster:bands` when it declares them, else the collection's.
+fn band_facts(scene: &Scene, band: &BandRef) -> (f64, f64, Option<f64>, String) {
+    let own = item_band(&scene.item, &band.asset_key, band.band_index);
+    let scale = own.as_ref().and_then(|b| b.scale).unwrap_or(band.scale);
+    let offset = own.as_ref().and_then(|b| b.offset).unwrap_or(band.offset);
+    let nodata = own.as_ref().and_then(|b| b.nodata).or(band.nodata);
+    let data_type = own
+        .and_then(|b| b.data_type)
+        .unwrap_or_else(|| band.data_type.clone());
+    (scale, offset, nodata, data_type)
+}
+
+/// GDAL's name of a STAC `data_type`.
+fn gdal_type(data_type: &str) -> Option<&'static str> {
+    Some(match data_type {
+        "uint8" => "Byte",
+        "int8" => "Int8",
+        "uint16" => "UInt16",
+        "int16" => "Int16",
+        "uint32" => "UInt32",
+        "int32" => "Int32",
+        "float32" => "Float32",
+        "float64" => "Float64",
+        _ => return None,
+    })
+}
+
+/// A terrain read error during `download` as the job reports it.
+fn read_error(error: TerrainReadError, location: &str, cx: &StageContext<'_>) -> SessionError {
+    match error {
+        TerrainReadError::Cancelled => SessionError::Cancelled,
+        _ if cx.cancelled() => SessionError::Cancelled,
+        TerrainReadError::BudgetExceeded { requested, .. } => AcquisitionFailure::SizeCap {
+            bytes: requested,
+            cap: cx.limits().max_download_bytes,
+        }
+        .into(),
+        TerrainReadError::SourceChanged(_) => AcquisitionFailure::Changed {
+            location: location.to_string(),
+        }
+        .into(),
+        TerrainReadError::Io(message) => {
+            let status = message
+                .rsplit("HTTP ")
+                .next()
+                .and_then(|s| s.trim_end_matches(')').parse::<u16>().ok());
+            match status {
+                Some(401 | 403) => AcquisitionFailure::AuthRequired {
+                    credential: carto_catalog::CredentialRef::None,
+                    reason: super::AuthReason::Refused,
+                }
+                .into(),
+                Some(429) => AcquisitionFailure::Throttled {
+                    retry_after_s: None,
+                }
+                .into(),
+                _ => AcquisitionFailure::Transport {
+                    status,
+                    message: format!("{location}: the byte-range read failed"),
+                }
+                .into(),
+            }
+        }
+        other => AcquisitionFailure::Transport {
+            status: None,
+            message: format!("{location}: {other}"),
+        }
+        .into(),
+    }
+}
+
+impl RasterRunner for StacImageryRunner {
+    fn stages(&self) -> &'static [Stage] {
+        &[
+            Stage::ResolveRelease,
+            Stage::Download,
+            Stage::Verify,
+            Stage::ClipWrite,
+            Stage::AddLayer,
+        ]
+    }
+
+    fn run(
+        &self,
+        plan: &AcquisitionPlan,
+        descriptor: &DatasetDescriptor,
+        cx: &mut StageContext<'_>,
+    ) -> Result<RasterDelivered, SessionError> {
+        let endpoint = descriptor
+            .service
+            .as_ref()
+            .ok_or_else(|| verify("not a service dataset"))?;
+        let collection = endpoint
+            .stac
+            .as_ref()
+            .ok_or_else(|| verify("not a STAC imagery dataset"))?;
+        let request = imagery(plan);
+
+        cx.enter(Stage::ResolveRelease)?;
+        let (scenes, mut assets, rule) = resolve_scenes(plan, endpoint, collection, cx)?;
+        cx.bytes(assets.len() as u64, None)?;
+        let grid = composite_grid(&plan.area.bounds, collection.resolution_m)?;
+
+        cx.enter(Stage::Download)?;
+        let client = Client {
+            credential: &plan.credential,
+        };
+        let bands = [&collection.red, &collection.green, &collection.blue];
+        let total_assets = (scenes.len() * bands.len()) as u64;
+        // Byte budget of the range reader: the job's download cap.
+        let budget = cx.limits().max_download_bytes.clamp(1, 2 * 1024 * 1024 * 1024);
+        let control = TerrainReadControl::with_cancellation(budget, cx.cancel_flag().clone())?;
+        let mut windows: Vec<Window> = Vec::new();
+        let mut full_bytes: Option<u64> = Some(0);
+        let mut read_bytes = 0u64;
+        let mut sources: Vec<(usize, usize, carto_data::raster_crop::GridFacts)> = Vec::new();
+        let (w, h) = (grid.width, grid.height);
+        let crs_wkt = carto_data::crs_wkt(&grid.crs)?;
+        for (s, scene) in scenes.iter().enumerate() {
+            let dir = cx
+                .staging()
+                .join(format!("{s:02}-{}", safe(&scene.record.item_id)));
+            std::fs::create_dir_all(&dir).map_err(|error| SessionError::Write {
+                path: dir.clone(),
+                error,
+            })?;
+            for (c, band) in bands.iter().enumerate() {
+                if cx.cancelled() {
+                    return Err(SessionError::Cancelled);
+                }
+                let href = item_asset_href(&scene.item, &band.asset_key).ok_or_else(|| {
+                    verify(format!(
+                        "item {} has no {} asset",
+                        scene.record.item_id, band.asset_key
+                    ))
+                })?;
+                let location = without_query(&href);
+                let probe = client.probe_capped(cx, &href, None)?;
+                let length = probe.length.ok_or_else(|| AcquisitionFailure::Transport {
+                    status: None,
+                    message: format!("{location}: the server did not say how long the file is"),
+                })?;
+                let etag = super::pinned_files::strong(probe.etag.as_deref()).ok_or_else(|| {
+                    verify(format!(
+                        "{location} has no strong ETag, so a window of it cannot be read \
+                         consistently"
+                    ))
+                })?;
+                full_bytes = full_bytes.map(|t| t + length);
+                let cog = RemoteCog::open_probed(
+                    &href,
+                    etag,
+                    length,
+                    probe.last_modified.as_deref(),
+                    cx.bearer_for(&href),
+                    &control,
+                )
+                .map_err(|e| read_error(e, &location, cx))?;
+                let reader = carto_data::RasterReader::open(Path::new(&cog.vsi_path));
+                let reader = match reader {
+                    Ok(r) => r,
+                    Err(e) => {
+                        cog.check().map_err(|e| read_error(e, &location, cx))?;
+                        if cx.cancelled() {
+                            return Err(SessionError::Cancelled);
+                        }
+                        return Err(verify(format!("{location} is not a readable GeoTIFF: {e}")));
+                    }
+                };
+                let window = reader.read_window(
+                    &grid.crs,
+                    grid.extent(),
+                    w,
+                    h,
+                    &[band.band_index],
+                    Resampling::Nearest,
+                    true,
+                );
+                cog.check().map_err(|e| read_error(e, &location, cx))?;
+                if cx.cancelled() {
+                    return Err(SessionError::Cancelled);
+                }
+                let window = window
+                    .map_err(|e| verify(format!("{location}: the window could not be read: {e}")))?;
+                let values = window.bands.into_iter().next().unwrap_or_default();
+                let path = dir.join(format!("{}.tif", safe(&band.asset_key)));
+                carto_data::write_float32_geotiff(
+                    &path,
+                    w,
+                    h,
+                    grid.geo_transform(),
+                    &crs_wkt,
+                    &values,
+                    f32::NAN,
+                )?;
+                let (scale, offset, nodata, data_type) = band_facts(scene, band);
+                // The source file's own facts (from its header, already
+                // read): what verify compares with the item.
+                let facts = carto_data::raster_crop::grid_facts(Path::new(&cog.vsi_path))
+                    .map_err(|e| verify(format!("{location}: {e}")))?;
+                sources.push((s, c, facts));
+                let bytes = cog.bytes_read();
+                read_bytes += bytes;
+                let sha256 = cog
+                    .whole_sha256(256 * 1024)
+                    .map_err(|e| read_error(e, &location, cx))?
+                    .filter(|_| cog.bytes_read() == bytes);
+                assets.push(ResolvedAsset {
+                    location: location.clone(),
+                    bytes: Some(bytes),
+                    sha256,
+                    etag: Some(etag.to_string()),
+                    last_modified: probe.last_modified.clone(),
+                    bbox: None,
+                    pinned: None,
+                    published_checksum: scene
+                        .record
+                        .assets
+                        .iter()
+                        .find(|a| a.key == band.asset_key)
+                        .and_then(|a| a.published_checksum.clone()),
+                });
+                drop(reader);
+                drop(cog);
+                windows.push(Window {
+                    path,
+                    scene: s,
+                    channel: c,
+                    scale,
+                    offset,
+                    nodata,
+                    data_type,
+                });
+                cx.set_progress_offset(read_bytes, None);
+                cx.bytes(0, None)?;
+            }
+        }
+        if read_bytes > cx.limits().max_download_bytes {
+            return Err(AcquisitionFailure::SizeCap {
+                bytes: read_bytes,
+                cap: cx.limits().max_download_bytes,
+            }
+            .into());
+        }
+
+        cx.enter(Stage::Verify)?;
+        cx.bytes(0, Some(total_assets))?;
+        let mut any_valid = false;
+        for (i, (window, (s, c, facts))) in windows.iter().zip(&sources).enumerate() {
+            let scene = &scenes[*s];
+            let band = bands[*c];
+            let name = format!("item {} band {}", scene.record.item_id, band.asset_key);
+            let staged = carto_data::raster_crop::grid_facts(&window.path)
+                .map_err(|e| verify(format!("{name}: the staged window is unreadable: {e}")))?;
+            let info = carto_data::raster_info(&window.path)
+                .map_err(|e| verify(format!("{name}: {e}")))?;
+            if staged.bands != 1 || info.width != w || info.height != h {
+                return Err(verify(format!(
+                    "{name}: the staged window is not one band of {w} × {h}"
+                )));
+            }
+            if facts.epsg.is_none() || facts.epsg != scene.record.epsg {
+                return Err(verify(format!(
+                    "{name}: the file's CRS ({}) is not the item's proj:epsg ({})",
+                    facts
+                        .epsg
+                        .map_or_else(|| "unknown".to_string(), |e| format!("EPSG:{e}")),
+                    scene
+                        .record
+                        .epsg
+                        .map_or_else(|| "unknown".to_string(), |e| format!("EPSG:{e}"))
+                )));
+            }
+            if let Some(expected) = gdal_type(&window.data_type)
+                && facts.band_type.as_deref() != Some(expected)
+            {
+                return Err(verify(format!(
+                    "{name}: the file is {} but the item declares {}",
+                    facts.band_type.as_deref().unwrap_or("unknown"),
+                    window.data_type
+                )));
+            }
+            let reader = carto_data::RasterReader::open(&window.path)?;
+            let read = reader.read_window(
+                &grid.crs,
+                grid.extent(),
+                w,
+                h,
+                &[1],
+                Resampling::Nearest,
+                true,
+            )?;
+            let values = &read.bands[0];
+            let valid = values
+                .iter()
+                .any(|v| v.is_finite() && window.nodata.is_none_or(|n| f64::from(*v) != n));
+            any_valid |= valid;
+            cx.bytes(i as u64 + 1, Some(total_assets))?;
+        }
+        if !any_valid {
+            return Err(verify(
+                "no scene has a valid sample in the area (every window is nodata)",
+            ));
+        }
+
+        cx.enter(Stage::ClipWrite)?;
+        let out = cx.staging().join("composite.tif");
+        let applied = composite(&grid, &windows, scenes.len(), &request.stretch, &out, cx)?;
+        let records: Vec<SceneRecord> = scenes.iter().map(|s| s.record.clone()).collect();
+        let stretch_text = match request.stretch {
+            DisplayStretch::Percentile { low, high } => format!(
+                "stretched each band from its {low}th to {high}th percentile of the composited \
+                 values: red {:.4}–{:.4}, green {:.4}–{:.4}, blue {:.4}–{:.4}",
+                applied[0][0], applied[0][1], applied[1][0], applied[1][1], applied[2][0],
+                applied[2][1]
+            ),
+            DisplayStretch::Fixed { min, max } => {
+                format!("stretched every band from {min} to {max}")
+            }
+        };
+        let scale_text = windows
+            .iter()
+            .filter(|w| w.channel == 0)
+            .map(|w| {
+                format!(
+                    "{} × {} + {}",
+                    scenes[w.scene].record.item_id, w.scale, w.offset
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        let full = match full_bytes {
+            Some(n) => format!("{n} bytes"),
+            None => "an unknown number of bytes".into(),
+        };
+        let transformations = vec![
+            format!("{rule}: {}", records.iter().map(|r| r.item_id.as_str()).collect::<Vec<_>>().join(", ")),
+            format!(
+                "AOI-local windows of each band; full assets were not downloaded ({read_bytes} \
+                 bytes read of {full})"
+            ),
+            format!(
+                "values are raw × scale + offset as each item declares ({scale_text}); no cloud \
+                 masking and no reflectance conversion beyond that"
+            ),
+            if records.len() > 1 {
+                format!(
+                    "a composite of {} scenes, not one observation: {FIRST_VALID_RULE}",
+                    records.len()
+                )
+            } else {
+                "one scene".to_string()
+            },
+            stretch_text,
+            format!(
+                "resampled (nearest) onto {} at {} m from ({}, {}), {} × {} pixels; alpha 0 \
+                 where a band has no value",
+                grid.crs, grid.resolution, grid.origin[0], grid.origin[1], w, h
+            ),
+        ];
+        let delivered_detail = format!(
+            "{} m pixels in {}, {}×{}",
+            grid.resolution, grid.crs, grid.width, grid.height
+        );
+        Ok(RasterDelivered {
+            geotiff: out,
+            bands: 4,
+            assets,
+            delivered_detail: Some(delivered_detail),
+            delivered_area: grid.lonlat,
+            transformations,
+            completeness: Completeness::Complete,
+            style: RasterStyle::default_for(4, Some(4)),
+            imagery: Some(ImageryDelivered {
+                scenes: records,
+                priority: request.priority,
+                rule: FIRST_VALID_RULE.into(),
+                stretch: request.stretch,
+                stretch_applied: applied,
+                grid: CompositeGrid {
+                    crs: grid.crs.clone(),
+                    resolution_m: grid.resolution,
+                    origin: grid.origin,
+                    width: grid.width as u64,
+                    height: grid.height as u64,
+                    lonlat: grid.lonlat,
+                },
+                materialisation: AOI_WINDOW.into(),
+            }),
+        })
+    }
+}
+
+/// `name` reduced to `[A-Za-z0-9._-]`, for a staging path.
+fn safe(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(80)
+        .collect();
+    let s = s.trim_start_matches('.').to_string();
+    if s.is_empty() { "x".into() } else { s }
+}
+
+
+/// Read rows `y..y + rows` of a staged window, physical values (NaN where
+/// no data).
+fn window_rows(
+    window: &Window,
+    grid: &Grid,
+    y: usize,
+    rows: usize,
+) -> Result<Vec<f32>, SessionError> {
+    let reader = carto_data::RasterReader::open(&window.path)?;
+    let top = grid.origin[1] - y as f64 * grid.resolution;
+    let extent = Bbox::new(
+        grid.origin[0],
+        top - rows as f64 * grid.resolution,
+        grid.origin[0] + grid.width as f64 * grid.resolution,
+        top,
+    );
+    let read = reader.read_window(
+        &grid.crs,
+        extent,
+        grid.width,
+        rows,
+        &[1],
+        Resampling::Nearest,
+        true,
+    )?;
+    let mut values = read.bands.into_iter().next().unwrap_or_default();
+    for v in &mut values {
+        if !v.is_finite() || window.nodata.is_some_and(|n| f64::from(*v) == n) {
+            *v = f32::NAN;
+        } else {
+            *v = (f64::from(*v) * window.scale + window.offset) as f32;
+        }
+    }
+    Ok(values)
+}
+
+/// Rows `y..y + rows` of the mosaic, per channel: the first valid sample
+/// in scene order.
+fn mosaic_rows(
+    grid: &Grid,
+    windows: &[Window],
+    scenes: usize,
+    y: usize,
+    rows: usize,
+) -> Result<[Vec<f32>; 3], SessionError> {
+    let cells = grid.width * rows;
+    let mut out = [
+        vec![f32::NAN; cells],
+        vec![f32::NAN; cells],
+        vec![f32::NAN; cells],
+    ];
+    for scene in 0..scenes {
+        for (c, channel) in out.iter_mut().enumerate() {
+            let Some(window) = windows.iter().find(|w| w.scene == scene && w.channel == c) else {
+                continue;
+            };
+            let values = window_rows(window, grid, y, rows)?;
+            for (o, v) in channel.iter_mut().zip(values) {
+                if o.is_nan() && v.is_finite() {
+                    *o = v;
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The value at percentile `p` (0–100) of a histogram of `bins` buckets
+/// over `[lo, hi]` holding `count` values.
+fn percentile(hist: &[u64], lo: f64, hi: f64, count: u64, p: f64) -> f64 {
+    if count == 0 || hi <= lo {
+        return lo;
+    }
+    let target = ((p / 100.0) * count as f64).clamp(0.0, count as f64);
+    let width = (hi - lo) / hist.len() as f64;
+    let mut seen = 0u64;
+    for (i, n) in hist.iter().enumerate() {
+        if *n > 0 && (seen + n) as f64 >= target {
+            let within = if *n == 0 {
+                0.0
+            } else {
+                (target - seen as f64) / *n as f64
+            };
+            return lo + (i as f64 + within.clamp(0.0, 1.0)) * width;
+        }
+        seen += n;
+    }
+    hi
+}
+
+/// Write the RGBA composite to `out`; returns the per-band range used.
+fn composite(
+    grid: &Grid,
+    windows: &[Window],
+    scenes: usize,
+    stretch: &DisplayStretch,
+    out: &Path,
+    cx: &mut StageContext<'_>,
+) -> Result<[[f64; 2]; 3], SessionError> {
+    let strips = grid.height.div_ceil(STRIP_ROWS);
+    // The range per band: fixed, or two passes over the strips (min/max,
+    // then a histogram), never the whole raster in memory.
+    let applied: [[f64; 2]; 3] = match *stretch {
+        DisplayStretch::Fixed { min, max } => [[min, max]; 3],
+        DisplayStretch::Percentile { low, high } => {
+            let mut range = [[f64::INFINITY, f64::NEG_INFINITY]; 3];
+            for strip in 0..strips {
+                let y = strip * STRIP_ROWS;
+                let rows = STRIP_ROWS.min(grid.height - y);
+                let m = mosaic_rows(grid, windows, scenes, y, rows)?;
+                for (c, values) in m.iter().enumerate() {
+                    for v in values.iter().filter(|v| v.is_finite()) {
+                        range[c][0] = range[c][0].min(f64::from(*v));
+                        range[c][1] = range[c][1].max(f64::from(*v));
+                    }
+                }
+                if cx.cancelled() {
+                    return Err(SessionError::Cancelled);
+                }
+            }
+            const BINS: usize = 4096;
+            let mut hist = [vec![0u64; BINS], vec![0u64; BINS], vec![0u64; BINS]];
+            let mut counts = [0u64; 3];
+            for strip in 0..strips {
+                let y = strip * STRIP_ROWS;
+                let rows = STRIP_ROWS.min(grid.height - y);
+                let m = mosaic_rows(grid, windows, scenes, y, rows)?;
+                for (c, values) in m.iter().enumerate() {
+                    let [lo, hi] = range[c];
+                    for v in values.iter().filter(|v| v.is_finite()) {
+                        let t = if hi > lo {
+                            ((f64::from(*v) - lo) / (hi - lo) * BINS as f64) as usize
+                        } else {
+                            0
+                        };
+                        hist[c][t.min(BINS - 1)] += 1;
+                        counts[c] += 1;
+                    }
+                }
+                if cx.cancelled() {
+                    return Err(SessionError::Cancelled);
+                }
+            }
+            let mut applied = [[0.0; 2]; 3];
+            for c in 0..3 {
+                let [lo, hi] = range[c];
+                if counts[c] == 0 {
+                    applied[c] = [0.0, 1.0];
+                    continue;
+                }
+                let a = percentile(&hist[c], lo, hi, counts[c], low);
+                let b = percentile(&hist[c], lo, hi, counts[c], high);
+                applied[c] = if b > a { [a, b] } else { [lo, hi.max(lo + 1e-9)] };
+            }
+            applied
+        }
+    };
+    let crs_wkt = carto_data::crs_wkt(&grid.crs)?;
+    let layout = carto_data::GeoTiffLayout {
+        width: grid.width as u32,
+        height: grid.height as u32,
+        alpha: true,
+        bits: 8,
+        compression: carto_data::TiffCompression::Deflate,
+    };
+    let mut writer =
+        carto_data::GeoTiffWriter::create(out, layout, grid.geo_transform(), &crs_wkt, 72.0)?;
+    cx.bytes(0, Some(strips as u64))?;
+    for strip in 0..strips {
+        let y = strip * STRIP_ROWS;
+        let rows = STRIP_ROWS.min(grid.height - y);
+        let m = mosaic_rows(grid, windows, scenes, y, rows)?;
+        let mut rgba = vec![0u8; grid.width * rows * 4];
+        for i in 0..grid.width * rows {
+            let mut all = true;
+            for c in 0..3 {
+                let v = m[c][i];
+                if !v.is_finite() {
+                    all = false;
+                    continue;
+                }
+                let [lo, hi] = applied[c];
+                let t = ((f64::from(v) - lo) / (hi - lo)).clamp(0.0, 1.0);
+                rgba[i * 4 + c] = (t * 255.0).round() as u8;
+            }
+            rgba[i * 4 + 3] = if all { 255 } else { 0 };
+            if !all {
+                rgba[i * 4] = 0;
+                rgba[i * 4 + 1] = 0;
+                rgba[i * 4 + 2] = 0;
+            }
+        }
+        writer.write_strip(y as u32, rows as u32, &rgba)?;
+        cx.bytes(strip as u64 + 1, Some(strips as u64))?;
+    }
+    writer.finish()?;
+    Ok(applied)
+}

@@ -448,6 +448,10 @@ fn data_readiness(
                 None,
                 vec![path_or_url.clone()],
             ),
+            // A managed composite (#347) is a package file.
+            RasterSource::File {
+                managed: Some(_), ..
+            } => ("raster", OfflineState::Offline, None, Vec::new()),
             RasterSource::File { path, .. } => (
                 "raster",
                 OfflineState::Offline,

@@ -20,6 +20,11 @@ static OBJECTS: LazyLock<Mutex<HashMap<String, Weak<RemoteObject>>>> =
 pub(crate) struct RemoteObject {
     pub path: String,
     url: String,
+    /// Sent as `Authorization: Bearer` with every range (#347); never in
+    /// `path` or any error.
+    bearer: Option<String>,
+    /// Bytes of every range fetched for this object (#347's byte count).
+    fetched: AtomicU64,
     pub revision: SourceRevision,
     control: TerrainReadControl,
     cache: Mutex<VecDeque<(u64, Arc<http::Payload>)>>,
@@ -31,26 +36,43 @@ impl RemoteObject {
         expected: Option<&SourceRevision>,
         control: &TerrainReadControl,
     ) -> Result<Arc<Self>> {
+        Self::pin_with(url, expected, None, control)
+    }
+    /// [`pin`](Self::pin) whose ranges carry `bearer` (#347).
+    pub fn pin_with(
+        url: String,
+        expected: Option<&SourceRevision>,
+        bearer: Option<String>,
+        control: &TerrainReadControl,
+    ) -> Result<Arc<Self>> {
         install()?;
-        let revision = http::probe(&url, control)?;
+        let revision = http::probe_with(&url, bearer.as_deref(), control)?;
         if expected.is_some_and(|v| v != &revision) {
             return Err(TerrainReadError::SourceChanged(
                 "remote source does not match its recorded revision".into(),
             ));
         }
-        Ok(Self::from_revision(url, revision, control))
+        Ok(Self::from_revision(url, revision, bearer, control))
     }
     pub fn rebind(&self, control: &TerrainReadControl) -> Arc<Self> {
-        Self::from_revision(self.url.clone(), self.revision.clone(), control)
+        Self::from_revision(
+            self.url.clone(),
+            self.revision.clone(),
+            self.bearer.clone(),
+            control,
+        )
     }
     fn from_revision(
         url: String,
         revision: SourceRevision,
+        bearer: Option<String>,
         control: &TerrainReadControl,
     ) -> Arc<Self> {
         let object = Arc::new(Self {
             path: format!("{PREFIX}{}.tif", NEXT.fetch_add(1, Ordering::Relaxed)),
             url,
+            bearer,
+            fetched: AtomicU64::new(0),
             revision,
             control: control.clone(),
             cache: Mutex::default(),
@@ -125,10 +147,11 @@ impl RemoteObject {
         else {
             unreachable!()
         };
-        let payload = http::fetch(
+        let payload = http::fetch_with(
             &self.url,
             Some((offset, length)),
             Some(etag),
+            self.bearer.as_deref(),
             length,
             &self.control,
         )?;
@@ -143,12 +166,37 @@ impl RemoteObject {
                 "remote range validator or length changed; refresh the source".into(),
             ));
         }
+        self.fetched
+            .fetch_add(payload.bytes.len() as u64, Ordering::Relaxed);
         let payload = Arc::new(payload);
         self.cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push_front((offset, payload.clone()));
         Ok(payload)
+    }
+    /// Bytes fetched so far, every range counted once per transfer.
+    pub fn fetched_bytes(&self) -> u64 {
+        self.fetched.load(Ordering::Relaxed)
+    }
+    /// Pin an object whose revision was already probed (a HEAD): no request.
+    pub fn from_probed(
+        url: String,
+        revision: SourceRevision,
+        bearer: Option<String>,
+        control: &TerrainReadControl,
+    ) -> Result<Arc<Self>> {
+        install()?;
+        if let SourceRevision::Remote { etag, .. } = &revision {
+            http::validate_etag(etag)?;
+        } else {
+            return Err(invalid("a remote object needs a remote revision"));
+        }
+        Ok(Self::from_revision(url, revision, bearer, control))
+    }
+    /// Read `[offset, offset + out.len())` through the range cache.
+    pub fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<usize> {
+        self.read(offset, out)
     }
     fn read(&self, offset: u64, out: &mut [u8]) -> Result<usize> {
         self.check()?;
