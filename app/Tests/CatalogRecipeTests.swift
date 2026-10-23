@@ -1,0 +1,141 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Synchronization
+import Testing
+
+/// Records every recipe call and forwards it to a real engine: the card may
+/// call only the two offline inspections.
+final class RecordingRecipeClient: CatalogRecipeClient {
+    private let engine: Engine
+    private let recorded = Mutex<[String]>([])
+    init(engine: Engine) { self.engine = engine }
+    var calls: [String] { recorded.withLock { $0 } }
+    func catalogRecipeList(areaJson: String) throws -> String {
+        recorded.withLock { $0.append("list") }
+        return try engine.catalogRecipeList(areaJson: areaJson)
+    }
+    func catalogRecipePlan(requestJson: String) throws -> String {
+        recorded.withLock { $0.append("plan " + requestJson) }
+        return try engine.catalogRecipePlan(requestJson: requestJson)
+    }
+}
+
+final class RecordingRecipeLauncher: CatalogRecipeLauncher {
+    private let runs = Mutex<[(json: String, id: String)]>([])
+    var ids: [String] { runs.withLock { $0.map(\.id) } }
+    var jsons: [String] { runs.withLock { $0.map(\.json) } }
+    func runRecipe(planJson: String, recipePlanId: String) throws -> String {
+        runs.withLock { $0.append((planJson, recipePlanId)) }; return "job-1"
+    }
+}
+
+/// #361: the suggested basemap card from engine replies alone. Deterministic
+/// mapping evidence, not on-screen or VoiceOver qualification.
+@MainActor @Suite
+struct CatalogRecipeTests {
+    /// A Tetons-area map (a lon/lat view inside the recipe's coverage).
+    private func tetonsDocument() throws -> MapDocument {
+        let document = MapDocument()
+        _ = try document.engine.setCrs(crs: "EPSG:4326")
+        try document.engine.setViewExtent(extent: ViewExtent(minX: -110.85, minY: 43.65, maxX: -110.65, maxY: 43.85))
+        return document
+    }
+
+    @Test func decodesTheEngineRecipeReplies() throws {
+        let document = try tetonsDocument()
+        defer { document.close() }
+        let listed = try CatalogJSON.decode([CatalogRecipeSummary].self,
+                                            from: document.engine.catalogRecipeList(areaJson: #"{"kind":"map_extent"}"#))
+        let tetons = try #require(listed.first { $0.recipeId == "tetons" })
+        #expect(tetons.fits && tetons.fitsReason == nil)
+        #expect(tetons.groupName == "Tetons basemap")
+        #expect(tetons.roles.map(\.role) == ["relief", "countries", "transportation", "buildings", "places"])
+        let text = try document.engine.catalogRecipePlan(
+            requestJson: #"{"recipe_id":"tetons","area":{"kind":"map_extent"}}"#)
+        let plan = try CatalogJSON.decode(CatalogRecipePlan.self, from: text)
+        #expect(plan.roles.count == 5)
+        #expect(!plan.keepCompleted)
+        #expect(plan.stages.last == "add_group")
+        #expect(plan.roles.allSatisfy { $0.plan?.area == plan.area })
+        #expect(plan.totalDownloadBytes.value == nil && plan.totalDownloadBytes.reason != nil)
+        // A failed job's result: no group.
+        let failed = try CatalogJSON.decode(CatalogRecipeOutcome.self, from: #"""
+            {"group_id":null,"group_name":"Tetons basemap","partial":false,
+             "roles":[{"role":"relief","status":"failed","layer_id":null,"snapshot":null,
+                       "duplicate_ids":[],"code":"size_cap","reason":"too large"}]}
+            """#)
+        #expect(failed.groupId == nil && failed.roles[0].code == "size_cap")
+    }
+
+    @Test func cardListsRolesAndTheToggleIsOffAndReplans() async throws {
+        let document = try tetonsDocument()
+        defer { document.close() }
+        let client = RecordingRecipeClient(engine: document.engine)
+        let launcher = RecordingRecipeLauncher()
+        let model = CatalogRecipeModel(document: document, client: client, launcher: launcher)
+        #expect(!model.keepCompleted, "Keep completed layers is off by default")
+        model.refresh(area: .mapExtent)
+        await model.settle()
+        let suggested = try #require(model.suggested)
+        #expect(suggested.recipeId == "tetons")
+        let lines = model.roleLines
+        #expect(lines.map(\.role) == ["relief", "countries", "transportation", "buildings", "places"])
+        #expect(lines[0].dataset == "Copernicus DEM GLO-30")
+        #expect(lines[0].download.hasPrefix("unknown: "))
+        #expect(lines.allSatisfy { $0.missing == nil })
+        #expect(model.totalDownload?.hasPrefix("unknown: ") == true)
+        #expect(model.canAdd && model.addDisabledReason == nil)
+        let first = try #require(model.plan)
+        model.keepCompleted = true
+        await model.settle()
+        let kept = try #require(model.plan)
+        #expect(kept.keepCompleted && kept.recipePlanId != first.recipePlanId)
+        #expect(client.calls.filter { $0.hasPrefix("plan ") }.count == 2)
+        // Add hands the plan on byte for byte, keyed by its id.
+        #expect(model.add() == "job-1")
+        #expect(launcher.ids == [kept.recipePlanId])
+        #expect(try CatalogJSON.decode(CatalogRecipePlan.self, from: launcher.jsons[0]) == kept)
+        #expect(document.engine.listLayers().isEmpty, "the card commits nothing itself")
+    }
+
+    @Test func outsideItsCoverageNoCardIsSuggested() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        _ = try document.engine.setCrs(crs: "EPSG:4326")
+        try document.engine.setViewExtent(extent: ViewExtent(minX: 7.52, minY: 46.10, maxX: 7.62, maxY: 46.22))
+        let model = CatalogRecipeModel(document: document, client: document.engine, launcher: RecordingRecipeLauncher())
+        model.refresh(area: .mapExtent)
+        await model.settle()
+        #expect(model.suggested == nil && model.plan == nil)
+        #expect(model.recipes.contains { $0.recipeId == "tetons" && !$0.fits })
+        #expect(!model.canAdd && model.add() == nil)
+    }
+
+    @Test func aMissingRoleLineCarriesTheEnginesReason() throws {
+        var role = CatalogRecipePlanRole(role: "land", title: "Land", datasetId: "overture.land_cover",
+                                         plan: nil, missing: "licence to check")
+        let line = CatalogRecipeModel.line(role)
+        #expect(line.missing == "licence to check")
+        #expect(line.download == "unknown: not in this build")
+        role.missing = nil
+        #expect(CatalogRecipeModel.line(role).missing == nil)
+    }
+
+    @Test func stageTitlesNameTheRoleAndTheGroup() {
+        #expect(NetworkJobPresentation.stageTitle("places/download") == "Places · Downloading")
+        #expect(NetworkJobPresentation.stageTitle("relief/list_tiles") == "Relief · Listing tiles")
+        #expect(NetworkJobPresentation.stageTitle("add_group") == "Adding group to the map")
+        #expect(NetworkJobPresentation.stageTitle("download") == "Downloading")
+        #expect(NetworkJobPresentation.operationIDs.contains("catalog.recipe.run"))
+        let record = JobRecord(id: "job-2", kind: .import, operationId: "catalog.recipe.run", idempotencyKey: nil,
+                               label: "Adding Tetons basemap", state: .running, cancelRequested: false,
+                               progress: JobProgress(stage: "places/download", done: 512, total: 1024),
+                               outputs: [], resultJson: nil, diagnostic: nil, recoveryDirectory: nil)
+        let stages = ["places/resolve_release", "places/download", "places/verify", "add_group"]
+        let job = NetworkJobPresentation(record: record, stages: stages)
+        #expect(job?.currentStageIndex == 1)
+        #expect(job?.progress == 0.5)
+        #expect(job?.detail.hasPrefix("Places · Downloading · ") == true)
+    }
+}

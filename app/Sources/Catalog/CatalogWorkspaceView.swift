@@ -12,6 +12,9 @@ import SwiftUI
 struct CatalogWorkspaceView: View {
     @Bindable var model: CatalogSearchModel
     let preview: CatalogCoveragePreviewModel
+    /// The suggested basemap (#361): shown first in Suggested for This Map
+    /// when a recipe fits the area.
+    let recipes: CatalogRecipeModel
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -27,8 +30,14 @@ struct CatalogWorkspaceView: View {
         }
         .onAppear {
             if model.page == nil { model.search() }
+            recipes.refresh(area: model.areaKind)
         }
-        .onChange(of: model.document.state.revision) { model.documentChanged() }
+        .onChange(of: model.document.state.revision) {
+            model.documentChanged()
+            // A recipe plan is frozen at a revision, as a dataset plan is.
+            if model.isActive { recipes.refresh(area: model.areaKind) }
+        }
+        .onChange(of: model.areaKind) { recipes.refresh(area: model.areaKind) }
         .onChange(of: model.focusRequest) { searchFocused = true }
     }
 
@@ -80,6 +89,10 @@ struct CatalogWorkspaceView: View {
         VStack(spacing: 0) {
             List(selection: Binding(get: { model.selectedDatasetId }, set: { model.select($0) })) {
                 Section(model.collection.title) {
+                    if model.collection == .suggested, let summary = recipes.suggested {
+                        CatalogRecipeCard(model: recipes, summary: summary)
+                            .selectionDisabled()
+                    }
                     if model.collection == .projectFolder {
                         Text("Files in the project folder appear here in a later build. Use File › Import Data… meanwhile.")
                             .font(.callout).foregroundStyle(.secondary)

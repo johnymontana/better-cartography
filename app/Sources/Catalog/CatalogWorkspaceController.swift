@@ -16,6 +16,8 @@ enum MapWorkspace: String, Sendable {
 final class CatalogWorkspaceController {
     let model: CatalogSearchModel
     let preview: CatalogCoveragePreviewModel
+    /// The suggested basemap card (#361).
+    let recipes: CatalogRecipeModel
     let collections: NSViewController
     let center: NSViewController
     let plan: NSViewController
@@ -35,9 +37,10 @@ final class CatalogWorkspaceController {
         let model = CatalogSearchModel(document: document, client: client ?? document.engine,
                                        launcher: launcher ?? EngineCatalogAcquisitionLauncher(engine: document.engine))
         let preview = CatalogCoveragePreviewModel(document: document)
-        self.model = model; self.preview = preview
+        let recipes = CatalogRecipeModel(document: document, client: document.engine, launcher: document.engine)
+        self.model = model; self.preview = preview; self.recipes = recipes
         collections = NSHostingController(rootView: CatalogCollectionsView(model: model))
-        center = NSHostingController(rootView: CatalogWorkspaceView(model: model, preview: preview))
+        center = NSHostingController(rootView: CatalogWorkspaceView(model: model, preview: preview, recipes: recipes))
         plan = NSHostingController(rootView: CatalogPlanInspector(model: model))
         for controller in [collections, center, plan] { controller.view.setAccessibilityElement(false) }
     }

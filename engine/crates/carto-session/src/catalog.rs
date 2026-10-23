@@ -273,7 +273,7 @@ impl Session {
     /// [`Frozen`]. A view snapshot that cannot be frozen is refused at
     /// `/view_extent` (`range`), with the remedy; the map extent, which the
     /// caller did not pass, becomes a blocked plan instead.
-    fn freeze_area(&self, kind: AreaKind) -> Result<Frozen, SessionError> {
+    pub(crate) fn freeze_area(&self, kind: AreaKind) -> Result<Frozen, SessionError> {
         let extent = match &kind {
             AreaKind::MapExtent => self.view_extent(),
             AreaKind::CurrentView { extent } => *extent,
@@ -345,7 +345,7 @@ impl Session {
 }
 
 /// What [`Session::freeze_area`] made of an area.
-enum Frozen {
+pub(crate) enum Frozen {
     /// Frozen: one lon/lat rectangle.
     Area(Area),
     /// Not one lon/lat rectangle in this slice: the plan carries

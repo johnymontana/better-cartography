@@ -17,7 +17,10 @@ use crate::{
 
 /// The `area` and `view_extent` arguments as an [`AreaKind`]: `view_extent`
 /// is required with `current_view` and refused without it.
-fn area_kind(a: &mut Arguments, area: Option<String>) -> Result<Option<AreaKind>, SessionError> {
+pub(super) fn area_kind(
+    a: &mut Arguments,
+    area: Option<String>,
+) -> Result<Option<AreaKind>, SessionError> {
     let extent: Option<Bbox> = a.opt("view_extent")?;
     match (area.as_deref(), extent) {
         (Some("current_view"), Some(extent)) => {
@@ -196,7 +199,7 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 
 /// A plan `catalog.acquisition.run` refuses, as the contract's outcomes; a
 /// failure during the job is the job's diagnostic.
-fn run_refusal(error: SessionError) -> Result<Reply, SessionError> {
+pub(super) fn run_refusal(error: SessionError) -> Result<Reply, SessionError> {
     let outcome = match error {
         SessionError::Acquisition(AcquisitionFailure::StalePlan { expected, actual }) => {
             Outcome::problem(

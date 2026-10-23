@@ -51,6 +51,18 @@
     },
     "xyz": {
       "$ref": "#/$defs/XyzTiles"
+    },
+    "recipe_bundle": {
+      "$ref": "#/$defs/RecipeBundle"
+    },
+    "recipe": {
+      "$ref": "#/$defs/BasemapRecipe"
+    },
+    "recipe_summary": {
+      "$ref": "#/$defs/RecipeSummary"
+    },
+    "recipe_plan": {
+      "$ref": "#/$defs/RecipePlan"
     }
   },
   "required": [
@@ -69,7 +81,11 @@
     "credential",
     "licence",
     "connections",
-    "xyz"
+    "xyz",
+    "recipe_bundle",
+    "recipe",
+    "recipe_summary",
+    "recipe_plan"
   ],
   "$defs": {
     "DescriptorBundle": {
@@ -1695,6 +1711,313 @@
       "required": [
         "profile_id",
         "provider_profile"
+      ]
+    },
+    "RecipeBundle": {
+      "description": "`assets/recipes.json`.",
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "description": "[`RECIPE_BUNDLE_SCHEMA_VERSION`].",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "recipes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BasemapRecipe"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "recipes"
+      ]
+    },
+    "BasemapRecipe": {
+      "description": "A basemap recipe: the datasets of each map role, for one region.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "`^[a-z0-9-]+$`.",
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "group_name": {
+          "description": "The layer group the recipe adds.",
+          "type": "string"
+        },
+        "coverage": {
+          "description": "Where the recipe is offered: the map area must lie inside it.",
+          "$ref": "#/$defs/GeographicBounds"
+        },
+        "roles": {
+          "description": "In drawing order, bottom first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecipeRole"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version",
+        "title",
+        "summary",
+        "group_name",
+        "coverage",
+        "roles"
+      ]
+    },
+    "RecipeRole": {
+      "description": "One role of a recipe and the dataset that fills it.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "description": "`^[a-z_]+$`, unique in its recipe.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "dataset_id": {
+          "type": "string"
+        },
+        "layer_name": {
+          "description": "The child layer's name.",
+          "type": "string"
+        },
+        "clip": {
+          "description": "Clip the working copy to the area (default `true`).",
+          "type": "boolean",
+          "default": true
+        },
+        "zoom": {
+          "description": "The tile zoom of a tiled dataset.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "title",
+        "dataset_id",
+        "layer_name"
+      ]
+    },
+    "RecipeSummary": {
+      "description": "A recipe as \"Suggested for This Map\" lists it, with whether the map\narea fits its coverage.",
+      "type": "object",
+      "properties": {
+        "recipe_id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "group_name": {
+          "type": "string"
+        },
+        "coverage": {
+          "$ref": "#/$defs/GeographicBounds"
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecipeRole"
+          }
+        },
+        "fits": {
+          "description": "The area lies inside `coverage`.",
+          "type": "boolean"
+        },
+        "fits_reason": {
+          "description": "Why it does not fit; `None` when it fits.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "recipe_id",
+        "version",
+        "title",
+        "summary",
+        "group_name",
+        "coverage",
+        "roles",
+        "fits"
+      ]
+    },
+    "RecipePlan": {
+      "description": "The plan of a recipe: one acquisition plan per role over one frozen\narea. Making it is an inspection: nothing is sent or committed.",
+      "type": "object",
+      "properties": {
+        "recipe_plan_id": {
+          "description": "[`recipe_plan_id`] of the recipe, `keep_completed` and the roles'\nplan ids; the recipe job binds to it.",
+          "type": "string"
+        },
+        "recipe_id": {
+          "type": "string"
+        },
+        "recipe_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "title": {
+          "type": "string"
+        },
+        "group_name": {
+          "type": "string"
+        },
+        "area": {
+          "description": "The frozen area every role plan carries.",
+          "$ref": "#/$defs/Area"
+        },
+        "fits": {
+          "description": "The area lies inside the recipe's coverage.",
+          "type": "boolean"
+        },
+        "keep_completed": {
+          "description": "Publish the roles that completed when another fails or is missing\n(default `false`: all or nothing).",
+          "type": "boolean"
+        },
+        "roles": {
+          "description": "In drawing order, bottom first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecipePlanRole"
+          }
+        },
+        "missing_roles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MissingRole"
+          }
+        },
+        "stages": {
+          "description": "The job's `JobProgress.stage` strings in order: each runnable role's\nstages as `<role>/<stage>`, then `add_group`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "total_download_bytes": {
+          "description": "Known only when every runnable role's download estimate is.",
+          "$ref": "#/$defs/Estimate"
+        },
+        "acquirable": {
+          "description": "`fits && (missing_roles.is_empty() || keep_completed)` and at least\none role can run.",
+          "type": "boolean"
+        },
+        "cached_on": {
+          "description": "The bundle date of the descriptors the role plans were made from.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "recipe_plan_id",
+        "recipe_id",
+        "recipe_version",
+        "title",
+        "group_name",
+        "area",
+        "fits",
+        "keep_completed",
+        "roles",
+        "missing_roles",
+        "stages",
+        "total_download_bytes",
+        "acquirable",
+        "cached_on"
+      ]
+    },
+    "RecipePlanRole": {
+      "description": "One role of a recipe plan.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "dataset_id": {
+          "type": "string"
+        },
+        "plan": {
+          "description": "The role's acquisition plan; `None` only when the dataset is not in\nthis build's catalog.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AcquisitionPlan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missing": {
+          "description": "Why the role cannot be acquired; `Some` puts it in `missing_roles`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "title",
+        "dataset_id"
+      ]
+    },
+    "MissingRole": {
+      "description": "A role the recipe cannot acquire for this area, and why.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "reason"
       ]
     }
   }

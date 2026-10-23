@@ -22,6 +22,7 @@ use crate::{
 };
 mod catalog;
 mod editor;
+pub(crate) mod group_child;
 mod prepare;
 mod presets;
 #[cfg(test)]

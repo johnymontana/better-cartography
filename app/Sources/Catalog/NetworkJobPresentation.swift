@@ -8,9 +8,13 @@ import Foundation
 /// Byte counts are the engine's; an unknown total stays unknown.
 struct NetworkJobPresentation: Equatable {
     static let operationID = "catalog.acquisition.run"
-    /// The network jobs the pill and the job model follow: the acquisition
-    /// and a catalog refresh preview (#360).
-    static let operationIDs: Set<String> = ["catalog.acquisition.run", "catalog.refresh.preview"]
+    /// A suggested basemap's one job (#361).
+    static let recipeOperationID = "catalog.recipe.run"
+    /// The network jobs the pill and the job model follow: the acquisition,
+    /// a catalog refresh preview (#360) and a basemap recipe (#361).
+    static let operationIDs: Set<String> = ["catalog.acquisition.run", "catalog.refresh.preview", "catalog.recipe.run"]
+    /// The jobs that add to the map when they complete.
+    static let addingOperationIDs: Set<String> = ["catalog.acquisition.run", "catalog.recipe.run"]
 
     /// "Adding Places".
     let title: String
@@ -25,9 +29,14 @@ struct NetworkJobPresentation: Equatable {
     let currentStageIndex: Int
     let state: JobState
 
-    /// The job card's line for each engine stage name.
+    /// The job card's line for each engine stage name. A recipe role's
+    /// stage (`places/download`) reads "Places · Downloading".
     static func stageTitle(_ stage: String) -> String {
-        switch stage {
+        if let slash = stage.firstIndex(of: "/") {
+            let role = stage[..<slash].replacingOccurrences(of: "_", with: " ")
+            return role.prefix(1).uppercased() + role.dropFirst() + " · " + stageTitle(String(stage[stage.index(after: slash)...]))
+        }
+        return switch stage {
         case "resolve_release": "Resolving release"
         case "read_footers": "Reading GeoParquet footers"
         case "list_tiles": "Listing tiles"
@@ -36,6 +45,7 @@ struct NetworkJobPresentation: Equatable {
         case "clip_write": "Keeping features in the area · writing working copy"
         case "add_layer": "Adding layer to the map"
         case "compare": "Comparing with your layer"
+        case "add_group": "Adding group to the map"
         default: stage
         }
     }
@@ -62,23 +72,24 @@ struct NetworkJobPresentation: Equatable {
             let name = stage.map(Self.stageTitle) ?? "Starting"
             if record.state == .cancelling || record.cancelRequested {
                 detail = "Cancelling · nothing is added"
-            } else if stage == "download", let progress = record.progress {
+            } else if stage.map(Self.isDownload) == true, let progress = record.progress {
                 let total = progress.total.map(Self.bytes) ?? "an unknown size"
                 detail = "\(name) · \(progress.done.formatted(.number)) of \(total)"
-            } else if stage == "list_tiles", let progress = record.progress, let total = progress.total {
+            } else if stage.map(Self.baseStage) == "list_tiles", let progress = record.progress, let total = progress.total {
                 // #353: one HEAD per tile; board 14's job shows tiles, then MB.
                 detail = "\(name) · \(progress.done.formatted(.number)) of \(total.formatted(.number)) tiles"
             } else {
                 detail = name
             }
             systemImage = "arrow.down.circle"
-            if stage == "download" || stage == "list_tiles", let p = record.progress, let total = p.total, total > 0 {
+            if stage.map({ Self.isDownload($0) || Self.baseStage($0) == "list_tiles" }) == true,
+               let p = record.progress, let total = p.total, total > 0 {
                 progress = min(1, Double(p.done) / Double(total))
             } else {
                 progress = nil
             }
         case .completed:
-            detail = operation == Self.operationID ? "Added to the map" : "Preview ready · nothing changed yet"
+            detail = Self.addingOperationIDs.contains(operation) ? "Added to the map" : "Preview ready · nothing changed yet"
             systemImage = "checkmark.circle"
             progress = nil
         case .cancelled:
@@ -91,6 +102,13 @@ struct NetworkJobPresentation: Equatable {
             progress = nil
         }
     }
+
+    /// A stage name without its recipe role (`places/download` → `download`).
+    static func baseStage(_ stage: String) -> String {
+        stage.split(separator: "/").last.map(String.init) ?? stage
+    }
+
+    static func isDownload(_ stage: String) -> Bool { baseStage(stage) == "download" }
 
     /// Whether the job is still running (the pill shows it).
     var isLive: Bool { state == .queued || state == .running || state == .cancelling }

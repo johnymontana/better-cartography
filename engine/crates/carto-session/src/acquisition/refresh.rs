@@ -907,6 +907,7 @@ impl RefreshSnapshot {
             progress_offset: 0,
             progress_total: None,
             tile_index: None,
+            role: None,
         };
         let result = (|| {
             let delivered = runner.run(&plan, &descriptor, &mut cx)?;

@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "recipes": [
+    {
+      "id": "tetons",
+      "version": 1,
+      "title": "Tetons basemap",
+      "summary": "Relief from Copernicus GLO-30, Natural Earth countries, and Overture roads and paths, buildings and places, clipped to the map area: a starting basemap for Grand Teton and Jackson Hole.",
+      "group_name": "Tetons basemap",
+      "coverage": {
+        "west": -111.2,
+        "south": 43.4,
+        "east": -110.2,
+        "north": 44.2
+      },
+      "roles": [
+        {
+          "role": "relief",
+          "title": "Relief",
+          "dataset_id": "copernicus.glo-30",
+          "layer_name": "Relief"
+        },
+        {
+          "role": "countries",
+          "title": "Countries",
+          "dataset_id": "natural-earth.ne_10m_admin_0_countries",
+          "layer_name": "Countries"
+        },
+        {
+          "role": "transportation",
+          "title": "Roads and paths",
+          "dataset_id": "overture.transportation",
+          "layer_name": "Roads and Paths"
+        },
+        {
+          "role": "buildings",
+          "title": "Buildings",
+          "dataset_id": "overture.buildings",
+          "layer_name": "Buildings"
+        },
+        {
+          "role": "places",
+          "title": "Places",
+          "dataset_id": "overture.places",
+          "layer_name": "Places"
+        }
+      ]
+    }
+  ]
+}

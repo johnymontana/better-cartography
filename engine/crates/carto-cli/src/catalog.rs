@@ -313,6 +313,12 @@ pub(crate) enum CatalogAction {
         #[arg(long, hide = true)]
         fixture_base_url: Option<String>,
     },
+    /// Basemap recipes (#361): `list` and `preview` offline, `add` as one
+    /// job and one Undo step adding a layer group.
+    Recipe {
+        #[command(subcommand)]
+        action: crate::catalog_recipe::RecipeAction,
+    },
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,6 +343,10 @@ pub(crate) fn run(action: CatalogAction, events: bool) -> Result<()> {
     if let CatalogAction::Refresh { .. } = action {
         let print: Sink = Arc::new(|line: String| println!("{line}"));
         return refresh(action, crate::open_cli_session, events, print);
+    }
+    if let CatalogAction::Recipe { action } = action {
+        let print: Sink = Arc::new(|line: String| println!("{line}"));
+        return crate::catalog_recipe::run(action, crate::open_cli_session, events, print);
     }
     for line in lines(action, crate::open_cli_session)? {
         println!("{line}");
@@ -647,6 +657,17 @@ pub(crate) fn lines(
                 return Ok(vec![serde_json::to_string(&plan)?]);
             }
             Ok(plan_lines(&plan))
+        }
+        CatalogAction::Recipe { action } => {
+            let collected = Arc::new(Mutex::new(Vec::new()));
+            let into = collected.clone();
+            crate::catalog_recipe::run(
+                action,
+                open,
+                false,
+                Arc::new(move |line| into.lock().unwrap().push(line)),
+            )?;
+            Ok(std::mem::take(&mut *collected.lock().unwrap()))
         }
         add @ CatalogAction::Add { .. } => {
             let collected = Arc::new(Mutex::new(Vec::new()));

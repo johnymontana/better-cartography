@@ -1041,6 +1041,11 @@ const SAFE_JOBS: &[&str] = &[
     // History's commit control; Download approval is still required.
     "catalog.refresh.preview",
     "catalog.refresh.apply",
+    // #361 runs each role through the acquisition's own capture and
+    // preparation (read cancellation, Stop at every stage and byte, private
+    // staging) and publishes the group through one History commit; Download
+    // approval is still required.
+    "catalog.recipe.run",
 ];
 
 #[cfg(test)]
