@@ -761,7 +761,19 @@ fn stac_composite_save_reopen_render_and_undo() {
     let base = serve_api(&server);
     let mut s = session();
     let id = describe(&mut s, &base);
-    let outcome = add(&mut s, &id, scenes(&["s2-32632"])).unwrap();
+    // A stretch no other test in this binary uses: the managed-raster
+    // registry (`carto_data::xyz::MANAGED_RASTERS`) is process-wide and
+    // keyed by `assets/rasters/<sha256>.tif`, so a composite another test
+    // also produces could resolve to that test's live copy under a
+    // multithreaded `cargo test` and break the path assertions below.
+    let request = ImageryRequest {
+        stretch: DisplayStretch::Fixed {
+            min: 0.0,
+            max: 0.0257,
+        },
+        ..scenes(&["s2-32632"])
+    };
+    let outcome = add(&mut s, &id, request).unwrap();
     let opaque = |png: &[u8]| -> usize {
         let decoder = png::Decoder::new(std::io::Cursor::new(png));
         let mut reader = decoder.read_info().unwrap();
