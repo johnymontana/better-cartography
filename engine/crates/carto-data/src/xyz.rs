@@ -28,15 +28,22 @@ pub fn tile_cache_path(package_dir: &Path, url: &str) -> PathBuf {
 /// document's composite renders from the store and a saved one from either.
 /// Content-addressed (`assets/rasters/<sha256>.tif`), so two documents never
 /// disagree about a path's bytes.
+/// Several installed copies of one content may exist (two documents, or
+/// two adds of the same composite whose private stores come and go): each
+/// is kept, and a lookup takes the first that is still there.
 static MANAGED_RASTERS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, PathBuf>>,
+    std::sync::Mutex<std::collections::HashMap<String, Vec<PathBuf>>>,
 > = std::sync::LazyLock::new(Default::default);
 
 /// Record that `relative` (`assets/rasters/<sha256>.tif`) is installed at
 /// `installed`.
 pub fn register_managed_raster(relative: &str, installed: &Path) {
     if let Ok(mut map) = MANAGED_RASTERS.lock() {
-        map.insert(relative.to_string(), installed.to_path_buf());
+        let paths = map.entry(relative.to_string()).or_default();
+        paths.retain(|p| p.exists());
+        if !paths.iter().any(|p| p == installed) {
+            paths.push(installed.to_path_buf());
+        }
     }
 }
 
@@ -53,8 +60,9 @@ pub fn managed_raster_path(
     let registered = MANAGED_RASTERS
         .lock()
         .ok()
-        .and_then(|map| map.get(&file.path).cloned());
-    if let Some(path) = registered.filter(|p| sized(p)) {
+        .and_then(|map| map.get(&file.path).cloned())
+        .unwrap_or_default();
+    if let Some(path) = registered.into_iter().find(|p| sized(p)) {
         return Ok(path);
     }
     if let Some(dir) = package_dir {

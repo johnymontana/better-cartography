@@ -94,7 +94,9 @@ pub(crate) fn prepare_raster_working_copy(
     cx: &StageContext<'_>,
 ) -> Result<(PreparedRasterAcquisition, SourceSnapshot), SessionError> {
     if delivered.completeness != Completeness::Complete {
-        return Err(verify("the delivered imagery is incomplete; nothing is added"));
+        return Err(verify(
+            "the delivered imagery is incomplete; nothing is added",
+        ));
     }
     if !matches!(delivered.bands, 3 | 4) {
         return Err(verify(format!(
@@ -120,8 +122,8 @@ pub(crate) fn prepare_raster_working_copy(
     if cx.cancelled() {
         return Err(SessionError::Cancelled);
     }
-    let sha256 = super::sha256_file(path)
-        .map_err(|e| verify(format!("reading the composite: {e}")))?;
+    let sha256 =
+        super::sha256_file(path).map_err(|e| verify(format!("reading the composite: {e}")))?;
     let file = ManagedTerrainFile {
         path: format!("assets/rasters/{sha256}.tif"),
         sha256,

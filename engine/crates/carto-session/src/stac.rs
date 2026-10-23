@@ -40,11 +40,11 @@ use std::sync::atomic::AtomicBool;
 
 use carto_catalog::{
     AOI_WINDOW, Area, BandRef, COG_MEDIA_TYPE, CRS84, Coverage, CredentialNeed, DatasetDescriptor,
-    GeographicBounds, Geometry, ImageryRecipe, Licence, LicenceStatus,
-    NetworkDisclosure, Release, ResolvedAsset, STAC_PAGE_SIZE, SceneAsset, SceneCandidate,
-    SceneSearch, SearchRequestRecord, ServiceAxisOrder, ServiceDescription, ServiceEndpoint,
-    ServiceKind, StacAssetSpec, StacBand, StacCollection, StacMode, UnsupportedCollection,
-    imagery_recipe, native_detail, service_product_id, validate_datetime,
+    GeographicBounds, Geometry, ImageryRecipe, Licence, LicenceStatus, NetworkDisclosure, Release,
+    ResolvedAsset, STAC_PAGE_SIZE, SceneAsset, SceneCandidate, SceneSearch, SearchRequestRecord,
+    ServiceAxisOrder, ServiceDescription, ServiceEndpoint, ServiceKind, StacAssetSpec, StacBand,
+    StacCollection, StacMode, UnsupportedCollection, imagery_recipe, native_detail,
+    service_product_id, validate_datetime,
 };
 use carto_data::http::{HttpError, HttpRequest, HttpResponse};
 use serde_json::{Map, Value};
@@ -53,8 +53,7 @@ use crate::SessionError;
 use crate::acquisition::{AcquisitionLimits, utc_today};
 use crate::catalog_service::{
     CAPABILITIES_LIMIT, Fetch, MAX_COLLECTIONS, ServiceFault, authority_of, check_response,
-    document_asset, invalid, path_segment, query_value, sha256_hex, with_param,
-    without_query,
+    document_asset, invalid, path_segment, query_value, sha256_hex, with_param, without_query,
 };
 
 /// Most search pages one traversal reads.
@@ -132,6 +131,9 @@ pub(crate) struct StacClient<'a> {
     pub requests: u64,
     /// Every document read, in order (a snapshot's first assets).
     pub documents: Vec<ResolvedAsset>,
+    /// The landing already read (describe's dispatch read it): a static
+    /// walk starts from it instead of reading it again.
+    seed: Option<(Object, HttpResponse)>,
 }
 
 fn number(value: Option<&Value>) -> Option<f64> {
@@ -148,7 +150,11 @@ fn text(value: Option<&Value>) -> Option<String> {
 
 /// A `[w, s, e, n]` (or 3-D) array as bounds.
 pub(crate) fn bbox_of(value: Option<&Value>) -> Option<GeographicBounds> {
-    let b: Vec<f64> = value?.as_array()?.iter().filter_map(Value::as_f64).collect();
+    let b: Vec<f64> = value?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_f64)
+        .collect();
     let bounds = match b.as_slice() {
         [w, s, e, n] | [w, s, _, e, n, _] => GeographicBounds {
             west: *w,
@@ -211,6 +217,7 @@ impl<'a> StacClient<'a> {
             fetch,
             requests: 0,
             documents: Vec::new(),
+            seed: None,
         }
     }
 
@@ -279,12 +286,9 @@ impl<'a> StacClient<'a> {
             }
             StacMode::Static => {
                 let walk = self.walk_collections(Some(id))?;
-                walk.collections
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| {
-                        ServiceFault::Unsupported(format!("the catalog lists no collection {id}"))
-                    })
+                walk.collections.into_iter().next().ok_or_else(|| {
+                    ServiceFault::Unsupported(format!("the catalog lists no collection {id}"))
+                })
             }
         }
     }
@@ -415,10 +419,7 @@ impl<'a> StacClient<'a> {
             let Some(link) = links(&page, "next").into_iter().next() else {
                 break;
             };
-            let method = link
-                .get("method")
-                .and_then(Value::as_str)
-                .unwrap_or("GET");
+            let method = link.get("method").and_then(Value::as_str).unwrap_or("GET");
             if !method.eq_ignore_ascii_case("GET") || link.contains_key("body") {
                 out.truncated = Some(format!(
                     "the next page is a {method} request with a body; this build pages with GET \
@@ -522,7 +523,14 @@ impl<'a> StacClient<'a> {
                 ));
                 break;
             }
-            let (doc, response) = self.get(&at)?;
+            let (doc, response) = match self.seed.take() {
+                Some(seed) if at == self.base => seed,
+                Some(seed) => {
+                    self.seed = Some(seed);
+                    self.get(&at)?
+                }
+                None => self.get(&at)?,
+            };
             walk.documents += 1;
             walk.assets.push(document_asset(&at, &response));
             let kind = doc.get("type").and_then(Value::as_str);
@@ -551,7 +559,9 @@ impl<'a> StacClient<'a> {
                 };
                 match usable(&href, &own) {
                     Ok(href) => queue.push((href, depth + 1)),
-                    Err(why) => walk.truncated = Some(format!("a child link is not followed: {why}")),
+                    Err(why) => {
+                        walk.truncated = Some(format!("a child link is not followed: {why}"))
+                    }
                 }
             }
         }
@@ -586,7 +596,11 @@ struct StaticWalk {
 
 /// The landing of a STAC catalog at `url`, or `None` when `object` is not
 /// one (no `stac_version`, not a Catalog or Collection).
-pub(crate) fn landing_from(url: &str, object: Object, response: &HttpResponse) -> Option<StacLanding> {
+pub(crate) fn landing_from(
+    url: &str,
+    object: Object,
+    response: &HttpResponse,
+) -> Option<StacLanding> {
     let kind = object.get("type").and_then(Value::as_str);
     let version = text(object.get("stac_version"));
     if version.is_none() && !matches!(kind, Some("Catalog" | "Collection")) {
@@ -695,8 +709,7 @@ fn asset_spec(key: &str, asset: &Object) -> StacAssetSpec {
 fn is_cog(media_type: Option<&str>) -> bool {
     media_type.is_some_and(|t| {
         let t = t.to_ascii_lowercase().replace(' ', "");
-        t == COG_MEDIA_TYPE.replace(' ', "")
-            || t == "image/vnd.stac.geotiff;cloud-optimized=true"
+        t == COG_MEDIA_TYPE.replace(' ', "") || t == "image/vnd.stac.geotiff;cloud-optimized=true"
     })
 }
 
@@ -828,9 +841,10 @@ impl AssetSelector {
             want.roles_any.iter().any(|w| r.contains(w))
         };
         let named = bands.len() == 1
-            && want.common_name.as_deref().is_some_and(|c| {
-                bands[0].common_name.as_deref() == Some(c)
-            })
+            && want
+                .common_name
+                .as_deref()
+                .is_some_and(|c| bands[0].common_name.as_deref() == Some(c))
             && semantic(&bands[0]);
         media_ok && role_ok && named
     }
@@ -877,7 +891,9 @@ pub(crate) fn item_asset_href(item: &Object, key: &str) -> Option<String> {
 /// 1-based).
 pub(crate) fn item_band(item: &Object, key: &str, index: u32) -> Option<StacBand> {
     let asset = item.get("assets")?.get(key)?.as_object()?;
-    asset_bands(asset).into_iter().nth(index.saturating_sub(1) as usize)
+    asset_bands(asset)
+        .into_iter()
+        .nth(index.saturating_sub(1) as usize)
 }
 
 /// The EPSG code an item declares (`proj:epsg`, or `proj:code`
@@ -923,7 +939,8 @@ pub fn scene_candidate(
         .map(|h| without_query(&h));
     let mut candidate = SceneCandidate {
         item_id: item_id.clone(),
-        collection: text(item.get("collection")).unwrap_or_else(|| collection.collection_id.clone()),
+        collection: text(item.get("collection"))
+            .unwrap_or_else(|| collection.collection_id.clone()),
         datetime: props.and_then(|p| text(p.get("datetime"))),
         cloud_cover: props.and_then(|p| number(p.get(cloud_key))),
         bbox: bbox_of(item.get("bbox")),
@@ -966,9 +983,13 @@ fn band_hosts_problem(bands: &[SceneAsset], host: &str) -> Option<String> {
         let Some(at) = authority(href) else {
             return Some(format!("its {} band has no http(s) href", asset.role));
         };
-        let https = href.starts_with("https://") || crate::catalog_service::loopback(at.split(':').next().unwrap_or(""));
+        let https = href.starts_with("https://")
+            || crate::catalog_service::loopback(at.split(':').next().unwrap_or(""));
         if !https {
-            return Some(format!("its {} band is not served over https ({href})", asset.role));
+            return Some(format!(
+                "its {} band is not served over https ({href})",
+                asset.role
+            ));
         }
         if !host.is_empty() && at != host {
             return Some(format!(
@@ -1023,6 +1044,7 @@ pub(crate) fn describe_stac_from(
     })?;
     let mut client = StacClient::new(canonical, landing.mode, fetch);
     client.requests = 1;
+    client.seed = Some((landing.object.clone(), response.clone()));
     describe_landing(&mut client, landing, only, today)
 }
 
@@ -1049,11 +1071,7 @@ fn describe_landing(
                     let (list, _) = client.get(&url)?;
                     list.get("collections")
                         .and_then(Value::as_array)
-                        .map(|c| {
-                            c.iter()
-                                .filter_map(|c| text(c.get("id")))
-                                .collect()
-                        })
+                        .map(|c| c.iter().filter_map(|c| text(c.get("id"))).collect())
                         .unwrap_or_default()
                 }
             };
@@ -1265,12 +1283,18 @@ fn describe_collection(
         Err(fault) => {
             return Ok(unsupported(
                 &id,
-                format!("no sample item could be read: {}", fault.into_describe_error()),
+                format!(
+                    "no sample item could be read: {}",
+                    fault.into_describe_error()
+                ),
             ));
         }
     };
     let Some(sample) = sample else {
-        return Ok(unsupported(&id, "the collection lists no item to read its assets from"));
+        return Ok(unsupported(
+            &id,
+            "the collection lists no item to read its assets from",
+        ));
     };
     if specs.is_empty() {
         specs = sample
@@ -1311,7 +1335,10 @@ fn describe_collection(
             )),
             many => Err(format!(
                 "more than one asset declares the {common} band ({})",
-                many.iter().map(|s| s.key.as_str()).collect::<Vec<_>>().join(", ")
+                many.iter()
+                    .map(|s| s.key.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )),
         }
     };
@@ -1337,7 +1364,11 @@ fn describe_collection(
             },
             None => match pick(role) {
                 Ok(spec) => spec,
-                Err(why) if specs.iter().all(|s| s.bands.iter().all(|b| b.common_name.is_none())) => {
+                Err(why)
+                    if specs
+                        .iter()
+                        .all(|s| s.bands.iter().all(|b| b.common_name.is_none())) =>
+                {
                     let _ = why;
                     return Ok(unsupported(&id, NO_BAND_SEMANTICS));
                 }
@@ -1350,10 +1381,7 @@ fn describe_collection(
         {
             return Ok(unsupported(
                 &id,
-                format!(
-                    "asset {} declares the {common} band, not {role}",
-                    spec.key
-                ),
+                format!("asset {} declares the {common} band, not {role}", spec.key),
             ));
         }
         if let Some(r) = recipe
@@ -1522,7 +1550,12 @@ fn describe_collection(
             .and_then(|s| s.get(key))
             .and_then(Value::as_array)
         {
-            keywords.extend(values.iter().filter_map(Value::as_str).map(str::to_lowercase));
+            keywords.extend(
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_lowercase),
+            );
         }
     }
     keywords.dedup();
@@ -1541,7 +1574,9 @@ fn describe_collection(
             .unwrap_or_else(|| format!("STAC collection {id} of {service_url}")),
         geometry: Geometry::Raster { bands: 4 },
         coverage: match spatial {
-            Some(b) if b.west <= -180.0 && b.east >= 180.0 && b.south <= -90.0 && b.north >= 90.0 => {
+            Some(b)
+                if b.west <= -180.0 && b.east >= 180.0 && b.south <= -90.0 && b.north >= 90.0 =>
+            {
                 Coverage::Global
             }
             Some(b) => Coverage::Bounds(b),
@@ -1718,9 +1753,7 @@ pub(crate) fn stac_search_with(
             Err(e) => SceneCandidate {
                 item_id: text(item.get("id")).unwrap_or_default(),
                 collection: collection.collection_id.clone(),
-                datetime: item
-                    .get("properties")
-                    .and_then(|p| text(p.get("datetime"))),
+                datetime: item.get("properties").and_then(|p| text(p.get("datetime"))),
                 cloud_cover: None,
                 bbox: bbox_of(item.get("bbox")),
                 covers_area: false,
@@ -1777,14 +1810,6 @@ impl PreparedSceneSearch {
         cancel: &AtomicBool,
     ) -> Result<SceneSearch, SessionError> {
         let mut search = stac_search(&self.endpoint, &self.area, &self.filters, limits, cancel)?;
-        search.dataset_id = self.dataset_id.clone();
-        Ok(search)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn run_with(&self, fetch: &mut Fetch<'_>) -> Result<SceneSearch, SessionError> {
-        let mut search =
-            stac_search_with(&self.endpoint, &self.area, &self.filters, &utc_today(), fetch)?;
         search.dataset_id = self.dataset_id.clone();
         Ok(search)
     }
@@ -1846,7 +1871,8 @@ impl crate::Session {
     /// scenes pins their identity from it). Short, under the lock; nothing
     /// reaches the document.
     pub fn catalog_add_scene_search(&mut self, search: SceneSearch) {
-        self.scene_searches.insert(search.dataset_id.clone(), search);
+        self.scene_searches
+            .insert(search.dataset_id.clone(), search);
     }
 
     /// Search a STAC dataset's scenes for the area, inline: what
@@ -1891,7 +1917,6 @@ impl crate::Session {
         Some(carto_catalog::ImagerySelection { scenes: records })
     }
 }
-
 
 #[cfg(test)]
 #[path = "stac_tests.rs"]

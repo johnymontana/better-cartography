@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 use carto_catalog::{
     AOI_WINDOW, AcquisitionPlan, BandRef, Completeness, CompositeGrid, DatasetDescriptor,
     DisplayStretch, FIRST_VALID_RULE, GeographicBounds, ImageryDelivered, ImageryRequest,
-    MAX_COMPOSITE_PIXELS, MAX_MOSAIC_SCENES, ResolvedAsset, SceneRecord, ScenePriority,
+    MAX_COMPOSITE_PIXELS, MAX_MOSAIC_SCENES, ResolvedAsset, ScenePriority, SceneRecord,
     ServiceEndpoint, StacCollection, Stage,
 };
 use carto_core::{Bbox, RasterStyle, Resampling};
@@ -49,10 +49,10 @@ use carto_data::terrain::RemoteCog;
 use carto_terrain::TerrainReadError;
 use serde_json::{Map, Value};
 
+use super::AcquisitionFailure;
 use super::pinned_files::Client;
 use super::raster_commit::{RasterDelivered, RasterRunner};
 use super::runner::{StageContext, without_query};
-use super::AcquisitionFailure;
 use crate::SessionError;
 use crate::catalog_service::ServiceFault;
 use crate::stac::{ItemSearch, StacClient, item_asset_href, item_band, scene_candidate};
@@ -91,9 +91,7 @@ fn fault(error: ServiceFault, credential: &carto_catalog::CredentialRef) -> Sess
             message: format!("service exception {code}: {text}"),
         }
         .into(),
-        ServiceFault::Malformed { location, what } => {
-            verify(format!("{location}: {what}"))
-        }
+        ServiceFault::Malformed { location, what } => verify(format!("{location}: {what}")),
         ServiceFault::Unsupported(message) => verify(message),
     }
 }
@@ -150,9 +148,8 @@ impl Grid {
 
 /// The grid of `plan`'s area at `resolution` metres: see the module docs.
 fn composite_grid(area: &GeographicBounds, resolution: f64) -> Result<Grid, SessionError> {
-    let crs = super::terrain::processing_crs_for(area).ok_or_else(|| {
-        verify("no projected metric CRS suits this area for a composite")
-    })?;
+    let crs = super::terrain::processing_crs_for(area)
+        .ok_or_else(|| verify("no projected metric CRS suits this area for a composite"))?;
     let extent = carto_data::layer_window(
         Bbox::new(area.west, area.south, area.east, area.north),
         &crs,
@@ -273,19 +270,20 @@ fn resolve_scenes(
     };
     let job_cx: &StageContext<'_> = cx;
     let mut requests = 0u64;
-    let mut fetch = |url: &str, limit: usize| -> Result<carto_data::http::HttpResponse, SessionError> {
-        requests += 1;
-        let _ = requests;
-        let http = carto_data::http::HttpRequest {
-            url,
-            range: None,
-            if_match: None,
-            bearer: None,
-            limit,
-            timeout: job_cx.limits().request_timeout,
+    let mut fetch =
+        |url: &str, limit: usize| -> Result<carto_data::http::HttpResponse, SessionError> {
+            requests += 1;
+            let _ = requests;
+            let http = carto_data::http::HttpRequest {
+                url,
+                range: None,
+                if_match: None,
+                bearer: None,
+                limit,
+                timeout: job_cx.limits().request_timeout,
+            };
+            client_rules.send_same_origin(job_cx, http)
         };
-        client_rules.send_same_origin(job_cx, http)
-    };
     let mut client = StacClient::new(&endpoint.service_url, collection.mode, &mut fetch);
     let mut scenes = Vec::new();
     let rule;
@@ -294,10 +292,15 @@ fn resolve_scenes(
         search.datetime = request.datetime.clone();
         let traversal = client.search(&search).map_err(|e| fault(e, &credential))?;
         let mut found: Vec<Scene> = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
         for item in traversal.items {
             let Ok(record) = record_of(&item, collection) else {
                 continue;
             };
+            // An item a search returns twice (on two pages) is one scene.
+            if !seen.insert(record.item_id.clone()) {
+                continue;
+            }
             if let (Some(max), Some(cloud)) = (request.max_cloud, record.cloud_cover)
                 && cloud > max
             {
@@ -316,7 +319,8 @@ fn resolve_scenes(
                     .and_then(carto_catalog::rfc3339_seconds)
                     .unwrap_or(f64::MIN)
             };
-            t(b).total_cmp(&t(a)).then_with(|| a.record.item_id.cmp(&b.record.item_id))
+            t(b).total_cmp(&t(a))
+                .then_with(|| a.record.item_id.cmp(&b.record.item_id))
         };
         match request.priority {
             ScenePriority::Newest => found.sort_by(newest),
@@ -325,10 +329,7 @@ fn resolve_scenes(
                 c(a).total_cmp(&c(b)).then_with(|| newest(a, b))
             }),
         }
-        let keep = request
-            .max_scenes
-            .unwrap_or(1)
-            .clamp(1, MAX_MOSAIC_SCENES) as usize;
+        let keep = request.max_scenes.unwrap_or(1).clamp(1, MAX_MOSAIC_SCENES) as usize;
         found.truncate(keep);
         rule = format!(
             "searched {} over the area{}{}, ordered {} and kept the first {}",
@@ -362,12 +363,12 @@ fn resolve_scenes(
                 })?;
             let record = record_of(&item, collection)?;
             if record.item_id != *id {
-                return Err(verify(format!("asked for item {id}, the API answered {}", record.item_id)));
+                return Err(verify(format!(
+                    "asked for item {id}, the API answered {}",
+                    record.item_id
+                )));
             }
-            if let Some(pinned) = request
-                .selection
-                .as_ref()
-                .and_then(|s| s.scenes.get(i))
+            if let Some(pinned) = request.selection.as_ref().and_then(|s| s.scenes.get(i))
                 && let Some(why) = changed_from(pinned, &record)
             {
                 return Err(AcquisitionFailure::Changed {
@@ -419,7 +420,12 @@ fn gdal_type(data_type: &str) -> Option<&'static str> {
 }
 
 /// A terrain read error during `download` as the job reports it.
-fn read_error(error: TerrainReadError, location: &str, cx: &StageContext<'_>) -> SessionError {
+fn read_error(
+    error: TerrainReadError,
+    location: &str,
+    credential: &carto_catalog::CredentialRef,
+    cx: &StageContext<'_>,
+) -> SessionError {
     match error {
         TerrainReadError::Cancelled => SessionError::Cancelled,
         _ if cx.cancelled() => SessionError::Cancelled,
@@ -439,7 +445,7 @@ fn read_error(error: TerrainReadError, location: &str, cx: &StageContext<'_>) ->
                 .and_then(|s| s.trim_end_matches(')').parse::<u16>().ok());
             match status {
                 Some(401 | 403) => AcquisitionFailure::AuthRequired {
-                    credential: carto_catalog::CredentialRef::None,
+                    credential: credential.clone(),
                     reason: super::AuthReason::Refused,
                 }
                 .into(),
@@ -501,7 +507,10 @@ impl RasterRunner for StacImageryRunner {
         let bands = [&collection.red, &collection.green, &collection.blue];
         let total_assets = (scenes.len() * bands.len()) as u64;
         // Byte budget of the range reader: the job's download cap.
-        let budget = cx.limits().max_download_bytes.clamp(1, 2 * 1024 * 1024 * 1024);
+        let budget = cx
+            .limits()
+            .max_download_bytes
+            .clamp(1, 2 * 1024 * 1024 * 1024);
         let control = TerrainReadControl::with_cancellation(budget, cx.cancel_flag().clone())?;
         let mut windows: Vec<Window> = Vec::new();
         let mut full_bytes: Option<u64> = Some(0);
@@ -529,31 +538,33 @@ impl RasterRunner for StacImageryRunner {
                 })?;
                 let location = without_query(&href);
                 let probe = client.probe_capped(cx, &href, None)?;
-                let length = probe.length.ok_or_else(|| AcquisitionFailure::Transport {
-                    status: None,
-                    message: format!("{location}: the server did not say how long the file is"),
-                })?;
                 let etag = super::pinned_files::strong(probe.etag.as_deref()).ok_or_else(|| {
                     verify(format!(
                         "{location} has no strong ETag, so a window of it cannot be read \
                          consistently"
                     ))
                 })?;
-                full_bytes = full_bytes.map(|t| t + length);
-                let cog = RemoteCog::open_probed(
-                    &href,
-                    etag,
-                    length,
-                    probe.last_modified.as_deref(),
-                    cx.bearer_for(&href),
-                    &control,
-                )
-                .map_err(|e| read_error(e, &location, cx))?;
+                let cog = match probe.length {
+                    Some(length) => RemoteCog::open_probed(
+                        &href,
+                        etag,
+                        length,
+                        probe.last_modified.as_deref(),
+                        cx.bearer_for(&href),
+                        &control,
+                    ),
+                    // No Content-Length on the HEAD: a one-byte range gives
+                    // it, and must answer the same ETag.
+                    None => RemoteCog::open(&href, Some(etag), cx.bearer_for(&href), &control),
+                }
+                .map_err(|e| read_error(e, &location, &plan.credential, cx))?;
+                full_bytes = full_bytes.map(|t| t + cog.length());
                 let reader = carto_data::RasterReader::open(Path::new(&cog.vsi_path));
                 let reader = match reader {
                     Ok(r) => r,
                     Err(e) => {
-                        cog.check().map_err(|e| read_error(e, &location, cx))?;
+                        cog.check()
+                            .map_err(|e| read_error(e, &location, &plan.credential, cx))?;
                         if cx.cancelled() {
                             return Err(SessionError::Cancelled);
                         }
@@ -569,12 +580,14 @@ impl RasterRunner for StacImageryRunner {
                     Resampling::Nearest,
                     true,
                 );
-                cog.check().map_err(|e| read_error(e, &location, cx))?;
+                cog.check()
+                    .map_err(|e| read_error(e, &location, &plan.credential, cx))?;
                 if cx.cancelled() {
                     return Err(SessionError::Cancelled);
                 }
-                let window = window
-                    .map_err(|e| verify(format!("{location}: the window could not be read: {e}")))?;
+                let window = window.map_err(|e| {
+                    verify(format!("{location}: the window could not be read: {e}"))
+                })?;
                 let values = window.bands.into_iter().next().unwrap_or_default();
                 let path = dir.join(format!("{}.tif", safe(&band.asset_key)));
                 carto_data::write_float32_geotiff(
@@ -596,7 +609,7 @@ impl RasterRunner for StacImageryRunner {
                 read_bytes += bytes;
                 let sha256 = cog
                     .whole_sha256(256 * 1024)
-                    .map_err(|e| read_error(e, &location, cx))?
+                    .map_err(|e| read_error(e, &location, &plan.credential, cx))?
                     .filter(|_| cog.bytes_read() == bytes);
                 assets.push(ResolvedAsset {
                     location: location.clone(),
@@ -624,16 +637,16 @@ impl RasterRunner for StacImageryRunner {
                     nodata,
                     data_type,
                 });
+                if read_bytes > cx.limits().max_download_bytes {
+                    return Err(AcquisitionFailure::SizeCap {
+                        bytes: read_bytes,
+                        cap: cx.limits().max_download_bytes,
+                    }
+                    .into());
+                }
                 cx.set_progress_offset(read_bytes, None);
                 cx.bytes(0, None)?;
             }
-        }
-        if read_bytes > cx.limits().max_download_bytes {
-            return Err(AcquisitionFailure::SizeCap {
-                bytes: read_bytes,
-                cap: cx.limits().max_download_bytes,
-            }
-            .into());
         }
 
         cx.enter(Stage::Verify)?;
@@ -704,7 +717,11 @@ impl RasterRunner for StacImageryRunner {
             DisplayStretch::Percentile { low, high } => format!(
                 "stretched each band from its {low}th to {high}th percentile of the composited \
                  values: red {:.4}–{:.4}, green {:.4}–{:.4}, blue {:.4}–{:.4}",
-                applied[0][0], applied[0][1], applied[1][0], applied[1][1], applied[2][0],
+                applied[0][0],
+                applied[0][1],
+                applied[1][0],
+                applied[1][1],
+                applied[2][0],
                 applied[2][1]
             ),
             DisplayStretch::Fixed { min, max } => {
@@ -727,7 +744,14 @@ impl RasterRunner for StacImageryRunner {
             None => "an unknown number of bytes".into(),
         };
         let transformations = vec![
-            format!("{rule}: {}", records.iter().map(|r| r.item_id.as_str()).collect::<Vec<_>>().join(", ")),
+            format!(
+                "{rule}: {}",
+                records
+                    .iter()
+                    .map(|r| r.item_id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             format!(
                 "AOI-local windows of each band; full assets were not downloaded ({read_bytes} \
                  bytes read of {full})"
@@ -800,7 +824,6 @@ fn safe(name: &str) -> String {
     let s = s.trim_start_matches('.').to_string();
     if s.is_empty() { "x".into() } else { s }
 }
-
 
 /// Read rows `y..y + rows` of a staged window, physical values (NaN where
 /// no data).
@@ -954,7 +977,11 @@ fn composite(
                 }
                 let a = percentile(&hist[c], lo, hi, counts[c], low);
                 let b = percentile(&hist[c], lo, hi, counts[c], high);
-                applied[c] = if b > a { [a, b] } else { [lo, hi.max(lo + 1e-9)] };
+                applied[c] = if b > a {
+                    [a, b]
+                } else {
+                    [lo, hi.max(lo + 1e-9)]
+                };
             }
             applied
         }

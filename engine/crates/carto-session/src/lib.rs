@@ -2739,7 +2739,14 @@ impl Session {
         }
         let extent = info.extent_in(&self.project.crs.to_auth_string());
         let style = RasterStyle::default_for(info.bands, info.alpha_band);
-        let layer = Layer::raster(display_name, RasterSource::File { path, managed: None }, style);
+        let layer = Layer::raster(
+            display_name,
+            RasterSource::File {
+                path,
+                managed: None,
+            },
+            style,
+        );
         let id = layer.id;
         let view = extent
             .filter(|ext| self.project.layers.is_empty() && ext.is_valid())
@@ -11547,8 +11554,8 @@ pub use catalog_service::{ServiceLicence, describe_service};
 mod stac;
 pub use carto_catalog::{
     DisplayStretch, IMAGERY_RECIPES, ImageryDelivered, ImageryRecipe, ImageryRequest,
-    SceneCandidate, SceneSearch, SceneSearchRequest, ScenePriority, ServiceOptions,
-    StacCollection, StacMode,
+    SceneCandidate, ScenePriority, SceneSearch, SceneSearchRequest, ServiceOptions, StacCollection,
+    StacMode,
 };
 pub use stac::{
     AssetSelectionError, AssetSelector, BandWant, ItemSearch, SceneFilters, SearchTraversal,

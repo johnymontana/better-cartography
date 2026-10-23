@@ -335,9 +335,7 @@ impl ServiceFault {
             ServiceFault::Malformed { location, what } => invalid(
                 "/url",
                 "unsupported",
-                format!(
-                    "{location} is not a WFS 2.0.0, OGC API Features or STAC service: {what}"
-                ),
+                format!("{location} is not a WFS 2.0.0, OGC API Features or STAC service: {what}"),
             ),
             ServiceFault::Unsupported(message) => invalid("/url", "unsupported", message),
             ServiceFault::Session(error) => error,
@@ -1767,7 +1765,11 @@ impl Session {
             ),
         };
         let mut providers = Vec::new();
-        for kind in [ServiceKind::OgcFeatures, ServiceKind::Wfs, ServiceKind::Stac] {
+        for kind in [
+            ServiceKind::OgcFeatures,
+            ServiceKind::Wfs,
+            ServiceKind::Stac,
+        ] {
             let existing: Vec<DatasetDescriptor> = base
                 .provider(kind.provider_id())
                 .map(|p| p.descriptors().to_vec())
