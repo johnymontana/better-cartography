@@ -12,8 +12,9 @@ name: CI
 # `xcode-27` image. Since 2026-10-24 they name the two self-hosted runners on the owner's
 # Mac (~/actions-runner/{engine,app}, labels carto-engine and carto-app, one per job so
 # each keeps a warm build directory of its own and the two jobs run at the same time).
-# Self-hosted minutes are free; the hosted macOS image bills at ten times Linux and a full
-# run of both jobs cost about three dollars. Steps that only make sense on an ephemeral
+# CI_GUARD_RUNNER does the same for the guard job (default `ubuntu-latest`). Self-hosted
+# minutes are free; the hosted macOS image bills at ten times Linux and a full run of both
+# jobs cost about three dollars. Steps that only make sense on an ephemeral
 # image (Homebrew, selecting Xcode, downloading Metal, rust-cache) are skipped on a
 # self-hosted runner, which has the tools installed and keeps engine/target between runs.
 on:
@@ -65,7 +66,10 @@ jobs:
       github.event_name != 'pull_request'
       || (contains(github.event.pull_request.labels.*.name, 'approved')
           && (github.event.action != 'labeled' || github.event.label.name == 'approved'))
-    runs-on: ubuntu-latest
+    # CI_GUARD_RUNNER, like the macOS jobs' variables: on a self-hosted runner this job
+    # takes seconds and spends no budget at all (an exhausted budget refuses even a Linux
+    # job, and with it the whole run). Unset, the cheapest hosted image.
+    runs-on: ${{ fromJSON(vars.CI_GUARD_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     outputs:
       app: ${{ steps.changes.outputs.app }}
@@ -80,6 +84,7 @@ jobs:
       # rustfmt needs no dependencies; the toolchain pinned in rust-toolchain.toml installs
       # itself on first use.
       - uses: dtolnay/rust-toolchain@stable
+        if: runner.environment == 'github-hosted'
         with:
           components: rustfmt
       - name: Format
