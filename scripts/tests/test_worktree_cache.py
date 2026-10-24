@@ -52,12 +52,34 @@ class CacheTests(unittest.TestCase):
         self.write_source("new source build")
         cache.seed(self.target)
         artifact = self.target / "engine/target/debug/artifact"
-        self.invalidation.assert_called_once()
+        # Once at publish (pruning the staged snapshot), once at seed.
+        self.assertEqual(self.invalidation.call_count, 2)
         self.assertEqual(artifact.read_text(), "warm")
         artifact.write_text("worker build")
         cache.seed(self.target)
         self.assertEqual(artifact.read_text(), "worker build")
         self.assertEqual((cache.CACHE / "current/engine/target/debug/artifact").read_text(), "warm")
+
+    def test_publish_prunes_the_staged_engine_target_only(self):
+        self.write_source()
+        (self.source / "app/build").mkdir(parents=True)
+        cache.publish(self.source)
+        self.invalidation.assert_called_once()
+        checkout, staged = self.invalidation.call_args.args
+        self.assertEqual(checkout, self.source)
+        self.assertTrue(str(staged).endswith("engine/target"))
+        self.assertNotIn(str(self.source), str(staged))
+        self.assertTrue((cache.CACHE / "current/app/build").is_dir())
+
+    def test_failed_publish_pruning_retains_previous_snapshot(self):
+        self.write_source()
+        cache.publish(self.source)
+        self.write_source("newer")
+        self.invalidation.side_effect = OSError("cargo clean failed")
+        with self.assertRaises(OSError):
+            cache.publish(self.source)
+        self.assertEqual((cache.CACHE / "current/engine/target/debug/artifact").read_text(), "warm")
+        self.assertEqual([p.name for p in cache.CACHE.iterdir() if p.is_dir()], ["current"])
 
     def test_failed_clone_removes_partial_target(self):
         self.write_source()
