@@ -45,6 +45,10 @@ use crate::cache::{BuildGuard, SceneObserver};
 
 /// Most tile requests in flight in the process.
 pub const TILE_WORKERS: usize = 4;
+/// Most requests in flight for one tile set (cache table): one worker is
+/// always left for every other source, so a slow host cannot hold up a
+/// local PMTiles archive or another provider.
+pub const TILE_WORKERS_PER_SOURCE: usize = TILE_WORKERS - 1;
 /// How long a failed tile is not asked for again.
 pub const TILE_RETRY_BACKOFF: Duration = Duration::from_secs(5);
 
@@ -123,7 +127,7 @@ impl Pool {
                 .spawn(move || {
                     while let Some(token) = inner.next() {
                         if let Some(shared) = token.upgrade() {
-                            work(&shared);
+                            work(&shared, &inner);
                         }
                     }
                 })
@@ -133,16 +137,20 @@ impl Pool {
     }
 
     fn push(&self, shared: &Arc<Shared>, count: usize) {
-        let mut state = lock(&self.inner.tokens);
-        for _ in 0..count {
-            state.tokens.push_back(Arc::downgrade(shared));
-        }
-        drop(state);
-        self.inner.ready.notify_all();
+        self.inner.push(shared, count);
     }
 }
 
 impl PoolInner {
+    fn push(&self, shared: &Arc<Shared>, count: usize) {
+        let mut state = lock(&self.tokens);
+        for _ in 0..count {
+            state.tokens.push_back(Arc::downgrade(shared));
+        }
+        drop(state);
+        self.ready.notify_all();
+    }
+
     /// The next token, or `None` once the pool stopped.
     fn next(&self) -> Option<Weak<Shared>> {
         let mut state = lock(&self.tokens);
@@ -663,29 +671,43 @@ fn fetcher(url: &TileUrl, cancel: Arc<AtomicBool>) -> Result<Box<dyn TileFetcher
     })
 }
 
-/// One worker turn: the loader's newest wanted tile, fetched and stored
-/// outside the state lock, then published.
-fn work(shared: &Arc<Shared>) {
+/// One worker turn: the loader's newest wanted tile whose source is under
+/// [`TILE_WORKERS_PER_SOURCE`], fetched and stored outside the state lock,
+/// then published.
+fn work(shared: &Arc<Shared>, pool: &PoolInner) {
     let picked = {
         let mut state = lock(&shared.state);
-        loop {
-            if state.closed {
-                break None;
-            }
-            let Some(task) = state.queue.pop_front() else {
-                break None;
-            };
-            let key = (task.table.clone(), task.coord);
-            state.queued.remove(&key);
-            if !state.wanted(&task.table, task.coord) {
+        let mut i = 0;
+        let mut chosen = None;
+        while !state.closed && i < state.queue.len() {
+            let (table, coord) = (state.queue[i].table.clone(), state.queue[i].coord);
+            if !state.wanted(&table, coord) {
                 // Obsolete before it started: never fetched.
+                state.queue.remove(i);
+                state.queued.remove(&(table, coord));
                 continue;
             }
-            let Some(connections) = state.connections.clone() else {
-                break None;
-            };
-            state.inflight.insert(key);
-            break Some((task, connections, state.cancel.clone(), state.epoch));
+            let busy = state.inflight.iter().filter(|(t, _)| *t == table).count();
+            if busy < TILE_WORKERS_PER_SOURCE {
+                chosen = state.queue.remove(i);
+                break;
+            }
+            // Its source is at its limit: the next tile of that source to
+            // finish hands its turn on (below).
+            i += 1;
+        }
+        match (chosen, state.connections.clone()) {
+            (Some(task), Some(connections)) => {
+                let key = (task.table.clone(), task.coord);
+                state.queued.remove(&key);
+                state.inflight.insert(key);
+                Some((task, connections, state.cancel.clone(), state.epoch))
+            }
+            (Some(task), None) => {
+                state.queued.remove(&(task.table, task.coord));
+                None
+            }
+            (None, _) => None,
         }
     };
     let Some((task, connections, cancel, epoch)) = picked else {
@@ -764,6 +786,14 @@ fn work(shared: &Arc<Shared>) {
     };
     if let Some(observer) = observer {
         let _ = catch_unwind(AssertUnwindSafe(|| observer()));
+    }
+    // A tile of a source at its limit may be waiting for this one's slot.
+    let waiting = {
+        let state = lock(&shared.state);
+        !state.closed && !state.queue.is_empty()
+    };
+    if waiting {
+        pool.push(shared, 1);
     }
     shared.idle.notify_all();
 }

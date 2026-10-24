@@ -36,7 +36,8 @@ pub use svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit, write_sv
 pub use svg_symbol::{SvgSymbol, SvgSymbolError};
 pub use text::text_quads;
 pub use tile_loader::{
-    TILE_RETRY_BACKOFF, TILE_WORKERS, TileCoverage, TileFailure, TileFetchMonitor,
+    TILE_RETRY_BACKOFF, TILE_WORKERS, TILE_WORKERS_PER_SOURCE, TileCoverage, TileFailure,
+    TileFetchMonitor,
 };
 
 #[derive(Debug, thiserror::Error)]

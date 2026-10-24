@@ -1387,7 +1387,7 @@ mod tests {
     use super::FrameKind::{Live, Settled};
     use super::*;
     use crate::scene::build_scene;
-    use crate::tile_loader::TILE_WORKERS;
+    use crate::tile_loader::{TILE_WORKERS, TILE_WORKERS_PER_SOURCE};
     use carto_core::{Bbox, VectorStyle};
     use std::collections::HashSet;
 
@@ -2649,7 +2649,7 @@ mod tests {
         let layer = LayerId::new();
         let c = loader.request(&db, layer, &table, &url, &old).unwrap();
         assert_eq!((c.requested, c.cached, c.pending), (64, 0, 64));
-        assert!(server.wait_for_requests(TILE_WORKERS, HANG_GUARD));
+        assert!(server.wait_for_requests(TILE_WORKERS_PER_SOURCE, HANG_GUARD));
         // Pan: the new view's tiles (404, empty) replace the old request.
         let new = coords(4, 2);
         let c = loader.request(&db, layer, &table, &url, &new).unwrap();
@@ -2662,11 +2662,15 @@ mod tests {
             .into_iter()
             .filter(|r| r.route.starts_with("/3/"))
             .collect();
-        assert_eq!(started.len(), TILE_WORKERS, "unstarted tiles never fetched");
+        assert_eq!(
+            started.len(),
+            TILE_WORKERS_PER_SOURCE,
+            "unstarted tiles never fetched"
+        );
         assert!(started.iter().all(|r| r.completed));
         assert_eq!(
             db.tile_cache_counts(&table, &old).unwrap(),
-            (TILE_WORKERS as u32, 0),
+            (TILE_WORKERS_PER_SOURCE as u32, 0),
             "the tiles that were fetched are kept"
         );
         let c = loader.coverage(layer).unwrap();
@@ -2676,7 +2680,9 @@ mod tests {
 
     /// Two layers of one tile set ask for the same 16 tiles: each tile is
     /// requested once, and at no point on the server's sequencer are more
-    /// than `TILE_WORKERS` requests outstanding.
+    /// than `TILE_WORKERS_PER_SOURCE` requests of the one source
+    /// outstanding (the process bound with other sources is
+    /// `a_held_xyz_source_does_not_block_a_pmtiles_source`'s).
     #[test]
     fn tile_fetches_are_bounded_and_deduped() {
         use carto_testkit::catalog::server::{Fault, FaultServer, Gate};
@@ -2705,13 +2711,13 @@ mod tests {
         loader.request(&db, a, &table, &url, &tiles).unwrap();
         let c = loader.request(&db, b, &table, &url, &tiles).unwrap();
         assert_eq!(c.pending, 16, "the second layer shares the queued tiles");
-        assert!(server.wait_for_requests(TILE_WORKERS, HANG_GUARD));
+        assert!(server.wait_for_requests(TILE_WORKERS_PER_SOURCE, HANG_GUARD));
         let open = server
             .requests()
             .iter()
             .filter(|r| r.end_seq.is_none())
             .count();
-        assert_eq!(open, TILE_WORKERS);
+        assert_eq!(open, TILE_WORKERS_PER_SOURCE);
         gate.release();
         loader.wait();
         assert!(server.wait_idle(HANG_GUARD));
@@ -2729,7 +2735,7 @@ mod tests {
             outstanding += step;
             peak = peak.max(outstanding);
         }
-        assert_eq!(peak, TILE_WORKERS as i32);
+        assert_eq!(peak, TILE_WORKERS_PER_SOURCE as i32);
         for layer in [a, b] {
             let c = loader.coverage(layer).unwrap();
             assert!(c.complete() && c.cached == 16, "{c:?}");
@@ -2816,5 +2822,71 @@ mod tests {
         assert!(db.cached_tiles(table, &[tile]).unwrap()[&tile].prepared);
         let coverage = cache.tile_coverage(layer).unwrap();
         assert!(coverage.complete() && coverage.cached == 1, "{coverage:?}");
+    }
+
+    /// Mixed sources: an XYZ layer whose tiles are all held on the server
+    /// does not hold up a local PMTiles layer on the same canvas. The held
+    /// source takes at most `TILE_WORKERS_PER_SOURCE` of the `TILE_WORKERS`
+    /// workers; the archive's tiles are stored on the one left, and its
+    /// coverage completes while every started XYZ request is still held.
+    #[test]
+    fn a_held_xyz_source_does_not_block_a_pmtiles_source() {
+        use carto_data::pmtiles::{TileType, test_archives::archive};
+        use carto_testkit::catalog::server::{Fault, FaultServer, Gate};
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let server = FaultServer::start();
+        let gate = Gate::new();
+        for route in ["/1/0/0.pbf", "/1/1/0.pbf", "/1/0/1.pbf", "/1/1/1.pbf"] {
+            server.script(route, vec![Fault::Hold(gate.clone())]);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("water.pmtiles");
+        let mvt = carto_data::tiles::test_tiles::mvt();
+        let tiles: Vec<_> = coords(1, 2)
+            .into_iter()
+            .map(|t| (t.z, t.x, t.y, mvt.clone()))
+            .collect();
+        std::fs::write(
+            &path,
+            archive(
+                TileType::Mvt,
+                &tiles,
+                serde_json::json!({"vector_layers": []}),
+            ),
+        )
+        .unwrap();
+        let xyz = carto_core::TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf"));
+        let pmtiles = carto_core::TileUrl::Pmtiles(path.to_string_lossy().into_owned());
+        let loader = TileLoader::for_test(TILE_WORKERS, Instant::now);
+        loader.set_database(Some(db.try_clone().unwrap()));
+        let (a, b) = (LayerId::new(), LayerId::new());
+        let view = coords(1, 2);
+        loader
+            .request(&db, a, &xyz.table_name(), &xyz, &view)
+            .unwrap();
+        assert!(server.wait_for_requests(TILE_WORKERS_PER_SOURCE, HANG_GUARD));
+        loader
+            .request(&db, b, &pmtiles.table_name(), &pmtiles, &view)
+            .unwrap();
+        assert!(loader.wait_for(b, HANG_GUARD, |c| c.complete()));
+        assert_eq!(loader.coverage(b).unwrap().cached, 4);
+        let started = server.requests();
+        assert_eq!(started.len(), TILE_WORKERS_PER_SOURCE, "the source's limit");
+        assert!(
+            started.iter().all(|r| r.end_seq.is_none()),
+            "every started XYZ request is still held"
+        );
+        let held = loader.coverage(a).unwrap();
+        assert_eq!((held.cached, held.pending), (0, 4));
+        gate.release();
+        loader.wait();
+        // A held response that ends without a reply is a failure, retried
+        // later, never an empty tile.
+        let failed = loader.coverage(a).unwrap();
+        assert_eq!((failed.cached, failed.empty), (0, 0));
+        assert_eq!(failed.failed.len(), 4);
     }
 }
