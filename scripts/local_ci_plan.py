@@ -92,6 +92,9 @@ wf["jobs"].each do |jn, job|
     next unless s["run"]
     cond = s["if"].to_s
     next if cond.include?("failure()")
+    # Steps for one kind of runner only (Homebrew and Xcode on an ephemeral image, the
+    # persistent build directories of a self-hosted runner) have no local counterpart.
+    next if cond.include?("runner.environment")
     next if s["run"] =~ /\A\s*brew install/
     name = "#{jn}: #{s["name"]}"
     run = s["run"].gsub(/\s--depth[= ]\d+/, "")

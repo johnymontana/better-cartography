@@ -6,6 +6,16 @@ name: CI
 # no run and merges without one; scripts/merge-queue.sh knows the same list
 # (scripts/local_ci_plan.py CI_IGNORED). scripts/local-ci.sh replays the `run:` steps of
 # every job below on a Mac when the hosted runners cannot be used.
+#
+# Where the macOS jobs run is a repository variable, so switching costs no commit:
+# CI_ENGINE_RUNNER and CI_APP_RUNNER are JSON label lists; unset, both jobs use GitHub's
+# `xcode-27` image. Since 2026-10-24 they name the two self-hosted runners on the owner's
+# Mac (~/actions-runner/{engine,app}, labels carto-engine and carto-app, one per job so
+# each keeps a warm build directory of its own and the two jobs run at the same time).
+# Self-hosted minutes are free; the hosted macOS image bills at ten times Linux and a full
+# run of both jobs cost about three dollars. Steps that only make sense on an ephemeral
+# image (Homebrew, selecting Xcode, downloading Metal, rust-cache) are skipped on a
+# self-hosted runner, which has the tools installed and keeps engine/target between runs.
 on:
   push:
     branches: [main]
@@ -98,28 +108,42 @@ jobs:
     name: Engine (Rust)
     # The macOS 27 image, like the App job: the engine targets 27.0 (engine/.cargo/config.toml,
     # ADR 0006), and test binaries built for 27 do not launch on macOS 26 (#148).
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(vars.CI_ENGINE_RUNNER || '["xcode-27"]') }}
     # A green run takes 5 to 10 minutes from cache; a cold Rust cache about twice that.
     timeout-minutes: 60
     needs: guard
     steps:
       - uses: actions/checkout@v4
+      # A self-hosted runner keeps one checkout per repository and this job's build
+      # directory beside it, so the second run compiles only what changed. (A hosted image
+      # starts empty and rust-cache restores the dependencies instead.)
+      - name: Persistent build directory
+        if: runner.environment == 'self-hosted'
+        run: |
+          keep="$RUNNER_TOOL_CACHE/carto/$GITHUB_JOB"
+          mkdir -p "$keep/engine-target"
+          rm -rf engine/target && ln -s "$keep/engine-target" engine/target
+          df -h / | tail -1
       - name: Build cache helper
         run: python3 -m unittest discover -s scripts/tests -v
       - uses: ./.github/actions/select-xcode
+        if: runner.environment == 'github-hosted'
       # carto-terrain's build script compiles its Metal shaders with Xcode's Metal compiler,
       # which Xcode 27 ships as a separate component the image does not preinstall (the App
       # job needs it for MLX too). Without it every cargo build of the workspace fails with
       # "cannot inspect Xcode Metal compiler".
       - name: Metal toolchain
+        if: runner.environment == 'github-hosted'
         run: |
           xcrun -f metal >/dev/null 2>&1 && xcrun metal --version >/dev/null 2>&1 \
             || xcodebuild -downloadComponent MetalToolchain
       # Installs stable for rustup; cargo then uses the toolchain pinned in rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@stable
+        if: runner.environment == 'github-hosted'
         with:
           components: rustfmt, clippy
       - name: Native dependencies
+        if: runner.environment == 'github-hosted'
         run: brew install gdal pkgconf
       # rust-cache keys on the job, the installed rustc versions, Cargo.lock and the member
       # manifests, but not on the virtual root engine/Cargo.toml. A [profile] change there
@@ -133,12 +157,14 @@ jobs:
       # engine/.cargo/config.toml, and with it MACOSX_DEPLOYMENT_TARGET.
       - name: Cargo profile key
         id: profile
+        if: runner.environment == 'github-hosted'
         run: |
           echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
           echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
           echo "os=macos$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
       # Caches ~/.cargo and the dependency artifacts in engine/target.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: engine
           key: profile-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
@@ -384,25 +410,43 @@ jobs:
     # about 4.5 (2.5 of them installing GDAL and xcodegen with Homebrew).
     # Skipped when no path that can change what it builds or tests changed (the Guard
     # job's decision); a manual run always builds it.
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(vars.CI_APP_RUNNER || '["xcode-27"]') }}
     timeout-minutes: 60
-    needs: [guard, engine]
+    # Beside the Engine job, not after it: this job builds its own engine (release profile
+    # for the XCFramework, debug for the CLI its evals drive) and shares nothing with the
+    # Engine job's, so waiting only added the Engine job's time to every run (2026-10-24).
+    needs: guard
     if: needs.guard.outputs.app == 'yes'
     steps:
       - uses: actions/checkout@v4
+      - name: Persistent build directories
+        if: runner.environment == 'self-hosted'
+        run: |
+          keep="$RUNNER_TOOL_CACHE/carto/$GITHUB_JOB"
+          mkdir -p "$keep/engine-target" "$keep/app-build" "$keep/downloads"
+          rm -rf engine/target app/build testdata/downloads
+          ln -s "$keep/engine-target" engine/target
+          ln -s "$keep/app-build" app/build
+          ln -s "$keep/downloads" testdata/downloads
+          df -h / | tail -1
       # Xcode 27.0, as in the Engine job (.github/actions/select-xcode).
       - uses: ./.github/actions/select-xcode
+        if: runner.environment == 'github-hosted'
       # MLX (the agent's on-device models, ADR 0004) compiles Metal shaders; Xcode 27 ships
       # the Metal toolchain as a separate component that the image does not preinstall.
       - name: Metal toolchain
+        if: runner.environment == 'github-hosted'
         run: |
           xcrun -f metal >/dev/null 2>&1 && xcrun metal --version >/dev/null 2>&1 \
             || xcodebuild -downloadComponent MetalToolchain
       - uses: dtolnay/rust-toolchain@stable
+        if: runner.environment == 'github-hosted'
       - name: Native dependencies
+        if: runner.environment == 'github-hosted'
         run: brew install gdal pkgconf xcodegen
       - name: Cargo profile key
         id: profile
+        if: runner.environment == 'github-hosted'
         run: |
           echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
           echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
@@ -411,6 +455,7 @@ jobs:
       # (the job id already separates them; the key names it). The key's parts are the Engine
       # job's.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: engine
           key: release-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}

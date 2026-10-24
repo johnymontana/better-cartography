@@ -136,7 +136,13 @@ shaders need Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolch
 Xcode install.
 Hosted CI runs once per pull request, when the `approved` label is added, and on every push
 to main; a Linux guard job (deployment targets, local-only guard, `cargo fmt`) runs first and
-the App job is skipped when no app-affecting path changed. When the hosted runners can't be
+the App job is skipped when no app-affecting path changed. The two macOS jobs run side by
+side, since 2026-10-24 on two self-hosted runners on the owner's Mac (`~/actions-runner/
+{engine,app}`, launchd services, labels `carto-engine` and `carto-app`; each keeps its build
+directories under the runner's tool cache, so runs are incremental and cost nothing). The
+repository variables `CI_ENGINE_RUNNER` and `CI_APP_RUNNER` choose the runners; delete them
+to fall back to GitHub's `xcode-27` image, which bills about three dollars a run. A
+self-hosted runner is one build slot on the Mac (about 35 GB at peak). When neither can be
 used, `scripts/local-ci.sh <pr> [<pr>...]` is the fallback: it builds the merge commit GitHub
 would test and runs every `run:` step of `ci.yml` from it in a persistent worktree
 (`.claude/worktrees/localci`). Several approved
@@ -237,7 +243,8 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   on every push; the owner restored it on 2026-10-15 with the `approved`-label trigger,
   the Linux guard job and the paths filter in place. If hosted runs fail in seconds without
   starting, the budget is exhausted again: gate merges on `scripts/local-ci.sh` until it is
-  raised.
+  raised. Since 2026-10-24 the macOS jobs run on the owner's self-hosted runners and spend no
+  budget; the Linux guard job is the only hosted minute.
 - The agent runs local models only (ADR 0004, amendment of 2026-10-13): no cloud provider,
   Private Cloud Compute or download in its inference path. `scripts/check-agent-local-only.sh`
   (CI and `make test`) enforces it; only `app/Packages/CartoAgent/Sources/CartoAgent/Install`
