@@ -37,6 +37,11 @@ pub(crate) const MAX_LINE_VERTICES: usize = 10_000;
 /// The most vertices of a polygon area (and of a corridor's outline): the
 /// shape is part of the plan, so its size is bounded.
 pub(crate) const MAX_POLYGON_VERTICES: usize = 20_000;
+/// The most points of a plan's `area_outline`, which only draws the shape
+/// over a coverage preview a few hundred pixels wide: a longer outline is
+/// thinned to about this many (every ring keeps its first and last point),
+/// so the outline does not multiply the size of every plan it rides in.
+pub(crate) const MAX_OUTLINE_POINTS: usize = 2_000;
 
 const BOUNDS_RANGE: &str = "typed bounds are west,south,east,north in EPSG:4326 degrees: \
      finite longitudes -180…180, latitudes -90…90, south below north and west not equal to east";
@@ -80,7 +85,11 @@ impl Session {
             .with_area_db(|db| db.lonlat_shape_in_crs(&footprint.wkt, &crs))
             .ok()
             .flatten();
-        Ok(drawn.map(|(extent, rings)| AreaOutline { crs, extent, rings }))
+        Ok(drawn.map(|(extent, rings)| AreaOutline {
+            crs,
+            extent,
+            rings: thin_rings(rings, MAX_OUTLINE_POINTS),
+        }))
     }
 
     /// `f` on the document's database, or on an in-memory scratch one when
@@ -201,15 +210,17 @@ impl Session {
             }
         };
         let vertices: Vec<[f64; 2]> = parts.iter().flatten().copied().collect();
-        let kind = AreaKind::RouteCorridor {
-            line: vertices.clone(),
-            distance_m,
-            feature,
-        };
         let envelope = lonlat_box(&vertices);
         if vertices.len() > MAX_LINE_VERTICES {
+            // Only a feature's line can be this long (a typed one is refused
+            // above), so the blocked plan keeps the binding, not a vertex
+            // list of any length.
             return self.unsupported(
-                kind,
+                AreaKind::RouteCorridor {
+                    line: Vec::new(),
+                    distance_m,
+                    feature,
+                },
                 envelope,
                 format!(
                     "the line has {} vertices, more than {MAX_LINE_VERTICES}; simplify it or use \
@@ -218,6 +229,11 @@ impl Session {
                 ),
             );
         }
+        let kind = AreaKind::RouteCorridor {
+            line: vertices,
+            distance_m,
+            feature,
+        };
         let jumps = parts
             .iter()
             .any(|part| part.windows(2).any(|p| (p[1][0] - p[0][0]).abs() > 180.0));
@@ -475,6 +491,32 @@ fn wkt_parts(wkt: &str) -> Vec<Vec<[f64; 2]>> {
         }
     }
     parts
+}
+
+/// `rings` with at most about `max` points in all: when there are more,
+/// every ring keeps each `step`-th point and its last (so it stays closed),
+/// and a ring keeps at least four points. Presentation only.
+fn thin_rings(rings: Vec<Vec<[f64; 2]>>, max: usize) -> Vec<Vec<[f64; 2]>> {
+    let total: usize = rings.iter().map(Vec::len).sum();
+    if total <= max {
+        return rings;
+    }
+    let step = total.div_ceil(max);
+    rings
+        .into_iter()
+        .map(|ring| {
+            if ring.len() <= 4 {
+                return ring;
+            }
+            let step = step.min((ring.len() - 1) / 3).max(1);
+            let last = ring.len() - 1;
+            ring.iter()
+                .enumerate()
+                .filter(|(i, _)| i % step == 0 || *i == last)
+                .map(|(_, p)| *p)
+                .collect()
+        })
+        .collect()
 }
 
 /// The lon/lat envelope of `points`; the world when there are none.

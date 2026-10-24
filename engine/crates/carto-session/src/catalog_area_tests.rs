@@ -427,3 +427,81 @@ fn area_choices_refuse_invalid_input() {
         .unwrap();
     assert!(!page.hits.is_empty());
 }
+
+/// A plan's size stays bounded: a feature line over MAX_LINE_VERTICES is
+/// blocked without carrying its vertices, and an outline is thinned to
+/// about MAX_OUTLINE_POINTS.
+#[test]
+fn long_lines_keep_plans_bounded() {
+    if carto_data::Database::open_in_memory().is_err() {
+        eprintln!("skipped: spatial extension unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let wiggle = |n: usize| -> Vec<[f64; 2]> {
+        (0..n)
+            .map(|i| {
+                let x = -110.9 + 0.3 * i as f64 / n as f64;
+                [x, 43.4 + if i % 2 == 0 { 0.0 } else { 0.001 }]
+            })
+            .collect()
+    };
+    let long = wiggle(MAX_LINE_VERTICES + 1);
+    let geojson = serde_json::json!({"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":long}}]});
+    let path = dir.path().join("long.geojson");
+    std::fs::write(&path, geojson.to_string()).unwrap();
+    let mut s = Session::new("Long");
+    s.set_crs("EPSG:3857").unwrap();
+    let layer = s.import_vector(&path, None).unwrap().id.to_string();
+    let p = plan(&s, corridor(&layer, 0, 500.0)).unwrap();
+    assert!(!p.acquirable);
+    assert!(
+        area_reason(&p).contains("more than 10000"),
+        "{}",
+        area_reason(&p)
+    );
+    let AreaKind::RouteCorridor { line, feature, .. } = &p.area.kind else {
+        panic!("{:?}", p.area.kind)
+    };
+    assert!(line.is_empty(), "a blocked plan does not carry the line");
+    assert!(feature.is_some(), "the binding still names the feature");
+    assert!(serde_json::to_string(&p).unwrap().len() < 16 * 1024);
+    // A typed line within the limit: the outline is thinned for drawing.
+    let p = plan(
+        &s,
+        AreaKind::RouteCorridor {
+            line: wiggle(4_000),
+            distance_m: 50.0,
+            feature: None,
+        },
+    )
+    .unwrap();
+    assert!(p.acquirable, "{:?}", p.blockers);
+    let outline = p.area_outline.as_ref().unwrap();
+    let points: usize = outline.rings.iter().map(Vec::len).sum();
+    assert!(
+        points <= MAX_OUTLINE_POINTS + 4 * outline.rings.len(),
+        "{points}"
+    );
+    for ring in &outline.rings {
+        assert_eq!(ring.first(), ring.last(), "a thinned ring stays closed");
+    }
+}
+
+#[test]
+fn thin_rings_keeps_short_rings_and_closes_long_ones() {
+    let square = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]];
+    assert_eq!(thin_rings(vec![square.clone()], 10), vec![square.clone()]);
+    let circle: Vec<[f64; 2]> = (0..=1000)
+        .map(|i| {
+            let t = std::f64::consts::TAU * f64::from(i) / 1000.0;
+            [t.cos(), t.sin()]
+        })
+        .collect();
+    let thinned = thin_rings(vec![circle.clone(), square.clone()], 100);
+    assert!(thinned[0].len() <= 102, "{}", thinned[0].len());
+    assert_eq!(thinned[0].first(), circle.first());
+    assert_eq!(thinned[0].last(), circle.last());
+    assert_eq!(thinned[1], square);
+}

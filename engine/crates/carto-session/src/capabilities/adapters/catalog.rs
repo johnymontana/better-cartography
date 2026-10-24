@@ -116,17 +116,19 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     if s.catalog().describe(&dataset_id).is_none() {
         return Ok(unknown_dataset(&dataset_id));
     }
-    let plan = s.catalog_plan(PlanRequest {
-        area_rule,
-        dataset_id,
-        area,
-        clip,
-        layer_name,
-        credential: carto_catalog::CredentialRef::None,
-        zoom,
-        service_options,
-        ogc_imagery,
-    })?;
+    let plan = s
+        .catalog_plan(PlanRequest {
+            area_rule,
+            dataset_id,
+            area,
+            clip,
+            layer_name,
+            credential: carto_catalog::CredentialRef::None,
+            zoom,
+            service_options,
+            ogc_imagery,
+        })
+        .map_err(area_argument_paths)?;
     // No blockers is not "added": catalog.acquisition.run runs the plan,
     // after asking (policy.download); a provider without a runner in this
     // build answers it `unavailable`.
@@ -145,6 +147,30 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         )
     };
     Ok(Reply::value(result_json(&plan)?, summary))
+}
+
+/// The session refuses an area at its path in the [`PlanRequest`]
+/// (`/area/feature`, `/area/bounds`, `/area`); here `area` is a string and
+/// its fields are top-level arguments, so each problem is moved to the
+/// argument that held it (ADR 0012): `/area/x…` to `/x…`, and the `/area`
+/// conflict of a corridor given both line and feature to `/line`.
+fn area_argument_paths(error: SessionError) -> SessionError {
+    match error {
+        SessionError::Validation(problems) => SessionError::Validation(
+            problems
+                .into_iter()
+                .map(|mut p| {
+                    if p.path == "/area" {
+                        p.path = "/line".into();
+                    } else if let Some(rest) = p.path.strip_prefix("/area/") {
+                        p.path = format!("/{rest}");
+                    }
+                    p
+                })
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 /// The STAC imagery arguments (#347) as plan options; `None` when none is
@@ -619,8 +645,46 @@ mod tests {
             (
                 json!({"dataset_id":"overture.places","area":"route_corridor","distance_m":500.0,
                        "feature":{"layer_id":layer,"feature_id":1}}),
-                "/area/feature",
+                "/feature",
                 "type",
+            ),
+            // The session's refusals sit at the argument that held them
+            // (ADR 0012), not at the PlanRequest's /area/… paths.
+            (
+                json!({"dataset_id":"overture.places","area":"route_corridor","distance_m":500.0,
+                       "line":[[0,0],[1,1]],"feature":{"layer_id":layer,"feature_id":0}}),
+                "/line",
+                "conflict",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"route_corridor","distance_m":0.0,
+                       "line":[[0,0],[1,1]]}),
+                "/distance_m",
+                "range",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"route_corridor","distance_m":5.0,
+                       "line":[[0,0]]}),
+                "/line",
+                "range",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"typed_bounds",
+                       "bounds":{"west":0,"south":10,"east":1,"north":5}}),
+                "/bounds",
+                "range",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"selected_polygon",
+                       "feature":{"layer_id":"no-such-layer","feature_id":1}}),
+                "/feature",
+                "missing_target",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"selected_polygon",
+                       "feature":{"layer_id":layer,"feature_id":1,"layer_revision":9999}}),
+                "/feature/layer_revision",
+                "stale",
             ),
             (
                 json!({"dataset_id":"overture.places","area":"typed_bounds","bounds":bounds,
