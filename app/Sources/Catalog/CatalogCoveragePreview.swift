@@ -44,12 +44,18 @@ final class CatalogCoveragePreviewModel {
     /// Read in a view body so a document refresh re-renders the preview.
     var documentGeneration: Int { document.state.refreshGeneration }
 
-    func update(for kind: CatalogAreaKind) { update(for: kind, outline: nil) }
+    /// The same kind with the outline it was last given, so re-showing the
+    /// catalog (`activate(for:)`) keeps a corridor's outline.
+    func update(for kind: CatalogAreaKind) {
+        update(for: kind, outline: lastOutline?.kind == kind ? lastOutline?.outline : nil)
+    }
+    @ObservationIgnored private var lastOutline: (kind: CatalogAreaKind, outline: CatalogAreaOutline)?
 
     /// `outline` is the plan's `area_outline` for `kind` (a corridor or a
     /// polygon, in the map CRS); the render is its extent and the rings
     /// are stroked over it. Until the plan has one nothing is outlined.
     func update(for kind: CatalogAreaKind, outline: CatalogAreaOutline?) {
+        if let outline { lastOutline = (kind, outline) }
         // Hidden, nothing is mapped or rendered; `activate(for:)` catches up.
         guard isActive else { return }
         let engine = document.engine

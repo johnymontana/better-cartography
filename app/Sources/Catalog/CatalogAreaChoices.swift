@@ -103,6 +103,21 @@ enum CatalogAreaChoices {
         feature.layerRevision.map { " · layer revision \($0)" } ?? ""
     }
 
+    /// The plan's outline when the plan is for `kind`: the frozen kind has
+    /// the line and layer revision filled in, so the request's distance and
+    /// feature (or line) are compared, not the whole kind.
+    static func outline(of plan: CatalogAcquisitionPlan, for kind: CatalogAreaKind) -> CatalogAreaOutline? {
+        let matches: Bool = switch (plan.area.kind, kind) {
+        case let (.routeCorridor(line, distance, feature), .routeCorridor(asked, askedDistance, askedFeature)):
+            distance == askedDistance && (askedFeature.map { $0.layerId == feature?.layerId && $0.featureId == feature?.featureId }
+                ?? (feature == nil && line == asked))
+        case let (.selectedPolygon(feature), .selectedPolygon(asked)):
+            feature.layerId == asked.layerId && feature.featureId == asked.featureId
+        default: false
+        }
+        return matches ? plan.areaOutline : nil
+    }
+
     /// Whether the plan's descriptor is a raster (cutting does not apply).
     static func isRaster(_ descriptor: CatalogDatasetDescriptor?) -> Bool {
         descriptor?.geometry.isRaster ?? false

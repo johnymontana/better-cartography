@@ -104,6 +104,9 @@ struct CatalogAreaChoicesTests {
         #expect(lines.contains("Area: Route corridor · 500 m"))
         #expect(lines.contains { $0.hasPrefix("Buffer of feature 0 by 500 m · layer revision") })
         #expect(lines.contains("Area rule: Intersect · features meeting the area, kept whole"))
+        #expect(CatalogAreaChoices.outline(of: p500, for: model.areaKind) == outline)
+        #expect(CatalogAreaChoices.outline(of: p500, for: .routeCorridor(line: [], distanceM: 1000,
+            feature: model.singleSelectedFeature)) == nil, "a plan for another distance is not outlined")
         // 1000 m: a larger area and another plan.
         model.chooseRouteCorridor(distanceM: 1000)
         await model.settle()
@@ -132,6 +135,10 @@ struct CatalogAreaChoicesTests {
         preview.update(for: p500.area.kind, outline: outline)
         #expect(preview.outlineRings.count == 1)
         #expect(preview.outlineRings[0].allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) })
+        // Hidden and shown again, the outline is kept.
+        preview.deactivate()
+        preview.activate(for: p500.area.kind)
+        #expect(preview.outlineRings.count == 1)
     }
 
     /// After the add, the Source section names the requested area's kind

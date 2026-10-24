@@ -79,7 +79,7 @@ struct CatalogDescriptorFacts: View {
 
             if let preview {
                 CatalogCoveragePreview(model: preview, areaKind: areaKind,
-                                       outline: plan?.area.kind.name == areaKind.name ? plan?.areaOutline : nil)
+                                       outline: plan.flatMap { CatalogAreaChoices.outline(of: $0, for: areaKind) })
             }
 
             Text(d.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
