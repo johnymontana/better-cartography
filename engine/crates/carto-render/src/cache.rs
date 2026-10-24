@@ -64,6 +64,7 @@ use crate::raster_loader::RasterLoader;
 use crate::terrain_scene::{
     TerrainDatabaseFactory, TerrainDatabaseVersion, TerrainOutputGrid, TerrainSceneSource,
 };
+use crate::tile_loader::{TileCoverage, TileLoader};
 use carto_core::display_list::DisplayList;
 use carto_core::{Assets, Layer, LayerId, LayerKind, Project};
 use carto_data::Database;
@@ -72,8 +73,8 @@ use rayon::prelude::*;
 use crate::RenderError;
 use crate::picture::PictureKeys;
 use crate::scene::{
-    Fragment, VERTEX_BUDGET, ViewTransform, Viewport, assemble, build_fragment, drawn_layers,
-    query_rect,
+    Fragment, VERTEX_BUDGET, ViewTransform, Viewport, assemble, build_fragment,
+    build_fragment_tiles, drawn_layers, query_rect,
 };
 
 /// How far the zoom may drift from the built scene, as a factor either way,
@@ -145,6 +146,8 @@ pub struct SceneCache {
     assets: Assets,
     package_dir: Option<PathBuf>,
     rasters: RasterLoader,
+    /// Fetches the canvas's missing vector tiles in the background (#272).
+    tiles: TileLoader,
     terrain: Option<Arc<dyn TerrainSceneSource>>,
     terrain_target: Option<(u32, u32, f64)>,
     terrain_database_version: Option<TerrainDatabaseVersion>,
@@ -158,6 +161,14 @@ impl std::fmt::Debug for SceneCache {
             .field("builds", &self.builds())
             .field("last_stale", &self.last_stale)
             .finish_non_exhaustive()
+    }
+}
+
+/// Closing the document stops its tile fetches: those in flight are
+/// cancelled and the queue is dropped, without waiting (#272).
+impl Drop for SceneCache {
+    fn drop(&mut self) {
+        self.tiles.close();
     }
 }
 
@@ -179,6 +190,9 @@ struct Key {
     terrain_version: u64,
     terrain_compatibility: u64,
     terrain_grid: TerrainOutputGrid,
+    /// The tile loader's version (#272): a stored vector tile asks for a
+    /// new scene, as a raster window does.
+    tile_version: u64,
 }
 
 impl Key {
@@ -192,8 +206,10 @@ impl Key {
         terrain_version: u64,
         terrain_compatibility: u64,
         terrain_grid: &TerrainOutputGrid,
+        tile_version: u64,
     ) -> bool {
-        self.terrain_version == terrain_version
+        self.tile_version == tile_version
+            && self.terrain_version == terrain_version
             && self.terrain_compatibility == terrain_compatibility
             && self.terrain_grid == *terrain_grid
             && self.raster_version == raster_version
@@ -313,6 +329,16 @@ fn finite(t: &ViewTransform) -> bool {
     t.scale.is_finite() && t.scale > 0.0 && t.translate.iter().all(|v| v.is_finite())
 }
 
+fn is_tile_layer(layer: &Layer) -> bool {
+    matches!(
+        layer.kind,
+        LayerKind::Vector {
+            source: carto_core::VectorSource::Tiles { .. },
+            ..
+        }
+    )
+}
+
 fn same_terrain_content(a: &Project, b: &Project) -> bool {
     fn has_terrain(layer: &Layer) -> bool {
         match &layer.kind {
@@ -343,6 +369,7 @@ impl SceneCache {
             assets: Assets::new(),
             package_dir: None,
             rasters: RasterLoader::new(),
+            tiles: TileLoader::new(),
             terrain: None,
             terrain_target: None,
             terrain_database_version: None,
@@ -418,6 +445,33 @@ impl SceneCache {
         self.data_version = next_data_version();
     }
 
+    /// The tiles the newest canvas request of vector tile layer `layer`
+    /// covers in this cache: cached, pending and failed (#272). `None`
+    /// before a canvas frame asked for the layer (or after the database
+    /// changed).
+    pub fn tile_coverage(&self, layer: LayerId) -> Option<TileCoverage> {
+        self.tiles.coverage(layer)
+    }
+
+    /// A view of this cache's tile fetches that outlives it (tests and
+    /// diagnostics).
+    pub fn tile_fetch_monitor(&self) -> crate::TileFetchMonitor {
+        self.tiles.monitor()
+    }
+
+    /// Block until `done` holds of `layer`'s [`tile_coverage`](Self::tile_coverage),
+    /// checked each time one of its tiles is stored or fails; `false` once
+    /// `timeout` passes. For tests and diagnostics: a canvas frame never
+    /// waits for a tile.
+    pub fn wait_for_tile_coverage(
+        &self,
+        layer: LayerId,
+        timeout: Duration,
+        done: impl Fn(&TileCoverage) -> bool,
+    ) -> bool {
+        self.tiles.wait_for(layer, timeout, done)
+    }
+
     /// How many scenes have been built; for tests and diagnostics.
     pub fn builds(&self) -> u64 {
         self.builds.scenes.load(Ordering::Relaxed)
@@ -447,6 +501,7 @@ impl SceneCache {
             *lock(&worker.shared.observer) = observer.clone();
         }
         self.rasters.set_observer(observer.clone());
+        self.tiles.set_observer(observer.clone());
         if let Some(terrain) = &self.terrain {
             terrain.set_observer(observer.clone());
         }
@@ -482,16 +537,17 @@ impl SceneCache {
         self.collect();
         let dv = self.data_version;
         let rv = self.rasters.version();
+        let lv = self.tiles.version();
         let tv = self.terrain.as_ref().map_or(0, |s| s.version());
         let tc = self.terrain.as_ref().map_or(0, |s| s.compatibility());
         let grid = self.terrain_grid(&viewport)?;
         let fresh = self
             .current
             .as_ref()
-            .is_some_and(|e| e.key.is(project, &viewport, dv, rv, tv, tc, &grid));
+            .is_some_and(|e| e.key.is(project, &viewport, dv, rv, tv, tc, &grid, lv));
         if !fresh {
             if let Some((key, error)) = &self.failed
-                && key.is(project, &viewport, dv, rv, tv, tc, &grid)
+                && key.is(project, &viewport, dv, rv, tv, tc, &grid, lv)
             {
                 self.last_stale = false;
                 return Err(RenderError::Build(error.clone()));
@@ -594,11 +650,31 @@ impl SceneCache {
             }
         }
         self.rasters.wait();
+        // Queued vector tile fetches too, so a settled scene (and a test)
+        // is deterministic; canvas frames never wait for them.
+        self.tiles.wait();
         if let Some(terrain) = &self.terrain {
             terrain.wait();
         }
         self.collect();
         start.elapsed()
+    }
+
+    /// [`wait`](Self::wait) for the render thread only, not for tile
+    /// fetches: a test holding a tile proves the scene lands without it.
+    #[cfg(test)]
+    fn wait_for_render_thread(&mut self) {
+        if let Some(worker) = &self.worker {
+            let shared = &worker.shared;
+            let mut state = lock(&shared.state);
+            while state.job.is_some() || state.building {
+                state = shared
+                    .idle
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        }
+        self.collect();
     }
 
     /// Start the render thread on `db`, or restart it when `db` is another
@@ -614,11 +690,16 @@ impl SceneCache {
         self.worker = None;
         self.requested = None;
         self.failed = None;
+        // Another database cancels the tile requests in flight and drops the
+        // queue before the new render thread asks for any (#272).
+        self.tiles
+            .set_database(db.map(Database::try_clone).transpose()?);
         self.worker = Some(Worker::start(
             db.map(Database::try_clone).transpose()?,
             self.observer.clone(),
             self.builds.clone(),
             self.rasters.clone(),
+            self.tiles.clone(),
         )?);
         Ok(())
     }
@@ -628,12 +709,13 @@ impl SceneCache {
     fn request(&mut self, project: &Project, viewport: Viewport, grid: TerrainOutputGrid) {
         let dv = self.data_version;
         let rv = self.rasters.version();
+        let lv = self.tiles.version();
         let tv = self.terrain.as_ref().map_or(0, |s| s.version());
         let tc = self.terrain.as_ref().map_or(0, |s| s.compatibility());
         if self
             .requested
             .as_ref()
-            .is_some_and(|k| k.is(project, &viewport, dv, rv, tv, tc, &grid))
+            .is_some_and(|k| k.is(project, &viewport, dv, rv, tv, tc, &grid, lv))
         {
             return;
         }
@@ -647,6 +729,7 @@ impl SceneCache {
             terrain_version: tv,
             terrain_compatibility: tc,
             terrain_grid: grid,
+            tile_version: lv,
         };
         self.requested = Some(key.clone());
         let mut state = lock(&worker.shared.state);
@@ -777,6 +860,7 @@ impl Worker {
         observer: Option<SceneObserver>,
         builds: Arc<Counters>,
         rasters: RasterLoader,
+        tiles: TileLoader,
     ) -> Result<Worker, RenderError> {
         let database = db.as_ref().map(Database::id);
         register_exit_hook();
@@ -789,7 +873,7 @@ impl Worker {
         let thread_shared = shared.clone();
         std::thread::Builder::new()
             .name("carto-scene".into())
-            .spawn(move || run(&thread_shared, db, &builds, rasters))
+            .spawn(move || run(&thread_shared, db, &builds, rasters, tiles))
             .map_err(|e| RenderError::Build(format!("could not start the render thread: {e}")))?;
         Ok(Worker { shared, database })
     }
@@ -884,10 +968,17 @@ fn exiting() -> bool {
     lock(&RUNNING).exiting
 }
 
-fn run(shared: &Shared, db: Option<Database>, builds: &Counters, rasters: RasterLoader) {
+fn run(
+    shared: &Shared,
+    db: Option<Database>,
+    builds: &Counters,
+    rasters: RasterLoader,
+    tiles: TileLoader,
+) {
     let connections = Arc::new(Connections::optional(db));
     let mut layers = LayerCache {
         rasters,
+        tiles,
         ..LayerCache::default()
     };
     loop {
@@ -1021,6 +1112,8 @@ struct FragmentKey {
     raster_version: u64,
     terrain_version: u64,
     terrain_grid: Option<[u64; 12]>,
+    /// The layer's tile version (#272) for a vector tile layer, 0 otherwise.
+    tile_version: u64,
 }
 
 impl FragmentKey {
@@ -1037,6 +1130,7 @@ impl FragmentKey {
             raster_version: 0,
             terrain_version: 0,
             terrain_grid: None,
+            tile_version: 0,
         }
     }
 }
@@ -1048,6 +1142,7 @@ struct LayerCache {
     fragments: HashMap<FragmentKey, (Fragment, u64)>,
     scenes: u64,
     rasters: RasterLoader,
+    tiles: TileLoader,
 }
 
 impl LayerCache {
@@ -1127,8 +1222,9 @@ impl LayerCache {
         self.scenes += 1;
         let scene = self.scenes;
         let layers = drawn_layers(project, vp);
-        self.rasters
-            .retain_requests(&layers.iter().map(|l| l.id).collect());
+        let drawn: std::collections::HashSet<LayerId> = layers.iter().map(|l| l.id).collect();
+        self.rasters.retain_requests(&drawn);
+        self.tiles.retain_requests(&drawn);
         if let Some(terrain) = terrain {
             terrain.retain_visible(
                 &layers
@@ -1144,6 +1240,8 @@ impl LayerCache {
                 let mut key = FragmentKey::new(l, project, vp, data_version);
                 if matches!(l.kind, LayerKind::Raster { .. }) {
                     key.raster_version = self.rasters.layer_version(l.id);
+                } else if is_tile_layer(l) {
+                    key.tile_version = self.tiles.layer_version(l.id);
                 } else if matches!(l.kind, LayerKind::Terrain { .. }) {
                     // Session proves selected mask/source dependencies. A global
                     // vector edit alone is not a terrain numeric dependency.
@@ -1193,6 +1291,21 @@ impl LayerCache {
                             )],
                             ..Fragment::default()
                         },
+                    })
+                } else if is_tile_layer(layers[i]) {
+                    // Draws the cached tiles; the missing ones are fetched in
+                    // the background and the layer is pending meanwhile.
+                    connections.with(|db| {
+                        build_fragment_tiles(
+                            db,
+                            project,
+                            layers[i],
+                            vp,
+                            VERTEX_BUDGET,
+                            assets,
+                            package_dir,
+                            &self.tiles,
+                        )
                     })
                 } else {
                     connections.with(|db| {
@@ -1274,7 +1387,9 @@ mod tests {
     use super::FrameKind::{Live, Settled};
     use super::*;
     use crate::scene::build_scene;
+    use crate::tile_loader::TILE_WORKERS;
     use carto_core::{Bbox, VectorStyle};
+    use std::collections::HashSet;
 
     #[test]
     fn invalid_fitting_cannot_start_a_scene_worker_or_publish_a_request() {
@@ -2371,5 +2486,335 @@ mod tests {
             crate::raster::render_rgba(&list_b, 400, 300, white).unwrap(),
             "B's picture draws B's polygons"
         );
+    }
+
+    // Vector tiles on the canvas (#272). Every delay is a gate on the
+    // loopback fault server; ordering is proven with its sequencer and the
+    // loader's own state, never with time.
+
+    fn tile_resource() -> carto_testkit::catalog::server::Resource {
+        carto_testkit::catalog::server::Resource::new(
+            carto_data::tiles::test_tiles::mvt(),
+            "\"t1\"",
+            "application/x-protobuf",
+        )
+    }
+
+    /// A Web Mercator map with one vector tile layer drawing the fixture
+    /// tiles' `water` polygons.
+    fn tile_project(template: &str, max_zoom: u8) -> (Project, LayerId) {
+        let url = carto_core::TileUrl::Xyz(template.into());
+        let layer = Layer::vector(
+            "Water",
+            carto_core::VectorSource::Tiles {
+                table: url.table_name(),
+                url,
+                source_layer: "water".into(),
+                min_zoom: 0,
+                max_zoom,
+                attribution: None,
+            },
+            VectorStyle::default_polygon(),
+        );
+        let id = layer.id;
+        let mut project = Project::new("tiles");
+        project.crs = carto_core::Crs::WEB_MERCATOR;
+        project.layers.push(layer);
+        (project, id)
+    }
+
+    /// The world, `px` points square: tile zoom log2(px / 512).
+    fn world(px: u32) -> Viewport {
+        Viewport::fit(
+            carto_data::tiles::TileCoord::new(0, 0, 0).unwrap().bounds(),
+            px,
+            px,
+        )
+    }
+
+    fn paths(items: &[carto_core::display_list::Item]) -> usize {
+        use carto_core::display_list::Item;
+        items
+            .iter()
+            .map(|item| match item {
+                Item::Group(g) => paths(&g.items),
+                Item::Path(_) => 1,
+                _ => 0,
+            })
+            .sum()
+    }
+
+    fn coords(z: u8, n: u32) -> Vec<carto_data::tiles::TileCoord> {
+        (0..n)
+            .flat_map(|y| (0..n).map(move |x| carto_data::tiles::TileCoord { z, x, y }))
+            .collect()
+    }
+
+    /// While one tile of the view is held on the server, the canvas draws
+    /// the tiles already fetched: the scene lands with tile A drawn and the
+    /// frame stale (B pending) before B's response ends, by the server's
+    /// sequencer. Releasing B publishes the complete scene.
+    #[test]
+    fn a_held_vector_tile_keeps_cached_tiles_drawing_and_publishes_when_released() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Gate};
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let server = FaultServer::start();
+        let seq = server.sequencer();
+        let gate = Gate::new();
+        server.script("/1/0/0.pbf", vec![Fault::Ok(tile_resource())]);
+        server.script(
+            "/1/1/0.pbf",
+            vec![Fault::PauseBody {
+                resource: tile_resource(),
+                after_bytes: 0,
+                gate: gate.clone(),
+            }],
+        );
+        // /1/0/1 and /1/1/1 are not scripted: 404, genuinely empty.
+        let (project, layer) = tile_project(&server.url("/{z}/{x}/{y}.pbf"), 14);
+        let view = world(1024);
+        let observed = Arc::new(AtomicU64::new(0));
+        let count = observed.clone();
+        let mut cache = SceneCache::new();
+        cache.set_observer(Some(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        })));
+        let first = cache.frame(&db, &project, view, Settled).unwrap();
+        assert!(first.stale && first.list.root.items.is_empty());
+        assert!(cache.wait_for_tile_coverage(layer, HANG_GUARD, |c| {
+            c.requested == 4 && c.cached == 3 && c.empty == 2 && c.pending == 1
+        }));
+        assert!(server.wait_for_requests(4, HANG_GUARD));
+        // The scene of what is cached now: asked for, built, drawn.
+        cache.frame(&db, &project, view, Settled).unwrap();
+        cache.wait_for_render_thread();
+        let frame = cache.frame(&db, &project, view, Settled).unwrap();
+        let drawn = paths(&frame.list.root.items);
+        assert!(frame.stale, "tile B is still pending");
+        assert!(drawn > 0, "tile A draws");
+        assert!(frame.list.warnings.is_empty(), "{:?}", frame.list.warnings);
+        let shown = seq.mark("scene:drawn-while-held");
+        assert!(
+            server.requests_for("/1/1/0.pbf")[0].end_seq.is_none(),
+            "B was outstanding when the scene was drawn"
+        );
+        assert!(
+            observed.load(Ordering::SeqCst) >= 2,
+            "scenes and tiles notify"
+        );
+
+        gate.release();
+        let frame = cache.settled_scene(&db, &project, view).unwrap();
+        assert!(!frame.stale);
+        assert_eq!(paths(&frame.list.root.items), 2 * drawn, "A and B draw");
+        assert!(server.wait_idle(HANG_GUARD));
+        let b = &server.requests_for("/1/1/0.pbf")[0];
+        assert!(b.completed && b.end_seq.unwrap() > shown);
+        let coverage = cache.tile_coverage(layer).unwrap();
+        assert!(coverage.complete(), "{coverage:?}");
+        assert_eq!((coverage.cached, coverage.empty), (4, 2));
+        assert_eq!(server.requests().len(), 4, "each tile once");
+    }
+
+    /// A pan while 64 tiles are queued drops the old view's tiles that had
+    /// not started (their requests never arrive) and keeps the ones that
+    /// were being fetched: they are validated, reusable cache.
+    #[test]
+    fn rapid_pan_drops_queued_obsolete_tiles_but_keeps_fetched_ones() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Gate};
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let server = FaultServer::start();
+        let gate = Gate::new();
+        let old = coords(3, 8);
+        for t in &old {
+            server.script(
+                &format!("/3/{}/{}.pbf", t.x, t.y),
+                vec![Fault::PauseBody {
+                    resource: tile_resource(),
+                    after_bytes: 0,
+                    gate: gate.clone(),
+                }],
+            );
+        }
+        let url = carto_core::TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf"));
+        let table = url.table_name();
+        let loader = TileLoader::for_test(TILE_WORKERS, Instant::now);
+        loader.set_database(Some(db.try_clone().unwrap()));
+        let layer = LayerId::new();
+        let c = loader.request(&db, layer, &table, &url, &old).unwrap();
+        assert_eq!((c.requested, c.cached, c.pending), (64, 0, 64));
+        assert!(server.wait_for_requests(TILE_WORKERS, HANG_GUARD));
+        // Pan: the new view's tiles (404, empty) replace the old request.
+        let new = coords(4, 2);
+        let c = loader.request(&db, layer, &table, &url, &new).unwrap();
+        assert_eq!((c.requested, c.cached, c.pending), (4, 0, 4));
+        gate.release();
+        loader.wait();
+        assert!(server.wait_idle(HANG_GUARD));
+        let started: Vec<_> = server
+            .requests()
+            .into_iter()
+            .filter(|r| r.route.starts_with("/3/"))
+            .collect();
+        assert_eq!(started.len(), TILE_WORKERS, "unstarted tiles never fetched");
+        assert!(started.iter().all(|r| r.completed));
+        assert_eq!(
+            db.tile_cache_counts(&table, &old).unwrap(),
+            (TILE_WORKERS as u32, 0),
+            "the tiles that were fetched are kept"
+        );
+        let c = loader.coverage(layer).unwrap();
+        assert_eq!((c.cached, c.empty, c.pending), (4, 4, 0));
+        assert!(c.complete());
+    }
+
+    /// Two layers of one tile set ask for the same 16 tiles: each tile is
+    /// requested once, and at no point on the server's sequencer are more
+    /// than `TILE_WORKERS` requests outstanding.
+    #[test]
+    fn tile_fetches_are_bounded_and_deduped() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Gate};
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let server = FaultServer::start();
+        let gate = Gate::new();
+        let tiles = coords(2, 4);
+        for t in &tiles {
+            server.script(
+                &format!("/2/{}/{}.pbf", t.x, t.y),
+                vec![Fault::PauseBody {
+                    resource: tile_resource(),
+                    after_bytes: 0,
+                    gate: gate.clone(),
+                }],
+            );
+        }
+        let url = carto_core::TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf"));
+        let table = url.table_name();
+        let loader = TileLoader::for_test(TILE_WORKERS, Instant::now);
+        loader.set_database(Some(db.try_clone().unwrap()));
+        let (a, b) = (LayerId::new(), LayerId::new());
+        loader.request(&db, a, &table, &url, &tiles).unwrap();
+        let c = loader.request(&db, b, &table, &url, &tiles).unwrap();
+        assert_eq!(c.pending, 16, "the second layer shares the queued tiles");
+        assert!(server.wait_for_requests(TILE_WORKERS, HANG_GUARD));
+        let open = server
+            .requests()
+            .iter()
+            .filter(|r| r.end_seq.is_none())
+            .count();
+        assert_eq!(open, TILE_WORKERS);
+        gate.release();
+        loader.wait();
+        assert!(server.wait_idle(HANG_GUARD));
+        let log = server.requests();
+        assert_eq!(log.len(), 16, "one request per tile");
+        let routes: HashSet<&str> = log.iter().map(|r| r.route.as_str()).collect();
+        assert_eq!(routes.len(), 16);
+        let mut events: Vec<(u64, i32)> = log
+            .iter()
+            .flat_map(|r| [(r.seq, 1), (r.end_seq.expect("finished"), -1)])
+            .collect();
+        events.sort();
+        let (mut outstanding, mut peak) = (0, 0);
+        for (_, step) in events {
+            outstanding += step;
+            peak = peak.max(outstanding);
+        }
+        assert_eq!(peak, TILE_WORKERS as i32);
+        for layer in [a, b] {
+            let c = loader.coverage(layer).unwrap();
+            assert!(c.complete() && c.cached == 16, "{c:?}");
+        }
+    }
+
+    /// A style or map CRS change rebuilds the layer from the cache: no tile
+    /// is requested again.
+    #[test]
+    fn a_changed_style_or_crs_does_not_refetch_cached_tiles() {
+        use carto_testkit::catalog::server::{Fault, FaultServer};
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let server = FaultServer::start();
+        server.script("/0/0/0.pbf", vec![Fault::Ok(tile_resource())]);
+        let (mut project, _) = tile_project(&server.url("/{z}/{x}/{y}.pbf"), 0);
+        let mut cache = SceneCache::new();
+        let view = world(512);
+        let frame = cache.settled_scene(&db, &project, view).unwrap();
+        assert!(paths(&frame.list.root.items) > 0);
+        assert_eq!(server.requests_for("/0/0/0.pbf").len(), 1);
+        let builds = cache.layer_builds();
+        let LayerKind::Vector { style, .. } = &mut project.layers[0].kind else {
+            unreachable!()
+        };
+        *style = VectorStyle::from_json(
+            r##"{"rules":[{"name":"ocean","symbol":{"layers":[{"type":"fill","color":"#123456"}]}}]}"##,
+        )
+        .unwrap();
+        let frame = cache.settled_scene(&db, &project, view).unwrap();
+        assert!(!frame.stale && paths(&frame.list.root.items) > 0);
+        assert!(cache.layer_builds() > builds, "the layer was rebuilt");
+        project.crs = carto_core::Crs::WGS84;
+        let degrees = Viewport::fit(Bbox::new(-180.0, -80.0, 180.0, 80.0), 512, 256);
+        let frame = cache.settled_scene(&db, &project, degrees).unwrap();
+        assert!(!frame.stale && paths(&frame.list.root.items) > 0);
+        assert_eq!(
+            server.requests_for("/0/0/0.pbf").len(),
+            1,
+            "style and CRS changes read the cache"
+        );
+    }
+
+    /// A package from before tile geometry was prepared (geometry version
+    /// 0) draws on the canvas offline: its tiles are upgraded before they
+    /// are drawn, the frame is complete at once, and nothing is requested.
+    #[test]
+    fn old_cached_tiles_are_prepared_and_drawn_offline_on_the_canvas() {
+        use carto_testkit::catalog::server::FaultServer;
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let server = FaultServer::start();
+        let (project, layer) = tile_project(&server.url("/{z}/{x}/{y}.pbf"), 0);
+        let LayerKind::Vector {
+            source: carto_core::VectorSource::Tiles { table, .. },
+            ..
+        } = &project.layers[0].kind
+        else {
+            unreachable!()
+        };
+        // Fetch it once, synchronously, then mark it as an older cache.
+        let fixture = FaultServer::start();
+        fixture.script(
+            "/0/0/0.pbf",
+            vec![carto_testkit::catalog::server::Fault::Ok(tile_resource())],
+        );
+        let fetcher = carto_data::tiles::XyzFetcher::new(&fixture.url("/{z}/{x}/{y}.pbf")).unwrap();
+        let tile = carto_data::tiles::TileCoord::new(0, 0, 0).unwrap();
+        db.ensure_tiles(table, &[tile], &fetcher).unwrap();
+        db.execute_batch(&format!(
+            "UPDATE \"{table}_fetched\" SET geometry_version = 0"
+        ))
+        .unwrap();
+        assert!(!db.cached_tiles(table, &[tile]).unwrap()[&tile].prepared);
+        let mut cache = SceneCache::new();
+        let frame = cache.settled_scene(&db, &project, world(512)).unwrap();
+        assert!(!frame.stale);
+        assert!(paths(&frame.list.root.items) > 0);
+        assert!(server.requests().is_empty(), "nothing fetched");
+        assert!(db.cached_tiles(table, &[tile]).unwrap()[&tile].prepared);
+        let coverage = cache.tile_coverage(layer).unwrap();
+        assert!(coverage.complete() && coverage.cached == 1, "{coverage:?}");
     }
 }

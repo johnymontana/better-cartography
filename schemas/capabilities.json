@@ -14616,6 +14616,55 @@
       }
     },
     {
+      "id": "tile.status.describe",
+      "version": 1,
+      "domain": "tile",
+      "kind": "inspect",
+      "summary": "A vector tile layer's completeness (#272): of the tiles the last canvas frame asked for, how many are cached, genuinely empty, pending and failed (with reasons and retry time), and the cache table's totals. Reads only; contacts no server.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "TileLayerStatus: layer_id, layer_name, source {kind (xyz|pmtiles), location (query stripped), source_layer, table, geometry_version}, view ({zoom, requested, cached, empty, pending, failed[] {z, x, y, reason, retry_after_ms}} or null), view_reason (why view is null), cache {tiles, empty_tiles, rows, pinned_tiles}."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#272",
+      "tests": [
+        "tile_status_describe_matches_session",
+        "tile_status_reports_cached_pending_and_failed",
+        "tile_status_ffi_round_trips_engine_json",
+        "tiles_status_cli_prints_counts"
+      ],
+      "bindings": {
+        "session": [
+          "Session.tile_layer_status"
+        ],
+        "ffi": [
+          "Engine.tile_layer_status"
+        ],
+        "cli": [
+          "tiles status"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "tile.xyz.add",
       "version": 1,
       "domain": "tile",

@@ -1607,6 +1607,15 @@ impl Database {
             })
             .transpose()
             .map_err(|error| DataError::Other(error.to_string()))?;
+        // A tile insert is one transaction already; holding the tile write
+        // lock as well makes every Save, Save As and export_database copy
+        // whole tiles only and wait for at most one insert (never for a
+        // network request), whichever connection the insert is on (#272).
+        #[cfg(test)]
+        crate::tiles::test_hooks::fire(self.id, "copy:before_tile_lock");
+        let _tiles = crate::tiles::tile_writes();
+        #[cfg(test)]
+        crate::tiles::test_hooks::fire(self.id, "copy:tile_lock");
         let current: String =
             self.run(|conn| conn.query_row("SELECT current_database()", [], |r| r.get(0)))?;
         let p = quote_literal(&path.to_string_lossy());

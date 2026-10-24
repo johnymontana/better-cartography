@@ -122,12 +122,38 @@ fn describe_reply(info: &PmtilesInfo) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(info)?, summary))
 }
 
+/// `tile.status.describe` (#272): a vector tile layer's view coverage and
+/// cache totals; reads only, contacts no server.
+fn status_describe(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let status = s.tile_layer_status(&id)?;
+    let summary = match &status.view {
+        Some(v) => format!(
+            "{}: view requested {}, cached {}, empty {}, pending {}, failed {} (zoom {}); cache {} tiles",
+            status.layer_name,
+            v.requested,
+            v.cached,
+            v.empty,
+            v.pending,
+            v.failed.len(),
+            v.zoom,
+            status.cache.tiles
+        ),
+        None => format!(
+            "{}: no canvas view yet; cache {} tiles",
+            status.layer_name, status.cache.tiles
+        ),
+    };
+    Ok(Reply::value(result_json(&status)?, summary))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("tile.mvt.add", mvt_add),
     ("tile.pmtiles.describe", pmtiles_describe),
     ("tile.pmtiles.import", pmtiles_import),
     ("tile.xyz.add", xyz_add),
     ("tile.pmtiles_url.describe", pmtiles_url_describe),
+    ("tile.status.describe", status_describe),
 ];
 
 #[cfg(test)]

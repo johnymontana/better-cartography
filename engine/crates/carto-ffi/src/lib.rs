@@ -35,6 +35,7 @@ pub use contours::*;
 pub use terrain::*;
 mod package;
 pub use package::*;
+mod tile_status;
 mod tiles;
 pub use tiles::{
     PmtilesInfoSpec, PmtilesSpec, PmtilesVectorLayerSpec, PreparedPmtilesImport, TileTypeSpec,

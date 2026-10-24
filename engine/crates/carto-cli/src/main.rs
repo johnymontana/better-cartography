@@ -1580,6 +1580,19 @@ fn main() -> Result<()> {
                 }
             }
         }
+        Command::Tiles {
+            action:
+                TilesAction::Status {
+                    package,
+                    layer,
+                    json,
+                },
+        } => {
+            let s = open_cli_session(&package)?;
+            for line in tile_status_lines(&s, &layer, json)? {
+                println!("{line}");
+            }
+        }
         Command::Layers { package } => {
             let s = open_cli_session(&package)?;
             for l in s.list_layers() {
@@ -3571,6 +3584,139 @@ mod tests {
 enum TilesAction {
     /// Read PMTiles v3 metadata without adding it to a project.
     Info { path_or_url: String },
+    /// A vector tile layer's completeness: the last canvas view's tiles
+    /// (requested, cached, empty, pending, failed) and the cache's totals.
+    /// Reads only; contacts no server.
+    Status {
+        package: PathBuf,
+        layer: String,
+        /// Print the TileLayerStatus object.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// What `carto tiles status` prints. A CLI session draws no canvas frame,
+/// so its view is the reason there is none.
+fn tile_status_lines(s: &Session, layer: &str, json: bool) -> Result<Vec<String>> {
+    let status = s
+        .tile_layer_status(layer)
+        .context("reading the tile layer status")?;
+    if json {
+        return Ok(vec![serde_json::to_string_pretty(&status)?]);
+    }
+    let view = match (&status.view, &status.view_reason) {
+        (Some(v), _) => format!(
+            "view: requested {}, cached {}, empty {}, pending {}, failed {} (zoom {})",
+            v.requested,
+            v.cached,
+            v.empty,
+            v.pending,
+            v.failed.len(),
+            v.zoom
+        ),
+        (None, reason) => format!("view: {}", reason.as_deref().unwrap_or("none")),
+    };
+    let c = status.cache;
+    Ok(vec![
+        view,
+        format!(
+            "cache: {} tiles, {} empty, {} rows, {} pinned",
+            c.tiles, c.empty_tiles, c.rows, c.pinned_tiles
+        ),
+    ])
+}
+
+#[cfg(test)]
+mod tiles_status_tests {
+    use super::*;
+
+    /// `carto tiles status` prints the cache a saved package holds (the
+    /// tiles `render` fetched), and the view's reason: a CLI run draws no
+    /// canvas frame. `--json` is the session's object.
+    #[test]
+    fn tiles_status_cli_prints_counts() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Resource};
+        let server = FaultServer::start();
+        server.script(
+            "/0/0/0.pbf",
+            vec![Fault::Ok(Resource::new(
+                carto_data::tiles::test_tiles::mvt(),
+                "\"t1\"",
+                "application/x-protobuf",
+            ))],
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("m.bcarto");
+        let mut s = Session::new("Tiles");
+        s.set_view_extent(carto_session::Bbox::new(
+            -20_037_508.342789244,
+            -20_037_508.342789244,
+            20_037_508.342789244,
+            20_037_508.342789244,
+        ))
+        .unwrap();
+        let layer = s
+            .add_vector_tile_layer(carto_session::VectorTileSpec {
+                name: "Water".into(),
+                url: carto_session::TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf")),
+                source_layer: "water".into(),
+                min_zoom: 0,
+                max_zoom: 0,
+                attribution: None,
+            })
+            .unwrap()
+            .id;
+        s.render_png(256, 256).unwrap();
+        s.save_package(&package).unwrap();
+        let cli = Cli::try_parse_from([
+            "carto",
+            "tiles",
+            "status",
+            package.to_str().unwrap(),
+            &layer,
+        ])
+        .unwrap();
+        let Command::Tiles {
+            action:
+                TilesAction::Status {
+                    package: parsed,
+                    layer: id,
+                    json,
+                },
+        } = cli.command
+        else {
+            panic!("expected carto tiles status");
+        };
+        assert!(!json);
+        let s = open_cli_session_in(&parsed, None).unwrap();
+        assert_eq!(
+            tile_status_lines(&s, &id, false).unwrap(),
+            [
+                format!("view: {}", carto_session::NO_CANVAS_VIEW),
+                "cache: 1 tiles, 0 empty, 2 rows, 0 pinned".to_string(),
+            ]
+        );
+        let json: serde_json::Value =
+            serde_json::from_str(&tile_status_lines(&s, &id, true).unwrap()[0]).unwrap();
+        assert_eq!(
+            json,
+            serde_json::to_value(s.tile_layer_status(&id).unwrap()).unwrap()
+        );
+        assert_eq!(json["cache"]["tiles"], 1);
+        assert_eq!(server.requests().len(), 1, "status asked for nothing");
+        let imported = dir.path().join("square.geojson");
+        std::fs::write(
+            &imported,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+            "geometry":{"type":"Point","coordinates":[0,0]}}]}"#,
+        )
+        .unwrap();
+        let mut s = s;
+        let point = s.import_vector(&imported, None).unwrap().id;
+        let error = format!("{:#}", tile_status_lines(&s, &point, false).unwrap_err());
+        assert!(error.contains("is not a vector tile layer"), "{error}");
+    }
 }
 
 #[cfg(test)]
