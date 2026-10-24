@@ -27,6 +27,7 @@ fn area(west: f64, south: f64, east: f64, north: f64) -> Area {
 
 fn request(id: &str) -> PlanRequest {
     PlanRequest {
+        area_rule: Default::default(),
         dataset_id: id.into(),
         area: AreaKind::MapExtent,
         clip: true,
@@ -934,6 +935,7 @@ fn fixture_provider_plans_a_runnable_pinned_file() {
     )
     .unwrap();
     let request = PlanRequest {
+        area_rule: Default::default(),
         dataset_id: FIXTURE_DATASET_ID.into(),
         area: AreaKind::MapExtent,
         clip: true,
@@ -1861,4 +1863,150 @@ fn every_bundled_descriptor_describes_within_the_result_limit() {
         overture_bundled_parts("overture.places", OVERTURE_RELEASE).len(),
         16
     );
+}
+
+/// A corridor area as carto-session freezes it: the envelope of its buffer
+/// with the buffer as footprint.
+fn corridor(distance_m: f64, km2: f64) -> Area {
+    let a = area(-110.8, 43.4, -110.7, 43.5);
+    Area {
+        kind: AreaKind::RouteCorridor {
+            line: vec![[-110.79, 43.41], [-110.71, 43.49]],
+            distance_m,
+            feature: None,
+        },
+        ..a
+    }
+    .with_footprint(AreaFootprint {
+        wkt: "POLYGON ((-110.8 43.4, -110.7 43.4, -110.7 43.5, -110.8 43.5, -110.8 43.4))".into(),
+        area_km2: km2,
+    })
+}
+
+/// #778: an old plan keeps its id (no area rule, no footprint in the
+/// canonical JSON); the id changes with the corridor's distance and with
+/// area_rule clip, and the requested area is an estimate outside the id.
+#[test]
+fn area_choices_change_the_plan_id_and_keep_old_ones() {
+    let catalog = Catalog::bundled();
+    let a = area(7.0, 46.0, 7.5, 46.5);
+    let places = catalog
+        .plan(&request("overture.places"), a.clone())
+        .unwrap();
+    assert_eq!(
+        places.plan_id,
+        plan_id(
+            "overture.places",
+            &places.release.id,
+            &a,
+            true,
+            &places.layer_name
+        ),
+        "an intersect plan of a rectangle keeps the id #51 defined"
+    );
+    let json = serde_json::to_value(&places).unwrap();
+    assert!(json.get("area_rule").is_none() && json.get("area_outline").is_none());
+    assert!(json["area"].get("footprint").is_none());
+    let km2 = places.estimates.area_km2.as_ref().unwrap().value.unwrap();
+    assert!((km2 - a.size_km2()).abs() < 1e-9 && km2 > 2_000.0, "{km2}");
+    // Cutting is part of the id; it means nothing without clip.
+    let mut cut = request("overture.places");
+    cut.area_rule = AreaRule::Clip;
+    let cut_plan = catalog.plan(&cut, a.clone()).unwrap();
+    assert_eq!(cut_plan.area_rule, AreaRule::Clip);
+    assert_ne!(cut_plan.plan_id, places.plan_id);
+    assert!(cut_plan.is_consistent());
+    assert_eq!(
+        serde_json::to_value(&cut_plan).unwrap()["area_rule"],
+        "clip"
+    );
+    cut.clip = false;
+    let whole = catalog.plan(&cut, a.clone()).unwrap();
+    assert_eq!(whole.area_rule, AreaRule::Intersect);
+    // A corridor's id covers its distance; planning twice gives one id.
+    let p500 = catalog
+        .plan(&request("overture.places"), corridor(500.0, 12.0))
+        .unwrap();
+    let again = catalog
+        .plan(&request("overture.places"), corridor(500.0, 12.0))
+        .unwrap();
+    let p1000 = catalog
+        .plan(&request("overture.places"), corridor(1000.0, 24.0))
+        .unwrap();
+    assert_eq!(p500.plan_id, again.plan_id);
+    assert_ne!(p500.plan_id, p1000.plan_id);
+    assert!(p500.is_consistent() && p1000.is_consistent());
+    assert_eq!(p500.estimates.area_km2.as_ref().unwrap().value, Some(12.0));
+    assert_eq!(p1000.estimates.area_km2.as_ref().unwrap().value, Some(24.0));
+    // An unsupported area's size is unknown with the reason.
+    let blocked = p500.with_area_unsupported("the bounds cross the antimeridian");
+    let size = blocked.estimates.area_km2.unwrap();
+    assert!(size.value.is_none() && size.reason.unwrap().contains("antimeridian"));
+}
+
+/// Cutting applies to vector datasets: a raster plan with area_rule clip is
+/// refused; with clip off it is not asked.
+#[test]
+fn clip_rule_on_a_raster_is_refused() {
+    let catalog = Catalog::bundled();
+    let a = area(7.6, 45.95, 7.7, 46.05);
+    let mut cut = request("aws.terrain-tiles");
+    cut.area_rule = AreaRule::Clip;
+    match catalog.plan(&cut, a.clone()) {
+        Err(CatalogError::InvalidRequest(m)) => {
+            assert!(m.contains("cropped to the area's envelope"), "{m}")
+        }
+        other => panic!("expected a refusal: {other:?}"),
+    }
+    cut.clip = false;
+    assert!(catalog.plan(&cut, a).is_ok());
+}
+
+/// An area outside a bounded coverage names the coverage and the remedy;
+/// a shaped area's envelope feature count is an upper bound.
+#[test]
+fn outside_coverage_blocks_with_remedy() {
+    let catalog = Catalog::bundled();
+    let plan = catalog
+        .plan(
+            &request("natural-earth.ne_110m_lakes"),
+            area(150.0, -60.0, 160.0, -55.0),
+        )
+        .unwrap();
+    assert!(!plan.acquirable);
+    let reason = plan
+        .blockers
+        .iter()
+        .find_map(|b| match b {
+            Blocker::AreaUnsupported { reason } => Some(reason.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        reason.contains("outside the dataset's coverage (-124.9536…109.9298")
+            && reason.contains("choose an area inside it or another dataset"),
+        "{reason}"
+    );
+    let world = Area::freeze(
+        AreaKind::MapExtent,
+        GeographicBounds {
+            west: -180.0,
+            south: -90.0,
+            east: 180.0,
+            north: 90.0,
+        },
+        "EPSG:4326",
+        Bbox::new(-180.0, -90.0, 180.0, 90.0),
+        0,
+    )
+    .unwrap()
+    .with_footprint(AreaFootprint {
+        wkt: "POLYGON ((-180 -90, 180 -90, 180 90, -180 90, -180 -90))".into(),
+        area_km2: 1.0,
+    });
+    let p = catalog
+        .plan(&request("natural-earth.ne_110m_lakes"), world)
+        .unwrap();
+    let f = &p.estimates.features;
+    assert!(f.value.is_some() && f.reason.as_deref().unwrap().starts_with("at most"));
 }

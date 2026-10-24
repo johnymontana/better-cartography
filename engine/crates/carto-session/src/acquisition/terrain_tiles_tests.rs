@@ -56,6 +56,7 @@ fn session(server: &FaultServer) -> Session {
 
 fn plan_at(s: &Session, area: [f64; 4], zoom: u8) -> AcquisitionPlan {
     s.catalog_plan(PlanRequest {
+        area_rule: Default::default(),
         dataset_id: DATASET.into(),
         area: AreaKind::CurrentView {
             extent: Bbox::new(area[0], area[1], area[2], area[3]),

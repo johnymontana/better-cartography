@@ -1,13 +1,14 @@
 //! The area a plan acquires, frozen when the plan is made (CAT-02A).
 //!
-//! M4's first slice offers two areas: the map extent and a snapshot of the
-//! current view. Corridor, polygon and typed bounds come in #778. Either is
-//! frozen at plan time as longitude/latitude bounds with an explicit CRS
-//! (`EPSG:4326`) and axis order (`lon_lat`), together with the map CRS and
-//! extent it was read from and the document revision it was read at, so
-//! panning later never silently changes an acquisition, and #336 can refuse
-//! a run whose `frozen_at_revision` no longer matches the plan the user
-//! reviewed.
+//! The map extent, a snapshot of the current view, a named place (#56), a
+//! route corridor (the buffer of a line), a selected polygon and typed
+//! bounds (#778). Each is frozen at plan time as longitude/latitude bounds
+//! with an explicit CRS (`EPSG:4326`) and axis order (`lon_lat`), together
+//! with the map CRS and extent it was read from and the document revision
+//! it was read at, so panning later never silently changes an acquisition,
+//! and #336 can refuse a run whose `frozen_at_revision` no longer matches the
+//! plan the user reviewed. A corridor or polygon also keeps its exact shape
+//! ([`AreaFootprint`]): the bounds are only its envelope.
 
 use carto_core::Bbox;
 use schemars::JsonSchema;
@@ -19,9 +20,11 @@ pub const AREA_CRS: &str = "EPSG:4326";
 pub const AREA_AXIS_ORDER: &str = "lon_lat";
 
 /// A longitude/latitude rectangle in degrees (`EPSG:4326`, longitude
-/// first). `west <= east`: an area crossing the antimeridian is not
-/// representable in this slice (#778 adds split areas). carto-session
-/// detects one and blocks or refuses it rather than widening it.
+/// first). `west <= east` on a frozen area: one crossing the antimeridian is
+/// not one rectangle, and carto-session blocks or refuses it with the remedy
+/// (plan each side of 180° separately) rather than widening or splitting
+/// it. Only [`AreaKind::TypedBounds`] may carry `west > east`, as the user
+/// typed it, so that the plan can say why it is blocked.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GeographicBounds {
@@ -126,19 +129,73 @@ pub enum AreaKind {
         provider: String,
         bounds: GeographicBounds,
     },
+    /// The buffer of a line (#778): every point within `distance_m` metres
+    /// of it. Request `line` (lon/lat `[lon, lat]` vertices, EPSG:4326) or
+    /// `feature` (a line of a layer), not both; the frozen kind has both,
+    /// `line` filled from the feature (every part's vertices, in order; the
+    /// footprint is buffered from the parts themselves) and
+    /// `feature.layer_revision` set.
+    RouteCorridor {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        line: Vec<[f64; 2]>,
+        /// 1 to 100000 metres.
+        distance_m: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        feature: Option<FeatureBinding>,
+    },
+    /// A polygon feature of a layer (#778), bound to the layer's revision.
+    SelectedPolygon { feature: FeatureBinding },
+    /// Bounds typed by the user in EPSG:4326 lon/lat degrees (#778);
+    /// `west > east` crosses 180° and is blocked with the remedy.
+    TypedBounds { bounds: GeographicBounds },
 }
 
 impl AreaKind {
-    /// `map_extent`, `current_view` or `place`, as the capability rows and
-    /// the app name it.
+    /// `map_extent`, `current_view`, `place`, `route_corridor`,
+    /// `selected_polygon` or `typed_bounds`, as the capability rows and the
+    /// app name it.
     pub fn name(&self) -> &'static str {
         match self {
             AreaKind::MapExtent => "map_extent",
             AreaKind::CurrentView { .. } => "current_view",
             AreaKind::Place { .. } => "place",
+            AreaKind::RouteCorridor { .. } => "route_corridor",
+            AreaKind::SelectedPolygon { .. } => "selected_polygon",
+            AreaKind::TypedBounds { .. } => "typed_bounds",
         }
     }
 }
+
+/// A feature of a layer, by the layer's id and the feature's `rowid` (the
+/// attribute table's feature id). `layer_revision` is the layer's revision
+/// (`Session::layer_revision`) the shape was read at: the frozen kind always
+/// has it; a request may give it, and is refused as stale when the layer
+/// has changed since.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureBinding {
+    pub layer_id: String,
+    /// The feature's `rowid` in the layer's table.
+    pub feature_id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_revision: Option<u64>,
+}
+
+/// The exact shape of a corridor or polygon area, in [`AREA_CRS`],
+/// [`AREA_AXIS_ORDER`]: what a plan with clip keeps (intersecting) or cuts
+/// to. [`Area::bounds`] is its envelope.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AreaFootprint {
+    /// `POLYGON` or `MULTIPOLYGON` well-known text, lon/lat.
+    pub wkt: String,
+    /// Its area on the ground, square kilometres.
+    pub area_km2: f64,
+}
+
+/// The mean Earth radius (IUGG), kilometres: what [`Area::size_km2`]
+/// measures a rectangle on.
+const EARTH_RADIUS_KM: f64 = 6371.0088;
 
 /// An area frozen at plan time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -162,6 +219,10 @@ pub struct Area {
     pub source_extent: Bbox,
     /// The document revision the area was read at.
     pub frozen_at_revision: u64,
+    /// The exact shape of a route corridor or selected polygon; `None` for
+    /// a rectangle (every other kind), so their plan ids are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footprint: Option<AreaFootprint>,
 }
 
 impl Area {
@@ -189,7 +250,29 @@ impl Area {
             source_crs: source_crs.into(),
             source_extent,
             frozen_at_revision: revision,
+            footprint: None,
         })
+    }
+
+    /// The area with the exact shape `footprint` (a corridor or polygon).
+    pub fn with_footprint(self, footprint: AreaFootprint) -> Area {
+        Area {
+            footprint: Some(footprint),
+            ..self
+        }
+    }
+
+    /// The requested area on the ground, square kilometres: the footprint's
+    /// when there is one, else the rectangle's on a sphere of the mean
+    /// Earth radius, `R²·Δλ·(sin φn − sin φs)`.
+    pub fn size_km2(&self) -> f64 {
+        if let Some(footprint) = &self.footprint {
+            return footprint.area_km2;
+        }
+        let b = &self.bounds;
+        let dlon = (b.east - b.west).max(0.0).to_radians();
+        let band = b.north.to_radians().sin() - b.south.to_radians().sin();
+        EARTH_RADIUS_KM * EARTH_RADIUS_KM * dlon * band.max(0.0)
     }
 
     /// Whether the CRS and axis order are the canonical ones and the bounds
@@ -281,6 +364,110 @@ mod tests {
         assert_eq!(back, kind);
         assert_eq!(GeographicBounds::from_bbox(bounds.to_bbox()), bounds);
         assert!(PLACE_PROVIDERS.contains(&"apple_maps") && PLACE_PROVIDERS.contains(&"manual"));
+    }
+
+    /// The three kinds of #778 round-trip as exactly this JSON.
+    #[test]
+    fn area_choices_round_trip_as_tagged_json() {
+        let binding = |id: i64| FeatureBinding {
+            layer_id: "4d1c".into(),
+            feature_id: id,
+            layer_revision: None,
+        };
+        let cases = [
+            (
+                AreaKind::RouteCorridor {
+                    line: Vec::new(),
+                    distance_m: 500.0,
+                    feature: Some(binding(0)),
+                },
+                serde_json::json!({"kind":"route_corridor","distance_m":500.0,
+                    "feature":{"layer_id":"4d1c","feature_id":0}}),
+                "route_corridor",
+            ),
+            (
+                AreaKind::RouteCorridor {
+                    line: vec![[-110.8, 43.4], [-110.7, 43.5]],
+                    distance_m: 250.0,
+                    feature: Some(FeatureBinding {
+                        layer_revision: Some(4),
+                        ..binding(2)
+                    }),
+                },
+                serde_json::json!({"kind":"route_corridor","line":[[-110.8,43.4],[-110.7,43.5]],
+                    "distance_m":250.0,
+                    "feature":{"layer_id":"4d1c","feature_id":2,"layer_revision":4}}),
+                "route_corridor",
+            ),
+            (
+                AreaKind::SelectedPolygon {
+                    feature: binding(3),
+                },
+                serde_json::json!({"kind":"selected_polygon",
+                    "feature":{"layer_id":"4d1c","feature_id":3}}),
+                "selected_polygon",
+            ),
+            (
+                AreaKind::TypedBounds {
+                    bounds: GeographicBounds {
+                        west: -110.9,
+                        south: 43.4,
+                        east: -110.6,
+                        north: 43.6,
+                    },
+                },
+                serde_json::json!({"kind":"typed_bounds",
+                    "bounds":{"west":-110.9,"south":43.4,"east":-110.6,"north":43.6}}),
+                "typed_bounds",
+            ),
+        ];
+        for (kind, json, name) in cases {
+            assert_eq!(kind.name(), name);
+            assert_eq!(serde_json::to_value(&kind).unwrap(), json);
+            assert_eq!(serde_json::from_value::<AreaKind>(json).unwrap(), kind);
+        }
+    }
+
+    /// A rectangle's size is the spherical band's share; a footprint's is
+    /// its own, and a rectangle area serializes no footprint.
+    #[test]
+    fn size_km2_measures_the_rectangle_or_the_footprint() {
+        let extent = Bbox::new(0.0, 0.0, 1.0, 1.0);
+        let square = GeographicBounds {
+            west: 0.0,
+            south: 0.0,
+            east: 1.0,
+            north: 1.0,
+        };
+        let area = Area::freeze(AreaKind::MapExtent, square, "EPSG:4326", extent, 0).unwrap();
+        // One degree square at the equator: about 111.2 km a side.
+        assert!(
+            (area.size_km2() - 12_364.0).abs() < 2.0,
+            "{}",
+            area.size_km2()
+        );
+        assert!(
+            serde_json::to_value(&area)
+                .unwrap()
+                .get("footprint")
+                .is_none()
+        );
+        let globe = GeographicBounds {
+            west: -180.0,
+            south: -90.0,
+            east: 180.0,
+            north: 90.0,
+        };
+        let world = Area::freeze(AreaKind::MapExtent, globe, "EPSG:4326", extent, 0).unwrap();
+        let sphere = 4.0 * std::f64::consts::PI * EARTH_RADIUS_KM * EARTH_RADIUS_KM;
+        assert!((world.size_km2() - sphere).abs() < 1.0);
+        let shaped = area.with_footprint(AreaFootprint {
+            wkt: "POLYGON ((0 0, 1 0, 0 1, 0 0))".into(),
+            area_km2: 6_000.0,
+        });
+        assert_eq!(shaped.size_km2(), 6_000.0);
+        let back: Area = serde_json::from_value(serde_json::to_value(&shaped).unwrap()).unwrap();
+        assert_eq!(back, shaped);
     }
 
     #[test]

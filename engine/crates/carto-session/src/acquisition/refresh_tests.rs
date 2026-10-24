@@ -99,6 +99,7 @@ fn fixture(server: &FaultServer) -> Fixture {
     let staging = tempfile::tempdir().unwrap();
     let plan = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: "fixture.places".into(),
             area: AreaKind::CurrentView {
                 extent: Bbox::new(VIEW[0], VIEW[1], VIEW[2], VIEW[3]),

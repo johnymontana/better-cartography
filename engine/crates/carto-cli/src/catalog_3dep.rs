@@ -212,6 +212,7 @@ pub(crate) fn run(
             }
             let plan = session
                 .catalog_plan(PlanRequest {
+                    area_rule: Default::default(),
                     dataset_id: args.dataset.clone(),
                     area: area(&args)?,
                     clip: true,

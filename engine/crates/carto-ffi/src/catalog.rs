@@ -369,6 +369,7 @@ mod tests {
         let direct = engine
             .with(|s| {
                 s.catalog_plan(carto_session::PlanRequest {
+                    area_rule: Default::default(),
                     dataset_id: "overture.land_cover".into(),
                     area: carto_session::AreaKind::MapExtent,
                     clip: true,

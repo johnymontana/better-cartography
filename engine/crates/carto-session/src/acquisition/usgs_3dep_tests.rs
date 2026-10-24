@@ -72,6 +72,7 @@ fn searched(server: &FaultServer) -> Session {
 
 fn plan_named(s: &Session, dataset: &str, name: Option<&str>) -> AcquisitionPlan {
     s.catalog_plan(PlanRequest {
+        area_rule: Default::default(),
         dataset_id: dataset.into(),
         area: AreaKind::MapExtent,
         clip: true,
@@ -805,6 +806,7 @@ fn usgs_tetons_benchmark_known_points_and_units() {
         .unwrap();
     let plan = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: "usgs.3dep-1as-tetons".into(),
             area: AreaKind::Place {
                 name: "Tetons".into(),

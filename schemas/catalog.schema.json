@@ -87,6 +87,18 @@
     },
     "ogc_imagery_request": {
       "$ref": "#/$defs/OgcImageryRequest"
+    },
+    "feature_binding": {
+      "$ref": "#/$defs/FeatureBinding"
+    },
+    "area_footprint": {
+      "$ref": "#/$defs/AreaFootprint"
+    },
+    "area_rule": {
+      "$ref": "#/$defs/AreaRule"
+    },
+    "area_outline": {
+      "$ref": "#/$defs/AreaOutline"
     }
   },
   "required": [
@@ -117,7 +129,11 @@
     "scene_search_request",
     "imagery_delivered",
     "elevation_product_search",
-    "ogc_imagery_request"
+    "ogc_imagery_request",
+    "feature_binding",
+    "area_footprint",
+    "area_rule",
+    "area_outline"
   ],
   "$defs": {
     "DescriptorBundle": {
@@ -404,7 +420,7 @@
       ]
     },
     "GeographicBounds": {
-      "description": "A longitude/latitude rectangle in degrees (`EPSG:4326`, longitude\nfirst). `west <= east`: an area crossing the antimeridian is not\nrepresentable in this slice (#778 adds split areas). carto-session\ndetects one and blocks or refuses it rather than widening it.",
+      "description": "A longitude/latitude rectangle in degrees (`EPSG:4326`, longitude\nfirst). `west <= east` on a frozen area: one crossing the antimeridian is\nnot one rectangle, and carto-session blocks or refuses it with the remedy\n(plan each side of 180° separately) rather than widening or splitting\nit. Only [`AreaKind::TypedBounds`] may carry `west > east`, as the user\ntyped it, so that the plan can say why it is blocked.",
       "type": "object",
       "properties": {
         "west": {
@@ -1846,6 +1862,17 @@
           "type": "integer",
           "format": "uint64",
           "minimum": 0
+        },
+        "footprint": {
+          "description": "The exact shape of a route corridor or selected polygon; `None` for\na rectangle (every other kind), so their plan ids are unchanged.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AreaFootprint"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1917,6 +1944,81 @@
             "provider",
             "bounds"
           ]
+        },
+        {
+          "description": "The buffer of a line (#778): every point within `distance_m` metres\nof it. Request `line` (lon/lat `[lon, lat]` vertices, EPSG:4326) or\n`feature` (a line of a layer), not both; the frozen kind has both,\n`line` filled from the feature (every part's vertices, in order; the\nfootprint is buffered from the parts themselves) and\n`feature.layer_revision` set.",
+          "type": "object",
+          "properties": {
+            "line": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "distance_m": {
+              "description": "1 to 100000 metres.",
+              "type": "number",
+              "format": "double"
+            },
+            "feature": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FeatureBinding"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "route_corridor"
+            }
+          },
+          "required": [
+            "kind",
+            "distance_m"
+          ]
+        },
+        {
+          "description": "A polygon feature of a layer (#778), bound to the layer's revision.",
+          "type": "object",
+          "properties": {
+            "feature": {
+              "$ref": "#/$defs/FeatureBinding"
+            },
+            "kind": {
+              "type": "string",
+              "const": "selected_polygon"
+            }
+          },
+          "required": [
+            "kind",
+            "feature"
+          ]
+        },
+        {
+          "description": "Bounds typed by the user in EPSG:4326 lon/lat degrees (#778);\n`west > east` crosses 180° and is blocked with the remedy.",
+          "type": "object",
+          "properties": {
+            "bounds": {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            "kind": {
+              "type": "string",
+              "const": "typed_bounds"
+            }
+          },
+          "required": [
+            "kind",
+            "bounds"
+          ]
         }
       ]
     },
@@ -1948,6 +2050,53 @@
         "max_y"
       ]
     },
+    "FeatureBinding": {
+      "description": "A feature of a layer, by the layer's id and the feature's `rowid` (the\nattribute table's feature id). `layer_revision` is the layer's revision\n(`Session::layer_revision`) the shape was read at: the frozen kind always\nhas it; a request may give it, and is refused as stale when the layer\nhas changed since.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "feature_id": {
+          "description": "The feature's `rowid` in the layer's table.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "layer_revision": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "feature_id"
+      ]
+    },
+    "AreaFootprint": {
+      "description": "The exact shape of a corridor or polygon area, in [`AREA_CRS`],\n[`AREA_AXIS_ORDER`]: what a plan with clip keeps (intersecting) or cuts\nto. [`Area::bounds`] is its envelope.",
+      "type": "object",
+      "properties": {
+        "wkt": {
+          "description": "`POLYGON` or `MULTIPOLYGON` well-known text, lon/lat.",
+          "type": "string"
+        },
+        "area_km2": {
+          "description": "Its area on the ground, square kilometres.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "wkt",
+        "area_km2"
+      ]
+    },
     "PlanRequest": {
       "description": "What the caller asks a plan for.",
       "type": "object",
@@ -1962,6 +2111,11 @@
           "description": "Clip the working copy to the area (default `true`).",
           "type": "boolean",
           "default": true
+        },
+        "area_rule": {
+          "description": "With `clip`, whether intersecting features are kept whole or cut to\nthe area (default intersect); cutting is refused for a raster.",
+          "$ref": "#/$defs/AreaRule",
+          "default": "intersect"
         },
         "layer_name": {
           "description": "The new layer's name; the dataset's title when absent.",
@@ -2017,6 +2171,21 @@
       "required": [
         "dataset_id",
         "area"
+      ]
+    },
+    "AreaRule": {
+      "description": "What a plan with `clip` keeps of a vector dataset (#778): the features\nthat intersect the area, whole, or the features cut to it. A raster is\nalways cropped to the area's envelope; cutting is refused for one.",
+      "oneOf": [
+        {
+          "description": "Keep every feature that intersects the area, whole.",
+          "type": "string",
+          "const": "intersect"
+        },
+        {
+          "description": "Cut every feature to the area; what lies outside is dropped.",
+          "type": "string",
+          "const": "clip"
+        }
       ]
     },
     "CredentialRef": {
@@ -2538,6 +2707,21 @@
               "type": "null"
             }
           ]
+        },
+        "area_rule": {
+          "description": "With `clip`, whether features are kept whole or cut to the area\n(#778); part of the plan id only when it is `clip`.",
+          "$ref": "#/$defs/AreaRule"
+        },
+        "area_outline": {
+          "description": "A corridor or polygon area in the map CRS, for the coverage preview\n(#778); not part of the plan id.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AreaOutline"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -2588,6 +2772,17 @@
               "type": "null"
             }
           ]
+        },
+        "area_km2": {
+          "description": "The requested area on the ground, square kilometres\n([`Area::size_km2`]); set by `Catalog::plan`, unknown with the reason\nwhen the area is unsupported, absent from search estimates.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Estimate2"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -2609,6 +2804,26 @@
           ],
           "format": "uint64",
           "minimum": 0
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Estimate2": {
+      "description": "A number that may be unknown. `value: null` always carries a `reason`;\na known value may carry one too (an upper bound, say). An estimate is\nderived only from numbers measured from pinned files or computed from the\nfrozen area, never from a fixture or an illustration.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         },
         "reason": {
           "type": [
@@ -2861,6 +3076,42 @@
       "required": [
         "mode",
         "basis"
+      ]
+    },
+    "AreaOutline": {
+      "description": "A corridor or polygon area drawn in the map CRS, for the app's coverage\npreview (#778): presentation only, never part of the plan id.",
+      "type": "object",
+      "properties": {
+        "crs": {
+          "description": "The map CRS the rings are in.",
+          "type": "string"
+        },
+        "extent": {
+          "description": "The rings' envelope in `crs`.",
+          "$ref": "#/$defs/Bbox"
+        },
+        "rings": {
+          "description": "Every ring of the shape (outer and inner), `[x, y]` in `crs`.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "crs",
+        "extent",
+        "rings"
       ]
     },
     "SourceSnapshot": {

@@ -480,6 +480,7 @@ impl Provider for UsgsProvider {
             let first = "search The National Map for this area first (Find Products); sizes come \
                          from its sizeInBytes";
             return Estimates {
+                area_km2: None,
                 features: Estimate::unknown(raster),
                 download_bytes: Estimate::unknown(first),
                 disk_bytes: Estimate::unknown(disk),
@@ -495,6 +496,7 @@ impl Provider for UsgsProvider {
             "the pinned file's measured size"
         };
         Estimates {
+            area_km2: None,
             features: Estimate::unknown(raster),
             download_bytes: match bytes {
                 Some(b) => Estimate::known_with(b, format!("{what}; whole files are read")),

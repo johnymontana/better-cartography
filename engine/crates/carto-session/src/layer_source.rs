@@ -271,6 +271,7 @@ mod tests {
 
     fn plan(s: &Session, dataset_id: &str, layer_name: Option<&str>) -> AcquisitionPlan {
         s.catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: dataset_id.into(),
             area: AreaKind::CurrentView {
                 extent: Bbox::new(10.0, 50.0, 10.1, 50.08),
@@ -461,6 +462,7 @@ mod tests {
         let (mut s, _dir, _) = session(&server);
         let plan = s
             .catalog_plan(PlanRequest {
+                area_rule: Default::default(),
                 dataset_id: "overture.land_cover".into(),
                 area: AreaKind::MapExtent,
                 clip: true,

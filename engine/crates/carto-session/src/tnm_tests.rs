@@ -209,6 +209,7 @@ fn tnm_query_empty_coverage_is_valid_empty() {
     assert!(!found.stored);
     let plan = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: "usgs.3dep-1as".into(),
             area: AreaKind::MapExtent,
             clip: true,
@@ -385,6 +386,7 @@ fn tnm_query_missing_metadata_needs_accept() {
     assert_eq!(selection.accepted, ["metadata_missing"]);
     let plan = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: "usgs.3dep-1as".into(),
             area: AreaKind::MapExtent,
             clip: true,
@@ -450,6 +452,7 @@ fn tnm_query_1m_mixed_projects_listed_not_addable() {
     assert!(!found.stored);
     let plan = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: "usgs.3dep-1m".into(),
             area: AreaKind::MapExtent,
             clip: true,

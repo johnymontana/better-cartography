@@ -59,6 +59,7 @@ fn session(server: &FaultServer, bytes: Vec<u8>) -> Session {
 
 fn plan_for(s: &Session, area: AreaKind) -> AcquisitionPlan {
     s.catalog_plan(PlanRequest {
+        area_rule: Default::default(),
         dataset_id: DATASET.into(),
         area,
         clip: true,
@@ -518,6 +519,7 @@ fn copernicus_without_clip_keeps_the_whole_tile() {
     let mut s = session(&server, bytes);
     let plan = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: DATASET.into(),
             area: AreaKind::MapExtent,
             clip: false,

@@ -500,7 +500,16 @@ impl Session {
             clip: old
                 .transformations
                 .iter()
-                .any(|t| t == KEPT_INTERSECTING_AREA),
+                .any(|t| t == KEPT_INTERSECTING_AREA || t == carto_catalog::CUT_TO_AREA),
+            area_rule: if old
+                .transformations
+                .iter()
+                .any(|t| t == carto_catalog::CUT_TO_AREA)
+            {
+                carto_catalog::AreaRule::Clip
+            } else {
+                carto_catalog::AreaRule::Intersect
+            },
             layer_name: Some(live.name.clone()),
             // The profile the add used, by reference: never a broader one.
             credential: old.credential.clone(),

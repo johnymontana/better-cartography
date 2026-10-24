@@ -80,6 +80,8 @@ pub(crate) enum CatalogAction {
         /// west,south,east,north, for --area place.
         #[arg(long, value_parser = crate::parse_extent, allow_hyphen_values = true)]
         place_bounds: Option<Bbox>,
+        #[command(flatten)]
+        choice: Box<AreaChoiceArgs>,
         /// Keep the whole delivered data instead of clipping to the area.
         #[arg(long)]
         no_clip: bool,
@@ -141,6 +143,8 @@ pub(crate) enum CatalogAction {
         /// west,south,east,north, for --area place.
         #[arg(long, value_parser = crate::parse_extent, allow_hyphen_values = true, conflicts_with = "plan")]
         place_bounds: Option<Bbox>,
+        #[command(flatten)]
+        choice: Box<AreaChoiceArgs>,
         /// Keep the whole delivered data instead of clipping to the area.
         #[arg(long, conflicts_with = "plan")]
         no_clip: bool,
@@ -744,6 +748,192 @@ pub(crate) enum PlanArea {
     /// A named place with --place-name and --place-bounds (#56), recorded
     /// with the provider `manual`.
     Place,
+    /// Lon/lat bounds typed with --bounds (#778); `catalog plan` and
+    /// `catalog add` only.
+    TypedBounds,
+    /// The buffer of --line or of a line --feature by --distance metres
+    /// (#778); `catalog plan` and `catalog add` only.
+    RouteCorridor,
+    /// A polygon --feature, bound to its layer's revision (#778);
+    /// `catalog plan` and `catalog add` only.
+    SelectedPolygon,
+}
+
+/// The area choices of `catalog plan` and `catalog add` (#778): typed
+/// bounds, a route corridor and a selected polygon, and the area rule.
+#[derive(clap::Args, Debug, Clone)]
+pub(crate) struct AreaChoiceArgs {
+    /// Lon/lat degrees (EPSG:4326), west,south,east,north, for --area
+    /// typed-bounds; west greater than east crosses 180° (blocked, with the
+    /// remedy).
+    #[arg(long, value_parser = parse_lonlat_bounds, allow_hyphen_values = true)]
+    bounds: Option<carto_session::GeographicBounds>,
+    /// A line in lon/lat degrees, `lon,lat;lon,lat;…`, for --area
+    /// route-corridor (or give --feature).
+    #[arg(long, value_parser = parse_line, allow_hyphen_values = true)]
+    line: Option<LonLatLine>,
+    /// `<layer_id>:<rowid>`: a line of a layer for --area route-corridor,
+    /// a polygon for --area selected-polygon.
+    #[arg(long, value_parser = parse_feature)]
+    feature: Option<carto_session::FeatureBinding>,
+    /// The corridor's distance in metres, 1 to 100000.
+    #[arg(long, default_value_t = 500.0)]
+    distance: f64,
+    /// With clip: keep intersecting features whole, or cut them to the
+    /// area (vector datasets only).
+    #[arg(long, value_enum, default_value_t = CliAreaRule::Intersect)]
+    area_rule: CliAreaRule,
+}
+
+impl AreaChoiceArgs {
+    /// Whether any area-choice argument but the defaults was given.
+    fn given(&self) -> bool {
+        self.bounds.is_some()
+            || self.line.is_some()
+            || self.feature.is_some()
+            || self.distance != 500.0
+            || self.area_rule != CliAreaRule::Intersect
+    }
+
+    fn rule(&self) -> carto_session::AreaRule {
+        match self.area_rule {
+            CliAreaRule::Intersect => carto_session::AreaRule::Intersect,
+            CliAreaRule::Clip => carto_session::AreaRule::Clip,
+        }
+    }
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CliAreaRule {
+    Intersect,
+    Clip,
+}
+
+/// `w,s,e,n` in lon/lat degrees; unlike `parse_extent`, west may exceed
+/// east (an area across 180°, which the plan blocks with the remedy).
+fn parse_lonlat_bounds(s: &str) -> Result<carto_session::GeographicBounds, String> {
+    let numbers = s
+        .split(',')
+        .map(|v| v.trim().parse::<f64>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("expected west,south,east,north: {e}"))?;
+    let [west, south, east, north] = numbers[..] else {
+        return Err(format!(
+            "expected four numbers, west,south,east,north, got {}",
+            numbers.len()
+        ));
+    };
+    if numbers.iter().any(|v| !v.is_finite()) {
+        return Err("the bounds must be finite".into());
+    }
+    Ok(carto_session::GeographicBounds {
+        west,
+        south,
+        east,
+        north,
+    })
+}
+
+/// A line's lon/lat vertices, as `--line` reads them (one value, not a
+/// list of them).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LonLatLine(Vec<[f64; 2]>);
+
+/// `lon,lat;lon,lat;…`: a line's vertices in lon/lat degrees.
+fn parse_line(s: &str) -> Result<LonLatLine, String> {
+    s.split(';')
+        .filter(|v| !v.trim().is_empty())
+        .map(|vertex| {
+            let xy = vertex
+                .split(',')
+                .map(|v| v.trim().parse::<f64>())
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| format!("expected lon,lat;lon,lat: {e}"))?;
+            match xy[..] {
+                [lon, lat] if lon.is_finite() && lat.is_finite() => Ok([lon, lat]),
+                _ => Err(format!("expected lon,lat, got {vertex:?}")),
+            }
+        })
+        .collect::<Result<Vec<_>, String>>()
+        .map(LonLatLine)
+}
+
+/// `<layer_id>:<rowid>`.
+fn parse_feature(s: &str) -> Result<carto_session::FeatureBinding, String> {
+    let (layer, rowid) = s
+        .rsplit_once(':')
+        .ok_or_else(|| "expected <layer_id>:<rowid>".to_string())?;
+    let feature_id = rowid
+        .trim()
+        .parse::<i64>()
+        .map_err(|e| format!("the rowid {rowid:?}: {e}"))?;
+    if layer.trim().is_empty() {
+        return Err("expected <layer_id>:<rowid>".into());
+    }
+    Ok(carto_session::FeatureBinding {
+        layer_id: layer.trim().to_string(),
+        feature_id,
+        layer_revision: None,
+    })
+}
+
+/// The area of `catalog plan` and `catalog add`: [`plan_area`]'s, or typed
+/// bounds, a route corridor or a selected polygon (#778). Each choice
+/// argument is refused with an area that does not read it.
+fn plan_choice_area(
+    area: PlanArea,
+    view_extent: Option<Bbox>,
+    place: PlaceArgs,
+    choice: &AreaChoiceArgs,
+) -> Result<AreaKind> {
+    let shaped = matches!(
+        area,
+        PlanArea::TypedBounds | PlanArea::RouteCorridor | PlanArea::SelectedPolygon
+    );
+    if shaped && (view_extent.is_some() || place.0.is_some() || place.1.is_some()) {
+        bail!("--view-extent, --place-name and --place-bounds are not read with --area {area:?}");
+    }
+    let reads = |flag: &str| match area {
+        PlanArea::TypedBounds => flag == "bounds",
+        PlanArea::RouteCorridor => ["line", "feature", "distance"].contains(&flag),
+        PlanArea::SelectedPolygon => flag == "feature",
+        _ => false,
+    };
+    for (flag, given) in [
+        ("bounds", choice.bounds.is_some()),
+        ("line", choice.line.is_some()),
+        ("feature", choice.feature.is_some()),
+        ("distance", choice.distance != 500.0),
+    ] {
+        if given && !reads(flag) {
+            bail!("--{flag} is not read with this --area");
+        }
+    }
+    Ok(match area {
+        PlanArea::TypedBounds => AreaKind::TypedBounds {
+            bounds: choice
+                .bounds
+                .ok_or_else(|| anyhow::anyhow!("--area typed-bounds needs --bounds w,s,e,n"))?,
+        },
+        PlanArea::RouteCorridor => {
+            if choice.line.is_none() && choice.feature.is_none() {
+                bail!(
+                    "--area route-corridor needs --line \"lon,lat;lon,lat\" or --feature <layer_id>:<rowid>"
+                );
+            }
+            AreaKind::RouteCorridor {
+                line: choice.line.clone().map(|l| l.0).unwrap_or_default(),
+                distance_m: choice.distance,
+                feature: choice.feature.clone(),
+            }
+        }
+        PlanArea::SelectedPolygon => AreaKind::SelectedPolygon {
+            feature: choice.feature.clone().ok_or_else(|| {
+                anyhow::anyhow!("--area selected-polygon needs --feature <layer_id>:<rowid>")
+            })?,
+        },
+        _ => plan_area(area, view_extent, place)?,
+    })
 }
 
 pub(crate) fn run(action: CatalogAction, events: bool) -> Result<()> {
@@ -801,6 +991,9 @@ fn plan_area(area: PlanArea, view_extent: Option<Bbox>, place: PlaceArgs) -> Res
             bail!("--view-extent is only read with --area current-view")
         }
         (PlanArea::MapExtent, None) => AreaKind::MapExtent,
+        (PlanArea::TypedBounds | PlanArea::RouteCorridor | PlanArea::SelectedPolygon, _) => {
+            bail!("this command takes --area map-extent, current-view or place")
+        }
     })
 }
 
@@ -893,6 +1086,7 @@ pub(crate) fn add(
         view_extent,
         place_name,
         place_bounds,
+        choice,
         no_clip,
         name,
         profile,
@@ -944,6 +1138,9 @@ pub(crate) fn add(
         dataset_id.as_deref(),
         &licence,
     )?;
+    if plan.is_some() && choice.given() {
+        bail!("--bounds, --line, --feature, --distance and --area-rule are not read with --plan");
+    }
     let plan: AcquisitionPlan = match (plan, dataset_id) {
         (Some(file), _) => {
             let text = if file == "-" {
@@ -957,8 +1154,9 @@ pub(crate) fn add(
             let plan = session
                 .catalog_plan(PlanRequest {
                     dataset_id,
-                    area: plan_area(area, view_extent, (place_name, place_bounds))?,
+                    area: plan_choice_area(area, view_extent, (place_name, place_bounds), &choice)?,
                     clip: !no_clip,
+                    area_rule: choice.rule(),
                     layer_name: name,
                     credential: credential_ref(profile),
                     zoom,
@@ -1105,6 +1303,7 @@ pub(crate) fn lines(
             view_extent,
             place_name,
             place_bounds,
+            choice,
             no_clip,
             name,
             profile,
@@ -1116,7 +1315,7 @@ pub(crate) fn lines(
             stac,
             imagery,
         } => {
-            let area = plan_area(area, view_extent, (place_name, place_bounds))?;
+            let area = plan_choice_area(area, view_extent, (place_name, place_bounds), &choice)?;
             let mut session = open(&package)?;
             if let Some(url) = &fixture_base_url {
                 session
@@ -1132,6 +1331,7 @@ pub(crate) fn lines(
             )?;
             let plan = session
                 .catalog_plan(PlanRequest {
+                    area_rule: choice.rule(),
                     dataset_id,
                     area,
                     clip: !no_clip,
@@ -1687,11 +1887,31 @@ fn refresh_lines(p: &carto_session::RefreshPreview) -> Vec<String> {
 
 /// `map_extent 10.000000,50.000000,10.100000,50.080000 EPSG:4326 lon_lat,
 /// read in EPSG:4326 at revision 2`; a place reads
-/// `place “Jackson, WY” (manual) -110.800000,…`.
+/// `place “Jackson, WY” (manual) -110.800000,…`, a corridor
+/// `route_corridor 500 m (3 vertices) …`, a polygon
+/// `selected_polygon <layer>:<rowid> rev <r> …` (#778).
 fn area_text(a: &carto_session::Area) -> String {
     let b = &a.bounds;
+    let feature = |f: &carto_session::FeatureBinding| {
+        let rev = f
+            .layer_revision
+            .map_or_else(String::new, |r| format!(" rev {r}"));
+        format!("{}:{}{rev}", f.layer_id, f.feature_id)
+    };
     let kind = match &a.kind {
         AreaKind::Place { name, provider, .. } => format!("place “{name}” ({provider})"),
+        AreaKind::RouteCorridor {
+            line,
+            distance_m,
+            feature: bound,
+        } => format!(
+            "route_corridor {distance_m} m ({} vertices{})",
+            line.len(),
+            bound
+                .as_ref()
+                .map_or_else(String::new, |f| format!(", from {}", feature(f)))
+        ),
+        AreaKind::SelectedPolygon { feature: f } => format!("selected_polygon {}", feature(f)),
         other => other.name().to_string(),
     };
     format!(
@@ -2076,6 +2296,16 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
         format!("release {}", release_text(&p.release)),
         format!("area {}", area_text(&p.area)),
     ];
+    // The requested area's size and rule (#778).
+    if let Some(km2) = &e.area_km2 {
+        out.push(match (km2.value, km2.reason.as_deref()) {
+            (Some(v), _) => format!("area_km2 ≈ {v:.2}"),
+            (None, reason) => format!("area_km2 unknown: {}", reason.unwrap_or("not given")),
+        });
+    }
+    if p.area_rule == carto_session::AreaRule::Clip {
+        out.push("area_rule clip (features cut to the area)".into());
+    }
     // A STAC composite's scenes, filters and stretch (#347).
     if let Some(imagery) = p.service_options.as_ref().and_then(|o| o.imagery.as_ref()) {
         if imagery.scenes.is_empty() {
@@ -2291,6 +2521,7 @@ mod tests {
             "source ",
             "release ",
             "area ",
+            "area_km2 ",
             "destination ",
             "sends ",
             "credentials ",
@@ -2312,15 +2543,15 @@ mod tests {
             "{}",
             out[2]
         );
-        assert_eq!(out[5], "credentials none");
-        assert!(out[6].starts_with("features unknown: Overture publishes no per-area counts"));
-        assert!(out[9].starts_with("project disk unknown: "));
+        assert_eq!(out[6], "credentials none");
+        assert!(out[7].starts_with("features unknown: Overture publishes no per-area counts"));
+        assert!(out[10].starts_with("project disk unknown: "));
         assert!(
             out[1].starts_with("release 2026-09-23.1 (pinned, verified 2026-10-21)"),
             "{}",
             out[1]
         );
-        assert_eq!(out[10], "licence known: ODbL-1.0 (checked 2026-10-21)");
+        assert_eq!(out[11], "licence known: ODbL-1.0 (checked 2026-10-21)");
         assert_eq!(
             out.last().unwrap(),
             "acquirable yes: no blockers; nothing was sent (carto catalog add runs it)"
@@ -2374,12 +2605,12 @@ mod tests {
         // A known estimate keeps its qualifier.
         let ne = run_lines(&["plan", p, "natural-earth.ne_110m_admin_0_countries"]);
         assert!(
-            ne[8].starts_with("download ")
-                && ne[8].ends_with(
+            ne[9].starts_with("download ")
+                && ne[9].ends_with(
                     " bytes (the whole pinned file, measured; downloaded whatever the area)"
                 ),
             "{}",
-            ne[8]
+            ne[9]
         );
         let land = run_lines(&["plan", p, "overture.land_cover"]);
         assert!(
@@ -2631,7 +2862,7 @@ mod tests {
             open,
         )
         .unwrap();
-        let tail: Vec<&str> = out.iter().map(String::as_str).skip(14).collect();
+        let tail: Vec<&str> = out.iter().map(String::as_str).skip(15).collect();
         assert!(
             out[0].starts_with("source Fixture Places (fixture.places)"),
             "{out:?}"
@@ -3893,5 +4124,120 @@ mod tests {
         assert_eq!(report["ready"], true);
         assert_eq!(report["layers"][0]["source_pinning"]["state"], "pinned");
         assert!(!reopened.render_png(64, 64).unwrap().is_empty());
+    }
+
+    /// #778: the area choices parse (bounds across 180° included), plan
+    /// offline with the requested area's size, and refuse arguments their
+    /// area does not read; `add --plan` refuses them too.
+    #[test]
+    fn catalog_cli_parses_area_choices() {
+        assert_eq!(
+            parse_lonlat_bounds("170,-20,-170,-10").unwrap(),
+            carto_session::GeographicBounds {
+                west: 170.0,
+                south: -20.0,
+                east: -170.0,
+                north: -10.0
+            }
+        );
+        assert!(parse_lonlat_bounds("1,2,3").is_err());
+        assert!(parse_lonlat_bounds("1,2,3,inf").is_err());
+        assert_eq!(
+            parse_line("-110.7,43.5; -110.6,43.6").unwrap().0,
+            vec![[-110.7, 43.5], [-110.6, 43.6]]
+        );
+        assert!(parse_line("1,2,3").is_err());
+        let f = parse_feature("4d1c-aa:7").unwrap();
+        assert_eq!((f.layer_id.as_str(), f.feature_id), ("4d1c-aa", 7));
+        assert!(parse_feature("4d1c").is_err() && parse_feature(":3").is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("m.bcarto");
+        Session::new("Catalog").save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let id = "natural-earth.ne_10m_populated_places";
+        let out = run_lines(&[
+            "plan",
+            p,
+            id,
+            "--area",
+            "route-corridor",
+            "--line",
+            "-110.7,43.5;-110.7,43.6",
+            "--distance",
+            "1000",
+            "--area-rule",
+            "clip",
+        ]);
+        assert!(
+            out[2].starts_with("area route_corridor 1000 m (2 vertices) -110.71"),
+            "{out:?}"
+        );
+        assert!(out[3].starts_with("area_km2 ≈ 2"), "{out:?}");
+        assert_eq!(out[4], "area_rule clip (features cut to the area)");
+        let blocked = run_lines(&[
+            "plan",
+            p,
+            id,
+            "--area",
+            "typed-bounds",
+            "--bounds",
+            "170,-20,-170,-10",
+        ]);
+        let verdict = blocked.last().unwrap();
+        assert!(
+            verdict.starts_with("acquirable no: ")
+                && verdict.contains("plan 170…180 and -180…-170"),
+            "{blocked:?}"
+        );
+        let typed = run_lines(&[
+            "plan",
+            p,
+            id,
+            "--area",
+            "typed-bounds",
+            "--bounds=-110.9,43.4,-110.6,43.6",
+        ]);
+        assert!(
+            typed[2].starts_with("area typed_bounds -110.900000,43.400000"),
+            "{typed:?}"
+        );
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+        for args in [
+            vec!["plan", p, id, "--bounds", "1,2,3,4"],
+            vec!["plan", p, id, "--area", "typed-bounds"],
+            vec!["plan", p, id, "--area", "route-corridor"],
+            vec![
+                "plan",
+                p,
+                id,
+                "--area",
+                "selected-polygon",
+                "--line",
+                "1,2;3,4",
+            ],
+            vec![
+                "plan",
+                p,
+                id,
+                "--area",
+                "typed-bounds",
+                "--bounds",
+                "1,2,3,4",
+                "--distance",
+                "9",
+            ],
+        ] {
+            assert!(lines(action(&args), open).is_err(), "{args:?}");
+        }
+        let error = lines(
+            action(&["add", p, "--plan", "-", "--area-rule", "clip"]),
+            open,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("not read with --plan"),
+            "{error}"
+        );
     }
 }

@@ -22,6 +22,17 @@ use super::prelude::*;
 
 const AREA_VALUES: &[&str] = &["map_extent", "current_view"];
 
+/// The areas a plan takes (#778): the map extent, a view snapshot, typed
+/// bounds, a route corridor and a selected polygon. Search, recipes, STAC
+/// and elevation keep [`AREA_VALUES`].
+pub(crate) const PLAN_AREA_VALUES: &[&str] = &[
+    "map_extent",
+    "current_view",
+    "typed_bounds",
+    "route_corridor",
+    "selected_polygon",
+];
+
 const VIEW_EXTENT: Parameter = opt(
     "view_extent",
     ValueType::Json {
@@ -143,10 +154,10 @@ pub(super) const ROWS: &[Capability] = &[
             arg(
                 "area",
                 ValueType::Enum {
-                    values: AREA_VALUES,
+                    values: PLAN_AREA_VALUES,
                 },
                 Unit::None,
-                "map_extent: the document's view extent; current_view: a snapshot of view_extent, frozen now so later panning does not change the plan.",
+                "map_extent: the document's view extent; current_view: a snapshot of view_extent, frozen now so later panning does not change the plan; typed_bounds: bounds (lon/lat); route_corridor: the buffer of line or of a line feature by distance_m; selected_polygon: a polygon feature, bound to its layer's revision. An area across the antimeridian or beyond the map projection is blocked with the remedy.",
             ),
             VIEW_EXTENT,
             opt(
@@ -230,6 +241,46 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::None,
                 "WMS/WMTS options: style, crs, format, time, elevation, resolution (CRS units per pixel), tile_matrix_set, transparent, storage (materialize|live), keep_partial; refused for other datasets.",
             ),
+            opt(
+                "bounds",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/GeographicBounds",
+                },
+                Unit::Degrees,
+                "With area typed_bounds: west, south, east, north in EPSG:4326 degrees, longitude first; west greater than east crosses 180° and is blocked with the remedy. Refused with other areas.",
+            ),
+            opt(
+                "line",
+                ValueType::Array {
+                    of: &ValueType::Array {
+                        of: &ValueType::Number,
+                    },
+                },
+                Unit::Degrees,
+                "With area route_corridor: the line's [lon, lat] vertices in EPSG:4326 degrees (2 to 10000); give line or feature, not both. Refused with other areas.",
+            ),
+            opt(
+                "distance_m",
+                ValueType::Number,
+                Unit::Metres,
+                "With area route_corridor: the buffer distance, 1 to 100000 metres. Refused with other areas.",
+            ),
+            opt(
+                "feature",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/FeatureBinding",
+                },
+                Unit::None,
+                "With area route_corridor (a line) or selected_polygon (a polygon): {layer_id, feature_id (the rowid), layer_revision?}; a layer_revision that is no longer current is refused as stale. Refused with other areas.",
+            ),
+            opt(
+                "area_rule",
+                ValueType::Enum {
+                    values: &["intersect", "clip"],
+                },
+                Unit::None,
+                "With clip: intersect (default) keeps every feature that intersects the area whole; clip cuts each feature to the area. Refused for raster datasets, which are cropped to the area's envelope.",
+            ),
         ],
         result: ValueType::Json {
             schema: "catalog.schema.json#/$defs/AcquisitionPlan",
@@ -268,6 +319,20 @@ pub(super) const ROWS: &[Capability] = &[
             "imagery_plan_resolves_defaults_and_refuses_bad_options",
             "imagery_plan_blocks_an_oversized_area_with_remedy",
             "catalog_acquisition_preview_passes_ogc_imagery",
+            "catalog_acquisition_preview_passes_area_choices",
+            "area_choices_round_trip_as_tagged_json",
+            "size_km2_measures_the_rectangle_or_the_footprint",
+            "area_choices_change_the_plan_id_and_keep_old_ones",
+            "clip_rule_on_a_raster_is_refused",
+            "outside_coverage_blocks_with_remedy",
+            "corridor_is_buffered_in_metres",
+            "clip_to_shape_intersects_or_cuts",
+            "route_corridor_is_frozen_with_its_buffer",
+            "selected_polygon_is_bound_to_its_revision",
+            "typed_bounds_across_the_antimeridian_block_with_remedy",
+            "area_choices_refuse_invalid_input",
+            "corridor_estimate_changes_with_distance",
+            "clip_rule_cuts_features_to_the_area",
         ],
         bindings: Bindings {
             session: &["Session.catalog_plan"],
@@ -281,7 +346,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Job,
-        summary: "Add to Map: run a reviewed acquisition plan as one cancellable network job (stages resolve_release … add_layer with byte counts), refused when the plan is blocked, inconsistent or stale (the document changed since it was frozen). Publishes the working copy (with clip, only the features intersecting the area) as one Undo step and returns the source snapshot; Cancel or failure at any stage adds nothing. Elevation datasets publish one terrain layer (managed copy of the area's tiles). WMS/WMTS datasets publish one raster layer (a service image copy, or a live link when the terms do not permit stored copies).",
+        summary: "Add to Map: run a reviewed acquisition plan as one cancellable network job (stages resolve_release … add_layer with byte counts), refused when the plan is blocked, inconsistent or stale (the document changed since it was frozen). Publishes the working copy (with clip, only the features intersecting the area; with area_rule clip, each cut to it) as one Undo step and returns the source snapshot; Cancel or failure at any stage adds nothing. Elevation datasets publish one terrain layer (managed copy of the area's tiles). WMS/WMTS datasets publish one raster layer (a service image copy, or a live link when the terms do not permit stored copies).",
         arguments: &[
             arg(
                 "plan_id",

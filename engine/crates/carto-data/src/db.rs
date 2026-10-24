@@ -815,6 +815,222 @@ impl Database {
         self.row_count(table)
     }
 
+    /// The geometry of the row `rowid` of `table` in lon/lat (#778): its
+    /// `ST_GeometryType` (`LINESTRING`, `MULTIPOLYGON`, …) and its
+    /// well-known text in EPSG:4326, longitude first, transformed from the
+    /// column's CRS `source_crs`. `None` when there is no such row or it has
+    /// no geometry. The row id is a bound parameter.
+    pub fn feature_geometry_lonlat(
+        &self,
+        table: &str,
+        geometry_column: &str,
+        rowid: i64,
+        source_crs: &str,
+    ) -> Result<Option<(String, String)>, DataError> {
+        let (t, g) = (quote_ident(table), quote_ident(geometry_column));
+        let lonlat = transform_sql(&format!("{g}::GEOMETRY"), source_crs, "EPSG:4326");
+        let sql = format!(
+            "SELECT ST_GeometryType(g)::VARCHAR, ST_AsText(g) FROM \
+             (SELECT {lonlat} AS g FROM {t} WHERE rowid = ? AND {g} IS NOT NULL) \
+             WHERE NOT ST_IsEmpty(g)"
+        );
+        self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query(duckdb::params![rowid])?;
+            Ok(match rows.next()? {
+                Some(r) => Some((r.get(0)?, r.get(1)?)),
+                None => None,
+            })
+        })
+    }
+
+    /// The buffer of the lon/lat line `line_wkt` by `distance_m` metres
+    /// (#778): its well-known text in lon/lat, its area in square metres and
+    /// its envelope `[west, south, east, north]`. The line is buffered in an
+    /// azimuthal equidistant projection centred on its envelope
+    /// ([`aeqd_at`]), where distances from the centre are true and nearby
+    /// ones nearly so, eight segments to a quarter circle; the area is
+    /// measured there. `None` when the buffer is empty or does not map back.
+    pub fn lonlat_corridor(
+        &self,
+        line_wkt: &str,
+        distance_m: f64,
+    ) -> Result<Option<(String, f64, [f64; 4])>, DataError> {
+        if !distance_m.is_finite() || distance_m <= 0.0 {
+            return Err(DataError::Other(
+                "the corridor distance must be a positive number of metres".into(),
+            ));
+        }
+        let Some(aeqd) = self.aeqd_for(line_wkt)? else {
+            return Ok(None);
+        };
+        let shape = format!("ST_GeomFromText({})", quote_literal(line_wkt));
+        let local = transform_sql(&shape, "EPSG:4326", &aeqd);
+        let sql = format!(
+            "SELECT ST_AsText(w), ST_Area(b), ST_XMin(w), ST_YMin(w), ST_XMax(w), ST_YMax(w) \
+             FROM (SELECT b, {} AS w FROM (SELECT ST_Buffer({local}, {distance_m}, 8) AS b)) \
+             WHERE NOT ST_IsEmpty(w)",
+            transform_sql("b", &aeqd, "EPSG:4326")
+        );
+        let row: Option<(String, f64, f64, f64, f64, f64)> = self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query([])?;
+            Ok(match rows.next()? {
+                Some(r) => Some((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                )),
+                None => None,
+            })
+        })?;
+        Ok(row
+            .map(|(wkt, m2, w, s, e, n)| (wkt, m2, [w, s, e, n]))
+            .filter(|(_, m2, b)| m2.is_finite() && b.iter().all(|v| v.is_finite())))
+    }
+
+    /// The area in square metres and the envelope `[west, south, east,
+    /// north]` of the lon/lat shape `wkt` (#778), measured in an azimuthal
+    /// equidistant projection centred on its envelope ([`aeqd_at`]). `None`
+    /// for an empty shape.
+    pub fn lonlat_shape_measure(&self, wkt: &str) -> Result<Option<(f64, [f64; 4])>, DataError> {
+        let Some(aeqd) = self.aeqd_for(wkt)? else {
+            return Ok(None);
+        };
+        let shape = format!("ST_GeomFromText({})", quote_literal(wkt));
+        let sql = format!(
+            "SELECT ST_Area({}), ST_XMin(g), ST_YMin(g), ST_XMax(g), ST_YMax(g) \
+             FROM (SELECT {shape} AS g) WHERE NOT ST_IsEmpty(g)",
+            transform_sql("g", "EPSG:4326", &aeqd)
+        );
+        let row: Option<(f64, f64, f64, f64, f64)> = self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query([])?;
+            Ok(match rows.next()? {
+                Some(r) => Some((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                None => None,
+            })
+        })?;
+        Ok(row
+            .map(|(m2, w, s, e, n)| (m2, [w, s, e, n]))
+            .filter(|(m2, b)| m2.is_finite() && b.iter().all(|v| v.is_finite())))
+    }
+
+    /// The lon/lat shape `wkt` in `crs` (#778): its envelope there and
+    /// every ring (outer and inner, of every part) as `[x, y]` points, what
+    /// the app outlines over its coverage preview. `None` for an empty shape
+    /// or one that does not map into `crs`.
+    pub fn lonlat_shape_in_crs(
+        &self,
+        wkt: &str,
+        crs: &str,
+    ) -> Result<Option<(Bbox, Vec<Ring>)>, DataError> {
+        let shape = format!("ST_GeomFromText({})", quote_literal(wkt));
+        let sql = format!(
+            "SELECT ST_AsGeoJSON(g), ST_XMin(g), ST_YMin(g), ST_XMax(g), ST_YMax(g) \
+             FROM (SELECT {} AS g) WHERE NOT ST_IsEmpty(g)",
+            transform_sql(&shape, "EPSG:4326", crs)
+        );
+        let row: Option<(String, f64, f64, f64, f64)> = self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query([])?;
+            Ok(match rows.next()? {
+                Some(r) => Some((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                None => None,
+            })
+        })?;
+        let Some((json, min_x, min_y, max_x, max_y)) = row else {
+            return Ok(None);
+        };
+        let extent = Bbox::new(min_x, min_y, max_x, max_y);
+        let value: serde_json::Value = serde_json::from_str(&json)
+            .map_err(|e| DataError::Other(format!("the shape's GeoJSON: {e}")))?;
+        let mut rings = Vec::new();
+        collect_rings(&value["coordinates"], &mut rings);
+        let finite = rings
+            .iter()
+            .flatten()
+            .all(|p| p.iter().all(|v| v.is_finite()));
+        Ok((finite && extent.is_valid() && !rings.is_empty()).then_some((extent, rings)))
+    }
+
+    /// Delete the rows of `table` whose geometry does not intersect the
+    /// lon/lat shape `wkt` (a `POLYGON` or `MULTIPOLYGON`, EPSG:4326),
+    /// tested in the column's CRS `crs` (the shape is transformed vertex by
+    /// vertex); returns the rows left (#778). With `cut`, each remaining
+    /// geometry is then cut to the shape (`ST_Intersection`), keeping its
+    /// dimension (a collection the cut leaves is reduced to the original's
+    /// points, lines or polygons), and rows the cut leaves empty or of a
+    /// lower dimension (a line that only touches the shape) are deleted. Without it a feature crossing the boundary is kept whole, as
+    /// [`Self::clip_to_lonlat`] keeps it. A row with no geometry is outside
+    /// every area.
+    pub fn clip_to_lonlat_shape(
+        &self,
+        table: &str,
+        geometry_column: &str,
+        crs: &str,
+        wkt: &str,
+        cut: bool,
+    ) -> Result<i64, DataError> {
+        let (t, g) = (quote_ident(table), quote_ident(geometry_column));
+        let shape = format!("ST_GeomFromText({})", quote_literal(wkt));
+        let shape = transform_sql(&shape, "EPSG:4326", crs);
+        let valid: bool = self.run(|conn| {
+            conn.query_row(
+                &format!(
+                    "SELECT ST_Dimension(s) = 2 AND NOT ST_IsEmpty(s) FROM (SELECT {shape} AS s)"
+                ),
+                [],
+                |r| r.get(0),
+            )
+        })?;
+        if !valid {
+            return Err(DataError::Other(
+                "the clip area is not a lon/lat polygon".into(),
+            ));
+        }
+        self.execute_batch(&format!(
+            "DELETE FROM {t} WHERE {g} IS NULL OR NOT ST_Intersects({g}::GEOMETRY, {shape});"
+        ))?;
+        if cut {
+            let cut = format!("ST_Intersection({g}::GEOMETRY, {shape})");
+            self.execute_batch(&format!(
+                "UPDATE {t} SET {g} = CASE \
+                 WHEN ST_GeometryType({cut})::VARCHAR = 'GEOMETRYCOLLECTION' \
+                 THEN ST_CollectionExtract({cut}, ST_Dimension({g}::GEOMETRY) + 1) \
+                 WHEN ST_Dimension({cut}) = ST_Dimension({g}::GEOMETRY) THEN {cut} \
+                 ELSE NULL END \
+                 WHERE NOT ST_Within({g}::GEOMETRY, {shape});\
+                 DELETE FROM {t} WHERE {g} IS NULL OR ST_IsEmpty({g}::GEOMETRY);"
+            ))?;
+        }
+        self.row_count(table)
+    }
+
+    /// [`aeqd_at`] the centre of the envelope of the lon/lat shape `wkt`;
+    /// `None` for an empty shape.
+    fn aeqd_for(&self, wkt: &str) -> Result<Option<String>, DataError> {
+        let sql = format!(
+            "SELECT (ST_XMin(g) + ST_XMax(g)) / 2, (ST_YMin(g) + ST_YMax(g)) / 2 \
+             FROM (SELECT ST_GeomFromText({}) AS g) WHERE NOT ST_IsEmpty(g)",
+            quote_literal(wkt)
+        );
+        let centre: Option<(f64, f64)> = self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query([])?;
+            Ok(match rows.next()? {
+                Some(r) => Some((r.get(0)?, r.get(1)?)),
+                None => None,
+            })
+        })?;
+        Ok(centre
+            .filter(|(lon, lat)| lon.is_finite() && lat.is_finite())
+            .map(|(lon, lat)| aeqd_at(lon, lat)))
+    }
+
     /// Check that `ST_Transform`, which uses DuckDB's own PROJ, can project
     /// into `crs`. GDAL accepts spellings that PROJ does not (`EPSGA:4326`,
     /// `CRS:84`, `osgb:BNG`), so a CRS that passes
@@ -2288,6 +2504,35 @@ pub(crate) fn transform_sql_with_functions(
         quote_literal(source_crs),
         quote_literal(target_crs)
     )
+}
+
+/// A ring (or a line) of `[x, y]` points.
+pub type Ring = Vec<[f64; 2]>;
+
+/// An azimuthal equidistant projection on WGS 84 centred on `lon`, `lat`,
+/// in metres, longitude first: where a corridor is buffered and a shape is
+/// measured (#778). DuckDB's PROJ takes the string as it takes a code.
+pub fn aeqd_at(lon: f64, lat: f64) -> String {
+    format!("+proj=aeqd +lat_0={lat} +lon_0={lon} +datum=WGS84 +units=m +no_defs")
+}
+
+/// Every ring of a GeoJSON `Polygon` or `MultiPolygon` (or a line's
+/// points) in `coordinates`, appended to `out`.
+fn collect_rings(coordinates: &serde_json::Value, out: &mut Vec<Ring>) {
+    let Some(items) = coordinates.as_array() else {
+        return;
+    };
+    let point = |v: &serde_json::Value| -> Option<[f64; 2]> {
+        let xy = v.as_array()?;
+        Some([xy.first()?.as_f64()?, xy.get(1)?.as_f64()?])
+    };
+    if items.first().is_some_and(|first| point(first).is_some()) {
+        out.push(items.iter().filter_map(point).collect());
+        return;
+    }
+    for item in items {
+        collect_rings(item, out);
+    }
 }
 
 fn is_geometry_type(data_type: &str) -> bool {
@@ -5960,5 +6205,168 @@ mod tests {
             .collect::<duckdb::Result<_>>()
             .unwrap();
         assert_eq!(repaired, [0, 2]);
+    }
+
+    /// DuckDB's PROJ takes an inline `+proj=aeqd` string: a corridor of a
+    /// straight 0.1° meridian segment by 500 m is about 2·d·length plus the
+    /// round ends (π·d²), and its envelope is the segment grown by d.
+    #[test]
+    fn corridor_is_buffered_in_metres() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        let line = "LINESTRING (-110.7 43.5, -110.7 43.6)";
+        let (wkt, m2, b) = db.lonlat_corridor(line, 500.0).unwrap().unwrap();
+        assert!(wkt.starts_with("POLYGON"), "{wkt}");
+        // 0.1° of latitude at 43.55° N is about 11 115 m.
+        let length = 11_115.0;
+        let expected = 2.0 * 500.0 * length + std::f64::consts::PI * 500.0 * 500.0;
+        assert!(
+            (m2 - expected).abs() / expected < 0.01,
+            "{m2} vs {expected}"
+        );
+        let dlon = 500.0 / (111_320.0 * 43.55_f64.to_radians().cos());
+        assert!((b[0] - (-110.7 - dlon)).abs() < 1e-4, "{b:?}");
+        assert!((b[2] - (-110.7 + dlon)).abs() < 1e-4, "{b:?}");
+        assert!((b[1] - (43.5 - 500.0 / 111_100.0)).abs() < 1e-4, "{b:?}");
+        // Twice the distance, about twice the area; the same input, the
+        // same text.
+        let (_, m2_1000, _) = db.lonlat_corridor(line, 1000.0).unwrap().unwrap();
+        assert!(m2_1000 > 1.9 * m2, "{m2_1000} {m2}");
+        assert_eq!(db.lonlat_corridor(line, 500.0).unwrap().unwrap().0, wkt);
+        assert!(db.lonlat_corridor(line, 0.0).is_err());
+        // Measured and mapped like any shape.
+        let (area, envelope) = db.lonlat_shape_measure(&wkt).unwrap().unwrap();
+        assert!((area - m2).abs() / m2 < 1e-6, "{area} {m2}");
+        assert_eq!(envelope, b);
+        let (extent, rings) = db.lonlat_shape_in_crs(&wkt, "EPSG:3857").unwrap().unwrap();
+        assert_eq!(rings.len(), 1);
+        assert!(rings[0].len() > 16);
+        assert!(
+            extent.min_x < -12_322_000.0 && extent.max_x > -12_324_000.0,
+            "{extent:?}"
+        );
+        let square = "POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0), (0.2 0.2, 0.4 0.2, 0.4 0.4, 0.2 0.2))";
+        let (_, rings) = db
+            .lonlat_shape_in_crs(square, "EPSG:4326")
+            .unwrap()
+            .unwrap();
+        assert_eq!(rings.len(), 2, "outer and inner rings");
+        assert_eq!(rings[0][1], [1.0, 0.0]);
+    }
+
+    /// A row's geometry in lon/lat, by rowid, from a projected column.
+    #[test]
+    fn feature_geometry_is_read_in_lonlat() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        db.execute_batch(
+            "CREATE TABLE lines AS SELECT * FROM (VALUES \
+             (ST_Transform(ST_GeomFromText('LINESTRING (7 46, 8 47)'), 'EPSG:4326', 'EPSG:3857', true)), \
+             (NULL)) t(geom);",
+        )
+        .unwrap();
+        let (kind, wkt) = db
+            .feature_geometry_lonlat("lines", "geom", 0, "EPSG:3857")
+            .unwrap()
+            .unwrap();
+        assert_eq!(kind, "LINESTRING");
+        let numbers: Vec<f64> = wkt
+            .trim_start_matches("LINESTRING (")
+            .trim_end_matches(')')
+            .split([' ', ','])
+            .filter(|t| !t.is_empty())
+            .map(|t| t.parse().unwrap())
+            .collect();
+        for (got, want) in numbers.iter().zip([7.0, 46.0, 8.0, 47.0]) {
+            assert!((got - want).abs() < 1e-9, "{wkt}");
+        }
+        assert!(
+            db.feature_geometry_lonlat("lines", "geom", 1, "EPSG:3857")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            db.feature_geometry_lonlat("lines", "geom", 9, "EPSG:3857")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// Intersect keeps whole every feature that meets the shape; cut keeps
+    /// the same features, each cut to it, of its own dimension.
+    #[test]
+    fn clip_to_shape_intersects_or_cuts() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        let rows = "CREATE OR REPLACE TABLE t AS SELECT * FROM (VALUES \
+             ('inside', ST_GeomFromText('POINT (0.5 0.5)')), \
+             ('across', ST_GeomFromText('LINESTRING (-1 0.5, 2 0.5)')), \
+             ('corner', ST_GeomFromText('POLYGON ((0.8 0.8, 1.5 0.8, 1.5 1.5, 0.8 1.5, 0.8 0.8))')), \
+             ('touching', ST_GeomFromText('LINESTRING (1 2, 1 1, 2 1)')), \
+             ('outside', ST_GeomFromText('POINT (5 5)')), \
+             ('none', NULL)) v(name, geom);";
+        // A triangle: (0,0)-(1,0)-(0,1) would miss the corner; use a square.
+        let square = "POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))";
+        db.execute_batch(rows).unwrap();
+        assert_eq!(
+            db.clip_to_lonlat_shape("t", "geom", "EPSG:4326", square, false)
+                .unwrap(),
+            4
+        );
+        let length: f64 = db
+            .conn()
+            .query_row(
+                "SELECT ST_Length(geom) FROM t WHERE name = 'across'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(length, 3.0, "kept whole");
+        db.execute_batch(rows).unwrap();
+        // Cut: the line touching the corner only at one point becomes a
+        // point of a line's collection, which keeps nothing of dimension 1.
+        assert_eq!(
+            db.clip_to_lonlat_shape("t", "geom", "EPSG:4326", square, true)
+                .unwrap(),
+            3
+        );
+        let cut: Vec<(String, String, f64)> = {
+            let mut stmt = db
+                .conn()
+                .prepare(
+                    "SELECT name, ST_GeometryType(geom)::VARCHAR, \
+                     ST_Length(geom) + ST_Area(geom) FROM t ORDER BY name",
+                )
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(cut[0].0, "across");
+        assert_eq!((cut[0].1.as_str(), cut[0].2), ("LINESTRING", 1.0));
+        assert_eq!(cut[1].0, "corner");
+        assert_eq!(cut[1].1, "POLYGON");
+        assert!((cut[1].2 - 0.04).abs() < 1e-9, "{cut:?}");
+        assert_eq!(cut[2].0, "inside");
+        // In a projected column, the shape is transformed into its CRS.
+        db.execute_batch(
+            "CREATE OR REPLACE TABLE m AS SELECT ST_Transform(ST_GeomFromText(w), \
+             'EPSG:4326', 'EPSG:3857', true) AS geom FROM (VALUES ('POINT (0.5 0.5)'), \
+             ('POINT (3 3)')) v(w);",
+        )
+        .unwrap();
+        assert_eq!(
+            db.clip_to_lonlat_shape("m", "geom", "EPSG:3857", square, true)
+                .unwrap(),
+            1
+        );
+        assert!(
+            db.clip_to_lonlat_shape("m", "geom", "EPSG:4326", "LINESTRING (0 0, 1 1)", false)
+                .is_err()
+        );
     }
 }

@@ -66,6 +66,7 @@ fn view() -> AreaKind {
 fn plan(s: &Session, id: &str, request: ImageryRequest) -> AcquisitionPlan {
     let plan = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: id.into(),
             area: view(),
             clip: true,
@@ -424,6 +425,7 @@ fn stac_expired_token_is_auth_required_and_no_secret_in_snapshot() {
     // First: the token works, and only the band host gets it.
     let p = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: id.clone(),
             area: view(),
             clip: true,
@@ -447,6 +449,7 @@ fn stac_expired_token_is_auth_required_and_no_secret_in_snapshot() {
     server.expire_auth();
     let p = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: id,
             area: view(),
             clip: true,
@@ -978,6 +981,7 @@ impl ConformanceSubject for Subject {
         let plan = self
             .session
             .catalog_plan(PlanRequest {
+                area_rule: Default::default(),
                 dataset_id: id,
                 area: AreaKind::CurrentView {
                     extent: Bbox::new(w, south, e, n),
@@ -1327,6 +1331,7 @@ fn live_composite(collection: &str) {
     };
     let p = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: id,
             area: AreaKind::MapExtent,
             clip: true,
@@ -1531,6 +1536,7 @@ fn live_pinned_composite() -> (carto_catalog::ImageryDelivered, String) {
     };
     let p = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: id,
             area: AreaKind::MapExtent,
             clip: true,

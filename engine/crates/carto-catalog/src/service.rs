@@ -282,6 +282,7 @@ impl Provider for ServiceProvider {
             // resolution is chosen.
             let until = "unknown until the plan's resolution is chosen";
             return Estimates {
+                area_km2: None,
                 features: Estimate::unknown(IMAGERY_NO_FEATURES),
                 download_bytes: Estimate::unknown(IMAGERY_BYTES_UNKNOWN),
                 disk_bytes: Estimate::unknown(until),
@@ -322,6 +323,7 @@ impl Provider for ServiceProvider {
             None => Estimate::unknown("not a service dataset"),
         };
         Estimates {
+            area_km2: None,
             features,
             download_bytes: Estimate::unknown(SERVICE_BYTES_UNKNOWN),
             disk_bytes: Estimate::unknown(SERVICE_DISK_UNKNOWN),
@@ -377,6 +379,7 @@ fn stac_estimates(stac: &crate::stac::StacCollection, area: &Area) -> Estimates 
         crate::stac::StacMode::Static => "at least: the collection and its item documents",
     };
     Estimates {
+        area_km2: None,
         features: Estimate::unknown(
             "imagery has cells, not features; see disk for the composite's size",
         ),
@@ -725,6 +728,7 @@ mod tests {
 
     fn request(id: &str) -> PlanRequest {
         PlanRequest {
+            area_rule: Default::default(),
             dataset_id: id.into(),
             area: AreaKind::MapExtent,
             clip: true,

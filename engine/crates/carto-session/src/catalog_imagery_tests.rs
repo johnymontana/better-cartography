@@ -507,6 +507,7 @@ pub(crate) fn planned_session(
 
 pub(crate) fn request(id: &str, imagery: Option<OgcImageryRequest>) -> PlanRequest {
     PlanRequest {
+        area_rule: Default::default(),
         dataset_id: id.into(),
         area: AreaKind::MapExtent,
         clip: true,

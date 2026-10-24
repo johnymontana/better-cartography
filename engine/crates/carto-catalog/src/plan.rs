@@ -78,6 +78,11 @@ pub struct Estimates {
     /// 1° cells or zoom tiles the job will request; present only for tiled families.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiles: Option<Estimate<u64>>,
+    /// The requested area on the ground, square kilometres
+    /// ([`Area::size_km2`]); set by `Catalog::plan`, unknown with the reason
+    /// when the area is unsupported, absent from search estimates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_km2: Option<Estimate<f64>>,
 }
 
 impl Estimates {
@@ -89,6 +94,7 @@ impl Estimates {
             disk_bytes: Estimate::unknown(reason),
             requests: Estimate::unknown(reason),
             tiles: None,
+            area_km2: None,
         }
     }
 
@@ -98,6 +104,7 @@ impl Estimates {
             && self.disk_bytes.is_explained()
             && self.requests.is_explained()
             && self.tiles.as_ref().is_none_or(Estimate::is_explained)
+            && self.area_km2.as_ref().is_none_or(Estimate::is_explained)
     }
 }
 
@@ -196,6 +203,45 @@ fn default_true() -> bool {
     true
 }
 
+/// What a plan with `clip` keeps of a vector dataset (#778): the features
+/// that intersect the area, whole, or the features cut to it. A raster is
+/// always cropped to the area's envelope; cutting is refused for one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AreaRule {
+    /// Keep every feature that intersects the area, whole.
+    #[default]
+    Intersect,
+    /// Cut every feature to the area; what lies outside is dropped.
+    Clip,
+}
+
+impl AreaRule {
+    pub fn is_intersect(&self) -> bool {
+        *self == AreaRule::Intersect
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AreaRule::Intersect => "intersect",
+            AreaRule::Clip => "clip",
+        }
+    }
+}
+
+/// A corridor or polygon area drawn in the map CRS, for the app's coverage
+/// preview (#778): presentation only, never part of the plan id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AreaOutline {
+    /// The map CRS the rings are in.
+    pub crs: String,
+    /// The rings' envelope in `crs`.
+    pub extent: carto_core::Bbox,
+    /// Every ring of the shape (outer and inner), `[x, y]` in `crs`.
+    pub rings: Vec<Vec<[f64; 2]>>,
+}
+
 /// What the caller asks a plan for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -205,6 +251,10 @@ pub struct PlanRequest {
     /// Clip the working copy to the area (default `true`).
     #[serde(default = "default_true")]
     pub clip: bool,
+    /// With `clip`, whether intersecting features are kept whole or cut to
+    /// the area (default intersect); cutting is refused for a raster.
+    #[serde(default)]
+    pub area_rule: AreaRule,
     /// The new layer's name; the dataset's title when absent.
     #[serde(default)]
     pub layer_name: Option<String>,
@@ -269,6 +319,14 @@ pub struct AcquisitionPlan {
     /// present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ogc_imagery: Option<OgcImageryPlan>,
+    /// With `clip`, whether features are kept whole or cut to the area
+    /// (#778); part of the plan id only when it is `clip`.
+    #[serde(default, skip_serializing_if = "AreaRule::is_intersect")]
+    pub area_rule: AreaRule,
+    /// A corridor or polygon area in the map CRS, for the coverage preview
+    /// (#778); not part of the plan id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_outline: Option<AreaOutline>,
 }
 
 /// The id of a plan: the lowercase hex SHA-256 of the compact JSON of
@@ -403,6 +461,9 @@ impl AcquisitionPlan {
                 serde_json::to_value(imagery).expect("an imagery plan serializes"),
             ));
         }
+        if self.area_rule == AreaRule::Clip {
+            extras.push(("area_rule", self.area_rule.as_str().into()));
+        }
         plan_id_with_extras(
             &self.dataset_id,
             &self.release.id,
@@ -422,6 +483,7 @@ impl AcquisitionPlan {
     pub fn with_area_unsupported(mut self, reason: impl Into<String>) -> AcquisitionPlan {
         let reason = reason.into();
         self.estimates = Estimates::unknown(&format!("area unsupported: {reason}"));
+        self.estimates.area_km2 = Some(Estimate::unknown(format!("area unsupported: {reason}")));
         self.blockers
             .retain(|b| !matches!(b, Blocker::AreaUnsupported { .. }));
         self.blockers.push(Blocker::AreaUnsupported { reason });

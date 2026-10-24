@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::area::Area;
 use crate::descriptor::{CredentialNeed, DatasetDescriptor, Geometry, LicenceStatus};
-use crate::plan::{AcquisitionPlan, Estimates, PlanRequest};
+use crate::plan::{AcquisitionPlan, AreaRule, Estimate, Estimates, PlanRequest};
 use crate::provider::{BundledProvider, Provider};
 use crate::{BUNDLE_SCHEMA_VERSION, CatalogError};
 
@@ -438,6 +438,16 @@ impl Catalog {
                 "the layer name is empty".into(),
             ));
         }
+        if request.clip
+            && request.area_rule == AreaRule::Clip
+            && matches!(descriptor.geometry, Geometry::Raster { .. })
+        {
+            return Err(CatalogError::InvalidRequest(
+                "cutting to the area applies to vector datasets; a raster is cropped to the \
+                 area's envelope"
+                    .into(),
+            ));
+        }
         if let Some(zoom) = request.zoom {
             let Some(xyz) = &descriptor.xyz else {
                 return Err(CatalogError::InvalidRequest(
@@ -482,13 +492,42 @@ impl Catalog {
             }),
             None => None,
         };
-        if options != request.service_options {
+        let plan = if options != request.service_options {
             let mut normalized = request.clone();
             normalized.service_options = options;
-            return Ok(provider.plan(descriptor, area, &normalized, &self.cached_on));
-        }
-        Ok(provider.plan(descriptor, area, request, &self.cached_on))
+            provider.plan(descriptor, area, &normalized, &self.cached_on)
+        } else {
+            provider.plan(descriptor, area, request, &self.cached_on)
+        };
+        Ok(with_area_estimate(plan))
     }
+}
+
+/// `plan` with the requested area's size (#778). For a corridor or polygon,
+/// whose bounds are only its envelope, a known feature count becomes an
+/// upper bound and a tile count says it covers the envelope: neither is
+/// computed from the shape.
+fn with_area_estimate(mut plan: AcquisitionPlan) -> AcquisitionPlan {
+    plan.estimates.area_km2 = Some(Estimate::known(plan.area.size_km2()));
+    if plan.area.footprint.is_some() {
+        let envelope = "counted over the area's envelope, not its shape";
+        let e = &mut plan.estimates;
+        if let Some(n) = e.features.value {
+            e.features = Estimate::known_with(
+                n,
+                format!("at most: {envelope}; the job counts the features in the shape"),
+            );
+        }
+        if let Some(tiles) = e.tiles.as_mut()
+            && tiles.value.is_some()
+        {
+            tiles.reason = Some(match tiles.reason.take() {
+                Some(reason) => format!("{reason}; {envelope}"),
+                None => envelope.to_string(),
+            });
+        }
+    }
+    plan
 }
 
 /// `word` equals `field`, or one is the other plus a plural `s`/`es`.

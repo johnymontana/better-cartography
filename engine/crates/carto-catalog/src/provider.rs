@@ -27,7 +27,7 @@ use crate::area::Area;
 use crate::copernicus::{COPERNICUS_MAX_TILES, CopernicusTileIndex, TileCell};
 use crate::descriptor::{Coverage, CredentialNeed, DatasetDescriptor, LicenceStatus};
 use crate::plan::{
-    AcquisitionPlan, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,
+    AcquisitionPlan, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,
     PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id_full,
 };
 use crate::xyz::{MAX_XYZ_TILES, XYZ_TILE_BYTE_LIMIT, xyz_area_pixels, xyz_range};
@@ -145,7 +145,14 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             && !coverage.intersects(&area.bounds)
         {
             blockers.push(Blocker::AreaUnsupported {
-                reason: "the area is outside the dataset's coverage".into(),
+                reason: format!(
+                    "the area is outside the dataset's coverage ({}…{}, {}…{}); choose an area \
+                     inside it or another dataset",
+                    degrees(coverage.west),
+                    degrees(coverage.east),
+                    degrees(coverage.south),
+                    degrees(coverage.north)
+                ),
             });
         }
         blockers.extend(provider.extra_blockers(descriptor, &area));
@@ -164,7 +171,7 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             }
             _ => descriptor.detail.clone(),
         };
-        AcquisitionPlan {
+        let mut plan = AcquisitionPlan {
             plan_id: plan_id_full(
                 &descriptor.id,
                 &descriptor.release.id,
@@ -195,7 +202,27 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             zoom,
             service_options: request.service_options.clone(),
             ogc_imagery: None,
-        }
+            area_rule: if request.clip {
+                request.area_rule
+            } else {
+                AreaRule::Intersect
+            },
+            area_outline: None,
+        };
+        // The area rule (#778) is part of the id only when it cuts.
+        plan.plan_id = plan.expected_id();
+        plan
+    }
+}
+
+/// `v` degrees to four decimals, trailing zeros dropped: `-111.0017`, `43`.
+fn degrees(v: f64) -> String {
+    let text = format!("{v:.4}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" {
+        "0".into()
+    } else {
+        text.into()
     }
 }
 
@@ -381,6 +408,7 @@ impl Provider for BundledProvider {
                     (None, _) => Estimate::unknown("the release's features were not counted"),
                 };
                 Estimates {
+                    area_km2: None,
                     features,
                     download_bytes: match bytes {
                         Some(n) => Estimate::known_with(
@@ -418,6 +446,7 @@ impl Provider for BundledProvider {
                     ));
                 }
                 Estimates {
+                    area_km2: None,
                     features: Estimate::unknown(
                         "a raster has cells, not features; see tiles for the tile count",
                     ),
@@ -465,6 +494,7 @@ impl Provider for BundledProvider {
         let (w, h) = xyz_area_pixels(&area.bounds, zoom, xyz.tile_size);
         let disk = w.checked_mul(h).and_then(|c| c.checked_mul(4));
         Estimates {
+            area_km2: None,
             features: Estimate::unknown(
                 "a raster has cells, not features; see requests for the tile count",
             ),
