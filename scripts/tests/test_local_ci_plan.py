@@ -24,6 +24,12 @@ CI = textwrap.dedent("""\
         steps:
           - name: Native dependencies
             run: brew install gdal pkgconf
+          - name: Persistent build directory
+            if: runner.environment == 'self-hosted'
+            run: ln -s elsewhere engine/target
+          - name: Metal toolchain
+            if: runner.environment == 'github-hosted'
+            run: xcodebuild -downloadComponent MetalToolchain
           - name: Test
             working-directory: engine
             env:
@@ -298,6 +304,8 @@ class GeneratedSteps(unittest.TestCase):
         engine, app = scripts["engine"], scripts["app"]
         self.assertNotIn("brew install", engine)
         self.assertNotIn("echo never", engine)
+        self.assertNotIn("ln -s elsewhere", engine)
+        self.assertNotIn("downloadComponent", engine)
         self.assertIn("cargo test --workspace", engine)
         self.assertIn('export CARTO_REQUIRE_GPU="1"', engine)
         self.assertIn('cd "$ROOT/engine"', engine)
