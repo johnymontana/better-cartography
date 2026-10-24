@@ -253,6 +253,9 @@ jobs:
       - name: Upload golden diffs
         if: failure()
         uses: actions/upload-artifact@v4
+        # Artifact storage is part of the Actions budget; when it is exhausted the upload
+        # fails although every build and test passed. The run's verdict is the tests'.
+        continue-on-error: true
         with:
           name: golden-diffs
           path: engine/target/golden-diffs
@@ -320,6 +323,9 @@ jobs:
           if grep '^warning:' "$RUNNER_TEMP/ramp.err" | grep -qv 'found no room'; then exit 1; fi
       - name: Upload demo.png
         uses: actions/upload-artifact@v4
+        # Artifact storage is part of the Actions budget; when it is exhausted the upload
+        # fails although every build and test passed. The run's verdict is the tests'.
+        continue-on-error: true
         with:
           name: demo-png
           path: |
@@ -402,6 +408,9 @@ jobs:
           fi
       - name: Upload demo.svg
         uses: actions/upload-artifact@v4
+        # Artifact storage is part of the Actions budget; when it is exhausted the upload
+        # fails although every build and test passed. The run's verdict is the tests'.
+        continue-on-error: true
         with:
           name: demo-svg
           path: ${{ runner.temp }}/demo.svg
