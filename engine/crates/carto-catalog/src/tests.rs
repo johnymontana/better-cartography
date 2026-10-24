@@ -2005,8 +2005,25 @@ fn outside_coverage_blocks_with_remedy() {
         area_km2: 1.0,
     });
     let p = catalog
-        .plan(&request("natural-earth.ne_110m_lakes"), world)
+        .plan(&request("natural-earth.ne_110m_lakes"), world.clone())
         .unwrap();
     let f = &p.estimates.features;
     assert!(f.value.is_some() && f.reason.as_deref().unwrap().starts_with("at most"));
+    // A search hit for the same shaped area is the same upper bound, not an
+    // exact count.
+    let page = catalog.search(
+        &SearchRequest {
+            text: "ne_110m_lakes".into(),
+            area: None,
+            limit: 5,
+            offset: 0,
+        },
+        Some(&world),
+    );
+    let hit = page
+        .hits
+        .iter()
+        .find(|h| h.dataset_id == "natural-earth.ne_110m_lakes")
+        .unwrap();
+    assert_eq!(hit.estimates.features, *f);
 }

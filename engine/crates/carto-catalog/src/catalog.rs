@@ -392,7 +392,13 @@ impl Catalog {
                     licence_name: d.licence.name.clone(),
                     credential: d.credential.clone(),
                     release_id: d.release.id.clone(),
-                    estimates: provider.estimate(d, area),
+                    estimates: {
+                        let mut estimates = provider.estimate(d, area);
+                        if let Some(area) = area {
+                            qualify_for_shape(&mut estimates, area);
+                        }
+                        estimates
+                    },
                     score: fields.len() as u32,
                     matched,
                 });
@@ -509,25 +515,33 @@ impl Catalog {
 /// computed from the shape.
 fn with_area_estimate(mut plan: AcquisitionPlan) -> AcquisitionPlan {
     plan.estimates.area_km2 = Some(Estimate::known(plan.area.size_km2()));
-    if plan.area.footprint.is_some() {
-        let envelope = "counted over the area's envelope, not its shape";
-        let e = &mut plan.estimates;
-        if let Some(n) = e.features.value {
-            e.features = Estimate::known_with(
-                n,
-                format!("at most: {envelope}; the job counts the features in the shape"),
-            );
-        }
-        if let Some(tiles) = e.tiles.as_mut()
-            && tiles.value.is_some()
-        {
-            tiles.reason = Some(match tiles.reason.take() {
-                Some(reason) => format!("{reason}; {envelope}"),
-                None => envelope.to_string(),
-            });
-        }
-    }
+    qualify_for_shape(&mut plan.estimates, &plan.area);
     plan
+}
+
+/// For a corridor or polygon `area` (one with a footprint) a provider's
+/// estimates were made over its envelope: a known feature count becomes an
+/// upper bound and a tile count says it covers the envelope. The plan and
+/// search hits both apply it, so neither claims an exact count for a shape.
+fn qualify_for_shape(e: &mut Estimates, area: &Area) {
+    if area.footprint.is_none() {
+        return;
+    }
+    let envelope = "counted over the area's envelope, not its shape";
+    if let Some(n) = e.features.value {
+        e.features = Estimate::known_with(
+            n,
+            format!("at most: {envelope}; the job counts the features in the shape"),
+        );
+    }
+    if let Some(tiles) = e.tiles.as_mut()
+        && tiles.value.is_some()
+    {
+        tiles.reason = Some(match tiles.reason.take() {
+            Some(reason) => format!("{reason}; {envelope}"),
+            None => envelope.to_string(),
+        });
+    }
 }
 
 /// `word` equals `field`, or one is the other plus a plural `s`/`es`.
