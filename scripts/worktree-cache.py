@@ -80,6 +80,13 @@ def publish(source):
             for part in PARTS:
                 if (source / part).is_dir():
                     clone(source / part, staged / part)
+                    if part == Path("engine/target"):
+                        # Prune at publish time: workspace artifacts, incremental
+                        # state and test binaries are never reused by a seeded
+                        # checkout (seed invalidates them anyway), yet they were
+                        # 57 of the snapshot's 70 GB. Only dependency artifacts
+                        # are worth keeping warm.
+                        invalidate_local_artifacts(source, staged / part)
                     copied.append(str(part))
             if not copied:
                 note(f"no warm caches in {source}; retaining previous snapshot")
@@ -113,6 +120,8 @@ def seed(destination):
                 staged = Path(temp) / "cache"
                 clone(source, staged)
                 if part == Path("engine/target"):
+                    # Cheap after publish-time pruning; kept so an older or
+                    # hand-published snapshot can never leak workspace code.
                     invalidate_local_artifacts(destination, staged)
                 staged.rename(target)
             note(f"seeded {target}")
