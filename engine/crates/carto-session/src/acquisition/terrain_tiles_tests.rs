@@ -562,3 +562,23 @@ fn terrain_tiles_base_url_override_is_explicit_and_reversible() {
     s.set_catalog_terrain_tiles_base_url(None).unwrap();
     assert_eq!(s.catalog_describe(DATASET).unwrap(), bundled);
 }
+
+/// What a comparison states before the add (#779) is what the add records:
+/// `planned_delivery` and the snapshot's delivered detail come from the same
+/// function at the plan's zoom.
+#[test]
+fn terrain_tiles_planned_delivery_matches_the_snapshot() {
+    let server = FaultServer::start();
+    let mut s = session(&server);
+    let plan = plan(&s);
+    let descriptor = s.catalog().describe(DATASET).unwrap().clone();
+    let planned = super::planned_delivery(&descriptor, &plan);
+    assert_eq!(planned.reason, None);
+    let staging = tempfile::tempdir().unwrap();
+    let outcome = s
+        .run_acquisition(plan, JobRequest::default(), staging_options(staging.path()))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(outcome.snapshot.delivered_detail, planned.value);
+}

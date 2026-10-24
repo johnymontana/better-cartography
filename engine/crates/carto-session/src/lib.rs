@@ -11556,6 +11556,9 @@ pub use carto_catalog::{
 };
 pub use carto_catalog::{AreaFootprint, AreaOutline, AreaRule, CUT_TO_AREA, FeatureBinding};
 pub use catalog::CatalogSearchRequest;
+// Compare up to three catalog datasets for one area, offline (#779).
+mod catalog_compare;
+pub use carto_catalog::{CompareRequest, Comparison, ComparisonEntry};
 // Connect a Service (#349): WFS 2.0.0 and OGC API Features descriptors,
 // described on request and kept in the session.
 mod catalog_service;

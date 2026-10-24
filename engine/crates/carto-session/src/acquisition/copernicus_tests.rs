@@ -963,3 +963,38 @@ fn copernicus_corridor_envelope_note_only_with_clip() {
         );
     }
 }
+
+/// What a comparison states before the add (#779) is what the add records:
+/// `planned_delivery` and the snapshot's delivered detail come from the same
+/// constant. The fixture area lies above 50° N, so the plan-time statement
+/// carries the spacing qualifier, and the snapshot appends the spacing the
+/// runner measured from the tile to the same text.
+#[test]
+fn copernicus_planned_delivery_matches_the_snapshot() {
+    let server = FaultServer::start();
+    let (mut s, _) = small_session(&server);
+    let staging = tempfile::tempdir().unwrap();
+    let plan = plan(&s);
+    let descriptor = s.catalog().describe(DATASET).unwrap().clone();
+    let planned = super::planned_delivery(&descriptor, &plan);
+    assert!(
+        planned
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.starts_with("above 50° latitude")),
+        "{planned:?}"
+    );
+    let outcome = s
+        .run_acquisition(plan, JobRequest::default(), staging_options(staging.path()))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let planned = planned.value.unwrap();
+    let delivered = outcome.snapshot.delivered_detail.unwrap();
+    assert_eq!(
+        delivered,
+        format!(
+            "{planned}; above 50° latitude the longitudinal spacing is wider: N50_00_E010_00 36.0″"
+        )
+    );
+}

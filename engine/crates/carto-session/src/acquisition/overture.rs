@@ -44,6 +44,10 @@ use crate::SessionError;
 
 pub(crate) struct OvertureRunner;
 
+/// The leading clause of what an Overture add delivers: the plan states it
+/// before the add (#779), the snapshot appends the bytes read.
+pub(crate) const OVERTURE_DELIVERED_CLAUSE: &str = "source features as published, not generalized";
+
 /// The staging table the provider connection collects rows in.
 const STAGED: &str = "staged";
 
@@ -291,7 +295,7 @@ impl AcquisitionRunner for OvertureRunner {
             .map(|p| p.footer_bytes + 8 + p.selected_bytes)
             .sum();
         let delivered_detail = format!(
-            "source features as published, not generalized; {read_bytes} bytes declared \
+            "{OVERTURE_DELIVERED_CLAUSE}; {read_bytes} bytes declared \
              for the footers and chosen row groups by the parts' footers; not a measured \
              transfer"
         );

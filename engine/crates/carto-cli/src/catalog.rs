@@ -1,4 +1,4 @@
-//! `carto catalog search|describe|plan|add|connect|connections|disconnect|refresh`
+//! `carto catalog search|describe|plan|add|connect|connections|disconnect|refresh|compare`
 //! (#51, #336, #338, ADR 0014): the data
 //! catalog over the descriptors bundled with the engine. Search, describe
 //! and plan are offline inspections: nothing is sent, nothing is saved, and
@@ -362,6 +362,17 @@ pub(crate) enum CatalogAction {
     Stac {
         #[command(subcommand)]
         action: StacAction,
+    },
+    /// Two or three datasets side by side for the package's map extent (or
+    /// a view snapshot, or a typed place), offline (#779): one line per
+    /// field (`title`, `provider`, `native resolution`, `requested`,
+    /// `delivered`, `observed`, `release`, `licence`, `credentials`,
+    /// `in area`, `download`, `project disk`, `requests`, `blockers`), the
+    /// values joined by ` | `, then `area …, frozen at revision <n>` and
+    /// `nothing was sent`. Sends nothing and saves nothing.
+    Compare {
+        #[command(flatten)]
+        args: crate::catalog_compare::CompareArgs,
     },
 }
 
@@ -963,12 +974,16 @@ pub(crate) fn run(action: CatalogAction, events: bool) -> Result<()> {
 type Sink = Arc<dyn Fn(String) + Send + Sync>;
 
 /// What `--area place` reads: `--place-name` and `--place-bounds`.
-type PlaceArgs = (Option<String>, Option<Bbox>);
+pub(crate) type PlaceArgs = (Option<String>, Option<Bbox>);
 
 /// The area of `--area`, `--view-extent` and, for a place,
 /// `--place-name` and `--place-bounds` (lon/lat). A place typed on the
 /// command line is `manual`: the CLI never contacts a geocoder.
-fn plan_area(area: PlanArea, view_extent: Option<Bbox>, place: PlaceArgs) -> Result<AreaKind> {
+pub(crate) fn plan_area(
+    area: PlanArea,
+    view_extent: Option<Bbox>,
+    place: PlaceArgs,
+) -> Result<AreaKind> {
     let (place_name, place_bounds) = place;
     if area != PlanArea::Place && (place_name.is_some() || place_bounds.is_some()) {
         bail!("--place-name and --place-bounds are only read with --area place");
@@ -1577,6 +1592,7 @@ pub(crate) fn lines(
             );
             Ok(out)
         }
+        CatalogAction::Compare { args } => crate::catalog_compare::lines(args, open),
         refresh_action @ CatalogAction::Refresh { .. } => {
             let collected = Arc::new(Mutex::new(Vec::new()));
             let into = collected.clone();

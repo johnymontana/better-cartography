@@ -3592,3 +3592,6 @@ mod terrain_source;
 
 // Find USGS 3DEP products in The National Map, as JSON text (#354).
 mod usgs;
+
+// Compare up to three catalog datasets for one area, as JSON text (#779).
+mod catalog_compare;

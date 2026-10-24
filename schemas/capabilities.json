@@ -2424,6 +2424,84 @@
       }
     },
     {
+      "id": "catalog.comparison.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Compare 2 to 3 catalog datasets side by side for one area, offline: for each, native resolution, requested detail, what the add keeps (delivered detail, or unknown with the reason when it is measured during the add), observation date (unknown with a reason unless the descriptor has one), release, licence status and name, credential by reference, estimates and blockers, every one planned for the same area frozen at this revision. Sends nothing, starts no job and commits nothing; a licence to check stays a blocker.",
+      "arguments": [
+        {
+          "name": "dataset_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "2 to 3 distinct <provider>.<product> ids, as catalog.dataset.query reports them, in column order."
+        },
+        {
+          "name": "area",
+          "type": "enum",
+          "values": [
+            "map_extent",
+            "current_view"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "map_extent: the document's view extent; current_view: a snapshot of view_extent, frozen now. Every dataset is planned for this one area."
+        },
+        {
+          "name": "view_extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": false,
+          "doc": "The current view's extent in map CRS units, as the app's host context reports it: required when area is current_view, refused otherwise."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/Comparison"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#779",
+      "tests": [
+        "catalog_comparison_get_matches_session",
+        "catalog_comparison_get_is_an_allowed_offline_inspection",
+        "catalog_comparison_area_values_match_preview",
+        "catalog_compare_glo30_and_terrain_tiles_sends_nothing",
+        "catalog_compare_refuses_one_four_duplicate_and_unknown_ids",
+        "comparison_of_three_large_entries_fits_the_result_limit",
+        "comparison_entry_keeps_native_requested_and_unknowns_apart",
+        "copernicus_planned_delivery_matches_the_snapshot",
+        "terrain_tiles_planned_delivery_matches_the_snapshot",
+        "catalog_ffi_compare_round_trips",
+        "catalog_cli_compare_prints_side_by_side_rows"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_compare"
+        ],
+        "ffi": [
+          "Engine.catalog_compare"
+        ],
+        "cli": [
+          "catalog compare"
+        ],
+        "native": [
+          "CatalogCompareModel",
+          "CatalogCompareView"
+        ]
+      }
+    },
+    {
       "id": "catalog.connection.list",
       "version": 1,
       "domain": "catalog",

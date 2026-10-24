@@ -25,6 +25,7 @@
 
 mod area;
 mod catalog;
+mod compare;
 mod connection;
 mod copernicus;
 mod descriptor;
@@ -49,6 +50,11 @@ pub use area::{
 pub use catalog::{
     BUNDLED_DESCRIPTORS, Catalog, DEFAULT_SEARCH_LIMIT, DescriptorBundle, MAX_SEARCH_LIMIT,
     MatchReason, SearchHit, SearchPage, SearchRequest,
+};
+// Compare up to three sources (#779).
+pub use compare::{
+    COMPARE_MAX, COMPARE_MIN, CompareRequest, Comparison, ComparisonEntry,
+    OBSERVED_COLLECTION_EXTENT, OBSERVED_NOT_IN_DESCRIPTOR, comparison_entry,
 };
 pub use connection::{CatalogConnections, ConnectionProfile, is_profile_id};
 pub use copernicus::{
@@ -164,6 +170,8 @@ struct CatalogSchemas {
     area_footprint: AreaFootprint,
     area_rule: AreaRule,
     area_outline: AreaOutline,
+    compare_request: CompareRequest,
+    comparison: Comparison,
 }
 
 /// `schemas/catalog.schema.json`: the draft 2020-12 JSON Schema whose

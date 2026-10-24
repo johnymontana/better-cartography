@@ -45,7 +45,7 @@ fn verify(reason: impl Into<String>) -> SessionError {
 }
 
 /// What a 3DEP add delivers: native cells, kept.
-fn delivered_detail(native: &str, metres: f64) -> String {
+pub(crate) fn delivered_detail(native: &str, metres: f64) -> String {
     format!("{native} source cells (≈{metres} m); native cells kept, not resampled")
 }
 

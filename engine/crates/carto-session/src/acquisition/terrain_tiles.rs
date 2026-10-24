@@ -242,7 +242,7 @@ impl TerrainRunner for TerrainTilesRunner {
 
 /// `z13 Terrarium tiles: 19.11 m per pixel at the equator (Web Mercator),
 /// not resampled; source resolution varies by region`.
-fn delivered_detail(xyz: &XyzTiles, zoom: u8) -> String {
+pub(crate) fn delivered_detail(xyz: &XyzTiles, zoom: u8) -> String {
     format!(
         "z{zoom} Terrarium tiles: {:.2} m per pixel at the equator (Web Mercator), not \
          resampled; source resolution varies by region",
