@@ -18,6 +18,8 @@ final class CatalogWorkspaceController {
     let preview: CatalogCoveragePreviewModel
     /// The suggested basemap card (#361).
     let recipes: CatalogRecipeModel
+    /// Compare up to three results side by side (#779).
+    let compare: CatalogCompareModel
     let collections: NSViewController
     let center: NSViewController
     let plan: NSViewController
@@ -33,14 +35,17 @@ final class CatalogWorkspaceController {
     var openedInspectorOverlay = false
 
     init(document: MapDocument, client: (any CatalogEngineClient)? = nil,
-         launcher: (any CatalogAcquisitionLauncher)? = nil) {
+         launcher: (any CatalogAcquisitionLauncher)? = nil,
+         compareClient: (any CatalogCompareClient)? = nil) {
         let model = CatalogSearchModel(document: document, client: client ?? document.engine,
                                        launcher: launcher ?? EngineCatalogAcquisitionLauncher(engine: document.engine))
         let preview = CatalogCoveragePreviewModel(document: document)
         let recipes = CatalogRecipeModel(document: document, client: document.engine, launcher: document.engine)
-        self.model = model; self.preview = preview; self.recipes = recipes
+        let compare = CatalogCompareModel(document: document, client: compareClient ?? document.engine)
+        self.model = model; self.preview = preview; self.recipes = recipes; self.compare = compare
         collections = NSHostingController(rootView: CatalogCollectionsView(model: model))
-        center = NSHostingController(rootView: CatalogWorkspaceView(model: model, preview: preview, recipes: recipes))
+        center = NSHostingController(rootView: CatalogWorkspaceView(model: model, preview: preview, recipes: recipes,
+                                                                   compare: compare))
         plan = NSHostingController(rootView: CatalogPlanInspector(model: model))
         for controller in [collections, center, plan] { controller.view.setAccessibilityElement(false) }
     }
