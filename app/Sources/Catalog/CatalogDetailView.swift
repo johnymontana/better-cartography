@@ -78,7 +78,8 @@ struct CatalogDescriptorFacts: View {
             .accessibilityAddTraits(.isHeader)
 
             if let preview {
-                CatalogCoveragePreview(model: preview, areaKind: areaKind)
+                CatalogCoveragePreview(model: preview, areaKind: areaKind,
+                                       outline: plan?.area.kind.name == areaKind.name ? plan?.areaOutline : nil)
             }
 
             Text(d.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -230,6 +231,7 @@ enum CatalogAreaPicker {
         Text("Current view").tag("current_view")
         if case .place = kind { Text(kind.title).tag("place") }
         Text("Place…").tag(findPlace)
+        choiceItems(kind)
     }
 }
 
@@ -241,6 +243,7 @@ struct CatalogActionBar: View {
     var body: some View {
         HStack(spacing: 12) {
             Picker("Area", selection: Binding(get: { model.areaKind.name }, set: { name in
+                if CatalogAreaPicker.choose(name, model: model, choosing: $choosingArea) { return }
                 switch name {
                 case "current_view": model.chooseCurrentView()
                 case CatalogAreaPicker.findPlace: findingPlace = true
@@ -255,7 +258,9 @@ struct CatalogActionBar: View {
             .popover(isPresented: $findingPlace, arrowEdge: .top) {
                 PlaceSearchPopover { candidate in model.choosePlace(candidate); findingPlace = false }
             }
+            .catalogAreaChoicePopovers(model: model, choosing: $choosingArea)
             Toggle("Clip to area", isOn: $model.clip)
+            CatalogAreaRulePicker(model: model)
             Spacer()
             if let reason = model.addError ?? model.addDisabledReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
@@ -289,6 +294,7 @@ struct CatalogActionBar: View {
 
     @State private var connecting = false
     @State private var findingPlace = false
+    @State private var choosingArea: CatalogAreaChoice?
 
     /// The provider profile the plan is blocked on, when a key is missing.
     var connectProfile: String? {

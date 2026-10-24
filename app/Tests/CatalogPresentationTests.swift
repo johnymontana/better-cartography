@@ -163,7 +163,7 @@ struct CatalogPresentationTests {
         let glo = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: try engine.catalogPlan(
             requestJson: CatalogJSON.encodeText(CatalogPlanRequest(datasetId: "copernicus.glo-30", area: .mapExtent))))
         let rows = CatalogPlanForm.estimateRows(glo)
-        #expect(rows.map(\.title) == ["Tiles", "Features", "Download", "Project disk", "Requests"])
+        #expect(rows.map(\.title) == ["Tiles", "Features", "Download", "Project disk", "Requests", "Requested area"])
         #expect(rows[0].value.hasPrefix("1 tile · 1° tiles the 2021 release has in the area"))
         #expect(rows[2].value.hasPrefix("Unknown · tile sizes vary with the terrain"))
         #expect(rows[4].value.hasPrefix("Unknown · one HEAD per tile"))
@@ -173,7 +173,7 @@ struct CatalogPresentationTests {
             requestJson: CatalogJSON.encodeText(CatalogPlanRequest(
                 datasetId: "natural-earth.ne_110m_admin_0_countries", area: .mapExtent))))
         #expect(ne.estimates.tiles == nil)
-        #expect(CatalogPlanForm.estimateRows(ne).map(\.title) == ["Features", "Download", "Project disk", "Requests"])
+        #expect(CatalogPlanForm.estimateRows(ne).map(\.title) == ["Features", "Download", "Project disk", "Requests", "Requested area"])
         // A plan from before #353 has no tiles field and still decodes.
         var json = try JSONSerialization.jsonObject(with: Data(try engine.catalogPlan(
             requestJson: CatalogJSON.encodeText(CatalogPlanRequest(datasetId: "copernicus.glo-30", area: .mapExtent))).utf8))

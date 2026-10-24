@@ -13,7 +13,10 @@ import SwiftUI
 /// coverage is the text fact.
 @MainActor @Observable
 final class CatalogCoveragePreviewModel {
-    struct Key: Equatable { let kind: String; let extent: CatalogBbox?; let generation: Int }
+    struct Key: Equatable {
+        let kind: String; let extent: CatalogBbox?; let generation: Int
+        var outline: CatalogAreaOutline? = nil
+    }
 
     nonisolated static let frame = CGSize(width: 480, height: 250)
     private(set) var image: NSImage?
@@ -21,6 +24,10 @@ final class CatalogCoveragePreviewModel {
     /// The area's share of the rendered image's width and height (each in
     /// 0…1, centred): the outline drawn over the preview.
     private(set) var areaFraction = CGSize(width: 1, height: 1)
+    /// A corridor's or polygon's rings (#778) in the rendered image, each
+    /// point a fraction (0…1) of its width and height, y down; empty for a
+    /// rectangle, which `areaFraction` outlines.
+    private(set) var outlineRings: [[CGPoint]] = []
     @ObservationIgnored private var key: Key?
     @ObservationIgnored private let document: MapDocument
     /// Whether the catalog is shown: hidden, a pan or edit renders nothing;
@@ -37,7 +44,12 @@ final class CatalogCoveragePreviewModel {
     /// Read in a view body so a document refresh re-renders the preview.
     var documentGeneration: Int { document.state.refreshGeneration }
 
-    func update(for kind: CatalogAreaKind) {
+    func update(for kind: CatalogAreaKind) { update(for: kind, outline: nil) }
+
+    /// `outline` is the plan's `area_outline` for `kind` (a corridor or a
+    /// polygon, in the map CRS); the render is its extent and the rings
+    /// are stroked over it. Until the plan has one nothing is outlined.
+    func update(for kind: CatalogAreaKind, outline: CatalogAreaOutline?) {
         // Hidden, nothing is mapped or rendered; `activate(for:)` catches up.
         guard isActive else { return }
         let engine = document.engine
@@ -53,12 +65,32 @@ final class CatalogCoveragePreviewModel {
             case .success(nil): extent = nil; placeError = "“\(name)” lies beyond the edge of the map projection"
             case .failure(let failure): extent = nil; placeError = CatalogText.message(failure)
             }
+        case .typedBounds(let b) where b.west > b.east:
+            extent = nil; placeError = "The bounds cross 180°; the plan says how to split them"
+        case .typedBounds(let b):
+            // Typed bounds map like a place: an inspection.
+            let bounds = LonLatBounds(west: b.west, south: b.south, east: b.east, north: b.north)
+            switch Result(catching: { try engine.mapExtentOfLonlat(bounds: bounds) }) {
+            case .success(let e?): extent = CatalogBbox(minX: e.minX, minY: e.minY, maxX: e.maxX, maxY: e.maxY)
+            case .success(nil): extent = nil; placeError = "The bounds lie beyond the edge of the map projection"
+            case .failure(let failure): extent = nil; placeError = CatalogText.message(failure)
+            }
+        case .routeCorridor, .selectedPolygon:
+            extent = outline?.extent
         default: extent = nil
         }
-        let next = Key(kind: kind.name, extent: extent, generation: document.state.refreshGeneration)
+        let shaped = outline != nil && extent != nil
+        let next = Key(kind: kind.name, extent: extent, generation: document.state.refreshGeneration,
+                       outline: shaped ? outline : nil)
         guard next != key else { return }
         key = next; error = nil; renderCount += 1
+        outlineRings = []
         if let placeError { image = nil; error = placeError; return }
+        if let outline, shaped {
+            outlineRings = CatalogAreaChoices.project(outline, into: Self.frame).map { ring in
+                ring.map { CGPoint(x: $0.x / Self.frame.width, y: $0.y / Self.frame.height) }
+            }
+        }
         let width = UInt32(Self.frame.width * 2), height = UInt32(Self.frame.height * 2)
         let view = extent.map { ViewExtent(minX: $0.minX, minY: $0.minY, maxX: $0.maxX, maxY: $0.maxY) }
         let area = view ?? document.state.extent
@@ -94,6 +126,8 @@ extension CatalogCoveragePreviewModel {
 struct CatalogCoveragePreview: View {
     let model: CatalogCoveragePreviewModel
     let areaKind: CatalogAreaKind
+    /// The plan's outline of a corridor or polygon (#778).
+    var outline: CatalogAreaOutline? = nil
 
     var body: some View {
         ZStack {
@@ -102,12 +136,19 @@ struct CatalogCoveragePreview: View {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
                     .overlay {
                         GeometryReader { geometry in
-                            let size = CGSize(width: geometry.size.width * model.areaFraction.width,
-                                              height: geometry.size.height * model.areaFraction.height)
-                            Rectangle().inset(by: 2)
-                                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                                .frame(width: size.width, height: size.height)
-                                .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                            if model.outlineRings.isEmpty {
+                                let size = CGSize(width: geometry.size.width * model.areaFraction.width,
+                                                  height: geometry.size.height * model.areaFraction.height)
+                                Rectangle().inset(by: 2)
+                                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                                    .frame(width: size.width, height: size.height)
+                                    .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                            } else {
+                                // Board 04: the corridor's buffer, tinted and outlined.
+                                let path = CatalogAreaOutlineShape(rings: model.outlineRings).path(in: CGRect(origin: .zero, size: geometry.size))
+                                path.fill(Color.accentColor.opacity(0.18), style: FillStyle(eoFill: true))
+                                path.stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineJoin: .round, dash: [6, 4]))
+                            }
                         }
                     }
             } else if let error = model.error {
@@ -128,8 +169,9 @@ struct CatalogCoveragePreview: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Coverage preview")
         .accessibilityValue("\(areaKind.title) of your map, outlined; not downloaded")
-        .onAppear { model.update(for: areaKind) }
-        .onChange(of: areaKind) { model.update(for: areaKind) }
-        .onChange(of: model.documentGeneration) { model.update(for: areaKind) }
+        .onAppear { model.update(for: areaKind, outline: outline) }
+        .onChange(of: areaKind) { model.update(for: areaKind, outline: outline) }
+        .onChange(of: outline) { model.update(for: areaKind, outline: outline) }
+        .onChange(of: model.documentGeneration) { model.update(for: areaKind, outline: outline) }
     }
 }

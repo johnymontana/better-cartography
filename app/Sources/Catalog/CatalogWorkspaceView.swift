@@ -125,6 +125,7 @@ private struct CatalogChipView: View {
     @State private var editing = false
     @State private var draft = ""
     @State private var findingPlace = false
+    @State private var choosingArea: CatalogAreaChoice?
 
     var body: some View {
         Button {
@@ -145,8 +146,8 @@ private struct CatalogChipView: View {
         .accessibilityLabel("\(chip.label) filter")
         .accessibilityValue(chip.value.isEmpty ? "Any" : chip.value)
         .popover(isPresented: $editing, arrowEdge: .bottom) {
-            editor.padding(12).frame(width: findingPlace ? 340 : 260)
-                .onDisappear { findingPlace = false }
+            editor.padding(12).frame(width: findingPlace || choosingArea != nil ? 340 : 260)
+                .onDisappear { findingPlace = false; choosingArea = nil }
         }
     }
 
@@ -169,8 +170,14 @@ private struct CatalogChipView: View {
             if findingPlace {
                 PlaceSearchPopover { candidate in model.choosePlace(candidate); findingPlace = false; editing = false }
                     .padding(-12)
+            } else if let choice = choosingArea {
+                CatalogAreaChoiceInline(model: model, choice: choice) { choosingArea = nil; editing = false }
             } else {
                 Picker("Area", selection: Binding(get: { model.areaKind.name }, set: { name in
+                    if CatalogAreaPicker.choose(name, model: model, choosing: $choosingArea) {
+                        if choosingArea == nil { editing = false }
+                        return
+                    }
                     switch name {
                     case "current_view": model.chooseCurrentView(); editing = false
                     case CatalogAreaPicker.findPlace: findingPlace = true

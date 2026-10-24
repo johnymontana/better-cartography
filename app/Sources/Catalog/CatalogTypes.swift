@@ -66,8 +66,15 @@ enum CatalogAreaKind: Codable, Equatable, Hashable, Sendable {
     /// A named place (#56): looked up through Apple Maps (`apple_maps`) or
     /// typed by hand (`manual`); lon/lat bounds, frozen as given.
     case place(name: String, provider: String, bounds: CatalogGeographicBounds)
+    /// The buffer of a line (#778): `line` ([lon, lat] vertices) or a line
+    /// `feature`; the engine's frozen kind has both.
+    case routeCorridor(line: [[Double]], distanceM: Double, feature: CatalogFeatureBinding?)
+    /// A polygon feature, bound to its layer's revision (#778).
+    case selectedPolygon(feature: CatalogFeatureBinding)
+    /// Bounds typed in EPSG:4326 lon/lat degrees (#778).
+    case typedBounds(bounds: CatalogGeographicBounds)
 
-    private enum Keys: String, CodingKey { case kind, extent, name, provider, bounds }
+    private enum Keys: String, CodingKey { case kind, extent, name, provider, bounds, line, distanceM, feature }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -78,6 +85,12 @@ enum CatalogAreaKind: Codable, Equatable, Hashable, Sendable {
         case "place":
             self = .place(name: try c.decode(String.self, forKey: .name), provider: try c.decode(String.self, forKey: .provider),
                           bounds: try c.decode(CatalogGeographicBounds.self, forKey: .bounds))
+        case "route_corridor":
+            self = .routeCorridor(line: try c.decodeIfPresent([[Double]].self, forKey: .line) ?? [],
+                                  distanceM: try c.decode(Double.self, forKey: .distanceM),
+                                  feature: try c.decodeIfPresent(CatalogFeatureBinding.self, forKey: .feature))
+        case "selected_polygon": self = .selectedPolygon(feature: try c.decode(CatalogFeatureBinding.self, forKey: .feature))
+        case "typed_bounds": self = .typedBounds(bounds: try c.decode(CatalogGeographicBounds.self, forKey: .bounds))
         default: self = .other(kind)
         }
     }
@@ -91,15 +104,28 @@ enum CatalogAreaKind: Codable, Equatable, Hashable, Sendable {
         case .place(let name, let provider, let bounds):
             try c.encode("place", forKey: .kind); try c.encode(name, forKey: .name)
             try c.encode(provider, forKey: .provider); try c.encode(bounds, forKey: .bounds)
+        case .routeCorridor(let line, let distanceM, let feature):
+            try c.encode("route_corridor", forKey: .kind)
+            if !line.isEmpty { try c.encode(line, forKey: .line) }
+            try c.encode(distanceM, forKey: .distanceM)
+            try c.encodeIfPresent(feature, forKey: .feature)
+        case .selectedPolygon(let feature):
+            try c.encode("selected_polygon", forKey: .kind); try c.encode(feature, forKey: .feature)
+        case .typedBounds(let bounds):
+            try c.encode("typed_bounds", forKey: .kind); try c.encode(bounds, forKey: .bounds)
         }
     }
-    /// The engine's name: `map_extent`, `current_view`, `place`.
+    /// The engine's name: `map_extent`, `current_view`, `place`,
+    /// `route_corridor`, `selected_polygon`, `typed_bounds`.
     var name: String {
         switch self {
         case .mapExtent: "map_extent"
         case .currentView: "current_view"
         case .other(let kind): kind
         case .place: "place"
+        case .routeCorridor: "route_corridor"
+        case .selectedPolygon: "selected_polygon"
+        case .typedBounds: "typed_bounds"
         }
     }
     var title: String {
@@ -108,6 +134,9 @@ enum CatalogAreaKind: Codable, Equatable, Hashable, Sendable {
         case .currentView: "Current view"
         case .other(let kind): kind
         case .place(let name, _, _): name
+        case .routeCorridor(_, let distanceM, _): "Route corridor · \(CatalogAreaChoices.metres(distanceM))"
+        case .selectedPolygon: "Selected polygon"
+        case .typedBounds: "Typed bounds"
         }
     }
 }
@@ -121,6 +150,8 @@ struct CatalogArea: Codable, Equatable, Sendable {
     var sourceCrs: String
     var sourceExtent: CatalogBbox
     var frozenAtRevision: UInt64
+    /// A corridor's or polygon's exact shape (#778); `nil` for a rectangle.
+    var footprint: CatalogAreaFootprint?
 }
 
 // MARK: Descriptor
@@ -481,6 +512,8 @@ struct CatalogEstimates: Codable, Equatable, Sendable {
     /// Absent from the JSON for other sources (synthesized decoding reads
     /// an optional with `decodeIfPresent`).
     var tiles: CatalogEstimate?
+    /// The requested area in km² (#778); a plan has it, a search hit not.
+    var areaKm2: CatalogAreaEstimate?
 }
 
 struct CatalogSearchHit: Codable, Equatable, Identifiable, Sendable {
@@ -634,6 +667,9 @@ struct CatalogPlanRequest: Codable, Equatable, Sendable {
     var serviceOptions: CatalogServiceOptions?
     /// WMS/WMTS options (#348); `nil` for other datasets.
     var ogcImagery: CatalogOgcImageryRequest?
+    /// With clip: keep intersecting features whole, or cut them (#778);
+    /// `nil` sends nothing, the engine's default (intersect).
+    var areaRule: CatalogAreaRule?
 }
 
 /// What adding a dataset would do, disclosed before anything is sent.
@@ -663,6 +699,10 @@ struct CatalogAcquisitionPlan: Codable, Equatable, Sendable {
     var serviceOptions: CatalogServiceOptions?
     /// A WMS/WMTS plan's resolved request (#348); part of its id.
     var ogcImagery: CatalogOgcImageryPlan?
+    /// Absent from the JSON for intersect (#778).
+    var areaRule: CatalogAreaRule?
+    /// A corridor or polygon in the map CRS, for the coverage preview (#778).
+    var areaOutline: CatalogAreaOutline?
 }
 
 // MARK: Source records (#57)

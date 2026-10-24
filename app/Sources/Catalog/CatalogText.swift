@@ -127,9 +127,14 @@ enum CatalogText {
         }
     }
 
-    static func result(_ result: String, clip: Bool) -> String {
+    /// The result as a person reads it. With clip, `rule` says whether the
+    /// features meeting the area are kept whole or cut to it (#778); a
+    /// query envelope is never called clipping.
+    static func result(_ result: String, clip: Bool, rule: CatalogAreaRule = .intersect) -> String {
         if result == "clipped_working_copy" {
-            return clip ? "Clipped, editable working copy" : "Intersecting features, editable working copy"
+            guard clip else { return "Everything delivered, editable working copy" }
+            return rule == .clip ? "Clipped to the area, editable working copy"
+                : "Intersecting features, editable working copy"
         }
         if result == "service_image" { return "Service image copy (not editable features)" }
         if result == "live_service_link" { return "Live service link (needs network)" }
