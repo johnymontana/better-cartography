@@ -129,9 +129,14 @@ enum CatalogText {
 
     /// The result as a person reads it. With clip, `rule` says whether the
     /// features meeting the area are kept whole or cut to it (#778); a
-    /// query envelope is never called clipping.
-    static func result(_ result: String, clip: Bool, rule: CatalogAreaRule = .intersect) -> String {
+    /// query envelope is never called clipping. A raster is cropped to the
+    /// area's envelope whatever the rule, and is not editable features.
+    static func result(_ result: String, clip: Bool, rule: CatalogAreaRule = .intersect,
+                       raster: Bool = false) -> String {
         if result == "clipped_working_copy" {
+            if raster {
+                return clip ? "Cropped to the area's envelope, managed copy" : "Everything delivered, managed copy"
+            }
             guard clip else { return "Everything delivered, editable working copy" }
             return rule == .clip ? "Clipped to the area, editable working copy"
                 : "Intersecting features, editable working copy"

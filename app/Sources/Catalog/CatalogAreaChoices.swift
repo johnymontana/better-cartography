@@ -317,17 +317,27 @@ extension CatalogAreaPicker {
     static let routeCorridor = "choose_route_corridor"
     static let selectedPolygon = "choose_selected_polygon"
 
-    /// The #778 items, after Place….
+    /// The #778 items, after Place…. `polygonHelp` is why Selected polygon
+    /// is disabled (no single feature is selected); `nil` enables it.
     @MainActor @ViewBuilder
-    static func choiceItems(_ kind: CatalogAreaKind) -> some View {
+    static func choiceItems(_ kind: CatalogAreaKind, polygonHelp: String? = nil) -> some View {
         Divider()
         switch kind {
         case .routeCorridor, .selectedPolygon, .typedBounds: Text(kind.title).tag(kind.name)
         default: EmptyView()
         }
         Text("Route corridor…").tag(routeCorridor)
-        Text("Selected polygon").tag(selectedPolygon)
+        Text(selectedPolygonTitle(polygonHelp))
+            .tag(selectedPolygon)
+            .disabled(polygonHelp != nil)
+            .help(polygonHelp ?? "The polygon selected in the attribute table")
         Text("Typed bounds…").tag(typedBounds)
+    }
+
+    /// The Selected polygon item; disabled, it says why in the menu itself.
+    static func selectedPolygonTitle(_ help: String?) -> String {
+        guard let help else { return "Selected polygon" }
+        return "Selected polygon (\(help.prefix(1).lowercased() + help.dropFirst()))"
     }
 
     /// Handles a #778 tag; `true` when it was one.

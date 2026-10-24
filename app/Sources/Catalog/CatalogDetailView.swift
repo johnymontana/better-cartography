@@ -226,12 +226,12 @@ enum CatalogAreaPicker {
     static let findPlace = "find_place"
 
     @MainActor @ViewBuilder
-    static func items(_ kind: CatalogAreaKind) -> some View {
+    static func items(_ kind: CatalogAreaKind, polygonHelp: String? = nil) -> some View {
         Text(CatalogAreaKind.mapExtent.title).tag("map_extent")
         Text("Current view").tag("current_view")
         if case .place = kind { Text(kind.title).tag("place") }
         Text("Place…").tag(findPlace)
-        choiceItems(kind)
+        choiceItems(kind, polygonHelp: polygonHelp)
     }
 }
 
@@ -251,7 +251,7 @@ struct CatalogActionBar: View {
                 default: model.chooseArea(.mapExtent)
                 }
             })) {
-                CatalogAreaPicker.items(model.areaKind)
+                CatalogAreaPicker.items(model.areaKind, polygonHelp: model.areaFeatureHelp(polygon: true))
             }
             .fixedSize()
             .help("Map extent follows the document; Current view is a snapshot of what the map shows now; Place… finds a place by name through Apple Maps.")

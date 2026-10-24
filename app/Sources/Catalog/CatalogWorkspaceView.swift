@@ -185,7 +185,7 @@ private struct CatalogChipView: View {
                     default: model.chooseArea(.mapExtent); editing = false
                     }
                 })) {
-                    CatalogAreaPicker.items(model.areaKind)
+                    CatalogAreaPicker.items(model.areaKind, polygonHelp: model.areaFeatureHelp(polygon: true))
                 }
             }
         default:

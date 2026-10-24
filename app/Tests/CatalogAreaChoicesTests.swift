@@ -40,6 +40,8 @@ struct CatalogAreaChoicesTests {
         #expect(CatalogText.result("clipped_working_copy", clip: true) == "Intersecting features, editable working copy")
         #expect(CatalogText.result("clipped_working_copy", clip: true, rule: .clip) == "Clipped to the area, editable working copy")
         #expect(CatalogText.result("clipped_working_copy", clip: false, rule: .clip) == "Everything delivered, editable working copy")
+        #expect(CatalogText.result("clipped_working_copy", clip: true, rule: .clip, raster: true)
+                == "Cropped to the area's envelope, managed copy")
         #expect(CatalogAreaChoices.metres(500) == "500 m")
         #expect(CatalogAreaChoices.area(CatalogAreaEstimate(value: 2.4523, reason: nil)) == "≈ 2.45 km²")
         #expect(CatalogAreaChoices.area(CatalogAreaEstimate(value: nil, reason: "area unsupported: x")) == "Unknown · area unsupported: x")
@@ -82,6 +84,11 @@ struct CatalogAreaChoicesTests {
         await model.settle()
         // Nothing selected: the corridor is not offered a feature.
         #expect(model.areaFeatureHelp(polygon: false) == CatalogAreaChoices.selectLineHelp)
+        // Selected polygon is disabled in the picker and says why.
+        #expect(model.areaFeatureHelp(polygon: true) == CatalogAreaChoices.selectPolygonHelp)
+        #expect(CatalogAreaPicker.selectedPolygonTitle(model.areaFeatureHelp(polygon: true))
+                == "Selected polygon (select one polygon feature in the attribute table)")
+        #expect(CatalogAreaPicker.selectedPolygonTitle(nil) == "Selected polygon")
         model.chooseRouteCorridor(distanceM: 500)
         await model.settle()
         #expect(model.areaKind == .mapExtent)
