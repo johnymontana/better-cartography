@@ -82,7 +82,11 @@ final class CatalogCoveragePreviewModel {
             case .failure(let failure): extent = nil; placeError = CatalogText.message(failure)
             }
         case .routeCorridor, .selectedPolygon:
+            // Without the plan's outline (not planned yet, planned for another
+            // distance, or blocked) the shape is unknown here: say so rather
+            // than outline the whole map as if it were the area.
             extent = outline?.extent
+            if outline == nil { placeError = Self.outlinePending }
         default: extent = nil
         }
         let shaped = outline != nil && extent != nil
@@ -119,6 +123,10 @@ final class CatalogCoveragePreviewModel {
 }
 
 extension CatalogCoveragePreviewModel {
+    /// Shown for a corridor or polygon until the plan outlines it.
+    nonisolated static let outlinePending =
+        "The outline appears when the plan is ready; a blocked area says why in the plan"
+
     /// The share of a `frame`-aspect image that an area of this size covers
     /// once grown to that aspect around its centre, as the engine renders it.
     nonisolated static func fraction(areaWidth: Double, areaHeight: Double, frame: CGSize = frame) -> CGSize {
@@ -174,7 +182,9 @@ struct CatalogCoveragePreview: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Coverage preview")
-        .accessibilityValue("\(areaKind.title) of your map, outlined; not downloaded")
+        .accessibilityValue(model.image == nil && model.error != nil
+            ? "\(areaKind.title): \(model.error ?? "")"
+            : "\(areaKind.title) of your map, outlined; not downloaded")
         .onAppear { model.update(for: areaKind, outline: outline) }
         .onChange(of: areaKind) { model.update(for: areaKind, outline: outline) }
         .onChange(of: outline) { model.update(for: areaKind, outline: outline) }

@@ -139,7 +139,12 @@ struct CatalogAreaChoicesTests {
         // The coverage preview renders the outline's extent.
         let preview = CatalogCoveragePreviewModel(document: document)
         preview.activate(for: p500.area.kind)
+        // Before the plan's outline arrives the corridor is not shown as the
+        // whole map: a placeholder, no image, nothing outlined.
+        #expect(preview.error == CatalogCoveragePreviewModel.outlinePending)
+        #expect(preview.image == nil && preview.outlineRings.isEmpty)
         preview.update(for: p500.area.kind, outline: outline)
+        #expect(preview.error == nil)
         #expect(preview.outlineRings.count == 1)
         #expect(preview.outlineRings[0].allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) })
         // Hidden and shown again, the outline is kept.
