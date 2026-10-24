@@ -996,14 +996,22 @@ impl Database {
             "DELETE FROM {t} WHERE {g} IS NULL OR NOT ST_Intersects({g}::GEOMETRY, {shape});"
         ))?;
         if cut {
-            let cut = format!("ST_Intersection({g}::GEOMETRY, {shape})");
+            // The shape is transformed once and each crossing row's
+            // intersection computed once, in the subquery; the CASE only
+            // reads its columns.
             self.execute_batch(&format!(
                 "UPDATE {t} SET {g} = CASE \
-                 WHEN ST_GeometryType({cut})::VARCHAR = 'GEOMETRYCOLLECTION' \
-                 THEN ST_CollectionExtract({cut}, ST_Dimension({g}::GEOMETRY) + 1) \
-                 WHEN ST_Dimension({cut}) = ST_Dimension({g}::GEOMETRY) THEN {cut} \
+                 WHEN ST_GeometryType(x.c)::VARCHAR = 'GEOMETRYCOLLECTION' \
+                 THEN ST_CollectionExtract(x.c, x.d + 1) \
+                 WHEN ST_Dimension(x.c) = x.d THEN x.c \
                  ELSE NULL END \
-                 WHERE NOT ST_Within({g}::GEOMETRY, {shape});\
+                 FROM (\
+                   WITH s AS MATERIALIZED (SELECT {shape} AS shape) \
+                   SELECT r.rowid AS id, ST_Intersection(r.{g}::GEOMETRY, s.shape) AS c, \
+                          ST_Dimension(r.{g}::GEOMETRY) AS d \
+                   FROM {t} AS r, s WHERE NOT ST_Within(r.{g}::GEOMETRY, s.shape)\
+                 ) AS x \
+                 WHERE {t}.rowid = x.id;\
                  DELETE FROM {t} WHERE {g} IS NULL OR ST_IsEmpty({g}::GEOMETRY);"
             ))?;
         }
