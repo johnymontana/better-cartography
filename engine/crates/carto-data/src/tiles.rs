@@ -688,12 +688,17 @@ pub fn tiles_for_window(window: Bbox, zoom: u8, min_zoom: u8) -> Vec<TileCoord> 
     }
 }
 
-/// Every write to a tile cache table holds this, one tile at a time, and so
-/// does [`Database::copy_to_file`] (#272): a Save, Save As or database export
-/// copies whole tiles only, and waits for at most one tile insert, never for
+/// Every write to a tile cache table's rows holds this, one tile at a time
+/// (insert, offline preparation, eviction, pinning), and so does
+/// [`Database::copy_to_file`] (#272): a Save, Save As or database export
+/// copies whole tiles only, and waits for at most one tile write, never for
 /// a network request (fetching runs outside it). It also serializes the
 /// inserts of map layers sharing one tile set on parallel render
 /// connections.
+///
+/// Reads never take it, and neither does [`Database::tile_table`]: a copy
+/// holds it for a whole database, so a canvas frame, `tile.status.describe`
+/// or a layer description must not wait for any document's Save.
 ///
 /// Tile cache tables are not project state: inserting tiles bumps no project
 /// revision and adds no Undo step, so a tile fetch never runs inside a
@@ -703,6 +708,11 @@ static TILE_WRITES: Mutex<()> = Mutex::new(());
 pub(crate) fn tile_writes() -> MutexGuard<'static, ()> {
     TILE_WRITES.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// Serializes [`Database::tile_table`]'s schema statements, so parallel
+/// render connections creating one new tile set do not race in the
+/// catalog. Held for those statements only, never by a database copy.
+static TILE_SCHEMA: Mutex<()> = Mutex::new(());
 
 /// Named points where a test runs code on the thread that reaches them, for
 /// one database ([`Database::id`]) only, so parallel tests do not see each
@@ -765,6 +775,25 @@ pub struct CachedTile {
     pub prepared: bool,
 }
 
+/// Which parts of a tile cache table's schema exist
+/// ([`Database::tile_table`] makes them all).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TileSchemaState {
+    table: bool,
+    index: bool,
+    fetched: bool,
+    /// `_fetched.geometry_version`, from before #272.
+    geometry_version: bool,
+    /// `_fetched.pinned`, since #272.
+    pinned: bool,
+}
+
+impl TileSchemaState {
+    fn current(self) -> bool {
+        self.table && self.index && self.fetched && self.geometry_version && self.pinned
+    }
+}
+
 /// `(z, x, y) IN (VALUES …)` for `tiles`; integers only, so nothing to quote.
 fn coord_list(tiles: &[TileCoord]) -> String {
     tiles
@@ -775,13 +804,16 @@ fn coord_list(tiles: &[TileCoord]) -> String {
 }
 
 impl Database {
+    /// Create cache table `name` and its `_fetched` table, or bring an
+    /// older package's up to date (`geometry_version`, `pinned`). It takes
+    /// no [`TILE_WRITES`], so it never waits for a Save, and a schema that
+    /// is current already runs no DDL: only a catalog read.
     pub fn tile_table(&self, name: &str) -> Result<(), DataError> {
         check_table_name(name)?;
-        let _writes = tile_writes();
-        self.tile_table_locked(name)
-    }
-
-    fn tile_table_locked(&self, name: &str) -> Result<(), DataError> {
+        if self.tile_schema_state(name)?.current() {
+            return Ok(());
+        }
+        let _schema = TILE_SCHEMA.lock().unwrap_or_else(PoisonError::into_inner);
         let t = quote_ident(name);
         let fetched = quote_ident(&format!("{name}_fetched"));
         let index = quote_ident(&format!("{name}_geom_idx"));
@@ -792,6 +824,45 @@ impl Database {
              ALTER TABLE {fetched} ADD COLUMN IF NOT EXISTS geometry_version UTINYINT DEFAULT 0;\n\
              ALTER TABLE {fetched} ADD COLUMN IF NOT EXISTS pinned BOOLEAN DEFAULT false;"
         )))
+    }
+
+    /// What of cache table `name`'s schema exists, read from the catalog
+    /// only: it changes nothing, so an Inspect path may call it. The
+    /// columns are read with the target-only `pragma_table_info`, not
+    /// `duckdb_columns()`, which binds every view while it enumerates them.
+    fn tile_schema_state(&self, name: &str) -> Result<TileSchemaState, DataError> {
+        let fetched = format!("{name}_fetched");
+        let index = format!("{name}_geom_idx");
+        self.run(|conn| {
+            let (table, has_fetched, has_index): (bool, bool, bool) = conn.query_row(
+                "SELECT \
+                 (SELECT count(*) > 0 FROM duckdb_tables() WHERE database_name = current_database() \
+                  AND schema_name = 'main' AND table_name = ?1), \
+                 (SELECT count(*) > 0 FROM duckdb_tables() WHERE database_name = current_database() \
+                  AND schema_name = 'main' AND table_name = ?2), \
+                 (SELECT count(*) > 0 FROM duckdb_indexes() WHERE database_name = current_database() \
+                  AND schema_name = 'main' AND index_name = ?3)",
+                duckdb::params![name, fetched, index],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            let (geometry_version, pinned) = if has_fetched {
+                conn.query_row(
+                    "SELECT count(*) FILTER (WHERE name = 'geometry_version') > 0, \
+                     count(*) FILTER (WHERE name = 'pinned') > 0 FROM pragma_table_info(?)",
+                    [&fetched],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?
+            } else {
+                (false, false)
+            };
+            Ok(TileSchemaState {
+                table,
+                index: has_index,
+                fetched: has_fetched,
+                geometry_version,
+                pinned,
+            })
+        })
     }
 
     /// Fetch only missing tiles, including persistent negative-cache entries,
@@ -1027,17 +1098,32 @@ impl Database {
         })
     }
 
-    /// The whole cache table's [`TileCacheTotals`].
+    /// The whole cache table's [`TileCacheTotals`]. Reads only: it changes
+    /// no schema and takes no lock, so `tile.status.describe` never waits
+    /// for a Save. A cache table not made yet is empty; a `_fetched` table
+    /// from before `pinned` (#272) has no pinned tile.
     pub fn tile_cache_totals(&self, name: &str) -> Result<TileCacheTotals, DataError> {
-        self.tile_table(name)?;
-        let t = quote_ident(name);
+        check_table_name(name)?;
+        let schema = self.tile_schema_state(name)?;
+        if !schema.fetched {
+            return Ok(TileCacheTotals::default());
+        }
         let fetched = quote_ident(&format!("{name}_fetched"));
+        let rows = if schema.table {
+            format!("(SELECT count(*) FROM {})::BIGINT", quote_ident(name))
+        } else {
+            "0::BIGINT".to_string()
+        };
+        let pinned = if schema.pinned {
+            "(count(*) FILTER (WHERE coalesce(pinned, false)))::UBIGINT"
+        } else {
+            "0::UBIGINT"
+        };
         self.run(|conn| {
             conn.query_row(
                 &format!(
                     "SELECT count(*)::UBIGINT, (count(*) FILTER (WHERE status = 404))::UBIGINT, \
-                     (SELECT count(*) FROM {t})::BIGINT, \
-                     (count(*) FILTER (WHERE coalesce(pinned, false)))::UBIGINT FROM {fetched}"
+                     {rows}, {pinned} FROM {fetched}"
                 ),
                 [],
                 |row| {
@@ -1954,6 +2040,90 @@ mod tests {
         assert_eq!(db.tile_cache_counts(name, &tiles[..1]).unwrap(), (1, 0));
         assert_eq!(db.tile_cache_counts(name, &tiles[1..2]).unwrap(), (0, 0));
         assert_eq!(db.tile_cache_totals(name).unwrap().pinned_tiles, 1);
+    }
+
+    /// The columns of `table`, from the catalog.
+    fn columns(db: &Database, table: &str) -> Vec<(String, String)> {
+        db.describe(table)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.name, c.data_type))
+            .collect()
+    }
+
+    /// `tile_cache_totals` (what `tile.status.describe` reads) on a package
+    /// cached before #272, whose `_fetched` has no `pinned` column, reads
+    /// the totals with every tile unpinned and changes no schema; on a tile
+    /// set never cached it reports nothing and creates no table.
+    #[test]
+    fn tile_cache_totals_on_a_pre_272_cache_changes_no_schema() {
+        let Some(db) = db() else { return };
+        let name = "__carto_tiles_01d0cac4";
+        db.execute_batch(&format!(
+            "CREATE TABLE \"{name}\" (z INTEGER, x INTEGER, y INTEGER, source_layer VARCHAR, fid BIGINT, geom GEOMETRY('EPSG:3857'), properties JSON);
+             CREATE INDEX \"{name}_geom_idx\" ON \"{name}\" USING RTREE (geom);
+             CREATE TABLE \"{name}_fetched\" (z INTEGER, x INTEGER, y INTEGER, fetched_at TIMESTAMP, status SMALLINT, PRIMARY KEY (z, x, y));
+             ALTER TABLE \"{name}_fetched\" ADD COLUMN geometry_version UTINYINT DEFAULT 0;
+             INSERT INTO \"{name}\" VALUES (0, 0, 0, 'water', 1, ST_Point(0, 0)::GEOMETRY('EPSG:3857'), '{{}}');
+             INSERT INTO \"{name}_fetched\" VALUES (0, 0, 0, current_timestamp, 200, 1), (1, 0, 0, current_timestamp, 404, 1);"
+        ))
+        .unwrap();
+        let before = (columns(&db, name), columns(&db, &format!("{name}_fetched")));
+        assert!(!before.1.iter().any(|(c, _)| c == "pinned"));
+        assert_eq!(
+            db.tile_cache_totals(name).unwrap(),
+            TileCacheTotals {
+                tiles: 2,
+                empty_tiles: 1,
+                rows: 1,
+                pinned_tiles: 0,
+            }
+        );
+        let after = (columns(&db, name), columns(&db, &format!("{name}_fetched")));
+        assert_eq!(after, before, "no schema change");
+        let never = "__carto_tiles_00000000";
+        assert_eq!(
+            db.tile_cache_totals(never).unwrap(),
+            TileCacheTotals::default()
+        );
+        assert!(columns(&db, &format!("{never}_fetched")).is_empty());
+        // A write path brings it up to date.
+        db.tile_table(name).unwrap();
+        assert!(
+            columns(&db, &format!("{name}_fetched"))
+                .iter()
+                .any(|(c, _)| c == "pinned")
+        );
+    }
+
+    /// While a Save holds the tile write lock (`copy_to_file` takes it for
+    /// the whole copy), the read and inspect paths do not wait for it:
+    /// `tile_table` of a current schema, `tile_cache_totals`,
+    /// `cached_tiles` and `tile_schema` all return. Done on another thread,
+    /// so a regression fails at the hang guard instead of deadlocking.
+    #[test]
+    fn tile_reads_do_not_wait_for_the_write_lock() {
+        let Some(db) = db() else { return };
+        let name = "__carto_tiles_5a7e5a7e";
+        db.tile_table(name).unwrap();
+        let reader = db.try_clone().unwrap();
+        let _save = tile_writes();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let tile = TileCoord::new(0, 0, 0).unwrap();
+            let result = (|| -> Result<(), DataError> {
+                reader.tile_table(name)?;
+                reader.tile_cache_totals(name)?;
+                reader.cached_tiles(name, &[tile])?;
+                reader.tile_schema(name, "water")?;
+                Ok(())
+            })();
+            let _ = tx.send(result.map_err(|e| e.to_string()));
+        });
+        let result = rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the reads waited for the write lock");
+        result.unwrap();
     }
 
     /// A Save (database copy) that arrives while a tile is being inserted
