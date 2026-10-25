@@ -108,3 +108,6 @@ __pycache__/
 # ---------------------------------------------------------------- Offline model bundles (#503)
 # Weights are never committed; scripts/package-preview.py --model-bundle writes them under dist/.
 deps/preview/model-bundles/
+
+# Local planning notes (not part of the record; GitHub issues are)
+.claude/plans/
