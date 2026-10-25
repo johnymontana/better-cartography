@@ -464,6 +464,55 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
     (stages == runner.stages()).then_some(runner)
 }
 
+/// What adding `plan` keeps, stated before the add (#779): the same text the
+/// runner [`runner_for`] chooses records as `SourceSnapshot.delivered_detail`,
+/// from the same function, so a comparison and the source record never
+/// disagree. A runner that measures its delivery during the job (pinned
+/// files, OGC features, STAC, WMS/WMTS) gives unknown with the reason. Never
+/// a measurement; sends nothing.
+pub(crate) fn planned_delivery(
+    descriptor: &DatasetDescriptor,
+    plan: &AcquisitionPlan,
+) -> carto_catalog::Estimate<String> {
+    use carto_catalog::Estimate;
+    match descriptor.provider_id.as_str() {
+        "copernicus" => {
+            let b = &plan.area.bounds;
+            if b.north > 50.0 || b.south < -50.0 {
+                Estimate::known_with(
+                    copernicus::GLO30_DELIVERED_DETAIL.to_string(),
+                    "above 50° latitude the longitudinal spacing is wider; measured from each \
+                     tile during the add",
+                )
+            } else {
+                Estimate::known(copernicus::GLO30_DELIVERED_DETAIL.to_string())
+            }
+        }
+        "overture" => Estimate::known_with(
+            overture::OVERTURE_DELIVERED_CLAUSE.to_string(),
+            "the bytes read are measured from the parts' footers during the add",
+        ),
+        "usgs" => match carto_catalog::three_dep_product(&descriptor.product) {
+            Some(p) => Estimate::known(usgs_3dep::delivered_detail(
+                p.native_resolution,
+                p.native_resolution_m,
+            )),
+            None => Estimate::unknown("not a supported 3DEP product in this build"),
+        },
+        "ogc-features" | "wfs" | "stac" | "wms" | "wmts" => {
+            Estimate::unknown(DELIVERY_MEASURED_DURING_ADD)
+        }
+        _ => match (&descriptor.xyz, plan.zoom) {
+            (Some(xyz), Some(zoom)) => Estimate::known(terrain_tiles::delivered_detail(xyz, zoom)),
+            _ => Estimate::unknown(DELIVERY_MEASURED_DURING_ADD),
+        },
+    }
+}
+
+/// Why [`planned_delivery`] is unknown for a runner that measures it.
+pub(crate) const DELIVERY_MEASURED_DURING_ADD: &str =
+    "measured during the add; the layer's Source section shows it";
+
 impl Session {
     /// The catalog search, describe, plan and acquisition read: the bundled
     /// descriptors unless [`set_acquisition_catalog`](Self::set_acquisition_catalog)

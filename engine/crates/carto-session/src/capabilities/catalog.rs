@@ -42,6 +42,44 @@ const VIEW_EXTENT: Parameter = opt(
     "The current view's extent in map CRS units, as the app's host context reports it: required when area is current_view, refused otherwise.",
 );
 
+/// The shaped-area arguments of a plan (#778), shared by
+/// `catalog.acquisition.preview` and `catalog.comparison.get` (#779).
+pub(crate) const AREA_BOUNDS: Parameter = opt(
+    "bounds",
+    ValueType::Json {
+        schema: "catalog.schema.json#/$defs/GeographicBounds",
+    },
+    Unit::Degrees,
+    "With area typed_bounds: west, south, east, north in EPSG:4326 degrees, longitude first; west greater than east crosses 180° and is blocked with the remedy. Refused with other areas.",
+);
+
+pub(crate) const AREA_LINE: Parameter = opt(
+    "line",
+    ValueType::Array {
+        of: &ValueType::Array {
+            of: &ValueType::Number,
+        },
+    },
+    Unit::Degrees,
+    "With area route_corridor: the line's [lon, lat] vertices in EPSG:4326 degrees (2 to 10000); give line or feature, not both. Refused with other areas.",
+);
+
+pub(crate) const AREA_DISTANCE_M: Parameter = opt(
+    "distance_m",
+    ValueType::Number,
+    Unit::Metres,
+    "With area route_corridor: the buffer distance, 1 to 100000 metres. Refused with other areas.",
+);
+
+pub(crate) const AREA_FEATURE: Parameter = opt(
+    "feature",
+    ValueType::Json {
+        schema: "catalog.schema.json#/$defs/FeatureBinding",
+    },
+    Unit::None,
+    "With area route_corridor (a line) or selected_polygon (a polygon): {layer_id, feature_id (the rowid), layer_revision?}; a layer_revision that is no longer current is refused as stale. Refused with other areas.",
+);
+
 pub(super) const ROWS: &[Capability] = &[
     Capability {
         id: "catalog.dataset.query",
@@ -241,38 +279,10 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::None,
                 "WMS/WMTS options: style, crs, format, time, elevation, resolution (CRS units per pixel), tile_matrix_set, transparent, storage (materialize|live), keep_partial; refused for other datasets.",
             ),
-            opt(
-                "bounds",
-                ValueType::Json {
-                    schema: "catalog.schema.json#/$defs/GeographicBounds",
-                },
-                Unit::Degrees,
-                "With area typed_bounds: west, south, east, north in EPSG:4326 degrees, longitude first; west greater than east crosses 180° and is blocked with the remedy. Refused with other areas.",
-            ),
-            opt(
-                "line",
-                ValueType::Array {
-                    of: &ValueType::Array {
-                        of: &ValueType::Number,
-                    },
-                },
-                Unit::Degrees,
-                "With area route_corridor: the line's [lon, lat] vertices in EPSG:4326 degrees (2 to 10000); give line or feature, not both. Refused with other areas.",
-            ),
-            opt(
-                "distance_m",
-                ValueType::Number,
-                Unit::Metres,
-                "With area route_corridor: the buffer distance, 1 to 100000 metres. Refused with other areas.",
-            ),
-            opt(
-                "feature",
-                ValueType::Json {
-                    schema: "catalog.schema.json#/$defs/FeatureBinding",
-                },
-                Unit::None,
-                "With area route_corridor (a line) or selected_polygon (a polygon): {layer_id, feature_id (the rowid), layer_revision?}; a layer_revision that is no longer current is refused as stale. Refused with other areas.",
-            ),
+            AREA_BOUNDS,
+            AREA_LINE,
+            AREA_DISTANCE_M,
+            AREA_FEATURE,
             opt(
                 "area_rule",
                 ValueType::Enum {

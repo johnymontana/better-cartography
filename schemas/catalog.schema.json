@@ -99,6 +99,12 @@
     },
     "area_outline": {
       "$ref": "#/$defs/AreaOutline"
+    },
+    "compare_request": {
+      "$ref": "#/$defs/CompareRequest"
+    },
+    "comparison": {
+      "$ref": "#/$defs/Comparison"
     }
   },
   "required": [
@@ -133,7 +139,9 @@
     "feature_binding",
     "area_footprint",
     "area_rule",
-    "area_outline"
+    "area_outline",
+    "compare_request",
+    "comparison"
   ],
   "$defs": {
     "DescriptorBundle": {
@@ -4505,6 +4513,183 @@
         "assets",
         "accepted"
       ]
+    },
+    "CompareRequest": {
+      "description": "What the caller asks to compare.",
+      "type": "object",
+      "properties": {
+        "dataset_ids": {
+          "description": "2 to 3 distinct `<provider>.<product>` ids, in column order.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "area": {
+          "$ref": "#/$defs/AreaKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_ids",
+        "area"
+      ]
+    },
+    "Comparison": {
+      "description": "Datasets side by side, all planned for one area.",
+      "type": "object",
+      "properties": {
+        "area": {
+          "description": "The one area every entry was planned for (frozen once; EPSG:4326 lon_lat).",
+          "$ref": "#/$defs/Area"
+        },
+        "cached_on": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComparisonEntry"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "area",
+        "cached_on",
+        "entries"
+      ]
+    },
+    "ComparisonEntry": {
+      "description": "One column of a comparison.",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "provider_name": {
+          "type": "string"
+        },
+        "geometry": {
+          "$ref": "#/$defs/Geometry"
+        },
+        "native_resolution": {
+          "description": "\"30 m\", \"1:10m\", or unknown with a reason.",
+          "$ref": "#/$defs/Estimate3"
+        },
+        "source_detail": {
+          "description": "descriptor.detail, verbatim.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requested_detail": {
+          "description": "plan.requested_detail, verbatim.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "delivery": {
+          "description": "What the add keeps: the same text the runner records as\nSourceSnapshot.delivered_detail; unknown with a reason when the\nrunner measures it during the job.",
+          "$ref": "#/$defs/Estimate3"
+        },
+        "observed": {
+          "description": "Observation date or temporal extent; unknown (\"not in the bundled descriptor\") otherwise.",
+          "$ref": "#/$defs/Estimate3"
+        },
+        "release": {
+          "$ref": "#/$defs/Release"
+        },
+        "licence_status": {
+          "$ref": "#/$defs/LicenceStatus"
+        },
+        "licence_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "licence_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "licence_checked_on": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attribution_required": {
+          "type": "boolean"
+        },
+        "credential": {
+          "$ref": "#/$defs/CredentialRef"
+        },
+        "estimates": {
+          "$ref": "#/$defs/Estimates"
+        },
+        "zoom": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "acquirable": {
+          "type": "boolean"
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Blocker"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "title",
+        "provider_name",
+        "geometry",
+        "native_resolution",
+        "delivery",
+        "observed",
+        "release",
+        "licence_status",
+        "attribution_required",
+        "credential",
+        "estimates",
+        "acquirable",
+        "blockers"
+      ]
+    },
+    "Estimate3": {
+      "description": "A number that may be unknown. `value: null` always carries a `reason`;\na known value may carry one too (an upper bound, say). An estimate is\nderived only from numbers measured from pinned files or computed from the\nfrozen area, never from a fixture or an illustration.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

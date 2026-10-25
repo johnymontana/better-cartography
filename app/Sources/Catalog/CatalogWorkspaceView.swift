@@ -15,6 +15,8 @@ struct CatalogWorkspaceView: View {
     /// The suggested basemap (#361): shown first in Suggested for This Map
     /// when a recipe fits the area.
     let recipes: CatalogRecipeModel
+    /// Compare up to three results (#779).
+    @Bindable var compare: CatalogCompareModel
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -39,6 +41,7 @@ struct CatalogWorkspaceView: View {
         }
         .onChange(of: model.areaKind) { recipes.refresh(area: model.areaKind) }
         .onChange(of: model.focusRequest) { searchFocused = true }
+        .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
     }
 
     // MARK: Search
@@ -113,6 +116,8 @@ struct CatalogWorkspaceView: View {
             .listStyle(.inset)
             .alternatingRowBackgrounds(.disabled)
             .accessibilityLabel("Catalog results")
+            Divider()
+            CatalogCompareBar(compare: compare, search: model)
         }
     }
 }

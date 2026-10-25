@@ -39,6 +39,7 @@ pub(crate) use adapters::{
 };
 mod asset;
 mod catalog;
+mod catalog_compare;
 mod changeset;
 #[cfg(test)]
 pub(crate) mod conformance;
@@ -539,6 +540,7 @@ pub fn manifest() -> &'static [Capability] {
             service::ROWS,
             stac::ROWS,
             elevation::ROWS,
+            catalog_compare::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

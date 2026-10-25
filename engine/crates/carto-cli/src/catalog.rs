@@ -1,4 +1,4 @@
-//! `carto catalog search|describe|plan|add|connect|connections|disconnect|refresh`
+//! `carto catalog search|describe|plan|add|connect|connections|disconnect|refresh|compare`
 //! (#51, #336, #338, ADR 0014): the data
 //! catalog over the descriptors bundled with the engine. Search, describe
 //! and plan are offline inspections: nothing is sent, nothing is saved, and
@@ -362,6 +362,18 @@ pub(crate) enum CatalogAction {
     Stac {
         #[command(subcommand)]
         action: StacAction,
+    },
+    /// Two or three datasets side by side for the package's map extent (or
+    /// a view snapshot, a typed place, or #778's typed bounds, route
+    /// corridor or selected polygon), offline (#779): one line per
+    /// field (`title`, `provider`, `native resolution`, `requested`,
+    /// `delivered`, `observed`, `release`, `licence`, `credentials`,
+    /// `in area`, `download`, `project disk`, `requests`, `blockers`), the
+    /// values joined by ` | `, then `area …, frozen at revision <n>` and
+    /// `nothing was sent`. Sends nothing and saves nothing.
+    Compare {
+        #[command(flatten)]
+        args: crate::catalog_compare::CompareArgs,
     },
 }
 
@@ -748,14 +760,14 @@ pub(crate) enum PlanArea {
     /// A named place with --place-name and --place-bounds (#56), recorded
     /// with the provider `manual`.
     Place,
-    /// Lon/lat bounds typed with --bounds (#778); `catalog plan` and
-    /// `catalog add` only.
+    /// Lon/lat bounds typed with --bounds (#778); `catalog plan`,
+    /// `catalog add` and `catalog compare` only.
     TypedBounds,
     /// The buffer of --line or of a line --feature by --distance metres
-    /// (#778); `catalog plan` and `catalog add` only.
+    /// (#778); `catalog plan`, `catalog add` and `catalog compare` only.
     RouteCorridor,
     /// A polygon --feature, bound to its layer's revision (#778);
-    /// `catalog plan` and `catalog add` only.
+    /// `catalog plan`, `catalog add` and `catalog compare` only.
     SelectedPolygon,
 }
 
@@ -795,7 +807,7 @@ impl AreaChoiceArgs {
             || self.area_rule != CliAreaRule::Intersect
     }
 
-    fn rule(&self) -> carto_session::AreaRule {
+    pub(crate) fn rule(&self) -> carto_session::AreaRule {
         match self.area_rule {
             CliAreaRule::Intersect => carto_session::AreaRule::Intersect,
             CliAreaRule::Clip => carto_session::AreaRule::Clip,
@@ -877,10 +889,11 @@ fn parse_feature(s: &str) -> Result<carto_session::FeatureBinding, String> {
     })
 }
 
-/// The area of `catalog plan` and `catalog add`: [`plan_area`]'s, or typed
-/// bounds, a route corridor or a selected polygon (#778). Each choice
-/// argument is refused with an area that does not read it.
-fn plan_choice_area(
+/// The area of `catalog plan`, `catalog add` and `catalog compare`:
+/// [`plan_area`]'s, or typed bounds, a route corridor or a selected polygon
+/// (#778). Each choice argument is refused with an area that does not read
+/// it.
+pub(crate) fn plan_choice_area(
     area: PlanArea,
     view_extent: Option<Bbox>,
     place: PlaceArgs,
@@ -1577,6 +1590,7 @@ pub(crate) fn lines(
             );
             Ok(out)
         }
+        CatalogAction::Compare { args } => crate::catalog_compare::lines(args, open),
         refresh_action @ CatalogAction::Refresh { .. } => {
             let collected = Arc::new(Mutex::new(Vec::new()));
             let into = collected.clone();
