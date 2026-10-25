@@ -51,9 +51,10 @@ struct ServiceLicenceRequest: Encodable, Equatable, Sendable {
     var permitsStorage = false
 }
 
-/// One editable search chip (data, category, area, release). #777 fills
-/// them from an interpretation; #778 adds area values. Here they are plain
-/// filters the user edits: nothing interprets them.
+/// One editable search chip (data, category, area, release). A submitted
+/// sentence fills them (#777, `CatalogQueryInterpretation`: the local model,
+/// else keywords); the user edits or removes each one, and an edit always
+/// wins over a later model reply. #778 adds area values.
 struct CatalogFilterChip: Identifiable, Equatable, Sendable {
     enum Kind: String, Sendable, CaseIterable { case data, category, area, release }
     let kind: Kind
@@ -136,6 +137,11 @@ final class CatalogSearchModel {
     @ObservationIgnored private var planSequence: UInt64 = 0
     @ObservationIgnored private var inFlight: [UInt64: Task<Void, Never>] = [:]
     @ObservationIgnored private var taskCounter: UInt64 = 0
+    /// How the submitted sentence was understood (#777).
+    var interpretationState = CatalogInterpretationState()
+    /// The local model for sentences; `nil` uses keywords only.
+    @ObservationIgnored var interpreter: (any CatalogQueryInterpreting)?
+    @ObservationIgnored var interpretationRun = CatalogInterpretationRun()
 
     init(document: MapDocument, client: any CatalogEngineClient, launcher: any CatalogAcquisitionLauncher) {
         self.document = document; self.client = client; self.launcher = launcher
@@ -224,6 +230,7 @@ final class CatalogSearchModel {
     /// title. The release is the engine's pinned release and not editable.
     func apply(_ chip: CatalogFilterChip) {
         let value = chip.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
             let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .projectFolder, .services]
@@ -267,6 +274,7 @@ final class CatalogSearchModel {
     func browse(_ collection: CatalogCollection) {
         self.collection = collection
         query = ""; categoryWords = ""
+        resetInterpretation()
         track { [weak self] in
             guard let self, await self.performSearch(), self.collection == collection,
                   let first = self.visibleHits.first else { return }
@@ -283,7 +291,7 @@ final class CatalogSearchModel {
     private func performSearch() async -> Bool {
         searchSequence &+= 1
         let sequence = searchSequence
-        let words = [query, categoryWords].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let words = [searchText, categoryWords].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.joined(separator: " ")
         let request = CatalogSearchRequest(text: words, area: areaKind, limit: 50, offset: 0)
         let client = client
