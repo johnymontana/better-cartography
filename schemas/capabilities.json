@@ -15104,7 +15104,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "TileTablePage: snapshot_id, columns [{key, types, present}], rows [{feature_id (the cache fid), key {z, x, y, source_layer, fid}, source_id (decimal string or null), properties}], total (matching the filter), scope_rows, newer_tiles (cached after the snapshot)."
+        "shape": "TileTablePage: snapshot_id, columns [{key, types, present}], rows [{feature_id (the cache fid), key {z, x, y, source_layer, fid}, source_id (decimal string or null), properties}], total (matching the filter), scope_rows, zoom and snapshot_tiles (the snapshot's own zoom and cached tiles, which scope_rows are rows of), newer_tiles (cached after the snapshot)."
       },
       "availability": {
         "state": "implemented"

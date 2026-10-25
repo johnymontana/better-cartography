@@ -212,6 +212,11 @@ pub struct TileTablePage {
     pub total: i64,
     /// Rows of the snapshot.
     pub scope_rows: i64,
+    /// The snapshot's zoom.
+    pub zoom: u8,
+    /// Cached tiles in the snapshot (empty ones included): what
+    /// `scope_rows` are rows of. Tiles cached after it are not counted.
+    pub snapshot_tiles: u64,
     /// Tiles of the range cached after the snapshot: a Refresh shows them.
     pub newer_tiles: u32,
 }
@@ -309,6 +314,18 @@ impl SnapshotId {
             as_of_us: self.as_of_us,
         }
     }
+}
+
+/// What a snapshot's rows are, computed once: its property columns and row
+/// count. They are fixed while the snapshot's digest holds (its tiles are
+/// the same tiles, fetched at the same time), and a page of a snapshot
+/// whose digest changed is refused, so they need no other invalidation.
+#[derive(Debug, Clone)]
+pub(crate) struct SnapshotFacts {
+    /// The cache table, source layer and snapshot id they are of.
+    key: (String, String, String),
+    columns: Vec<TilePropertyColumn>,
+    rows: i64,
 }
 
 /// A vector tile layer's cache identity.
@@ -431,20 +448,71 @@ impl Session {
     }
 
     /// Refuse `snapshot` as stale unless its tiles are those it was taken
-    /// of, naming what changed.
+    /// of, naming what changed. `tiles` are the range's cached tiles as
+    /// read now (all of them, newer ones included), or `None` to read the
+    /// snapshot's own; returns the snapshot's tiles.
     fn verify_snapshot(
         &self,
         layer: &TileLayer<'_>,
         snapshot: &SnapshotId,
-    ) -> Result<(), SessionError> {
-        if self.snapshot_digest(layer.table, layer.source_layer, snapshot)? == snapshot.digest {
-            return Ok(());
+        tiles: Option<&[ScopeTile]>,
+    ) -> Result<Vec<ScopeTile>, SessionError> {
+        let kept = match tiles {
+            Some(all) => all
+                .iter()
+                .filter(|t| t.fetched_at_us <= snapshot.as_of_us)
+                .copied()
+                .collect(),
+            None => self.scope_tiles(layer.table, snapshot.range, Some(snapshot.as_of_us))?,
+        };
+        if digest(layer.table, layer.source_layer, &kept) == snapshot.digest {
+            return Ok(kept);
         }
         Err(invalid(
             "/snapshot_id",
             "stale",
             self.stale_reason(layer, snapshot)?,
         ))
+    }
+
+    /// The memo's key for `snapshot_id` of `layer`.
+    fn facts_key(layer: &TileLayer<'_>, snapshot_id: &str) -> (String, String, String) {
+        (
+            layer.table.to_string(),
+            layer.source_layer.to_string(),
+            snapshot_id.to_string(),
+        )
+    }
+
+    /// The property columns and row count of `snapshot` (verified current):
+    /// from the memo when it is of this snapshot (`true`), else computed
+    /// (`false`) for the caller to remember once the snapshot held across
+    /// its read.
+    fn snapshot_facts(
+        &self,
+        db: &Database,
+        layer: &TileLayer<'_>,
+        snapshot_id: &str,
+        scope: &TileScope,
+    ) -> Result<(Vec<TilePropertyColumn>, i64, bool), SessionError> {
+        if let Some(facts) = self.tile_snapshot_facts.borrow().as_ref()
+            && facts.key == Self::facts_key(layer, snapshot_id)
+        {
+            return Ok((facts.columns.clone(), facts.rows, true));
+        }
+        let (columns, _) = db.tile_property_columns(layer.table, layer.source_layer, scope)?;
+        let (rows, _) = db.tile_scope_counts(layer.table, layer.source_layer, scope)?;
+        Ok((columns, rows, false))
+    }
+
+    fn remember_snapshot_facts(
+        &self,
+        key: (String, String, String),
+        columns: Vec<TilePropertyColumn>,
+        rows: i64,
+    ) {
+        self.tile_snapshot_facts
+            .replace(Some(SnapshotFacts { key, columns, rows }));
     }
 
     /// Why `snapshot` no longer holds for `layer`: another layer's (or
@@ -616,6 +684,12 @@ impl Session {
             }
             None => (0, 0, (Vec::new(), false), Vec::new()),
         };
+        // Its pages read these instead of computing them again.
+        self.remember_snapshot_facts(
+            Self::facts_key(&layer, &snapshot.text()),
+            columns.clone(),
+            rows,
+        );
         let cached = tiles.len() as u64;
         let empty = tiles.iter().filter(|t| t.status == 404).count() as u64;
         let pinned = tiles.iter().filter(|t| t.pinned).count() as u64;
@@ -747,12 +821,13 @@ impl Session {
                 ),
             ));
         }
-        self.verify_snapshot(&layer, &snapshot)?;
+        self.verify_snapshot(&layer, &snapshot, None)?;
+        let snapshot_id = snapshot.text();
         let scope = snapshot.scope();
-        let (columns, rows, total, scope_rows) = match self.tile_db() {
+        let (columns, rows, total, scope_rows, memoized) = match self.tile_db() {
             Some(db) => {
-                let (columns, _) =
-                    db.tile_property_columns(layer.table, layer.source_layer, &scope)?;
+                let (columns, scope_rows, memoized) =
+                    self.snapshot_facts(db, &layer, &snapshot_id, &scope)?;
                 if let Some(sort) = &query.sort
                     && !columns.iter().any(|c| c.key == sort.column)
                 {
@@ -778,18 +853,22 @@ impl Session {
                     },
                     &columns,
                 )?;
-                let (scope_rows, _) =
-                    db.tile_scope_counts(layer.table, layer.source_layer, &scope)?;
-                (columns, rows, total, scope_rows)
+                (columns, rows, total, scope_rows, memoized)
             }
-            None => (Vec::new(), Vec::new(), 0, 0),
+            None => (Vec::new(), Vec::new(), 0, 0, true),
         };
         // An eviction between the check and the read: refuse what was read.
-        self.verify_snapshot(&layer, &snapshot)?;
-        let all = self.scope_tiles(layer.table, snapshot.range, None)?.len();
-        let kept = self
-            .scope_tiles(layer.table, snapshot.range, Some(snapshot.as_of_us))?
-            .len();
+        // One read of the range serves this check and the newer tiles.
+        let all = self.scope_tiles(layer.table, snapshot.range, None)?;
+        let kept = self.verify_snapshot(&layer, &snapshot, Some(&all))?;
+        if !memoized {
+            // Facts of a snapshot that held across the read only.
+            self.remember_snapshot_facts(
+                Self::facts_key(&layer, &snapshot_id),
+                columns.clone(),
+                scope_rows,
+            );
+        }
         let rows = rows
             .into_iter()
             .map(|row| TileTableRow {
@@ -807,12 +886,14 @@ impl Session {
             })
             .collect();
         Ok(TileTablePage {
-            snapshot_id: snapshot.text(),
+            snapshot_id,
             columns,
             rows,
             total,
             scope_rows,
-            newer_tiles: all.saturating_sub(kept) as u32,
+            zoom: snapshot.range.z,
+            snapshot_tiles: kept.len() as u64,
+            newer_tiles: all.len().saturating_sub(kept.len()) as u32,
         })
     }
 

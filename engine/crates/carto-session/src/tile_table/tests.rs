@@ -465,6 +465,13 @@ fn new_tiles_and_style_edits_leave_the_page_alone() {
     let after = f.page(&f.water, &snapshot.snapshot_id).unwrap();
     assert_eq!(after.rows, before.rows);
     assert_eq!((after.total, after.newer_tiles), (2, 1));
+    // The page counts the snapshot's own tiles, not the newer one.
+    assert_eq!((after.zoom, after.snapshot_tiles), (1, 1));
+    assert_eq!(
+        after.columns, snapshot.columns,
+        "the columns are the snapshot's"
+    );
+    assert_eq!(after.scope_rows, snapshot.rows);
     let style = carto_core::VectorStyle::from_json(
         r##"{"rules":[{"name":"all","symbol":{"layers":[{"type":"fill","color":"#cfe3f3"}]}}]}"##,
     )

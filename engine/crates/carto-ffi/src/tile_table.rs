@@ -56,6 +56,10 @@ pub struct TileTablePage {
     pub total: i64,
     /// Rows of the snapshot.
     pub scope_rows: i64,
+    /// The snapshot's zoom.
+    pub zoom: u8,
+    /// Cached tiles in the snapshot: what `scope_rows` are rows of.
+    pub snapshot_tiles: u64,
     /// Tiles of the range cached after the snapshot.
     pub newer_tiles: u32,
 }
@@ -110,6 +114,8 @@ impl From<carto_session::TileTablePage> for TileTablePage {
             rows,
             total: p.total,
             scope_rows: p.scope_rows,
+            zoom: p.zoom,
+            snapshot_tiles: p.snapshot_tiles,
             newer_tiles: p.newer_tiles,
         }
     }

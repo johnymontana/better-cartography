@@ -1660,6 +1660,10 @@ pub struct Session {
     /// [`carto_catalog::TNM_PRODUCTS_URL`]. Set only by
     /// `set_catalog_usgs_base_url` (tests, the CLI's hidden flag).
     tnm_api_url: Option<String>,
+    /// The property columns and row count of the tile table snapshot read
+    /// last (#273), fixed while its digest holds, so a page does not
+    /// recompute them.
+    tile_snapshot_facts: RefCell<Option<tile_table::SnapshotFacts>>,
 }
 
 impl Session {
@@ -1730,6 +1734,7 @@ impl Session {
             scene_searches: Default::default(),
             staged_refresh: None,
             tnm_api_url: None,
+            tile_snapshot_facts: RefCell::default(),
         }
     }
 

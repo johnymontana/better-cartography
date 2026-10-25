@@ -3655,8 +3655,10 @@ enum TilesAction {
         #[arg(long, value_parser = parse_extent, allow_hyphen_values = true)]
         bbox: Option<Bbox>,
         /// Read a page of this snapshot (from an earlier run) instead of
-        /// taking a new one; refused when its tiles changed.
-        #[arg(long)]
+        /// taking a new one; refused when its tiles changed. The snapshot
+        /// fixes the zoom and tiles, so it takes no --zoom or --bbox, and
+        /// --json prints only its page.
+        #[arg(long, conflicts_with_all = ["zoom", "bbox"])]
         snapshot: Option<String>,
         /// Rows to print, 1 to 1000.
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=1000))]
@@ -3707,9 +3709,47 @@ struct TilesTableArgs {
 /// is read-only, the coverage), the rows (fid, tile, source id and the
 /// property columns) and `rows A–B of N in K cached tiles at zoom Z (not
 /// the whole source)`. Without `--zoom` the one cached zoom is browsed;
-/// with several, they are named and nothing is printed.
+/// with several, they are named and nothing is printed. With `--snapshot`
+/// no new snapshot is taken: the header and footer are of that snapshot,
+/// as its page reports it (its zoom and its own cached tiles), and
+/// `--zoom` and `--bbox` are not read.
 fn tiles_table_lines(s: &Session, layer: &str, args: TilesTableArgs) -> Result<Vec<String>> {
     use carto_session::{TileScopeRequest, TileTableQuery};
+    if let Some(snapshot) = args.snapshot.clone() {
+        let page = s
+            .query_tile_table(
+                layer,
+                &TileTableQuery {
+                    snapshot_id: snapshot.clone(),
+                    offset: args.offset,
+                    limit: args.limit,
+                    sort: args.sort,
+                    filter: args.filter,
+                },
+            )
+            .context("reading the tile table")?;
+        if args.json {
+            return Ok(vec![serde_json::to_string(&page)?]);
+        }
+        let cached = page.snapshot_tiles;
+        let header = vec![
+            format!("snapshot: {snapshot}"),
+            format!("read-only: {}", carto_session::TILE_READ_ONLY_REASON),
+            format!(
+                "coverage: {cached} cached {} at zoom {} in this snapshot. {} {} in these \
+                 cached tiles only, not the whole source.",
+                if cached == 1 { "tile" } else { "tiles" },
+                page.zoom,
+                page.scope_rows,
+                if page.scope_rows == 1 {
+                    "row is"
+                } else {
+                    "rows are"
+                },
+            ),
+        ];
+        return Ok(tiles_page_lines(header, &page, args.offset));
+    }
     let zoom = match args.zoom {
         Some(zoom) => zoom,
         None => {
@@ -3745,7 +3785,7 @@ fn tiles_table_lines(s: &Session, layer: &str, args: TilesTableArgs) -> Result<V
             },
         )
         .context("reading the tile cache")?;
-    let snapshot = args.snapshot.unwrap_or_else(|| scope.snapshot_id.clone());
+    let snapshot = scope.snapshot_id.clone();
     let page = s
         .query_tile_table(
             layer,
@@ -3764,12 +3804,23 @@ fn tiles_table_lines(s: &Session, layer: &str, args: TilesTableArgs) -> Result<V
             serde_json::to_string(&page)?,
         ]);
     }
-    let mut lines = vec![
+    let header = vec![
         format!("snapshot: {snapshot}"),
         format!("read-only: {}", scope.read_only_reason),
         format!("coverage: {}", scope.coverage_note),
         format!("source ids: {}", scope.source_ids.replace('_', " ")),
     ];
+    Ok(tiles_page_lines(header, &page, args.offset))
+}
+
+/// `header`, then a newer-tiles note, the rows of `page` (read from
+/// `offset`) and the footer, whose counts are the page's snapshot's.
+fn tiles_page_lines(
+    header: Vec<String>,
+    page: &carto_session::TileTablePage,
+    offset: u64,
+) -> Vec<String> {
+    let mut lines = header;
     if page.newer_tiles > 0 {
         lines.push(format!(
             "{} newer tile(s) cached since this snapshot: run without --snapshot to include them",
@@ -3811,7 +3862,7 @@ fn tiles_table_lines(s: &Session, layer: &str, args: TilesTableArgs) -> Result<V
             .trim_end()
             .to_string()
     }));
-    let cached = scope.tiles.cached;
+    let (cached, zoom) = (page.snapshot_tiles, page.zoom);
     let tiles = if cached == 1 { "tile" } else { "tiles" };
     lines.push(if page.rows.is_empty() {
         format!(
@@ -3821,12 +3872,12 @@ fn tiles_table_lines(s: &Session, layer: &str, args: TilesTableArgs) -> Result<V
     } else {
         format!(
             "rows {}–{} of {} in {cached} cached {tiles} at zoom {zoom} (not the whole source)",
-            args.offset + 1,
-            args.offset + page.rows.len() as u64,
+            offset + 1,
+            offset + page.rows.len() as u64,
             page.total
         )
     });
-    Ok(lines)
+    lines
 }
 
 /// What `carto tiles select` prints: one line per fid, current with its
@@ -4222,6 +4273,111 @@ mod tiles_table_tests {
             lines[2].starts_with("1 of 2 selected features is stale"),
             "{lines:?}"
         );
+    }
+
+    /// `--snapshot` prints that snapshot's coverage, never a new scope's:
+    /// it needs no `--zoom` with several zooms cached, and a tile cached
+    /// after it is a newer tile, not one of the footer's cached tiles.
+    #[test]
+    fn tiles_table_cli_snapshot_footer_is_of_the_snapshot() {
+        use carto_testkit::catalog::server::{Fault, Resource};
+        let dir = tempfile::tempdir().unwrap();
+        let (package, layer, server) = package(dir.path());
+        let s = open_cli_session_in(&package, None).unwrap();
+        let fetcher = carto_data::tiles::XyzFetcher::new(&server.url("/{z}/{x}/{y}.pbf")).unwrap();
+        let table = carto_session::TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf")).table_name();
+        let db = s.database().unwrap();
+        db.fetch_tile(
+            &table,
+            carto_data::tiles::TileCoord::new(1, 0, 0).unwrap(),
+            &fetcher,
+        )
+        .unwrap();
+        let zoom = |z| {
+            s.tile_table_scope(
+                &layer,
+                &carto_session::TileScopeRequest::Zoom {
+                    zoom: z,
+                    bbox: None,
+                },
+            )
+            .unwrap()
+            .snapshot_id
+        };
+        let (z0, z1) = (zoom(0), zoom(1));
+        // A tile arrives at zoom 1 after its snapshot.
+        server.script(
+            "/1/1/0.pbf",
+            vec![Fault::Ok(Resource::new(
+                carto_data::tiles::test_tiles::mvt(),
+                "\"t1\"",
+                "application/x-protobuf",
+            ))],
+        );
+        db.fetch_tile(
+            &table,
+            carto_data::tiles::TileCoord::new(1, 1, 0).unwrap(),
+            &fetcher,
+        )
+        .unwrap();
+        let with = |snapshot: &str| TilesTableArgs {
+            snapshot: Some(snapshot.into()),
+            ..table_args(None)
+        };
+        let lines = tiles_table_lines(&s, &layer, with(&z0)).unwrap();
+        assert_eq!(lines[0], format!("snapshot: {z0}"));
+        assert!(
+            lines[2].starts_with("coverage: 1 cached tile at zoom 0 in this snapshot"),
+            "{lines:?}"
+        );
+        assert_eq!(
+            lines.last().unwrap(),
+            "rows 1–1 of 1 in 1 cached tile at zoom 0 (not the whole source)"
+        );
+        let lines = tiles_table_lines(&s, &layer, with(&z1)).unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("1 newer tile(s) cached")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .last()
+                .unwrap()
+                .ends_with("in 1 cached tile at zoom 1 (not the whole source)"),
+            "the newer tile is not counted: {lines:?}"
+        );
+        // The page alone, in JSON, carries the snapshot's zoom and tiles.
+        let json = tiles_table_lines(
+            &s,
+            &layer,
+            TilesTableArgs {
+                json: true,
+                ..with(&z1)
+            },
+        )
+        .unwrap();
+        assert_eq!(json.len(), 1);
+        let page: serde_json::Value = serde_json::from_str(&json[0]).unwrap();
+        assert_eq!(
+            (&page["zoom"], &page["snapshot_tiles"], &page["newer_tiles"]),
+            (&1.into(), &1.into(), &1.into())
+        );
+        // A snapshot fixes the zoom and tiles.
+        for extra in [["--zoom", "1"], ["--bbox", "0,0,1,1"]] {
+            let mut argv = vec![
+                "carto",
+                "tiles",
+                "table",
+                package.to_str().unwrap(),
+                &layer,
+                "--snapshot",
+                &z1,
+            ];
+            argv.extend(extra);
+            assert!(Cli::try_parse_from(argv).is_err(), "{extra:?}");
+        }
     }
 }
 
