@@ -6,6 +6,24 @@
 //! [`Session::tile_layer_status`] reports both what the last canvas frame
 //! asked for and what the cache holds.
 //!
+//! Status contract: `view` counts the newest canvas request's tiles as
+//! `requested`, `cached` (`empty` of them the 404/204 negative cache),
+//! `pending` and `failed`; a failed tile is never cached or empty, and the
+//! view is complete only when every requested tile is cached. A failure
+//! is `carto_data::tiles::TileFetchError`: `Retryable` (408, 5xx, timeout,
+//! transport), `RetryAfter { reason, after }` (the same with the server's
+//! `Retry-After` in seconds), `Invalid` (other 4xx, a payload that is not
+//! a vector tile, a body over 64 MiB, an archive that cannot be read) or
+//! `Cancelled` (close, database change, exit; never reported). Retryable
+//! failures wait 5 s, doubling up to 5 min and never less than
+//! `Retry-After`, and are retried by themselves up to five failures in a
+//! row (`retry_after_ms`); past that, and for invalid ones,
+//! `retry_after_ms` is null and a later rebuild asks again. Every
+//! reported location and reason passes `carto_data::tiles::redacted_url`
+//! (no user information, query or fragment), and an XYZ template with
+//! user information is refused when the layer is added. Reading the
+//! status changes nothing, schema included, and never waits for a Save.
+//!
 //! Feature ids: a tile feature's `fid` (`carto_data::tiles::feature_id`, a
 //! fixed hash of z/x/y, source layer and feature index) is cache-scoped
 //! identity for `(table, z, x, y, source_layer)`. It is stable while a

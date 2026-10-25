@@ -275,7 +275,7 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "A vector tile layer's completeness (#272): of the tiles the last canvas frame asked for, how many are cached, genuinely empty, pending and failed (with reasons and retry time), and the cache table's totals. Reads only; contacts no server.",
         arguments: &[LAYER],
         result: ValueType::Object {
-            doc: "TileLayerStatus: layer_id, layer_name, source {kind (xyz|pmtiles), location (query stripped), source_layer, table, geometry_version}, view ({zoom, requested, cached, empty, pending, failed[] {z, x, y, reason, retry_after_ms}} or null), view_reason (why view is null), cache {tiles, empty_tiles, rows, pinned_tiles}.",
+            doc: "TileLayerStatus: layer_id, layer_name, source {kind (xyz|pmtiles), location (no user information, query or fragment), source_layer, table, geometry_version}, view ({zoom, requested, cached, empty, pending, failed[] {z, x, y, reason, retry_after_ms}} or null), view_reason (why view is null), cache {tiles, empty_tiles, rows, pinned_tiles}.",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,

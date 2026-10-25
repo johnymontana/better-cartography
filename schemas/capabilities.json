@@ -14632,7 +14632,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "TileLayerStatus: layer_id, layer_name, source {kind (xyz|pmtiles), location (query stripped), source_layer, table, geometry_version}, view ({zoom, requested, cached, empty, pending, failed[] {z, x, y, reason, retry_after_ms}} or null), view_reason (why view is null), cache {tiles, empty_tiles, rows, pinned_tiles}."
+        "shape": "TileLayerStatus: layer_id, layer_name, source {kind (xyz|pmtiles), location (no user information, query or fragment), source_layer, table, geometry_version}, view ({zoom, requested, cached, empty, pending, failed[] {z, x, y, reason, retry_after_ms}} or null), view_reason (why view is null), cache {tiles, empty_tiles, rows, pinned_tiles}."
       },
       "availability": {
         "state": "implemented"
