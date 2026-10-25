@@ -328,6 +328,69 @@ struct CatalogQueryInterpretationTests {
         #expect(model.interpretationSummary?.contains("Find “Jackson” with Area › Place…") == true)
     }
 
+    // MARK: Stale field, index
+
+    /// A field edited without Return: a chip or document change searches
+    /// the words the field shows, not the previous sentence's data terms,
+    /// and a late model reply for the old sentence does not apply.
+    @Test func editedFieldSearchesWhatItShows() async throws {
+        let client = RecordingCatalogClient()
+        let json = #"{"dataTerms":["elevation"],"categories":[],"area":"map_extent"}"#
+        let (model, document) = model(client, interpreter: StubCatalogInterpreter(.json(json), delay: .milliseconds(100)))
+        defer { document.close() }
+        model.submitQuery("elevation for this map")
+        #expect(model.searchText == "elevation")
+        model.query = "roads"
+        #expect(model.searchText == "roads")
+        await model.settleInterpretation()
+        #expect(model.interpretation?.source == .keywords, "the reply for the old sentence is ignored")
+        let calls = client.calls.count
+        var chips = model.chips
+        chips[1].value = "trails"
+        model.chips = chips
+        await model.settle()
+        let searches = client.calls.dropFirst(calls)
+        #expect(searches.count == 1)
+        if case .search(let json) = searches.first {
+            #expect(json.contains("roads trails") && !json.contains("elevation"), "\(json)")
+        } else { Issue.record("expected a search") }
+        // Back to the interpreted sentence: its data terms again.
+        model.query = "elevation for this map"
+        #expect(model.searchText == "elevation")
+    }
+
+    /// `applyInterpretation` from outside the field (#362) shows the sentence.
+    @Test func applyInterpretationShowsItsSentence() async throws {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client)
+        defer { document.close() }
+        model.applyInterpretation(CatalogQueryInterpretation(query: "building footprints", source: .model, dataTerms: ["buildings"],
+                                                             categories: ["footprints"], area: .none, releaseHint: nil, unresolved: []))
+        #expect(model.query == "building footprints" && model.searchText == "buildings")
+        await model.settleInterpretation()
+        #expect(model.collection == .overture(product: "buildings"))
+    }
+
+    /// The first search superseded by a submitted query in the same turn
+    /// (⌘K "Find …" on a catalog never opened) still leaves the index filled.
+    @Test func supersededFirstSearchStillFillsTheIndex() async throws {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client)
+        defer { document.close() }
+        model.loadIndex()
+        model.search()
+        model.submitQuery("rivers")
+        await model.settleInterpretation()
+        #expect(model.page?.text.isEmpty == false)
+        #expect(!model.overtureProducts.isEmpty)
+        #expect(model.index.contains { $0.datasetId.hasPrefix("natural-earth.") })
+        // Loaded once.
+        let calls = client.calls.count
+        model.loadIndex()
+        await model.settle()
+        #expect(client.calls.count == calls)
+    }
+
     // MARK: ⌘K composer
 
     @Test func composerRouteMatchesFindAndAddData() {

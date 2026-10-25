@@ -344,9 +344,13 @@ extension CatalogSearchModel {
     var interpretation: CatalogQueryInterpretation? { interpretationState.current }
 
     /// The words the search sends besides the category chip: the
-    /// interpretation's data terms, or the raw query when there is none.
+    /// interpretation's data terms, or the raw query when there is none or
+    /// the field was edited since (without Return). A chip or document
+    /// change then searches what the field shows, never the previous
+    /// sentence's terms.
     var searchText: String {
-        interpretationState.current.map { $0.dataTerms.joined(separator: " ") } ?? query
+        guard let current = interpretationState.current, current.query == query else { return query }
+        return current.dataTerms.joined(separator: " ")
     }
 
     var chipFingerprint: CatalogChipFingerprint {
@@ -398,9 +402,10 @@ extension CatalogSearchModel {
             guard let self, sequence == self.interpretationRun.sequence else { return }
             self.interpretationRun.task = nil
             self.interpretationState.isInterpreting = false
-            // A chip the user changed meanwhile (through any control) wins.
+            // A chip the user changed meanwhile (through any control) wins,
+            // and so does a field edited since, even without Return.
             guard let reply, let interpretation = CatalogQueryInterpretation.validated(reply: reply, query: text),
-                  !self.interpretationState.userEdited,
+                  !self.interpretationState.userEdited, self.query == text,
                   self.chipFingerprint == self.interpretationRun.applied else { return }
             self.applyInterpretation(interpretation)
         }
@@ -410,11 +415,17 @@ extension CatalogSearchModel {
     /// for "Open in Catalog"). Category words are set at once; the area only
     /// through the existing choosers, when it differs and can be built from
     /// local state; the data chip after an offline descriptor search of the
-    /// interpreted words. The release chip stays the engine's pinned release.
+    /// interpreted words: the data terms and the categories, so a sentence
+    /// a model files as categories only ("rivers and lakes") still names its
+    /// collection (the user removes the data chip to widen it). The release
+    /// chip stays the engine's pinned release.
     func applyInterpretation(_ interpretation: CatalogQueryInterpretation) {
         cancelInterpretation()
         var i = interpretation
         i.unresolved = []
+        // The field shows the interpreted sentence, so `searchText` sends
+        // its data terms (#362 applies a plan after `showCatalog(query:)`).
+        if query != i.query { query = i.query }
         // Set first: the searches the choosers start read `searchText`.
         interpretationState.current = i
         interpretationState.userEdited = false
