@@ -72,7 +72,7 @@ pub use carto_data::pmtiles::{PmtilesInfo, PmtilesVectorLayer, TileType};
 pub use pmtiles::{PmtilesSpec, PreparedPmtiles, prepare_pmtiles, tiles_info};
 pub use tile_layers::TileLayerSpec;
 mod joins;
-pub use vector_tiles::VectorTileSpec;
+pub use vector_tiles::{NO_CANVAS_VIEW, TileLayerStatus, TileSourceSummary, VectorTileSpec};
 mod projection;
 pub use carto_data::JoinSummary;
 pub use data_commands::{AddColumn, DropColumn, JoinColumns, SetColumn};

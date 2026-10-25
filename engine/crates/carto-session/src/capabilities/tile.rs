@@ -267,4 +267,104 @@ pub(super) const ROWS: &[Capability] = &[
             native: &["TileLayerSheet"],
         },
     },
+    Capability {
+        id: "tile.status.describe",
+        version: 1,
+        domain: Domain::Tile,
+        kind: Kind::Inspect,
+        summary: "A vector tile layer's completeness (#272): of the tiles the last canvas frame asked for, how many are cached, genuinely empty, pending and failed (with reasons and retry time), and the cache table's totals. Reads only; contacts no server.",
+        arguments: &[LAYER],
+        result: ValueType::Object {
+            doc: "TileLayerStatus: layer_id, layer_name, source {kind (xyz|pmtiles), location (no user information, query or fragment), source_layer, table, geometry_version}, view ({zoom, requested, cached, empty, pending, failed[] {z, x, y, reason, retry_after_ms}} or null), view_reason (why view is null), cache {tiles, empty_tiles, rows, pinned_tiles}.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: false,
+        owner: "#272",
+        tests: &[
+            "tile_status_describe_matches_session",
+            "tile_status_reports_cached_pending_and_failed",
+            "tile_status_ffi_round_trips_engine_json",
+            "tiles_status_cli_prints_counts",
+        ],
+        bindings: Bindings {
+            session: &["Session.tile_layer_status"],
+            ffi: &["Engine.tile_layer_status"],
+            cli: &["tiles status"],
+            native: &[],
+        },
+    },
 ];
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::super::conformance::{
+        assert_inspect_matches, assert_reads_every_argument, invoke_approved, session_with_layer,
+    };
+    use crate::invoke::{InvokeRequest, Outcome};
+    use crate::{TileUrl, VectorTileSpec};
+
+    /// `tile.status.describe` through `invoke` is the direct call, before
+    /// and without any canvas frame (view null, with its reason); a
+    /// non-tile layer fails with the session's message and an unknown one
+    /// is a missing target. Nothing is fetched (the host does not exist).
+    #[test]
+    fn tile_status_describe_matches_session() {
+        let (mut s, _dir, imported) = session_with_layer();
+        let tiles = s
+            .add_vector_tile_layer(VectorTileSpec {
+                name: "Water".into(),
+                url: TileUrl::Xyz("https://tiles.example/{z}/{x}/{y}.pbf?key=secret".into()),
+                source_layer: "water".into(),
+                min_zoom: 0,
+                max_zoom: 14,
+                attribution: None,
+            })
+            .unwrap()
+            .id;
+        s.take_change_events();
+        let direct = serde_json::to_value(s.tile_layer_status(&tiles).unwrap()).unwrap();
+        assert_eq!(direct["view"], json!(null));
+        assert_eq!(direct["view_reason"], json!(crate::NO_CANVAS_VIEW));
+        assert_eq!(direct["source"]["kind"], json!("xyz"));
+        assert_eq!(
+            direct["source"]["location"],
+            json!("https://tiles.example/{z}/{x}/{y}.pbf")
+        );
+        assert_eq!(
+            direct["cache"],
+            json!({"tiles": 0, "empty_tiles": 0, "rows": 0, "pinned_tiles": 0})
+        );
+        assert_inspect_matches(
+            &mut s,
+            "tile.status.describe",
+            json!({"layer_id": tiles}),
+            direct,
+        );
+        assert_reads_every_argument(&mut s, "tile.status.describe", json!({"layer_id": tiles}));
+        let call = |s: &mut crate::Session, id: &str| {
+            invoke_approved(
+                s,
+                InvokeRequest::new("tile.status.describe", json!({"layer_id": id})),
+            )
+        };
+        match call(&mut s, &imported) {
+            Outcome::Failed { message } => {
+                assert!(message.ends_with("is not a vector tile layer"), "{message}")
+            }
+            other => panic!("not failed: {}", other.to_json()),
+        }
+        match call(&mut s, "00000000-0000-0000-0000-000000000000") {
+            Outcome::ValidationError { errors } => {
+                assert_eq!(errors.len(), 1);
+                assert_eq!(errors[0].path, "/layer_id");
+                assert_eq!(errors[0].code, "missing_target");
+            }
+            other => panic!("not refused: {}", other.to_json()),
+        }
+    }
+}

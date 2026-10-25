@@ -328,7 +328,7 @@ pub fn prepare_legacy_export_sources(
     Ok(warnings)
 }
 
-fn vector_tile_selection(
+pub(crate) fn vector_tile_selection(
     project: &Project,
     vp: &Viewport,
     min_zoom: u8,
@@ -356,6 +356,17 @@ fn vector_tile_selection(
     tiles_for_window(window, z, min_zoom)
 }
 
+/// How a vector tile layer's missing tiles are made present (#272).
+pub(crate) enum TileMode<'a> {
+    /// Fetched now, on the calling thread, before the layer is read: exports,
+    /// `build_scene`, `render_png` and the CLI, which must be complete.
+    /// Exports pass their admission, which Stop checks around each request.
+    Blocking(Option<&'a ExportSceneAdmission>),
+    /// Asked of the canvas's tile loader, which fetches them in the
+    /// background; the layer draws what is cached and is `pending` meanwhile.
+    Scheduled(&'a crate::tile_loader::TileLoader),
+}
+
 fn prepare_vector_tile_cache(
     db: &Database,
     name: &str,
@@ -380,17 +391,26 @@ fn prepare_vector_tile_cache(
     }
     impl TileFetcher for ControlledFetcher<'_> {
         fn fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, carto_data::DataError> {
+            Ok(self.try_fetch(z, x, y)?)
+        }
+
+        fn try_fetch(
+            &self,
+            z: u8,
+            x: u32,
+            y: u32,
+        ) -> Result<Option<Vec<u8>>, carto_data::tiles::TileFetchError> {
             let check = || {
                 self.admission
                     .map(|a| {
                         a.check()
-                            .map_err(|e| carto_data::DataError::Other(e.to_string()))
+                            .map_err(|e| carto_data::tiles::TileFetchError::Invalid(e.to_string()))
                     })
                     .transpose()
                     .map(|_| ())
             };
             check()?;
-            let result = self.fetcher.fetch(z, x, y);
+            let result = self.fetcher.try_fetch(z, x, y);
             // Acknowledgement never releases a physically pending request;
             // once it returns, Stop prevents insertion and any later fetch.
             check()?;
@@ -405,6 +425,30 @@ fn prepare_vector_tile_cache(
         db.tile_table(table)?;
     }
     Ok(())
+}
+
+/// [`TileMode::Scheduled`]: ask the loader for the view's tiles and report
+/// its failures; whether any is still pending.
+fn schedule_vector_tiles(
+    db: &Database,
+    loader: &crate::tile_loader::TileLoader,
+    layer: &Layer,
+    url: &carto_core::TileUrl,
+    table: &str,
+    tiles: &[carto_data::tiles::TileCoord],
+    warnings: &mut Vec<String>,
+) -> Result<bool, RenderError> {
+    let coverage = loader.request(db, layer.id, table, url, tiles)?;
+    if let Some(first) = coverage.failed.first() {
+        warnings.push(format!(
+            "layer “{}”: {} tile{} failed: {}",
+            layer.name,
+            coverage.failed.len(),
+            if coverage.failed.len() == 1 { "" } else { "s" },
+            first.reason
+        ));
+    }
+    Ok(coverage.pending > 0)
 }
 
 fn build_admitted_scene(
@@ -509,7 +553,11 @@ pub(crate) struct Fragment {
     /// The labels its features ask for, placed by the label pass.
     pub labels: LayerLabels,
     pub warnings: Vec<String>,
-    /// The raster window is queued; an empty fragment here is not an error.
+    /// Something the layer shows is still being read in the background: its
+    /// raster window is queued, or (a vector tile layer, #272) some of its
+    /// view's tiles are being fetched while the cached ones draw. The scene
+    /// is incomplete, its frame stale, and the observer fires when it can
+    /// be rebuilt; an empty fragment here is not an error.
     pub pending: bool,
 }
 
@@ -680,6 +728,34 @@ pub(crate) fn build_fragment(
     build_fragment_admitted(db, project, layer, vp, budget, assets, package_dir, None)
 }
 
+/// [`build_fragment`] for the canvas's vector tile layers (#272): the
+/// view's missing tiles are asked of `tiles`, the background loader, and
+/// the layer draws the tiles cached already, `pending` until the rest have
+/// arrived or failed. Never waits for a fetch.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_fragment_tiles(
+    db: &Database,
+    project: &Project,
+    layer: &Layer,
+    vp: &Viewport,
+    budget: usize,
+    assets: &Assets,
+    package_dir: Option<&std::path::Path>,
+    tiles: &crate::tile_loader::TileLoader,
+) -> Result<Fragment, RenderError> {
+    build_fragment_with(
+        db,
+        project,
+        layer,
+        vp,
+        budget,
+        assets,
+        package_dir,
+        None,
+        TileMode::Scheduled(tiles),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_fragment_admitted(
     db: &Database,
@@ -689,7 +765,32 @@ fn build_fragment_admitted(
     budget: usize,
     assets: &Assets,
     package_dir: Option<&std::path::Path>,
+    export: Option<(&Arc<ExportSceneAdmission>, &mut export_assets::ExportAssets)>,
+) -> Result<Fragment, RenderError> {
+    build_fragment_with(
+        db,
+        project,
+        layer,
+        vp,
+        budget,
+        assets,
+        package_dir,
+        export,
+        TileMode::Blocking(None),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_fragment_with(
+    db: &Database,
+    project: &Project,
+    layer: &Layer,
+    vp: &Viewport,
+    budget: usize,
+    assets: &Assets,
+    package_dir: Option<&std::path::Path>,
     mut export: Option<(&Arc<ExportSceneAdmission>, &mut export_assets::ExportAssets)>,
+    tile_mode: TileMode<'_>,
 ) -> Result<Fragment, RenderError> {
     vp.validate()?;
     if let LayerKind::Raster { .. } = layer.kind {
@@ -719,6 +820,7 @@ fn build_fragment_admitted(
     };
     let mut group = Group::default();
     let mut warnings = Vec::new();
+    let mut pending = false;
     let target_crs = project.crs.to_auth_string();
     let (table, geometry_column, source_crs, tile_filter) = match source {
         VectorSource::Table {
@@ -752,16 +854,30 @@ fn build_fragment_admitted(
                 });
             }
             let z = tiles[0].z;
-            if export.is_none() {
-                prepare_vector_tile_cache(
+            // An admitted export reads the cache its caller prepared before
+            // the read snapshot began (`prepare_legacy_export_sources`).
+            match (&export, tile_mode) {
+                (Some(_), _) => {}
+                (None, TileMode::Blocking(admission)) => prepare_vector_tile_cache(
                     db,
                     &layer.name,
                     url,
                     table,
                     &tiles,
                     &mut warnings,
-                    None,
-                )?;
+                    admission,
+                )?,
+                (None, TileMode::Scheduled(loader)) => {
+                    pending = schedule_vector_tiles(
+                        db,
+                        loader,
+                        layer,
+                        url,
+                        table,
+                        &tiles,
+                        &mut warnings,
+                    )?;
+                }
             }
             let source_layer = source_layer.replace('\'', "''");
             (
@@ -1018,7 +1134,7 @@ fn build_fragment_admitted(
         items: group.items,
         labels: labels.into_layer_labels(),
         warnings,
-        pending: false,
+        pending,
     })
 }
 

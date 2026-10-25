@@ -20,6 +20,7 @@ pub mod svg;
 pub mod svg_symbol;
 pub mod terrain_scene;
 mod text;
+mod tile_loader;
 
 pub use cache::{Frame, FrameKind, SceneCache, SceneObserver};
 pub use picture::PictureKeys;
@@ -34,6 +35,10 @@ pub use scene::{
 pub use svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit, write_svg};
 pub use svg_symbol::{SvgSymbol, SvgSymbolError};
 pub use text::text_quads;
+pub use tile_loader::{
+    TILE_RETRY_BACKOFF, TILE_WORKERS, TILE_WORKERS_PER_SOURCE, TileCoverage, TileFailure,
+    TileFetchMonitor,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {

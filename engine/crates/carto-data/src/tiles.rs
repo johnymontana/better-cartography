@@ -1,9 +1,10 @@
 //! Vector tile fetching, decoding and the persistent project tile cache.
 //! Tiles are ordinary spatial tables, so style filters and expressions stay SQL.
 
-use std::ffi::{CStr, CString};
 use std::io::Read;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use carto_core::{Bbox, TileUrl};
 use geozero::mvt::{Message, Tile, tile};
@@ -17,38 +18,185 @@ pub const MERCATOR_WIDTH: f64 = 40_075_016.685_578_49;
 pub const MAX_TILES_PER_BUILD: usize = 64;
 pub const MAX_TILE_ROWS: usize = 2_000_000;
 const MAX_TILE_BYTES: usize = 64 * 1024 * 1024;
+/// How long one tile request may take, headers and body.
+const TILE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The geometry preparation of a cached tile (`prepare_tile_geometry`):
+/// `_fetched.geometry_version`. Version 0 tiles are upgraded offline.
+pub const TILE_GEOMETRY_VERSION: u8 = 1;
 
-// cpl_http.h is not included by gdal-sys's generated bindings. This is
-// the public C layout of CPLHTTPResult; the final multipart fields are
-// opaque here because a vector tile is one binary payload.
-#[repr(C)]
-struct HttpResult {
-    status: std::ffi::c_int,
-    content_type: *mut std::ffi::c_char,
-    error: *mut std::ffi::c_char,
-    data_len: std::ffi::c_int,
-    data_alloc: std::ffi::c_int,
-    data: *mut u8,
-    headers: *mut *mut std::ffi::c_char,
-    mime_count: std::ffi::c_int,
-    mime_parts: *mut std::ffi::c_void,
-}
-unsafe extern "C" {
-    fn CPLHTTPFetch(
-        url: *const std::ffi::c_char,
-        options: *const *const std::ffi::c_char,
-    ) -> *mut HttpResult;
-    fn CPLHTTPDestroyResult(result: *mut HttpResult);
+/// Why one tile could not be cached (#272). None of them writes a
+/// `_fetched` row: the only negative cache is a genuine 404/204, so a
+/// failure is never remembered as an empty tile.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TileFetchError {
+    /// 408, 429, 5xx, a timeout or a transport failure: asking again later
+    /// may succeed.
+    #[error("{0}")]
+    Retryable(String),
+    /// Retryable, and the server said how long to wait first (a 408, 429 or
+    /// 5xx with `Retry-After` in seconds).
+    #[error("{reason}")]
+    RetryAfter { reason: String, after: Duration },
+    /// A payload that does not decode as a vector tile (a 2xx that is not
+    /// MVT, malformed geometry, a body over 64 MiB), an archive that cannot
+    /// be opened or read, or a refusal no retry changes.
+    #[error("{0}")]
+    Invalid(String),
+    /// The document closed or its database was replaced mid-request.
+    #[error("the tile request was cancelled")]
+    Cancelled,
 }
 
-struct HttpResponse(*mut HttpResult);
-impl Drop for HttpResponse {
-    fn drop(&mut self) {
-        // SAFETY: this owns the one result allocated by CPLHTTPFetch.
-        unsafe {
-            CPLHTTPDestroyResult(self.0);
+impl TileFetchError {
+    /// Whether asking again later may succeed by itself.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::Retryable(_) | Self::RetryAfter { .. })
+    }
+
+    /// How long the server asked to wait before the next request.
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::RetryAfter { after, .. } => Some(*after),
+            _ => None,
         }
     }
+}
+
+impl From<TileFetchError> for DataError {
+    fn from(e: TileFetchError) -> Self {
+        DataError::Other(e.to_string())
+    }
+}
+
+/// What [`Database::fetch_tile`] did with one tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TileFetched {
+    /// It was cached already (and prepared now if it was not); nothing was
+    /// requested. `empty` for the negative cache.
+    Cached { empty: bool },
+    /// Fetched and stored with this many features.
+    Inserted(usize),
+    /// The source has no such tile (404/204, or an archive miss): stored as
+    /// the negative cache.
+    Empty,
+}
+
+/// How far [`Database::fetch_tile_within`] evicts after an insert: down to
+/// `max_rows` features, never removing a pinned tile, the stored one or
+/// those `keep` returns (the tiles some view still draws). `keep` is asked
+/// once per insert, after the fetch, so it reflects the newest views.
+pub struct TileBudget<'a> {
+    pub max_rows: usize,
+    pub keep: &'a dyn Fn() -> Vec<TileCoord>,
+}
+
+/// What [`Database::fetch_tile_within`] did, and the tiles its eviction
+/// removed, which are no longer cached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TileStored {
+    pub fetched: TileFetched,
+    pub evicted: Vec<TileCoord>,
+}
+
+/// A tile URL, URL template or PMTiles location as it may be reported
+/// (#272): a `scheme://` location loses its user information, query and
+/// fragment, any of which may carry a credential (`user:pass@`, `?key=`, a
+/// presigned `X-Amz-Signature`); a local path is returned as it is.
+///
+/// It works on the text rather than through `url::Url`, which would
+/// percent-encode a template's `{z}` placeholders and refuses `{s}` in a
+/// host, so a template reads back as it was entered.
+pub fn redacted_url(location: &str) -> String {
+    let Some((scheme, rest)) = location.split_once("://") else {
+        return location.to_string();
+    };
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    format!("{scheme}://{host}{path}")
+}
+
+/// `message` with `location` [redacted](redacted_url) wherever it appears,
+/// as given or percent-encoded in a GDAL `/vsicurl?…&url=` path, and so
+/// is every other `scheme://` URL in it (a redirect GDAL followed): GDAL's
+/// network errors print the URL they requested, query included.
+pub fn redacted_message(message: &str, location: &str) -> String {
+    let shown = redacted_url(location);
+    let mut message = message.to_string();
+    if location.contains("://") {
+        message = message
+            .replace(location, &shown)
+            .replace(&percent_encoded(location), &shown);
+    }
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message.as_str();
+    while let Some(at) = rest.find("://") {
+        // The scheme: the ASCII letters before `://`.
+        let start = rest[..at]
+            .rfind(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '+' | '-' | '.'))
+            .map_or(0, |i| i + 1);
+        // The URL ends at whitespace, a quote or a closing bracket.
+        let end = rest[at..]
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '>' | ')' | ']'))
+            .map_or(rest.len(), |i| at + i);
+        out.push_str(&rest[..start]);
+        out.push_str(&redacted_url(&rest[start..end]));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `text` percent-encoded as `crate::pmtiles` puts a URL in a `/vsicurl`
+/// path.
+fn percent_encoded(text: &str) -> String {
+    use std::fmt::Write;
+    let mut encoded = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            write!(&mut encoded, "%{byte:02X}").expect("write to String");
+        }
+    }
+    encoded
+}
+
+/// Whether a GDAL network error on a remote archive says asking again may
+/// succeed: a 408, 429 or 5xx response, a timeout or a lost connection.
+/// Anything else (a 403 or 404, a malformed archive) stays as it is.
+fn transient_network_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    // GDAL: "HTTP response code: <code>" or "HTTP response code on <url>:
+    // <code>"; the code is the first number after the URL, if any.
+    if let Some(rest) = lower.split("response code").nth(1) {
+        let rest = rest.strip_prefix(" on ").map_or(rest, |url| {
+            url.split_once(char::is_whitespace)
+                .map_or("", |(_, tail)| tail)
+        });
+        let code = rest
+            .trim_start_matches(|c: char| !c.is_ascii_digit())
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .and_then(|c| c.parse::<u16>().ok());
+        if let Some(code) = code {
+            return matches!(code, 408 | 429 | 500..=599);
+        }
+    }
+    [
+        "timed out",
+        "timeout",
+        "resolve",
+        "couldn't connect",
+        "could not connect",
+        "connection",
+        "recv failure",
+        "send failure",
+    ]
+    .iter()
+    .any(|what| lower.contains(what))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -77,6 +225,14 @@ impl TileCoord {
 /// A source returns an absent tile for HTTP 404/204 or an archive miss.
 pub trait TileFetcher {
     fn fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, DataError>;
+
+    /// [`fetch`](Self::fetch) with its failure classified (#272). A source
+    /// that cannot tell says [`TileFetchError::Retryable`]: an unclassified
+    /// failure must never become a permanent empty tile.
+    fn try_fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, TileFetchError> {
+        self.fetch(z, x, y)
+            .map_err(|e| TileFetchError::Retryable(e.to_string()))
+    }
 }
 
 /// Archive readers survive scene builds, so their root and leaf directories
@@ -125,23 +281,54 @@ impl PmtilesFetcher {
 
 impl TileFetcher for PmtilesFetcher {
     fn fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, DataError> {
-        TileCoord::new(z, x, y)?;
-        self.reader()?.tile(z, x, y)
+        Ok(self.try_fetch(z, x, y)?)
+    }
+
+    /// An archive that cannot be opened or read is invalid: a missing or
+    /// unreadable local file, a raster or malformed archive, a remote 404 or
+    /// 403 stays so however often it is asked. Only a remote archive's 408,
+    /// 429, 5xx, timeout or lost connection is retryable. A remote
+    /// archive's URL is [redacted](redacted_message) wherever GDAL's
+    /// message names it.
+    fn try_fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, TileFetchError> {
+        TileCoord::new(z, x, y).map_err(|e| TileFetchError::Invalid(e.to_string()))?;
+        let remote = self.path_or_url.contains("://");
+        self.reader()
+            .and_then(|reader| reader.tile(z, x, y))
+            .map_err(|e| {
+                let message = redacted_message(&e.to_string(), &self.path_or_url);
+                if remote && transient_network_error(&message) {
+                    TileFetchError::Retryable(message)
+                } else {
+                    TileFetchError::Invalid(message)
+                }
+            })
     }
 }
 
 pub struct XyzFetcher {
     template: String,
+    /// Set when the document closes or its database is replaced: a request
+    /// in flight stops mid-body and nothing is inserted.
+    cancel: Arc<AtomicBool>,
 }
 
 impl XyzFetcher {
     pub fn new(template: &str) -> Result<Self, DataError> {
+        Self::with_cancel(template, Arc::new(AtomicBool::new(false)))
+    }
+
+    /// A fetcher whose requests stop once `cancel` is set (#272).
+    pub fn with_cancel(template: &str, cancel: Arc<AtomicBool>) -> Result<Self, DataError> {
+        // The native runtime's resource paths are fixed before decoding
+        // (GDAL prepares tile geometry), as before #272.
         crate::raster::configure_gdal();
         TileUrl::Xyz(template.into())
             .validate()
             .map_err(DataError::Other)?;
         Ok(Self {
             template: template.into(),
+            cancel,
         })
     }
 
@@ -157,55 +344,62 @@ impl XyzFetcher {
 
 impl TileFetcher for XyzFetcher {
     fn fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, DataError> {
-        let url = CString::new(self.url(TileCoord::new(z, x, y)?))
-            .map_err(|_| DataError::Other("tile URL contains a NUL byte".into()))?;
-        // Whole tiles use GDAL's curl request API: seekable /vsicurl/
-        // requires Content-Length, while /vsicurl_streaming/ hides the
-        // HTTP status of empty responses. CPLHTTPFetch handles both and
-        // obeys the same #214 HTTP configuration, with no second client.
-        let limit = CString::new(format!("MAX_FILE_SIZE={MAX_TILE_BYTES}")).expect("numeric limit");
-        let options = [limit.as_ptr(), std::ptr::null()];
-        // SAFETY: URL and the NUL-terminated options remain alive for the
-        // call; GDAL returns an owned result, checked before dereference.
-        let result = unsafe { CPLHTTPFetch(url.as_ptr(), options.as_ptr()) };
-        if result.is_null() {
-            return Err(DataError::Other(format!(
-                "could not fetch tile {z}/{x}/{y}"
-            )));
+        Ok(self.try_fetch(z, x, y)?)
+    }
+
+    /// Whole tiles use the engine's libcurl client (`crate::http`, #336):
+    /// bounded, cancellable, and it reports the status of every response,
+    /// so a 404 (no tile) is told from a 503 (try again). Reported URLs
+    /// carry no query, which may hold a key. A tile request identifies the
+    /// app and allows a CDN's cached copy (`http::fetch_cacheable`), as
+    /// public tile hosts' usage policies ask.
+    fn try_fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, TileFetchError> {
+        use crate::http::{HttpError, HttpRequest};
+        let tile = TileCoord::new(z, x, y).map_err(|e| TileFetchError::Invalid(e.to_string()))?;
+        let url = self.url(tile);
+        let shown = redacted_url(&url);
+        let response = crate::http::fetch_cacheable(
+            &HttpRequest {
+                url: &url,
+                range: None,
+                if_match: None,
+                bearer: None,
+                limit: MAX_TILE_BYTES,
+                timeout: TILE_TIMEOUT,
+            },
+            &self.cancel,
+        )
+        .map_err(|e| match e {
+            HttpError::Cancelled => TileFetchError::Cancelled,
+            HttpError::InvalidUrl(reason) => TileFetchError::Invalid(format!("{shown}: {reason}")),
+            // A body over the limit is the same body next time.
+            HttpError::TooLarge { .. } => {
+                TileFetchError::Invalid(format!("{shown}: vector tile exceeds 64 MiB"))
+            }
+            other => TileFetchError::Retryable(format!("{shown}: {other}")),
+        })?;
+        match response.status {
+            404 | 204 => Ok(None),
+            200..=299 if response.bytes.is_empty() => Ok(None),
+            // Servers gzip tiles whatever Accept-Encoding says.
+            200..=299 => inflate_tile(&response.bytes)
+                .map(Some)
+                .map_err(|e| TileFetchError::Invalid(format!("{shown}: {e}"))),
+            408 | 429 | 500..=599 => {
+                let reason = format!("{shown}: HTTP {}", response.status);
+                // Delta seconds only; an HTTP date is rare on tile hosts and
+                // falls back to the loader's own backoff.
+                let after = response
+                    .header("retry-after")
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .map(Duration::from_secs);
+                Err(match after {
+                    Some(after) => TileFetchError::RetryAfter { reason, after },
+                    None => TileFetchError::Retryable(reason),
+                })
+            }
+            status => Err(TileFetchError::Invalid(format!("{shown}: HTTP {status}"))),
         }
-        let response = HttpResponse(result);
-        // SAFETY: response owns a live CPLHTTPResult until this function ends.
-        let result = unsafe { &*response.0 };
-        let error = if result.error.is_null() {
-            String::new()
-        } else {
-            // SAFETY: GDAL's optional error is a NUL-terminated C string.
-            unsafe { CStr::from_ptr(result.error) }
-                .to_string_lossy()
-                .into_owned()
-        };
-        if error.contains("404") || error.contains("204") {
-            return Ok(None);
-        }
-        if result.status != 0 || !error.is_empty() {
-            return Err(DataError::Other(format!(
-                "could not fetch tile {z}/{x}/{y}: {error} (curl {})",
-                result.status
-            )));
-        }
-        if result.data_len == 0 {
-            return Ok(None);
-        }
-        let len = usize::try_from(result.data_len)
-            .ok()
-            .filter(|len| *len <= MAX_TILE_BYTES)
-            .ok_or_else(|| DataError::Other("vector tile exceeds 64 MiB".into()))?;
-        if result.data.is_null() {
-            return Err(DataError::Other("GDAL returned no tile payload".into()));
-        }
-        // SAFETY: GDAL owns data_len initialized bytes in this result.
-        let bytes = unsafe { std::slice::from_raw_parts(result.data, len) };
-        Ok(Some(inflate_tile(bytes)?))
     }
 }
 
@@ -511,13 +705,132 @@ pub fn tiles_for_window(window: Bbox, zoom: u8, min_zoom: u8) -> Vec<TileCoord> 
     }
 }
 
-/// Per-process serialization avoids duplicate fetches and write conflicts
-/// between map layers using the same tile set on parallel render connections.
+/// Every write to a tile cache table's rows holds this, one tile at a time
+/// (insert, offline preparation, eviction, pinning), and so does
+/// [`Database::copy_to_file`] (#272): a Save, Save As or database export
+/// copies whole tiles only, and waits for at most one tile write, never for
+/// a network request (fetching runs outside it). It also serializes the
+/// inserts of map layers sharing one tile set on parallel render
+/// connections.
+///
+/// Reads never take it, and neither does [`Database::tile_table`]: a copy
+/// holds it for a whole database, so a canvas frame, `tile.status.describe`
+/// or a layer description must not wait for any document's Save.
+///
+/// Tile cache tables are not project state: inserting tiles bumps no project
+/// revision and adds no Undo step, so a tile fetch never runs inside a
+/// `History::transaction`.
 static TILE_WRITES: Mutex<()> = Mutex::new(());
 
+pub(crate) fn tile_writes() -> MutexGuard<'static, ()> {
+    TILE_WRITES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Serializes [`Database::tile_table`]'s schema statements, so parallel
+/// render connections creating one new tile set do not race in the
+/// catalog. Held for those statements only, never by a database copy.
+static TILE_SCHEMA: Mutex<()> = Mutex::new(());
+
+/// Named points where a test runs code on the thread that reaches them, for
+/// one database ([`Database::id`]) only, so parallel tests do not see each
+/// other's hooks: ordering is proven with marks, never with sleeps.
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::sync::Mutex;
+
+    type Hook = Box<dyn FnOnce() + Send>;
+    static HOOKS: Mutex<Vec<(u64, &'static str, Hook)>> = Mutex::new(Vec::new());
+
+    /// Run `hook` once, the next time database `db` reaches `point`.
+    pub(crate) fn on(db: u64, point: &'static str, hook: Hook) {
+        HOOKS.lock().unwrap().push((db, point, hook));
+    }
+
+    pub(crate) fn fire(db: u64, point: &str) {
+        let fire: Vec<Hook> = {
+            let mut hooks = HOOKS.lock().unwrap();
+            let (fire, keep) = hooks
+                .drain(..)
+                .partition(|(d, p, _)| *d == db && *p == point);
+            *hooks = keep;
+            fire.into_iter().map(|(_, _, hook)| hook).collect()
+        };
+        for hook in fire {
+            hook();
+        }
+    }
+}
+
+/// A tile cache table's contents (#272): `tiles` fetched (`empty_tiles` of
+/// them genuinely empty, the 404/204 negative cache), the feature `rows`
+/// they hold, and the `pinned_tiles` routine eviction never removes.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+pub struct TileCacheTotals {
+    pub tiles: u64,
+    pub empty_tiles: u64,
+    pub rows: i64,
+    pub pinned_tiles: u64,
+}
+
+/// One cached tile, as [`Database::cached_tiles`] reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CachedTile {
+    /// The 404/204 negative cache: the source has no such tile.
+    pub empty: bool,
+    /// Its geometry has the current preparation; an older one is upgraded
+    /// offline by [`Database::fetch_tile`] before it is drawn.
+    pub prepared: bool,
+}
+
+/// Which parts of a tile cache table's schema exist
+/// ([`Database::tile_table`] makes them all).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TileSchemaState {
+    table: bool,
+    index: bool,
+    fetched: bool,
+    /// `_fetched.geometry_version`, from before #272.
+    geometry_version: bool,
+    /// `_fetched.pinned`, since #272.
+    pinned: bool,
+}
+
+impl TileSchemaState {
+    fn current(self) -> bool {
+        self.table && self.index && self.fetched && self.geometry_version && self.pinned
+    }
+}
+
+/// `(z, x, y) IN (VALUES …)` for `tiles`; integers only, so nothing to quote.
+fn coord_list(tiles: &[TileCoord]) -> String {
+    tiles
+        .iter()
+        .map(|t| format!("({},{},{})", t.z, t.x, t.y))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 impl Database {
+    /// Create cache table `name` and its `_fetched` table, or bring an
+    /// older package's up to date (`geometry_version`, `pinned`). It takes
+    /// no [`TILE_WRITES`], so it never waits for a Save, and a schema that
+    /// is current already runs no DDL: only a catalog read.
     pub fn tile_table(&self, name: &str) -> Result<(), DataError> {
         check_table_name(name)?;
+        if self.tile_schema_state(name)?.current() {
+            return Ok(());
+        }
+        let _schema = TILE_SCHEMA.lock().unwrap_or_else(PoisonError::into_inner);
         let t = quote_ident(name);
         let fetched = quote_ident(&format!("{name}_fetched"));
         let index = quote_ident(&format!("{name}_geom_idx"));
@@ -525,52 +838,79 @@ impl Database {
             "CREATE TABLE IF NOT EXISTS {t} (z INTEGER, x INTEGER, y INTEGER, source_layer VARCHAR, fid BIGINT, geom GEOMETRY('EPSG:3857'), properties JSON);\n\
              CREATE INDEX IF NOT EXISTS {index} ON {t} USING RTREE (geom);\n\
              CREATE TABLE IF NOT EXISTS {fetched} (z INTEGER, x INTEGER, y INTEGER, fetched_at TIMESTAMP, status SMALLINT, PRIMARY KEY (z, x, y));\n\
-             ALTER TABLE {fetched} ADD COLUMN IF NOT EXISTS geometry_version UTINYINT DEFAULT 0;"
+             ALTER TABLE {fetched} ADD COLUMN IF NOT EXISTS geometry_version UTINYINT DEFAULT 0;\n\
+             ALTER TABLE {fetched} ADD COLUMN IF NOT EXISTS pinned BOOLEAN DEFAULT false;"
         )))
     }
 
-    /// Fetch only missing tiles, including persistent negative-cache entries.
-    /// Failed network requests remain retryable and do not poison the cache.
+    /// What of cache table `name`'s schema exists, read from the catalog
+    /// only: it changes nothing, so an Inspect path may call it. The
+    /// columns are read with the target-only `pragma_table_info`, not
+    /// `duckdb_columns()`, which binds every view while it enumerates them.
+    fn tile_schema_state(&self, name: &str) -> Result<TileSchemaState, DataError> {
+        let fetched = format!("{name}_fetched");
+        let index = format!("{name}_geom_idx");
+        self.run(|conn| {
+            let (table, has_fetched, has_index): (bool, bool, bool) = conn.query_row(
+                "SELECT \
+                 (SELECT count(*) > 0 FROM duckdb_tables() WHERE database_name = current_database() \
+                  AND schema_name = 'main' AND table_name = ?1), \
+                 (SELECT count(*) > 0 FROM duckdb_tables() WHERE database_name = current_database() \
+                  AND schema_name = 'main' AND table_name = ?2), \
+                 (SELECT count(*) > 0 FROM duckdb_indexes() WHERE database_name = current_database() \
+                  AND schema_name = 'main' AND index_name = ?3)",
+                duckdb::params![name, fetched, index],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            let (geometry_version, pinned) = if has_fetched {
+                conn.query_row(
+                    "SELECT count(*) FILTER (WHERE name = 'geometry_version') > 0, \
+                     count(*) FILTER (WHERE name = 'pinned') > 0 FROM pragma_table_info(?)",
+                    [&fetched],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?
+            } else {
+                (false, false)
+            };
+            Ok(TileSchemaState {
+                table,
+                index: has_index,
+                fetched: has_fetched,
+                geometry_version,
+                pinned,
+            })
+        })
+    }
+
+    /// Fetch only missing tiles, including persistent negative-cache entries,
+    /// on the calling thread: what exports, `render_png` and the CLI use, so
+    /// their output is complete. Failed requests leave no row (#272): they
+    /// stay retryable and never become empty tiles. The first failure ends
+    /// the call, as a [`DataError`], after the tiles before it are stored.
     pub fn ensure_tiles(
         &self,
         name: &str,
         tiles: &[TileCoord],
         fetcher: &dyn TileFetcher,
     ) -> Result<usize, DataError> {
-        let _guard = TILE_WRITES.lock().unwrap_or_else(PoisonError::into_inner);
         self.tile_table(name)?;
-        let fetched = quote_ident(&format!("{name}_fetched"));
+        // Eviction after each insert leaves this call's own tiles, so the
+        // view it prepares is still whole when it is drawn.
+        let keep = || tiles.to_vec();
+        let budget = TileBudget {
+            max_rows: MAX_TILE_ROWS,
+            keep: &keep,
+        };
         let mut count = 0;
         for &tile in tiles {
-            let version: Option<u8> = self.run(|conn| {
-                conn.query_row(
-                    &format!(
-                        "SELECT max(geometry_version) FROM {fetched} WHERE z=? AND x=? AND y=?"
-                    ),
-                    duckdb::params![tile.z, tile.x, tile.y],
-                    |row| row.get(0),
-                )
-            })?;
-            if let Some(version) = version {
-                if version == 0 {
-                    self.prepare_cached_tile(name, tile)?;
-                }
-                continue;
+            match self
+                .fetch_tile_within(name, tile, fetcher, &budget)?
+                .fetched
+            {
+                TileFetched::Cached { .. } => {}
+                TileFetched::Inserted(_) | TileFetched::Empty => count += 1,
             }
-            let bytes = fetcher.fetch(tile.z, tile.x, tile.y)?;
-            let features = match bytes.as_deref() {
-                Some(bytes) => decode_mvt(bytes, tile.z, tile.x, tile.y)?,
-                None => Vec::new(),
-            };
-            self.insert_tile(
-                name,
-                tile,
-                &features,
-                if bytes.is_some() { 200 } else { 404 },
-            )?;
-            count += 1;
         }
-        self.evict_tiles(name, MAX_TILE_ROWS)?;
         tracing::debug!(
             table = name,
             fetched = count,
@@ -580,7 +920,123 @@ impl Database {
         Ok(count)
     }
 
+    /// Make one tile present in cache table `name` (created already, by
+    /// [`tile_table`](Self::tile_table)): nothing when it is cached, else
+    /// fetch it, decode it and insert it in one transaction. The request
+    /// runs without [`TILE_WRITES`]; only the insert holds it, and a tile
+    /// another connection stored meanwhile is kept, not inserted twice.
+    /// A 200 with features or a 404/204 writes a `_fetched` row; an error
+    /// writes nothing. After an insert the table is evicted down to
+    /// [`MAX_TILE_ROWS`], the stored tile excepted.
+    pub fn fetch_tile(
+        &self,
+        name: &str,
+        tile: TileCoord,
+        fetcher: &dyn TileFetcher,
+    ) -> Result<TileFetched, TileFetchError> {
+        let keep = Vec::new;
+        let budget = TileBudget {
+            max_rows: MAX_TILE_ROWS,
+            keep: &keep,
+        };
+        Ok(self
+            .fetch_tile_within(name, tile, fetcher, &budget)?
+            .fetched)
+    }
+
+    /// [`fetch_tile`](Self::fetch_tile) within `budget`: after an insert,
+    /// the oldest unpinned tiles other than the stored one and
+    /// `budget.keep`'s are evicted until the table holds at most
+    /// `budget.max_rows` features, and the result names them, so a caller
+    /// that counted them cached can stop doing so.
+    pub fn fetch_tile_within(
+        &self,
+        name: &str,
+        tile: TileCoord,
+        fetcher: &dyn TileFetcher,
+        budget: &TileBudget<'_>,
+    ) -> Result<TileStored, TileFetchError> {
+        let retryable = |e: DataError| TileFetchError::Retryable(e.to_string());
+        let stored = |fetched| TileStored {
+            fetched,
+            evicted: Vec::new(),
+        };
+        if let Some((version, empty)) = self.cached_tile(name, tile).map_err(retryable)? {
+            if version < TILE_GEOMETRY_VERSION {
+                let _writes = tile_writes();
+                // Its geometry (over the vertex budget, or a clip that fails)
+                // is the same next time: no retry changes it.
+                self.prepare_cached_tile(name, tile).map_err(|e| {
+                    TileFetchError::Invalid(format!("tile {}/{}/{}: {e}", tile.z, tile.x, tile.y))
+                })?;
+            }
+            return Ok(stored(TileFetched::Cached { empty }));
+        }
+        let bytes = fetcher.try_fetch(tile.z, tile.x, tile.y)?;
+        let features = match bytes.as_deref() {
+            Some(bytes) => decode_mvt(bytes, tile.z, tile.x, tile.y).map_err(|e| {
+                TileFetchError::Invalid(format!("tile {}/{}/{}: {e}", tile.z, tile.x, tile.y))
+            })?,
+            None => Vec::new(),
+        };
+        // Asked before the write lock, which the caller's own locks never
+        // nest inside.
+        let mut keep = (budget.keep)();
+        keep.push(tile);
+        let _writes = tile_writes();
+        if let Some((_, empty)) = self.cached_tile(name, tile).map_err(retryable)? {
+            return Ok(stored(TileFetched::Cached { empty }));
+        }
+        #[cfg(test)]
+        test_hooks::fire(self.id(), "tile_insert:locked");
+        let status = if bytes.is_some() { 200 } else { 404 };
+        self.insert_tile_locked(name, tile, &features, status)
+            .map_err(retryable)?;
+        #[cfg(test)]
+        test_hooks::fire(self.id(), "tile_insert:committed");
+        let evicted = self
+            .evict_tiles_locked(name, budget.max_rows, &keep)
+            .map_err(retryable)?;
+        Ok(TileStored {
+            fetched: match bytes {
+                Some(_) => TileFetched::Inserted(features.len()),
+                None => TileFetched::Empty,
+            },
+            evicted,
+        })
+    }
+
+    /// The geometry version of a cached tile and whether it is empty.
+    fn cached_tile(&self, name: &str, tile: TileCoord) -> Result<Option<(u8, bool)>, DataError> {
+        let fetched = quote_ident(&format!("{name}_fetched"));
+        self.run(|conn| {
+            let mut statement = conn.prepare(&format!(
+                "SELECT coalesce(geometry_version, 0), status FROM {fetched} WHERE z=? AND x=? AND y=?"
+            ))?;
+            let mut rows = statement.query(duckdb::params![tile.z, tile.x, tile.y])?;
+            match rows.next()? {
+                Some(row) => Ok(Some((row.get(0)?, row.get::<_, i16>(1)? == 404))),
+                None => Ok(None),
+            }
+        })
+    }
+
+    #[cfg(test)]
     fn insert_tile(
+        &self,
+        name: &str,
+        tile: TileCoord,
+        features: &[TileFeature],
+        status: i16,
+    ) -> Result<(), DataError> {
+        let _writes = tile_writes();
+        self.insert_tile_locked(name, tile, features, status)
+    }
+
+    /// One tile's features and its `_fetched` row, in one transaction, so
+    /// a reader on another connection sees all of the tile or none of it.
+    /// The caller holds [`TILE_WRITES`].
+    fn insert_tile_locked(
         &self,
         name: &str,
         tile: TileCoord,
@@ -604,7 +1060,7 @@ impl Database {
                 appender.flush()?;
             }
             conn.execute_batch(&format!("INSERT INTO {t} SELECT z,x,y,source_layer,fid,ST_GeomFromWKB(wkb),properties::JSON FROM __carto_tile_insert; DROP TABLE __carto_tile_insert;"))?;
-            conn.execute(&format!("INSERT INTO {fetched} VALUES (?, ?, ?, current_timestamp, ?, 1)"), duckdb::params![tile.z, tile.x, tile.y, status])?;
+            conn.execute(&format!("INSERT INTO {fetched} (z, x, y, fetched_at, status, geometry_version) VALUES (?, ?, ?, current_timestamp, ?, {TILE_GEOMETRY_VERSION})"), duckdb::params![tile.z, tile.x, tile.y, status])?;
             conn.execute_batch("COMMIT;")
         });
         if result.is_err() {
@@ -616,6 +1072,7 @@ impl Database {
 
     /// Upgrade previously visited tiles offline, preserving feature IDs,
     /// attributes and the negative cache while making their edges projectable.
+    /// The caller holds [`TILE_WRITES`].
     fn prepare_cached_tile(&self, name: &str, tile: TileCoord) -> Result<(), DataError> {
         let t = quote_ident(name);
         let fetched = quote_ident(&format!("{name}_fetched"));
@@ -641,7 +1098,7 @@ impl Database {
                 appender.flush()?;
             }
             conn.execute_batch(&format!("UPDATE {t} SET geom=ST_GeomFromWKB(p.wkb) FROM __carto_tile_prepared p WHERE {t}.fid=p.fid; DROP TABLE __carto_tile_prepared;"))?;
-            conn.execute(&format!("UPDATE {fetched} SET geometry_version=1 WHERE z=? AND x=? AND y=?"),duckdb::params![tile.z,tile.x,tile.y])?;
+            conn.execute(&format!("UPDATE {fetched} SET geometry_version={TILE_GEOMETRY_VERSION} WHERE z=? AND x=? AND y=?"),duckdb::params![tile.z,tile.x,tile.y])?;
             conn.execute_batch("COMMIT;")
         });
         if result.is_err() {
@@ -649,6 +1106,126 @@ impl Database {
             self.recover();
         }
         result
+    }
+
+    /// Of `tiles`, how many are cached (`.0`, empty ones included) and how
+    /// many of those are genuinely empty (`.1`, the 404/204 negative cache).
+    /// A tile that failed is in neither: it was never stored.
+    pub fn tile_cache_counts(
+        &self,
+        name: &str,
+        tiles: &[TileCoord],
+    ) -> Result<(u32, u32), DataError> {
+        let cached = self.cached_tiles(name, tiles)?;
+        let empty = cached.values().filter(|t| t.empty).count();
+        Ok((cached.len() as u32, empty as u32))
+    }
+
+    /// Which of `tiles` are cached, each with whether it is genuinely empty
+    /// and whether its geometry is prepared (`TILE_GEOMETRY_VERSION`); one
+    /// read, so the answer is one consistent snapshot.
+    pub fn cached_tiles(
+        &self,
+        name: &str,
+        tiles: &[TileCoord],
+    ) -> Result<std::collections::HashMap<TileCoord, CachedTile>, DataError> {
+        check_table_name(name)?;
+        if tiles.is_empty() {
+            return Ok(Default::default());
+        }
+        let fetched = quote_ident(&format!("{name}_fetched"));
+        let list = coord_list(tiles);
+        self.run(|conn| {
+            let mut statement = conn.prepare(&format!(
+                "SELECT z, x, y, status, coalesce(geometry_version, 0) FROM {fetched} \
+                 WHERE (z, x, y) IN (VALUES {list})"
+            ))?;
+            statement
+                .query_map([], |row| {
+                    let status: i16 = row.get(3)?;
+                    let version: u8 = row.get(4)?;
+                    Ok((
+                        TileCoord {
+                            z: row.get(0)?,
+                            x: row.get(1)?,
+                            y: row.get(2)?,
+                        },
+                        CachedTile {
+                            empty: status == 404,
+                            prepared: version >= TILE_GEOMETRY_VERSION,
+                        },
+                    ))
+                })?
+                .collect()
+        })
+    }
+
+    /// The whole cache table's [`TileCacheTotals`]. Reads only: it changes
+    /// no schema and takes no lock, so `tile.status.describe` never waits
+    /// for a Save. A cache table not made yet is empty; a `_fetched` table
+    /// from before `pinned` (#272) has no pinned tile.
+    pub fn tile_cache_totals(&self, name: &str) -> Result<TileCacheTotals, DataError> {
+        check_table_name(name)?;
+        let schema = self.tile_schema_state(name)?;
+        if !schema.fetched {
+            return Ok(TileCacheTotals::default());
+        }
+        let fetched = quote_ident(&format!("{name}_fetched"));
+        let rows = if schema.table {
+            format!("(SELECT count(*) FROM {})::BIGINT", quote_ident(name))
+        } else {
+            "0::BIGINT".to_string()
+        };
+        let pinned = if schema.pinned {
+            "(count(*) FILTER (WHERE coalesce(pinned, false)))::UBIGINT"
+        } else {
+            "0::UBIGINT"
+        };
+        self.run(|conn| {
+            conn.query_row(
+                &format!(
+                    "SELECT count(*)::UBIGINT, (count(*) FILTER (WHERE status = 404))::UBIGINT, \
+                     {rows}, {pinned} FROM {fetched}"
+                ),
+                [],
+                |row| {
+                    Ok(TileCacheTotals {
+                        tiles: row.get(0)?,
+                        empty_tiles: row.get(1)?,
+                        rows: row.get(2)?,
+                        pinned_tiles: row.get(3)?,
+                    })
+                },
+            )
+        })
+    }
+
+    /// Mark cached `tiles` pinned (or not): routine eviction never removes a
+    /// pinned tile. The hook for prepared offline coverage (#273, Prepare
+    /// Offline); a visited tile is never pinned by visiting it. Returns how
+    /// many cached tiles changed; a tile not cached is left out.
+    pub fn pin_tiles(
+        &self,
+        name: &str,
+        tiles: &[TileCoord],
+        pinned: bool,
+    ) -> Result<usize, DataError> {
+        self.tile_table(name)?;
+        if tiles.is_empty() {
+            return Ok(0);
+        }
+        let fetched = quote_ident(&format!("{name}_fetched"));
+        let list = coord_list(tiles);
+        let _writes = tile_writes();
+        self.run(|conn| {
+            conn.execute(
+                &format!(
+                    "UPDATE {fetched} SET pinned = ? \
+                     WHERE (z, x, y) IN (VALUES {list}) AND coalesce(pinned, false) <> ?"
+                ),
+                duckdb::params![pinned, pinned],
+            )
+        })
     }
 
     /// Describe one source layer, excluding unrelated layers in the shared cache.
@@ -667,18 +1244,50 @@ impl Database {
         })
     }
 
+    #[cfg(test)]
     fn evict_tiles(&self, name: &str, max_rows: usize) -> Result<(), DataError> {
+        let _writes = tile_writes();
+        self.evict_tiles_locked(name, max_rows, &[]).map(drop)
+    }
+
+    /// Remove the oldest unpinned tiles not in `keep` until the table holds
+    /// at most `max_rows` features, and say which went. Pinned tiles and
+    /// `keep` (the views being drawn) are never removed, even when they
+    /// alone hold more: evicting a tile a view still shows would only have
+    /// it fetched again, and again. The caller holds [`TILE_WRITES`].
+    fn evict_tiles_locked(
+        &self,
+        name: &str,
+        max_rows: usize,
+        keep: &[TileCoord],
+    ) -> Result<Vec<TileCoord>, DataError> {
         let t = quote_ident(name);
         let fetched = quote_ident(&format!("{name}_fetched"));
+        let kept = if keep.is_empty() {
+            String::new()
+        } else {
+            format!(" AND (z, x, y) NOT IN (VALUES {})", coord_list(keep))
+        };
+        let mut evicted = Vec::new();
         let result = self.run(|conn| {
             let mut count: i64 =
                 conn.query_row(&format!("SELECT count(*) FROM {t}"), [], |row| row.get(0))?;
             while count > max_rows as i64 {
-                let coord: (u8, u32, u32) = conn.query_row(
-                    &format!("SELECT z,x,y FROM {fetched} ORDER BY fetched_at,z,x,y LIMIT 1"),
-                    [],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )?;
+                let coord: Option<(u8, u32, u32)> = conn
+                    .query_row(
+                        &format!(
+                            "SELECT z,x,y FROM {fetched} WHERE NOT coalesce(pinned, false){kept} \
+                             ORDER BY fetched_at, z, x, y LIMIT 1"
+                        ),
+                        [],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .map(Some)
+                    .or_else(|e| match e {
+                        duckdb::Error::QueryReturnedNoRows => Ok(None),
+                        e => Err(e),
+                    })?;
+                let Some(coord) = coord else { break };
                 conn.execute_batch("BEGIN;")?;
                 let removed = conn.execute(
                     &format!("DELETE FROM {t} WHERE z=? AND x=? AND y=?"),
@@ -689,6 +1298,11 @@ impl Database {
                     duckdb::params![coord.0, coord.1, coord.2],
                 )?;
                 conn.execute_batch("COMMIT;")?;
+                evicted.push(TileCoord {
+                    z: coord.0,
+                    x: coord.1,
+                    y: coord.2,
+                });
                 count -= removed as i64;
             }
             Ok(())
@@ -697,7 +1311,7 @@ impl Database {
             let _ = self.conn().execute_batch("ROLLBACK;");
             self.recover();
         }
-        result
+        result.map(|()| evicted)
     }
 }
 
@@ -1125,5 +1739,581 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(again, ids);
+    }
+
+    fn fetched_rows(db: &Database, name: &str) -> Vec<(u8, u32, u32, i16)> {
+        let fetched = quote_ident(&format!("{name}_fetched"));
+        db.conn()
+            .prepare(&format!(
+                "SELECT z, x, y, status FROM {fetched} ORDER BY z, x, y"
+            ))
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    /// Reported locations lose user information, query and fragment; a
+    /// template keeps its placeholders and a local path is unchanged.
+    #[test]
+    fn redacted_url_drops_userinfo_query_and_fragment() {
+        for (given, shown) in [
+            (
+                "https://user:pa%40ss@tiles.example/{z}/{x}/{y}.pbf?key=k#f",
+                "https://tiles.example/{z}/{x}/{y}.pbf",
+            ),
+            (
+                "https://token@{s}.tiles.example:8443/{z}/{x}/{-y}.pbf",
+                "https://{s}.tiles.example:8443/{z}/{x}/{-y}.pbf",
+            ),
+            (
+                "https://bucket.s3.example/a.pmtiles?X-Amz-Signature=sig",
+                "https://bucket.s3.example/a.pmtiles",
+            ),
+            ("https://host?key=k", "https://host"),
+            ("/Users/me/maps/a.pmtiles", "/Users/me/maps/a.pmtiles"),
+        ] {
+            assert_eq!(redacted_url(given), shown, "{given}");
+        }
+        let location = "https://u:pw@bucket.example/a.pmtiles?X-Amz-Signature=sig";
+        let gdal = format!(
+            "PMTiles: could not open remote archive: HTTP response code on \
+             /vsicurl?empty_dir=yes&url={}: 403; redirected to \
+             \"https://cdn.example/a.pmtiles?token=t2\"",
+            percent_encoded(location)
+        );
+        let shown = redacted_message(&gdal, location);
+        for secret in ["pw", "sig", "t2", "Signature", "%3F"] {
+            assert!(!shown.contains(secret), "{secret} in {shown}");
+        }
+        assert!(
+            shown.contains("https://bucket.example/a.pmtiles: 403"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("\"https://cdn.example/a.pmtiles\""),
+            "{shown}"
+        );
+        assert_eq!(
+            redacted_message(&format!("HTTP response code on {location}: 404"), location),
+            "HTTP response code on https://bucket.example/a.pmtiles: 404"
+        );
+        assert!(transient_network_error(
+            "HTTP response code on https://h/a: 503"
+        ));
+        assert!(transient_network_error(
+            "could not open: HTTP response code: 502"
+        ));
+        assert!(!transient_network_error(
+            "HTTP response code: 403 - Failure writing output to destination, passed 27"
+        ));
+        assert!(!transient_network_error(
+            "HTTP response code on https://h:8443/a: 404"
+        ));
+        assert!(transient_network_error(
+            "HTTP response code on https://h/a: 429"
+        ));
+        assert!(!transient_network_error(
+            "HTTP response code on https://h/a: 404"
+        ));
+        assert!(!transient_network_error(
+            "HTTP response code on https://h/a: 403"
+        ));
+        assert!(transient_network_error(
+            "Operation timed out after 30000 ms"
+        ));
+        assert!(!transient_network_error(
+            "PMTiles: expected a version 3 archive header"
+        ));
+    }
+
+    /// A template with user information is refused when the layer is added
+    /// (`TileUrl::validate`, with the credential policy as the remedy), and
+    /// so is a fetcher for one a package saved before that refusal still
+    /// holds; the HTTP client refuses such a URL too. Nothing is sent, and
+    /// no message carries the password, the user or the query.
+    #[test]
+    fn a_userinfo_template_fails_without_its_secret() {
+        use carto_testkit::catalog::server::FaultServer;
+        let server = FaultServer::start();
+        let template = server
+            .url("/{z}/{x}/{y}.pbf?key=k")
+            .replace("http://", "http://user:hunter2@");
+        let refused = TileUrl::Xyz(template.clone()).validate().unwrap_err();
+        assert!(
+            refused.contains("user information") && refused.contains("credentials"),
+            "{refused}"
+        );
+        let Err(error) = XyzFetcher::new(&template) else {
+            panic!("a fetcher for a userinfo template")
+        };
+        let mut reasons = vec![refused, error.to_string()];
+        let url = template.replace("{z}/{x}/{y}", "0/0/0");
+        let http = crate::http::fetch_cacheable(
+            &crate::http::HttpRequest {
+                url: &url,
+                range: None,
+                if_match: None,
+                bearer: None,
+                limit: MAX_TILE_BYTES,
+                timeout: TILE_TIMEOUT,
+            },
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(http, crate::http::HttpError::InvalidUrl(_)),
+            "{http:?}"
+        );
+        reasons.push(http.to_string());
+        for reason in &reasons {
+            assert!(
+                !reason.contains("hunter2")
+                    && !reason.contains("user:")
+                    && !reason.contains("key=k"),
+                "{reason}"
+            );
+        }
+        assert!(server.requests().is_empty(), "nothing was sent");
+    }
+
+    /// A remote PMTiles archive that answers 403 (an expired presigned
+    /// URL) is invalid, not retried, and its reason carries neither the
+    /// signature nor the user information; a 503 is retryable, also
+    /// redacted. A missing local archive and a raster archive are invalid.
+    #[test]
+    fn pmtiles_failures_are_classified_and_redacted() {
+        use crate::pmtiles::{TileType, test_archives::archive};
+        use carto_testkit::catalog::server::{Fault, FaultServer};
+        let server = FaultServer::start();
+        let route = "/a.pmtiles?X-Amz-Signature=s3cr3t";
+        for (round, expected_retryable) in [(1, false), (2, true)] {
+            // A new location each round: GDAL keeps what it learnt of one.
+            let location = server
+                .url(&format!("{route}&round={round}"))
+                .replace("http://", "http://u:pw@");
+            server.script(
+                &format!("{route}&round={round}"),
+                vec![Fault::Status {
+                    code: if round == 1 { 403 } else { 503 },
+                    body: vec![],
+                    headers: vec![],
+                }],
+            );
+            let error = PmtilesFetcher::new(&location)
+                .unwrap()
+                .try_fetch(0, 0, 0)
+                .unwrap_err();
+            let reason = error.to_string();
+            assert_eq!(error.is_retryable(), expected_retryable, "{error:?}");
+            let code = if round == 1 { "403" } else { "503" };
+            assert!(reason.contains(code), "GDAL's own reason: {reason}");
+            for secret in ["s3cr3t", "Signature", "pw@", "round="] {
+                assert!(!reason.contains(secret), "{secret} in {reason}");
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.pmtiles");
+        let error = PmtilesFetcher::new(&missing.to_string_lossy())
+            .unwrap()
+            .try_fetch(0, 0, 0)
+            .unwrap_err();
+        assert!(matches!(error, TileFetchError::Invalid(_)), "{error:?}");
+        let raster = dir.path().join("raster.pmtiles");
+        std::fs::write(
+            &raster,
+            archive(
+                TileType::Png,
+                &[(0, 0, 0, vec![1, 2, 3])],
+                serde_json::json!({}),
+            ),
+        )
+        .unwrap();
+        let error = PmtilesFetcher::new(&raster.to_string_lossy())
+            .unwrap()
+            .try_fetch(0, 0, 0)
+            .unwrap_err();
+        assert!(
+            matches!(&error, TileFetchError::Invalid(m) if m.contains("raster")),
+            "{error:?}"
+        );
+    }
+
+    /// An oversized body is invalid: the same body would come back.
+    #[test]
+    fn an_oversized_tile_is_invalid() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Resource};
+        let server = FaultServer::start();
+        server.script(
+            "/0/0/0.pbf",
+            vec![Fault::Ok(Resource::new(
+                vec![0; MAX_TILE_BYTES + 1],
+                "\"big\"",
+                "application/x-protobuf",
+            ))],
+        );
+        let error = XyzFetcher::new(&server.url("/{z}/{x}/{y}.pbf"))
+            .unwrap()
+            .try_fetch(0, 0, 0)
+            .unwrap_err();
+        assert!(
+            matches!(&error, TileFetchError::Invalid(m) if m.contains("exceeds 64 MiB")),
+            "{error:?}"
+        );
+    }
+
+    fn mvt_resource() -> carto_testkit::catalog::server::Resource {
+        carto_testkit::catalog::server::Resource::new(
+            test_tiles::mvt(),
+            "\"t1\"",
+            "application/x-protobuf",
+        )
+    }
+
+    /// A 500, a 429, a malformed payload and a 403 leave no `_fetched` row
+    /// (#272): a failure is never remembered as an empty tile, and the next
+    /// request for the tile asks again and stores what it gets. Only a
+    /// genuine 404 is the negative cache.
+    #[test]
+    fn http_500_and_malformed_tiles_are_not_cached_as_empty() {
+        use carto_testkit::catalog::server::{Fault, FaultServer};
+        let Some(db) = db() else { return };
+        let server = FaultServer::start();
+        let template = server.url("/{z}/{x}/{y}.pbf?key=secret");
+        let name = TileUrl::Xyz(template.clone()).table_name();
+        db.tile_table(&name).unwrap();
+        let fetcher = XyzFetcher::new(&template).unwrap();
+        let tile = TileCoord::new(1, 0, 0).unwrap();
+        server.script(
+            "/1/0/0.pbf?key=secret",
+            vec![
+                Fault::Status {
+                    code: 500,
+                    body: b"oops".to_vec(),
+                    headers: vec![],
+                },
+                Fault::RateLimited { retry_after_s: 3 },
+                Fault::Malformed {
+                    mime: "application/x-protobuf",
+                    body: b"<html>not a tile</html>".to_vec(),
+                },
+                Fault::Status {
+                    code: 403,
+                    body: vec![],
+                    headers: vec![],
+                },
+                Fault::Ok(mvt_resource()),
+            ],
+        );
+        let retryable = db.fetch_tile(&name, tile, &fetcher).unwrap_err();
+        assert!(
+            matches!(&retryable, TileFetchError::Retryable(m) if m.ends_with("/1/0/0.pbf: HTTP 500") && !m.contains("secret")),
+            "{retryable:?}"
+        );
+        let limited = db.fetch_tile(&name, tile, &fetcher).unwrap_err();
+        assert!(
+            matches!(&limited, TileFetchError::RetryAfter { reason, after }
+                if reason.contains("HTTP 429") && *after == Duration::from_secs(3)),
+            "{limited:?}"
+        );
+        assert!(limited.is_retryable());
+        let malformed = db.fetch_tile(&name, tile, &fetcher).unwrap_err();
+        assert!(
+            matches!(&malformed, TileFetchError::Invalid(m) if m.contains("invalid MVT")),
+            "{malformed:?}"
+        );
+        let forbidden = db.fetch_tile(&name, tile, &fetcher).unwrap_err();
+        assert!(
+            matches!(&forbidden, TileFetchError::Invalid(m) if m.contains("HTTP 403")),
+            "{forbidden:?}"
+        );
+        assert!(fetched_rows(&db, &name).is_empty(), "no negative cache");
+        assert_eq!(db.row_count(&name).unwrap(), 0);
+        assert_eq!(db.tile_cache_counts(&name, &[tile]).unwrap(), (0, 0));
+        assert_eq!(
+            db.fetch_tile(&name, tile, &fetcher).unwrap(),
+            TileFetched::Inserted(2)
+        );
+        assert_eq!(fetched_rows(&db, &name), [(1, 0, 0, 200)]);
+        let asked = server.requests_for("/1/0/0.pbf?key=secret");
+        assert_eq!(asked.len(), 5);
+        // Every tile request names the app and lets a CDN answer from its
+        // cache, as public tile hosts ask.
+        for request in &asked {
+            assert_eq!(
+                request.headers.get("user-agent").map(String::as_str),
+                Some(crate::http::USER_AGENT),
+                "{:?}",
+                request.headers
+            );
+            assert!(
+                request
+                    .headers
+                    .get("user-agent")
+                    .unwrap()
+                    .starts_with("BetterCartography/")
+            );
+            assert!(
+                !request.headers.contains_key("cache-control"),
+                "{:?}",
+                request.headers
+            );
+        }
+        // A genuine 404 is stored, and is the only empty tile.
+        let missing = TileCoord::new(1, 1, 0).unwrap();
+        assert_eq!(
+            db.fetch_tile(&name, missing, &fetcher).unwrap(),
+            TileFetched::Empty
+        );
+        assert_eq!(
+            db.tile_cache_counts(&name, &[tile, missing]).unwrap(),
+            (2, 1)
+        );
+        assert_eq!(
+            db.fetch_tile(&name, missing, &fetcher).unwrap(),
+            TileFetched::Cached { empty: true }
+        );
+        assert_eq!(server.requests_for("/1/1/0.pbf?key=secret").len(), 1);
+        // ensure_tiles reports the first failure and stores nothing for it.
+        server.script(
+            "/1/0/1.pbf?key=secret",
+            vec![Fault::Status {
+                code: 503,
+                body: vec![],
+                headers: vec![],
+            }],
+        );
+        let error = db
+            .ensure_tiles(&name, &[TileCoord::new(1, 0, 1).unwrap()], &fetcher)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("HTTP 503"), "{error}");
+        assert_eq!(fetched_rows(&db, &name).len(), 2);
+    }
+
+    /// Eviction removes the oldest tiles but never a pinned one, even when
+    /// the pinned tiles alone are over the budget (#272); unpinning makes a
+    /// tile evictable again. Pinning reports only the cached tiles it changed.
+    #[test]
+    fn pinned_tiles_survive_eviction() {
+        let Some(db) = db() else { return };
+        let name = "__carto_tiles_0badcafe";
+        db.tile_table(name).unwrap();
+        let features = decode_mvt(&test_tiles::mvt(), 2, 0, 0).unwrap();
+        let tiles: Vec<TileCoord> = (0..4).map(|x| TileCoord::new(2, x, 0).unwrap()).collect();
+        for tile in &tiles {
+            let features = decode_mvt(&test_tiles::mvt(), tile.z, tile.x, tile.y).unwrap();
+            db.insert_tile(name, *tile, &features, 200).unwrap();
+        }
+        assert_eq!(features.len(), 2);
+        let not_cached = TileCoord::new(2, 3, 3).unwrap();
+        assert_eq!(
+            db.pin_tiles(name, &[tiles[0], tiles[1], not_cached], true)
+                .unwrap(),
+            2
+        );
+        assert_eq!(db.pin_tiles(name, &[tiles[0]], true).unwrap(), 0);
+        assert_eq!(
+            db.tile_cache_totals(name).unwrap(),
+            TileCacheTotals {
+                tiles: 4,
+                empty_tiles: 0,
+                rows: 8,
+                pinned_tiles: 2,
+            }
+        );
+        db.evict_tiles(name, 1).unwrap();
+        assert_eq!(
+            db.tile_cache_counts(name, &tiles).unwrap(),
+            (2, 0),
+            "both unpinned tiles went, the pinned ones stayed over budget"
+        );
+        assert_eq!(db.cached_tiles(name, &tiles).unwrap().len(), 2);
+        assert!(
+            db.cached_tiles(name, &tiles[..2])
+                .unwrap()
+                .values()
+                .all(|t| t.prepared && !t.empty)
+        );
+        assert_eq!(db.pin_tiles(name, &[tiles[1]], false).unwrap(), 1);
+        db.evict_tiles(name, 2).unwrap();
+        assert_eq!(db.tile_cache_counts(name, &tiles[..1]).unwrap(), (1, 0));
+        assert_eq!(db.tile_cache_counts(name, &tiles[1..2]).unwrap(), (0, 0));
+        assert_eq!(db.tile_cache_totals(name).unwrap().pinned_tiles, 1);
+    }
+
+    /// The columns of `table`, from the catalog.
+    fn columns(db: &Database, table: &str) -> Vec<(String, String)> {
+        db.describe(table)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.name, c.data_type))
+            .collect()
+    }
+
+    /// `tile_cache_totals` (what `tile.status.describe` reads) on a package
+    /// cached before #272, whose `_fetched` has no `pinned` column, reads
+    /// the totals with every tile unpinned and changes no schema; on a tile
+    /// set never cached it reports nothing and creates no table.
+    #[test]
+    fn tile_cache_totals_on_a_pre_272_cache_changes_no_schema() {
+        let Some(db) = db() else { return };
+        let name = "__carto_tiles_01d0cac4";
+        db.execute_batch(&format!(
+            "CREATE TABLE \"{name}\" (z INTEGER, x INTEGER, y INTEGER, source_layer VARCHAR, fid BIGINT, geom GEOMETRY('EPSG:3857'), properties JSON);
+             CREATE INDEX \"{name}_geom_idx\" ON \"{name}\" USING RTREE (geom);
+             CREATE TABLE \"{name}_fetched\" (z INTEGER, x INTEGER, y INTEGER, fetched_at TIMESTAMP, status SMALLINT, PRIMARY KEY (z, x, y));
+             ALTER TABLE \"{name}_fetched\" ADD COLUMN geometry_version UTINYINT DEFAULT 0;
+             INSERT INTO \"{name}\" VALUES (0, 0, 0, 'water', 1, ST_Point(0, 0)::GEOMETRY('EPSG:3857'), '{{}}');
+             INSERT INTO \"{name}_fetched\" VALUES (0, 0, 0, current_timestamp, 200, 1), (1, 0, 0, current_timestamp, 404, 1);"
+        ))
+        .unwrap();
+        let before = (columns(&db, name), columns(&db, &format!("{name}_fetched")));
+        assert!(!before.1.iter().any(|(c, _)| c == "pinned"));
+        assert_eq!(
+            db.tile_cache_totals(name).unwrap(),
+            TileCacheTotals {
+                tiles: 2,
+                empty_tiles: 1,
+                rows: 1,
+                pinned_tiles: 0,
+            }
+        );
+        let after = (columns(&db, name), columns(&db, &format!("{name}_fetched")));
+        assert_eq!(after, before, "no schema change");
+        let never = "__carto_tiles_00000000";
+        assert_eq!(
+            db.tile_cache_totals(never).unwrap(),
+            TileCacheTotals::default()
+        );
+        assert!(columns(&db, &format!("{never}_fetched")).is_empty());
+        // A write path brings it up to date.
+        db.tile_table(name).unwrap();
+        assert!(
+            columns(&db, &format!("{name}_fetched"))
+                .iter()
+                .any(|(c, _)| c == "pinned")
+        );
+    }
+
+    /// While a Save holds the tile write lock (`copy_to_file` takes it for
+    /// the whole copy), the read and inspect paths do not wait for it:
+    /// `tile_table` of a current schema, `tile_cache_totals`,
+    /// `cached_tiles` and `tile_schema` all return. Done on another thread,
+    /// so a regression fails at the hang guard instead of deadlocking.
+    #[test]
+    fn tile_reads_do_not_wait_for_the_write_lock() {
+        let Some(db) = db() else { return };
+        let name = "__carto_tiles_5a7e5a7e";
+        db.tile_table(name).unwrap();
+        let reader = db.try_clone().unwrap();
+        let _save = tile_writes();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let tile = TileCoord::new(0, 0, 0).unwrap();
+            let result = (|| -> Result<(), DataError> {
+                reader.tile_table(name)?;
+                reader.tile_cache_totals(name)?;
+                reader.cached_tiles(name, &[tile])?;
+                reader.tile_schema(name, "water")?;
+                Ok(())
+            })();
+            let _ = tx.send(result.map_err(|e| e.to_string()));
+        });
+        let result = rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the reads waited for the write lock");
+        result.unwrap();
+    }
+
+    /// A Save (database copy) that arrives while a tile is being inserted
+    /// waits for that insert and copies the whole tile (#272): the copy
+    /// takes the tile write lock, which the insert holds from its check to
+    /// its commit. Ordered by marks, not by time: the copy is started from
+    /// the insert's own hook, inside the lock, and must not reach its own
+    /// lock before the insert committed.
+    #[test]
+    fn copy_to_file_waits_for_a_tile_insert() {
+        use carto_testkit::catalog::server::Sequencer;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("live.duckdb")).unwrap();
+        let name = "__carto_tiles_c0ffee00";
+        db.tile_table(name).unwrap();
+        let seq = Sequencer::new();
+        let copy_db = db.try_clone().unwrap();
+        let copy_path = dir.path().join("saved.duckdb");
+        let (copy_seq, target) = (seq.clone(), copy_path.clone());
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let copier: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::default();
+        let handle = copier.clone();
+        test_hooks::on(
+            db.id(),
+            "tile_insert:locked",
+            Box::new(move || {
+                copy_seq.mark("insert:locked");
+                let s = copy_seq.clone();
+                let thread = std::thread::spawn(move || {
+                    copy_db.copy_to_file(&target).unwrap();
+                    s.mark("copy:done");
+                });
+                *handle.lock().unwrap() = Some(thread);
+                // The copier is running and about to ask for the lock this
+                // thread holds.
+                started.recv().unwrap();
+            }),
+        );
+        let s = seq.clone();
+        test_hooks::on(
+            db.id(),
+            "copy:before_tile_lock",
+            Box::new(move || {
+                s.mark("copy:asks");
+                started_tx.send(()).unwrap();
+            }),
+        );
+        let s = seq.clone();
+        test_hooks::on(
+            db.id(),
+            "copy:tile_lock",
+            Box::new(move || {
+                s.mark("copy:locked");
+            }),
+        );
+        let s = seq.clone();
+        test_hooks::on(
+            db.id(),
+            "tile_insert:committed",
+            Box::new(move || {
+                s.mark("insert:committed");
+            }),
+        );
+        struct Fixed;
+        impl TileFetcher for Fixed {
+            fn fetch(&self, _: u8, _: u32, _: u32) -> Result<Option<Vec<u8>>, DataError> {
+                Ok(Some(test_tiles::mvt()))
+            }
+        }
+        let tile = TileCoord::new(0, 0, 0).unwrap();
+        assert_eq!(
+            db.fetch_tile(name, tile, &Fixed).unwrap(),
+            TileFetched::Inserted(2)
+        );
+        let thread = copier.lock().unwrap().take().expect("the copy started");
+        thread.join().unwrap();
+        let order: Vec<String> = seq.marks().into_iter().map(|(_, l)| l).collect();
+        assert_eq!(
+            order,
+            [
+                "insert:locked",
+                "copy:asks",
+                "insert:committed",
+                "copy:locked",
+                "copy:done"
+            ]
+        );
+        let saved = Database::open(&copy_path).unwrap();
+        assert_eq!(saved.row_count(name).unwrap(), 2, "the whole tile");
+        assert_eq!(fetched_rows(&saved, name), [(0, 0, 0, 200)]);
     }
 }

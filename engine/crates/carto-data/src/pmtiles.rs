@@ -80,7 +80,11 @@ impl Drop for VsiFile {
         }
     }
 }
-pub struct VsiRangeSource(Mutex<VsiFile>);
+pub struct VsiRangeSource {
+    file: Mutex<VsiFile>,
+    /// The archive URL, to redact from GDAL's messages.
+    url: String,
+}
 impl VsiRangeSource {
     pub fn open(url: &str) -> Result<Self, DataError> {
         crate::raster::configure_gdal();
@@ -107,34 +111,72 @@ impl VsiRangeSource {
             .expect("percent-encoded URL");
         // SAFETY: path and mode remain valid for the call. The returned
         // handle is checked and owned by the mutex-protected wrapper.
-        let file = unsafe { gdal_sys::VSIFOpenExL(path.as_ptr(), c"rb".as_ptr(), 1) };
+        let file = unsafe {
+            VSIErrorReset();
+            gdal_sys::CPLErrorReset();
+            gdal_sys::VSIFOpenExL(path.as_ptr(), c"rb".as_ptr(), 1)
+        };
         if file.is_null() {
-            return Err(vsi_error("could not open remote archive"));
+            return Err(vsi_error("could not open remote archive", url));
         }
-        Ok(Self(Mutex::new(VsiFile(file))))
+        Ok(Self {
+            file: Mutex::new(VsiFile(file)),
+            url: url.to_string(),
+        })
     }
 }
 impl RangeSource for VsiRangeSource {
     fn read(&self, offset: u64, len: usize) -> Result<Vec<u8>, DataError> {
         checked_len(len)?;
         let mut bytes = vec![0; len];
-        let file = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: handle is live and exclusively locked; bytes has len
         // writable bytes, read with element size one. Seek uses SEEK_SET.
         unsafe {
+            VSIErrorReset();
+            gdal_sys::CPLErrorReset();
             if gdal_sys::VSIFSeekL(file.0, offset, 0) != 0 {
-                return Err(vsi_error("could not seek remote archive"));
+                return Err(vsi_error("could not seek remote archive", &self.url));
             }
             if gdal_sys::VSIFReadL(bytes.as_mut_ptr().cast(), 1, len, file.0) != len {
-                return Err(vsi_error("short read of remote archive"));
+                return Err(vsi_error("short read of remote archive", &self.url));
             }
         }
         Ok(bytes)
     }
 }
-fn vsi_error(context: &str) -> DataError {
-    // SAFETY: GDAL owns a NUL-terminated thread-local error string.
-    let message = unsafe { CStr::from_ptr(gdal_sys::CPLGetLastErrorMsg()) }.to_string_lossy();
+unsafe extern "C" {
+    // GDAL's VSI error state (cpl_vsi_error.h), which gdal-sys does not
+    // bind: `VSIFOpenExL(…, bSetError = TRUE)` and vsicurl's reads report an
+    // HTTP failure there ("HTTP response code on <url>: 403"), not through
+    // CPLError.
+    fn VSIGetLastErrorMsg() -> *const std::ffi::c_char;
+    fn VSIErrorReset();
+}
+
+/// GDAL's reason a remote archive could not be read, with `url`
+/// redacted (`crate::tiles::redacted_message`): vsicurl's messages name the
+/// URL it requested, query and user information included, and a presigned
+/// archive's query is a credential.
+fn vsi_error(context: &str, url: &str) -> DataError {
+    // SAFETY: GDAL owns NUL-terminated thread-local error strings; a null
+    // pointer is not dereferenced.
+    let read = |ptr: *const std::ffi::c_char| {
+        if ptr.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(ptr) }
+                .to_string_lossy()
+                .into_owned()
+        }
+    };
+    let vsi = read(unsafe { VSIGetLastErrorMsg() });
+    let message = if vsi.is_empty() {
+        read(unsafe { gdal_sys::CPLGetLastErrorMsg() })
+    } else {
+        vsi
+    };
+    let message = crate::tiles::redacted_message(&message, url);
     if message.is_empty() {
         invalid(format!("{context}; check the archive URL and HTTP access"))
     } else {
