@@ -51,7 +51,8 @@ struct AttributeTableView: View {
         // The engine's host context follows the table's selection (#323).
         .onChange(of: model.selection, initial: true) { _, _ in mirrorSelection() }
         .onChange(of: model.layerID) { _, _ in mirrorSelection() }
-        .onChange(of: model.rows.count) { _, _ in mirrorSelection() }
+        // A tile layer's host selection follows what its reads confirm.
+        .onChange(of: model.hostSelection) { _, _ in mirrorSelection() }
         .onDisappear {
             model.cancel()
             document.state.selectedFeatureLayerID = nil

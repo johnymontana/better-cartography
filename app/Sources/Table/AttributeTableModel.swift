@@ -63,6 +63,13 @@ final class AttributeTableModel {
     /// The layer's schema says it is a tile cache; known after its first
     /// describe, so a tile layer never reaches the imported-table reads.
     @ObservationIgnored private var tileLayer = false
+    /// Fids of `tileScope` that a read confirmed current: rows of a page
+    /// the engine served (it verifies the snapshot around every read) and
+    /// the selection a Refresh kept. Reset with the snapshot.
+    private var confirmedTileRows: Set<Int64> = []
+    /// The last read of `tileScope` succeeded; a refused (stale) read clears
+    /// it until a Refresh, so no fid of a stale snapshot reaches the host.
+    private var tileSnapshotHolds = false
     static let pageSize: UInt32 = 200
 
     init(reader: AttributeTableReader) { self.reader = reader }
@@ -98,10 +105,12 @@ final class AttributeTableModel {
     }
 
     /// The selection the host context may see: for a tile layer only fids
-    /// that are rows of the current snapshot, never a stale one.
+    /// the last read of the snapshot confirmed current, and none once a read
+    /// found the snapshot stale.
     var hostSelection: Set<Int64> {
         guard isTileLayer else { return selection }
-        return selection.intersection(rows.map(\.id))
+        guard tileSnapshotHolds else { return [] }
+        return selection.intersection(confirmedTileRows)
     }
 
     func show(layerID: String?) {
@@ -116,16 +125,22 @@ final class AttributeTableModel {
         columns = []
         tileScope = nil
         tileLayer = false
+        confirmedTileRows = []
+        tileSnapshotHolds = false
         newerTiles = 0
         refreshNote = nil
         reload()
     }
 
+    /// Read the rows again from the first page. A tile layer keeps its
+    /// snapshot, so its selection stays: the same fids are the same
+    /// features until a read finds the snapshot stale (a pan commit
+    /// reloads, and Refresh then still keeps the unchanged selection).
     func reload() {
         pageTask?.cancel()
         generation += 1
         rows = []
-        selection = []
+        if tileScope == nil { selection = [] }
         total = 0
         unfilteredTotal = 0
         loading = false
@@ -212,6 +227,8 @@ final class AttributeTableModel {
             switch result {
             case let .success((scope, page)):
                 tileScope = scope
+                tileSnapshotHolds = true
+                confirmedTileRows.formUnion(page.rows.map(\.featureId))
                 unfilteredTotal = page.scopeRows
                 newerTiles = page.newerTiles
                 if query.sort == nil && !sortOrder.isEmpty { sortOrder = [] }
@@ -220,6 +237,7 @@ final class AttributeTableModel {
                 total = page.total
                 rows.append(contentsOf: page.rows.map(AttributeRow.init(tile:)))
             case let .failure(failure):
+                tileSnapshotHolds = false
                 error = tableErrorMessage(failure)
             }
         }
@@ -265,6 +283,8 @@ final class AttributeTableModel {
             switch result {
             case let .success((scope, kept, dropped)):
                 tileScope = scope
+                confirmedTileRows = kept
+                tileSnapshotHolds = true
                 rows = []
                 total = 0
                 newerTiles = 0

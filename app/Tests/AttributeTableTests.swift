@@ -194,14 +194,15 @@ struct AttributeTableTests {
         }
     }
 
-    nonisolated private static func tilePage(_ snapshot: String, ids: [Int64], newer: UInt32 = 0) -> TileTablePage {
+    nonisolated private static func tilePage(_ snapshot: String, ids: [Int64], newer: UInt32 = 0,
+                                             total: Int64? = nil) -> TileTablePage {
         TileTablePage(snapshotId: snapshot,
                       columns: [TilePropertyColumn(key: "class", types: ["VARCHAR"], present: UInt64(ids.count))],
                       rows: ids.map {
                           TileTableRow(featureId: $0, z: 1, x: 0, y: 0, sourceId: $0 == ids.first ? "7" : nil,
                                        cells: [.text("lake")], propertiesJson: #"{"class":"lake"}"#)
                       },
-                      total: Int64(ids.count), scopeRows: Int64(ids.count), zoom: 1, snapshotTiles: 3,
+                      total: total ?? Int64(ids.count), scopeRows: total ?? Int64(ids.count), zoom: 1, snapshotTiles: 3,
                       newerTiles: newer)
     }
 
@@ -340,5 +341,88 @@ struct AttributeTableTests {
         #expect(model.rows.map(\.id) == [4, 5])
         #expect(model.error == nil)
         #expect(!model.offersTileRefresh)
+    }
+
+    /// A selection of more rows than one agent call takes (Select All after
+    /// paging past five pages) refreshes in one engine call each way: the
+    /// engine resolves any number for the app, so Refresh and Retry never
+    /// fail on the selection's size.
+    @Test func refreshKeepsASelectionOfMoreThanAThousandRows() async throws {
+        let ids = (1...1500).map(Int64.init)
+        let taken = OSAllocatedUnfairLock(initialState: 0)
+        let resolved = OSAllocatedUnfairLock(initialState: [Int]())
+        let tiles = TileTableReader(scope: { _, _ in
+            let n = taken.withLock { $0 += 1; return $0 }
+            return Self.scope(n == 1 ? "tts1:old" : "tts1:new")
+        }, page: { _, snapshot, query in
+            let start = Int(query.offset)
+            let end = min(start + Int(query.limit), ids.count)
+            return Self.tilePage(snapshot, ids: Array(ids[start..<end]),
+                                 newer: snapshot == "tts1:old" ? 1 : 0, total: Int64(ids.count))
+        }, checkFilter: { _, _, _ in nil }, resolve: { _, _, selected in
+            resolved.withLock { $0.append(selected.count) }
+            return TileSelectionInfo(current: selected, stale: [], action: nil, zoomed: false)
+        })
+        let model = AttributeTableModel(reader: AttributeTableReader(page: { _, _ in
+            TablePage(columns: [], rows: [], total: 0)
+        }, schema: Self.tileSchema, checkFilter: { _, _ in nil }, tiles: tiles))
+        model.show(layerID: "tiles")
+        try await settle { model.tileScope != nil && !model.rows.isEmpty && !model.loading }
+        while model.rows.count < ids.count {
+            let before = model.rows.count
+            model.loadNextPage()
+            try await settle { model.rows.count > before && !model.loading }
+        }
+        model.selection = Set(ids)
+        #expect(model.hostSelection.count == 1500)
+        model.refreshTiles()
+        try await settle { model.tileScope?.snapshotId == "tts1:new" && !model.rows.isEmpty && !model.loading }
+        #expect(model.error == nil)
+        #expect(resolved.withLock { $0 } == [1500, 1500])
+        #expect(model.selection.count == 1500)
+        #expect(model.refreshNote == nil)
+        #expect(!model.offersTileRefresh)
+    }
+
+    /// A pan commit reloads the table: a tile layer's snapshot and so its
+    /// selection stay, and Refresh still keeps the unchanged features. A
+    /// read that finds the snapshot stale withdraws the selection from the
+    /// host context until a Refresh confirms what is still current.
+    @Test func tileSelectionsSurviveReloadsAndLeaveTheHostWhenStale() async throws {
+        let taken = OSAllocatedUnfairLock(initialState: 0)
+        let stale = OSAllocatedUnfairLock(initialState: false)
+        let tiles = TileTableReader(scope: { _, _ in
+            let n = taken.withLock { $0 += 1; return $0 }
+            return Self.scope(n == 1 ? "tts1:old" : "tts1:new")
+        }, page: { _, snapshot, _ in
+            if snapshot == "tts1:old" && stale.withLock({ $0 }) {
+                throw EngineError.Failed(message: "tiles of this snapshot were evicted from the cache")
+            }
+            return Self.tilePage(snapshot, ids: snapshot == "tts1:old" ? [1, 2, 3] : [1, 3])
+        }, checkFilter: { _, _, _ in nil }, resolve: { _, _, ids in
+            // 2 left the cache.
+            TileSelectionInfo(current: ids.filter { $0 != 2 }, stale: ids.filter { $0 == 2 },
+                              action: nil, zoomed: false)
+        })
+        let model = AttributeTableModel(reader: AttributeTableReader(page: { _, _ in
+            TablePage(columns: [], rows: [], total: 0)
+        }, schema: Self.tileSchema, checkFilter: { _, _ in nil }, tiles: tiles))
+        model.show(layerID: "tiles")
+        try await settle { model.tileScope != nil && !model.rows.isEmpty && !model.loading }
+        model.selection = [1, 2]
+        model.reload()
+        try await settle { !model.rows.isEmpty && !model.loading }
+        #expect(model.selection == [1, 2], "the snapshot is unchanged")
+        #expect(model.hostSelection == [1, 2])
+        stale.withLock { $0 = true }
+        model.reload()
+        try await settle { model.error != nil && !model.loading }
+        #expect(model.selection == [1, 2])
+        #expect(model.hostSelection.isEmpty, "no fid of a stale snapshot reaches the host")
+        model.retry()
+        try await settle { model.tileScope?.snapshotId == "tts1:new" && !model.rows.isEmpty && !model.loading }
+        #expect(model.selection == [1])
+        #expect(model.hostSelection == [1])
+        #expect(model.refreshNote == "1 selected feature was dropped: it changed or left the cache.")
     }
 }
