@@ -19,6 +19,10 @@
 //! - URLs with user information or a scheme other than http(s) are refused
 //!   before anything is sent; a bearer token goes in a header only and is
 //!   never part of a diagnostic.
+//! - Every request identifies the app ([`USER_AGENT`]), as GDAL's requests
+//!   do (`GDAL_HTTP_USERAGENT`). Acquisition requests send
+//!   `Cache-Control: no-cache` so a validated range is never a stale copy;
+//!   [`fetch_cacheable`], for public tile hosts and their CDNs, does not.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -73,6 +77,9 @@ pub enum HttpError {
     #[error("{0}")]
     Transport(String),
 }
+
+/// Sent with every request; the same value GDAL's requests send.
+pub const USER_AGENT: &str = concat!("BetterCartography/", env!("CARGO_PKG_VERSION"));
 
 /// Most URL bytes accepted.
 const MAX_URL: usize = 64 * 1024;
@@ -208,7 +215,16 @@ fn header_value_ok(value: &str) -> bool {
 
 /// GET `request.url`; see the module documentation.
 pub fn fetch(request: &HttpRequest<'_>, cancel: &AtomicBool) -> Result<HttpResponse, HttpError> {
-    perform(request, cancel, false, true)
+    perform(request, cancel, false, true, true)
+}
+
+/// [`fetch`] without `Cache-Control: no-cache`: a map tile (#272) may come
+/// from a CDN's cache, as public tile hosts' usage policies expect.
+pub fn fetch_cacheable(
+    request: &HttpRequest<'_>,
+    cancel: &AtomicBool,
+) -> Result<HttpResponse, HttpError> {
+    perform(request, cancel, false, true, false)
 }
 
 /// Most redirects [`fetch_same_origin`] follows, as the shim's own cap.
@@ -236,6 +252,7 @@ pub fn fetch_same_origin(
             cancel,
             false,
             false,
+            true,
         )?;
         if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
             return Ok(response);
@@ -273,6 +290,7 @@ pub fn head(request: &HttpRequest<'_>, cancel: &AtomicBool) -> Result<HttpRespon
         cancel,
         true,
         true,
+        true,
     )
 }
 
@@ -281,12 +299,16 @@ fn perform(
     cancel: &AtomicBool,
     head: bool,
     follow: bool,
+    no_cache: bool,
 ) -> Result<HttpResponse, HttpError> {
     if cancel.load(Ordering::Acquire) {
         return Err(HttpError::Cancelled);
     }
     check_url(request.url)?;
-    let mut headers = String::from("Accept-Encoding: identity\r\nCache-Control: no-cache\r\n");
+    let mut headers = format!("Accept-Encoding: identity\r\nUser-Agent: {USER_AGENT}\r\n");
+    if no_cache {
+        headers.push_str("Cache-Control: no-cache\r\n");
+    }
     if let Some((first, last)) = request.range {
         if last < first {
             return Err(HttpError::InvalidUrl("an empty byte range".into()));
@@ -470,6 +492,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.status, 412);
+    }
+
+    /// Every request names the app; only an acquisition request (`fetch`)
+    /// asks past caches, a tile request (`fetch_cacheable`) does not.
+    #[test]
+    fn http_sends_the_user_agent_and_no_cache_only_when_asked() {
+        let (server, url) = served();
+        let never = AtomicBool::new(false);
+        assert_eq!(fetch(&get(&url), &never).unwrap().status, 200);
+        assert_eq!(fetch_cacheable(&get(&url), &never).unwrap().status, 200);
+        let logged = server.requests_for("/a.bin");
+        assert_eq!(logged.len(), 2);
+        for request in &logged {
+            assert_eq!(request.headers["user-agent"], USER_AGENT);
+            assert_eq!(request.headers["accept-encoding"], "identity");
+        }
+        assert_eq!(logged[0].headers["cache-control"], "no-cache");
+        assert!(!logged[1].headers.contains_key("cache-control"));
+        assert!(USER_AGENT.starts_with("BetterCartography/"));
     }
 
     #[test]

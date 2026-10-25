@@ -198,13 +198,15 @@ impl TileFetcher for XyzFetcher {
     /// Whole tiles use the engine's libcurl client (`crate::http`, #336):
     /// bounded, cancellable, and it reports the status of every response,
     /// so a 404 (no tile) is told from a 503 (try again). Reported URLs
-    /// carry no query, which may hold a key.
+    /// carry no query, which may hold a key. A tile request identifies the
+    /// app and allows a CDN's cached copy (`http::fetch_cacheable`), as
+    /// public tile hosts' usage policies ask.
     fn try_fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, TileFetchError> {
         use crate::http::{HttpError, HttpRequest};
         let tile = TileCoord::new(z, x, y).map_err(|e| TileFetchError::Invalid(e.to_string()))?;
         let url = self.url(tile);
         let shown = without_query(&url);
-        let response = crate::http::fetch(
+        let response = crate::http::fetch_cacheable(
             &HttpRequest {
                 url: &url,
                 range: None,
@@ -1508,7 +1510,30 @@ mod tests {
             TileFetched::Inserted(2)
         );
         assert_eq!(fetched_rows(&db, &name), [(1, 0, 0, 200)]);
-        assert_eq!(server.requests_for("/1/0/0.pbf?key=secret").len(), 5);
+        let asked = server.requests_for("/1/0/0.pbf?key=secret");
+        assert_eq!(asked.len(), 5);
+        // Every tile request names the app and lets a CDN answer from its
+        // cache, as public tile hosts ask.
+        for request in &asked {
+            assert_eq!(
+                request.headers.get("user-agent").map(String::as_str),
+                Some(crate::http::USER_AGENT),
+                "{:?}",
+                request.headers
+            );
+            assert!(
+                request
+                    .headers
+                    .get("user-agent")
+                    .unwrap()
+                    .starts_with("BetterCartography/")
+            );
+            assert!(
+                !request.headers.contains_key("cache-control"),
+                "{:?}",
+                request.headers
+            );
+        }
         // A genuine 404 is stored, and is the only empty tile.
         let missing = TileCoord::new(1, 1, 0).unwrap();
         assert_eq!(
