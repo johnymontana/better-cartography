@@ -9,19 +9,25 @@ struct AttributeTableReader: Sendable {
     var page: @Sendable (String, TableQuery) throws -> TablePage
     var schema: @Sendable (String) throws -> LayerSchema
     var checkFilter: @Sendable (String, String) throws -> String?
+    /// A vector tile layer's cached attributes (#273); its table is a shared,
+    /// read-only cache, browsed through snapshots.
+    var tiles: TileTableReader?
 
     init(engine: Engine) {
         page = { try engine.queryTable(layerId: $0, query: $1) }
         schema = { try engine.describeLayer(layerId: $0) }
         checkFilter = { try engine.checkTableFilter(layerId: $0, filter: $1) }
+        tiles = TileTableReader(engine: engine)
     }
 
     init(page: @escaping @Sendable (String, TableQuery) throws -> TablePage,
          schema: @escaping @Sendable (String) throws -> LayerSchema,
-         checkFilter: @escaping @Sendable (String, String) throws -> String?) {
+         checkFilter: @escaping @Sendable (String, String) throws -> String?,
+         tiles: TileTableReader? = nil) {
         self.page = page
         self.schema = schema
         self.checkFilter = checkFilter
+        self.tiles = tiles
     }
 }
 
@@ -38,6 +44,14 @@ final class AttributeTableModel {
     private(set) var error: String?
     private(set) var filterError: String?
     private(set) var appliedFilter: String?
+    /// The snapshot a vector tile layer's rows are read from (#273), kept
+    /// for as long as the layer is shown: new tiles never reorder its rows.
+    /// `nil` for an imported layer.
+    private(set) var tileScope: TileTableScopeInfo?
+    /// Tiles cached after `tileScope` was taken; Refresh shows them.
+    private(set) var newerTiles: UInt32 = 0
+    /// What the last Refresh did to the selection.
+    private(set) var refreshNote: String?
     var filterText = ""
     var selection: Set<Int64> = []
     var sortOrder: [AttributeSort] = []
@@ -46,14 +60,30 @@ final class AttributeTableModel {
     @ObservationIgnored private var pageTask: Task<Void, Never>?
     @ObservationIgnored private var filterTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
+    /// The layer's schema says it is a tile cache; known after its first
+    /// describe, so a tile layer never reaches the imported-table reads.
+    @ObservationIgnored private var tileLayer = false
     static let pageSize: UInt32 = 200
 
     init(reader: AttributeTableReader) { self.reader = reader }
 
+    /// Whether the shown layer is a vector tile layer, read-only.
+    var isTileLayer: Bool { tileScope != nil || tileLayer }
     var hasMore: Bool { Int64(rows.count) < total }
     var countText: String {
-        appliedFilter == nil ? "\(unfilteredTotal) rows"
+        if let scope = tileScope {
+            let cached = "\(unfilteredTotal) rows in \(scope.tiles.cached) cached \(scope.tiles.cached == 1 ? "tile" : "tiles") at zoom \(scope.zoom)"
+            return appliedFilter == nil ? cached : "\(cached) · \(total) match the filter"
+        }
+        return appliedFilter == nil ? "\(unfilteredTotal) rows"
             : "\(unfilteredTotal) rows · \(total) match the filter"
+    }
+
+    /// The selection the host context may see: for a tile layer only fids
+    /// that are rows of the current snapshot, never a stale one.
+    var hostSelection: Set<Int64> {
+        guard isTileLayer else { return selection }
+        return selection.intersection(rows.map(\.id))
     }
 
     func show(layerID: String?) {
@@ -66,6 +96,10 @@ final class AttributeTableModel {
         sortOrder = []
         schemaColumns = []
         columns = []
+        tileScope = nil
+        tileLayer = false
+        newerTiles = 0
+        refreshNote = nil
         reload()
     }
 
@@ -83,6 +117,10 @@ final class AttributeTableModel {
 
     func loadNextPage() {
         guard let layerID, !loading, rows.isEmpty || hasMore else { return }
+        if isTileLayer, let tiles = reader.tiles {
+            loadTilePage(layerID: layerID, tiles: tiles)
+            return
+        }
         let offset = rows.count
         let generation = generation
         let reader = reader
@@ -91,8 +129,12 @@ final class AttributeTableModel {
         loading = true
         error = nil
         pageTask = Task {
-            let worker = Task.detached {
+            let worker = Task.detached { () throws -> (LayerSchema?, TablePage?, SortSpec?) in
                 let schema = offset == 0 ? try reader.schema(layerID) : nil
+                // A tile cache's rows are never read as an imported table.
+                if let schema, isTileCacheTable(schema.table), reader.tiles != nil {
+                    return (schema, nil, nil)
+                }
                 var currentQuery = query
                 if let schema, let sort = query.sort, !schema.columns.contains(where: { $0.name == sort.column }) {
                     currentQuery.sort = nil // Undo/drop may have removed the sorted column.
@@ -108,7 +150,12 @@ final class AttributeTableModel {
             guard !Task.isCancelled, generation == self.generation else { return }
             loading = false
             switch result {
-            case let .success((schema, page, sort)):
+            case let .success((schema, nil, _)):
+                // A tile layer: browse its cache through a snapshot instead.
+                if let schema { schemaColumns = schema.columns }
+                tileLayer = true
+                loadNextPage()
+            case let .success((schema, page?, sort)):
                 if let schema {
                     unfilteredTotal = schema.rowCount
                     schemaColumns = schema.columns
@@ -123,6 +170,96 @@ final class AttributeTableModel {
         }
     }
 
+    /// The next page of the tile snapshot, taking the snapshot first (the
+    /// view's tiles; the one cached zoom when no canvas frame asked yet).
+    private func loadTilePage(layerID: String, tiles: TileTableReader) {
+        let offset = rows.count
+        let generation = generation
+        let existing = tileScope
+        let sort = sortOrder.first.flatMap { sort in
+            // Tile and Source ID do not sort; a property key does.
+            existing?.columns.contains(where: { $0.key == sort.column }) == true ? sort.spec : nil
+        }
+        let query = TableQuery(offset: UInt64(offset), limit: Self.pageSize, sort: sort, filter: appliedFilter)
+        loading = true
+        error = nil
+        pageTask = Task {
+            let worker = Task.detached { () throws -> (TileTableScopeInfo, TileTablePage) in
+                let scope = try existing ?? Self.takeSnapshot(layerID: layerID, tiles: tiles)
+                return (scope, try tiles.page(layerID, scope.snapshotId, query))
+            }
+            let result = await withTaskCancellationHandler { await worker.result } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, generation == self.generation else { return }
+            loading = false
+            switch result {
+            case let .success((scope, page)):
+                tileScope = scope
+                unfilteredTotal = page.scopeRows
+                newerTiles = page.newerTiles
+                if query.sort == nil && !sortOrder.isEmpty { sortOrder = [] }
+                columns = TileTableColumns.leading
+                    + page.columns.map { ColumnInfo(name: $0.key, dataType: $0.types.joined(separator: " | ")) }
+                total = page.total
+                rows.append(contentsOf: page.rows.map(AttributeRow.init(tile:)))
+            case let .failure(failure):
+                error = tableErrorMessage(failure)
+            }
+        }
+    }
+
+    /// A snapshot of the view's tiles, or of the only cached zoom before a
+    /// canvas frame has asked for the layer.
+    nonisolated private static func takeSnapshot(layerID: String, tiles: TileTableReader) throws -> TileTableScopeInfo {
+        do {
+            return try tiles.scope(layerID, nil)
+        } catch {
+            let zooms = (try? tiles.scope(layerID, 0))?.availableZooms ?? []
+            guard zooms.count == 1, let only = zooms.first else { throw error }
+            return try tiles.scope(layerID, only.zoom)
+        }
+    }
+
+    /// Browse the cache as it is now: take a new snapshot, keep the selected
+    /// features that are still the same features and drop the others,
+    /// saying how many went. Rows never change without this.
+    func refreshTiles() {
+        guard let layerID, let tiles = reader.tiles, let old = tileScope else { return }
+        let selected = selection.sorted()
+        let generation = generation &+ 1
+        self.generation = generation
+        pageTask?.cancel()
+        loading = true
+        error = nil
+        let zoom: UInt8? = old.scope == "zoom" ? old.zoom : nil
+        pageTask = Task {
+            let worker = Task.detached { () throws -> (TileTableScopeInfo, Set<Int64>, Int) in
+                let scope = try zoom.map { try tiles.scope(layerID, $0) } ?? Self.takeSnapshot(layerID: layerID, tiles: tiles)
+                guard !selected.isEmpty else { return (scope, [], 0) }
+                // Current for the old snapshot (unchanged since) and for the
+                // new one (still in scope): anything else is dropped.
+                let unchanged = Set(try tiles.resolve(layerID, old.snapshotId, selected).current)
+                let kept = Set(try tiles.resolve(layerID, scope.snapshotId, selected).current).intersection(unchanged)
+                return (scope, kept, selected.count - kept.count)
+            }
+            let result = await withTaskCancellationHandler { await worker.result } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, generation == self.generation else { return }
+            loading = false
+            switch result {
+            case let .success((scope, kept, dropped)):
+                tileScope = scope
+                rows = []
+                total = 0
+                newerTiles = 0
+                refreshNote = dropped == 0 ? nil
+                    : "\(dropped) selected \(dropped == 1 ? "feature was" : "features were") dropped: \(dropped == 1 ? "it" : "they") changed or left the cache."
+                loadNextPage()
+                selection = kept
+            case let .failure(failure):
+                error = tableErrorMessage(failure)
+            }
+        }
+    }
+
     /// Return applies only the text that this check validated. Editing or
     /// switching layers while it runs cancels that application.
     func validateFilter(apply: Bool = false) {
@@ -131,6 +268,8 @@ final class AttributeTableModel {
         guard let layerID else { return }
         let sql = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
         let reader = reader
+        let tileSnapshot = isTileLayer ? tileScope?.snapshotId : nil
+        if isTileLayer && tileSnapshot == nil { return }
         filterTask = Task {
             if !apply {
                 try? await Task.sleep(for: .milliseconds(300))
@@ -138,8 +277,12 @@ final class AttributeTableModel {
             }
             let worker = Task.detached { () -> String? in
                 guard !sql.isEmpty else { return nil }
-                do { return try reader.checkFilter(layerID, sql) }
-                catch { return tableErrorMessage(error) }
+                do {
+                    if let snapshot = tileSnapshot, let tiles = reader.tiles {
+                        return try tiles.checkFilter(layerID, snapshot, sql)
+                    }
+                    return try reader.checkFilter(layerID, sql)
+                } catch { return tableErrorMessage(error) }
             }
             let message = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard !Task.isCancelled, self.layerID == layerID else { return }
