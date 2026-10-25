@@ -178,7 +178,9 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   `engine/target` and `app/build` from the worktree when you are done.
 - Start from current `origin/main` (`git fetch origin` and rebase onto it). If `git rev-parse
   --is-shallow-repository` prints `true`, run `git fetch --unshallow origin` before rebasing.
-- A reviewed pull request gets the `approved` label. That label starts hosted CI on it
+- A reviewed pull request gets the `approved` label from whoever ran the review loop: since
+  2026-10-25 the orchestrating agent adds it itself once the correctness review has no
+  must-fix finding, so the owner is not needed for routine merges. That label starts hosted CI on it
   (`.github/workflows/ci.yml`: a Linux guard job, then the Engine and App jobs on macOS,
   the App job only when an app-affecting path changed), and `scripts/merge-queue.sh`
   (#732), run on a timer, merges it once the checks are green. Pull requests that change
