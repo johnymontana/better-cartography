@@ -43,8 +43,10 @@ the execution sequence below, not by GitHub milestone number.
 `docs/m1-status.md` records the accepted baseline, retained limitations and local merge policy.
 `docs/m2-status.md` tracks the active terrain work and its engineering/native/human gates.
 Read both first. The execution sequence, revised by the owner on 2026-10-16, is
-**M3.1 Full Agent → M4 Data acquisition → M5 Illustration and layout → M3.5 Terrain v2 →
-M5.5 → M6 → M7**. M3.1 is being implemented now. M2 Terrain v1
+**M3.1 Full Agent → M4 Data acquisition → M5 Illustration and layout → M5.1 Studio production →
+M3.5 Terrain v2 → M5.5 → M6 → M7**. M5 was re-sliced on 2026-10-25 into 79 "A tester can …"
+issues (#837–#915, label `m5-slice`); the original M5 issues are their parents, labelled `type:epic`,
+and the loop picks slices only. The plan and the owner's decisions D-1 to D-8 are recorded on #68. M3.1 is being implemented now. M2 Terrain v1
 ([#40](https://github.com/johnymontana/better-cartography/issues/40)) and the M3 Interactive
 Agent Preview ([#670](https://github.com/johnymontana/better-cartography/issues/670)) are done.
 Full-agent acceptance [#50](https://github.com/johnymontana/better-cartography/issues/50) and
