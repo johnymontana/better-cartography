@@ -2,17 +2,21 @@
 //! for `Session::catalog_compare`. An inspection: nothing is sent, no job
 //! starts and nothing commits.
 
-use carto_catalog::{AreaKind, CompareRequest};
+use carto_catalog::CompareRequest;
 
 use super::super::registry::{Arguments, Handler, Reply, result_json};
-use super::catalog::area_kind;
+use super::catalog::{area_argument_paths, plan_area_kind};
 use crate::{Session, SessionError};
 
 fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let dataset_ids: Vec<String> = a.get("dataset_ids")?;
     let area = a.str("area")?;
-    let area = area_kind(a, Some(area))?.unwrap_or(AreaKind::MapExtent);
-    let comparison = s.catalog_compare(CompareRequest { dataset_ids, area })?;
+    // The area arguments of catalog.acquisition.preview (#778), refused at
+    // the same argument paths.
+    let area = plan_area_kind(a, area)?;
+    let comparison = s
+        .catalog_compare(CompareRequest { dataset_ids, area })
+        .map_err(area_argument_paths)?;
     let titles: Vec<&str> = comparison
         .entries
         .iter()
@@ -70,8 +74,17 @@ mod tests {
             })
             .unwrap();
         let full = json!({"dataset_ids": ids(), "area": "current_view", "view_extent": view});
-        assert_inspect_matches(&mut s, GET, full.clone(), result_json(&direct).unwrap());
-        assert_reads_every_argument(&mut s, GET, full);
+        assert_inspect_matches(&mut s, GET, full, result_json(&direct).unwrap());
+        // Every argument at once, #778's area arguments included: each is
+        // read before any is refused.
+        assert_reads_every_argument(
+            &mut s,
+            GET,
+            json!({"dataset_ids": ids(), "area": "current_view", "view_extent": view,
+                "bounds": {"west": 0, "south": 0, "east": 1, "north": 1},
+                "line": [[0, 0], [1, 1]], "distance_m": 500.0,
+                "feature": {"layer_id": "x", "feature_id": 0}}),
+        );
         // The session's refusals reach the caller with their pointers.
         let refused = s.invoke(InvokeRequest::new(
             GET,
@@ -84,6 +97,45 @@ mod tests {
             (errors[0].path.as_str(), errors[0].code.as_str()),
             ("/dataset_ids/1", "conflict")
         );
+        // #778's areas: typed bounds is planned for every entry; a shaped
+        // area's problem is refused at its own argument, as in preview.
+        let bounds = carto_catalog::GeographicBounds {
+            west: 7.52,
+            south: 46.10,
+            east: 7.62,
+            north: 46.22,
+        };
+        let direct = s
+            .catalog_compare(CompareRequest {
+                dataset_ids: ids(),
+                area: AreaKind::TypedBounds { bounds },
+            })
+            .unwrap();
+        assert_eq!(direct.area.bounds, bounds);
+        let typed = json!({"dataset_ids": ids(), "area": "typed_bounds", "bounds": bounds});
+        assert_inspect_matches(&mut s, GET, typed, result_json(&direct).unwrap());
+        for (arguments, path, code) in [
+            (
+                json!({"dataset_ids": ids(), "area": "selected_polygon",
+                       "feature": {"layer_id": "no-such-layer", "feature_id": 1}}),
+                "/feature",
+                "missing_target",
+            ),
+            (
+                json!({"dataset_ids": ids(), "area": "map_extent", "bounds": bounds}),
+                "/bounds",
+                "conflict",
+            ),
+        ] {
+            let refused = s.invoke(InvokeRequest::new(GET, arguments));
+            let Outcome::ValidationError { errors } = refused else {
+                panic!("{}", refused.to_json())
+            };
+            assert_eq!(
+                (errors[0].path.as_str(), errors[0].code.as_str()),
+                (path, code)
+            );
+        }
     }
 
     #[test]

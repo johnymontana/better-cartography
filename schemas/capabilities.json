@@ -2445,11 +2445,14 @@
           "type": "enum",
           "values": [
             "map_extent",
-            "current_view"
+            "current_view",
+            "typed_bounds",
+            "route_corridor",
+            "selected_polygon"
           ],
           "unit": "none",
           "required": true,
-          "doc": "map_extent: the document's view extent; current_view: a snapshot of view_extent, frozen now. Every dataset is planned for this one area."
+          "doc": "map_extent: the document's view extent; current_view: a snapshot of view_extent, frozen now; typed_bounds: bounds (lon/lat); route_corridor: the buffer of line or of a line feature by distance_m; selected_polygon: a polygon feature, bound to its layer's revision. Every dataset is planned for this one area, keeping intersecting features whole."
         },
         {
           "name": "view_extent",
@@ -2458,6 +2461,42 @@
           "unit": "map_units",
           "required": false,
           "doc": "The current view's extent in map CRS units, as the app's host context reports it: required when area is current_view, refused otherwise."
+        },
+        {
+          "name": "bounds",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/GeographicBounds",
+          "unit": "degrees",
+          "required": false,
+          "doc": "With area typed_bounds: west, south, east, north in EPSG:4326 degrees, longitude first; west greater than east crosses 180° and is blocked with the remedy. Refused with other areas."
+        },
+        {
+          "name": "line",
+          "type": "array",
+          "of": {
+            "type": "array",
+            "of": {
+              "type": "number"
+            }
+          },
+          "unit": "degrees",
+          "required": false,
+          "doc": "With area route_corridor: the line's [lon, lat] vertices in EPSG:4326 degrees (2 to 10000); give line or feature, not both. Refused with other areas."
+        },
+        {
+          "name": "distance_m",
+          "type": "number",
+          "unit": "metres",
+          "required": false,
+          "doc": "With area route_corridor: the buffer distance, 1 to 100000 metres. Refused with other areas."
+        },
+        {
+          "name": "feature",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/FeatureBinding",
+          "unit": "none",
+          "required": false,
+          "doc": "With area route_corridor (a line) or selected_polygon (a polygon): {layer_id, feature_id (the rowid), layer_revision?}; a layer_revision that is no longer current is refused as stale. Refused with other areas."
         }
       ],
       "result": {

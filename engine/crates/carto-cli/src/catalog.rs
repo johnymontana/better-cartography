@@ -364,7 +364,8 @@ pub(crate) enum CatalogAction {
         action: StacAction,
     },
     /// Two or three datasets side by side for the package's map extent (or
-    /// a view snapshot, or a typed place), offline (#779): one line per
+    /// a view snapshot, a typed place, or #778's typed bounds, route
+    /// corridor or selected polygon), offline (#779): one line per
     /// field (`title`, `provider`, `native resolution`, `requested`,
     /// `delivered`, `observed`, `release`, `licence`, `credentials`,
     /// `in area`, `download`, `project disk`, `requests`, `blockers`), the
@@ -759,14 +760,14 @@ pub(crate) enum PlanArea {
     /// A named place with --place-name and --place-bounds (#56), recorded
     /// with the provider `manual`.
     Place,
-    /// Lon/lat bounds typed with --bounds (#778); `catalog plan` and
-    /// `catalog add` only.
+    /// Lon/lat bounds typed with --bounds (#778); `catalog plan`,
+    /// `catalog add` and `catalog compare` only.
     TypedBounds,
     /// The buffer of --line or of a line --feature by --distance metres
-    /// (#778); `catalog plan` and `catalog add` only.
+    /// (#778); `catalog plan`, `catalog add` and `catalog compare` only.
     RouteCorridor,
     /// A polygon --feature, bound to its layer's revision (#778);
-    /// `catalog plan` and `catalog add` only.
+    /// `catalog plan`, `catalog add` and `catalog compare` only.
     SelectedPolygon,
 }
 
@@ -806,7 +807,7 @@ impl AreaChoiceArgs {
             || self.area_rule != CliAreaRule::Intersect
     }
 
-    fn rule(&self) -> carto_session::AreaRule {
+    pub(crate) fn rule(&self) -> carto_session::AreaRule {
         match self.area_rule {
             CliAreaRule::Intersect => carto_session::AreaRule::Intersect,
             CliAreaRule::Clip => carto_session::AreaRule::Clip,
@@ -888,10 +889,11 @@ fn parse_feature(s: &str) -> Result<carto_session::FeatureBinding, String> {
     })
 }
 
-/// The area of `catalog plan` and `catalog add`: [`plan_area`]'s, or typed
-/// bounds, a route corridor or a selected polygon (#778). Each choice
-/// argument is refused with an area that does not read it.
-fn plan_choice_area(
+/// The area of `catalog plan`, `catalog add` and `catalog compare`:
+/// [`plan_area`]'s, or typed bounds, a route corridor or a selected polygon
+/// (#778). Each choice argument is refused with an area that does not read
+/// it.
+pub(crate) fn plan_choice_area(
     area: PlanArea,
     view_extent: Option<Bbox>,
     place: PlaceArgs,
@@ -974,16 +976,12 @@ pub(crate) fn run(action: CatalogAction, events: bool) -> Result<()> {
 type Sink = Arc<dyn Fn(String) + Send + Sync>;
 
 /// What `--area place` reads: `--place-name` and `--place-bounds`.
-pub(crate) type PlaceArgs = (Option<String>, Option<Bbox>);
+type PlaceArgs = (Option<String>, Option<Bbox>);
 
 /// The area of `--area`, `--view-extent` and, for a place,
 /// `--place-name` and `--place-bounds` (lon/lat). A place typed on the
 /// command line is `manual`: the CLI never contacts a geocoder.
-pub(crate) fn plan_area(
-    area: PlanArea,
-    view_extent: Option<Bbox>,
-    place: PlaceArgs,
-) -> Result<AreaKind> {
+fn plan_area(area: PlanArea, view_extent: Option<Bbox>, place: PlaceArgs) -> Result<AreaKind> {
     let (place_name, place_bounds) = place;
     if area != PlanArea::Place && (place_name.is_some() || place_bounds.is_some()) {
         bail!("--place-name and --place-bounds are only read with --area place");

@@ -154,7 +154,7 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 /// its fields are top-level arguments, so each problem is moved to the
 /// argument that held it (ADR 0012): `/area/x…` to `/x…`, and the `/area`
 /// conflict of a corridor given both line and feature to `/line`.
-fn area_argument_paths(error: SessionError) -> SessionError {
+pub(super) fn area_argument_paths(error: SessionError) -> SessionError {
     match error {
         SessionError::Validation(problems) => SessionError::Validation(
             problems
@@ -350,7 +350,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
 /// a selected polygon. Each shape argument is refused (`conflict`) with an
 /// area it is not read with; what they hold is checked when the area is
 /// frozen.
-fn plan_area_kind(a: &mut Arguments, area: String) -> Result<AreaKind, SessionError> {
+pub(super) fn plan_area_kind(a: &mut Arguments, area: String) -> Result<AreaKind, SessionError> {
     // Every area argument is read before any is refused.
     let view_extent: Option<Bbox> = a.opt("view_extent")?;
     let bounds: Option<GeographicBounds> = a.opt("bounds")?;

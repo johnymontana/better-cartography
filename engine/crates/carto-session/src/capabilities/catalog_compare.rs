@@ -8,9 +8,10 @@
 
 use super::prelude::*;
 
-/// The values of `catalog.acquisition.preview`'s `area`; the test
+/// The values of `catalog.acquisition.preview`'s `area`, with #778's typed
+/// bounds, route corridor and selected polygon; the test
 /// `catalog_comparison_area_values_match_preview` keeps the two equal.
-pub(super) const AREA_VALUES: &[&str] = &["map_extent", "current_view"];
+pub(super) const AREA_VALUES: &[&str] = super::catalog::PLAN_AREA_VALUES;
 
 pub(super) const ROWS: &[Capability] = &[Capability {
     id: "catalog.comparison.get",
@@ -33,7 +34,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
                 values: AREA_VALUES,
             },
             Unit::None,
-            "map_extent: the document's view extent; current_view: a snapshot of view_extent, frozen now. Every dataset is planned for this one area.",
+            "map_extent: the document's view extent; current_view: a snapshot of view_extent, frozen now; typed_bounds: bounds (lon/lat); route_corridor: the buffer of line or of a line feature by distance_m; selected_polygon: a polygon feature, bound to its layer's revision. Every dataset is planned for this one area, keeping intersecting features whole.",
         ),
         opt(
             "view_extent",
@@ -43,6 +44,10 @@ pub(super) const ROWS: &[Capability] = &[Capability {
             Unit::MapUnits,
             "The current view's extent in map CRS units, as the app's host context reports it: required when area is current_view, refused otherwise.",
         ),
+        super::catalog::AREA_BOUNDS,
+        super::catalog::AREA_LINE,
+        super::catalog::AREA_DISTANCE_M,
+        super::catalog::AREA_FEATURE,
     ],
     result: ValueType::Json {
         schema: "catalog.schema.json#/$defs/Comparison",

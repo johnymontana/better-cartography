@@ -1,6 +1,7 @@
 //! `carto catalog compare <PACKAGE> <ID> <ID> [<ID>]` (#779): two or three
 //! catalog datasets side by side for the package's map extent, a view
-//! snapshot or a typed place, offline. One line per field, the entries'
+//! snapshot, a typed place, or #778's typed bounds, route corridor or
+//! selected polygon, offline. One line per field, the entries'
 //! values joined by ` | ` in the order given: `title`, `provider`,
 //! `native resolution`, `requested`, `delivered`, `observed`, `release`,
 //! `licence`, `credentials`, `in area`, `download`, `project disk`,
@@ -12,12 +13,12 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use carto_session::{
     Bbox, CompareRequest, Comparison, ComparisonEntry, CredentialRef, Estimates, Release, Session,
 };
 
-use crate::catalog::{PlanArea, plan_area};
+use crate::catalog::{AreaChoiceArgs, PlanArea, plan_choice_area};
 
 /// The arguments of `carto catalog compare`.
 #[derive(clap::Args, Debug, Clone)]
@@ -38,6 +39,10 @@ pub(crate) struct CompareArgs {
     /// west,south,east,north, for --area place.
     #[arg(long, value_parser = crate::parse_extent, allow_hyphen_values = true)]
     place_bounds: Option<Bbox>,
+    /// --bounds, --line, --feature and --distance (#778). Every dataset
+    /// keeps intersecting features whole: --area-rule clip is refused.
+    #[command(flatten)]
+    choice: Box<AreaChoiceArgs>,
     #[arg(long)]
     json: bool,
 }
@@ -46,10 +51,17 @@ pub(crate) fn lines(
     args: CompareArgs,
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
-    let area = plan_area(
+    if args.choice.rule() != carto_session::AreaRule::Intersect {
+        bail!(
+            "catalog compare keeps intersecting features whole; plan one dataset with \
+             --area-rule clip"
+        );
+    }
+    let area = plan_choice_area(
         args.area,
         args.view_extent,
         (args.place_name, args.place_bounds),
+        &args.choice,
     )?;
     let session = open(&args.package)?;
     let comparison = session
@@ -289,6 +301,56 @@ mod tests {
         assert!(
             format!("{twice:#}").contains("already in the comparison"),
             "{twice:#}"
+        );
+
+        // #778's areas: typed bounds and a route corridor plan every entry
+        // for the one area; the cutting rule is refused.
+        let bounds = run_lines(&[
+            p,
+            "copernicus.glo-30",
+            "aws.terrain-tiles",
+            "--area",
+            "typed-bounds",
+            "--bounds",
+            "7.52,46.10,7.62,46.22",
+        ])
+        .unwrap();
+        assert!(
+            bounds[14].starts_with("area 7.520000,46.100000,7.620000,46.220000 "),
+            "{}",
+            bounds[14]
+        );
+        let corridor = run_lines(&[
+            p,
+            "copernicus.glo-30",
+            "aws.terrain-tiles",
+            "--area",
+            "route-corridor",
+            "--line",
+            "7.55,46.12;7.60,46.20",
+            "--distance",
+            "1000",
+        ])
+        .unwrap();
+        assert_eq!(corridor.len(), keys.len(), "{corridor:#?}");
+        let clip = run_lines(&[
+            p,
+            "copernicus.glo-30",
+            "aws.terrain-tiles",
+            "--area-rule",
+            "clip",
+        ])
+        .unwrap_err();
+        assert!(format!("{clip:#}").contains("--area-rule clip"), "{clip:#}");
+        assert!(
+            run_lines(&[
+                p,
+                "copernicus.glo-30",
+                "aws.terrain-tiles",
+                "--bounds",
+                "7.52,46.10,7.62,46.22",
+            ])
+            .is_err()
         );
     }
 }
