@@ -11,8 +11,9 @@ use carto_data::pmtiles::PmtilesInfo;
 use super::data::{imported, job_request, retried};
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
 use crate::{
-    PmtilesSpec, Session, SessionError, TileLayerSpec, TileUrl, VectorTileSpec, prepare_pmtiles,
-    tiles_info,
+    Bbox, PmtilesSpec, Session, SessionError, SortSpec, TILE_PAGE_MAX_ROWS, TILE_SELECTION_MAX_IDS,
+    TileLayerSpec, TileScopeRequest, TileSelectionResolution, TileTableQuery, TileUrl,
+    ValidationProblem, VectorTileSpec, prepare_pmtiles, tiles_info,
 };
 
 /// `carto add --xyz`'s defaults.
@@ -147,6 +148,170 @@ fn status_describe(s: &mut Session, args: &mut Arguments) -> Result<Reply, Sessi
     Ok(Reply::value(result_json(&status)?, summary))
 }
 
+/// `tile.table.describe` (#273): a snapshot of a tile layer's cached
+/// attributes, scoped to the last view's tiles or one zoom (and bbox).
+fn table_describe(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let scope = args.opt_str("scope")?;
+    let zoom: Option<u8> = args.opt("zoom")?;
+    let bbox: Option<Bbox> = args.opt("bbox")?;
+    let request = match (scope.as_deref().unwrap_or("view"), zoom) {
+        ("view", None) if bbox.is_none() => TileScopeRequest::View,
+        ("view", _) => {
+            let name = if zoom.is_some() { "zoom" } else { "bbox" };
+            return Err(args.refuse(
+                name,
+                "conflict",
+                format!(
+                    "{name} is for scope zoom; scope view browses the last canvas frame's tiles"
+                ),
+            ));
+        }
+        (_, None) => {
+            return Err(args.refuse(
+                "zoom",
+                "missing_required",
+                "scope zoom needs a zoom level; tile.table.describe lists available_zooms".into(),
+            ));
+        }
+        (_, Some(zoom)) => TileScopeRequest::Zoom { zoom, bbox },
+    };
+    let scope = s.tile_table_scope(&id, &request)?;
+    let summary = format!(
+        "{}: {} row(s) in {} cached tile(s) at zoom {} (of {} in scope); read-only",
+        scope.layer_name, scope.rows, scope.tiles.cached, scope.zoom, scope.tiles.in_scope
+    );
+    Ok(Reply::value(result_json(&scope)?, summary))
+}
+
+/// `tile.table.query` (#273): one page of a snapshot.
+fn table_query(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let snapshot_id = args.str("snapshot_id")?;
+    let limit: Option<u32> = args.opt("limit")?;
+    let offset = args.opt_u64("offset")?;
+    let sort = args.opt_str("sort")?;
+    let filter = args.opt_str("filter")?;
+    let limit = limit.unwrap_or(TILE_DEFAULT_PAGE_ROWS);
+    if !(1..=TILE_PAGE_MAX_ROWS).contains(&limit) {
+        return Err(args.refuse(
+            "limit",
+            "range",
+            format!("a page holds 1 to {TILE_PAGE_MAX_ROWS} rows, not {limit}"),
+        ));
+    }
+    let sort = match sort.as_deref().map(parse_tile_sort) {
+        None => None,
+        Some(Err(message)) => return Err(args.refuse("sort", "format", message)),
+        Some(Ok(sort)) => Some(sort),
+    };
+    if let Some(filter) = filter.as_deref().filter(|f| !f.trim().is_empty())
+        && let Some(objection) = s.check_tile_table_filter(&id, &snapshot_id, filter)?
+    {
+        return Err(args.refuse("filter", "format", objection));
+    }
+    let page = s.query_tile_table(
+        &id,
+        &TileTableQuery {
+            snapshot_id,
+            offset: offset.unwrap_or(0),
+            limit,
+            sort,
+            filter,
+        },
+    )?;
+    let summary = format!(
+        "{} of {} row(s) of the snapshot ({} in it); {} newer tile(s)",
+        page.rows.len(),
+        page.total,
+        page.scope_rows,
+        page.newer_tiles
+    );
+    Ok(Reply::value(result_json(&page)?, summary))
+}
+
+/// `KEY`, `KEY:asc` or `KEY:desc`: a property key with its direction.
+pub(crate) fn parse_tile_sort(s: &str) -> Result<SortSpec, String> {
+    let (key, descending) = match s.rsplit_once(':') {
+        Some((key, direction)) if direction.eq_ignore_ascii_case("desc") => (key, true),
+        Some((key, direction)) if direction.eq_ignore_ascii_case("asc") => (key, false),
+        _ => (s, false),
+    };
+    if key.is_empty() {
+        return Err("expected a property key, e.g. class or population:desc".into());
+    }
+    Ok(SortSpec {
+        column: key.to_string(),
+        descending,
+    })
+}
+
+/// `tile.filter.check` (#273).
+fn filter_check(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let snapshot_id = args.str("snapshot_id")?;
+    let filter = args.str("filter")?;
+    let found = s.check_tile_table_filter(&id, &snapshot_id, &filter)?;
+    let summary = found
+        .clone()
+        .unwrap_or_else(|| "The filter is accepted".to_string());
+    Ok(Reply::value(
+        found.map_or(serde_json::Value::Null, serde_json::Value::from),
+        summary,
+    ))
+}
+
+fn selection_summary(r: &TileSelectionResolution) -> String {
+    match &r.action {
+        None => format!("{} current feature(s)", r.current.len()),
+        Some(action) => format!("{} current; {action}", r.current.len()),
+    }
+}
+
+/// `feature_ids`, at most [`TILE_SELECTION_MAX_IDS`] of them.
+fn selection_ids(args: &mut Arguments) -> Result<Vec<i64>, SessionError> {
+    let ids: Vec<i64> = args.get("feature_ids")?;
+    if ids.len() > TILE_SELECTION_MAX_IDS {
+        return Err(SessionError::Validation(vec![ValidationProblem {
+            path: "/feature_ids".into(),
+            code: "range".into(),
+            message: format!(
+                "at most {TILE_SELECTION_MAX_IDS} features at once, not {}",
+                ids.len()
+            ),
+        }]));
+    }
+    Ok(ids)
+}
+
+/// `tile.selection.check` (#273).
+fn selection_resolve(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let snapshot_id = args.str("snapshot_id")?;
+    let ids = selection_ids(args)?;
+    let r = s.resolve_tile_features(&id, &snapshot_id, &ids)?;
+    let summary = selection_summary(&r);
+    Ok(Reply::value(result_json(&r)?, summary))
+}
+
+/// `tile.selection.set_view` (#273): one Undo step, or nothing when no
+/// feature is current.
+fn selection_zoom(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let snapshot_id = args.str("snapshot_id")?;
+    let ids = selection_ids(args)?;
+    let r = s.zoom_to_tile_features(&id, &snapshot_id, &ids)?;
+    let summary = if r.zoomed {
+        format!("View fitted to {}", selection_summary(&r))
+    } else {
+        format!("View unchanged: {}", selection_summary(&r))
+    };
+    Ok(Reply::value(result_json(&r)?, summary))
+}
+
+/// `tile.table.query`'s rows when `limit` is not given, as `table.page.query`'s.
+const TILE_DEFAULT_PAGE_ROWS: u32 = 20;
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("tile.mvt.add", mvt_add),
     ("tile.pmtiles.describe", pmtiles_describe),
@@ -154,6 +319,11 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("tile.xyz.add", xyz_add),
     ("tile.pmtiles_url.describe", pmtiles_url_describe),
     ("tile.status.describe", status_describe),
+    ("tile.table.describe", table_describe),
+    ("tile.table.query", table_query),
+    ("tile.filter.check", filter_check),
+    ("tile.selection.check", selection_resolve),
+    ("tile.selection.set_view", selection_zoom),
 ];
 
 #[cfg(test)]

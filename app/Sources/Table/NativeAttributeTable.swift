@@ -11,6 +11,8 @@ struct NativeAttributeTable: NSViewRepresentable {
     @Binding var selection: Set<Int64>
     @Binding var sortOrder: [AttributeSort]
     let locked: Bool
+    /// Leading columns that do not sort (a tile layer's Tile and Source ID).
+    var unsortable = 0
     let recalculate: (ColumnInfo) -> Void
     let delete: (ColumnInfo) -> Void
     let loadMore: () -> Void
@@ -82,7 +84,9 @@ struct NativeAttributeTable: NSViewRepresentable {
                 addColumn(id: "feature", title: "Feature ID", width: 90)
                 for (index, column) in schema.enumerated() {
                     let native = addColumn(id: "attribute:\(index)", title: column.name, width: 150)
-                    native.sortDescriptorPrototype = NSSortDescriptor(key: column.name, ascending: true)
+                    if index >= parent.unsortable {
+                        native.sortDescriptorPrototype = NSSortDescriptor(key: column.name, ascending: true)
+                    }
                     native.headerToolTip = "\(column.name) · \(column.dataType)"
                 }
             }

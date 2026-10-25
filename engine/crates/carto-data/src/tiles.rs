@@ -431,6 +431,9 @@ pub struct TileFeature {
     /// OGC WKB, with coordinates in EPSG:3857 metres.
     pub geometry: Vec<u8>,
     pub properties: Value,
+    /// The MVT feature's own `id`, when the source gives one (#273): the
+    /// provider's identity, distinct from the cache's `fid`.
+    pub source_id: Option<u64>,
 }
 
 /// Fixed FNV-1a with length-delimited layer names, rather than DefaultHasher
@@ -497,6 +500,7 @@ pub fn decode_mvt(bytes: &[u8], z: u8, x: u32, y: u32) -> Result<Vec<TileFeature
                     fid: feature_id(coord, &layer.name, index),
                     geometry,
                     properties,
+                    source_id: feature.id,
                 });
             }
         }
@@ -795,24 +799,35 @@ pub struct CachedTile {
 /// Which parts of a tile cache table's schema exist
 /// ([`Database::tile_table`] makes them all).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct TileSchemaState {
-    table: bool,
-    index: bool,
-    fetched: bool,
+pub(crate) struct TileSchemaState {
+    pub(crate) table: bool,
+    pub(crate) index: bool,
+    pub(crate) fetched: bool,
     /// `_fetched.geometry_version`, from before #272.
-    geometry_version: bool,
+    pub(crate) geometry_version: bool,
     /// `_fetched.pinned`, since #272.
-    pinned: bool,
+    pub(crate) pinned: bool,
+    /// The feature table's `source_id` (the MVT feature id), since #273.
+    pub(crate) source_id: bool,
+    /// `_fetched.source_ids`: the tile was stored with its source ids
+    /// (#273); a tile from before has none recorded.
+    pub(crate) source_ids: bool,
 }
 
 impl TileSchemaState {
     fn current(self) -> bool {
-        self.table && self.index && self.fetched && self.geometry_version && self.pinned
+        self.table
+            && self.index
+            && self.fetched
+            && self.geometry_version
+            && self.pinned
+            && self.source_id
+            && self.source_ids
     }
 }
 
 /// `(z, x, y) IN (VALUES …)` for `tiles`; integers only, so nothing to quote.
-fn coord_list(tiles: &[TileCoord]) -> String {
+pub(crate) fn coord_list(tiles: &[TileCoord]) -> String {
     tiles
         .iter()
         .map(|t| format!("({},{},{})", t.z, t.x, t.y))
@@ -839,7 +854,9 @@ impl Database {
              CREATE INDEX IF NOT EXISTS {index} ON {t} USING RTREE (geom);\n\
              CREATE TABLE IF NOT EXISTS {fetched} (z INTEGER, x INTEGER, y INTEGER, fetched_at TIMESTAMP, status SMALLINT, PRIMARY KEY (z, x, y));\n\
              ALTER TABLE {fetched} ADD COLUMN IF NOT EXISTS geometry_version UTINYINT DEFAULT 0;\n\
-             ALTER TABLE {fetched} ADD COLUMN IF NOT EXISTS pinned BOOLEAN DEFAULT false;"
+             ALTER TABLE {fetched} ADD COLUMN IF NOT EXISTS pinned BOOLEAN DEFAULT false;\n\
+             ALTER TABLE {t} ADD COLUMN IF NOT EXISTS source_id UBIGINT;\n\
+             ALTER TABLE {fetched} ADD COLUMN IF NOT EXISTS source_ids BOOLEAN DEFAULT false;"
         )))
     }
 
@@ -847,7 +864,7 @@ impl Database {
     /// only: it changes nothing, so an Inspect path may call it. The
     /// columns are read with the target-only `pragma_table_info`, not
     /// `duckdb_columns()`, which binds every view while it enumerates them.
-    fn tile_schema_state(&self, name: &str) -> Result<TileSchemaState, DataError> {
+    pub(crate) fn tile_schema_state(&self, name: &str) -> Result<TileSchemaState, DataError> {
         let fetched = format!("{name}_fetched");
         let index = format!("{name}_geom_idx");
         self.run(|conn| {
@@ -862,22 +879,32 @@ impl Database {
                 duckdb::params![name, fetched, index],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?;
-            let (geometry_version, pinned) = if has_fetched {
+            let (geometry_version, pinned, source_ids) = if has_fetched {
                 conn.query_row(
                     "SELECT count(*) FILTER (WHERE name = 'geometry_version') > 0, \
-                     count(*) FILTER (WHERE name = 'pinned') > 0 FROM pragma_table_info(?)",
+                     count(*) FILTER (WHERE name = 'pinned') > 0, \
+                     count(*) FILTER (WHERE name = 'source_ids') > 0 FROM pragma_table_info(?)",
                     [&fetched],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )?
             } else {
-                (false, false)
+                (false, false, false)
             };
+            let source_id = table
+                && conn.query_row(
+                    "SELECT count(*) FILTER (WHERE name = 'source_id') > 0 \
+                     FROM pragma_table_info(?)",
+                    [name],
+                    |row| row.get(0),
+                )?;
             Ok(TileSchemaState {
                 table,
                 index: has_index,
                 fetched: has_fetched,
                 geometry_version,
                 pinned,
+                source_id,
+                source_ids,
             })
         })
     }
@@ -1022,7 +1049,7 @@ impl Database {
     }
 
     #[cfg(test)]
-    fn insert_tile(
+    pub(crate) fn insert_tile(
         &self,
         name: &str,
         tile: TileCoord,
@@ -1051,16 +1078,20 @@ impl Database {
         let t = quote_ident(name);
         let fetched = quote_ident(&format!("{name}_fetched"));
         let result = self.run(|conn| {
-            conn.execute_batch("BEGIN; CREATE TEMP TABLE __carto_tile_insert (z INTEGER, x INTEGER, y INTEGER, source_layer VARCHAR, fid BIGINT, wkb BLOB, properties VARCHAR);")?;
+            conn.execute_batch("BEGIN; CREATE TEMP TABLE __carto_tile_insert (z INTEGER, x INTEGER, y INTEGER, source_layer VARCHAR, fid BIGINT, wkb BLOB, properties VARCHAR, source_id UBIGINT);")?;
             {
                 let mut appender = conn.appender("__carto_tile_insert")?;
                 for feature in features {
-                    appender.append_row(duckdb::params![tile.z, tile.x, tile.y, feature.source_layer, feature.fid, feature.geometry, feature.properties.to_string()])?;
+                    appender.append_row(duckdb::params![tile.z, tile.x, tile.y, feature.source_layer, feature.fid, feature.geometry, feature.properties.to_string(), feature.source_id])?;
                 }
                 appender.flush()?;
             }
-            conn.execute_batch(&format!("INSERT INTO {t} SELECT z,x,y,source_layer,fid,ST_GeomFromWKB(wkb),properties::JSON FROM __carto_tile_insert; DROP TABLE __carto_tile_insert;"))?;
-            conn.execute(&format!("INSERT INTO {fetched} (z, x, y, fetched_at, status, geometry_version) VALUES (?, ?, ?, current_timestamp, ?, {TILE_GEOMETRY_VERSION})"), duckdb::params![tile.z, tile.x, tile.y, status])?;
+            conn.execute_batch(&format!("INSERT INTO {t} (z,x,y,source_layer,fid,geom,properties,source_id) SELECT z,x,y,source_layer,fid,ST_GeomFromWKB(wkb),properties::JSON,source_id FROM __carto_tile_insert; DROP TABLE __carto_tile_insert;"))?;
+            // `fetched_at` is local wall time, which can go back (a DST fall-back,
+            // a package reopened further west, a clock set back). A tile stored
+            // now is later than every tile of the table, so a tile fetched
+            // again is never mistaken for one of an earlier snapshot (#273).
+            conn.execute(&format!("INSERT INTO {fetched} (z, x, y, fetched_at, status, geometry_version, source_ids) VALUES (?, ?, ?, (SELECT greatest(CAST(current_timestamp AS TIMESTAMP), coalesce(max(fetched_at) + INTERVAL 1 MICROSECOND, CAST(current_timestamp AS TIMESTAMP))) FROM {fetched}), ?, {TILE_GEOMETRY_VERSION}, true)"), duckdb::params![tile.z, tile.x, tile.y, status])?;
             conn.execute_batch("COMMIT;")
         });
         if result.is_err() {
@@ -1315,7 +1346,7 @@ impl Database {
     }
 }
 
-fn check_table_name(name: &str) -> Result<(), DataError> {
+pub(crate) fn check_table_name(name: &str) -> Result<(), DataError> {
     if !name
         .strip_prefix("__carto_tiles_")
         .is_some_and(|hash| hash.len() == 8 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -1388,6 +1419,71 @@ pub mod test_tiles {
             ],
         }
         .encode_to_vec()
+    }
+
+    /// One fixture feature of [`mvt_with`]: its MVT id, WKT and properties.
+    pub type FixtureFeature<'a> = (Option<u64>, &'a str, Value);
+
+    /// A tile of `layers`, each a name and its features: an optional MVT
+    /// feature id, a WKT geometry in tile coordinates (extent 4096) and a
+    /// JSON object of properties (strings, integers, floats, booleans), for
+    /// fixtures with source ids, several source layers and sparse or mixed
+    /// property types (#273).
+    pub fn mvt_with(layers: &[(&str, &[FixtureFeature<'_>])]) -> Vec<u8> {
+        Tile {
+            layers: layers
+                .iter()
+                .map(|(name, features)| {
+                    let mut keys: Vec<String> = Vec::new();
+                    let mut values: Vec<tile::Value> = Vec::new();
+                    let features = features
+                        .iter()
+                        .map(|(id, wkt, properties)| {
+                            let mut feature = Wkt(*wkt).to_mvt_unscaled().expect("fixture WKT");
+                            feature.id = *id;
+                            feature.tags.clear();
+                            for (key, value) in properties.as_object().expect("an object") {
+                                let k = keys.iter().position(|k| k == key).unwrap_or_else(|| {
+                                    keys.push(key.clone());
+                                    keys.len() - 1
+                                });
+                                values.push(mvt_value(value));
+                                feature.tags.extend([k as u32, (values.len() - 1) as u32]);
+                            }
+                            feature
+                        })
+                        .collect();
+                    tile::Layer {
+                        version: 2,
+                        name: (*name).into(),
+                        extent: Some(4096),
+                        features,
+                        keys,
+                        values,
+                    }
+                })
+                .collect(),
+        }
+        .encode_to_vec()
+    }
+
+    fn mvt_value(value: &Value) -> tile::Value {
+        let mut out = tile::Value::default();
+        match value {
+            Value::String(s) => out.string_value = Some(s.clone()),
+            Value::Bool(b) => out.bool_value = Some(*b),
+            Value::Number(n) => {
+                if let Some(i) = n.as_i64() {
+                    out.int_value = Some(i);
+                } else if let Some(u) = n.as_u64() {
+                    out.uint_value = Some(u);
+                } else {
+                    out.double_value = n.as_f64();
+                }
+            }
+            other => panic!("an MVT value is a string, number or boolean: {other}"),
+        }
+        out
     }
 }
 
@@ -1597,6 +1693,39 @@ mod tests {
         assert_eq!(db.row_count(&format!("{name}_fetched")).unwrap(), 0);
         db.insert_tile(name, tile, &good, 200).unwrap();
         assert_eq!(db.row_count(name).unwrap(), 2);
+    }
+
+    /// `fetched_at` is local wall time, which can go back (a DST fall-back,
+    /// a package reopened further west). A tile stored after one whose
+    /// `fetched_at` is in the future of this clock still gets a later one,
+    /// so a snapshot's `as_of` never covers a tile fetched after it (#273).
+    #[test]
+    fn stored_tiles_are_later_than_every_cached_tile_when_the_clock_goes_back() {
+        let Some(db) = db() else { return };
+        let name = "__carto_tiles_feedc0de";
+        db.tile_table(name).unwrap();
+        let fetched = quote_ident(&format!("{name}_fetched"));
+        let features = decode_mvt(&test_tiles::mvt(), 0, 0, 0).unwrap();
+        db.insert_tile(name, TileCoord::new(0, 0, 0).unwrap(), &features, 200)
+            .unwrap();
+        // As if it was stored an hour ahead of this clock.
+        db.execute_batch(&format!(
+            "UPDATE {fetched} SET fetched_at = fetched_at + INTERVAL 1 HOUR"
+        ))
+        .unwrap();
+        db.insert_tile(name, TileCoord::new(1, 0, 0).unwrap(), &[], 404)
+            .unwrap();
+        let times: Vec<i64> = db
+            .run(|conn| {
+                conn.prepare(&format!(
+                    "SELECT epoch_us(fetched_at) FROM {fetched} ORDER BY z"
+                ))?
+                .query_map([], |row| row.get(0))?
+                .collect()
+            })
+            .unwrap();
+        assert_eq!(times.len(), 2);
+        assert!(times[1] > times[0], "{times:?}");
     }
 
     #[test]

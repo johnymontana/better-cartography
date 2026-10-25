@@ -1004,6 +1004,8 @@ const SAFE_ACTIONS: &[&str] = &[
     "view.extent.set",
     "view.extent.set_to_data",
     "view.extent.set_to_features",
+    // #273: the view's own SetView command, like view.extent.set_to_features.
+    "tile.selection.set_view",
     // #47: deterministic shadow-only label repair; ordinary native Apply only.
     "agent.proposal.begin_labels",
 ];

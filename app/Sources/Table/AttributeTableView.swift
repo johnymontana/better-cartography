@@ -28,6 +28,11 @@ struct AttributeTableView: View {
             if let layer {
                 VStack(spacing: 0) {
                     toolbar(layer: layer)
+                    if let scope = model.tileScope {
+                        TileTableBanner(scope: scope, newerTiles: model.newerTiles,
+                                        offersRefresh: model.offersTileRefresh,
+                                        refreshNote: model.refreshNote) { model.refreshTiles() }
+                    }
                     filter
                     Divider()
                     table
@@ -46,6 +51,8 @@ struct AttributeTableView: View {
         // The engine's host context follows the table's selection (#323).
         .onChange(of: model.selection, initial: true) { _, _ in mirrorSelection() }
         .onChange(of: model.layerID) { _, _ in mirrorSelection() }
+        // A tile layer's host selection follows what its reads confirm.
+        .onChange(of: model.hostSelection) { _, _ in mirrorSelection() }
         .onDisappear {
             model.cancel()
             document.state.selectedFeatureLayerID = nil
@@ -77,14 +84,27 @@ struct AttributeTableView: View {
         }
     }
 
+    /// Why a cached tile layer's table cannot be changed (#273).
+    private static let tileReadOnlyHelp =
+        "Cached vector tiles are read-only: they are a shared, disposable copy of the tile source. Style SQL reads the same properties."
+
+    /// Join, Add Column, Columns, Recalculate and Delete: off for a locked
+    /// layer and for cached vector tiles, which are read-only.
+    private var editsDisabled: Bool { locked || model.isTileLayer }
+    private func editHelp(_ action: String) -> String {
+        model.isTileLayer ? Self.tileReadOnlyHelp : locked ? "The layer is locked" : action
+    }
+
     private func toolbar(layer: LayerSummary) -> some View {
         HStack {
             Label(layer.name, systemImage: "tablecells").font(.headline).lineLimit(1)
             if locked { Image(systemName: "lock.fill").help("The layer is locked") }
             Spacer()
-            Button("Join Table…") { chooseJoinFile(layerID: layer.id) }.disabled(locked)
+            Button("Join Table…") { chooseJoinFile(layerID: layer.id) }.disabled(editsDisabled)
+                .help(editHelp("Copy columns from a table file by a key"))
             Button("Add Column…") { calculator = CalculatorRequest(layerID: layer.id) }
-                .disabled(locked)
+                .disabled(editsDisabled)
+                .help(editHelp("Add a column calculated with SQL"))
             // Also accessible from a header's context menu. Keeping this
             // menu makes column operations discoverable to keyboard users.
             Menu("Columns") {
@@ -97,22 +117,38 @@ struct AttributeTableView: View {
                     }
                 }
             }
-            .disabled(locked || model.columns.isEmpty)
+            .disabled(editsDisabled || model.columns.isEmpty)
+            .help(editHelp("Recalculate or delete a column"))
             Button("Zoom to Selection", systemImage: "arrow.up.left.and.arrow.down.right") {
-                document.performEngineEdit("Zoom to Selection") {
-                    try $0.zoomToFeatures(layerId: layer.id, featureIds: model.selection.sorted())
-                }
+                zoomToSelection(layerID: layer.id)
             }
-            .disabled(model.selection.isEmpty)
+            .disabled(model.hostSelection.isEmpty)
         }
         .controlSize(.small)
         .padding(.horizontal, 10).padding(.vertical, 6)
     }
 
+    /// Frame the selected rows, as one Undo step. A tile layer's rows are
+    /// framed through their snapshot: only features still current are.
+    private func zoomToSelection(layerID: String) {
+        if let snapshot = model.tileScope?.snapshotId {
+            let ids = model.hostSelection.sorted()
+            document.performEngineEdit("Zoom to Selection") {
+                try TileSelectionInfo.decode(
+                    $0.zoomToTileFeatures(layerId: layerID, snapshotId: snapshot, featureIds: ids)).zoomed
+            }
+            return
+        }
+        document.performEngineEdit("Zoom to Selection") {
+            try $0.zoomToFeatures(layerId: layerID, featureIds: model.selection.sorted())
+        }
+    }
+
     /// Copies the selected rows into the document state, which pushes them
-    /// to the engine as host context.
+    /// to the engine as host context. A tile layer's are (layer, fid) pairs
+    /// of its current snapshot only.
     private func mirrorSelection() {
-        let selection = model.layerID == nil ? [] : model.selection
+        let selection = model.layerID == nil ? [] : model.hostSelection
         let layer = selection.isEmpty ? nil : model.layerID
         if document.state.selectedFeatureLayerID != layer { document.state.selectedFeatureLayerID = layer }
         if document.state.selectedFeatureIDs != selection { document.state.selectedFeatureIDs = selection }
@@ -158,19 +194,27 @@ struct AttributeTableView: View {
     }
 
     private var completionColumns: [SQLCompletion.Candidate] {
-        model.schemaColumns.map { .init(column: $0.name, type: $0.dataType) }
+        if let scope = model.tileScope {
+            // A tile filter sees fid, z, x, y, source_id and properties.
+            return [("fid", "BIGINT"), ("z", "INTEGER"), ("x", "INTEGER"), ("y", "INTEGER"),
+                    ("source_id", "UBIGINT")].map { .init(column: $0.0, type: $0.1) }
+                + scope.columns.map { .init(jsonProperty: $0.key) }
+        }
+        return model.schemaColumns.map { .init(column: $0.name, type: $0.dataType) }
     }
 
     private var table: some View {
         NativeAttributeTable(columns: model.columns, rows: model.rows,
                              selection: $model.selection, sortOrder: $model.sortOrder,
-                             locked: locked, recalculate: { column in
+                             locked: editsDisabled, unsortable: model.isTileLayer ? 2 : 0,
+                             recalculate: { column in
             if let layer { calculator = CalculatorRequest(layerID: layer.id, column: column) }
         }, delete: { deletingColumn = $0.name }, loadMore: { model.loadNextPage() },
                              canLoadMore: model.hasMore && !model.loading && model.error == nil)
         .overlay {
             if model.rows.isEmpty && !model.loading && model.error == nil {
-                Text(model.appliedFilter == nil ? "This layer has no rows." : "No rows match this filter.")
+                Text(model.appliedFilter != nil ? "No rows match this filter."
+                     : model.isTileLayer ? "No rows of this layer in its cached tiles." : "This layer has no rows.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -179,11 +223,12 @@ struct AttributeTableView: View {
     private var footer: some View {
         HStack {
             Text(model.countText)
+            if model.isTileLayer { Text("(not the whole source)").foregroundStyle(.secondary) }
             if !model.selection.isEmpty { Text("· \(model.selection.count) selected") }
             if model.loading { ProgressView().controlSize(.mini) }
             if let error = model.error {
                 Text(error).foregroundStyle(.red).lineLimit(1).help(error)
-                Button("Retry") { model.loadNextPage() }
+                Button("Retry") { model.retry() }
             }
             Spacer()
             if model.hasMore && !model.loading {

@@ -106,6 +106,7 @@ const READ_ONLY_LAYER_ARGUMENTS: &[(&str, &str)] = &[
     ("*", "source_layer_id"),
     ("*", "polygon_layer"),
     ("view.extent.set_to_features", "layer_id"),
+    ("tile.selection.set_view", "layer_id"),
 ];
 
 /// At most this many calls wait for approval; staging another drops the

@@ -1660,6 +1660,10 @@ pub struct Session {
     /// [`carto_catalog::TNM_PRODUCTS_URL`]. Set only by
     /// `set_catalog_usgs_base_url` (tests, the CLI's hidden flag).
     tnm_api_url: Option<String>,
+    /// The property columns and row count of the tile table snapshot read
+    /// last (#273), fixed while its digest holds, so a page does not
+    /// recompute them.
+    tile_snapshot_facts: RefCell<Option<tile_table::SnapshotFacts>>,
 }
 
 impl Session {
@@ -1730,6 +1734,7 @@ impl Session {
             scene_searches: Default::default(),
             staged_refresh: None,
             tnm_api_url: None,
+            tile_snapshot_facts: RefCell::default(),
         }
     }
 
@@ -11831,4 +11836,14 @@ pub use terrain_source::{
     TerrainConflictCode, TerrainLinkMode, TerrainOfflineOptions, TerrainOfflineOutcome,
     TerrainOfflineSnapshot, TerrainReplacementSpec, TerrainSourceConflict, TerrainSourceConflicts,
     TerrainSourceFacts, TerrainSourceOutcome, TerrainSourceSnapshot,
+};
+
+// Read-only vector tile attributes with snapshot-scoped selection (#273).
+mod tile_table;
+pub use tile_table::{
+    CachedZoom, MaterializeStatus, TILE_MATERIALIZE_UNAVAILABLE, TILE_PAGE_MAX_ROWS,
+    TILE_PROPERTY_COLUMNS_MAX, TILE_READ_ONLY_REASON, TILE_SELECTION_MAX_IDS,
+    TILE_SNAPSHOT_MAX_TILES, TileFeatureKey, TileFeatureStatus, TilePropertyColumn,
+    TileRangeSummary, TileScopeCounts, TileScopeRequest, TileSelectionResolution, TileTablePage,
+    TileTableQuery, TileTableRow, TileTableScope,
 };
