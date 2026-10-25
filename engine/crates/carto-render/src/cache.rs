@@ -453,6 +453,13 @@ impl SceneCache {
         self.tiles.coverage(layer)
     }
 
+    /// The newest canvas request of vector tile layer `layer` (#273): its
+    /// zoom, cache table and tiles. `None` when [`tile_coverage`](Self::tile_coverage)
+    /// is. Reads only.
+    pub fn tile_view(&self, layer: LayerId) -> Option<crate::TileView> {
+        self.tiles.view(layer)
+    }
+
     /// A view of this cache's tile fetches that outlives it (tests and
     /// diagnostics).
     pub fn tile_fetch_monitor(&self) -> crate::TileFetchMonitor {
@@ -2631,6 +2638,11 @@ mod tests {
         assert!(coverage.complete(), "{coverage:?}");
         assert_eq!((coverage.cached, coverage.empty), (4, 2));
         assert_eq!(server.requests().len(), 4, "each tile once");
+        // #273: the request's tiles, which a "view" attribute browse reads.
+        let tiles = cache.tile_view(layer).unwrap();
+        assert_eq!((tiles.zoom, tiles.tiles.len()), (1, 4));
+        assert!(tiles.table.starts_with("__carto_tiles_"));
+        assert_eq!(cache.tile_view(LayerId::new()), None);
     }
 
     /// A pan while 64 tiles are queued drops the old view's tiles that had

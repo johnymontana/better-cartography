@@ -824,6 +824,18 @@ impl TileLoader {
         lock(&self.shared.state).coverage(layer, now)
     }
 
+    /// `layer`'s newest request: its zoom, cache table and tiles in request
+    /// order (#273). Read under the state lock; changes nothing.
+    pub(crate) fn view(&self, layer: LayerId) -> Option<TileView> {
+        let state = lock(&self.shared.state);
+        let latest = state.layers.get(&layer)?.latest.as_ref()?;
+        Some(TileView {
+            zoom: latest.zoom,
+            table: latest.table.clone(),
+            tiles: latest.coords.clone(),
+        })
+    }
+
     /// Ask for `coords` of tile set `url`, cached in `table`, as the newest
     /// request of `layer`, and say what of them is cached, pending and
     /// failed. Reads the cache on `db` (the scene build's connection) and
@@ -1297,6 +1309,17 @@ fn start_retry_timer(shared: &Arc<Shared>) -> bool {
     // Without a timer the tile is asked for again when the view next
     // changes; the next retryable failure tries to start one again.
     spawned.is_ok()
+}
+
+/// The tiles the newest canvas request of a vector tile layer asked for
+/// (#273): what an attribute browse of "the view" is scoped to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TileView {
+    pub zoom: u8,
+    /// The cache table, `__carto_tiles_<hash>`.
+    pub table: String,
+    /// In request order.
+    pub tiles: Vec<TileCoord>,
 }
 
 #[cfg(test)]

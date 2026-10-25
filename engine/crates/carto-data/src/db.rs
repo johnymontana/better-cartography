@@ -1678,7 +1678,8 @@ fn parser_connection() -> Result<Connection, DataError> {
 /// statements only, and the serialized statement is read here as a tree
 /// (#322). This is the one SQL guard every caller that pastes user SQL
 /// goes through (`query_json`, `query_styled`, `check_style_sql`,
-/// `check_column_expr`, `query_table`, `check_filter`, `check_select`). A
+/// `check_column_expr`, `query_table`, `check_filter`, `check_select`, and
+/// #273's `query_tile_rows` and `check_tile_filter`). A
 /// refusal is a [`DataError::Db`] of one line, like any other error in
 /// style SQL, worded after its cause:
 ///
@@ -1773,6 +1774,39 @@ pub(crate) fn one_select(
         (None, _) => count_statements(sql)?,
     };
     verdict(count, kind, message)
+}
+
+/// The table functions `sql` calls, by name, as DuckDB's parser finds
+/// them on `parser` (#273): for a caller narrower than [`one_select`]'s
+/// [`READ_TABLE_FUNCTIONS`]. Call it after `one_select` passed `sql`; a
+/// statement that does not serialize has none.
+pub(crate) fn table_functions(parser: &Connection, sql: &str) -> Result<Vec<String>, DataError> {
+    fn walk(value: &serde_json::Value, out: &mut Vec<String>) {
+        use serde_json::Value;
+        match value {
+            Value::Object(map) => {
+                if map.get("type").and_then(Value::as_str) == Some("TABLE_FUNCTION") {
+                    let name = map
+                        .get("function")
+                        .and_then(|f| f.get("function_name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    out.push(name.to_string());
+                }
+                map.values().for_each(|v| walk(v, out));
+            }
+            Value::Array(items) => items.iter().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let text: String = parser
+        .prepare_cached("SELECT json_serialize_sql(CAST(? AS VARCHAR))")?
+        .query_row([sql], |r| r.get(0))?;
+    let tree: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| refusal(format!("{UNINSPECTABLE}: the parse is not JSON: {e}")))?;
+    let mut out = Vec::new();
+    walk(&tree, &mut out);
+    Ok(out)
 }
 
 /// The table functions user SQL may read through (#322): each generates
