@@ -30,6 +30,7 @@ struct AttributeTableView: View {
                     toolbar(layer: layer)
                     if let scope = model.tileScope {
                         TileTableBanner(scope: scope, newerTiles: model.newerTiles,
+                                        offersRefresh: model.offersTileRefresh,
                                         refreshNote: model.refreshNote) { model.refreshTiles() }
                     }
                     filter
@@ -226,7 +227,7 @@ struct AttributeTableView: View {
             if model.loading { ProgressView().controlSize(.mini) }
             if let error = model.error {
                 Text(error).foregroundStyle(.red).lineLimit(1).help(error)
-                Button("Retry") { model.loadNextPage() }
+                Button("Retry") { model.retry() }
             }
             Spacer()
             if model.hasMore && !model.loading {

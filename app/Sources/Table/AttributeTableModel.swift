@@ -79,6 +79,24 @@ final class AttributeTableModel {
             : "\(unfilteredTotal) rows · \(total) match the filter"
     }
 
+    /// Whether the tile banner offers Refresh: newer tiles arrived, or a
+    /// read of the snapshot failed. A snapshot whose tiles were evicted or
+    /// fetched again is refused on every read, so a new snapshot is the
+    /// only way back to rows.
+    var offersTileRefresh: Bool { tileScope != nil && (newerTiles > 0 || error != nil) }
+
+    /// The footer's Retry. A tile layer's read failed on its snapshot, which
+    /// a stale snapshot does on every read, so it takes a new one (Refresh
+    /// keeps the selected features that are unchanged); any other table
+    /// reads the failed page again.
+    func retry() {
+        if tileScope != nil, reader.tiles != nil {
+            refreshTiles()
+        } else {
+            loadNextPage()
+        }
+    }
+
     /// The selection the host context may see: for a tile layer only fids
     /// that are rows of the current snapshot, never a stale one.
     var hostSelection: Set<Int64> {

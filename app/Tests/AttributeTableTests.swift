@@ -201,7 +201,8 @@ struct AttributeTableTests {
                           TileTableRow(featureId: $0, z: 1, x: 0, y: 0, sourceId: $0 == ids.first ? "7" : nil,
                                        cells: [.text("lake")], propertiesJson: #"{"class":"lake"}"#)
                       },
-                      total: Int64(ids.count), scopeRows: Int64(ids.count), newerTiles: newer)
+                      total: Int64(ids.count), scopeRows: Int64(ids.count), zoom: 1, snapshotTiles: 3,
+                      newerTiles: newer)
     }
 
     /// A tile layer is browsed through one snapshot, never as an imported
@@ -298,5 +299,46 @@ struct AttributeTableTests {
         #expect(asked.withLock { $0 } == [nil, 0, 1])
         #expect(model.tileScope?.snapshotId == "tts1:z1")
         #expect(model.error == nil)
+    }
+
+    /// A snapshot whose tiles were evicted or fetched again is refused on
+    /// every read, with no newer tiles to count: the banner still offers
+    /// Refresh, and Retry takes a new snapshot instead of reading the
+    /// stale one again.
+    @Test func staleSnapshotsRecoverThroughRefresh() async throws {
+        let taken = OSAllocatedUnfairLock(initialState: 0)
+        let stale = OSAllocatedUnfairLock(initialState: false)
+        let tiles = TileTableReader(scope: { _, _ in
+            let n = taken.withLock { $0 += 1; return $0 }
+            return Self.scope(n == 1 ? "tts1:old" : "tts1:new")
+        }, page: { _, snapshot, _ in
+            if snapshot == "tts1:old" && stale.withLock({ $0 }) {
+                throw EngineError.Failed(message: "tiles of this snapshot were evicted from the cache; "
+                    + "describe the table again (Refresh) to browse the cache as it is now")
+            }
+            return snapshot == "tts1:old" ? Self.tilePage(snapshot, ids: [1, 2, 3])
+                : Self.tilePage(snapshot, ids: [4, 5])
+        }, checkFilter: { _, _, _ in nil },
+           resolve: { _, _, ids in TileSelectionInfo(current: ids, stale: [], action: nil, zoomed: false) })
+        let model = AttributeTableModel(reader: AttributeTableReader(page: { _, _ in
+            TablePage(columns: [], rows: [], total: 0)
+        }, schema: Self.tileSchema, checkFilter: { _, _ in nil }, tiles: tiles))
+        model.show(layerID: "tiles")
+        try await settle { model.tileScope != nil && !model.rows.isEmpty && !model.loading }
+        #expect(!model.offersTileRefresh, "nothing newer and nothing failed")
+        // A tile of the snapshot is evicted; the next reload (a pan commit)
+        // reads the same snapshot and is refused.
+        stale.withLock { $0 = true }
+        model.reload()
+        try await settle { model.error != nil && !model.loading }
+        #expect(model.rows.isEmpty)
+        #expect(model.newerTiles == 0)
+        #expect(model.offersTileRefresh, "Refresh is offered without newer tiles")
+        model.retry()
+        try await settle { model.tileScope?.snapshotId == "tts1:new" && !model.rows.isEmpty && !model.loading }
+        #expect(taken.withLock { $0 } == 2, "Retry took a new snapshot")
+        #expect(model.rows.map(\.id) == [4, 5])
+        #expect(model.error == nil)
+        #expect(!model.offersTileRefresh)
     }
 }

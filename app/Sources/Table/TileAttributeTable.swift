@@ -128,11 +128,13 @@ extension AttributeRow {
 
 /// The read-only banner above a tile layer's rows (native v0.2's
 /// read-only source note, `InspectorView`): what is browsed, how much of it
-/// is cached, and a Refresh when newer tiles arrived. The text is the
-/// engine's.
+/// is cached, and a Refresh when newer tiles arrived or a read of the
+/// snapshot failed (it may be stale). The text is the engine's.
 struct TileTableBanner: View {
     let scope: TileTableScopeInfo
     let newerTiles: UInt32
+    /// `AttributeTableModel.offersTileRefresh`.
+    let offersRefresh: Bool
     let refreshNote: String?
     let refresh: () -> Void
 
@@ -146,8 +148,9 @@ struct TileTableBanner: View {
                 Text(scope.coverageNote).font(.callout).foregroundStyle(.secondary)
                     .lineLimit(2).help(scope.lifetimeNote)
                 Spacer(minLength: 8)
-                if newerTiles > 0 {
-                    Button("\(newerTiles) newer \(newerTiles == 1 ? "tile" : "tiles") — Refresh",
+                if offersRefresh {
+                    Button(newerTiles > 0 ? "\(newerTiles) newer \(newerTiles == 1 ? "tile" : "tiles") — Refresh"
+                                          : "Refresh",
                            action: refresh)
                         .controlSize(.small)
                         .help("Browse the cache as it is now. Rows of this snapshot do not move until you refresh.")
