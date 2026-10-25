@@ -136,6 +136,9 @@ pub(crate) fn fetch_with(
     control: &TerrainReadControl,
 ) -> Result<Payload> {
     control.check_cancelled()?;
+    if crate::http::network_denied() {
+        return Err(invalid(crate::http::NETWORK_DENIED));
+    }
     if limit == 0 || limit > MAX_PAYLOAD {
         return Err(invalid(
             "HTTP terrain request exceeds its bounded payload limit",

@@ -177,6 +177,10 @@ pub enum Blocker {
     AreaUnsupported { reason: String },
     /// The provider's acquisition is not available in this build.
     ProviderUnavailable { owner: String },
+    /// A STAC imagery dataset that composites only explicit scenes (the
+    /// bundled Earth Search ones, #835) and none were chosen: find the
+    /// area's scenes and choose at least one.
+    ScenesNotChosen,
 }
 
 impl Blocker {
@@ -195,9 +199,18 @@ impl Blocker {
             Blocker::ProviderUnavailable { owner } => {
                 format!("provider unavailable in this build ({owner})")
             }
+            Blocker::ScenesNotChosen => SCENES_NOT_CHOSEN.into(),
         }
     }
 }
+
+/// [`Blocker::ScenesNotChosen`]'s reason, as the CLI and the app word it.
+pub const SCENES_NOT_CHOSEN: &str =
+    "scenes not chosen: find this area's scenes and choose at least one";
+
+/// Why a scene-only STAC dataset's estimates are unknown before scenes are
+/// chosen (#835).
+pub const UNTIL_SCENES_CHOSEN: &str = "unknown until scenes are chosen";
 
 fn default_true() -> bool {
     true

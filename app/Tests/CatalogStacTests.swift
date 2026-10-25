@@ -66,7 +66,7 @@ struct CatalogStacTests {
         #expect(round == .standard)
     }
 
-    @Test func stacDatasetsAreServicesNotElevation() throws {
+    @Test func stacDatasetsAreImageryNotElevation() throws {
         let hit = try CatalogJSON.decode(CatalogSearchHit.self, from: #"""
         {"dataset_id":"stac.s2-fixture-01234567","title":"Fixture Sentinel-2","provider_name":"Fixture",
          "geometry":{"raster":{"bands":4}},"licence_status":"varies","licence_name":null,"credential":"none",
@@ -74,9 +74,67 @@ struct CatalogStacTests {
          "download_bytes":{"value":null,"reason":"x"},"disk_bytes":{"value":null,"reason":"x"},
          "requests":{"value":null,"reason":"x"}},"score":0,"matched":[]}
         """#)
-        #expect(CatalogCollection.services.contains(hit))
+        #expect(CatalogCollection.imagery.contains(hit))
+        #expect(!CatalogCollection.services.contains(hit))
         #expect(!CatalogCollection.elevation.contains(hit))
         #expect(CatalogStac.isStac(hit.datasetId))
+    }
+
+    /// #835: searching the cached descriptors for "sentinel" finds the
+    /// bundled Earth Search Sentinel-2 with its licence and an estimate
+    /// unknown until scenes are chosen; selecting it describes and plans it
+    /// without a scene search (Find Scenes… sends one only when clicked),
+    /// and Add stays disabled until scenes are chosen, with the reason.
+    /// Choosing a scene plans again and Add is enabled. Landsat is listed
+    /// with why it cannot be added and is never addable.
+    @Test func bundledSentinel2IsFoundAndAddWaitsForScenes() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        // A 0.1° Tetons map: small enough for one composite (the pixel cap
+        // would block a world map whatever is chosen).
+        _ = try document.engine.setCrs(crs: "EPSG:4326")
+        try document.engine.setViewExtent(extent: ViewExtent(minX: -110.85, minY: 43.70, maxX: -110.75, maxY: 43.80))
+        let client = RecordingCatalogClient(engine: document.engine), launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
+        model.query = "sentinel"
+        model.search()
+        await model.settle()
+        let hit = try #require(model.visibleHits.first)
+        #expect(hit.datasetId == "stac.sentinel-2-l2a-01fccd95")
+        #expect(hit.providerName.hasPrefix("Earth Search by Element 84"))
+        #expect(hit.licenceStatus == .known && hit.licenceName == "Copernicus Sentinel data terms")
+        #expect(hit.unavailable == nil)
+        #expect(CatalogResultRow(hit: hit).estimateText == "Unknown · unknown until scenes are chosen")
+        #expect(CatalogStac.isStac(hit.datasetId), "the detail view shows the scene picker for it")
+
+        model.select(hit.datasetId)
+        await model.settle()
+        #expect(model.descriptor?.unavailable == nil)
+        #expect(model.descriptor?.licence.attribution == "Contains modified Copernicus Sentinel data")
+        #expect(model.plan?.blockers == [.scenesNotChosen])
+        #expect(model.addDisabledReason == "scenes not chosen: find this area's scenes and choose at least one")
+        #expect(!model.canAdd)
+        #expect(!model.canRecordServiceLicence, "its licence is the shipped one, not to be entered")
+        #expect(!client.calls.contains { if case .stac = $0 { true } else { false } }, "nothing was searched")
+
+        model.setScenes(["S2B_12TWP_20260605_0_L2A"])
+        await model.settle()
+        #expect(model.plan?.blockers.isEmpty == true)
+        #expect(model.canAdd)
+
+        model.query = "satellite imagery"
+        model.search()
+        await model.settle()
+        let landsat = try #require(model.visibleHits.first { $0.datasetId == "stac.landsat-c2-l2-4f81f7d4" })
+        #expect(landsat.unavailable == "bands are requester-pays on s3://usgs-landsat; see #834")
+        #expect(CatalogResultRow(hit: landsat).accessibilityValueText.contains("cannot be added"))
+        model.select(landsat.datasetId)
+        await model.settle()
+        #expect(model.descriptor?.unavailable == landsat.unavailable)
+        #expect(model.plan?.blockers.contains(.providerUnavailable(owner: try #require(landsat.unavailable))) == true)
+        #expect(!model.canAdd)
+        #expect(!model.canRecordServiceLicence, "a licence would not make it addable")
+        #expect(!client.calls.contains { if case .stac = $0 { true } else { false } })
     }
 
     /// Selecting a STAC dataset searches nothing; a cancelled search keeps

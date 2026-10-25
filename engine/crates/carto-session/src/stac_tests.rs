@@ -773,3 +773,169 @@ fn stac_thumbnail_only_from_disclosed_hosts() {
         ""
     ));
 }
+
+/// The bundled Earth Search Sentinel-2 L2A descriptor (#835).
+const BUNDLED_SENTINEL_2: &str = "stac.sentinel-2-l2a-01fccd95";
+
+/// #835 (CAT-01): with networking denied, a fresh session's catalog search
+/// for "sentinel" returns the bundled Earth Search Sentinel-2 descriptor;
+/// describe and plan read it too, and nothing reaches the network: a
+/// request sent under the same denial (a scene search, here aimed at a
+/// loopback server so it would be observed) is refused before it is sent.
+#[test]
+fn bundled_sentinel_2_is_found_offline_and_nothing_is_sent() {
+    let mut s = crate::Session::new("Offline");
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_view_extent(Bbox::new(-110.85, 43.70, -110.75, 43.80))
+        .unwrap();
+    let revision = s.revision();
+    let _denied = carto_data::http::NetworkDenied::enter();
+    let page = s
+        .catalog_search(crate::CatalogSearchRequest {
+            text: "sentinel".into(),
+            area: Some(AreaKind::MapExtent),
+            limit: 20,
+            offset: 0,
+        })
+        .unwrap();
+    let hit = &page.hits[0];
+    assert_eq!(hit.dataset_id, BUNDLED_SENTINEL_2);
+    assert_eq!(hit.licence_status, LicenceStatus::Known);
+    assert_eq!(
+        hit.licence_name.as_deref(),
+        Some("Copernicus Sentinel data terms")
+    );
+    assert_eq!(
+        hit.estimates.features.reason.as_deref(),
+        Some(carto_catalog::UNTIL_SCENES_CHOSEN)
+    );
+    let d = s.catalog_describe(BUNDLED_SENTINEL_2).unwrap();
+    assert_eq!(d.service.as_ref().unwrap().kind, ServiceKind::Stac);
+    let plan = s
+        .catalog_plan(crate::PlanRequest {
+            area_rule: Default::default(),
+            dataset_id: BUNDLED_SENTINEL_2.into(),
+            area: AreaKind::MapExtent,
+            clip: true,
+            layer_name: None,
+            credential: crate::CredentialRef::None,
+            zoom: None,
+            service_options: None,
+            ogc_imagery: None,
+        })
+        .unwrap();
+    assert_eq!(plan.blockers, [crate::Blocker::ScenesNotChosen]);
+    assert!(!plan.acquirable);
+    assert_eq!(s.revision(), revision, "inspections commit nothing");
+    // The denial is real: a scene search under it sends nothing.
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut endpoint = d.service.clone().unwrap();
+    endpoint.service_url = base;
+    let area = Area::freeze(
+        AreaKind::MapExtent,
+        GeographicBounds {
+            west: AREA[0],
+            south: AREA[1],
+            east: AREA[2],
+            north: AREA[3],
+        },
+        "EPSG:4326",
+        Bbox::new(AREA[0], AREA[1], AREA[2], AREA[3]),
+        1,
+    )
+    .unwrap();
+    let error = stac_search(
+        &endpoint,
+        &area,
+        &SceneFilters::default(),
+        &AcquisitionLimits::default(),
+        &AtomicBool::new(false),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains(carto_data::http::NETWORK_DENIED),
+        "{error}"
+    );
+    assert!(server.requests().is_empty(), "{:?}", server.requests());
+}
+
+/// #835: the bundled Sentinel-2 descriptor is a STAC dataset the session
+/// can search scenes of (Find Scenes) without describing Earth Search
+/// first, and a plan naming scenes is acquirable. Describing the same
+/// collection later replaces the bundled descriptor (the same id) with
+/// what the service says, rather than listing it twice.
+#[test]
+fn bundled_sentinel_2_searches_scenes_without_a_describe() {
+    let mut s = {
+        let mut s = crate::Session::new("Bundled");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(AREA[0], AREA[1], AREA[2], AREA[3]))
+            .unwrap();
+        s
+    };
+    let prepared = s
+        .prepare_scene_search(carto_catalog::SceneSearchRequest {
+            dataset_id: BUNDLED_SENTINEL_2.into(),
+            area: AreaKind::MapExtent,
+            datetime: None,
+            max_cloud: None,
+            limit: None,
+        })
+        .unwrap();
+    assert_eq!(prepared.destination(), "earth-search.aws.element84.com");
+    assert_eq!(prepared.endpoint.collection, "sentinel-2-l2a");
+    let stac = prepared.endpoint.stac.as_ref().unwrap();
+    assert_eq!(stac.red.asset_key, "red");
+    assert_eq!(stac.mode, StacMode::Api);
+    let mut request = crate::PlanRequest {
+        area_rule: Default::default(),
+        dataset_id: BUNDLED_SENTINEL_2.into(),
+        area: AreaKind::MapExtent,
+        clip: true,
+        layer_name: None,
+        credential: crate::CredentialRef::None,
+        zoom: None,
+        service_options: None,
+        ogc_imagery: None,
+    };
+    assert!(!s.catalog_plan(request.clone()).unwrap().acquirable);
+    request.service_options = Some(carto_catalog::ServiceOptions {
+        imagery: Some(carto_catalog::ImageryRequest {
+            scenes: vec!["S2B_32UNA_20260801_0_L2A".into()],
+            ..carto_catalog::ImageryRequest::default()
+        }),
+    });
+    let plan = s.catalog_plan(request).unwrap();
+    assert!(plan.acquirable, "{:?}", plan.blockers);
+    // Describing Earth Search's collection gives the same dataset id, so
+    // the described descriptor replaces the bundled one, not beside it.
+    let count = s.catalog().descriptors().count();
+    let mut described = s.catalog_describe(BUNDLED_SENTINEL_2).unwrap();
+    described.title = "Sentinel-2 Level-2A (described)".into();
+    described
+        .service
+        .as_mut()
+        .unwrap()
+        .stac
+        .as_mut()
+        .unwrap()
+        .scenes_required = false;
+    s.catalog_add_service(carto_catalog::ServiceDescription {
+        service_url: carto_catalog::EARTH_SEARCH_API.into(),
+        kind: ServiceKind::Stac,
+        version: "1.0.0".into(),
+        title: Some("Earth Search by Element 84".into()),
+        retrieved_on: "2026-10-25".into(),
+        licence_text: None,
+        output_formats: Vec::new(),
+        datasets: vec![described],
+        unsupported: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(s.catalog().descriptors().count(), count);
+    let now = s.catalog_describe(BUNDLED_SENTINEL_2).unwrap();
+    assert_eq!(now.title, "Sentinel-2 Level-2A (described)");
+    // The bundled Landsat stays beside it.
+    assert!(s.catalog_describe("stac.landsat-c2-l2-4f81f7d4").is_ok());
+}

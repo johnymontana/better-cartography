@@ -591,7 +591,7 @@ extension CatalogSearchModel {
     nonisolated static func collection(of hit: CatalogSearchHit) -> CatalogCollection? {
         if hit.datasetId.hasPrefix("overture.") { return .overture(product: String(hit.datasetId.dropFirst("overture.".count))) }
         if hit.datasetId.hasPrefix("natural-earth.") { return .naturalEarth }
-        if CatalogCollection.services.contains(hit) { return nil }
+        if CatalogCollection.services.contains(hit) || CatalogCollection.imagery.contains(hit) { return nil }
         if hit.geometry.isRaster { return .elevation }
         return nil
     }

@@ -1959,6 +1959,428 @@
         }
       ],
       "feature_count": null
+    },
+    {
+      "id": "stac.sentinel-2-l2a-01fccd95",
+      "provider_id": "stac",
+      "provider_name": "Earth Search by Element 84 (earth-search.aws.element84.com)",
+      "product": "sentinel-2-l2a-01fccd95",
+      "title": "Sentinel-2 Level-2A",
+      "summary": "Global Sentinel-2 surface reflectance from the Multispectral Instrument, as cloud-optimized GeoTIFFs in Earth Search's STAC API. Add composites the scenes you choose into a true-colour image of the area (red, green, blue at 10 m); Find Scenes lists them.",
+      "geometry": {
+        "raster": {
+          "bands": 4
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": "2026-10-22",
+        "note": "a live STAC API has no release: the collection's recipe was verified against its collection JSON on 2026-10-22; each composite records the items and assets it read"
+      },
+      "licence": {
+        "status": "known",
+        "name": "Copernicus Sentinel data terms",
+        "url": "https://sentinel.esa.int/documents/247904/690755/Sentinel_Data_Legal_Notice",
+        "attribution": "Contains modified Copernicus Sentinel data",
+        "checked_on": null,
+        "restrictions": [],
+        "note": "The wording shipped with #347 (PR #821), accepted by the owner on 2026-10-25; the URL is the collection's rel=license link. The legal notice was not re-read live."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "red",
+          "data_type": "uint16",
+          "doc": "Red (band 4), reflectance × 0.0001; nodata 0"
+        },
+        {
+          "name": "green",
+          "data_type": "uint16",
+          "doc": "Green (band 3), reflectance × 0.0001; nodata 0"
+        },
+        {
+          "name": "blue",
+          "data_type": "uint16",
+          "doc": "Blue (band 2), reflectance × 0.0001; nodata 0"
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "10 m native (recipe)",
+      "source_location": "https://earth-search.aws.element84.com/v1",
+      "network": {
+        "destination_host": "sentinel-cogs.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS GET item searches to earth-search.aws.element84.com with the area's bounding box and date filter, then byte ranges of the band files on sentinel-cogs.s3.us-west-2.amazonaws.com",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "stac",
+        "imagery",
+        "satellite",
+        "satellite imagery",
+        "true colour",
+        "true color",
+        "sentinel",
+        "sentinel-2",
+        "sentinel-2-l2a",
+        "copernicus",
+        "msi",
+        "earth search",
+        "surface reflectance"
+      ],
+      "estimate_basis": "unknown until scenes are chosen: the composite's pixels come from the area at the collection's 10 m native resolution once Find Scenes has listed the area's scenes",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null,
+      "service": {
+        "kind": "stac",
+        "service_url": "https://earth-search.aws.element84.com/v1",
+        "version": "1.0.0",
+        "collection": "sentinel-2-l2a",
+        "output_format": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "srs_name": null,
+        "bbox_crs": "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
+        "bbox_axis_order": "lon_lat",
+        "paging": true,
+        "page_size": 100,
+        "conformance": [
+          "https://api.stacspec.org/v1.0.0/core",
+          "https://api.stacspec.org/v1.0.0/item-search"
+        ],
+        "number_matched": null,
+        "capabilities": {
+          "location": "https://earth-search.aws.element84.com/v1",
+          "bytes": null,
+          "sha256": null,
+          "etag": null,
+          "last_modified": null
+        },
+        "stac": {
+          "mode": "api",
+          "collection_id": "sentinel-2-l2a",
+          "stac_version": "1.0.0",
+          "item_assets": [
+            {
+              "key": "blue",
+              "title": "Blue (band 2) - 10m",
+              "roles": [
+                "data",
+                "reflectance"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": "blue",
+                  "common_name": "blue",
+                  "data_type": "uint16",
+                  "nodata": 0.0,
+                  "scale": 0.0001,
+                  "offset": 0.0,
+                  "unit": null
+                }
+              ]
+            },
+            {
+              "key": "green",
+              "title": "Green (band 3) - 10m",
+              "roles": [
+                "data",
+                "reflectance"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": "green",
+                  "common_name": "green",
+                  "data_type": "uint16",
+                  "nodata": 0.0,
+                  "scale": 0.0001,
+                  "offset": 0.0,
+                  "unit": null
+                }
+              ]
+            },
+            {
+              "key": "red",
+              "title": "Red (band 4) - 10m",
+              "roles": [
+                "data",
+                "reflectance"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": "red",
+                  "common_name": "red",
+                  "data_type": "uint16",
+                  "nodata": 0.0,
+                  "scale": 0.0001,
+                  "offset": 0.0,
+                  "unit": null
+                }
+              ]
+            }
+          ],
+          "red": {
+            "asset_key": "red",
+            "band_index": 1,
+            "eo_name": "red",
+            "common_name": "red",
+            "data_type": "uint16",
+            "nodata": 0.0,
+            "scale": 0.0001,
+            "offset": 0.0
+          },
+          "green": {
+            "asset_key": "green",
+            "band_index": 1,
+            "eo_name": "green",
+            "common_name": "green",
+            "data_type": "uint16",
+            "nodata": 0.0,
+            "scale": 0.0001,
+            "offset": 0.0
+          },
+          "blue": {
+            "asset_key": "blue",
+            "band_index": 1,
+            "eo_name": "blue",
+            "common_name": "blue",
+            "data_type": "uint16",
+            "nodata": 0.0,
+            "scale": 0.0001,
+            "offset": 0.0
+          },
+          "info_assets": [
+            "scl"
+          ],
+          "resolution_m": 10.0,
+          "cloud_cover_property": "eo:cloud_cover",
+          "datetime_extent": [
+            "2015-06-27T10:25:31.456000Z",
+            null
+          ],
+          "processing_level": "L2A",
+          "asset_host": "sentinel-cogs.s3.us-west-2.amazonaws.com",
+          "recipe_id": "earth-search-sentinel-2-l2a",
+          "recipe_verified_on": "2026-10-22",
+          "scenes_required": true
+        }
+      }
+    },
+    {
+      "id": "stac.landsat-c2-l2-4f81f7d4",
+      "provider_id": "stac",
+      "provider_name": "Earth Search by Element 84 (earth-search.aws.element84.com)",
+      "product": "landsat-c2-l2-4f81f7d4",
+      "title": "Landsat Collection 2 Level-2",
+      "summary": "Global Landsat 4–9 surface reflectance in Earth Search's STAC API. Listed for discovery only: its band files are requester-pays objects on s3://usgs-landsat, which this build does not read.",
+      "geometry": {
+        "raster": {
+          "bands": 4
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": "2026-10-22",
+        "note": "a live STAC API has no release: the collection's recipe was verified against its collection JSON on 2026-10-22; each composite records the items and assets it read"
+      },
+      "licence": {
+        "status": "varies",
+        "name": null,
+        "url": null,
+        "attribution": null,
+        "checked_on": null,
+        "restrictions": [],
+        "note": "license: proprietary; licence link: Public Domain (https://www.usgs.gov/core-science-systems/hdds/data-policy)"
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "red",
+          "data_type": "uint16",
+          "doc": "Red, reflectance × 0.0000275 − 0.2; nodata 0"
+        },
+        {
+          "name": "green",
+          "data_type": "uint16",
+          "doc": "Green, reflectance × 0.0000275 − 0.2; nodata 0"
+        },
+        {
+          "name": "blue",
+          "data_type": "uint16",
+          "doc": "Blue, reflectance × 0.0000275 − 0.2; nodata 0"
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "30 m native (recipe)",
+      "source_location": "https://earth-search.aws.element84.com/v1",
+      "network": {
+        "destination_host": "earth-search.aws.element84.com",
+        "sends": "HTTPS GET item searches to earth-search.aws.element84.com with the area's bounding box and date filter; its band files are requester-pays s3://usgs-landsat objects this build does not read",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "stac",
+        "imagery",
+        "satellite",
+        "satellite imagery",
+        "true colour",
+        "true color",
+        "landsat",
+        "landsat-c2-l2",
+        "usgs",
+        "earth search",
+        "surface reflectance"
+      ],
+      "estimate_basis": "not addable in this build: bands are requester-pays on s3://usgs-landsat; see #834",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null,
+      "service": {
+        "kind": "stac",
+        "service_url": "https://earth-search.aws.element84.com/v1",
+        "version": "1.0.0",
+        "collection": "landsat-c2-l2",
+        "output_format": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "srs_name": null,
+        "bbox_crs": "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
+        "bbox_axis_order": "lon_lat",
+        "paging": true,
+        "page_size": 100,
+        "conformance": [
+          "https://api.stacspec.org/v1.0.0/core",
+          "https://api.stacspec.org/v1.0.0/item-search"
+        ],
+        "number_matched": null,
+        "capabilities": {
+          "location": "https://earth-search.aws.element84.com/v1",
+          "bytes": null,
+          "sha256": null,
+          "etag": null,
+          "last_modified": null
+        },
+        "stac": {
+          "mode": "api",
+          "collection_id": "landsat-c2-l2",
+          "stac_version": "1.0.0",
+          "item_assets": [
+            {
+              "key": "blue",
+              "title": "Blue Band",
+              "roles": [
+                "reflectance"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": null,
+                  "common_name": null,
+                  "data_type": "uint16",
+                  "nodata": 0.0,
+                  "scale": 2.75e-05,
+                  "offset": -0.2,
+                  "unit": null
+                }
+              ]
+            },
+            {
+              "key": "green",
+              "title": "Green Band",
+              "roles": [
+                "reflectance"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": null,
+                  "common_name": null,
+                  "data_type": "uint16",
+                  "nodata": 0.0,
+                  "scale": 2.75e-05,
+                  "offset": -0.2,
+                  "unit": null
+                }
+              ]
+            },
+            {
+              "key": "red",
+              "title": "Red Band",
+              "roles": [
+                "reflectance"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": null,
+                  "common_name": null,
+                  "data_type": "uint16",
+                  "nodata": 0.0,
+                  "scale": 2.75e-05,
+                  "offset": -0.2,
+                  "unit": null
+                }
+              ]
+            }
+          ],
+          "red": {
+            "asset_key": "red",
+            "band_index": 1,
+            "eo_name": null,
+            "common_name": null,
+            "data_type": "uint16",
+            "nodata": 0.0,
+            "scale": 2.75e-05,
+            "offset": -0.2
+          },
+          "green": {
+            "asset_key": "green",
+            "band_index": 1,
+            "eo_name": null,
+            "common_name": null,
+            "data_type": "uint16",
+            "nodata": 0.0,
+            "scale": 2.75e-05,
+            "offset": -0.2
+          },
+          "blue": {
+            "asset_key": "blue",
+            "band_index": 1,
+            "eo_name": null,
+            "common_name": null,
+            "data_type": "uint16",
+            "nodata": 0.0,
+            "scale": 2.75e-05,
+            "offset": -0.2
+          },
+          "info_assets": [
+            "qa_pixel"
+          ],
+          "resolution_m": 30.0,
+          "cloud_cover_property": "eo:cloud_cover",
+          "datetime_extent": [
+            "1982-08-22T00:00:00Z",
+            null
+          ],
+          "processing_level": "L2SP",
+          "asset_host": "",
+          "recipe_id": "earth-search-landsat-c2-l2",
+          "recipe_verified_on": "2026-10-22",
+          "scenes_required": true
+        }
+      },
+      "unavailable": "bands are requester-pays on s3://usgs-landsat; see #834"
     }
   ]
 }

@@ -97,6 +97,14 @@ pub struct DatasetDescriptor {
     /// never on a bundled one. Additive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<crate::service::ServiceEndpoint>,
+    /// Why this build cannot add the dataset, when it is listed for
+    /// discovery only (#835: Earth Search Landsat, whose bands are
+    /// requester-pays). Every plan of it is blocked with
+    /// [`Blocker::ProviderUnavailable`](crate::Blocker::ProviderUnavailable)
+    /// naming this reason; search shows it on the hit. `None` for every
+    /// dataset this build can add. Additive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
 }
 
 /// What a descriptor's part index holds, in a few numbers.

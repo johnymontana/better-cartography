@@ -274,6 +274,17 @@ impl Provider for ServiceProvider {
     }
 
     fn estimate(&self, descriptor: &DatasetDescriptor, area: Option<&Area>) -> Estimates {
+        // Listed for discovery only (#835): nothing it would cost is
+        // counted, and the reason says why.
+        if let Some(reason) = &descriptor.unavailable {
+            return Estimates::unknown(&format!("not addable in this build: {reason}"));
+        }
+        // A scene-only STAC dataset (#835): nothing is counted before
+        // scenes are chosen, whatever the area; `plan` estimates a plan
+        // that names scenes.
+        if scenes_required(descriptor).is_some() {
+            return Estimates::unknown(crate::plan::UNTIL_SCENES_CHOSEN);
+        }
         let Some(area) = area else {
             return Estimates::unknown(NO_AREA);
         };
@@ -342,7 +353,24 @@ impl Provider for ServiceProvider {
         cached_on: &str,
     ) -> AcquisitionPlan {
         let retrieved_on = descriptor.release.date.as_deref().unwrap_or(cached_on);
-        shared_plan(self, descriptor, area, request, retrieved_on)
+        let mut plan = shared_plan(self, descriptor, area, request, retrieved_on);
+        // A scene-only STAC dataset (#835) is blocked until the plan names
+        // scenes; then it has the composite's estimates.
+        if let Some(stac) = scenes_required(descriptor).filter(|_| descriptor.unavailable.is_none())
+        {
+            let chosen = request
+                .service_options
+                .as_ref()
+                .and_then(|o| o.imagery.as_ref())
+                .is_some_and(|i| !i.scenes.is_empty());
+            if chosen {
+                plan.estimates = stac_estimates(stac, &plan.area);
+            } else {
+                plan.blockers.push(Blocker::ScenesNotChosen);
+                plan.acquirable = false;
+            }
+        }
+        plan
     }
 
     /// A STAC composite larger than [`MAX_COMPOSITE_PIXELS`](crate::MAX_COMPOSITE_PIXELS)
@@ -353,6 +381,17 @@ impl Provider for ServiceProvider {
         };
         stac_pixel_blocker(stac, area).into_iter().collect()
     }
+}
+
+/// The STAC collection of `descriptor` when it composites only explicit
+/// scenes (`StacCollection::scenes_required`, the bundled Earth Search
+/// datasets).
+fn scenes_required(descriptor: &DatasetDescriptor) -> Option<&crate::stac::StacCollection> {
+    descriptor
+        .service
+        .as_ref()
+        .and_then(|e| e.stac.as_ref())
+        .filter(|s| s.scenes_required)
 }
 
 /// [`Blocker::AreaUnsupported`] when the composite of `area` at the
@@ -714,6 +753,7 @@ mod tests {
                 stac: None,
                 ogc_imagery: None,
             }),
+            unavailable: None,
         }
     }
 

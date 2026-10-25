@@ -131,6 +131,13 @@ pub struct StacCollection {
     /// The [`ImageryRecipe`] that pinned the band mapping, if any.
     pub recipe_id: Option<String>,
     pub recipe_verified_on: Option<String>,
+    /// Add needs explicit scenes (#835): a plan without any is blocked with
+    /// [`Blocker::ScenesNotChosen`](crate::Blocker::ScenesNotChosen) and its
+    /// estimates are unknown until scenes are chosen. Set on the bundled
+    /// Earth Search descriptors, which nobody described for an area; a
+    /// collection described on request keeps the filter-only search.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scenes_required: bool,
 }
 
 /// A true-colour recipe for one collection of one STAC API: the band
@@ -172,6 +179,10 @@ pub struct ImageryRecipe {
 /// records), Landsat C2 L2 scale 0.0000275 offset −0.2. Earth Search's Landsat band hrefs are `s3://usgs-landsat`
 /// requester-pays objects, which this build cannot read; describing it
 /// says so.
+///
+/// Each recipe has a bundled descriptor in `assets/descriptors.json`
+/// (#835), checked against it when the bundle loads
+/// ([`check_bundled_stac`]); changing one means changing the other.
 pub const IMAGERY_RECIPES: &[ImageryRecipe] = &[
     ImageryRecipe {
         id: "earth-search-sentinel-2-l2a",
@@ -210,6 +221,156 @@ pub const IMAGERY_RECIPES: &[ImageryRecipe] = &[
         verified_on: "2026-10-22",
     },
 ];
+
+/// The Earth Search API root the bundled STAC descriptors name (#835).
+pub const EARTH_SEARCH_API: &str = "https://earth-search.aws.element84.com/v1";
+
+/// Why the bundled Earth Search Landsat descriptor cannot be added (#835,
+/// deferred to #834).
+pub const LANDSAT_UNAVAILABLE: &str = "bands are requester-pays on s3://usgs-landsat; see #834";
+
+/// `Ok` when the bundled STAC descriptor `d` (in `assets/descriptors.json`,
+/// #835) is what its [`ImageryRecipe`] says: the same API host and
+/// collection, band assets, scale, offset, nodata, data type, native
+/// resolution, cloud property, info assets, processing level and
+/// verification date, with the id describing that collection would give.
+/// The bundle is checked when it loads, so a recipe and its descriptor
+/// cannot drift: one changed without the other fails every test. The
+/// refusal names the first field that differs.
+pub fn check_bundled_stac(d: &crate::DatasetDescriptor) -> Result<(), String> {
+    let endpoint = d
+        .service
+        .as_ref()
+        .filter(|e| e.kind == crate::ServiceKind::Stac)
+        .ok_or("a bundled stac descriptor needs a STAC service endpoint")?;
+    let stac = endpoint
+        .stac
+        .as_ref()
+        .ok_or("a bundled stac descriptor needs its STAC collection")?;
+    let host = endpoint
+        .service_url
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split('/').next())
+        .ok_or("service_url is not an https URL")?;
+    let recipe = imagery_recipe(host, &endpoint.collection)
+        .ok_or_else(|| format!("no imagery recipe for {} on {host}", endpoint.collection))?;
+    let differs = |field: &str, bundled: String, recipe_value: String| {
+        Err(format!(
+            "{field} is {bundled} in the bundle, {recipe_value} in the recipe {}",
+            recipe.id
+        ))
+    };
+    let product = crate::service_product_id(&endpoint.service_url, &endpoint.collection);
+    if d.provider_id != STAC_PROVIDER_ID || d.product != product {
+        return differs("the product", d.product.clone(), product);
+    }
+    if stac.collection_id != recipe.collection {
+        return differs(
+            "stac.collection_id",
+            stac.collection_id.clone(),
+            recipe.collection.into(),
+        );
+    }
+    if stac.mode != StacMode::Api {
+        return Err("a bundled STAC collection is read through its API".into());
+    }
+    for (role, band, key) in [
+        ("red", &stac.red, recipe.red),
+        ("green", &stac.green, recipe.green),
+        ("blue", &stac.blue, recipe.blue),
+    ] {
+        if band.asset_key != key {
+            return differs(
+                &format!("{role}.asset_key"),
+                band.asset_key.clone(),
+                key.into(),
+            );
+        }
+        if band.scale != recipe.scale {
+            return differs(
+                &format!("{role}.scale"),
+                band.scale.to_string(),
+                recipe.scale.to_string(),
+            );
+        }
+        if band.offset != recipe.offset {
+            return differs(
+                &format!("{role}.offset"),
+                band.offset.to_string(),
+                recipe.offset.to_string(),
+            );
+        }
+        if band.nodata != Some(recipe.nodata) {
+            return differs(
+                &format!("{role}.nodata"),
+                format!("{:?}", band.nodata),
+                recipe.nodata.to_string(),
+            );
+        }
+        if band.data_type != recipe.data_type {
+            return differs(
+                &format!("{role}.data_type"),
+                band.data_type.clone(),
+                recipe.data_type.into(),
+            );
+        }
+    }
+    if stac.resolution_m != recipe.resolution_m {
+        return differs(
+            "stac.resolution_m",
+            stac.resolution_m.to_string(),
+            recipe.resolution_m.to_string(),
+        );
+    }
+    let detail = native_detail(recipe.resolution_m, true);
+    if d.detail.as_deref() != Some(detail.as_str()) {
+        return differs("detail", format!("{:?}", d.detail), detail);
+    }
+    if stac.cloud_cover_property.as_deref() != Some(recipe.cloud_cover_property) {
+        return differs(
+            "stac.cloud_cover_property",
+            format!("{:?}", stac.cloud_cover_property),
+            recipe.cloud_cover_property.into(),
+        );
+    }
+    if stac.info_assets != recipe.info_assets {
+        return differs(
+            "stac.info_assets",
+            format!("{:?}", stac.info_assets),
+            format!("{:?}", recipe.info_assets),
+        );
+    }
+    if stac.processing_level.as_deref() != Some(recipe.processing_level) {
+        return differs(
+            "stac.processing_level",
+            format!("{:?}", stac.processing_level),
+            recipe.processing_level.into(),
+        );
+    }
+    if stac.recipe_id.as_deref() != Some(recipe.id)
+        || stac.recipe_verified_on.as_deref() != Some(recipe.verified_on)
+    {
+        return differs(
+            "stac.recipe_id/recipe_verified_on",
+            format!("{:?}/{:?}", stac.recipe_id, stac.recipe_verified_on),
+            format!("{}/{}", recipe.id, recipe.verified_on),
+        );
+    }
+    if !stac.scenes_required {
+        return Err(
+            "a bundled STAC collection composites only chosen scenes (scenes_required)".into(),
+        );
+    }
+    // An addable one is read from the one band host its disclosure names.
+    if d.unavailable.is_none() && d.network.destination_host != stac.asset_host {
+        return differs(
+            "network.destination_host",
+            d.network.destination_host.clone(),
+            stac.asset_host.clone(),
+        );
+    }
+    Ok(())
+}
 
 /// The recipe for `collection` of the API at `api_host` (lower-case, no
 /// port), if any.
@@ -733,6 +894,7 @@ mod tests {
             asset_host: "sentinel-cogs.s3.us-west-2.amazonaws.com".into(),
             recipe_id: Some("earth-search-sentinel-2-l2a".into()),
             recipe_verified_on: Some("2026-10-22".into()),
+            scenes_required: false,
         }
     }
 
@@ -810,6 +972,7 @@ mod tests {
                 stac: Some(collection()),
                 ogc_imagery: None,
             }),
+            unavailable: None,
         }
     }
 

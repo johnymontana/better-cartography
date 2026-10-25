@@ -330,6 +330,13 @@
               "type": "null"
             }
           ]
+        },
+        "unavailable": {
+          "description": "Why this build cannot add the dataset, when it is listed for\ndiscovery only (#835: Earth Search Landsat, whose bands are\nrequester-pays). Every plan of it is blocked with\n[`Blocker::ProviderUnavailable`](crate::Blocker::ProviderUnavailable)\nnaming this reason; search shows it on the hit. `None` for every\ndataset this build can add. Additive.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -1220,6 +1227,10 @@
             "string",
             "null"
           ]
+        },
+        "scenes_required": {
+          "description": "Add needs explicit scenes (#835): a plan without any is blocked with\n[`Blocker::ScenesNotChosen`](crate::Blocker::ScenesNotChosen) and its\nestimates are unknown until scenes are chosen. Set on the bundled\nEarth Search descriptors, which nobody described for an area; a\ncollection described on request keeps the filter-only search.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -2944,6 +2955,19 @@
             "kind",
             "owner"
           ]
+        },
+        {
+          "description": "A STAC imagery dataset that composites only explicit scenes (the\nbundled Earth Search ones, #835) and none were chosen: find the\narea's scenes and choose at least one.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "scenes_not_chosen"
+            }
+          },
+          "required": [
+            "kind"
+          ]
         }
       ]
     },
@@ -3602,6 +3626,13 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "unavailable": {
+          "description": "Why this build cannot add the dataset (the descriptor's\n`unavailable`, #835); omitted when it can.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,

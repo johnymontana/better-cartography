@@ -11,8 +11,11 @@ struct CatalogServiceTests {
     @Test func servicesCollectionHoldsOnlyServiceDatasets() throws {
         let page = try CatalogJSON.decode(CatalogSearchPage.self, from: try Engine().catalogSearch(requestJson: #"{"text":""}"#))
         #expect(!page.hits.isEmpty)
-        // No bundled dataset is a service dataset.
+        // No bundled dataset is a service dataset; the bundled Earth Search
+        // imagery (#835) is under Imagery.
         #expect(page.hits.filter(CatalogCollection.services.contains).isEmpty)
+        #expect(page.hits.filter(CatalogCollection.imagery.contains).map(\.datasetId)
+                == ["stac.landsat-c2-l2-4f81f7d4", "stac.sentinel-2-l2a-01fccd95"])
         #expect(CatalogCollection.services.title == "Connected Services")
     }
 

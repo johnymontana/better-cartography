@@ -1197,6 +1197,7 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
             stac: None,
             ogc_imagery: None,
         }),
+        unavailable: None,
     }
 }
 
