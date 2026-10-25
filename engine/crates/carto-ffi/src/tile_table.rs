@@ -355,6 +355,17 @@ mod tests {
         .unwrap();
         assert_eq!(resolved["current"], json!([ocean.feature_id]));
         assert_eq!(resolved["stale"], json!([1]));
+        // The app passes every selected row: more than one agent call takes.
+        let mut many: Vec<i64> = (1..=1500).collect();
+        many.push(ocean.feature_id);
+        let resolved: serde_json::Value = serde_json::from_str(
+            &engine
+                .resolve_tile_features(layer.clone(), snapshot.clone(), many)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resolved["current"], json!([ocean.feature_id]));
+        assert_eq!(resolved["stale"].as_array().unwrap().len(), 1500);
         let zoomed: serde_json::Value = serde_json::from_str(
             &engine
                 .zoom_to_tile_features(layer.clone(), snapshot.clone(), vec![ocean.feature_id])

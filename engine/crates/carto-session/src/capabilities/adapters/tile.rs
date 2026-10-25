@@ -11,9 +11,9 @@ use carto_data::pmtiles::PmtilesInfo;
 use super::data::{imported, job_request, retried};
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
 use crate::{
-    Bbox, PmtilesSpec, Session, SessionError, SortSpec, TILE_PAGE_MAX_ROWS, TileLayerSpec,
-    TileScopeRequest, TileSelectionResolution, TileTableQuery, TileUrl, VectorTileSpec,
-    prepare_pmtiles, tiles_info,
+    Bbox, PmtilesSpec, Session, SessionError, SortSpec, TILE_PAGE_MAX_ROWS, TILE_SELECTION_MAX_IDS,
+    TileLayerSpec, TileScopeRequest, TileSelectionResolution, TileTableQuery, TileUrl,
+    ValidationProblem, VectorTileSpec, prepare_pmtiles, tiles_info,
 };
 
 /// `carto add --xyz`'s defaults.
@@ -268,11 +268,27 @@ fn selection_summary(r: &TileSelectionResolution) -> String {
     }
 }
 
+/// `feature_ids`, at most [`TILE_SELECTION_MAX_IDS`] of them.
+fn selection_ids(args: &mut Arguments) -> Result<Vec<i64>, SessionError> {
+    let ids: Vec<i64> = args.get("feature_ids")?;
+    if ids.len() > TILE_SELECTION_MAX_IDS {
+        return Err(SessionError::Validation(vec![ValidationProblem {
+            path: "/feature_ids".into(),
+            code: "range".into(),
+            message: format!(
+                "at most {TILE_SELECTION_MAX_IDS} features at once, not {}",
+                ids.len()
+            ),
+        }]));
+    }
+    Ok(ids)
+}
+
 /// `tile.selection.check` (#273).
 fn selection_resolve(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let id = args.layer_id("layer_id")?;
     let snapshot_id = args.str("snapshot_id")?;
-    let ids: Vec<i64> = args.get("feature_ids")?;
+    let ids = selection_ids(args)?;
     let r = s.resolve_tile_features(&id, &snapshot_id, &ids)?;
     let summary = selection_summary(&r);
     Ok(Reply::value(result_json(&r)?, summary))
@@ -283,7 +299,7 @@ fn selection_resolve(s: &mut Session, args: &mut Arguments) -> Result<Reply, Ses
 fn selection_zoom(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let id = args.layer_id("layer_id")?;
     let snapshot_id = args.str("snapshot_id")?;
-    let ids: Vec<i64> = args.get("feature_ids")?;
+    let ids = selection_ids(args)?;
     let r = s.zoom_to_tile_features(&id, &snapshot_id, &ids)?;
     let summary = if r.zoomed {
         format!("View fitted to {}", selection_summary(&r))

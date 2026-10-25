@@ -24,9 +24,15 @@
 //! the page's `feature_id`. A fid is *current* for a snapshot only when its
 //! tile is in the snapshot's range and still cached with `fetched_at <=
 //! as_of`: a refetch keeps the fid but may change the feature, so it makes
-//! the fid stale. [`Session::resolve_tile_features`] says so per feature,
-//! with the reason, even for a stale snapshot, so that a Refresh keeps the
-//! selection that is unchanged and drops (and counts) the rest.
+//! the fid stale. `fetched_at` is local wall time, which can go back, so the
+//! cache stores every tile later than every tile already cached
+//! (`insert_tile_locked`): a refetch is never at or before an earlier
+//! snapshot's `as_of`. [`Session::resolve_tile_features`] says so per
+//! feature, with the reason, even for this layer's stale snapshot, so that
+//! a Refresh keeps the selection that is unchanged and drops (and counts)
+//! the rest; another layer's snapshot is refused at `/snapshot_id`. The
+//! session takes any number of fids (a thousand per statement); one agent
+//! call or `carto tiles select` takes at most [`TILE_SELECTION_MAX_IDS`].
 //!
 //! Everything here reads the cache: it contacts no server, takes no tile
 //! write lock, runs no DDL and never calls `Database::tile_table` (which
@@ -41,7 +47,7 @@ use std::collections::BTreeSet;
 use carto_core::{Bbox, LayerId, LayerKind, TileUrl, VectorSource};
 use carto_data::Database;
 use carto_data::tile_table::{
-    ScopeTile, TileRange, TileRowQuery, TileScope, tile_range_for_window,
+    FeatureTile, ScopeTile, TileRange, TileRowQuery, TileScope, tile_range_for_window,
 };
 use carto_data::tiles::TileCoord;
 use carto_render::TileCoverage;
@@ -57,7 +63,10 @@ pub use carto_data::tile_table::TilePropertyColumn;
 pub const TILE_SNAPSHOT_MAX_TILES: usize = 256;
 /// The most property keys a snapshot's columns list.
 pub const TILE_PROPERTY_COLUMNS_MAX: usize = carto_data::tile_table::TILE_PROPERTY_KEYS_MAX;
-/// The most feature ids one selection call takes.
+/// The most feature ids one agent call (`tile.selection.*`) or one `carto
+/// tiles select` takes. The session itself resolves any number, a thousand
+/// per statement, so the table's Refresh and Zoom to Selection work on a
+/// selection of every row of a snapshot.
 pub const TILE_SELECTION_MAX_IDS: usize = 1000;
 /// The most rows one page holds.
 pub const TILE_PAGE_MAX_ROWS: u32 = carto_data::tile_table::TILE_PAGE_ROWS_MAX;
@@ -523,7 +532,40 @@ impl Session {
         snapshot: &SnapshotId,
     ) -> Result<String, SessionError> {
         let again = "describe the table again (Refresh) to browse the cache as it is now";
-        // A snapshot of another tile layer of this document?
+        if let Some(other) = self.other_layer_snapshot(layer, snapshot)? {
+            return Ok(format!("{other}; {again}"));
+        }
+        let kept = self
+            .scope_tiles(layer.table, snapshot.range, Some(snapshot.as_of_us))?
+            .len() as u64;
+        let all = self.scope_tiles(layer.table, snapshot.range, None)?.len() as u64;
+        let newer = all - kept;
+        let at = self.cache_time(snapshot.as_of_us)?;
+        Ok(if newer > 0 {
+            format!(
+                "tiles of this snapshot were evicted or fetched again since {at}: {} unchanged, {} \
+                 stored after it (fetched again or new); its rows may have changed, so none is \
+                 shown; {again}",
+                plural(kept, "tile is", "tiles are"),
+                plural(newer, "tile was", "tiles were"),
+            )
+        } else {
+            format!(
+                "tiles of this snapshot were evicted from the cache since {at} ({} still \
+                 cached); {again}",
+                plural(kept, "tile is", "tiles are"),
+            )
+        })
+    }
+
+    /// The other tile layer of this document that `snapshot` was taken of
+    /// (its digest holds for that layer's table and source layer), as a
+    /// clause for a refusal; `None` when it is of no other layer.
+    fn other_layer_snapshot(
+        &self,
+        layer: &TileLayer<'_>,
+        snapshot: &SnapshotId,
+    ) -> Result<Option<String>, SessionError> {
         fn flat<'p>(layers: &'p [carto_core::Layer], out: &mut Vec<&'p carto_core::Layer>) {
             for l in layers {
                 out.push(l);
@@ -549,34 +591,14 @@ impl Session {
                 && others.insert((table.clone(), source_layer.clone()))
                 && self.snapshot_digest(table, source_layer, snapshot)? == snapshot.digest
             {
-                return Ok(format!(
+                return Ok(Some(format!(
                     "this snapshot is of “{}” (source layer “{source_layer}”), not of “{}” \
-                     (source layer “{}”); {again}",
+                     (source layer “{}”)",
                     other.name, layer.name, layer.source_layer
-                ));
+                )));
             }
         }
-        let kept = self
-            .scope_tiles(layer.table, snapshot.range, Some(snapshot.as_of_us))?
-            .len() as u64;
-        let all = self.scope_tiles(layer.table, snapshot.range, None)?.len() as u64;
-        let newer = all - kept;
-        let at = self.cache_time(snapshot.as_of_us)?;
-        Ok(if newer > 0 {
-            format!(
-                "tiles of this snapshot were evicted or fetched again since {at}: {} unchanged, {} \
-                 stored after it (fetched again or new); its rows may have changed, so none is \
-                 shown; {again}",
-                plural(kept, "tile is", "tiles are"),
-                plural(newer, "tile was", "tiles were"),
-            )
-        } else {
-            format!(
-                "tiles of this snapshot were evicted from the cache since {at} ({} still \
-                 cached); {again}",
-                plural(kept, "tile is", "tiles are"),
-            )
-        })
+        Ok(None)
     }
 
     /// A snapshot of layer `layer_id`'s cached attributes, scoped to the
@@ -923,10 +945,12 @@ impl Session {
     /// snapshot: each is `current` when its tile is in the snapshot's range
     /// and still cached as it was then (`fetched_at <= as_of`), else
     /// `stale` with the reason (evicted, fetched again, outside the
-    /// snapshot, or not a feature of this source layer). A stale snapshot
-    /// is not refused here: its unchanged features stay current, so a
-    /// Refresh keeps them and drops the rest. `extent` is the current
-    /// features' extent in the map CRS. Reads only.
+    /// snapshot, or not a feature of this source layer). This layer's stale
+    /// snapshot is not refused here: its unchanged features stay current,
+    /// so a Refresh keeps them and drops the rest. Another tile layer's
+    /// snapshot is refused as `stale` at `/snapshot_id`. Any number of ids
+    /// (the agent and CLI cap theirs at [`TILE_SELECTION_MAX_IDS`]).
+    /// `extent` is the current features' extent in the map CRS. Reads only.
     pub fn resolve_tile_features(
         &self,
         layer_id: &str,
@@ -935,13 +959,19 @@ impl Session {
     ) -> Result<TileSelectionResolution, SessionError> {
         let layer = self.tile_layer(layer_id)?;
         let snapshot = SnapshotId::parse(snapshot_id)?;
-        if feature_ids.len() > TILE_SELECTION_MAX_IDS {
+        // A snapshot of another layer is refused, never reconciled with this
+        // layer's features: a fid hashes only the tile, the source layer
+        // name and the index, so two tile sets' `water` share fids. This
+        // layer's own stale snapshot is reconciled per feature below.
+        let holds =
+            self.snapshot_digest(layer.table, layer.source_layer, &snapshot)? == snapshot.digest;
+        if !holds && let Some(other) = self.other_layer_snapshot(&layer, &snapshot)? {
             return Err(invalid(
-                "/feature_ids",
-                "range",
+                "/snapshot_id",
+                "stale",
                 format!(
-                    "at most {TILE_SELECTION_MAX_IDS} features at once, not {}",
-                    feature_ids.len()
+                    "{other}; describe this layer's table (tile.table.describe) and select its \
+                     features from that snapshot"
                 ),
             ));
         }
@@ -957,10 +987,15 @@ impl Session {
             None => Vec::new(),
         };
         let r = snapshot.range;
+        let mut places_of: std::collections::HashMap<i64, Vec<&FeatureTile>> =
+            std::collections::HashMap::with_capacity(found.len());
+        for f in &found {
+            places_of.entry(f.fid).or_default().push(f);
+        }
         let mut features = Vec::with_capacity(ids.len());
         let (mut current, mut stale) = (Vec::new(), Vec::new());
         for id in ids {
-            let places: Vec<_> = found.iter().filter(|f| f.fid == id).collect();
+            let places: &[&FeatureTile] = places_of.get(&id).map_or(&[], Vec::as_slice);
             let key = |c: TileCoord| TileFeatureKey {
                 z: c.z,
                 x: c.x,
@@ -1084,5 +1119,7 @@ impl Session {
     }
 }
 
+#[cfg(test)]
+mod selection_tests;
 #[cfg(test)]
 mod tests;

@@ -9,13 +9,13 @@ use serde_json::json;
 use super::*;
 use crate::{TileUrl, VectorTileSpec};
 
-fn coord(z: u8, x: u32, y: u32) -> TileCoord {
+pub(super) fn coord(z: u8, x: u32, y: u32) -> TileCoord {
     TileCoord::new(z, x, y).unwrap()
 }
 
 /// Tile `c`'s MVT in `version`: two `water` features (one with an MVT id)
 /// and one `roads` feature, each named after its tile and version.
-fn tile_bytes(c: TileCoord, version: &str) -> Vec<u8> {
+pub(super) fn tile_bytes(c: TileCoord, version: &str) -> Vec<u8> {
     let tag = format!("{}/{}/{} {version}", c.z, c.x, c.y);
     let base = 100 * u64::from(c.z) + 10 * u64::from(c.x) + u64::from(c.y);
     test_tiles::mvt_with(&[
@@ -45,7 +45,7 @@ fn tile_bytes(c: TileCoord, version: &str) -> Vec<u8> {
     ])
 }
 
-fn serve(server: &FaultServer, c: TileCoord, version: &str) {
+pub(super) fn serve(server: &FaultServer, c: TileCoord, version: &str) {
     server.script(
         &format!("/{}/{}/{}.pbf", c.z, c.x, c.y),
         vec![Fault::Ok(Resource::new(
@@ -56,7 +56,7 @@ fn serve(server: &FaultServer, c: TileCoord, version: &str) {
     );
 }
 
-fn spec(template: &str, source_layer: &str) -> VectorTileSpec {
+pub(super) fn spec(template: &str, source_layer: &str) -> VectorTileSpec {
     VectorTileSpec {
         name: source_layer.into(),
         url: TileUrl::Xyz(template.into()),
@@ -69,17 +69,17 @@ fn spec(template: &str, source_layer: &str) -> VectorTileSpec {
 
 /// A Web Mercator world map with a `water` and a `roads` layer of one tile
 /// set: they share a cache table.
-struct Fixture {
-    server: FaultServer,
-    session: Session,
-    water: String,
+pub(super) struct Fixture {
+    pub(super) server: FaultServer,
+    pub(super) session: Session,
+    pub(super) water: String,
     roads: String,
-    table: String,
+    pub(super) table: String,
     template: String,
 }
 
 impl Fixture {
-    fn new() -> Option<Fixture> {
+    pub(super) fn new() -> Option<Fixture> {
         if carto_data::Database::open_in_memory().is_err() {
             eprintln!("skipped: spatial extension unavailable");
             return None;
@@ -109,7 +109,7 @@ impl Fixture {
     }
 
     /// Cache tile `c` through the cache's fetch path within `max_rows`.
-    fn fetch(&self, c: TileCoord, max_rows: usize) -> TileStored {
+    pub(super) fn fetch(&self, c: TileCoord, max_rows: usize) -> TileStored {
         let keep = Vec::new;
         let fetcher = XyzFetcher::new(&self.template).unwrap();
         let stored = self
@@ -133,13 +133,13 @@ impl Fixture {
         stored
     }
 
-    fn zoom(&self, layer: &str, zoom: u8) -> TileTableScope {
+    pub(super) fn zoom(&self, layer: &str, zoom: u8) -> TileTableScope {
         self.session
             .tile_table_scope(layer, &TileScopeRequest::Zoom { zoom, bbox: None })
             .unwrap()
     }
 
-    fn page(&self, layer: &str, snapshot: &str) -> Result<TileTablePage, SessionError> {
+    pub(super) fn page(&self, layer: &str, snapshot: &str) -> Result<TileTablePage, SessionError> {
         self.session.query_tile_table(layer, &query(snapshot))
     }
 }
@@ -161,7 +161,7 @@ fn names(page: &TileTablePage) -> Vec<String> {
         .collect()
 }
 
-fn stale(result: Result<TileTablePage, SessionError>) -> String {
+pub(super) fn stale(result: Result<TileTablePage, SessionError>) -> String {
     match result {
         Err(SessionError::Validation(problems)) => {
             assert_eq!(problems.len(), 1);
@@ -173,7 +173,7 @@ fn stale(result: Result<TileTablePage, SessionError>) -> String {
     }
 }
 
-const BIG: usize = 1_000_000;
+pub(super) const BIG: usize = 1_000_000;
 
 /// Two source layers and two zooms in one shared table: each snapshot reads
 /// its own source layer, zoom and range only; another layer's snapshot is

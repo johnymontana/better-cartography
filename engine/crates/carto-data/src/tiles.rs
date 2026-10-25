@@ -1087,7 +1087,11 @@ impl Database {
                 appender.flush()?;
             }
             conn.execute_batch(&format!("INSERT INTO {t} (z,x,y,source_layer,fid,geom,properties,source_id) SELECT z,x,y,source_layer,fid,ST_GeomFromWKB(wkb),properties::JSON,source_id FROM __carto_tile_insert; DROP TABLE __carto_tile_insert;"))?;
-            conn.execute(&format!("INSERT INTO {fetched} (z, x, y, fetched_at, status, geometry_version, source_ids) VALUES (?, ?, ?, current_timestamp, ?, {TILE_GEOMETRY_VERSION}, true)"), duckdb::params![tile.z, tile.x, tile.y, status])?;
+            // `fetched_at` is local wall time, which can go back (a DST fall-back,
+            // a package reopened further west, a clock set back). A tile stored
+            // now is later than every tile of the table, so a tile fetched
+            // again is never mistaken for one of an earlier snapshot (#273).
+            conn.execute(&format!("INSERT INTO {fetched} (z, x, y, fetched_at, status, geometry_version, source_ids) VALUES (?, ?, ?, (SELECT greatest(CAST(current_timestamp AS TIMESTAMP), coalesce(max(fetched_at) + INTERVAL 1 MICROSECOND, CAST(current_timestamp AS TIMESTAMP))) FROM {fetched}), ?, {TILE_GEOMETRY_VERSION}, true)"), duckdb::params![tile.z, tile.x, tile.y, status])?;
             conn.execute_batch("COMMIT;")
         });
         if result.is_err() {
@@ -1689,6 +1693,39 @@ mod tests {
         assert_eq!(db.row_count(&format!("{name}_fetched")).unwrap(), 0);
         db.insert_tile(name, tile, &good, 200).unwrap();
         assert_eq!(db.row_count(name).unwrap(), 2);
+    }
+
+    /// `fetched_at` is local wall time, which can go back (a DST fall-back,
+    /// a package reopened further west). A tile stored after one whose
+    /// `fetched_at` is in the future of this clock still gets a later one,
+    /// so a snapshot's `as_of` never covers a tile fetched after it (#273).
+    #[test]
+    fn stored_tiles_are_later_than_every_cached_tile_when_the_clock_goes_back() {
+        let Some(db) = db() else { return };
+        let name = "__carto_tiles_feedc0de";
+        db.tile_table(name).unwrap();
+        let fetched = quote_ident(&format!("{name}_fetched"));
+        let features = decode_mvt(&test_tiles::mvt(), 0, 0, 0).unwrap();
+        db.insert_tile(name, TileCoord::new(0, 0, 0).unwrap(), &features, 200)
+            .unwrap();
+        // As if it was stored an hour ahead of this clock.
+        db.execute_batch(&format!(
+            "UPDATE {fetched} SET fetched_at = fetched_at + INTERVAL 1 HOUR"
+        ))
+        .unwrap();
+        db.insert_tile(name, TileCoord::new(1, 0, 0).unwrap(), &[], 404)
+            .unwrap();
+        let times: Vec<i64> = db
+            .run(|conn| {
+                conn.prepare(&format!(
+                    "SELECT epoch_us(fetched_at) FROM {fetched} ORDER BY z"
+                ))?
+                .query_map([], |row| row.get(0))?
+                .collect()
+            })
+            .unwrap();
+        assert_eq!(times.len(), 2);
+        assert!(times[1] > times[0], "{times:?}");
     }
 
     #[test]

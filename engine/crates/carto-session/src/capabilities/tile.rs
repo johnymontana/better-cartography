@@ -790,6 +790,23 @@ mod tests {
             refused(&mut s, json!({"layer_id": tiles, "snapshot_id": "tts1:x"})),
             ("/snapshot_id".to_string(), "format".to_string())
         );
+        // An agent call takes at most TILE_SELECTION_MAX_IDS fids; the
+        // session itself takes any number (the table's Select All).
+        let many: Vec<i64> = (0..=crate::TILE_SELECTION_MAX_IDS as i64).collect();
+        for id in ["tile.selection.check", "tile.selection.set_view"] {
+            let args = json!({"layer_id": tiles, "snapshot_id": snapshot, "feature_ids": many});
+            match invoke_approved(&mut s, InvokeRequest::new(id, args)) {
+                Outcome::ValidationError { errors } => {
+                    assert_eq!(
+                        (errors[0].path.as_str(), errors[0].code.as_str()),
+                        ("/feature_ids", "range")
+                    )
+                }
+                other => panic!("{id} not refused: {}", other.to_json()),
+            }
+        }
+        let all = s.resolve_tile_features(&tiles, &snapshot, &many).unwrap();
+        assert_eq!(all.stale.len(), many.len());
         // Evict 1/0/0: the snapshot is stale, its page refused.
         let evicted = cache.fetch(&s, carto_data::tiles::TileCoord::new(1, 0, 1).unwrap(), 2);
         assert_eq!(evicted.len(), 1);

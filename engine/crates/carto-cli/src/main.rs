@@ -3889,6 +3889,13 @@ fn tiles_select_lines(
     fids: &[i64],
     json: bool,
 ) -> Result<Vec<String>> {
+    let max = carto_session::TILE_SELECTION_MAX_IDS;
+    if fids.len() > max {
+        bail!(
+            "at most {max} features at once, not {}: select them in batches",
+            fids.len()
+        );
+    }
     let r = s
         .resolve_tile_features(layer, snapshot, fids)
         .context("checking the selection")?;
