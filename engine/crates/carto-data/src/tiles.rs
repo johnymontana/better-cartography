@@ -1748,32 +1748,53 @@ mod tests {
         ));
     }
 
-    /// A template with user information (which `TileUrl::validate`
-    /// accepts) is refused by the HTTP client before anything is sent, and
-    /// the failure names the URL without the password: the reason is what
-    /// the canvas warning and `tile.status.describe` show.
+    /// A template with user information is refused when the layer is added
+    /// (`TileUrl::validate`, with the credential policy as the remedy), and
+    /// so is a fetcher for one a package saved before that refusal still
+    /// holds; the HTTP client refuses such a URL too. Nothing is sent, and
+    /// no message carries the password, the user or the query.
     #[test]
     fn a_userinfo_template_fails_without_its_secret() {
         use carto_testkit::catalog::server::FaultServer;
-        let Some(db) = db() else { return };
         let server = FaultServer::start();
         let template = server
             .url("/{z}/{x}/{y}.pbf?key=k")
             .replace("http://", "http://user:hunter2@");
-        TileUrl::Xyz(template.clone()).validate().unwrap();
-        let name = TileUrl::Xyz(template.clone()).table_name();
-        db.tile_table(&name).unwrap();
-        let fetcher = XyzFetcher::new(&template).unwrap();
-        let error = db
-            .fetch_tile(&name, TileCoord::new(0, 0, 0).unwrap(), &fetcher)
-            .unwrap_err();
-        let reason = error.to_string();
-        assert!(matches!(error, TileFetchError::Invalid(_)), "{error:?}");
+        let refused = TileUrl::Xyz(template.clone()).validate().unwrap_err();
         assert!(
-            !reason.contains("hunter2") && !reason.contains("user:") && !reason.contains("key=k"),
-            "{reason}"
+            refused.contains("user information") && refused.contains("credentials"),
+            "{refused}"
         );
-        assert!(reason.contains(&server.url("/0/0/0.pbf")), "{reason}");
+        let Err(error) = XyzFetcher::new(&template) else {
+            panic!("a fetcher for a userinfo template")
+        };
+        let mut reasons = vec![refused, error.to_string()];
+        let url = template.replace("{z}/{x}/{y}", "0/0/0");
+        let http = crate::http::fetch_cacheable(
+            &crate::http::HttpRequest {
+                url: &url,
+                range: None,
+                if_match: None,
+                bearer: None,
+                limit: MAX_TILE_BYTES,
+                timeout: TILE_TIMEOUT,
+            },
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(http, crate::http::HttpError::InvalidUrl(_)),
+            "{http:?}"
+        );
+        reasons.push(http.to_string());
+        for reason in &reasons {
+            assert!(
+                !reason.contains("hunter2")
+                    && !reason.contains("user:")
+                    && !reason.contains("key=k"),
+                "{reason}"
+            );
+        }
         assert!(server.requests().is_empty(), "nothing was sent");
     }
 

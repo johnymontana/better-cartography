@@ -864,6 +864,25 @@ impl TileUrl {
                             .into(),
                     );
                 }
+                // The engine's HTTP client refuses user information (#336:
+                // credentials are opaque references, never part of a URL),
+                // so such a layer would draw nothing; refuse it here, with
+                // the remedy, rather than on every canvas frame. Read from
+                // the text: `{s}` in a host is not a URL `url::Url` parses.
+                let authority = url
+                    .split_once("://")
+                    .map_or("", |(_, rest)| rest)
+                    .split(['/', '?', '#'])
+                    .next()
+                    .unwrap_or("");
+                if authority.contains('@') {
+                    return Err(
+                        "vector tile URL must not carry user information: credentials \
+                         are opaque references, never part of a URL; remove the user \
+                         name and password before the host"
+                            .into(),
+                    );
+                }
                 Ok(())
             }
         }
@@ -934,13 +953,27 @@ mod tests {
             "https://tiles.example/planet",
             "https://tiles.example/{z}/{x}/{t}",
             "https://tiles.example/{z}/{x}/{y}\n",
+            "https://user:hunter2@tiles.example/{z}/{x}/{y}.pbf",
+            "https://key@{s}.tiles.example/{z}/{x}/{y}.pbf",
         ] {
             assert!(
                 TileUrl::Xyz(invalid.into()).validate().is_err(),
                 "{invalid:?}"
             );
         }
+        let refused = TileUrl::Xyz("https://user:hunter2@tiles.example/{z}/{x}/{y}.pbf".into())
+            .validate()
+            .unwrap_err();
+        assert!(
+            refused.contains("user information") && refused.contains("credentials"),
+            "{refused}"
+        );
+        assert!(!refused.contains("hunter2"), "{refused}");
         TileUrl::Xyz("https://{s}.tiles.example/{z}/{x}/{-y}.pbf".into())
+            .validate()
+            .unwrap();
+        // An `@` past the host is a path or query, not user information.
+        TileUrl::Xyz("https://tiles.example/@v2/{z}/{x}/{y}.pbf?by=a@b".into())
             .validate()
             .unwrap();
     }

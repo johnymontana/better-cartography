@@ -537,29 +537,44 @@ mod tests {
         );
     }
 
-    /// Neither a template's user information nor a presigned remote PMTiles
-    /// archive's query reaches `tile.status.describe`: not its `location`,
-    /// not a failed tile's `reason`, not the canvas warning. The userinfo
-    /// template is refused before anything is sent; the archive's 403 (an
-    /// expired signature) is GDAL's message with the URL in it, redacted.
+    /// Neither a template's key nor a presigned remote PMTiles archive's
+    /// query and user information reaches `tile.status.describe`: not its
+    /// `location`, not a failed tile's `reason`, not the canvas warning.
+    /// An XYZ template with user information is refused when it is added,
+    /// with the credential policy and without the secret, and sends nothing;
+    /// the archive's 403 (an expired signature) is GDAL's message with the
+    /// URL in it, redacted.
     #[test]
     fn tile_status_never_shows_url_credentials() {
         let _pool = canvas_pool();
         use carto_testkit::catalog::server::{Fault, FaultServer};
         let server = FaultServer::start();
         let route = "/world.pmtiles?X-Amz-Signature=s3cr3t&X-Amz-Credential=AKIA";
-        server.script(
-            route,
-            vec![Fault::Status {
-                code: 403,
-                body: b"<Error>AccessDenied</Error>".to_vec(),
-                headers: vec![],
-            }],
-        );
-        let template = server
+        let denied = || Fault::Status {
+            code: 403,
+            body: b"<Error>AccessDenied</Error>".to_vec(),
+            headers: vec![],
+        };
+        server.script(route, vec![denied()]);
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            server.script(&format!("/1/{x}/{y}.pbf?key=k3y"), vec![denied()]);
+        }
+        let mut refused = Session::new("map");
+        let userinfo = server
             .url("/{z}/{x}/{y}.pbf?key=k3y")
             .replace("http://", "http://user:hunter2@");
-        let (mut session, xyz) = world_session(template);
+        let error = refused
+            .add_vector_tile_layer(spec(userinfo))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("user information") && error.contains("credentials"),
+            "{error}"
+        );
+        assert!(!error.contains("hunter2"), "{error}");
+        assert!(refused.project.layers.is_empty(), "nothing was added");
+        assert!(server.requests().is_empty(), "and nothing was sent");
+        let (mut session, xyz) = world_session(server.url("/{z}/{x}/{y}.pbf?key=k3y"));
         let archive = server.url(route).replace("http://", "http://u:pw@");
         let layer = session
             .vector_tile_layer(VectorTileSpec {
@@ -627,13 +642,6 @@ mod tests {
                 assert!(!text.contains(secret), "{secret} in {text}");
             }
         }
-        assert!(
-            server
-                .requests()
-                .iter()
-                .all(|r| r.route.starts_with("/world.pmtiles")),
-            "the userinfo template sent nothing"
-        );
     }
 
     /// Closing the document while a tile is held on the server cancels the
