@@ -104,8 +104,17 @@ for pr in $prs; do
   fi
 
   say "#$pr: merging ($why)"
+  branch=$(gh pr view "$pr" --repo "$REPO" --json headRefName --jq .headRefName)
   if act gh pr merge "$pr" --repo "$REPO" --merge --delete-branch --match-head-commit "$head"; then
     act gh pr comment "$pr" --repo "$REPO" --body "merge-queue: merged $head; $why."
+    # The round script keeps one worktree per issue (scripts/roadmap/m4-round.js, under
+    # .claude/worktrees/<branch>) so its build cache stays warm across fix rounds. Once the
+    # branch is merged the worktree is only disk: remove it and the local branch.
+    wt=$ROOT/.claude/worktrees/$branch
+    if [ -n "$branch" ] && [ -d "$wt" ]; then
+      act git -C "$ROOT" worktree remove --force "$wt" && say "#$pr: removed worktree $wt"
+      act git -C "$ROOT" branch -D "$branch" >/dev/null 2>&1 || true
+    fi
   else
     say "#$pr: merge refused (the head moved or main changed); next pass"
   fi
