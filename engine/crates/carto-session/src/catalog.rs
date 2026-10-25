@@ -82,6 +82,10 @@ impl Session {
         &self,
         request: CatalogSearchRequest,
     ) -> Result<CatalogSearchPage, SessionError> {
+        // CAT-01 (#835): a search reads the bundled descriptors only; with
+        // networking denied on this thread, anything that tried to send
+        // would fail instead of reaching a provider.
+        let _offline = carto_data::http::NetworkDenied::enter();
         let max = carto_catalog::MAX_SEARCH_LIMIT;
         if !(1..=max).contains(&request.limit) {
             return Err(invalid(

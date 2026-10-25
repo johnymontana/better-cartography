@@ -11560,6 +11560,10 @@ pub use carto_catalog::{
     SearchPage as CatalogSearchPage, SourceSnapshot, Stage,
 };
 pub use carto_catalog::{AreaFootprint, AreaOutline, AreaRule, CUT_TO_AREA, FeatureBinding};
+// The bundled Earth Search imagery (#835).
+pub use carto_catalog::{
+    EARTH_SEARCH_API, LANDSAT_UNAVAILABLE, SCENES_NOT_CHOSEN, UNTIL_SCENES_CHOSEN,
+};
 pub use catalog::CatalogSearchRequest;
 // Compare up to three catalog datasets for one area, offline (#779).
 mod catalog_compare;

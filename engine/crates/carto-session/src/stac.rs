@@ -1464,6 +1464,7 @@ fn describe_collection(
         asset_host: String::new(),
         recipe_id: None,
         recipe_verified_on: None,
+        scenes_required: false,
     };
     let sample_assets = match AssetSelector::true_colour(&probe).select(&sample) {
         Ok(a) => a,
@@ -1574,6 +1575,7 @@ fn describe_collection(
         asset_host: asset_host.clone(),
         recipe_id: recipe.map(|r| r.id.to_string()),
         recipe_verified_on: recipe.map(|r| r.verified_on.to_string()),
+        scenes_required: false,
     };
     let collection_bytes = serde_json::to_vec(&doc).unwrap_or_default();
     let digest = sha256_hex(&collection_bytes);
@@ -1697,6 +1699,7 @@ fn describe_collection(
             stac: Some(stac),
             ogc_imagery: None,
         }),
+        unavailable: None,
     };
     Ok(Described::Dataset(Box::new(descriptor)))
 }

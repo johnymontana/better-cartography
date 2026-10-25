@@ -84,6 +84,10 @@ pub struct SearchHit {
     pub matched: Vec<MatchReason>,
     /// How many fields matched; hits are sorted by it, then by id.
     pub score: u32,
+    /// Why this build cannot add the dataset (the descriptor's
+    /// `unavailable`, #835); omitted when it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
 }
 
 /// One page of search results.
@@ -191,6 +195,23 @@ impl Catalog {
             if id == crate::usgs::USGS_PROVIDER_ID {
                 // USGS 3DEP (#354): plans from a search's selection.
                 providers.push(Box::new(crate::usgs::UsgsProvider::new(descriptors)));
+                continue;
+            }
+            if id == crate::stac::STAC_PROVIDER_ID {
+                // The bundled Earth Search collections (#835), each made
+                // from its imagery recipe (`stac::check_bundled_stac`).
+                // Describing a STAC service later replaces this provider
+                // in the session's catalog (`with_service_providers`)
+                // with these descriptors kept.
+                for d in &descriptors {
+                    crate::stac::check_bundled_stac(d).map_err(|e| {
+                        CatalogError::InvalidRequest(format!("descriptor {}: {e}", d.id))
+                    })?;
+                }
+                providers.push(Box::new(crate::service::ServiceProvider::new(
+                    crate::service::ServiceKind::Stac,
+                    descriptors,
+                )));
                 continue;
             }
             let provider = BundledProvider::new(id.clone(), descriptors).ok_or_else(|| {
@@ -401,6 +422,7 @@ impl Catalog {
                     },
                     score: fields.len() as u32,
                     matched,
+                    unavailable: d.unavailable.clone(),
                 });
             }
         }

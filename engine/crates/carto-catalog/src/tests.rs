@@ -107,6 +107,12 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             // the benchmark's file live on 2026-10-22.
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-22"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-22"));
+        } else if d.provider_id == STAC_PROVIDER_ID {
+            // #347 verified the Earth Search recipes against the collection
+            // JSON on 2026-10-22 (#835 bundles them); the licence wording
+            // is #821's, not re-read live.
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-22"));
+            assert_eq!(d.licence.checked_on, None, "{}", d.id);
         } else {
             assert_eq!(d.release.verified_on, None, "{}", d.id);
         }
@@ -222,7 +228,10 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
             "usgs.3dep-13as",
             "usgs.3dep-1as",
             "usgs.3dep-1as-tetons",
-            "usgs.3dep-1m"
+            "usgs.3dep-1m",
+            // The Earth Search imagery (#835) is raster, not elevation.
+            "stac.landsat-c2-l2-4f81f7d4",
+            "stac.sentinel-2-l2a-01fccd95",
         ],
         "ties by id"
     );
@@ -731,6 +740,8 @@ fn every_family_declares_its_stage_table() {
             "overture" => &overture,
             "natural-earth" => &natural_earth,
             "copernicus" | "aws" | "usgs" => &tiles,
+            // STAC composites (#347; bundled by #835).
+            "stac" => &natural_earth,
             other => panic!("no stage table for provider {other}"),
         };
         let plan = catalog.plan(&request(&d.id), alps.clone()).unwrap();
@@ -2026,4 +2037,299 @@ fn outside_coverage_blocks_with_remedy() {
         .find(|h| h.dataset_id == "natural-earth.ne_110m_lakes")
         .unwrap();
     assert_eq!(hit.estimates.features, *f);
+}
+
+/// The bundled Earth Search Sentinel-2 L2A descriptor (#835).
+const SENTINEL_2: &str = "stac.sentinel-2-l2a-01fccd95";
+/// The bundled Earth Search Landsat C2 L2 descriptor, listed unavailable.
+const LANDSAT: &str = "stac.landsat-c2-l2-4f81f7d4";
+
+/// #835: every imagery recipe has exactly one bundled descriptor, and the
+/// bundle is checked against it when it loads, so the two cannot drift: a
+/// descriptor whose band mapping, scaling, resolution or verification date
+/// differs from its recipe refuses the whole bundle, naming the field.
+#[test]
+fn bundled_stac_descriptors_are_their_imagery_recipes() {
+    let catalog = Catalog::bundled();
+    let stac: Vec<&DatasetDescriptor> = catalog
+        .descriptors()
+        .filter(|d| d.provider_id == STAC_PROVIDER_ID)
+        .collect();
+    assert_eq!(stac.len(), IMAGERY_RECIPES.len());
+    for recipe in IMAGERY_RECIPES {
+        let d = stac
+            .iter()
+            .find(|d| d.service.as_ref().unwrap().collection == recipe.collection)
+            .unwrap_or_else(|| panic!("no bundled descriptor for {}", recipe.id));
+        assert_eq!(check_bundled_stac(d), Ok(()));
+        let endpoint = d.service.as_ref().unwrap();
+        assert_eq!(endpoint.service_url, EARTH_SEARCH_API);
+        assert_eq!(
+            d.id,
+            format!(
+                "stac.{}",
+                service_product_id(EARTH_SEARCH_API, recipe.collection)
+            ),
+            "the id describing the collection gives, so a describe replaces it"
+        );
+        let collection = endpoint.stac.as_ref().unwrap();
+        assert_eq!(collection.recipe_id.as_deref(), Some(recipe.id));
+        assert_eq!(
+            d.release.verified_on.as_deref(),
+            Some(recipe.verified_on),
+            "{}",
+            d.id
+        );
+        assert!(collection.scenes_required);
+    }
+    let ids: Vec<&str> = stac.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, [LANDSAT, SENTINEL_2]);
+    // Drift either way is refused with the field named.
+    let bundle = || serde_json::from_str::<Value>(BUNDLED_DESCRIPTORS).unwrap();
+    let position = |b: &Value, id: &str| {
+        b["descriptors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|d| d["id"] == id)
+            .unwrap()
+    };
+    for (pointer, value, field) in [
+        ("/service/stac/red/scale", json!(0.001), "red.scale"),
+        (
+            "/service/stac/green/asset_key",
+            json!("B03"),
+            "green.asset_key",
+        ),
+        (
+            "/service/stac/resolution_m",
+            json!(20.0),
+            "stac.resolution_m",
+        ),
+        ("/detail", json!("20 m native (recipe)"), "detail"),
+        (
+            "/service/stac/recipe_verified_on",
+            json!("2026-01-01"),
+            "recipe_verified_on",
+        ),
+        ("/service/stac/info_assets", json!([]), "stac.info_assets"),
+        (
+            "/service/stac/scenes_required",
+            json!(false),
+            "scenes_required",
+        ),
+        ("/product", json!("sentinel-2-l2a-00000000"), "the product"),
+        (
+            "/network/destination_host",
+            json!("example.org"),
+            "network.destination_host",
+        ),
+    ] {
+        let mut b = bundle();
+        let i = position(&b, SENTINEL_2);
+        let d = &mut b["descriptors"][i];
+        *d.pointer_mut(pointer).unwrap() = value;
+        if pointer == "/product" {
+            d["id"] = json!("stac.sentinel-2-l2a-00000000");
+        }
+        let error = Catalog::from_json(&b.to_string()).unwrap_err().to_string();
+        assert!(error.contains(field), "{pointer}: {error}");
+    }
+    // A collection no recipe names is refused too.
+    let mut b = bundle();
+    let i = position(&b, SENTINEL_2);
+    b["descriptors"][i]["service"]["collection"] = json!("sentinel-1-grd");
+    let error = Catalog::from_json(&b.to_string()).unwrap_err().to_string();
+    assert!(error.contains("no imagery recipe"), "{error}");
+}
+
+/// #835 (CAT-01): with networking denied, searching the catalog for
+/// "sentinel" or "satellite imagery" finds Earth Search Sentinel-2 with its
+/// provider, the licence #821 shipped and an estimate unknown until scenes
+/// are chosen; Landsat is listed beside it as unavailable with the reason.
+/// The catalog crate has no network client, and the session runs search
+/// inside carto-data's network-denied scope (carto-session's test checks
+/// nothing is sent).
+#[test]
+fn offline_search_finds_sentinel_2_with_licence_and_unknown_estimate() {
+    for text in ["sentinel", "satellite imagery", "Sentinel-2"] {
+        let page = search(text);
+        let hit = page
+            .hits
+            .iter()
+            .find(|h| h.dataset_id == SENTINEL_2)
+            .unwrap_or_else(|| panic!("{text}: {:?}", page.hits));
+        // "sentinel" ranks it first; "satellite imagery" ties it with
+        // Landsat (both keywords), and ties sort by id.
+        if text.to_lowercase().contains("sentinel") {
+            assert_eq!(page.hits[0].dataset_id, SENTINEL_2, "{text}: ranked first");
+        } else {
+            let ids: Vec<&str> = page.hits.iter().map(|h| h.dataset_id.as_str()).collect();
+            assert_eq!(ids, [LANDSAT, SENTINEL_2], "{text}: imagery only");
+        }
+        assert_eq!(hit.title, "Sentinel-2 Level-2A");
+        assert_eq!(
+            hit.provider_name,
+            "Earth Search by Element 84 (earth-search.aws.element84.com)"
+        );
+        assert_eq!(hit.geometry, Geometry::Raster { bands: 4 });
+        assert_eq!(hit.licence_status, LicenceStatus::Known);
+        assert_eq!(
+            hit.licence_name.as_deref(),
+            Some("Copernicus Sentinel data terms")
+        );
+        assert_eq!(hit.credential, CredentialNeed::None);
+        assert_eq!(hit.unavailable, None);
+        assert_eq!(hit.release_id, "unpinned");
+        for e in [
+            &hit.estimates.features,
+            &hit.estimates.download_bytes,
+            &hit.estimates.disk_bytes,
+            &hit.estimates.requests,
+        ] {
+            assert_eq!(e.value, None, "{text}");
+            assert_eq!(e.reason.as_deref(), Some(UNTIL_SCENES_CHOSEN), "{text}");
+        }
+    }
+    // With an area the estimate is still unknown until scenes are chosen.
+    let tetons = area(-110.85, 43.70, -110.75, 43.80);
+    let page = Catalog::bundled().search(
+        &SearchRequest {
+            text: "sentinel".into(),
+            area: Some(AreaKind::MapExtent),
+            limit: 20,
+            offset: 0,
+        },
+        Some(&tetons),
+    );
+    let hit = page
+        .hits
+        .iter()
+        .find(|h| h.dataset_id == SENTINEL_2)
+        .unwrap();
+    assert_eq!(hit.estimates, Estimates::unknown(UNTIL_SCENES_CHOSEN));
+    // The licence and credit are #821's wording exactly.
+    let d = Catalog::bundled().describe(SENTINEL_2).unwrap();
+    assert_eq!(
+        d.licence.attribution.as_deref(),
+        Some("Contains modified Copernicus Sentinel data")
+    );
+    assert!(d.attribution_required);
+    assert_eq!(
+        d.licence.url.as_deref(),
+        Some("https://sentinel.esa.int/documents/247904/690755/Sentinel_Data_Legal_Notice")
+    );
+    assert_eq!(
+        d.network.destination_host,
+        "sentinel-cogs.s3.us-west-2.amazonaws.com"
+    );
+    assert!(d.network.can_reveal_area);
+    assert_eq!(d.detail.as_deref(), Some("10 m native (recipe)"));
+    // Landsat is found as satellite imagery and says why it cannot be added.
+    let page = search("satellite imagery");
+    let landsat = page.hits.iter().find(|h| h.dataset_id == LANDSAT).unwrap();
+    assert_eq!(
+        landsat.unavailable.as_deref(),
+        Some("bands are requester-pays on s3://usgs-landsat; see #834")
+    );
+    assert_eq!(LANDSAT_UNAVAILABLE, landsat.unavailable.as_deref().unwrap());
+    // Elevation searches do not surface imagery.
+    assert!(
+        search("elevation")
+            .hits
+            .iter()
+            .all(|h| h.dataset_id != SENTINEL_2 && h.dataset_id != LANDSAT)
+    );
+}
+
+/// #835: a plan of the bundled Sentinel-2 without scenes is blocked until
+/// scenes are chosen (Add stays disabled), its estimates unknown with that
+/// reason; with scenes it is the composite's plan, acquirable, with the
+/// recipe's requested detail. Landsat is never acquirable, scenes or not.
+#[test]
+fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
+    let tetons = area(-110.85, 43.70, -110.75, 43.80);
+    let catalog = Catalog::bundled();
+    let none = catalog.plan(&request(SENTINEL_2), tetons.clone()).unwrap();
+    assert!(!none.acquirable);
+    assert_eq!(none.blockers, [Blocker::ScenesNotChosen]);
+    assert_eq!(none.blockers[0].reason(), SCENES_NOT_CHOSEN);
+    assert!(none.is_consistent());
+    assert_eq!(
+        none.estimates.features.reason.as_deref(),
+        Some(UNTIL_SCENES_CHOSEN)
+    );
+    assert_eq!(none.estimates.download_bytes.value, None);
+    assert_eq!(none.estimates.disk_bytes.value, None);
+    assert!(none.estimates.area_km2.as_ref().unwrap().value.is_some());
+    assert_eq!(
+        none.licence.name.as_deref(),
+        Some("Copernicus Sentinel data terms")
+    );
+    assert_eq!(
+        none.attribution.as_deref(),
+        Some("Contains modified Copernicus Sentinel data")
+    );
+    assert_eq!(
+        none.requested_detail.as_deref(),
+        Some("10 m native (recipe)")
+    );
+    let stages: Vec<&str> = none.stages.iter().map(Stage::as_str).collect();
+    assert_eq!(
+        stages,
+        [
+            "resolve_release",
+            "download",
+            "verify",
+            "clip_write",
+            "add_layer"
+        ]
+    );
+    // Scenes chosen: acquirable, with the composite's estimates.
+    let mut chosen = request(SENTINEL_2);
+    chosen.service_options = Some(ServiceOptions {
+        imagery: Some(ImageryRequest {
+            scenes: vec!["S2B_12TWP_20260605_0_L2A".into()],
+            ..ImageryRequest::default()
+        }),
+    });
+    let plan = catalog.plan(&chosen, tetons.clone()).unwrap();
+    assert!(plan.acquirable, "{:?}", plan.blockers);
+    assert!(plan.is_consistent());
+    assert!(plan.estimates.all_explained());
+    assert!(plan.estimates.disk_bytes.value.is_some());
+    assert_eq!(plan.estimates.download_bytes.value, None);
+    assert_ne!(plan.plan_id, none.plan_id);
+    // Too large an area is still the pixel cap's blocker, scenes or not.
+    let large = catalog
+        .plan(&chosen, area(-111.0, 43.0, -110.0, 44.0))
+        .unwrap();
+    assert!(matches!(
+        &large.blockers[..],
+        [Blocker::AreaUnsupported { reason }] if reason.contains("megapixels")
+    ));
+    // Landsat: unavailable with the reason, whatever is chosen.
+    let mut landsat = chosen.clone();
+    landsat.dataset_id = LANDSAT.into();
+    for r in [request(LANDSAT), landsat] {
+        let plan = catalog.plan(&r, tetons.clone()).unwrap();
+        assert!(!plan.acquirable);
+        assert!(plan.is_consistent());
+        // Its licence varies too (the collection's own text), but the
+        // reason it cannot be added is the requester-pays bands, never
+        // "choose scenes".
+        assert!(
+            plan.blockers.contains(&Blocker::ProviderUnavailable {
+                owner: LANDSAT_UNAVAILABLE.into()
+            }),
+            "{:?}",
+            plan.blockers
+        );
+        assert!(!plan.blockers.contains(&Blocker::ScenesNotChosen));
+        assert!(plan.estimates.all_explained());
+        assert_eq!(
+            plan.estimates.disk_bytes.reason,
+            Some(format!("not addable in this build: {LANDSAT_UNAVAILABLE}"))
+        );
+    }
 }

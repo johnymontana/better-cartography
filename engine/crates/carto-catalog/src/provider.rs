@@ -156,6 +156,12 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             });
         }
         blockers.extend(provider.extra_blockers(descriptor, &area));
+        // Listed for discovery only (#835): no plan of it can be added.
+        if let Some(reason) = &descriptor.unavailable {
+            blockers.push(Blocker::ProviderUnavailable {
+                owner: reason.clone(),
+            });
+        }
         let layer_name = request
             .layer_name
             .clone()

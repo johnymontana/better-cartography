@@ -34,10 +34,15 @@ use clap::{Subcommand, ValueEnum};
 pub(crate) enum CatalogAction {
     /// Search the bundled descriptors, offline. One hit per line:
     /// `<dataset_id>  <title>  <provider>  <geometry>  licence <status[: name]>
-    /// features <n|unknown>  matched <field:term,...>`, then
+    /// features <n|unknown[: reason]>  matched <field:term,...>`, then
+    /// `  unavailable: <reason>` under a dataset this build cannot add, and
     /// `descriptors cached <date>`. No words lists every dataset.
     Search {
         words: Vec<String>,
+        /// Deny networking for the whole command (#835): any request the
+        /// engine tried to send would fail instead. A search sends none.
+        #[arg(long)]
+        offline: bool,
         /// A package whose map extent estimates are for (with --area).
         #[arg(long)]
         package: Option<PathBuf>,
@@ -1278,11 +1283,15 @@ pub(crate) fn lines(
     match action {
         CatalogAction::Search {
             words,
+            offline,
             package,
             area,
             limit,
             json,
         } => {
+            if offline {
+                carto_data::http::deny_network();
+            }
             let session = match &package {
                 Some(p) => open(p)?,
                 None => Session::new("Catalog"),
@@ -2208,9 +2217,14 @@ fn search_lines(page: &CatalogSearchPage) -> Vec<String> {
         .hits
         .iter()
         .map(|h| {
-            let features = match h.estimates.features.value {
-                Some(n) => n.to_string(),
-                None => "unknown".into(),
+            let features = match (h.estimates.features.value, &h.estimates.features.reason) {
+                (Some(n), _) => n.to_string(),
+                // Until scenes are chosen (#835) says why; "no area" and
+                // the rest keep the short form.
+                (None, Some(reason)) if reason == carto_session::UNTIL_SCENES_CHOSEN => {
+                    format!("unknown: {reason}")
+                }
+                (None, _) => "unknown".into(),
             };
             let matched: Vec<String> = h
                 .matched
@@ -2230,6 +2244,19 @@ fn search_lines(page: &CatalogSearchPage) -> Vec<String> {
                 } else {
                     matched.join(",")
                 }
+            )
+        })
+        .collect();
+    // A dataset this build cannot add says why under its line (#835).
+    let mut out: Vec<String> = page
+        .hits
+        .iter()
+        .zip(std::mem::take(&mut out))
+        .flat_map(|(h, line)| {
+            std::iter::once(line).chain(
+                h.unavailable
+                    .as_ref()
+                    .map(|r| format!("  unavailable: {r}")),
             )
         })
         .collect();
@@ -2497,6 +2524,54 @@ mod tests {
 
     fn run_lines(args: &[&str]) -> Vec<String> {
         lines(action(args), |p| crate::open_cli_session_in(p, None)).unwrap()
+    }
+
+    /// #835 (CAT-07): `carto catalog search sentinel --offline` prints the
+    /// bundled Earth Search Sentinel-2 descriptor with its licence and the
+    /// estimate unknown until scenes are chosen, and `--json` is exactly the
+    /// page the app's `Engine.catalog_search` returns for the same request.
+    #[test]
+    fn catalog_cli_offline_search_prints_sentinel_2_as_the_app_gets_it() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let CatalogAction::Search { offline, .. } = action(&["search", "sentinel", "--offline"])
+        else {
+            panic!("a search")
+        };
+        assert!(offline);
+        // Lines are tested on this thread's denial, not the process's: the
+        // binary test (tests/catalog_offline.rs) runs --offline itself.
+        let out = run_lines(&["search", "sentinel"]);
+        assert_eq!(
+            out[0],
+            "stac.sentinel-2-l2a-01fccd95  Sentinel-2 Level-2A  Earth Search by Element 84 \
+             (earth-search.aws.element84.com)  raster  licence known: Copernicus Sentinel data \
+             terms  features unknown: unknown until scenes are chosen  matched \
+             title:sentinel,product:sentinel,keywords:sentinel"
+        );
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert!(out[1].starts_with("descriptors cached "));
+        let json = run_lines(&["search", "sentinel", "--json"]);
+        let app = Session::new("Catalog")
+            .catalog_search(CatalogSearchRequest {
+                text: "sentinel".into(),
+                area: None,
+                limit: 20,
+                offset: 0,
+            })
+            .unwrap();
+        assert_eq!(json, [serde_json::to_string(&app).unwrap()]);
+        // Landsat says why it cannot be added, under its line.
+        let out = run_lines(&["search", "satellite", "imagery"]);
+        let at = out
+            .iter()
+            .position(|l| l.starts_with("stac.landsat-c2-l2-4f81f7d4  "))
+            .unwrap();
+        assert!(out[at].contains("features unknown  "), "{}", out[at]);
+        assert_eq!(
+            out[at + 1],
+            "  unavailable: bands are requester-pays on s3://usgs-landsat; see #834"
+        );
+        assert!(out[at + 2].starts_with("stac.sentinel-2-l2a-01fccd95  "));
     }
 
     #[test]

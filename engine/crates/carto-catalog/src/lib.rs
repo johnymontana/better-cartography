@@ -77,8 +77,8 @@ pub use overture::{
 };
 pub use plan::{
     AcquisitionPlan, AreaOutline, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate,
-    Estimates, PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id, plan_id_full,
-    plan_id_with, plan_id_with_extras,
+    Estimates, PlanRequest, RESULT_CLIPPED_WORKING_COPY, SCENES_NOT_CHOSEN, Stage,
+    UNTIL_SCENES_CHOSEN, plan_id, plan_id_full, plan_id_with, plan_id_with_extras,
 };
 pub use provider::{BundledProvider, NO_AREA, Provider};
 pub use recipe::{
