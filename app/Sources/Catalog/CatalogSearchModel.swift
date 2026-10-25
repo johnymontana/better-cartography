@@ -113,9 +113,11 @@ final class CatalogSearchModel {
     var ogcImagery = CatalogOgcImageryRequest() { didSet { if ogcImagery != oldValue { replan() } } }
 
     private(set) var page: CatalogSearchPage?
-    /// Every bundled dataset, from the first search with no words: the
-    /// sidebar's Overture products and the release chip read it.
+    /// Every bundled dataset, from `loadIndex()` or the first search with no
+    /// words: the sidebar's Overture products, the Data chip's choices, the
+    /// compare titles and the local model's dataset list read it.
     private(set) var index: [CatalogSearchHit] = []
+    @ObservationIgnored private var indexLoad: Task<Void, Never>?
     private(set) var searchError: String?
     private(set) var descriptor: CatalogDatasetDescriptor?
     private(set) var describeError: String?
@@ -285,6 +287,30 @@ final class CatalogSearchModel {
     func search() {
         track { [weak self] in _ = await self?.performSearch() }
     }
+
+    /// Fill `index` from its own search with no words and no area, once.
+    /// It is not tied to the search sequence: a query submitted in the same
+    /// turn as the first search (⌘K "Find …", #777) supersedes that search,
+    /// and the index must not depend on it. A failed load is retried next time.
+    func loadIndex() {
+        guard index.isEmpty, indexLoad == nil else { return }
+        let client = client
+        indexLoad = Task { @MainActor [weak self] in
+            let request = CatalogSearchRequest(text: "", area: nil, limit: 50, offset: 0)
+            let page: CatalogSearchPage? = await {
+                guard let json = try? CatalogJSON.encodeText(request),
+                      let text = try? await Task.detached(operation: { try client.catalogSearch(requestJson: json) }).value
+                else { return nil }
+                return try? CatalogJSON.decode(CatalogSearchPage.self, from: text)
+            }()
+            guard let self else { return }
+            if let page, self.index.isEmpty { self.index = page.hits }
+            self.indexLoad = nil
+        }
+    }
+
+    /// The index load in flight, if any.
+    func waitForIndex() async { await indexLoad?.value }
 
     /// Search with the current words and area; `true` when this search's
     /// reply was applied (no newer search started meanwhile).
@@ -519,6 +545,7 @@ final class CatalogSearchModel {
 
     /// Wait until every inspection started so far has applied its reply.
     func settle() async {
+        await waitForIndex()
         while let task = inFlight.values.first { await task.value }
     }
 }

@@ -56,6 +56,7 @@ final class CatalogWorkspaceController {
     /// catalog neither searches, plans nor renders its preview).
     func activate() {
         model.isActive = true
+        model.loadIndex()
         if model.page == nil { model.search() } else { model.documentChanged() }
         preview.activate(for: model.areaKind)
         model.requestSearchFocus()

@@ -94,7 +94,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let canvas = MapCanvasViewController(document: document, composerPresentation: composerPresentation); self.canvas = canvas
         canvas.beforeComposerFocusMove = { [weak self] in self?.preparePanelFocusMove() }
         composerPresentation.onGoToPlace = { [weak self] in self?.goToPlace(nil) }
-        composerPresentation.onOpenCatalog = { [weak self] query in self?.showCatalog(query: query) }
+        composerPresentation.onOpenCatalog = { [weak self] query in self?.showCatalog(query: query) ?? false }
         let center = NSSplitViewController(); center.splitView.isVertical = false; self.center = center
         let canvasItem = NSSplitViewItem(viewController: canvas); canvasItem.minimumThickness = 160
         center.addSplitViewItem(canvasItem)
