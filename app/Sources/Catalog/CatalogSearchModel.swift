@@ -51,9 +51,10 @@ struct ServiceLicenceRequest: Encodable, Equatable, Sendable {
     var permitsStorage = false
 }
 
-/// One editable search chip (data, category, area, release). #777 fills
-/// them from an interpretation; #778 adds area values. Here they are plain
-/// filters the user edits: nothing interprets them.
+/// One editable search chip (data, category, area, release). A submitted
+/// sentence fills them (#777, `CatalogQueryInterpretation`: the local model,
+/// else keywords); the user edits or removes each one, and an edit always
+/// wins over a later model reply. #778 adds area values.
 struct CatalogFilterChip: Identifiable, Equatable, Sendable {
     enum Kind: String, Sendable, CaseIterable { case data, category, area, release }
     let kind: Kind
@@ -112,9 +113,11 @@ final class CatalogSearchModel {
     var ogcImagery = CatalogOgcImageryRequest() { didSet { if ogcImagery != oldValue { replan() } } }
 
     private(set) var page: CatalogSearchPage?
-    /// Every bundled dataset, from the first search with no words: the
-    /// sidebar's Overture products and the release chip read it.
+    /// Every bundled dataset, from `loadIndex()` or the first search with no
+    /// words: the sidebar's Overture products, the Data chip's choices, the
+    /// compare titles and the local model's dataset list read it.
     private(set) var index: [CatalogSearchHit] = []
+    @ObservationIgnored private var indexLoad: Task<Void, Never>?
     private(set) var searchError: String?
     private(set) var descriptor: CatalogDatasetDescriptor?
     private(set) var describeError: String?
@@ -136,6 +139,11 @@ final class CatalogSearchModel {
     @ObservationIgnored private var planSequence: UInt64 = 0
     @ObservationIgnored private var inFlight: [UInt64: Task<Void, Never>] = [:]
     @ObservationIgnored private var taskCounter: UInt64 = 0
+    /// How the submitted sentence was understood (#777).
+    var interpretationState = CatalogInterpretationState()
+    /// The local model for sentences; `nil` uses keywords only.
+    @ObservationIgnored var interpreter: (any CatalogQueryInterpreting)?
+    @ObservationIgnored var interpretationRun = CatalogInterpretationRun()
 
     init(document: MapDocument, client: any CatalogEngineClient, launcher: any CatalogAcquisitionLauncher) {
         self.document = document; self.client = client; self.launcher = launcher
@@ -224,6 +232,7 @@ final class CatalogSearchModel {
     /// title. The release is the engine's pinned release and not editable.
     func apply(_ chip: CatalogFilterChip) {
         let value = chip.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
             let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .projectFolder, .services]
@@ -267,6 +276,7 @@ final class CatalogSearchModel {
     func browse(_ collection: CatalogCollection) {
         self.collection = collection
         query = ""; categoryWords = ""
+        resetInterpretation()
         track { [weak self] in
             guard let self, await self.performSearch(), self.collection == collection,
                   let first = self.visibleHits.first else { return }
@@ -278,12 +288,36 @@ final class CatalogSearchModel {
         track { [weak self] in _ = await self?.performSearch() }
     }
 
+    /// Fill `index` from its own search with no words and no area, once.
+    /// It is not tied to the search sequence: a query submitted in the same
+    /// turn as the first search (⌘K "Find …", #777) supersedes that search,
+    /// and the index must not depend on it. A failed load is retried next time.
+    func loadIndex() {
+        guard index.isEmpty, indexLoad == nil else { return }
+        let client = client
+        indexLoad = Task { @MainActor [weak self] in
+            let request = CatalogSearchRequest(text: "", area: nil, limit: 50, offset: 0)
+            let page: CatalogSearchPage? = await {
+                guard let json = try? CatalogJSON.encodeText(request),
+                      let text = try? await Task.detached(operation: { try client.catalogSearch(requestJson: json) }).value
+                else { return nil }
+                return try? CatalogJSON.decode(CatalogSearchPage.self, from: text)
+            }()
+            guard let self else { return }
+            if let page, self.index.isEmpty { self.index = page.hits }
+            self.indexLoad = nil
+        }
+    }
+
+    /// The index load in flight, if any.
+    func waitForIndex() async { await indexLoad?.value }
+
     /// Search with the current words and area; `true` when this search's
     /// reply was applied (no newer search started meanwhile).
     private func performSearch() async -> Bool {
         searchSequence &+= 1
         let sequence = searchSequence
-        let words = [query, categoryWords].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let words = [searchText, categoryWords].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.joined(separator: " ")
         let request = CatalogSearchRequest(text: words, area: areaKind, limit: 50, offset: 0)
         let client = client
@@ -511,6 +545,7 @@ final class CatalogSearchModel {
 
     /// Wait until every inspection started so far has applied its reply.
     func settle() async {
+        await waitForIndex()
         while let task = inFlight.values.first { await task.value }
     }
 }

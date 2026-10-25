@@ -55,10 +55,10 @@ struct CatalogWorkspaceView: View {
                 TextField("Search datasets by name, theme, column or provider", text: $model.query)
                     .textFieldStyle(.plain).font(.system(size: 15))
                     .focused($searchFocused)
-                    .onSubmit { model.search() }
+                    .onSubmit { model.submitQuery(model.query) }
                     .accessibilityLabel("Search the catalog")
                 if !model.query.isEmpty {
-                    Button { model.query = ""; model.search() } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { model.submitQuery("") } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(.tertiary)
                         .accessibilityLabel("Clear search")
                 }
@@ -75,15 +75,9 @@ struct CatalogWorkspaceView: View {
         .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
     }
 
+    /// "Understood as" (#777) or "Filters", the chips and the summary.
     private var chipRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Text("Filters").font(.caption).foregroundStyle(.secondary)
-                ForEach(model.chips) { chip in
-                    CatalogChipView(chip: chip, model: model)
-                }
-            }
-        }
+        CatalogInterpretationRow(model: model) { chip in CatalogChipView(chip: chip, model: model) }
     }
 
     // MARK: Results
@@ -197,7 +191,7 @@ private struct CatalogChipView: View {
             VStack(alignment: .leading, spacing: 6) {
                 TextField("Words, e.g. roads or rivers", text: $draft)
                     .onSubmit { commit() }
-                Text("Added to the search words; nothing is interpreted.")
+                Text("Added to the search words as you type them.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack { Spacer(); Button("Apply") { commit() }.keyboardShortcut(.defaultAction) }
             }

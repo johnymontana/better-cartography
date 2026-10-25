@@ -257,4 +257,72 @@ struct CatalogShellTests {
         controller.showMap()
         #expect(layers.isPresented)
     }
+
+    /// ⌘K "Find …" on a window whose catalog was never opened (#777): the
+    /// catalog shows the submitted query and its chips, the dataset index is
+    /// filled even though the query superseded the first search, the draft
+    /// is cleared and the assistant is never invoked.
+    @Test func composerFindOpensTheCatalogWithTheQueryAndFillsTheIndex() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let suite = "777-find-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let model = try #require(controller.catalogWorkspace?.model)
+        model.interpreter = nil
+        let chat = document.chatModel
+        let rows = chat.rows
+        chat.composer = "Find rivers and lakes…"
+        #expect(controller.composerPresentation.catalogQuery(chat) == "rivers and lakes")
+        #expect(controller.composerPresentation.submitCatalogRoute(chat))
+        #expect(controller.isCatalogVisible)
+        #expect(chat.composer.isEmpty && !chat.busy && chat.rows == rows)
+        #expect(model.query == "rivers and lakes")
+        #expect(model.interpretation?.query == "rivers and lakes" && model.interpretation?.source == .keywords)
+        await model.settleInterpretation()
+        #expect(model.categoryWords == "rivers lakes")
+        #expect(model.page?.text.contains("rivers") == true)
+        // The sidebar's Overture section and the Data chip's choices.
+        #expect(!model.overtureProducts.isEmpty)
+        #expect(model.overtureProducts.contains { $0.product == "places" })
+        #expect(model.searchError == nil)
+        controller.showMap()
+
+        // An ordinary request is not a catalog route: it goes to the assistant.
+        chat.composer = "Make this river's stroke thinner"
+        #expect(controller.composerPresentation.catalogQuery(chat) == nil)
+        #expect(!controller.composerPresentation.submitCatalogRoute(chat))
+        #expect(chat.composer == "Make this river's stroke thinner")
+        chat.composer = ""
+    }
+
+    /// A refused switch (an unfinished field) keeps the ⌘K draft and sends
+    /// no query: pending drafts are preserved.
+    @Test func composerFindKeepsTheDraftWhenTheCatalogIsRefused() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let suite = "777-refused-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let layers = try #require(controller.layersContext)
+        let model = try #require(controller.catalogWorkspace?.model)
+        let chat = document.chatModel
+        let rename = UUID()
+        layers.setPending(rename, true)
+        chat.composer = "Find rivers"
+        #expect(controller.composerPresentation.submitCatalogRoute(chat))
+        #expect(!controller.isCatalogVisible)
+        #expect(controller.transitionRefusal?.contains("Layers") == true)
+        #expect(chat.composer == "Find rivers" && !chat.busy)
+        #expect(model.query.isEmpty && model.interpretation == nil)
+        #expect(!controller.showCatalog(query: "rivers"))
+        layers.setPending(rename, false)
+        chat.composer = ""
+    }
 }

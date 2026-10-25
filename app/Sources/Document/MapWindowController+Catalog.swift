@@ -32,6 +32,17 @@ extension MapWindowController {
         updateAddDataItem()
     }
 
+    /// "Find …"/"Add data …" from the ⌘K composer (#777): the catalog, with
+    /// the query submitted as if typed in its search field. A refused switch
+    /// (an unfinished field) leaves the query unsent and returns `false`, so
+    /// the caller keeps its draft.
+    @discardableResult func showCatalog(query: String) -> Bool {
+        showCatalog()
+        guard isCatalogVisible, let model = catalogWorkspace?.model else { return false }
+        model.submitQuery(query)
+        return true
+    }
+
     func showMap() {
         guard isCatalogVisible else { return }
         preparePanelFocusMove()

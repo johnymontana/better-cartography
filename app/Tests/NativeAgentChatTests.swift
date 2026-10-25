@@ -453,6 +453,12 @@ struct NativeAgentChatTests {
         #expect(model.question?.question == question && model.composer == "Unsent answer" && model.rows == rows)
         #expect(probe.provider?.model.turnsPlayed == turns && model.stage == .waitingForInput)
         #expect(document.engine.revision() == revision && controller.window?.isVisible == false)
+        // A pending question takes the answer: "Find …" is not a catalog route then (#777).
+        model.composer = "Find rivers"
+        #expect(controller.composerPresentation.catalogQuery(model) == nil)
+        #expect(!controller.composerPresentation.submitCatalogRoute(model) && !controller.isCatalogVisible)
+        #expect(model.composer == "Find rivers")
+        model.composer = "Unsent answer"
         model.stop(); try await eventually(model: model) { !model.busy }
     }
 

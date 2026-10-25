@@ -1,0 +1,1 @@
+Catalog search now understands a plain sentence: Return fills editable "Understood as" chips (data, category, area, release hint) from the selected local model, or from keywords when no model is available. Each chip but the pinned release can be removed, and removing one updates the results. "Find …" or "Add data …" in the ⌘K composer opens the catalog with that query (#777).

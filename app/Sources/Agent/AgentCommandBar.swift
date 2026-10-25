@@ -14,6 +14,11 @@ final class AgentComposerPresentation {
     /// Go to Place… among the suggestions (#56): the window opens the place
     /// search. It never reads or sends the composer's text.
     @ObservationIgnored var onGoToPlace: (() -> Void)?
+    /// "Find …" or "Add data …" (#777, `CatalogComposerRoute`): the window
+    /// opens the catalog with the rest of the draft as its query. The
+    /// assistant is not involved. `false` when the window refused the switch
+    /// (an unfinished field): the draft stays.
+    @ObservationIgnored var onOpenCatalog: ((String) -> Bool)?
     /// Raw SwiftUI frames, kept while hidden: hiding changes only opacity, so
     /// SwiftUI does not deliver them again on re-show. Hit testing filters by
     /// `isPresented` instead.
@@ -25,6 +30,24 @@ final class AgentComposerPresentation {
     }
 
     func hide() { isPresented = false }
+
+    /// The catalog query of a "Find …"/"Add data …" draft, only while no
+    /// assistant question is pending and the window can open the catalog.
+    func catalogQuery(_ model: AgentChatModel) -> String? {
+        guard model.question == nil, onOpenCatalog != nil else { return nil }
+        return CatalogComposerRoute.query(from: model.composer)
+    }
+
+    /// Return in the ⌘K composer on a "Find …"/"Add data …" draft: the
+    /// catalog opens with the query and the assistant is not invoked. The
+    /// draft is cleared only once the catalog opened; a refused switch keeps
+    /// it (pending drafts are preserved). `false` when the draft is not a
+    /// catalog route and goes to the assistant.
+    func submitCatalogRoute(_ model: AgentChatModel) -> Bool {
+        guard let query = catalogQuery(model), let open = onOpenCatalog else { return false }
+        if open(query) { model.composer = "" }
+        return true
+    }
 }
 
 /// Board01 callout8 / board03 callout4, DB-15. One retained composer and the
@@ -130,8 +153,12 @@ struct AgentCanvasOverlay: View {
             CartoComposerField(text: draft, isFocused: $focused, focusRequest: presentation.focusRequest,
                 context: contextChip,
                 placeholder: model.question == nil ? "Describe a change to your map…" : "Your answer…",
-                isBusy: model.busy, canSubmit: model.canSubmitComposer,
-                onSubmit: { guard isCurrent(incarnation) else { return }; model.submitComposer() },
+                isBusy: model.busy, canSubmit: model.canSubmitComposer || catalogQuery(model) != nil,
+                onSubmit: {
+                    guard isCurrent(incarnation) else { return }
+                    if presentation.submitCatalogRoute(model) { return }
+                    model.submitComposer()
+                },
                 onRemoveContext: model.canChangeIncludesSelection ? { if isCurrent(incarnation) { model.includesSelection = false } } : nil,
                 onStop: model.busy ? { if isCurrent(incarnation), model.canStop { model.stop() } } : nil,
                 isInputEnabled: true, isFocusable: presentation.isPresented,
@@ -141,6 +168,7 @@ struct AgentCanvasOverlay: View {
                 .accessibilityLabel("Assistant activity: \(activity)")
         }.id(incarnation)
     }
+    private func catalogQuery(_ model: AgentChatModel) -> String? { presentation.catalogQuery(model) }
     private func isCurrent(_ incarnation: String) -> Bool {
         let current = document.engine.documentLifecycleControl()
         return !current.isClosed() && current.incarnationId() == incarnation

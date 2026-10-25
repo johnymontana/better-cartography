@@ -43,6 +43,7 @@ final class CatalogWorkspaceController {
         let recipes = CatalogRecipeModel(document: document, client: document.engine, launcher: document.engine)
         let compare = CatalogCompareModel(document: document, client: compareClient ?? document.engine)
         self.model = model; self.preview = preview; self.recipes = recipes; self.compare = compare
+        model.interpreter = LocalModelCatalogInterpreter()
         collections = NSHostingController(rootView: CatalogCollectionsView(model: model))
         center = NSHostingController(rootView: CatalogWorkspaceView(model: model, preview: preview, recipes: recipes,
                                                                    compare: compare))
@@ -55,6 +56,7 @@ final class CatalogWorkspaceController {
     /// catalog neither searches, plans nor renders its preview).
     func activate() {
         model.isActive = true
+        model.loadIndex()
         if model.page == nil { model.search() } else { model.documentChanged() }
         preview.activate(for: model.areaKind)
         model.requestSearchFocus()
