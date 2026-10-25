@@ -155,3 +155,24 @@ struct CatalogImagerySection: View {
         kind == "fixed" ? .fixed(min: 0, max: 0.3) : .standard
     }
 }
+
+/// Why a catalog dataset cannot be added in this build (#835: Earth Search
+/// Landsat's requester-pays bands), in the detail view's grouped style;
+/// shown in place of Find Scenes…, so nothing is offered that would send a
+/// request for scenes the build cannot read.
+@MainActor
+struct CatalogUnavailableNote: View {
+    let reason: String
+
+    var body: some View {
+        GroupBox {
+            Label("Not addable in this build · \(reason)", systemImage: "nosign")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(4)
+        } label: {
+            Label("Scenes", systemImage: "photo.on.rectangle.angled")
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

@@ -10,6 +10,9 @@ enum CatalogCollection: Hashable, Sendable {
     case overture(product: String)
     case naturalEarth
     case elevation
+    /// STAC imagery (#347): the bundled Earth Search collections (#835) and
+    /// any STAC collection described in this window.
+    case imagery
     case projectFolder
     /// Datasets of the services described in this window (#349).
     case services
@@ -20,6 +23,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
         case .naturalEarth: "Natural Earth"
         case .elevation: "Elevation"
+        case .imagery: "Imagery"
         case .projectFolder: "Project Folder"
         case .services: "Connected Services"
         }
@@ -32,11 +36,11 @@ enum CatalogCollection: Hashable, Sendable {
         case .suggested: true
         case .overture(let product): hit.datasetId == "overture.\(product)"
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
-        // STAC imagery (#347) is raster too, but it is a connected service.
+        // STAC imagery (#347) is raster too, but it is not elevation.
         case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId)
+        case .imagery: CatalogStac.isStac(hit.datasetId)
         case .projectFolder: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
-            || CatalogStac.isStac(hit.datasetId)
         }
     }
 }
@@ -162,8 +166,13 @@ final class CatalogSearchModel {
     private(set) var hasServices = false
 
     /// A service was described (#349): its datasets are in the engine's
-    /// catalog now; browse them.
-    func servicesDescribed() {
+    /// catalog now; browse them. A STAC catalog's collections are imagery
+    /// (#835), listed under Open Data → Imagery beside the bundled ones.
+    func servicesDescribed(kind: String? = nil) {
+        if kind == "stac" {
+            browse(.imagery)
+            return
+        }
         hasServices = true
         browse(.services)
     }
@@ -172,8 +181,11 @@ final class CatalogSearchModel {
     /// blocked by its licence: the plan inspector offers Record Licence
     /// (`catalog.service_licence.set`, the user's own entry).
     var canRecordServiceLicence: Bool {
+        // STAC collections (#347) record theirs too; one this build cannot
+        // add (#835, Landsat) is not offered it.
         guard let id = selectedDatasetId,
-              ["wfs.", "ogc-features.", "wms.", "wmts."].contains(where: { id.hasPrefix($0) }),
+              ["wfs.", "ogc-features.", "wms.", "wmts.", "stac."].contains(where: { id.hasPrefix($0) }),
+              descriptor?.unavailable == nil,
               let plan else { return false }
         return plan.blockers.contains {
             switch $0 {
@@ -235,7 +247,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { collection = .suggested } else if let match { collection = match }

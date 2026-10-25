@@ -17,8 +17,12 @@ struct CatalogDetailView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind)
-                    // #347: a STAC dataset's scenes, searched on request.
-                    if CatalogStac.isStac(d.id) {
+                    // #347: a STAC dataset's scenes, searched on request;
+                    // one this build cannot add (#835, Landsat) says why
+                    // instead of offering a search.
+                    if let reason = d.unavailable {
+                        CatalogUnavailableNote(reason: reason)
+                    } else if CatalogStac.isStac(d.id) {
                         CatalogStacScenePicker(model: model)
                     }
                     // #354: USGS 3DEP finds its files in The National Map.

@@ -46,7 +46,8 @@ struct CatalogServiceDescription: Decodable, Equatable, Sendable {
 /// The URL sheet of "Connect a Service…": a URL field, what describing
 /// sends and where, then the engine's description. Describing runs off the
 /// main actor; the engine adds the service's datasets to this window's
-/// catalog, which the sidebar then browses (`CatalogCollection.services`).
+/// catalog, which the sidebar then browses (`CatalogCollection.services`;
+/// a STAC catalog's collections, `CatalogCollection.imagery`).
 @MainActor
 struct CatalogServiceSheet: View {
     var client: any CatalogEngineClient

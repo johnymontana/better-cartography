@@ -160,6 +160,7 @@ private struct CatalogChipView: View {
                 }
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
+                Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
                 if model.hasServices {
                     Text(CatalogCollection.services.title).tag(CatalogCollection.services)
@@ -264,6 +265,7 @@ struct CatalogResultRow: View {
     var accessibilityLabelText: String { "\(hit.title), \(hit.providerName)" }
     var accessibilityValueText: String {
         var parts = [hit.geometry.title, "licence \(licenceStatusWords)", estimateText]
+        if let reason = hit.unavailable { parts.append("cannot be added: \(reason)") }
         if let credential = CatalogText.credentialNeed(hit.credential) { parts.append(credential) }
         parts.append(hit.matched.isEmpty ? "matched all datasets"
             : "matched " + hit.matched.map { "\(CatalogText.fieldTitle($0.field)) \($0.term)" }.joined(separator: ", "))
@@ -293,6 +295,10 @@ struct CatalogResultRow: View {
                 }
                 Text("\(hit.providerName) · \(hit.geometry.title)").font(.caption).foregroundStyle(.secondary)
                 CatalogLicenceBadge(status: hit.licenceStatus, name: hit.licenceName, checkedOn: nil)
+                if let reason = hit.unavailable {
+                    Label("Not addable · \(reason)", systemImage: "nosign")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
                 Text(estimateText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 ForEach(matchedLines, id: \.self) { line in
                     Label(line, systemImage: "text.magnifyingglass")
@@ -328,6 +334,7 @@ struct CatalogCollectionsView: View {
                 }
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
+                    Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
@@ -349,7 +356,7 @@ struct CatalogCollectionsView: View {
         }
         .onAppear { if model.page == nil { model.search() } }
         .sheet(isPresented: $connectingService) {
-            CatalogServiceSheet(client: model.engineClient) { _ in model.servicesDescribed() }
+            CatalogServiceSheet(client: model.engineClient) { model.servicesDescribed(kind: $0.kind) }
         }
     }
 

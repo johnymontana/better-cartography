@@ -433,6 +433,8 @@ struct CatalogDatasetDescriptor: Codable, Equatable, Sendable {
     var xyz: CatalogXyzTiles?
     /// A WMS/WMTS layer's offer (#348); `nil` for anything else.
     var service: CatalogServiceImagery?
+    /// Why this build cannot add the dataset (#835); `nil` when it can.
+    var unavailable: String?
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -461,6 +463,7 @@ struct CatalogDatasetDescriptor: Codable, Equatable, Sendable {
         featureCount = try c.decodeIfPresent(UInt64.self, forKey: .featureCount)
         xyz = try c.decodeIfPresent(CatalogXyzTiles.self, forKey: .xyz)
         service = try? c.decodeIfPresent(CatalogServiceImagery.self, forKey: .service)
+        unavailable = try c.decodeIfPresent(String.self, forKey: .unavailable)
     }
 }
 
@@ -528,11 +531,14 @@ struct CatalogSearchHit: Codable, Equatable, Identifiable, Sendable {
     var estimates: CatalogEstimates
     var matched: [CatalogMatchReason]
     var score: UInt32
+    /// Why this build cannot add the dataset (#835: Earth Search Landsat);
+    /// `nil` when it can. Absent from the JSON then.
+    var unavailable: String?
     var id: String { datasetId }
 
     private enum CodingKeys: String, CodingKey {
         case datasetId, title, providerName, geometry, licenceStatus, licenceName, credential, releaseId
-        case estimates, matched, score
+        case estimates, matched, score, unavailable
     }
 }
 
@@ -604,6 +610,9 @@ enum CatalogBlocker: Codable, Equatable, Sendable {
     case credentialMissing(providerProfile: String)
     case areaUnsupported(reason: String)
     case providerUnavailable(owner: String)
+    /// A scene-only STAC dataset (the bundled Earth Search Sentinel-2,
+    /// #835) whose plan names no scenes.
+    case scenesNotChosen
     case other(kind: String)
 
     private enum Keys: String, CodingKey { case kind, note, evidenceNeeded, providerProfile, reason, owner }
@@ -619,6 +628,7 @@ enum CatalogBlocker: Codable, Equatable, Sendable {
             self = text(.providerProfile).map { .credentialMissing(providerProfile: $0) } ?? .other(kind: kind)
         case "area_unsupported": self = text(.reason).map { .areaUnsupported(reason: $0) } ?? .other(kind: kind)
         case "provider_unavailable": self = text(.owner).map { .providerUnavailable(owner: $0) } ?? .other(kind: kind)
+        case "scenes_not_chosen": self = .scenesNotChosen
         default: self = .other(kind: kind)
         }
     }
@@ -635,6 +645,7 @@ enum CatalogBlocker: Codable, Equatable, Sendable {
             try c.encode("area_unsupported", forKey: .kind); try c.encode(reason, forKey: .reason)
         case .providerUnavailable(let owner):
             try c.encode("provider_unavailable", forKey: .kind); try c.encode(owner, forKey: .owner)
+        case .scenesNotChosen: try c.encode("scenes_not_chosen", forKey: .kind)
         case .other(let kind): try c.encode(kind, forKey: .kind)
         }
     }
@@ -649,6 +660,7 @@ enum CatalogBlocker: Codable, Equatable, Sendable {
         case .credentialMissing(let profile): "credential missing: a \(profile) connection profile"
         case .areaUnsupported(let reason): "area unsupported: \(reason)"
         case .providerUnavailable(let owner): "provider unavailable in this build (\(owner))"
+        case .scenesNotChosen: "scenes not chosen: find this area's scenes and choose at least one"
         case .other(let kind): "not acquirable: \(kind) (this build cannot describe it)"
         }
     }
