@@ -14,6 +14,10 @@ final class AgentComposerPresentation {
     /// Go to Place… among the suggestions (#56): the window opens the place
     /// search. It never reads or sends the composer's text.
     @ObservationIgnored var onGoToPlace: (() -> Void)?
+    /// "Find …" or "Add data …" (#777, `CatalogComposerRoute`): the window
+    /// opens the catalog with the rest of the draft as its query. The
+    /// assistant is not involved.
+    @ObservationIgnored var onOpenCatalog: ((String) -> Void)?
     /// Raw SwiftUI frames, kept while hidden: hiding changes only opacity, so
     /// SwiftUI does not deliver them again on re-show. Hit testing filters by
     /// `isPresented` instead.
@@ -130,8 +134,14 @@ struct AgentCanvasOverlay: View {
             CartoComposerField(text: draft, isFocused: $focused, focusRequest: presentation.focusRequest,
                 context: contextChip,
                 placeholder: model.question == nil ? "Describe a change to your map…" : "Your answer…",
-                isBusy: model.busy, canSubmit: model.canSubmitComposer,
-                onSubmit: { guard isCurrent(incarnation) else { return }; model.submitComposer() },
+                isBusy: model.busy, canSubmit: model.canSubmitComposer || catalogQuery(model) != nil,
+                onSubmit: {
+                    guard isCurrent(incarnation) else { return }
+                    if let query = catalogQuery(model), let open = presentation.onOpenCatalog {
+                        model.composer = ""; open(query); return
+                    }
+                    model.submitComposer()
+                },
                 onRemoveContext: model.canChangeIncludesSelection ? { if isCurrent(incarnation) { model.includesSelection = false } } : nil,
                 onStop: model.busy ? { if isCurrent(incarnation), model.canStop { model.stop() } } : nil,
                 isInputEnabled: true, isFocusable: presentation.isPresented,
@@ -140,6 +150,12 @@ struct AgentCanvasOverlay: View {
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 .accessibilityLabel("Assistant activity: \(activity)")
         }.id(incarnation)
+    }
+    /// The catalog query of a "Find …"/"Add data …" draft, only while no
+    /// assistant question is pending and the window can open the catalog.
+    private func catalogQuery(_ model: AgentChatModel) -> String? {
+        guard model.question == nil, presentation.onOpenCatalog != nil else { return nil }
+        return CatalogComposerRoute.query(from: model.composer)
     }
     private func isCurrent(_ incarnation: String) -> Bool {
         let current = document.engine.documentLifecycleControl()
