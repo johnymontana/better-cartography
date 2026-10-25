@@ -510,7 +510,15 @@ mod tests {
             "{failure:?}"
         );
         assert!(!failure.reason.contains("k=s"), "query stripped");
-        assert!(failure.retry_after_ms.is_some_and(|ms| ms <= 5000));
+        // On the real clock the backoff may have ended by now (a slow
+        // machine), which reports no retry time; the exact times are the
+        // injected-clock tests' (`carto_render::tile_loader`).
+        assert!(
+            failure
+                .retry_after_ms
+                .is_none_or(|ms| ms <= carto_render::TILE_RETRY_BACKOFF.as_millis() as u64),
+            "{failure:?}"
+        );
         assert_eq!(
             status.cache,
             carto_data::tiles::TileCacheTotals {

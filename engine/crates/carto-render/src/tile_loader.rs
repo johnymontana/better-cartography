@@ -32,6 +32,15 @@
 //!   oversized body, an archive that cannot be read), and a retryable one
 //!   past the limit, is asked for again only when a frame rebuilds the layer
 //!   for another reason after its backoff.
+//! - Each insert evicts the oldest unpinned tiles down to the cache budget
+//!   (`carto_data::tiles::MAX_TILE_ROWS`), but never a tile some layer's
+//!   newest request wants, so a view over the budget by itself is fetched
+//!   once rather than in a loop. A tile evicted anyway (a request that
+//!   began after the eviction chose what to keep) leaves its layers'
+//!   coverage and is queued again; coverage is complete only when every
+//!   requested tile is cached.
+//! - Failures of tiles no newest request wants are forgotten once their
+//!   backoff ends, with their count of failures in a row.
 //! - Closing the document (dropping its scene cache) or replacing its
 //!   database cancels the requests in flight and drops the queue; so does
 //!   the process's exit (`crate::cache`'s exit hook), and a fetch that ends
@@ -53,7 +62,8 @@ use std::time::{Duration, Instant};
 use carto_core::{LayerId, TileUrl};
 use carto_data::Database;
 use carto_data::tiles::{
-    PmtilesFetcher, TileCoord, TileFetchError, TileFetched, TileFetcher, XyzFetcher,
+    MAX_TILE_ROWS, PmtilesFetcher, TileBudget, TileCoord, TileFetchError, TileFetched, TileFetcher,
+    XyzFetcher,
 };
 use serde::{Deserialize, Serialize};
 
@@ -109,8 +119,9 @@ pub struct TileFailure {
 /// The tiles one layer's newest canvas request covers (#272): `requested`
 /// tiles at `zoom`; of them `cached` are stored (`empty` of those genuinely
 /// empty), `pending` are queued or being fetched, and `failed` could not be
-/// fetched. The view is [complete](Self::complete) when nothing is pending
-/// and nothing failed; that is derived, never stored.
+/// fetched. The view is [complete](Self::complete) when every requested
+/// tile is cached, so nothing is pending, failed or missing (a tile evicted
+/// while no worker can fetch it again); that is derived, never stored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TileCoverage {
     pub zoom: u8,
@@ -123,7 +134,7 @@ pub struct TileCoverage {
 
 impl TileCoverage {
     pub fn complete(&self) -> bool {
-        self.pending == 0 && self.failed.is_empty()
+        self.pending == 0 && self.failed.is_empty() && self.cached == self.requested
     }
 }
 
@@ -436,7 +447,11 @@ impl State {
     }
 
     /// Drop queued tiles no layer's newest request wants any more.
-    fn prune(&mut self) {
+    /// Also forget the failures, and the failures in a row, of tiles no
+    /// newest request wants whose backoff ended at `now`: a pan back asks
+    /// for such a tile afresh anyway, and a long session would otherwise
+    /// keep every tile that ever failed.
+    fn prune(&mut self, now: Instant) {
         let queue = std::mem::take(&mut self.queue);
         let (keep, drop): (VecDeque<Task>, VecDeque<Task>) = queue
             .into_iter()
@@ -445,6 +460,98 @@ impl State {
             self.queued.remove(&(task.table, task.coord));
         }
         self.queue = keep;
+        let stale: Vec<Key> = self
+            .failed
+            .iter()
+            .filter(|((table, coord), f)| now >= f.due() && !self.wanted(table, *coord))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in stale {
+            self.failed.remove(&key);
+        }
+        let stale: Vec<Key> = self
+            .attempts
+            .keys()
+            .filter(|key| {
+                !self.failed.contains_key(*key) && !self.busy(key) && !self.wanted(&key.0, key.1)
+            })
+            .cloned()
+            .collect();
+        for key in stale {
+            self.attempts.remove(&key);
+        }
+    }
+
+    /// Every tile of `table` some layer's newest request wants: what an
+    /// insert's eviction must leave, or the view would fetch it again.
+    fn wanted_of(&self, table: &str) -> Vec<TileCoord> {
+        let mut tiles = HashSet::new();
+        for latest in self.layers.values().filter_map(|l| l.latest.as_ref()) {
+            if latest.table == table {
+                tiles.extend(latest.wanted.iter().copied());
+            }
+        }
+        tiles.into_iter().collect()
+    }
+
+    /// The tiles of `table` an insert's eviction removed are no longer
+    /// cached: no layer's coverage counts them. A newest request wants one
+    /// only when it began after the eviction chose what to keep; that tile
+    /// is queued again and its layer rebuilt, so it is pending, never
+    /// silently missing. Returns the tasks queued and whether a layer
+    /// changed.
+    fn forget_evicted(
+        &mut self,
+        table: &str,
+        url: &TileUrl,
+        evicted: &[TileCoord],
+    ) -> (usize, bool) {
+        if evicted.is_empty() {
+            return (0, false);
+        }
+        let mut touched = false;
+        let mut again = HashSet::new();
+        for layer in self.layers.values_mut() {
+            let Some(latest) = layer.latest.as_mut() else {
+                continue;
+            };
+            if latest.table != table {
+                continue;
+            }
+            let mut changed = false;
+            for coord in evicted {
+                changed |= latest.cached.remove(coord);
+                latest.empty.remove(coord);
+                if latest.wanted.contains(coord) {
+                    again.insert(*coord);
+                }
+            }
+            if changed {
+                layer.version += 1;
+                touched = true;
+            }
+        }
+        let mut queued = 0;
+        if !self.closed && self.connections.is_some() {
+            for coord in again {
+                let key = (table.to_string(), coord);
+                if self.busy(&key) {
+                    continue;
+                }
+                self.queued.insert(key);
+                self.queue.push_front(Task {
+                    table: table.to_string(),
+                    url: url.clone(),
+                    coord,
+                    generation: self.generation,
+                });
+                queued += 1;
+            }
+        }
+        if touched {
+            self.version += 1;
+        }
+        (queued, touched)
     }
 
     /// A database change or close: stop what is in flight, forget the queue.
@@ -541,6 +648,9 @@ struct Shared {
     /// database changes or (tests) the injected clock moves.
     timer: Condvar,
     now: Clock,
+    /// The cache budget each insert evicts down to
+    /// (`carto_data::tiles::MAX_TILE_ROWS`; smaller in tests).
+    max_rows: usize,
 }
 
 /// Each scene cache owns one; its render thread holds a clone. See the
@@ -560,15 +670,16 @@ impl Default for TileLoader {
 impl TileLoader {
     /// On the process's workers, which start with the first tile asked for.
     pub(crate) fn new() -> Self {
-        Self::with(None, Arc::new(Instant::now))
+        Self::with(None, Arc::new(Instant::now), MAX_TILE_ROWS)
     }
 
-    fn with(pool: Option<Arc<Pool>>, now: Clock) -> Self {
+    fn with(pool: Option<Arc<Pool>>, now: Clock, max_rows: usize) -> Self {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             idle: Condvar::new(),
             timer: Condvar::new(),
             now,
+            max_rows,
         });
         let mut loaders = lock(&LOADERS);
         loaders.retain(|w| w.strong_count() > 0);
@@ -591,7 +702,18 @@ impl TileLoader {
     /// the process's pool, and the clock `now`.
     #[cfg(test)]
     fn on_pool(pool: Arc<Pool>, now: impl Fn() -> Instant + Send + Sync + 'static) -> Self {
-        Self::with(Some(pool), Arc::new(now))
+        Self::with(Some(pool), Arc::new(now), MAX_TILE_ROWS)
+    }
+
+    /// [`for_test`](Self::for_test) with a cache budget of `max_rows`
+    /// features, so a test can fill it with a few tiles.
+    #[cfg(test)]
+    pub(crate) fn for_test_with_budget(
+        workers: usize,
+        now: impl Fn() -> Instant + Send + Sync + 'static,
+        max_rows: usize,
+    ) -> Self {
+        Self::with(Some(Pool::start(workers)), Arc::new(now), max_rows)
     }
 
     /// The injected clock moved: the retry timer re-reads it.
@@ -685,13 +807,14 @@ impl TileLoader {
     /// Forget the requests of layers not drawn any more (hidden, removed),
     /// so their queued tiles are dropped. Stored tiles stay.
     pub(crate) fn retain_requests(&self, ids: &HashSet<LayerId>) {
+        let now = (self.shared.now)();
         let mut state = lock(&self.shared.state);
         for (id, layer) in &mut state.layers {
             if !ids.contains(id) {
                 layer.latest = None;
             }
         }
-        state.prune();
+        state.prune(now);
         drop(state);
         self.shared.idle.notify_all();
     }
@@ -721,9 +844,11 @@ impl TileLoader {
         // Tiles a package cached before their geometry was prepared for
         // projection are upgraded here, offline and before they are drawn,
         // as the synchronous path always did; nothing is requested. One
-        // that cannot be prepared is a failure of that tile, left out of the
-        // drawing with a warning, as the synchronous path's was; it is not
-        // tried again within its backoff.
+        // that cannot be prepared is a failure of that tile, with a warning,
+        // and is not counted cached; its stored rows stay in the table and
+        // the layer's query (by zoom and source layer) still reads them as
+        // they are, within the vertex budget, as the synchronous path did.
+        // Its preparation is not tried again within its backoff.
         let mut stale: Vec<TileCoord> = cached
             .iter()
             .filter(|(_, t)| !t.prepared)
@@ -794,7 +919,7 @@ impl TileLoader {
         });
         // The tiles of this layer's older requests that it no longer shows
         // are not fetched unless another layer still wants them.
-        state.prune();
+        state.prune(now);
         let mut tasks = Vec::new();
         let mut backing_off = false;
         if !state.closed && state.connections.is_some() {
@@ -906,6 +1031,26 @@ impl TileLoader {
                 .unwrap_or_else(PoisonError::into_inner);
         }
     }
+
+    /// [`wait`](Self::wait), or `false` after `guard`: a hang guard, so a
+    /// fetch loop that never ends fails a test instead of hanging it.
+    #[cfg(test)]
+    fn wait_idle(&self, guard: Duration) -> bool {
+        let deadline = Instant::now() + guard;
+        let mut state = lock(&self.shared.state);
+        while !state.queue.is_empty() || !state.inflight.is_empty() {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            state = self
+                .shared
+                .idle
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        true
+    }
 }
 
 /// A view of one scene cache's tile fetches that outlives the cache, so a
@@ -1015,14 +1160,28 @@ fn work(shared: &Arc<Shared>, pool: &PoolInner) {
             let db = connections
                 .take()
                 .map_err(|e| TileFetchError::Retryable(e.to_string()))?;
-            let result = db.fetch_tile(&task.table, task.coord, &fetcher);
+            // Eviction after the insert leaves every tile a layer's newest
+            // request wants: evicting one of the view being drawn would
+            // have the next frame fetch it again, and so on forever when
+            // the view alone is over the budget.
+            let keep = || lock(&shared.state).wanted_of(&task.table);
+            let budget = TileBudget {
+                max_rows: shared.max_rows,
+                keep: &keep,
+            };
+            let result = db.fetch_tile_within(&task.table, task.coord, &fetcher, &budget);
             connections.give(db);
             result
         }))
         .unwrap_or_else(|_| Err(TileFetchError::Invalid("storing the tile panicked".into()))),
     };
+    let (result, evicted) = match result {
+        Ok(stored) => (Ok(stored.fetched), stored.evicted),
+        Err(e) => (Err(e), Vec::new()),
+    };
     // The source's slot is free whatever became of the request.
     pool.release(&task.table);
+    let mut requeued = 0;
     let observer = {
         let mut state = lock(&shared.state);
         if matches!(result, Err(TileFetchError::Cancelled)) {
@@ -1033,6 +1192,8 @@ fn work(shared: &Arc<Shared>, pool: &PoolInner) {
             // whatever was stored went to the old database; publish nothing.
             None
         } else {
+            let (queued, evicted_touched) = state.forget_evicted(&task.table, &task.url, &evicted);
+            requeued = queued;
             let key = (task.table.clone(), task.coord);
             state.inflight.remove(&key);
             let stored = match &result {
@@ -1072,11 +1233,14 @@ fn work(shared: &Arc<Shared>, pool: &PoolInner) {
             if touched {
                 state.version += 1;
             }
-            (touched && !matches!(result, Err(TileFetchError::Cancelled)))
+            ((touched && !matches!(result, Err(TileFetchError::Cancelled))) || evicted_touched)
                 .then(|| state.observer.clone())
                 .flatten()
         }
     };
+    if requeued > 0 {
+        pool.push(shared, requeued);
+    }
     if let Some(observer) = observer {
         let _ = catch_unwind(AssertUnwindSafe(|| observer()));
     }
@@ -1144,7 +1308,7 @@ mod tests {
         let c = TileCoverage {
             zoom: 1,
             requested: 4,
-            cached: 2,
+            cached: 3,
             empty: 1,
             pending: 1,
             failed: vec![],
@@ -1153,9 +1317,18 @@ mod tests {
         assert!(
             TileCoverage {
                 pending: 0,
+                cached: 4,
                 ..c.clone()
             }
             .complete()
+        );
+        assert!(
+            !TileCoverage {
+                pending: 0,
+                ..c.clone()
+            }
+            .complete(),
+            "a tile neither cached, pending nor failed is missing"
         );
         let json = serde_json::to_value(&c).unwrap();
         assert!(json.get("complete").is_none(), "derived, not stored");
@@ -1517,5 +1690,155 @@ mod tests {
         gate.release();
         assert!(server.wait_idle(HANG_GUARD));
         assert_eq!(db.tile_cache_counts(&table, &tiles).unwrap(), (0, 0));
+    }
+
+    fn view(z: u8) -> Vec<TileCoord> {
+        (0..2)
+            .flat_map(|y| (0..2).map(move |x| TileCoord { z, x, y }))
+            .collect()
+    }
+
+    /// A view that alone needs more rows than the cache budget (4 tiles of
+    /// 2 features, a budget of 2) does not evict its own tiles: each tile
+    /// is fetched once however many frames ask for the view again, and the
+    /// coverage is complete with every tile cached. Panning to another view
+    /// evicts the old one, which no request wants any more, and never the
+    /// new one.
+    #[test]
+    fn a_view_over_the_cache_budget_is_fetched_once_and_stays_cached() {
+        use carto_testkit::catalog::server::{Fault, FaultServer};
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let server = FaultServer::start();
+        for z in [1, 2] {
+            for t in view(z) {
+                server.script(
+                    &format!("/{z}/{}/{}.pbf", t.x, t.y),
+                    vec![Fault::Ok(resource())],
+                );
+            }
+        }
+        let url = TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf"));
+        let table = url.table_name();
+        let loader = TileLoader::for_test_with_budget(1, Instant::now, 2);
+        loader.set_database(Some(db.try_clone().unwrap()));
+        let layer = LayerId::new();
+        let first = view(1);
+        // Each round is a frame of the same view. Before #272's fix every
+        // insert evicted a tile of the view and the next frame queued it
+        // again, without end.
+        for round in 0..6 {
+            loader.request(&db, layer, &table, &url, &first).unwrap();
+            assert!(
+                loader.wait_idle(HANG_GUARD),
+                "round {round}: the fetches end"
+            );
+            assert_eq!(server.requests().len(), 4, "round {round}: each tile once");
+        }
+        let c = loader.coverage(layer).unwrap();
+        assert!(c.complete() && c.cached == 4, "{c:?}");
+        assert_eq!(db.tile_cache_counts(&table, &first).unwrap(), (4, 0));
+        assert_eq!(db.tile_cache_totals(&table).unwrap().rows, 8, "over budget");
+        // Pan: the new view's inserts evict the old view, never their own.
+        let second = view(2);
+        for _ in 0..4 {
+            loader.request(&db, layer, &table, &url, &second).unwrap();
+            assert!(loader.wait_idle(HANG_GUARD), "the fetches end");
+        }
+        assert_eq!(server.requests().len(), 8, "each new tile once");
+        assert_eq!(db.tile_cache_counts(&table, &second).unwrap(), (4, 0));
+        assert_eq!(
+            db.tile_cache_counts(&table, &first).unwrap(),
+            (0, 0),
+            "the old view went"
+        );
+        let c = loader.coverage(layer).unwrap();
+        assert!(c.complete() && c.cached == 4, "{c:?}");
+    }
+
+    /// A tile an insert evicted although a newest request had counted it
+    /// cached (that request began after the eviction chose what to keep)
+    /// leaves the layer's coverage: it is no longer counted cached, the
+    /// view is not complete, and with a database it is queued again and
+    /// pending; the layer's version moves so its fragment is rebuilt.
+    #[test]
+    fn an_evicted_tile_leaves_the_coverage() {
+        let url = TileUrl::Xyz("http://tiles.invalid/{z}/{x}/{y}.pbf".into());
+        let table = url.table_name();
+        let tiles = view(1);
+        let layer = LayerId::new();
+        let mut state = State::default();
+        state.layers.entry(layer).or_default().latest = Some(Latest {
+            table: table.clone(),
+            zoom: 1,
+            coords: tiles.clone(),
+            wanted: tiles.iter().copied().collect(),
+            cached: tiles.iter().copied().collect(),
+            empty: [tiles[3]].into_iter().collect(),
+        });
+        let now = Instant::now();
+        assert!(state.coverage(layer, now).unwrap().complete());
+        let before = state.layers[&layer].version;
+        // No database: nothing can fetch them again, so they are missing.
+        assert_eq!(
+            state.forget_evicted(&table, &url, &[tiles[0], tiles[3]]),
+            (0, true)
+        );
+        let c = state.coverage(layer, now).unwrap();
+        assert_eq!((c.requested, c.cached, c.empty, c.pending), (4, 2, 0, 0));
+        assert!(!c.complete(), "{c:?}");
+        assert!(state.layers[&layer].version > before);
+        // Another table's eviction changes nothing.
+        assert_eq!(
+            state.forget_evicted("__carto_tiles_00000000", &url, &[tiles[1]]),
+            (0, false)
+        );
+        // With a database, the evicted wanted tile is queued again.
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        state.connections = Some(Arc::new(Connections {
+            base: Mutex::new(db),
+            free: Mutex::new(Vec::new()),
+        }));
+        assert_eq!(state.forget_evicted(&table, &url, &[tiles[1]]), (1, true));
+        let c = state.coverage(layer, now).unwrap();
+        assert_eq!((c.cached, c.pending), (1, 1), "{c:?}");
+        assert!(!c.complete());
+    }
+
+    /// Failures of tiles no newest request wants, past their backoff, are
+    /// forgotten with their count of failures in a row; one still within
+    /// its backoff, or still wanted, is kept.
+    #[test]
+    fn prune_forgets_failures_nobody_wants_past_their_backoff() {
+        let table = "__carto_tiles_0000beef".to_string();
+        let tiles = view(1);
+        let layer = LayerId::new();
+        let start = Instant::now();
+        let mut state = State::default();
+        let error = TileFetchError::Retryable("HTTP 503".into());
+        for &t in &tiles {
+            state.record_failure((table.clone(), t), &error, start);
+        }
+        state.layers.entry(layer).or_default().latest = Some(Latest {
+            table: table.clone(),
+            zoom: 1,
+            coords: vec![tiles[0]],
+            wanted: [tiles[0]].into_iter().collect(),
+            cached: HashSet::new(),
+            empty: HashSet::new(),
+        });
+        state.prune(start + Duration::from_secs(1));
+        assert_eq!(state.failed.len(), 4, "all within their backoff");
+        assert_eq!(state.attempts.len(), 4);
+        state.prune(start + TILE_RETRY_BACKOFF);
+        let left: Vec<_> = state.failed.keys().map(|(_, c)| *c).collect();
+        assert_eq!(left, [tiles[0]], "only the wanted one stays");
+        assert_eq!(state.attempts.len(), 1);
+        assert!(state.attempts.contains_key(&(table, tiles[0])));
     }
 }

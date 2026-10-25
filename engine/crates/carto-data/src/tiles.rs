@@ -81,6 +81,23 @@ pub enum TileFetched {
     Empty,
 }
 
+/// How far [`Database::fetch_tile_within`] evicts after an insert: down to
+/// `max_rows` features, never removing a pinned tile, the stored one or
+/// those `keep` returns (the tiles some view still draws). `keep` is asked
+/// once per insert, after the fetch, so it reflects the newest views.
+pub struct TileBudget<'a> {
+    pub max_rows: usize,
+    pub keep: &'a dyn Fn() -> Vec<TileCoord>,
+}
+
+/// What [`Database::fetch_tile_within`] did, and the tiles its eviction
+/// removed, which are no longer cached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TileStored {
+    pub fetched: TileFetched,
+    pub evicted: Vec<TileCoord>,
+}
+
 /// A tile URL, URL template or PMTiles location as it may be reported
 /// (#272): a `scheme://` location loses its user information, query and
 /// fragment, any of which may carry a credential (`user:pass@`, `?key=`, a
@@ -877,9 +894,19 @@ impl Database {
         fetcher: &dyn TileFetcher,
     ) -> Result<usize, DataError> {
         self.tile_table(name)?;
+        // Eviction after each insert leaves this call's own tiles, so the
+        // view it prepares is still whole when it is drawn.
+        let keep = || tiles.to_vec();
+        let budget = TileBudget {
+            max_rows: MAX_TILE_ROWS,
+            keep: &keep,
+        };
         let mut count = 0;
         for &tile in tiles {
-            match self.fetch_tile(name, tile, fetcher)? {
+            match self
+                .fetch_tile_within(name, tile, fetcher, &budget)?
+                .fetched
+            {
                 TileFetched::Cached { .. } => {}
                 TileFetched::Inserted(_) | TileFetched::Empty => count += 1,
             }
@@ -899,14 +926,41 @@ impl Database {
     /// runs without [`TILE_WRITES`]; only the insert holds it, and a tile
     /// another connection stored meanwhile is kept, not inserted twice.
     /// A 200 with features or a 404/204 writes a `_fetched` row; an error
-    /// writes nothing.
+    /// writes nothing. After an insert the table is evicted down to
+    /// [`MAX_TILE_ROWS`], the stored tile excepted.
     pub fn fetch_tile(
         &self,
         name: &str,
         tile: TileCoord,
         fetcher: &dyn TileFetcher,
     ) -> Result<TileFetched, TileFetchError> {
+        let keep = Vec::new;
+        let budget = TileBudget {
+            max_rows: MAX_TILE_ROWS,
+            keep: &keep,
+        };
+        Ok(self
+            .fetch_tile_within(name, tile, fetcher, &budget)?
+            .fetched)
+    }
+
+    /// [`fetch_tile`](Self::fetch_tile) within `budget`: after an insert,
+    /// the oldest unpinned tiles other than the stored one and
+    /// `budget.keep`'s are evicted until the table holds at most
+    /// `budget.max_rows` features, and the result names them, so a caller
+    /// that counted them cached can stop doing so.
+    pub fn fetch_tile_within(
+        &self,
+        name: &str,
+        tile: TileCoord,
+        fetcher: &dyn TileFetcher,
+        budget: &TileBudget<'_>,
+    ) -> Result<TileStored, TileFetchError> {
         let retryable = |e: DataError| TileFetchError::Retryable(e.to_string());
+        let stored = |fetched| TileStored {
+            fetched,
+            evicted: Vec::new(),
+        };
         if let Some((version, empty)) = self.cached_tile(name, tile).map_err(retryable)? {
             if version < TILE_GEOMETRY_VERSION {
                 let _writes = tile_writes();
@@ -916,7 +970,7 @@ impl Database {
                     TileFetchError::Invalid(format!("tile {}/{}/{}: {e}", tile.z, tile.x, tile.y))
                 })?;
             }
-            return Ok(TileFetched::Cached { empty });
+            return Ok(stored(TileFetched::Cached { empty }));
         }
         let bytes = fetcher.try_fetch(tile.z, tile.x, tile.y)?;
         let features = match bytes.as_deref() {
@@ -925,9 +979,13 @@ impl Database {
             })?,
             None => Vec::new(),
         };
+        // Asked before the write lock, which the caller's own locks never
+        // nest inside.
+        let mut keep = (budget.keep)();
+        keep.push(tile);
         let _writes = tile_writes();
         if let Some((_, empty)) = self.cached_tile(name, tile).map_err(retryable)? {
-            return Ok(TileFetched::Cached { empty });
+            return Ok(stored(TileFetched::Cached { empty }));
         }
         #[cfg(test)]
         test_hooks::fire(self.id(), "tile_insert:locked");
@@ -936,11 +994,15 @@ impl Database {
             .map_err(retryable)?;
         #[cfg(test)]
         test_hooks::fire(self.id(), "tile_insert:committed");
-        self.evict_tiles_locked(name, MAX_TILE_ROWS)
+        let evicted = self
+            .evict_tiles_locked(name, budget.max_rows, &keep)
             .map_err(retryable)?;
-        Ok(match bytes {
-            Some(_) => TileFetched::Inserted(features.len()),
-            None => TileFetched::Empty,
+        Ok(TileStored {
+            fetched: match bytes {
+                Some(_) => TileFetched::Inserted(features.len()),
+                None => TileFetched::Empty,
+            },
+            evicted,
         })
     }
 
@@ -1185,15 +1247,28 @@ impl Database {
     #[cfg(test)]
     fn evict_tiles(&self, name: &str, max_rows: usize) -> Result<(), DataError> {
         let _writes = tile_writes();
-        self.evict_tiles_locked(name, max_rows)
+        self.evict_tiles_locked(name, max_rows, &[]).map(drop)
     }
 
-    /// Remove the oldest unpinned tiles until the table holds at most
-    /// `max_rows` features. Pinned tiles are never removed, even when they
-    /// alone hold more. The caller holds [`TILE_WRITES`].
-    fn evict_tiles_locked(&self, name: &str, max_rows: usize) -> Result<(), DataError> {
+    /// Remove the oldest unpinned tiles not in `keep` until the table holds
+    /// at most `max_rows` features, and say which went. Pinned tiles and
+    /// `keep` (the views being drawn) are never removed, even when they
+    /// alone hold more: evicting a tile a view still shows would only have
+    /// it fetched again, and again. The caller holds [`TILE_WRITES`].
+    fn evict_tiles_locked(
+        &self,
+        name: &str,
+        max_rows: usize,
+        keep: &[TileCoord],
+    ) -> Result<Vec<TileCoord>, DataError> {
         let t = quote_ident(name);
         let fetched = quote_ident(&format!("{name}_fetched"));
+        let kept = if keep.is_empty() {
+            String::new()
+        } else {
+            format!(" AND (z, x, y) NOT IN (VALUES {})", coord_list(keep))
+        };
+        let mut evicted = Vec::new();
         let result = self.run(|conn| {
             let mut count: i64 =
                 conn.query_row(&format!("SELECT count(*) FROM {t}"), [], |row| row.get(0))?;
@@ -1201,8 +1276,8 @@ impl Database {
                 let coord: Option<(u8, u32, u32)> = conn
                     .query_row(
                         &format!(
-                            "SELECT z,x,y FROM {fetched} WHERE NOT coalesce(pinned, false) \
-                             ORDER BY coalesce(pinned, false), fetched_at, z, x, y LIMIT 1"
+                            "SELECT z,x,y FROM {fetched} WHERE NOT coalesce(pinned, false){kept} \
+                             ORDER BY fetched_at, z, x, y LIMIT 1"
                         ),
                         [],
                         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -1223,6 +1298,11 @@ impl Database {
                     duckdb::params![coord.0, coord.1, coord.2],
                 )?;
                 conn.execute_batch("COMMIT;")?;
+                evicted.push(TileCoord {
+                    z: coord.0,
+                    x: coord.1,
+                    y: coord.2,
+                });
                 count -= removed as i64;
             }
             Ok(())
@@ -1231,7 +1311,7 @@ impl Database {
             let _ = self.conn().execute_batch("ROLLBACK;");
             self.recover();
         }
-        result
+        result.map(|()| evicted)
     }
 }
 
