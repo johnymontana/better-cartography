@@ -78,6 +78,53 @@ pub enum HttpError {
     Transport(String),
 }
 
+/// Networking denied (#835): every request through this module and the
+/// terrain range reader (the engine's own libcurl shim, `carto_http_fetch`)
+/// is refused before anything is sent while the process is denied
+/// ([`deny_network`], `carto … --offline`) or the calling thread is inside a
+/// [`NetworkDenied`] scope. What an offline inspection (catalog search,
+/// describe, plan) runs under, so one that tried to send would fail rather
+/// than reach a provider.
+pub const NETWORK_DENIED: &str = "networking is denied";
+
+static PROCESS_DENIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+thread_local! {
+    static THREAD_DENIED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Deny networking for the rest of the process: `carto … --offline`.
+pub fn deny_network() {
+    PROCESS_DENIED.store(true, Ordering::Release);
+}
+
+/// Whether a request sent now, on this thread, would be refused.
+pub fn network_denied() -> bool {
+    PROCESS_DENIED.load(Ordering::Acquire) || THREAD_DENIED.with(|d| d.get() > 0)
+}
+
+/// Networking denied on this thread while the guard lives (nested scopes
+/// stack).
+#[must_use = "networking is denied only while the guard lives"]
+pub struct NetworkDenied {
+    _not_send: std::marker::PhantomData<*const ()>,
+}
+
+impl NetworkDenied {
+    pub fn enter() -> NetworkDenied {
+        THREAD_DENIED.with(|d| d.set(d.get() + 1));
+        NetworkDenied {
+            _not_send: std::marker::PhantomData,
+        }
+    }
+}
+
+impl Drop for NetworkDenied {
+    fn drop(&mut self) {
+        THREAD_DENIED.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
 /// Sent with every request; the same value GDAL's requests send.
 pub const USER_AGENT: &str = concat!("BetterCartography/", env!("CARGO_PKG_VERSION"));
 
@@ -304,6 +351,9 @@ fn perform(
     if cancel.load(Ordering::Acquire) {
         return Err(HttpError::Cancelled);
     }
+    if network_denied() {
+        return Err(HttpError::Transport(NETWORK_DENIED.into()));
+    }
     check_url(request.url)?;
     let mut headers = format!("Accept-Encoding: identity\r\nUser-Agent: {USER_AGENT}\r\n");
     if no_cache {
@@ -458,6 +508,71 @@ mod tests {
         );
         let url = server.url("/a.bin");
         (server, url)
+    }
+
+    /// #835: inside a [`NetworkDenied`] scope nothing is sent, through the
+    /// GET, HEAD and same-origin paths alike; the scope stacks and ends with
+    /// its guard, and another thread is not denied by it.
+    #[test]
+    fn denied_network_sends_nothing_until_the_scope_ends() {
+        let (server, url) = served();
+        let never = AtomicBool::new(false);
+        {
+            let _outer = NetworkDenied::enter();
+            {
+                let _inner = NetworkDenied::enter();
+                assert!(network_denied());
+            }
+            assert!(network_denied(), "the outer scope still denies");
+            for result in [
+                fetch(&get(&url), &never),
+                fetch_cacheable(&get(&url), &never),
+                fetch_same_origin(&get(&url), &never),
+                head(&get(&url), &never),
+            ] {
+                assert_eq!(result, Err(HttpError::Transport(NETWORK_DENIED.into())));
+            }
+            let other = std::thread::spawn(network_denied).join().unwrap();
+            assert!(!other, "a scope denies its own thread only");
+        }
+        assert!(server.requests_for("/a.bin").is_empty(), "nothing was sent");
+        assert!(!network_denied());
+        assert_eq!(fetch(&get(&url), &never).unwrap().bytes, BODY);
+        assert_eq!(server.requests_for("/a.bin").len(), 1);
+    }
+
+    /// `deny_network` denies every thread of the process (#835, `carto …
+    /// --offline`). Run in a child copy of this test binary, filtered to
+    /// this test with `CARTO_DENY_CHILD` set, so the flag never reaches the
+    /// other tests.
+    #[test]
+    fn deny_network_denies_every_thread_of_the_process() {
+        if std::env::var_os("CARTO_DENY_CHILD").is_some() {
+            let (server, url) = served();
+            deny_network();
+            let never = AtomicBool::new(false);
+            let url2 = url.clone();
+            let elsewhere = std::thread::spawn(move || {
+                fetch(&get(&url2), &AtomicBool::new(false)).unwrap_err()
+            })
+            .join()
+            .unwrap();
+            assert_eq!(elsewhere, HttpError::Transport(NETWORK_DENIED.into()));
+            assert!(fetch(&get(&url), &never).is_err());
+            assert!(server.requests_for("/a.bin").is_empty());
+            return;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "http::tests::deny_network_denies_every_thread_of_the_process",
+                "--test-threads=1",
+            ])
+            .env("CARTO_DENY_CHILD", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(!network_denied(), "the parent process is not denied");
     }
 
     #[test]
