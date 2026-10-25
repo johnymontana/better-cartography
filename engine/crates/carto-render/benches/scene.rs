@@ -23,7 +23,13 @@
 //!   ([`SceneCache::settled_scene`]) and, with a Metal device, the Metal
 //!   backend draws it at 2560 × 1600 px with its pictures. PLAN §4.7 wants
 //!   the first paint of a large GeoParquet layer within two seconds
-//!   ([`FIRST_FRAME_BUDGET`]).
+//!   ([`FIRST_FRAME_BUDGET`]);
+//! - a canvas frame of a vector tile layer (#272) whose view has half its
+//!   16 tiles cached and the other half held on a loopback server for as
+//!   long as the bench runs: the scene of the cached tiles is rebuilt
+//!   (the data changed) and published while every fetch is still held,
+//!   within [`PENDING_TILES_BUDGET`]. A frame that waited for a fetch would
+//!   take the request's 30 s timeout. Nothing leaves the machine.
 //!
 //! PLAN §4.7's two seconds are for an M2 MacBook Air; on a hosted CI runner
 //! the frame takes 1.2 to 1.7 s, and a slow stretch of the runner once took
@@ -78,12 +84,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+
 use carto_core::display_list::DisplayList;
-use carto_core::{Bbox, Color, Crs, Layer, LayerKind, Project, VectorSource, VectorStyle};
+use carto_core::{Bbox, Color, Crs, Layer, LayerKind, Project, TileUrl, VectorSource, VectorStyle};
 use carto_data::Database;
+use carto_data::tiles::{TileCoord, XyzFetcher};
 use carto_render::metal::MetalRenderer;
 use carto_render::metal::offscreen::Offscreen;
-use carto_render::{SceneCache, ViewTransform, Viewport, build_scene, render_rgba};
+use carto_render::{FrameKind, SceneCache, ViewTransform, Viewport, build_scene, render_rgba};
+use carto_testkit::catalog::server::{Fault, FaultServer, Gate, Resource};
 use criterion::{Criterion, criterion_group};
 
 /// `build_scene` or `render_rgba` of the Natural Earth world view.
@@ -96,6 +107,11 @@ const COUNTRIES_10M_BUDGET: Duration = Duration::from_millis(50);
 const MID_SCALE_LINES_FACTOR: f64 = 1.5;
 /// A million points: render thread build and first Metal frame.
 const FIRST_FRAME_BUDGET: Duration = Duration::from_secs(2);
+/// A canvas frame of a vector tile layer with fetches held (#272): the
+/// scene of its cached tiles, rebuilt and published.
+const PENDING_TILES_BUDGET: Duration = Duration::from_millis(250);
+/// The longest the bench waits for a scene it asked for: a hang guard.
+const HANG_GUARD: Duration = Duration::from_secs(60);
 /// A multiple of [`FIRST_FRAME_BUDGET`], at least 1, that a first frame may
 /// take, with a warning, after it missed the budget twice: CI's hosted
 /// runners are not the machine the budget is for (#134). Unset, 1.
@@ -118,6 +134,7 @@ const BUILD: &str = "build_scene natural earth 110m";
 const RASTER: &str = "render_rgba natural earth 110m";
 const FIRST_FRAME: &str = "first frame 1M points";
 const MID_SCALE_LINES: &str = "build_scene 1M lines 1:25k";
+const PENDING_TILES: &str = "canvas frame vector tiles pending";
 const POINTS: u64 = 1_000_000;
 const LINES: u64 = 1_000_000;
 
@@ -132,10 +149,11 @@ const AB_PROTOCOL: &str = "scene-ab 1";
 /// turns per side, and measured rounds of one turn per side. On a hosted
 /// runner about 5 s each for the Natural Earth benchmarks and 35 to 45 s for
 /// the first frame.
-const AB_PLAN: [(&str, u32, u32, usize); 4] = [
+const AB_PLAN: [(&str, u32, u32, usize); 5] = [
     (BUILD, 1, 10, 100),
     (RASTER, 5, 10, 100),
     (MID_SCALE_LINES, 1, 10, 100),
+    (PENDING_TILES, 1, 10, 100),
     (FIRST_FRAME, 1, 1, 12),
 ];
 
@@ -253,6 +271,133 @@ fn mid_scale_lines(generalize: bool) -> (Database, Project, Viewport, tempfile::
     (db, project, vp, tmp)
 }
 
+/// A Web Mercator canvas of one vector tile layer at the world view,
+/// 2048 pt square (tile zoom 2, 16 tiles): the top 8 tiles are cached, the
+/// bottom 8 are held on a loopback server (`Fault::Hold`) until it drops.
+/// The scene cache's observer reports each published scene on `built`.
+struct PendingTiles {
+    db: Database,
+    project: Project,
+    vp: Viewport,
+    cache: SceneCache,
+    built: Receiver<()>,
+    server: FaultServer,
+    _gate: Gate,
+}
+
+fn pending_tiles() -> PendingTiles {
+    let server = FaultServer::start();
+    let gate = Gate::new();
+    let mvt = carto_data::tiles::test_tiles::mvt();
+    let template = server.url("/{z}/{x}/{y}.pbf");
+    let url = TileUrl::Xyz(template.clone());
+    let table = url.table_name();
+    let mut cached = Vec::new();
+    for y in 0..4 {
+        for x in 0..4 {
+            let route = format!("/2/{x}/{y}.pbf");
+            if y < 2 {
+                let tile = Resource::new(mvt.clone(), "\"t1\"", "application/x-protobuf");
+                server.script(&route, vec![Fault::Ok(tile)]);
+                cached.push(TileCoord::new(2, x, y).expect("tile"));
+            } else {
+                server.script(&route, vec![Fault::Hold(gate.clone())]);
+            }
+        }
+    }
+    let db = Database::open_in_memory().expect("database");
+    db.ensure_tiles(
+        &table,
+        &cached,
+        &XyzFetcher::new(&template).expect("fetcher"),
+    )
+    .expect("cache the top half");
+    let cached_count = cached.len();
+    let mut project = Project::new("tiles");
+    project.crs = Crs::WEB_MERCATOR;
+    project.layers.push(Layer::vector(
+        "Water",
+        VectorSource::Tiles {
+            table,
+            url,
+            source_layer: "water".into(),
+            min_zoom: 0,
+            max_zoom: 14,
+            attribution: None,
+        },
+        VectorStyle::default_polygon(),
+    ));
+    let vp = Viewport::fit(TileCoord::new(0, 0, 0).expect("tile").bounds(), 2048, 2048);
+    let (tx, built) = channel();
+    let mut cache = SceneCache::new();
+    cache.set_observer(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let mut pending = PendingTiles {
+        db,
+        project,
+        vp,
+        cache,
+        built,
+        server,
+        _gate: gate,
+    };
+    // The first frame asks for the bottom half; their requests are held.
+    let drawn = pending.frame();
+    assert!(drawn > 0, "the cached tiles draw");
+    assert!(
+        pending.cache.last_frame_was_stale(),
+        "the held tiles are pending"
+    );
+    assert!(
+        pending
+            .server
+            .wait_for_requests(cached_count + 1, HANG_GUARD)
+    );
+    assert!(pending.all_held(), "every tile request is held");
+    pending
+}
+
+impl PendingTiles {
+    /// Whether a request for a bottom tile reached the server and none of
+    /// them has ended.
+    fn all_held(&self) -> bool {
+        let held: Vec<_> = self
+            .server
+            .requests()
+            .into_iter()
+            .filter(|r| {
+                r.route.starts_with("/2/")
+                    && !r.route.ends_with("/0.pbf")
+                    && !r.route.ends_with("/1.pbf")
+            })
+            .collect();
+        !held.is_empty() && held.iter().all(|r| r.end_seq.is_none())
+    }
+
+    /// The data changed: rebuild the layer's scene from the cached tiles,
+    /// asking the loader for the held ones again, and draw it as soon as it
+    /// is published. How many items the frame draws.
+    fn frame(&mut self) -> usize {
+        self.cache.invalidate();
+        while self.built.try_recv().is_ok() {}
+        let before = self.cache.builds();
+        self.cache
+            .frame(&self.db, &self.project, self.vp, FrameKind::Settled)
+            .expect("frame");
+        while self.cache.builds() <= before {
+            self.built
+                .recv_timeout(HANG_GUARD)
+                .expect("the scene is published while its tiles are held");
+        }
+        let frame = self
+            .cache
+            .frame(&self.db, &self.project, self.vp, FrameKind::Settled)
+            .expect("frame");
+        frame.list.root.items.len()
+    }
+}
+
 fn table_layer(table: &str, crs: Crs, style: VectorStyle) -> Layer {
     Layer::vector(
         table,
@@ -332,6 +477,24 @@ fn best_of(runs: usize, mut f: impl FnMut()) -> Duration {
 }
 
 fn assert_budgets(mut gpu: Option<Gpu>) {
+    {
+        let mut pending = pending_tiles();
+        let frame = best_of(5, || {
+            black_box(pending.frame());
+        });
+        println!(
+            "vector tiles pending: canvas frame {frame:?} with every fetch held \
+             (budget {PENDING_TILES_BUDGET:?})"
+        );
+        assert!(
+            pending.all_held(),
+            "measured while every tile request was held"
+        );
+        assert!(
+            frame < PENDING_TILES_BUDGET,
+            "over the {PENDING_TILES_BUDGET:?} budget"
+        );
+    }
     if let Some((db, project, vp)) = natural_earth() {
         let dl = build_scene(&db, &project, &vp).expect("scene");
         let build = best_of(5, || {
@@ -515,6 +678,10 @@ fn bench(c: &mut Criterion) {
             b.iter(|| build_scene(&db, black_box(&project), &vp).unwrap())
         });
     }
+    {
+        let mut pending = pending_tiles();
+        group.bench_function(PENDING_TILES, |b| b.iter(|| black_box(pending.frame())));
+    }
     let (db, project, vp, _tmp) = million_points();
     group.sample_size(10);
     group.bench_function(FIRST_FRAME, |b| {
@@ -623,6 +790,9 @@ struct Work {
     natural_earth: Option<(Database, Project, Viewport, DisplayList)>,
     points: (Database, Project, Viewport, tempfile::TempDir),
     lines: (Database, Project, Viewport, tempfile::TempDir),
+    /// Set up on its first turn, so its held requests are younger than the
+    /// 30 s tile timeout while it is measured.
+    tiles: Option<PendingTiles>,
     gpu: Option<Gpu>,
 }
 
@@ -636,6 +806,7 @@ impl Work {
             natural_earth,
             points: million_points(),
             lines: mid_scale_lines(true),
+            tiles: None,
             gpu: Gpu::new(),
         }
     }
@@ -658,6 +829,9 @@ impl Work {
                 MID_SCALE_LINES => {
                     let (db, project, vp, _) = &self.lines;
                     black_box(build_scene(db, black_box(project), vp).unwrap());
+                }
+                PENDING_TILES => {
+                    black_box(self.tiles.get_or_insert_with(pending_tiles).frame());
                 }
                 FIRST_FRAME => {
                     let (db, project, vp, _) = &self.points;

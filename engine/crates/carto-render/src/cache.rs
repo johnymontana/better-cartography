@@ -936,8 +936,13 @@ pub(crate) fn register_exit_hook() {
 
 extern "C" fn wait_for_builds_at_exit() {
     let deadline = Instant::now() + EXIT_WAIT;
+    lock(&RUNNING).exiting = true;
+    // A tile worker counts as a running build while it fetches and stores
+    // (`crate::tile_loader`): stop its request at once, so the hook does
+    // not wait out a slow tile host, and the worker, seeing `exiting`,
+    // stores nothing.
+    crate::tile_loader::cancel_all_at_exit();
     let mut running = lock(&RUNNING);
-    running.exiting = true;
     while running.builds > 0 {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -972,7 +977,8 @@ impl Drop for BuildGuard {
     }
 }
 
-fn exiting() -> bool {
+/// Whether the process is exiting (the exit hook ran).
+pub(crate) fn exiting() -> bool {
     lock(&RUNNING).exiting
 }
 
@@ -2830,6 +2836,72 @@ mod tests {
         assert!(db.cached_tiles(table, &[tile]).unwrap()[&tile].prepared);
         let coverage = cache.tile_coverage(layer).unwrap();
         assert!(coverage.complete() && coverage.cached == 1, "{coverage:?}");
+    }
+
+    /// An old cached tile that cannot be prepared (its densified geometry
+    /// is over the vertex budget) is that tile's failure, not the scene's:
+    /// the canvas frame settles with the layer's other tiles drawn and a
+    /// warning, the coverage names it as failed with no retry time, and the
+    /// preparation is not tried again on every frame. Nothing is requested.
+    #[test]
+    fn an_old_tile_that_cannot_be_prepared_warns_and_the_rest_draws() {
+        use carto_testkit::catalog::server::{Fault, FaultServer};
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let fixture = FaultServer::start();
+        let view = coords(1, 2);
+        for t in &view {
+            fixture.script(
+                &format!("/1/{}/{}.pbf", t.x, t.y),
+                vec![Fault::Ok(tile_resource())],
+            );
+        }
+        let template = fixture.url("/{z}/{x}/{y}.pbf");
+        let (project, layer) = tile_project(&template, 1);
+        let fetcher = carto_data::tiles::XyzFetcher::new(&template).unwrap();
+        let table = carto_core::TileUrl::Xyz(template.clone()).table_name();
+        db.ensure_tiles(&table, &view, &fetcher).unwrap();
+        let fetched = fixture.requests().len();
+        // Tile 1/0/0 becomes an old cache whose geometry crosses the world
+        // 2600 times: some 2 million vertices once densified.
+        db.execute_batch(&format!(
+            "UPDATE \"{table}\" SET geom = ST_MakeLine(list_transform(range(2600), \
+             k -> ST_Point(CASE WHEN k % 2 = 0 THEN -2e7 ELSE 2e7 END, 0)))::GEOMETRY('EPSG:3857') \
+             WHERE z = 1 AND x = 0 AND y = 0;
+             UPDATE \"{table}_fetched\" SET geometry_version = 0 WHERE z = 1 AND x = 0 AND y = 0"
+        ))
+        .unwrap();
+        let bad = carto_data::tiles::TileCoord::new(1, 0, 0).unwrap();
+        assert!(!db.cached_tiles(&table, &[bad]).unwrap()[&bad].prepared);
+        let mut cache = SceneCache::new();
+        let frame = cache.settled_scene(&db, &project, world(1024)).unwrap();
+        assert!(!frame.stale);
+        assert!(paths(&frame.list.root.items) > 0, "the other tiles draw");
+        assert!(
+            frame
+                .list
+                .warnings
+                .iter()
+                .any(|w| w.contains("1 tile failed") && w.contains("tile 1/0/0")),
+            "{:?}",
+            frame.list.warnings
+        );
+        let c = cache.tile_coverage(layer).unwrap();
+        assert_eq!((c.requested, c.cached, c.pending), (4, 3, 0), "{c:?}");
+        assert_eq!(c.failed.len(), 1);
+        assert_eq!((c.failed[0].x, c.failed[0].y), (0, 0));
+        assert_eq!(
+            c.failed[0].retry_after_ms, None,
+            "invalid: not retried by itself"
+        );
+        let builds = cache.layer_builds();
+        cache.invalidate();
+        assert!(cache.settled_scene(&db, &project, world(1024)).is_ok());
+        assert!(cache.layer_builds() > builds, "rebuilt");
+        assert!(!db.cached_tiles(&table, &[bad]).unwrap()[&bad].prepared);
+        assert_eq!(fixture.requests().len(), fetched, "nothing requested");
     }
 
     /// Mixed sources: an XYZ layer whose tiles are all held on the server

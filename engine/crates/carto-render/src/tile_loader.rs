@@ -20,15 +20,22 @@
 //!   queued tile no layer's newest request still wants (a rapid pan, zoom,
 //!   CRS, style or source change, a hidden layer) is dropped unfetched; a
 //!   tile that was fetched is always stored: it is validated, reusable cache.
-//! - A failed tile is not asked for again for [`TILE_RETRY_BACKOFF`]. It is
-//!   never stored (`carto_data::tiles`), so it never becomes an empty tile.
-//!   When the backoff of a retryable failure (a 5xx, 429, timeout or
-//!   transport error) a layer still wants ends, a timer bumps that layer's
-//!   version and calls the observer, so a canvas that is not moving asks for
-//!   the tile again. An invalid tile (403, malformed body) is asked for again
-//!   only when a frame rebuilds the layer for another reason.
+//! - A failed tile is not asked for again until its backoff ends:
+//!   [`TILE_RETRY_BACKOFF`] after its first failure, doubled after each
+//!   failure in a row up to [`TILE_RETRY_BACKOFF_MAX`], and never before a
+//!   `Retry-After` the server sent. It is never stored (`carto_data::tiles`),
+//!   so it never becomes an empty tile. When the backoff of a retryable
+//!   failure (a 5xx, 429, timeout or transport error) a layer still wants
+//!   ends, a timer bumps that layer's version and calls the observer, so a
+//!   canvas that is not moving asks for the tile again, at most
+//!   [`TILE_RETRY_LIMIT`] times in a row. An invalid tile (403, malformed or
+//!   oversized body, an archive that cannot be read), and a retryable one
+//!   past the limit, is asked for again only when a frame rebuilds the layer
+//!   for another reason after its backoff.
 //! - Closing the document (dropping its scene cache) or replacing its
-//!   database cancels the requests in flight and drops the queue.
+//!   database cancels the requests in flight and drops the queue; so does
+//!   the process's exit (`crate::cache`'s exit hook), and a fetch that ends
+//!   while the process exits stores nothing.
 //!
 //! A tile fetch never runs inside a `History::transaction`: cache tables are
 //! not project state, so inserting tiles bumps no project revision and adds
@@ -58,8 +65,29 @@ pub const TILE_WORKERS: usize = 4;
 /// document on the pool: a single slow host leaves a worker for a local
 /// PMTiles archive or another provider.
 pub const TILE_WORKERS_PER_SOURCE: usize = TILE_WORKERS - 1;
-/// How long a failed tile is not asked for again.
+/// How long a tile that failed once is not asked for again; it doubles with
+/// each failure in a row, up to [`TILE_RETRY_BACKOFF_MAX`].
 pub const TILE_RETRY_BACKOFF: Duration = Duration::from_secs(5);
+/// The longest backoff a run of failures reaches by itself.
+pub const TILE_RETRY_BACKOFF_MAX: Duration = Duration::from_secs(5 * 60);
+/// How many failures in a row of one tile the retry timer asks again after;
+/// past it the tile waits for a view change.
+pub const TILE_RETRY_LIMIT: u32 = 5;
+/// The longest `Retry-After` honoured, so a nonsense value cannot overflow
+/// the clock.
+const TILE_RETRY_AFTER_MAX: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long the `attempt`th failure in a row of a tile waits before it is
+/// asked for again: the exponential backoff, or the server's `Retry-After`
+/// when that is longer.
+fn backoff(attempt: u32, retry_after: Option<Duration>) -> Duration {
+    let doubled = TILE_RETRY_BACKOFF
+        .saturating_mul(1 << attempt.saturating_sub(1).min(16))
+        .min(TILE_RETRY_BACKOFF_MAX);
+    retry_after.map_or(doubled, |after| {
+        after.min(TILE_RETRY_AFTER_MAX).max(doubled)
+    })
+}
 
 /// One tile of a view that could not be fetched, and when it may be asked
 /// for again.
@@ -68,10 +96,13 @@ pub struct TileFailure {
     pub z: u8,
     pub x: u32,
     pub y: u32,
-    /// The error, its URL without query.
+    /// The error, its URL without user information, query or fragment.
     pub reason: String,
-    /// Milliseconds until a canvas frame asks for it again; `None` once it
-    /// may.
+    /// Milliseconds until the loader asks for it again by itself, waking
+    /// the canvas; `None` when it will not: an invalid tile, a retryable one
+    /// past [`TILE_RETRY_LIMIT`] failures in a row (each asked again when a
+    /// later frame rebuilds the layer for another reason), or one whose
+    /// backoff has just ended.
     pub retry_after_ms: Option<u64>,
 }
 
@@ -267,11 +298,20 @@ struct LayerState {
 struct Failure {
     reason: String,
     at: Instant,
-    /// A 5xx, 429, timeout or transport error: the retry timer wakes the
-    /// canvas when its backoff ends. An invalid tile waits for a rebuild.
-    retryable: bool,
+    /// How long after `at` it may be asked for again ([`backoff`]).
+    wait: Duration,
+    /// A 5xx, 429, timeout or transport error within [`TILE_RETRY_LIMIT`]
+    /// failures in a row: the retry timer wakes the canvas when its backoff
+    /// ends. Any other failure waits for a rebuild.
+    timed: bool,
     /// The retry timer has woken the layers wanting it.
     woken: bool,
+}
+
+impl Failure {
+    fn due(&self) -> Instant {
+        self.at + self.wait
+    }
 }
 
 #[derive(Default)]
@@ -293,6 +333,9 @@ struct State {
     queued: HashSet<Key>,
     inflight: HashSet<Key>,
     failed: HashMap<Key, Failure>,
+    /// Failures in a row per tile, kept while it is asked for again and
+    /// cleared when it is stored.
+    attempts: HashMap<Key, u32>,
     layers: HashMap<LayerId, LayerState>,
     generation: u64,
     version: u64,
@@ -329,14 +372,14 @@ impl State {
             if self.busy(&key) {
                 pending += 1;
             } else if let Some(failure) = self.failed.get(&key) {
-                let left =
-                    TILE_RETRY_BACKOFF.saturating_sub(now.saturating_duration_since(failure.at));
+                let left = failure.due().saturating_duration_since(now);
                 failed.push(TileFailure {
                     z: coord.z,
                     x: coord.x,
                     y: coord.y,
                     reason: failure.reason.clone(),
-                    retry_after_ms: (!left.is_zero()).then_some(left.as_millis() as u64),
+                    retry_after_ms: (failure.timed && !left.is_zero())
+                        .then_some(left.as_millis() as u64),
                 });
             }
         }
@@ -355,8 +398,8 @@ impl State {
     fn next_retry(&self) -> Option<Instant> {
         self.failed
             .iter()
-            .filter(|((table, coord), f)| f.retryable && !f.woken && self.wanted(table, *coord))
-            .map(|(_, f)| f.at + TILE_RETRY_BACKOFF)
+            .filter(|((table, coord), f)| f.timed && !f.woken && self.wanted(table, *coord))
+            .map(|(_, f)| f.due())
             .min()
     }
 
@@ -367,9 +410,7 @@ impl State {
         let due: Vec<Key> = self
             .failed
             .iter()
-            .filter(|(_, f)| {
-                f.retryable && !f.woken && now.saturating_duration_since(f.at) >= TILE_RETRY_BACKOFF
-            })
+            .filter(|(_, f)| f.timed && !f.woken && now >= f.due())
             .map(|(key, _)| key.clone())
             .collect();
         let mut touched = false;
@@ -415,10 +456,80 @@ impl State {
         self.queued.clear();
         self.inflight.clear();
         self.failed.clear();
+        self.attempts.clear();
         self.tables.clear();
         for layer in self.layers.values_mut() {
             layer.latest = None;
         }
+    }
+
+    /// Remember that `key` failed at `at` with `error` (never
+    /// [`TileFetchError::Cancelled`]): its failures in a row, its backoff and
+    /// whether the retry timer asks for it again. Whether it did.
+    fn record_failure(&mut self, key: Key, error: &TileFetchError, at: Instant) -> bool {
+        let attempt = {
+            let n = self.attempts.entry(key.clone()).or_insert(0);
+            *n = n.saturating_add(1);
+            *n
+        };
+        let timed = error.is_retryable() && attempt <= TILE_RETRY_LIMIT;
+        self.failed.insert(
+            key,
+            Failure {
+                reason: error.to_string(),
+                at,
+                wait: backoff(attempt, error.retry_after()),
+                timed,
+                woken: false,
+            },
+        );
+        timed
+    }
+}
+
+/// The loaders in the process, so the exit hook can cancel what they have
+/// in flight (`crate::cache::wait_for_builds_at_exit`).
+static LOADERS: Mutex<Vec<Weak<Shared>>> = Mutex::new(Vec::new());
+
+/// The process is exiting: cancel every loader's requests in flight, so no
+/// worker holds a scene build's place for up to a request's timeout and
+/// none stores a tile while `exit` tears DuckDB down. Never takes the lock
+/// of `crate::cache`'s running builds.
+pub(crate) fn cancel_all_at_exit() {
+    let loaders: Vec<Arc<Shared>> = lock(&LOADERS).iter().filter_map(Weak::upgrade).collect();
+    for shared in loaders {
+        cancel_in_flight(&shared);
+    }
+}
+
+/// Stop `shared`'s requests in flight without replacing its cancel flag, so
+/// nothing it starts later runs either.
+fn cancel_in_flight(shared: &Shared) {
+    lock(&shared.state).cancel.store(true, Ordering::Release);
+}
+
+/// A fetcher that reports a fetch ending while the process exits as
+/// cancelled, so `Database::fetch_tile` stores nothing (`crate::cache`'s
+/// exit hook waits for the worker only so long).
+struct UnlessExiting<F> {
+    fetcher: Box<dyn TileFetcher>,
+    exiting: F,
+}
+
+impl<F: Fn() -> bool> TileFetcher for UnlessExiting<F> {
+    fn fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, carto_data::DataError> {
+        Ok(self.try_fetch(z, x, y)?)
+    }
+
+    fn try_fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, TileFetchError> {
+        if (self.exiting)() {
+            return Err(TileFetchError::Cancelled);
+        }
+        let result = self.fetcher.try_fetch(z, x, y);
+        if (self.exiting)() {
+            return Err(TileFetchError::Cancelled);
+        }
+        result
     }
 }
 
@@ -453,15 +564,17 @@ impl TileLoader {
     }
 
     fn with(pool: Option<Arc<Pool>>, now: Clock) -> Self {
-        Self {
-            shared: Arc::new(Shared {
-                state: Mutex::new(State::default()),
-                idle: Condvar::new(),
-                timer: Condvar::new(),
-                now,
-            }),
-            pool,
-        }
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State::default()),
+            idle: Condvar::new(),
+            timer: Condvar::new(),
+            now,
+        });
+        let mut loaders = lock(&LOADERS);
+        loaders.retain(|w| w.strong_count() > 0);
+        loaders.push(Arc::downgrade(&shared));
+        drop(loaders);
+        Self { shared, pool }
     }
 
     /// A loader on `workers` threads of its own and the clock `now`, so a
@@ -607,12 +720,26 @@ impl TileLoader {
         let mut cached = db.cached_tiles(table, coords)?;
         // Tiles a package cached before their geometry was prepared for
         // projection are upgraded here, offline and before they are drawn,
-        // as the synchronous path always did; nothing is requested.
-        let stale: Vec<TileCoord> = cached
+        // as the synchronous path always did; nothing is requested. One
+        // that cannot be prepared is a failure of that tile, left out of the
+        // drawing with a warning, as the synchronous path's was; it is not
+        // tried again within its backoff.
+        let mut stale: Vec<TileCoord> = cached
             .iter()
             .filter(|(_, t)| !t.prepared)
             .map(|(c, _)| *c)
             .collect();
+        let mut unprepared = Vec::new();
+        if !stale.is_empty() {
+            let now = (self.shared.now)();
+            let state = lock(&self.shared.state);
+            stale.retain(|c| {
+                state
+                    .failed
+                    .get(&(table.to_string(), *c))
+                    .is_none_or(|f| now >= f.due())
+            });
+        }
         if !stale.is_empty() {
             struct Offline;
             impl TileFetcher for Offline {
@@ -628,10 +755,13 @@ impl TileLoader {
                 }
             }
             for coord in stale {
-                db.fetch_tile(table, coord, &Offline)
-                    .map_err(carto_data::DataError::from)?;
-                if let Some(tile) = cached.get_mut(&coord) {
-                    tile.prepared = true;
+                match db.fetch_tile(table, coord, &Offline) {
+                    Ok(_) => {
+                        if let Some(tile) = cached.get_mut(&coord) {
+                            tile.prepared = true;
+                        }
+                    }
+                    Err(error) => unprepared.push((coord, error)),
                 }
             }
         }
@@ -639,6 +769,12 @@ impl TileLoader {
         let mut state = lock(&self.shared.state);
         if !known {
             state.tables.insert(table.to_string());
+        }
+        for (coord, error) in unprepared {
+            let key = (table.to_string(), coord);
+            if !matches!(error, TileFetchError::Cancelled) && !state.busy(&key) {
+                state.record_failure(key, &error, now);
+            }
         }
         state.generation += 1;
         let generation = state.generation;
@@ -671,8 +807,8 @@ impl TileLoader {
                     continue;
                 }
                 if let Some(failure) = state.failed.get(&key) {
-                    if now.saturating_duration_since(failure.at) < TILE_RETRY_BACKOFF {
-                        backing_off |= failure.retryable && !failure.woken;
+                    if now < failure.due() {
+                        backing_off |= failure.timed && !failure.woken;
                         continue;
                     }
                     state.failed.remove(&key);
@@ -872,11 +1008,14 @@ fn work(shared: &Arc<Shared>, pool: &PoolInner) {
     let result = match BuildGuard::begin() {
         None => Err(TileFetchError::Cancelled),
         Some(_running) => catch_unwind(AssertUnwindSafe(|| {
-            let fetcher = fetcher(&task.url, cancel)?;
+            let fetcher = UnlessExiting {
+                fetcher: fetcher(&task.url, cancel)?,
+                exiting: crate::cache::exiting,
+            };
             let db = connections
                 .take()
                 .map_err(|e| TileFetchError::Retryable(e.to_string()))?;
-            let result = db.fetch_tile(&task.table, task.coord, fetcher.as_ref());
+            let result = db.fetch_tile(&task.table, task.coord, &fetcher);
             connections.give(db);
             result
         }))
@@ -903,17 +1042,7 @@ fn work(shared: &Arc<Shared>, pool: &PoolInner) {
                 Err(TileFetchError::Cancelled) => None,
                 Err(e) => {
                     let at = (shared.now)();
-                    let retryable = matches!(e, TileFetchError::Retryable(_));
-                    state.failed.insert(
-                        key.clone(),
-                        Failure {
-                            reason: e.to_string(),
-                            at,
-                            retryable,
-                            woken: false,
-                        },
-                    );
-                    if retryable && !state.timer {
+                    if state.record_failure(key.clone(), e, at) && !state.timer {
                         state.timer = start_retry_timer(shared);
                     }
                     None
@@ -921,6 +1050,7 @@ fn work(shared: &Arc<Shared>, pool: &PoolInner) {
             };
             if stored.is_some() {
                 state.failed.remove(&key);
+                state.attempts.remove(&key);
             }
             let mut touched = false;
             for layer in state.layers.values_mut() {
@@ -1101,8 +1231,8 @@ mod tests {
     }
 
     /// An invalid tile (a 403) is not retried by the timer: it waits for a
-    /// rebuild of the layer for another reason, and the coverage still says
-    /// when it may be asked again.
+    /// rebuild of the layer for another reason, so the coverage gives no
+    /// time it will be asked again.
     #[test]
     fn an_invalid_tile_does_not_start_the_retry_timer() {
         use carto_testkit::catalog::server::{Fault, FaultServer};
@@ -1130,8 +1260,138 @@ mod tests {
         loader.wait();
         let c = loader.coverage(layer).unwrap();
         assert!(c.failed[0].reason.ends_with("HTTP 403"), "{c:?}");
+        assert_eq!(c.failed[0].retry_after_ms, None);
         assert!(!loader.retry_timer_running());
         assert!(lock(&loader.shared.state).next_retry().is_none());
+    }
+
+    #[test]
+    fn backoff_doubles_to_its_cap_and_honours_retry_after() {
+        let s = Duration::from_secs;
+        assert_eq!(backoff(1, None), TILE_RETRY_BACKOFF);
+        assert_eq!(backoff(2, None), s(10));
+        assert_eq!(backoff(3, None), s(20));
+        assert_eq!(backoff(40, None), TILE_RETRY_BACKOFF_MAX);
+        assert_eq!(backoff(1, Some(s(30))), s(30), "Retry-After is longer");
+        assert_eq!(backoff(3, Some(s(1))), s(20), "the backoff is longer");
+        assert_eq!(backoff(1, Some(s(u64::MAX))), TILE_RETRY_AFTER_MAX);
+    }
+
+    /// A tile that keeps answering 503 is asked again after a backoff that
+    /// doubles each time, on the injected clock, and after
+    /// `TILE_RETRY_LIMIT` failures in a row the retry timer gives up: the
+    /// coverage gives no retry time and nothing more is asked by itself. A
+    /// 429's `Retry-After` longer than the backoff is waited out.
+    #[test]
+    fn retries_back_off_exponentially_honour_retry_after_and_stop() {
+        use carto_testkit::catalog::server::{Fault, FaultServer};
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let server = FaultServer::start();
+        server.script(
+            "/0/0/0.pbf",
+            vec![Fault::Status {
+                code: 503,
+                body: vec![],
+                headers: vec![],
+            }],
+        );
+        server.script("/1/0/0.pbf", vec![Fault::RateLimited { retry_after_s: 60 }]);
+        let start = Instant::now();
+        let offset = Arc::new(Mutex::new(Duration::ZERO));
+        let clock = offset.clone();
+        let loader = TileLoader::for_test(1, move || start + *lock(&clock));
+        loader.set_database(Some(db.try_clone().unwrap()));
+        let url = TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf"));
+        let table = url.table_name();
+        let layer = LayerId::new();
+        let tile = [TileCoord::new(0, 0, 0).unwrap()];
+        for attempt in 1..=TILE_RETRY_LIMIT + 1 {
+            let c = loader.request(&db, layer, &table, &url, &tile).unwrap();
+            assert_eq!(c.pending, 1, "attempt {attempt}: asked again");
+            loader.wait();
+            let c = loader.coverage(layer).unwrap();
+            let wait = backoff(attempt, None);
+            let expected = (attempt <= TILE_RETRY_LIMIT).then_some(wait.as_millis() as u64);
+            assert_eq!(c.failed[0].retry_after_ms, expected, "attempt {attempt}");
+            // Just before the backoff ends it is not asked.
+            *lock(&offset) += wait - Duration::from_millis(1);
+            let c = loader.request(&db, layer, &table, &url, &tile).unwrap();
+            assert_eq!((c.pending, c.failed.len()), (0, 1), "attempt {attempt}");
+            *lock(&offset) += Duration::from_millis(1);
+        }
+        assert_eq!(
+            server.requests_for("/0/0/0.pbf").len(),
+            TILE_RETRY_LIMIT as usize + 1
+        );
+        assert!(
+            lock(&loader.shared.state).next_retry().is_none(),
+            "the timer gives up"
+        );
+        let limited = LayerId::new();
+        let tile = [TileCoord::new(1, 0, 0).unwrap()];
+        loader.request(&db, limited, &table, &url, &tile).unwrap();
+        loader.wait();
+        let c = loader.coverage(limited).unwrap();
+        assert!(c.failed[0].reason.ends_with("HTTP 429"), "{c:?}");
+        assert_eq!(c.failed[0].retry_after_ms, Some(60_000), "Retry-After");
+        *lock(&offset) += Duration::from_secs(59);
+        let c = loader.request(&db, limited, &table, &url, &tile).unwrap();
+        assert_eq!((c.pending, c.failed.len()), (0, 1));
+        assert_eq!(server.requests_for("/1/0/0.pbf").len(), 1);
+    }
+
+    /// Cancelling a loader's requests in flight as the exit hook does ends
+    /// a held request at once, and a fetch that ends while the process is
+    /// exiting stores nothing.
+    #[test]
+    fn the_exit_cancel_stops_held_requests_and_nothing_is_stored() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Gate};
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let server = FaultServer::start();
+        let gate = Gate::new();
+        server.script("/0/0/0.pbf", vec![Fault::Hold(gate.clone())]);
+        let url = TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf"));
+        let table = url.table_name();
+        let loader = TileLoader::for_test(1, Instant::now);
+        loader.set_database(Some(db.try_clone().unwrap()));
+        let tile = [TileCoord::new(0, 0, 0).unwrap()];
+        loader
+            .request(&db, LayerId::new(), &table, &url, &tile)
+            .unwrap();
+        assert!(server.wait_for_requests(1, HANG_GUARD));
+        assert!(
+            lock(&LOADERS)
+                .iter()
+                .any(|w| w.as_ptr() == Arc::as_ptr(&loader.shared))
+        );
+        cancel_in_flight(&loader.shared);
+        assert!(
+            loader.wait_cancelled(1, HANG_GUARD),
+            "the held request ended"
+        );
+        assert!(!gate.is_released());
+        // A fetch that returns a tile while the process exits.
+        server.script("/0/0/0.pbf", vec![Fault::Ok(resource())]);
+        let exiting = UnlessExiting {
+            fetcher: Box::new(XyzFetcher::new(&server.url("/{z}/{x}/{y}.pbf")).unwrap()),
+            exiting: {
+                let calls = std::sync::atomic::AtomicUsize::new(0);
+                move || calls.fetch_add(1, Ordering::SeqCst) > 0
+            },
+        };
+        assert_eq!(
+            db.fetch_tile(&table, tile[0], &exiting),
+            Err(TileFetchError::Cancelled)
+        );
+        assert_eq!(server.requests_for("/0/0/0.pbf").len(), 2, "it was fetched");
+        assert_eq!(db.tile_cache_counts(&table, &tile).unwrap(), (0, 0));
+        gate.release();
     }
 
     /// The per-source limit holds across documents on one pool: two

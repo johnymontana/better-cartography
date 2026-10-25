@@ -25,7 +25,8 @@ use serde::{Deserialize, Serialize};
 pub const NO_CANVAS_VIEW: &str = "no canvas frame has asked for this layer in this session";
 
 /// Where a vector tile layer reads its tiles, as reported: the location
-/// without query or fragment (a query may carry a key).
+/// without user information, query or fragment, any of which may carry a
+/// credential (`carto_data::tiles::redacted_url`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TileSourceSummary {
     /// `xyz` or `pmtiles`.
@@ -243,7 +244,7 @@ impl Session {
             layer_name: layer.name.clone(),
             source: TileSourceSummary {
                 kind: kind.into(),
-                location: carto_data::tiles::without_query(location).into(),
+                location: carto_data::tiles::redacted_url(location),
                 source_layer: source_layer.clone(),
                 table: table.clone(),
                 geometry_version: TILE_GEOMETRY_VERSION,
@@ -533,6 +534,105 @@ mod tests {
         assert!(
             session.undo().unwrap().is_some(),
             "the add is the Undo step"
+        );
+    }
+
+    /// Neither a template's user information nor a presigned remote PMTiles
+    /// archive's query reaches `tile.status.describe`: not its `location`,
+    /// not a failed tile's `reason`, not the canvas warning. The userinfo
+    /// template is refused before anything is sent; the archive's 403 (an
+    /// expired signature) is GDAL's message with the URL in it, redacted.
+    #[test]
+    fn tile_status_never_shows_url_credentials() {
+        let _pool = canvas_pool();
+        use carto_testkit::catalog::server::{Fault, FaultServer};
+        let server = FaultServer::start();
+        let route = "/world.pmtiles?X-Amz-Signature=s3cr3t&X-Amz-Credential=AKIA";
+        server.script(
+            route,
+            vec![Fault::Status {
+                code: 403,
+                body: b"<Error>AccessDenied</Error>".to_vec(),
+                headers: vec![],
+            }],
+        );
+        let template = server
+            .url("/{z}/{x}/{y}.pbf?key=k3y")
+            .replace("http://", "http://user:hunter2@");
+        let (mut session, xyz) = world_session(template);
+        let archive = server.url(route).replace("http://", "http://u:pw@");
+        let layer = session
+            .vector_tile_layer(VectorTileSpec {
+                url: TileUrl::Pmtiles(archive),
+                ..spec(String::new())
+            })
+            .unwrap();
+        let pmtiles = session.insert_tile_layer(layer, false).unwrap().id;
+        let (first, secrets) = (
+            session.canvas_frame(),
+            [
+                "hunter2",
+                "user:",
+                "k3y",
+                "s3cr3t",
+                "Signature",
+                "AKIA",
+                "pw@",
+                "%3F",
+            ],
+        );
+        assert!(first);
+        for layer in [&xyz, &pmtiles] {
+            let id: carto_core::LayerId = layer.parse().unwrap();
+            assert!(session.scene.wait_for_tile_coverage(id, HANG_GUARD, |c| {
+                c.pending == 0 && c.failed.len() == 4
+            }));
+        }
+        session.wait_for_scene();
+        let mut shown = Vec::new();
+        for layer in [&xyz, &pmtiles] {
+            let status = session.tile_layer_status(layer).unwrap();
+            let view = status.view.as_ref().unwrap();
+            assert!(
+                view.failed.iter().all(|f| f.retry_after_ms.is_none()),
+                "invalid, not retried by itself: {view:?}"
+            );
+            shown.push(serde_json::to_string(&status).unwrap());
+        }
+        assert!(
+            shown[0].contains(&server.url("/{z}/{x}/{y}.pbf")),
+            "{}",
+            shown[0]
+        );
+        assert!(
+            shown[1].contains(&server.url("/world.pmtiles")),
+            "{}",
+            shown[1]
+        );
+        assert!(
+            shown[1].contains("403"),
+            "the archive's own reason: {}",
+            shown[1]
+        );
+        let view =
+            carto_render::Viewport::fit(TileCoord::new(0, 0, 0).unwrap().bounds(), 1024, 1024);
+        let frame = session
+            .scene
+            .settled_scene_with_optional_database(session.db.as_ref(), &session.project, view)
+            .unwrap();
+        shown.extend(frame.list.warnings.iter().cloned());
+        assert!(shown.len() >= 4, "both layers warn: {shown:?}");
+        for text in &shown {
+            for secret in secrets {
+                assert!(!text.contains(secret), "{secret} in {text}");
+            }
+        }
+        assert!(
+            server
+                .requests()
+                .iter()
+                .all(|r| r.route.starts_with("/world.pmtiles")),
+            "the userinfo template sent nothing"
         );
     }
 

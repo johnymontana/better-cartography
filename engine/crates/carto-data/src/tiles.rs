@@ -29,17 +29,37 @@ pub const TILE_GEOMETRY_VERSION: u8 = 1;
 /// failure is never remembered as an empty tile.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TileFetchError {
-    /// 429, 5xx, a timeout, a transport failure or an oversized response:
-    /// asking again later may succeed.
+    /// 408, 429, 5xx, a timeout or a transport failure: asking again later
+    /// may succeed.
     #[error("{0}")]
     Retryable(String),
+    /// Retryable, and the server said how long to wait first (a 408, 429 or
+    /// 5xx with `Retry-After` in seconds).
+    #[error("{reason}")]
+    RetryAfter { reason: String, after: Duration },
     /// A payload that does not decode as a vector tile (a 2xx that is not
-    /// MVT, malformed geometry), or a refusal no retry changes.
+    /// MVT, malformed geometry, a body over 64 MiB), an archive that cannot
+    /// be opened or read, or a refusal no retry changes.
     #[error("{0}")]
     Invalid(String),
     /// The document closed or its database was replaced mid-request.
     #[error("the tile request was cancelled")]
     Cancelled,
+}
+
+impl TileFetchError {
+    /// Whether asking again later may succeed by itself.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::Retryable(_) | Self::RetryAfter { .. })
+    }
+
+    /// How long the server asked to wait before the next request.
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::RetryAfter { after, .. } => Some(*after),
+            _ => None,
+        }
+    }
 }
 
 impl From<TileFetchError> for DataError {
@@ -61,10 +81,105 @@ pub enum TileFetched {
     Empty,
 }
 
-/// `url` with its query and fragment removed, as tile URLs are reported:
-/// a query may carry a key.
-pub fn without_query(url: &str) -> &str {
-    url.split(['?', '#']).next().unwrap_or(url)
+/// A tile URL, URL template or PMTiles location as it may be reported
+/// (#272): a `scheme://` location loses its user information, query and
+/// fragment, any of which may carry a credential (`user:pass@`, `?key=`, a
+/// presigned `X-Amz-Signature`); a local path is returned as it is.
+///
+/// It works on the text rather than through `url::Url`, which would
+/// percent-encode a template's `{z}` placeholders and refuses `{s}` in a
+/// host, so a template reads back as it was entered.
+pub fn redacted_url(location: &str) -> String {
+    let Some((scheme, rest)) = location.split_once("://") else {
+        return location.to_string();
+    };
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    format!("{scheme}://{host}{path}")
+}
+
+/// `message` with `location` [redacted](redacted_url) wherever it appears,
+/// as given or percent-encoded in a GDAL `/vsicurl?…&url=` path, and so
+/// is every other `scheme://` URL in it (a redirect GDAL followed): GDAL's
+/// network errors print the URL they requested, query included.
+pub fn redacted_message(message: &str, location: &str) -> String {
+    let shown = redacted_url(location);
+    let mut message = message.to_string();
+    if location.contains("://") {
+        message = message
+            .replace(location, &shown)
+            .replace(&percent_encoded(location), &shown);
+    }
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message.as_str();
+    while let Some(at) = rest.find("://") {
+        // The scheme: the ASCII letters before `://`.
+        let start = rest[..at]
+            .rfind(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '+' | '-' | '.'))
+            .map_or(0, |i| i + 1);
+        // The URL ends at whitespace, a quote or a closing bracket.
+        let end = rest[at..]
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '>' | ')' | ']'))
+            .map_or(rest.len(), |i| at + i);
+        out.push_str(&rest[..start]);
+        out.push_str(&redacted_url(&rest[start..end]));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `text` percent-encoded as `crate::pmtiles` puts a URL in a `/vsicurl`
+/// path.
+fn percent_encoded(text: &str) -> String {
+    use std::fmt::Write;
+    let mut encoded = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            write!(&mut encoded, "%{byte:02X}").expect("write to String");
+        }
+    }
+    encoded
+}
+
+/// Whether a GDAL network error on a remote archive says asking again may
+/// succeed: a 408, 429 or 5xx response, a timeout or a lost connection.
+/// Anything else (a 403 or 404, a malformed archive) stays as it is.
+fn transient_network_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    // GDAL: "HTTP response code: <code>" or "HTTP response code on <url>:
+    // <code>"; the code is the first number after the URL, if any.
+    if let Some(rest) = lower.split("response code").nth(1) {
+        let rest = rest.strip_prefix(" on ").map_or(rest, |url| {
+            url.split_once(char::is_whitespace)
+                .map_or("", |(_, tail)| tail)
+        });
+        let code = rest
+            .trim_start_matches(|c: char| !c.is_ascii_digit())
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .and_then(|c| c.parse::<u16>().ok());
+        if let Some(code) = code {
+            return matches!(code, 408 | 429 | 500..=599);
+        }
+    }
+    [
+        "timed out",
+        "timeout",
+        "resolve",
+        "couldn't connect",
+        "could not connect",
+        "connection",
+        "recv failure",
+        "send failure",
+    ]
+    .iter()
+    .any(|what| lower.contains(what))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -149,8 +264,28 @@ impl PmtilesFetcher {
 
 impl TileFetcher for PmtilesFetcher {
     fn fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, DataError> {
-        TileCoord::new(z, x, y)?;
-        self.reader()?.tile(z, x, y)
+        Ok(self.try_fetch(z, x, y)?)
+    }
+
+    /// An archive that cannot be opened or read is invalid: a missing or
+    /// unreadable local file, a raster or malformed archive, a remote 404 or
+    /// 403 stays so however often it is asked. Only a remote archive's 408,
+    /// 429, 5xx, timeout or lost connection is retryable. A remote
+    /// archive's URL is [redacted](redacted_message) wherever GDAL's
+    /// message names it.
+    fn try_fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, TileFetchError> {
+        TileCoord::new(z, x, y).map_err(|e| TileFetchError::Invalid(e.to_string()))?;
+        let remote = self.path_or_url.contains("://");
+        self.reader()
+            .and_then(|reader| reader.tile(z, x, y))
+            .map_err(|e| {
+                let message = redacted_message(&e.to_string(), &self.path_or_url);
+                if remote && transient_network_error(&message) {
+                    TileFetchError::Retryable(message)
+                } else {
+                    TileFetchError::Invalid(message)
+                }
+            })
     }
 }
 
@@ -205,7 +340,7 @@ impl TileFetcher for XyzFetcher {
         use crate::http::{HttpError, HttpRequest};
         let tile = TileCoord::new(z, x, y).map_err(|e| TileFetchError::Invalid(e.to_string()))?;
         let url = self.url(tile);
-        let shown = without_query(&url);
+        let shown = redacted_url(&url);
         let response = crate::http::fetch_cacheable(
             &HttpRequest {
                 url: &url,
@@ -220,8 +355,9 @@ impl TileFetcher for XyzFetcher {
         .map_err(|e| match e {
             HttpError::Cancelled => TileFetchError::Cancelled,
             HttpError::InvalidUrl(reason) => TileFetchError::Invalid(format!("{shown}: {reason}")),
+            // A body over the limit is the same body next time.
             HttpError::TooLarge { .. } => {
-                TileFetchError::Retryable(format!("{shown}: vector tile exceeds 64 MiB"))
+                TileFetchError::Invalid(format!("{shown}: vector tile exceeds 64 MiB"))
             }
             other => TileFetchError::Retryable(format!("{shown}: {other}")),
         })?;
@@ -232,10 +368,19 @@ impl TileFetcher for XyzFetcher {
             200..=299 => inflate_tile(&response.bytes)
                 .map(Some)
                 .map_err(|e| TileFetchError::Invalid(format!("{shown}: {e}"))),
-            408 | 429 | 500..=599 => Err(TileFetchError::Retryable(format!(
-                "{shown}: HTTP {}",
-                response.status
-            ))),
+            408 | 429 | 500..=599 => {
+                let reason = format!("{shown}: HTTP {}", response.status);
+                // Delta seconds only; an HTTP date is rare on tile hosts and
+                // falls back to the loader's own backoff.
+                let after = response
+                    .header("retry-after")
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .map(Duration::from_secs);
+                Err(match after {
+                    Some(after) => TileFetchError::RetryAfter { reason, after },
+                    None => TileFetchError::Retryable(reason),
+                })
+            }
             status => Err(TileFetchError::Invalid(format!("{shown}: HTTP {status}"))),
         }
     }
@@ -694,7 +839,11 @@ impl Database {
         if let Some((version, empty)) = self.cached_tile(name, tile).map_err(retryable)? {
             if version < TILE_GEOMETRY_VERSION {
                 let _writes = tile_writes();
-                self.prepare_cached_tile(name, tile).map_err(retryable)?;
+                // Its geometry (over the vertex budget, or a clip that fails)
+                // is the same next time: no retry changes it.
+                self.prepare_cached_tile(name, tile).map_err(|e| {
+                    TileFetchError::Invalid(format!("tile {}/{}/{}: {e}", tile.z, tile.x, tile.y))
+                })?;
             }
             return Ok(TileFetched::Cached { empty });
         }
@@ -1439,6 +1588,194 @@ mod tests {
             .unwrap()
     }
 
+    /// Reported locations lose user information, query and fragment; a
+    /// template keeps its placeholders and a local path is unchanged.
+    #[test]
+    fn redacted_url_drops_userinfo_query_and_fragment() {
+        for (given, shown) in [
+            (
+                "https://user:pa%40ss@tiles.example/{z}/{x}/{y}.pbf?key=k#f",
+                "https://tiles.example/{z}/{x}/{y}.pbf",
+            ),
+            (
+                "https://token@{s}.tiles.example:8443/{z}/{x}/{-y}.pbf",
+                "https://{s}.tiles.example:8443/{z}/{x}/{-y}.pbf",
+            ),
+            (
+                "https://bucket.s3.example/a.pmtiles?X-Amz-Signature=sig",
+                "https://bucket.s3.example/a.pmtiles",
+            ),
+            ("https://host?key=k", "https://host"),
+            ("/Users/me/maps/a.pmtiles", "/Users/me/maps/a.pmtiles"),
+        ] {
+            assert_eq!(redacted_url(given), shown, "{given}");
+        }
+        let location = "https://u:pw@bucket.example/a.pmtiles?X-Amz-Signature=sig";
+        let gdal = format!(
+            "PMTiles: could not open remote archive: HTTP response code on \
+             /vsicurl?empty_dir=yes&url={}: 403; redirected to \
+             \"https://cdn.example/a.pmtiles?token=t2\"",
+            percent_encoded(location)
+        );
+        let shown = redacted_message(&gdal, location);
+        for secret in ["pw", "sig", "t2", "Signature", "%3F"] {
+            assert!(!shown.contains(secret), "{secret} in {shown}");
+        }
+        assert!(
+            shown.contains("https://bucket.example/a.pmtiles: 403"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("\"https://cdn.example/a.pmtiles\""),
+            "{shown}"
+        );
+        assert_eq!(
+            redacted_message(&format!("HTTP response code on {location}: 404"), location),
+            "HTTP response code on https://bucket.example/a.pmtiles: 404"
+        );
+        assert!(transient_network_error(
+            "HTTP response code on https://h/a: 503"
+        ));
+        assert!(transient_network_error(
+            "could not open: HTTP response code: 502"
+        ));
+        assert!(!transient_network_error(
+            "HTTP response code: 403 - Failure writing output to destination, passed 27"
+        ));
+        assert!(!transient_network_error(
+            "HTTP response code on https://h:8443/a: 404"
+        ));
+        assert!(transient_network_error(
+            "HTTP response code on https://h/a: 429"
+        ));
+        assert!(!transient_network_error(
+            "HTTP response code on https://h/a: 404"
+        ));
+        assert!(!transient_network_error(
+            "HTTP response code on https://h/a: 403"
+        ));
+        assert!(transient_network_error(
+            "Operation timed out after 30000 ms"
+        ));
+        assert!(!transient_network_error(
+            "PMTiles: expected a version 3 archive header"
+        ));
+    }
+
+    /// A template with user information (which `TileUrl::validate`
+    /// accepts) is refused by the HTTP client before anything is sent, and
+    /// the failure names the URL without the password: the reason is what
+    /// the canvas warning and `tile.status.describe` show.
+    #[test]
+    fn a_userinfo_template_fails_without_its_secret() {
+        use carto_testkit::catalog::server::FaultServer;
+        let Some(db) = db() else { return };
+        let server = FaultServer::start();
+        let template = server
+            .url("/{z}/{x}/{y}.pbf?key=k")
+            .replace("http://", "http://user:hunter2@");
+        TileUrl::Xyz(template.clone()).validate().unwrap();
+        let name = TileUrl::Xyz(template.clone()).table_name();
+        db.tile_table(&name).unwrap();
+        let fetcher = XyzFetcher::new(&template).unwrap();
+        let error = db
+            .fetch_tile(&name, TileCoord::new(0, 0, 0).unwrap(), &fetcher)
+            .unwrap_err();
+        let reason = error.to_string();
+        assert!(matches!(error, TileFetchError::Invalid(_)), "{error:?}");
+        assert!(
+            !reason.contains("hunter2") && !reason.contains("user:") && !reason.contains("key=k"),
+            "{reason}"
+        );
+        assert!(reason.contains(&server.url("/0/0/0.pbf")), "{reason}");
+        assert!(server.requests().is_empty(), "nothing was sent");
+    }
+
+    /// A remote PMTiles archive that answers 403 (an expired presigned
+    /// URL) is invalid, not retried, and its reason carries neither the
+    /// signature nor the user information; a 503 is retryable, also
+    /// redacted. A missing local archive and a raster archive are invalid.
+    #[test]
+    fn pmtiles_failures_are_classified_and_redacted() {
+        use crate::pmtiles::{TileType, test_archives::archive};
+        use carto_testkit::catalog::server::{Fault, FaultServer};
+        let server = FaultServer::start();
+        let route = "/a.pmtiles?X-Amz-Signature=s3cr3t";
+        for (round, expected_retryable) in [(1, false), (2, true)] {
+            // A new location each round: GDAL keeps what it learnt of one.
+            let location = server
+                .url(&format!("{route}&round={round}"))
+                .replace("http://", "http://u:pw@");
+            server.script(
+                &format!("{route}&round={round}"),
+                vec![Fault::Status {
+                    code: if round == 1 { 403 } else { 503 },
+                    body: vec![],
+                    headers: vec![],
+                }],
+            );
+            let error = PmtilesFetcher::new(&location)
+                .unwrap()
+                .try_fetch(0, 0, 0)
+                .unwrap_err();
+            let reason = error.to_string();
+            assert_eq!(error.is_retryable(), expected_retryable, "{error:?}");
+            let code = if round == 1 { "403" } else { "503" };
+            assert!(reason.contains(code), "GDAL's own reason: {reason}");
+            for secret in ["s3cr3t", "Signature", "pw@", "round="] {
+                assert!(!reason.contains(secret), "{secret} in {reason}");
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.pmtiles");
+        let error = PmtilesFetcher::new(&missing.to_string_lossy())
+            .unwrap()
+            .try_fetch(0, 0, 0)
+            .unwrap_err();
+        assert!(matches!(error, TileFetchError::Invalid(_)), "{error:?}");
+        let raster = dir.path().join("raster.pmtiles");
+        std::fs::write(
+            &raster,
+            archive(
+                TileType::Png,
+                &[(0, 0, 0, vec![1, 2, 3])],
+                serde_json::json!({}),
+            ),
+        )
+        .unwrap();
+        let error = PmtilesFetcher::new(&raster.to_string_lossy())
+            .unwrap()
+            .try_fetch(0, 0, 0)
+            .unwrap_err();
+        assert!(
+            matches!(&error, TileFetchError::Invalid(m) if m.contains("raster")),
+            "{error:?}"
+        );
+    }
+
+    /// An oversized body is invalid: the same body would come back.
+    #[test]
+    fn an_oversized_tile_is_invalid() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Resource};
+        let server = FaultServer::start();
+        server.script(
+            "/0/0/0.pbf",
+            vec![Fault::Ok(Resource::new(
+                vec![0; MAX_TILE_BYTES + 1],
+                "\"big\"",
+                "application/x-protobuf",
+            ))],
+        );
+        let error = XyzFetcher::new(&server.url("/{z}/{x}/{y}.pbf"))
+            .unwrap()
+            .try_fetch(0, 0, 0)
+            .unwrap_err();
+        assert!(
+            matches!(&error, TileFetchError::Invalid(m) if m.contains("exceeds 64 MiB")),
+            "{error:?}"
+        );
+    }
+
     fn mvt_resource() -> carto_testkit::catalog::server::Resource {
         carto_testkit::catalog::server::Resource::new(
             test_tiles::mvt(),
@@ -1489,9 +1826,11 @@ mod tests {
         );
         let limited = db.fetch_tile(&name, tile, &fetcher).unwrap_err();
         assert!(
-            matches!(&limited, TileFetchError::Retryable(m) if m.contains("HTTP 429")),
+            matches!(&limited, TileFetchError::RetryAfter { reason, after }
+                if reason.contains("HTTP 429") && *after == Duration::from_secs(3)),
             "{limited:?}"
         );
+        assert!(limited.is_retryable());
         let malformed = db.fetch_tile(&name, tile, &fetcher).unwrap_err();
         assert!(
             matches!(&malformed, TileFetchError::Invalid(m) if m.contains("invalid MVT")),
