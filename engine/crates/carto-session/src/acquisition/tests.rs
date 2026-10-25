@@ -56,6 +56,7 @@ const VIEW: [f64; 4] = [10.0, 50.0, 10.1, 50.08];
 
 fn plan(s: &Session) -> AcquisitionPlan {
     s.catalog_plan(PlanRequest {
+        area_rule: Default::default(),
         dataset_id: "fixture.places".into(),
         area: AreaKind::CurrentView {
             extent: Bbox::new(VIEW[0], VIEW[1], VIEW[2], VIEW[3]),
@@ -222,6 +223,7 @@ fn an_area_without_features_adds_nothing() {
     let undo = s.undo_label().map(str::to_owned);
     let plan = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: "fixture.places".into(),
             // East and north of every place (F is at 10.12°E, 50.03°N).
             area: AreaKind::CurrentView {
@@ -603,6 +605,7 @@ fn plans_are_checked_before_anything_is_sent() {
     // A blocked plan (a licence to check) never runs.
     let land = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: "overture.land_cover".into(),
             area: AreaKind::MapExtent,
             clip: true,
@@ -623,6 +626,7 @@ fn plans_are_checked_before_anything_is_sent() {
     // (#731, from #808): a dropped blocker, another licence or attribution.
     let mut edited = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: "overture.land_cover".into(),
             area: AreaKind::MapExtent,
             clip: true,
@@ -664,6 +668,7 @@ fn plans_are_checked_before_anything_is_sent() {
     for (id, owner) in [(PendingProvider::DATASET, "#353")] {
         let plan = pending
             .catalog_plan(PlanRequest {
+                area_rule: Default::default(),
                 dataset_id: id.into(),
                 area: AreaKind::CurrentView {
                     extent: Bbox::new(VIEW[0], VIEW[1], VIEW[2], VIEW[3]),
@@ -1054,6 +1059,7 @@ impl ConformanceSubject for Subject {
         let plan = self
             .session
             .catalog_plan(PlanRequest {
+                area_rule: Default::default(),
                 dataset_id: "fixture.places".into(),
                 area: AreaKind::CurrentView {
                     extent: Bbox::new(w, south, e, n),
@@ -1265,4 +1271,75 @@ fn fixture_acquisition_conforms_to_the_harness() {
         assert!(names.contains(&expected), "{expected} not run: {names:?}");
     }
     conformance::assert_conforms(&reports);
+}
+
+/// #778 on the loopback fixture: a route corridor of a typed line keeps only
+/// the places within 500 m of it (two of the eight), records the corridor
+/// as the requested area and the delivered envelope apart; area_rule clip
+/// records the cut. Each add is one Undo step.
+#[test]
+fn clip_rule_cuts_features_to_the_area() {
+    let server = FaultServer::start();
+    serve(&server, places(), "\"v1\"");
+    let (mut s, _dir) = session(&server);
+    let corridor = AreaKind::RouteCorridor {
+        line: vec![[10.0, 50.0], [10.1, 50.08]],
+        distance_m: 500.0,
+        feature: None,
+    };
+    let mut snapshots = Vec::new();
+    for rule in [
+        carto_catalog::AreaRule::Intersect,
+        carto_catalog::AreaRule::Clip,
+    ] {
+        let plan = s
+            .catalog_plan(PlanRequest {
+                dataset_id: "fixture.places".into(),
+                area: corridor.clone(),
+                clip: true,
+                area_rule: rule,
+                layer_name: Some(format!("Corridor {}", rule.as_str())),
+                credential: CredentialRef::None,
+                zoom: None,
+                service_options: None,
+                ogc_imagery: None,
+            })
+            .unwrap();
+        assert!(plan.acquirable, "{:?}", plan.blockers);
+        assert!(plan.area.footprint.is_some());
+        let layers = s.list_layers().len();
+        let outcome = s
+            .run_acquisition(plan.clone(), JobRequest::default(), Default::default())
+            .unwrap()
+            .into_new()
+            .unwrap();
+        assert_eq!(s.list_layers().len(), layers + 1);
+        assert_eq!(
+            s.undo_label().map(str::to_owned),
+            Some(format!("Add “Corridor {}”", rule.as_str()))
+        );
+        let snapshot = outcome.snapshot;
+        assert_eq!(
+            snapshot.requested_area, plan.area,
+            "the corridor, with its shape"
+        );
+        assert_eq!(snapshot.delivered_count, Some(2));
+        let delivered = snapshot.delivered_area.unwrap();
+        assert!(plan.area.bounds.contains(&delivered), "{delivered:?}");
+        assert_ne!(
+            delivered, plan.area.bounds,
+            "delivered is measured, not copied"
+        );
+        snapshots.push(snapshot);
+    }
+    assert_eq!(
+        snapshots[0].transformations,
+        [carto_catalog::KEPT_INTERSECTING_AREA]
+    );
+    assert_eq!(snapshots[1].transformations, [carto_catalog::CUT_TO_AREA]);
+    assert_ne!(snapshots[0].plan_id, snapshots[1].plan_id);
+    // Undo removes the last add in one step.
+    let layers = s.list_layers().len();
+    assert!(s.undo().unwrap().is_some());
+    assert_eq!(s.list_layers().len(), layers - 1);
 }

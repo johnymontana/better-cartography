@@ -42,7 +42,10 @@ mod xyz;
 
 use schemars::JsonSchema;
 
-pub use area::{AREA_AXIS_ORDER, AREA_CRS, Area, AreaKind, GeographicBounds, PLACE_PROVIDERS};
+pub use area::{
+    AREA_AXIS_ORDER, AREA_CRS, Area, AreaFootprint, AreaKind, FeatureBinding, GeographicBounds,
+    PLACE_PROVIDERS,
+};
 pub use catalog::{
     BUNDLED_DESCRIPTORS, Catalog, DEFAULT_SEARCH_LIMIT, DescriptorBundle, MAX_SEARCH_LIMIT,
     MatchReason, SearchHit, SearchPage, SearchRequest,
@@ -67,9 +70,9 @@ pub use overture::{
     overture_rebased,
 };
 pub use plan::{
-    AcquisitionPlan, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,
-    PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id, plan_id_full, plan_id_with,
-    plan_id_with_extras,
+    AcquisitionPlan, AreaOutline, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate,
+    Estimates, PlanRequest, RESULT_CLIPPED_WORKING_COPY, Stage, plan_id, plan_id_full,
+    plan_id_with, plan_id_with_extras,
 };
 pub use provider::{BundledProvider, NO_AREA, Provider};
 pub use recipe::{
@@ -78,7 +81,8 @@ pub use recipe::{
     fixture_recipe, recipe_plan_id,
 };
 pub use snapshot::{
-    AssetItem, Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset, SourceSnapshot,
+    AssetItem, CUT_TO_AREA, Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset,
+    SourceSnapshot,
 };
 pub use xyz::*;
 // USGS 3DEP through The National Map (#354).
@@ -156,6 +160,10 @@ struct CatalogSchemas {
     imagery_delivered: ImageryDelivered,
     elevation_product_search: ElevationProductSearch,
     ogc_imagery_request: OgcImageryRequest,
+    feature_binding: FeatureBinding,
+    area_footprint: AreaFootprint,
+    area_rule: AreaRule,
+    area_outline: AreaOutline,
 }
 
 /// `schemas/catalog.schema.json`: the draft 2020-12 JSON Schema whose

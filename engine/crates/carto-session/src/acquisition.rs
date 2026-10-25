@@ -950,6 +950,7 @@ impl Session {
             dataset_id: plan.dataset_id.clone(),
             area: plan.area.kind.clone(),
             clip: plan.clip,
+            area_rule: plan.area_rule,
             layer_name: Some(plan.layer_name.clone()),
             credential: plan.credential.clone(),
             // A tiled plan is re-planned at its own zoom (#352).
@@ -993,6 +994,7 @@ impl Session {
                 "service options",
             ),
             (expected.ogc_imagery != plan.ogc_imagery, "ogc_imagery"),
+            (expected.area_rule != plan.area_rule, "area rule"),
         ];
         let fields: Vec<&str> = differs
             .iter()
@@ -1325,8 +1327,20 @@ fn write_working_copy(
     let mut transformations = delivered.transformations;
     let mut count = delivered.delivered_count;
     if plan.clip {
-        count = Some(prepared.clip_to_lonlat_bounds(plan.area.bounds)?);
-        transformations.push(carto_catalog::KEPT_INTERSECTING_AREA.into());
+        // A rectangle keeps its envelope test, exactly as before #778; a
+        // corridor or polygon is tested against its shape, and area_rule
+        // clip cuts every feature to the area.
+        let cut = plan.area_rule == carto_catalog::AreaRule::Clip;
+        count = Some(if plan.area.footprint.is_none() && !cut {
+            prepared.clip_to_lonlat_bounds(plan.area.bounds)?
+        } else {
+            prepared.clip_to_lonlat_shape(&crate::catalog_area::clip_shape_wkt(&plan.area), cut)?
+        });
+        transformations.push(if cut {
+            carto_catalog::CUT_TO_AREA.into()
+        } else {
+            carto_catalog::KEPT_INTERSECTING_AREA.into()
+        });
     }
     if count == Some(0) {
         return Err(AcquisitionFailure::NoFeatures.into());

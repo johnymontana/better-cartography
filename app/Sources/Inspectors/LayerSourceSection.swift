@@ -118,6 +118,8 @@ enum LayerSourceText {
             ("Provider", report.providerName ?? s.providerId),
             ("Dataset", s.datasetId),
             ("Release", CatalogText.release(s.release)),
+            // #778: what was asked for (Map extent, Route corridor · 500 m …).
+            ("Requested", LayerSourceText.requested(s.requestedArea)),
             ("Requested area", CatalogText.area(s.requestedArea)),
             ("Delivered", delivered(s)),
         ]
@@ -130,6 +132,17 @@ enum LayerSourceText {
             ("Retrieved", CatalogText.date(s.retrievedOn)),
         ]
         return rows
+    }
+
+    /// The requested area's kind and detail: `Route corridor · 500 m ·
+    /// Buffer of … · ≈ 2.45 km²`.
+    static func requested(_ area: CatalogArea) -> String {
+        var parts = [area.kind.title]
+        if let detail = CatalogAreaChoices.detail(area.kind, layerName: { _ in nil }) { parts.append(detail) }
+        if let footprint = area.footprint {
+            parts.append(CatalogAreaChoices.area(CatalogAreaEstimate(value: footprint.areaKm2, reason: nil)))
+        }
+        return parts.joined(separator: " · ")
     }
 
     /// Exactly the engine's `attribution_text`; `nil` when none is given.

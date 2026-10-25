@@ -96,6 +96,8 @@ final class CatalogSearchModel {
     var selectedDatasetId: String?
     private(set) var areaKind: CatalogAreaKind = .mapExtent
     var clip = true { didSet { if clip != oldValue { replan() } } }
+    /// With clip: intersect or cut (#778); each change plans again.
+    var areaRule: CatalogAreaRule = .intersect { didSet { if areaRule != oldValue { replan() } } }
     var layerName: String? { didSet { if layerName != oldValue { replan() } } }
     /// A STAC dataset's imagery (#347): sent with every plan of one.
     private(set) var imagery = CatalogImageryRequest()
@@ -386,7 +388,8 @@ final class CatalogSearchModel {
         let isOgcImagery = descriptor?.service?.ogcImagery != nil
         var request = CatalogPlanRequest(datasetId: datasetId, area: areaKind, clip: clip,
                                          layerName: name?.isEmpty == false ? name : nil,
-                                         ogcImagery: isOgcImagery && !ogcImagery.isEmpty ? ogcImagery : nil)
+                                         ogcImagery: isOgcImagery && !ogcImagery.isEmpty ? ogcImagery : nil,
+                                         areaRule: clip && areaRule == .clip && !CatalogAreaChoices.isRaster(descriptor) ? .clip : nil)
         if CatalogStac.isStac(datasetId) {
             request.serviceOptions = CatalogServiceOptions(imagery: imagery)
         }

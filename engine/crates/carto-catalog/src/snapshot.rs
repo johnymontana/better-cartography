@@ -131,6 +131,11 @@ pub struct SourceSnapshot {
 /// source CRS by its corners, which is approximate for a projected source.
 pub const KEPT_INTERSECTING_AREA: &str = "kept features intersecting the area";
 
+/// The transformation a plan with `area_rule: clip` records (#778): each
+/// feature was cut to the area's shape (its footprint, or its bounds), and
+/// what lay outside was dropped.
+pub const CUT_TO_AREA: &str = "cut features to the area";
+
 impl SourceSnapshot {
     /// The credit to show for this source (#57): the snapshot's attribution,
     /// else the licence's required credit, trimmed; `None` when neither

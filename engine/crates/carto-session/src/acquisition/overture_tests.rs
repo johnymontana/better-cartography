@@ -91,6 +91,7 @@ fn session(server: &FaultServer) -> (Session, tempfile::TempDir) {
 
 fn plan_for(s: &Session, view: [f64; 4]) -> AcquisitionPlan {
     s.catalog_plan(PlanRequest {
+        area_rule: Default::default(),
         dataset_id: DATASET.into(),
         area: AreaKind::CurrentView {
             extent: Bbox::new(view[0], view[1], view[2], view[3]),
@@ -641,6 +642,7 @@ fn overture_live_smoke() {
     s.set_job_observer(Some(recorder.clone()));
     let plan = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: DATASET.into(),
             area: AreaKind::MapExtent,
             clip: true,

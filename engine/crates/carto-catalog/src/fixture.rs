@@ -211,6 +211,7 @@ impl Provider for FixtureProvider {
             _ => false,
         };
         Estimates {
+            area_km2: None,
             features: match (descriptor.feature_count, covers) {
                 (Some(n), true) => Estimate::known(n),
                 (Some(n), false) => Estimate::unknown(format!(

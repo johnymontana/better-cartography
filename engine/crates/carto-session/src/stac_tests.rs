@@ -224,6 +224,7 @@ fn stac_api_describe_reads_conformance_collection_and_bands() {
     s.catalog_add_service(d.clone()).unwrap();
     let plan = s
         .catalog_plan(carto_catalog::PlanRequest {
+            area_rule: Default::default(),
             dataset_id: x.id.clone(),
             area: AreaKind::CurrentView {
                 extent: Bbox::new(AREA[0], AREA[1], AREA[2], AREA[3]),
@@ -707,6 +708,7 @@ fn stac_session_search_is_kept_and_pins_scenes_for_the_plan() {
     assert_eq!(s.revision(), revision, "a search commits nothing");
     let plan = s
         .catalog_plan(carto_catalog::PlanRequest {
+            area_rule: Default::default(),
             dataset_id: id,
             area: AreaKind::MapExtent,
             clip: true,

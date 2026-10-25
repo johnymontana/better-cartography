@@ -185,7 +185,7 @@ pub(crate) fn prepare_raster_working_copy(
         delivered_count: None,
         completeness: delivered.completeness,
         resolved_assets: delivered.assets,
-        transformations: delivered.transformations,
+        transformations: with_envelope_note(delivered.transformations, plan),
         feature_key: descriptor.feature_key.clone(),
         licence: plan.licence.clone(),
         attribution: plan.attribution.clone(),
@@ -366,7 +366,7 @@ pub(crate) fn prepare_raster_link(
         delivered_count: None,
         completeness: Completeness::Complete,
         resolved_assets: delivered.assets,
-        transformations: delivered.transformations,
+        transformations: with_envelope_note(delivered.transformations, plan),
         feature_key: descriptor.feature_key.clone(),
         licence: plan.licence.clone(),
         attribution: plan.attribution.clone(),
@@ -420,4 +420,11 @@ pub(crate) fn commit_raster_link(
     )?;
     tracing::info!(layer = %id, "added catalog imagery link");
     session.layer_summary_of(id)
+}
+
+/// `transformations` and, when the plan's area has a shape (#778), the
+/// note that a raster is cropped to its envelope only.
+fn with_envelope_note(mut transformations: Vec<String>, plan: &AcquisitionPlan) -> Vec<String> {
+    transformations.extend(crate::catalog_area::raster_envelope_note(&plan.area));
+    transformations
 }

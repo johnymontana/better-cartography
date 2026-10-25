@@ -172,7 +172,35 @@ impl PreparedVectorImport {
         &mut self,
         bounds: carto_catalog::GeographicBounds,
     ) -> Result<u64, SessionError> {
-        let (table, geometry_column, crs) = match &self.layer.kind {
+        let (table, geometry_column, crs) = self.table_source()?;
+        let rows = self.database.clip_to_lonlat(
+            &table,
+            &geometry_column,
+            &crs,
+            [bounds.west, bounds.south, bounds.east, bounds.north],
+        )?;
+        self.recount(rows, &table, &geometry_column, &crs)
+    }
+
+    /// Keep only the rows that intersect the lon/lat shape `wkt` (#778),
+    /// each cut to it with `cut`, as [`Self::clip_to_lonlat_bounds`] keeps
+    /// the rows of a rectangle: the row count and extent recounted and the
+    /// first layer's view refitted. Returns the rows left.
+    pub(crate) fn clip_to_lonlat_shape(
+        &mut self,
+        wkt: &str,
+        cut: bool,
+    ) -> Result<u64, SessionError> {
+        let (table, geometry_column, crs) = self.table_source()?;
+        let rows = self
+            .database
+            .clip_to_lonlat_shape(&table, &geometry_column, &crs, wkt, cut)?;
+        self.recount(rows, &table, &geometry_column, &crs)
+    }
+
+    /// The candidate's table, geometry column and CRS.
+    fn table_source(&self) -> Result<(String, String, String), SessionError> {
+        match &self.layer.kind {
             carto_core::LayerKind::Vector {
                 source:
                     VectorSource::Table {
@@ -182,24 +210,26 @@ impl PreparedVectorImport {
                         ..
                     },
                 ..
-            } => (table.clone(), geometry_column.clone(), crs.to_auth_string()),
-            _ => {
-                return Err(SessionError::Other(
-                    "the import is not a vector table".into(),
-                ));
-            }
-        };
-        let rows = self.database.clip_to_lonlat(
-            &table,
-            &geometry_column,
-            &crs,
-            [bounds.west, bounds.south, bounds.east, bounds.north],
-        )?;
+            } => Ok((table.clone(), geometry_column.clone(), crs.to_auth_string())),
+            _ => Err(SessionError::Other(
+                "the import is not a vector table".into(),
+            )),
+        }
+    }
+
+    /// After a clip: `rows` left, the extent recounted, the view refitted.
+    fn recount(
+        &mut self,
+        rows: i64,
+        table: &str,
+        geometry_column: &str,
+        crs: &str,
+    ) -> Result<u64, SessionError> {
         self.imported.rows = rows;
         let map_crs = self.basis.crs.to_auth_string();
         let extent = self
             .database
-            .extent_transformed(&table, &geometry_column, &crs, &map_crs)?;
+            .extent_transformed(table, geometry_column, crs, &map_crs)?;
         self.view = extent
             .filter(|extent| self.basis.empty && extent.is_valid())
             .map(|extent| extent.padded(0.05))

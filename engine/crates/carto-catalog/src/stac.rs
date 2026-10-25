@@ -840,6 +840,7 @@ mod tests {
 
     fn request(options: Option<ServiceOptions>) -> PlanRequest {
         PlanRequest {
+            area_rule: Default::default(),
             dataset_id: descriptor().id,
             area: AreaKind::MapExtent,
             clip: true,

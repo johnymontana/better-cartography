@@ -22,7 +22,7 @@ struct LayerSourceTextTests {
         #expect(r.snapshot.deliveredCount == 7)
         let rows = Dictionary(uniqueKeysWithValues: LayerSourceText.rows(r).map { ($0.0, $0.1) })
         #expect(LayerSourceText.rows(r).map(\.0) == [
-            "Provider", "Dataset", "Release", "Requested area", "Delivered", "Delivered area",
+            "Provider", "Dataset", "Release", "Requested", "Requested area", "Delivered", "Delivered area",
             "Licence", "Attribution", "Retrieved",
         ])
         // Not bundled: the provider's id, never an invented name.
@@ -30,6 +30,7 @@ struct LayerSourceTextTests {
         #expect(rows["Dataset"] == "fixture.places")
         #expect(rows["Release"] == "v1 (pinned) · not verified live")
         #expect(rows["Requested area"] == "10…10.1, 50…50.08 · EPSG:4326 lon/lat · read in EPSG:4326 at revision 1")
+        #expect(rows["Requested"] == "Current view")
         #expect(rows["Delivered"] == "7 features · complete")
         #expect(rows["Licence"] == "CC0-1.0 · not checked live")
         #expect(rows["Attribution"] == "Catalog fixture pack (synthetic)")

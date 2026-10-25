@@ -122,6 +122,7 @@ mod tests {
             .unwrap();
         let plan = s
             .catalog_plan(PlanRequest {
+                area_rule: Default::default(),
                 dataset_id: "fixture.places".into(),
                 area: AreaKind::CurrentView {
                     extent: Bbox::new(10.0, 50.0, 10.1, 50.08),

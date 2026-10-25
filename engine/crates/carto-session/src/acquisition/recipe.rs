@@ -266,6 +266,7 @@ impl Session {
             let plan = match self.catalog().describe(&role.dataset_id) {
                 None => None,
                 Some(_) => Some(self.catalog_plan(PlanRequest {
+                    area_rule: Default::default(),
                     dataset_id: role.dataset_id.clone(),
                     area: request.area.clone(),
                     clip: role.clip,

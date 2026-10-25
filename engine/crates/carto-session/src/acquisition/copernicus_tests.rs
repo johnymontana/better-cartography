@@ -59,6 +59,7 @@ fn session(server: &FaultServer, bytes: Vec<u8>) -> Session {
 
 fn plan_for(s: &Session, area: AreaKind) -> AcquisitionPlan {
     s.catalog_plan(PlanRequest {
+        area_rule: Default::default(),
         dataset_id: DATASET.into(),
         area,
         clip: true,
@@ -518,6 +519,7 @@ fn copernicus_without_clip_keeps_the_whole_tile() {
     let mut s = session(&server, bytes);
     let plan = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: DATASET.into(),
             area: AreaKind::MapExtent,
             clip: false,
@@ -911,4 +913,53 @@ fn copernicus_full_size_tiles_prepare_within_the_terrain_budget() {
         (d.west - 7.0).abs() < 1e-6 && (d.north - 48.0).abs() < 1e-6,
         "{d:?}"
     );
+}
+
+/// A route corridor's terrain add records the envelope crop only with clip
+/// (#778): without it the tile is kept whole and the snapshot says nothing
+/// about a crop.
+#[test]
+fn copernicus_corridor_envelope_note_only_with_clip() {
+    let server = FaultServer::start();
+    let (mut s, _) = small_session(&server);
+    let staging = tempfile::tempdir().unwrap();
+    let corridor = AreaKind::RouteCorridor {
+        line: vec![[10.03, 50.03], [10.05, 50.05]],
+        distance_m: 500.0,
+        feature: None,
+    };
+    for clip in [true, false] {
+        let plan = s
+            .catalog_plan(PlanRequest {
+                area_rule: Default::default(),
+                dataset_id: DATASET.into(),
+                area: corridor.clone(),
+                clip,
+                layer_name: Some(format!("DEM clip {clip}")),
+                credential: CredentialRef::None,
+                zoom: None,
+                service_options: None,
+                ogc_imagery: None,
+            })
+            .unwrap();
+        assert!(plan.acquirable, "{:?}", plan.blockers);
+        assert!(plan.area.footprint.is_some());
+        let outcome = s
+            .run_acquisition(plan, JobRequest::default(), staging_options(staging.path()))
+            .unwrap()
+            .into_new()
+            .unwrap();
+        let transformations = &outcome.snapshot.transformations;
+        let noted = transformations
+            .iter()
+            .any(|t| t.starts_with("cropped to the area's envelope"));
+        assert_eq!(noted, clip, "clip {clip}: {transformations:?}");
+        assert_eq!(
+            transformations
+                .iter()
+                .any(|t| t == "cropped each 1° tile to the area plus 2 source cells"),
+            clip,
+            "clip {clip}: {transformations:?}"
+        );
+    }
 }

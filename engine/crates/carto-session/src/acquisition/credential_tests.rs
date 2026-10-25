@@ -87,6 +87,7 @@ fn session(
 
 fn request(credential: CredentialRef) -> PlanRequest {
     PlanRequest {
+        area_rule: Default::default(),
         dataset_id: FIXTURE_KEYED_DATASET_ID.into(),
         area: AreaKind::CurrentView {
             extent: Bbox::new(VIEW[0], VIEW[1], VIEW[2], VIEW[3]),

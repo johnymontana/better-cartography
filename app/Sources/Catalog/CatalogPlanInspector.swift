@@ -38,8 +38,11 @@ struct CatalogPlanInspector: View {
     @ViewBuilder private var content: some View {
         if let plan = model.plan {
             CatalogPlanForm(plan: plan, layerName: $model.layerName,
+                            layerNames: Dictionary(model.document.state.layers.map { ($0.id, $0.name) },
+                                                   uniquingKeysWith: { first, _ in first }),
                             imageryLayer: model.descriptor?.service?.ogcImagery, ogcImagery: $model.ogcImagery,
-                            attributionRequired: model.descriptor?.attributionRequired, isPlanning: model.isPlanning,
+                            attributionRequired: model.descriptor?.attributionRequired,
+                            isRaster: CatalogAreaChoices.isRaster(model.descriptor), isPlanning: model.isPlanning,
                             recordLicence: model.canRecordServiceLicence ? {
                                 recordingLicence = LicenceTarget(id: plan.datasetId, title: plan.title,
                                                                  host: plan.destination.destinationHost,
@@ -64,12 +67,17 @@ struct CatalogPlanInspector: View {
 struct CatalogPlanForm: View {
     let plan: CatalogAcquisitionPlan
     @Binding var layerName: String?
+    /// Layer names by id, so a corridor reads "Buffer of “rivers” …" (#778).
+    var layerNames: [String: String] = [:]
     /// A WMS/WMTS layer's offer and the options asked of it (#348).
     var imageryLayer: CatalogOgcImageryLayer? = nil
     var ogcImagery: Binding<CatalogOgcImageryRequest> = .constant(CatalogOgcImageryRequest())
     /// The descriptor's `attribution_required`; the plan's attribution text
     /// decides when the descriptor is not loaded.
     var attributionRequired: Bool?
+    /// The descriptor is a raster: cropped to the area's envelope, with no
+    /// area rule (#778).
+    var isRaster = false
     var isPlanning = false
     /// A connected service's dataset blocked by its licence (#349): the
     /// Usage section offers Record Licence…, which calls this.
@@ -84,6 +92,9 @@ struct CatalogPlanForm: View {
                 LabeledContent("Source", value: plan.title)
                 LabeledContent("Release", value: CatalogText.release(plan.release))
                 LabeledContent("Area", value: plan.area.kind.title)
+                if let detail = Self.areaDetail(plan, layerNames: layerNames) {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
                 Text(CatalogText.area(plan.area))
                     .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 Text("Frozen at revision \(plan.area.frozenAtRevision); panning later does not change it.")
@@ -94,7 +105,8 @@ struct CatalogPlanForm: View {
                 if let detail = plan.requestedDetail {
                     LabeledContent("Requested", value: detail)
                 }
-                LabeledContent("Result", value: CatalogText.result(plan.result, clip: plan.clip))
+                LabeledContent("Result", value: Self.result(plan, isRaster: isRaster))
+                if let rule = Self.areaRuleRow(plan, isRaster: isRaster) { LabeledContent("Area rule", value: rule) }
                 LabeledContent("New layer") {
                     TextField("New layer", text: $draftName, prompt: Text(plan.layerName))
                         .labelsHidden().multilineTextAlignment(.trailing)
@@ -138,6 +150,20 @@ struct CatalogPlanForm: View {
         .onChange(of: plan.datasetId) { draftName = layerName ?? "" }
     }
 
+    /// Board 04's "Buffer of …" under the area's title (#778).
+    static func areaDetail(_ plan: CatalogAcquisitionPlan, layerNames: [String: String] = [:]) -> String? {
+        CatalogAreaChoices.detail(plan.area.kind) { layerNames[$0] }
+    }
+
+    /// `Intersect · whole features` or `Clip · features cut to the area`,
+    /// only with Clip to area and only for features (#778): a raster is
+    /// cropped to the area's envelope and has no area rule.
+    static func areaRuleRow(_ plan: CatalogAcquisitionPlan, isRaster: Bool = false) -> String? {
+        guard plan.clip, plan.result == "clipped_working_copy", !isRaster else { return nil }
+        return (plan.areaRule ?? .intersect) == .clip ? "Clip · features cut to the area"
+            : "Intersect · features meeting the area, kept whole"
+    }
+
     static func networkRows(_ plan: CatalogAcquisitionPlan) -> [(title: String, value: String)] {
         var rows = [("Destination", plan.destination.destinationHost), ("Sends", plan.destination.sends),
                     ("Credentials", CatalogText.credential(plan.credential))]
@@ -164,16 +190,27 @@ struct CatalogPlanForm: View {
                  ("Download", CatalogText.estimate(plan.estimates.downloadBytes, unit: CatalogText.bytes)),
                  ("Project disk", CatalogText.estimate(plan.estimates.diskBytes, unit: CatalogText.bytes)),
                  ("Requests", CatalogText.estimate(plan.estimates.requests))]
+        // #778: the requested area's size, from the frozen area.
+        if let area = plan.estimates.areaKm2 { rows.append(("Requested area", CatalogAreaChoices.area(area))) }
         return rows
     }
 
     /// Every line the form shows, for tests and #362's summaries.
-    static func lines(_ plan: CatalogAcquisitionPlan, attributionRequired: Bool?) -> [String] {
+    /// The Result row: a raster's crop is never called intersecting or
+    /// clipped features (#778).
+    static func result(_ plan: CatalogAcquisitionPlan, isRaster: Bool) -> String {
+        CatalogText.result(plan.result, clip: plan.clip, rule: plan.areaRule ?? .intersect, raster: isRaster)
+    }
+
+    static func lines(_ plan: CatalogAcquisitionPlan, attributionRequired: Bool?, isRaster: Bool = false) -> [String] {
         var out = ["Source: \(plan.title)", "Release: \(CatalogText.release(plan.release))",
-                   "Area: \(plan.area.kind.title)", CatalogText.area(plan.area)]
+                   "Area: \(plan.area.kind.title)"]
+        if let detail = areaDetail(plan) { out.append(detail) }
+        out.append(CatalogText.area(plan.area))
         if let zoom = plan.zoom { out.append("Zoom: z\(zoom)") }
         if let detail = plan.requestedDetail { out.append("Requested: \(detail)") }
-        out.append("Result: \(CatalogText.result(plan.result, clip: plan.clip))")
+        out.append("Result: \(result(plan, isRaster: isRaster))")
+        if let rule = areaRuleRow(plan, isRaster: isRaster) { out.append("Area rule: \(rule)") }
         out.append("New layer: \(plan.layerName)")
         out += networkRows(plan).map { "\($0.title): \($0.value)" } + [networkNote(plan)]
         out += estimateRows(plan).map { "\($0.title): \($0.value)" }

@@ -65,6 +65,7 @@ fn acquire(s: &mut Session, plan: AcquisitionPlan, staging: &Path) -> String {
 fn plan(s: &Session, dataset: &str, view: [f64; 4], zoom: Option<u8>) -> AcquisitionPlan {
     let plan = s
         .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: dataset.into(),
             area: AreaKind::CurrentView {
                 extent: Bbox::new(view[0], view[1], view[2], view[3]),

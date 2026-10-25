@@ -18,13 +18,16 @@
 //! beyond the outline otherwise, or crosses the antimeridian, is not one
 //! lon/lat rectangle: a view snapshot is refused at `/view_extent`, and the
 //! map extent gives a plan blocked with `Blocker::AreaUnsupported` and the
-//! remedy (split areas are #778).
+//! remedy (plan each side of 180° separately).
 //!
 //! A place (#56) arrives already in lon/lat: the host looked it up (Apple
 //! Maps, before the plan) or the user typed its bounds. Its bounds are kept
 //! exactly; the map CRS and the place's envelope in it are recorded as the
 //! source, and a place outside the map projection or across the
 //! antimeridian is refused at `/area/bounds`, never widened.
+//!
+//! A route corridor, a selected polygon and typed bounds (#778) are frozen
+//! by `catalog_area.rs`, with their exact shape when they have one.
 
 use carto_catalog::{
     AREA_CRS, Area, AreaKind, CatalogError, CredentialRef, GeographicBounds, PLACE_PROVIDERS,
@@ -62,7 +65,7 @@ pub struct CatalogSearchRequest {
     pub offset: u32,
 }
 
-fn invalid(path: &str, code: &str, message: impl Into<String>) -> SessionError {
+pub(crate) fn invalid(path: &str, code: &str, message: impl Into<String>) -> SessionError {
     SessionError::Validation(vec![ValidationProblem {
         path: path.into(),
         code: code.into(),
@@ -164,7 +167,9 @@ impl Session {
             CatalogError::InvalidRequest(message) => SessionError::Other(message),
         })?;
         // A WMS/WMTS plan's style, CRS, dimensions and size (#348).
-        let plan = self.refine_imagery_plan(&request, plan)?;
+        let mut plan = self.refine_imagery_plan(&request, plan)?;
+        // A corridor or polygon, drawn in the map CRS for the preview (#778).
+        plan.area_outline = self.area_outline(&plan.area)?;
         Ok(match unsupported {
             Some(reason) => plan.with_area_unsupported(reason),
             None => plan,
@@ -192,7 +197,7 @@ impl Session {
     /// (`Database::world_extent`), allowing for `layer_window`'s padding:
     /// Web Mercator maps a latitude near the pole to a finite but
     /// meaningless northing, which is not a place on the map.
-    fn lonlat_envelope(
+    pub(crate) fn lonlat_envelope(
         &self,
         bounds: GeographicBounds,
         crs: &str,
@@ -295,6 +300,10 @@ impl Session {
                 provider,
                 bounds,
             } => return self.freeze_place(kind.clone(), name, provider, *bounds),
+            // #778: shaped and typed areas.
+            AreaKind::RouteCorridor { .. }
+            | AreaKind::SelectedPolygon { .. }
+            | AreaKind::TypedBounds { .. } => return self.freeze_shape_area(kind),
         };
         let crs = self.crs();
         let freeze = |bounds: GeographicBounds| {
@@ -376,16 +385,15 @@ const WORLD: GeographicBounds = GeographicBounds {
     north: 90.0,
 };
 
-const OUTSIDE: &str = "the area reaches beyond the edge of the map projection, where its \
+pub(crate) const OUTSIDE: &str = "the area reaches beyond the edge of the map projection, where its \
      coordinates have no place on the globe; zoom in so the view lies inside the map's \
      outline, or show the whole world";
 const NOT_A_RECTANGLE: &str = "the place crosses the antimeridian or is not a lon/lat \
-     rectangle; split areas come with #778";
+     rectangle; plan each side of 180° separately, as typed bounds";
 /// The longest place name a plan records, in characters.
 const MAX_PLACE_NAME: usize = 200;
 const CROSSES_ANTIMERIDIAN: &str = "the area crosses the antimeridian (180°), which one \
-     lon/lat rectangle cannot hold; split areas are #778, so plan each side of 180° \
-     separately";
+     lon/lat rectangle cannot hold; plan each side of 180° separately";
 
 /// A rectangle in the map CRS as lon/lat.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -533,6 +541,7 @@ mod tests {
 
     fn plan(s: &Session, id: &str, area: AreaKind) -> Result<AcquisitionPlan, SessionError> {
         s.catalog_plan(PlanRequest {
+            area_rule: Default::default(),
             dataset_id: id.into(),
             area,
             clip: true,
@@ -683,7 +692,7 @@ mod tests {
         assert!(!p.acquirable);
         assert!(matches!(
             &p.blockers[..],
-            [Blocker::AreaUnsupported { reason }] if reason.contains("#778")
+            [Blocker::AreaUnsupported { reason }] if reason.contains("plan each side of 180°")
         ));
         // Every longitude stands in, at the view's latitudes (EPSG:3832 is
         // on the ellipsoid; the helper is spherical).

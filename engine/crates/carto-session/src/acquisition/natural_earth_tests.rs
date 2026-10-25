@@ -60,6 +60,7 @@ fn session(server: &FaultServer, bytes: Vec<u8>) -> (Session, tempfile::TempDir)
 
 fn plan(s: &Session, area: AreaKind) -> AcquisitionPlan {
     s.catalog_plan(PlanRequest {
+        area_rule: Default::default(),
         dataset_id: DATASET.into(),
         area,
         clip: true,
@@ -421,4 +422,66 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+/// #778: typed bounds over western Europe with area_rule clip cut every
+/// country to the bounds, so the delivered area lies inside the requested
+/// one; intersect keeps them whole (Russia reaches far beyond).
+#[test]
+fn natural_earth_cut_keeps_countries_inside_the_bounds() {
+    let Some(bytes) = countries() else { return };
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server, bytes);
+    let bounds = carto_catalog::GeographicBounds {
+        west: EUROPE[0],
+        south: EUROPE[1],
+        east: EUROPE[2],
+        north: EUROPE[3],
+    };
+    let mut counts = Vec::new();
+    for rule in [
+        carto_catalog::AreaRule::Intersect,
+        carto_catalog::AreaRule::Clip,
+    ] {
+        let plan = s
+            .catalog_plan(PlanRequest {
+                area_rule: rule,
+                dataset_id: DATASET.into(),
+                area: AreaKind::TypedBounds { bounds },
+                clip: true,
+                layer_name: Some(rule.as_str().into()),
+                credential: CredentialRef::None,
+                zoom: None,
+                service_options: None,
+                ogc_imagery: None,
+            })
+            .unwrap();
+        assert!(plan.acquirable, "{:?}", plan.blockers);
+        let outcome = s
+            .run_acquisition(plan.clone(), JobRequest::default(), Default::default())
+            .unwrap()
+            .into_new()
+            .unwrap();
+        let delivered = outcome.snapshot.delivered_area.unwrap();
+        let inside = bounds.contains(&GeographicBounds {
+            west: delivered.west + 1e-9,
+            south: delivered.south + 1e-9,
+            east: delivered.east - 1e-9,
+            north: delivered.north - 1e-9,
+        });
+        match rule {
+            carto_catalog::AreaRule::Intersect => assert!(!inside, "{delivered:?}"),
+            carto_catalog::AreaRule::Clip => {
+                assert!(inside, "{delivered:?}");
+                assert_eq!(
+                    outcome.snapshot.transformations,
+                    [carto_catalog::CUT_TO_AREA]
+                );
+            }
+        }
+        counts.push(outcome.snapshot.delivered_count.unwrap());
+    }
+    // A country touching the bounds only along an edge may drop out of the
+    // cut; none is gained.
+    assert!(counts[1] <= counts[0] && counts[1] > 10, "{counts:?}");
 }

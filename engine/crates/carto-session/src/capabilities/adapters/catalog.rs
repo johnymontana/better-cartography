@@ -6,7 +6,7 @@
 //! download, as `terrain.layer_url.import` holds it; Stop and
 //! `Engine.cancel_job` cancel it through the registry).
 
-use carto_catalog::{AreaKind, PlanRequest};
+use carto_catalog::{AreaKind, AreaRule, FeatureBinding, GeographicBounds, PlanRequest};
 
 use super::super::registry::{Arguments, Handler, Reply, result_json};
 use crate::invoke::Outcome;
@@ -95,7 +95,10 @@ fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let dataset_id = a.str("dataset_id")?;
     let area = a.str("area")?;
-    let area = area_kind(a, Some(area))?.unwrap_or(AreaKind::MapExtent);
+    let area_rule = match a.opt_str("area_rule")?.as_deref() {
+        Some("clip") => AreaRule::Clip,
+        _ => AreaRule::Intersect,
+    };
     let clip = a.opt_bool("clip")?.unwrap_or(true);
     let layer_name = a.opt_str("layer_name")?;
     let zoom = match a.opt_u64("zoom")? {
@@ -108,19 +111,24 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let service_options = imagery_options(a)?;
     // WMS/WMTS options (#348), as catalog.schema.json's OgcImageryRequest.
     let ogc_imagery: Option<carto_catalog::OgcImageryRequest> = a.opt("ogc_imagery")?;
+    // Last, so that every argument is read before an area argument is refused.
+    let area = plan_area_kind(a, area)?;
     if s.catalog().describe(&dataset_id).is_none() {
         return Ok(unknown_dataset(&dataset_id));
     }
-    let plan = s.catalog_plan(PlanRequest {
-        dataset_id,
-        area,
-        clip,
-        layer_name,
-        credential: carto_catalog::CredentialRef::None,
-        zoom,
-        service_options,
-        ogc_imagery,
-    })?;
+    let plan = s
+        .catalog_plan(PlanRequest {
+            area_rule,
+            dataset_id,
+            area,
+            clip,
+            layer_name,
+            credential: carto_catalog::CredentialRef::None,
+            zoom,
+            service_options,
+            ogc_imagery,
+        })
+        .map_err(area_argument_paths)?;
     // No blockers is not "added": catalog.acquisition.run runs the plan,
     // after asking (policy.download); a provider without a runner in this
     // build answers it `unavailable`.
@@ -139,6 +147,30 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         )
     };
     Ok(Reply::value(result_json(&plan)?, summary))
+}
+
+/// The session refuses an area at its path in the [`PlanRequest`]
+/// (`/area/feature`, `/area/bounds`, `/area`); here `area` is a string and
+/// its fields are top-level arguments, so each problem is moved to the
+/// argument that held it (ADR 0012): `/area/x…` to `/x…`, and the `/area`
+/// conflict of a corridor given both line and feature to `/line`.
+fn area_argument_paths(error: SessionError) -> SessionError {
+    match error {
+        SessionError::Validation(problems) => SessionError::Validation(
+            problems
+                .into_iter()
+                .map(|mut p| {
+                    if p.path == "/area" {
+                        p.path = "/line".into();
+                    } else if let Some(rest) = p.path.strip_prefix("/area/") {
+                        p.path = format!("/{rest}");
+                    }
+                    p
+                })
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 /// The STAC imagery arguments (#347) as plan options; `None` when none is
@@ -230,12 +262,10 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         .snapshot
         .delivered_count
         .map_or_else(|| "an uncounted number of".to_string(), |n| n.to_string());
-    let clipped = if outcome
-        .snapshot
-        .transformations
-        .iter()
-        .any(|t| t == carto_catalog::KEPT_INTERSECTING_AREA)
-    {
+    let has = |what: &str| outcome.snapshot.transformations.iter().any(|t| t == what);
+    let clipped = if has(carto_catalog::CUT_TO_AREA) {
+        ", cut to the area"
+    } else if has(carto_catalog::KEPT_INTERSECTING_AREA) {
         ", the features intersecting the area"
     } else {
         ""
@@ -314,6 +344,81 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.acquisition.preview", preview),
     ("catalog.acquisition.run", run),
 ];
+
+/// `catalog.acquisition.preview`'s area (#778): the map extent and a view
+/// snapshot as [`area_kind`] reads them, typed bounds, a route corridor or
+/// a selected polygon. Each shape argument is refused (`conflict`) with an
+/// area it is not read with; what they hold is checked when the area is
+/// frozen.
+fn plan_area_kind(a: &mut Arguments, area: String) -> Result<AreaKind, SessionError> {
+    // Every area argument is read before any is refused.
+    let view_extent: Option<Bbox> = a.opt("view_extent")?;
+    let bounds: Option<GeographicBounds> = a.opt("bounds")?;
+    let line: Option<Vec<[f64; 2]>> = a.opt("line")?;
+    let distance_m: Option<f64> = a.opt("distance_m")?;
+    let feature: Option<FeatureBinding> = a.opt("feature")?;
+    if ["typed_bounds", "route_corridor", "selected_polygon"].contains(&area.as_str())
+        && view_extent.is_some()
+    {
+        return Err(a.refuse(
+            "view_extent",
+            "conflict",
+            "view_extent is only read with area current_view".into(),
+        ));
+    }
+    let reads: &[&str] = match area.as_str() {
+        "typed_bounds" => &["bounds"],
+        "route_corridor" => &["line", "distance_m", "feature"],
+        "selected_polygon" => &["feature"],
+        _ => &[],
+    };
+    for (name, given) in [
+        ("bounds", bounds.is_some()),
+        ("line", line.is_some()),
+        ("distance_m", distance_m.is_some()),
+        ("feature", feature.is_some()),
+    ] {
+        if given && !reads.contains(&name) {
+            return Err(a.refuse(
+                name,
+                "conflict",
+                format!("{name} is not read with area {area}"),
+            ));
+        }
+    }
+    let required = |a: &mut Arguments, name: &str, what: &str| {
+        a.refuse(
+            name,
+            "required",
+            format!("area {area} needs {name}, {what}"),
+        )
+    };
+    match area.as_str() {
+        "typed_bounds" => match bounds {
+            Some(bounds) => Ok(AreaKind::TypedBounds { bounds }),
+            None => Err(required(a, "bounds", "west, south, east, north in degrees")),
+        },
+        "route_corridor" => {
+            let Some(distance_m) = distance_m else {
+                return Err(required(a, "distance_m", "the buffer distance in metres"));
+            };
+            Ok(AreaKind::RouteCorridor {
+                line: line.unwrap_or_default(),
+                distance_m,
+                feature,
+            })
+        }
+        "selected_polygon" => match feature {
+            Some(feature) => Ok(AreaKind::SelectedPolygon { feature }),
+            None => Err(required(
+                a,
+                "feature",
+                "{layer_id, feature_id} of a polygon",
+            )),
+        },
+        _ => Ok(area_kind(a, Some(area))?.unwrap_or(AreaKind::MapExtent)),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -421,12 +526,189 @@ mod tests {
 
     /// `zoom` reaches the plan of a tiled dataset as the session's own,
     /// and is refused for a dataset without tiles or outside its range.
+    /// #778: the preview row passes typed bounds, a corridor (line or
+    /// feature, distance) and a polygon with the area rule to
+    /// `Session::catalog_plan`, and refuses each shape argument with an
+    /// area that does not read it.
+    #[test]
+    fn catalog_acquisition_preview_passes_area_choices() {
+        if carto_data::Database::open_in_memory().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tetons.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[
+              {"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[-110.75,43.40],[-110.70,43.50]]}},
+              {"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[-110.8,43.55],[-110.7,43.55],[-110.7,43.62],[-110.8,43.55]]]}}]}"#,
+        )
+        .unwrap();
+        let mut s = Session::new("Catalog");
+        let layer = s.import_vector(&path, None).unwrap().id.to_string();
+        s.take_change_events();
+        let feature = |id: i64| carto_catalog::FeatureBinding {
+            layer_id: layer.clone(),
+            feature_id: id,
+            layer_revision: None,
+        };
+        let bounds = carto_catalog::GeographicBounds {
+            west: -110.9,
+            south: 43.4,
+            east: -110.6,
+            north: 43.6,
+        };
+        let cases = [
+            (
+                AreaKind::TypedBounds { bounds },
+                carto_catalog::AreaRule::Intersect,
+                json!({"dataset_id":"overture.places","area":"typed_bounds","bounds":bounds}),
+            ),
+            (
+                AreaKind::RouteCorridor {
+                    line: Vec::new(),
+                    distance_m: 500.0,
+                    feature: Some(feature(0)),
+                },
+                carto_catalog::AreaRule::Clip,
+                json!({"dataset_id":"overture.places","area":"route_corridor","distance_m":500.0,
+                       "feature":{"layer_id":layer,"feature_id":0},"area_rule":"clip"}),
+            ),
+            (
+                AreaKind::RouteCorridor {
+                    line: vec![[-110.75, 43.40], [-110.70, 43.50]],
+                    distance_m: 250.0,
+                    feature: None,
+                },
+                carto_catalog::AreaRule::Intersect,
+                json!({"dataset_id":"overture.places","area":"route_corridor","distance_m":250.0,
+                       "line":[[-110.75,43.40],[-110.70,43.50]],"area_rule":"intersect"}),
+            ),
+            (
+                AreaKind::SelectedPolygon {
+                    feature: feature(1),
+                },
+                carto_catalog::AreaRule::Intersect,
+                json!({"dataset_id":"overture.places","area":"selected_polygon",
+                       "feature":{"layer_id":layer,"feature_id":1}}),
+            ),
+        ];
+        for (area, area_rule, args) in cases {
+            let direct = s
+                .catalog_plan(PlanRequest {
+                    area_rule,
+                    dataset_id: "overture.places".into(),
+                    area,
+                    clip: true,
+                    layer_name: None,
+                    credential: Default::default(),
+                    zoom: None,
+                    service_options: None,
+                    ogc_imagery: None,
+                })
+                .unwrap();
+            assert!(direct.acquirable, "{:?}", direct.blockers);
+            assert_inspect_matches(
+                &mut s,
+                "catalog.acquisition.preview",
+                args.clone(),
+                result_json(&direct).unwrap(),
+            );
+        }
+        for (args, path, code) in [
+            (
+                json!({"dataset_id":"overture.places","area":"map_extent","bounds":bounds}),
+                "/bounds",
+                "conflict",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"typed_bounds","distance_m":5.0,"bounds":bounds}),
+                "/distance_m",
+                "conflict",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"selected_polygon","line":[[0,0],[1,1]],
+                       "feature":{"layer_id":layer,"feature_id":1}}),
+                "/line",
+                "conflict",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"typed_bounds"}),
+                "/bounds",
+                "required",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"route_corridor","line":[[0,0],[1,1]]}),
+                "/distance_m",
+                "required",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"route_corridor","distance_m":500.0,
+                       "feature":{"layer_id":layer,"feature_id":1}}),
+                "/feature",
+                "type",
+            ),
+            // The session's refusals sit at the argument that held them
+            // (ADR 0012), not at the PlanRequest's /area/… paths.
+            (
+                json!({"dataset_id":"overture.places","area":"route_corridor","distance_m":500.0,
+                       "line":[[0,0],[1,1]],"feature":{"layer_id":layer,"feature_id":0}}),
+                "/line",
+                "conflict",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"route_corridor","distance_m":0.0,
+                       "line":[[0,0],[1,1]]}),
+                "/distance_m",
+                "range",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"route_corridor","distance_m":5.0,
+                       "line":[[0,0]]}),
+                "/line",
+                "range",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"typed_bounds",
+                       "bounds":{"west":0,"south":10,"east":1,"north":5}}),
+                "/bounds",
+                "range",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"selected_polygon",
+                       "feature":{"layer_id":"no-such-layer","feature_id":1}}),
+                "/feature",
+                "missing_target",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"selected_polygon",
+                       "feature":{"layer_id":layer,"feature_id":1,"layer_revision":9999}}),
+                "/feature/layer_revision",
+                "stale",
+            ),
+            (
+                json!({"dataset_id":"overture.places","area":"typed_bounds","bounds":bounds,
+                       "view_extent":{"min_x":0,"min_y":0,"max_x":1,"max_y":1}}),
+                "/view_extent",
+                "conflict",
+            ),
+        ] {
+            let outcome = s.invoke(InvokeRequest::new("catalog.acquisition.preview", args));
+            assert_eq!(
+                problem(outcome),
+                (path.to_string(), code.to_string()),
+                "{path}"
+            );
+        }
+    }
+
     #[test]
     fn catalog_acquisition_preview_passes_the_zoom() {
         let mut s = Session::new("Catalog");
         let view = Bbox::new(845_000.0, 5_770_000.0, 860_000.0, 5_785_000.0);
         let direct = s
             .catalog_plan(PlanRequest {
+                area_rule: Default::default(),
                 dataset_id: "aws.terrain-tiles".into(),
                 area: AreaKind::CurrentView { extent: view },
                 clip: true,
@@ -485,6 +767,7 @@ mod tests {
         s.take_change_events();
         let direct = s
             .catalog_plan(PlanRequest {
+                area_rule: Default::default(),
                 dataset_id: id.clone(),
                 area: AreaKind::CurrentView { extent: view },
                 clip: true,
@@ -522,7 +805,10 @@ mod tests {
                 "clip": true, "layer_name": "Imagery", "zoom": 1,
                 "scenes": ["s2-32632"], "priority": "newest", "max_cloud": 20.0,
                 "datetime": "2026-07-01T00:00:00Z/..", "max_scenes": 1, "stretch": "fixed",
-                "stretch_min": 0.0, "stretch_max": 0.3, "ogc_imagery": {}}),
+                "stretch_min": 0.0, "stretch_max": 0.3, "ogc_imagery": {},
+                "bounds": {"west": 0, "south": 0, "east": 1, "north": 1}, "line": [[0, 0], [1, 1]],
+                "distance_m": 500.0, "feature": {"layer_id": "x", "feature_id": 0},
+                "area_rule": "intersect"}),
         );
         let outcome = s.invoke(InvokeRequest::new(
             "catalog.acquisition.preview",
@@ -580,6 +866,7 @@ mod tests {
         let mut s = Session::new("Catalog");
         let view = Bbox::new(800_000.0, 5_700_000.0, 900_000.0, 5_800_000.0);
         let request = PlanRequest {
+            area_rule: Default::default(),
             dataset_id: "overture.buildings".into(),
             area: AreaKind::CurrentView { extent: view },
             clip: false,
@@ -610,12 +897,14 @@ mod tests {
             result_json(&direct).unwrap(),
         );
         // Every argument is read, zoom included (a tiled dataset's), the
-        // STAC imagery arguments (#347) and ogc_imagery (#348): refused for
-        // this dataset, but read (catalog_acquisition_preview_passes_stac_imagery
+        // STAC imagery arguments (#347), ogc_imagery (#348) and the area
+        // choices (#778): refused for this dataset and area, but read (catalog_acquisition_preview_passes_stac_imagery
         // and catalog_acquisition_preview_passes_ogc_imagery cover their use).
         let tiled = json!({"dataset_id":"aws.terrain-tiles","area":"current_view","view_extent":view,"clip":false,"layer_name":"Relief","zoom":10,
             "scenes":["a"],"priority":"newest","max_cloud":10.0,"datetime":"2026-07-01T00:00:00Z/..",
-            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3,"ogc_imagery":{}});
+            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3,"ogc_imagery":{},
+            "bounds":{"west":0,"south":0,"east":1,"north":1},"line":[[0,0],[1,1]],"distance_m":500.0,
+            "feature":{"layer_id":"x","feature_id":0},"area_rule":"clip"});
         assert_reads_every_argument(&mut s, "catalog.acquisition.preview", tiled);
         // A frozen view does not follow the map: after the view changes the
         // snapshot's bounds are the same, but the revision it was read at,

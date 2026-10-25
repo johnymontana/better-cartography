@@ -78,6 +78,7 @@ fn describe_and_plan(s: &mut Session, base: &str) -> AcquisitionPlan {
 
 fn plan(s: &Session, id: &str) -> AcquisitionPlan {
     s.catalog_plan(PlanRequest {
+        area_rule: Default::default(),
         dataset_id: id.into(),
         area: AreaKind::MapExtent,
         clip: true,
@@ -1375,6 +1376,7 @@ impl ConformanceSubject for Subject {
         let plan = self
             .session
             .catalog_plan(PlanRequest {
+                area_rule: Default::default(),
                 dataset_id: id,
                 area: AreaKind::CurrentView {
                     extent: Bbox::new(w, south, e, n),

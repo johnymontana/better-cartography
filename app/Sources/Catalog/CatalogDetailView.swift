@@ -78,7 +78,8 @@ struct CatalogDescriptorFacts: View {
             .accessibilityAddTraits(.isHeader)
 
             if let preview {
-                CatalogCoveragePreview(model: preview, areaKind: areaKind)
+                CatalogCoveragePreview(model: preview, areaKind: areaKind,
+                                       outline: plan.flatMap { CatalogAreaChoices.outline(of: $0, for: areaKind) })
             }
 
             Text(d.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -225,11 +226,12 @@ enum CatalogAreaPicker {
     static let findPlace = "find_place"
 
     @MainActor @ViewBuilder
-    static func items(_ kind: CatalogAreaKind) -> some View {
+    static func items(_ kind: CatalogAreaKind, polygonHelp: String? = nil) -> some View {
         Text(CatalogAreaKind.mapExtent.title).tag("map_extent")
         Text("Current view").tag("current_view")
         if case .place = kind { Text(kind.title).tag("place") }
         Text("Place…").tag(findPlace)
+        choiceItems(kind, polygonHelp: polygonHelp)
     }
 }
 
@@ -241,6 +243,7 @@ struct CatalogActionBar: View {
     var body: some View {
         HStack(spacing: 12) {
             Picker("Area", selection: Binding(get: { model.areaKind.name }, set: { name in
+                if CatalogAreaPicker.choose(name, model: model, choosing: $choosingArea) { return }
                 switch name {
                 case "current_view": model.chooseCurrentView()
                 case CatalogAreaPicker.findPlace: findingPlace = true
@@ -248,14 +251,16 @@ struct CatalogActionBar: View {
                 default: model.chooseArea(.mapExtent)
                 }
             })) {
-                CatalogAreaPicker.items(model.areaKind)
+                CatalogAreaPicker.items(model.areaKind, polygonHelp: model.areaFeatureHelp(polygon: true))
             }
             .fixedSize()
             .help("Map extent follows the document; Current view is a snapshot of what the map shows now; Place… finds a place by name through Apple Maps.")
             .popover(isPresented: $findingPlace, arrowEdge: .top) {
                 PlaceSearchPopover { candidate in model.choosePlace(candidate); findingPlace = false }
             }
+            .catalogAreaChoicePopovers(model: model, choosing: $choosingArea)
             Toggle("Clip to area", isOn: $model.clip)
+            CatalogAreaRulePicker(model: model)
             Spacer()
             if let reason = model.addError ?? model.addDisabledReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
@@ -289,6 +294,7 @@ struct CatalogActionBar: View {
 
     @State private var connecting = false
     @State private var findingPlace = false
+    @State private var choosingArea: CatalogAreaChoice?
 
     /// The provider profile the plan is blocked on, when a key is missing.
     var connectProfile: String? {

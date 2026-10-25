@@ -278,6 +278,11 @@ pub(crate) fn prepare_terrain_working_copy(
         ));
     }
     transformations.extend(delivered.transformations);
+    // Without clip the tiles (or mosaic) are kept whole, so no envelope crop
+    // is recorded for a shaped area either (#778).
+    if plan.clip {
+        transformations.extend(crate::catalog_area::raster_envelope_note(&plan.area));
+    }
     let snapshot = SourceSnapshot {
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
