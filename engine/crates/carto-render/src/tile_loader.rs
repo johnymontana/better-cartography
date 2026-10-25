@@ -11,13 +11,22 @@
 //!
 //! - At most [`TILE_WORKERS`] requests are in flight in the process, whatever
 //!   the number of documents and layers. Layers of one tile set (the same
-//!   cache table) share each fetch.
+//!   cache table) share each fetch. One tile set has at most
+//!   [`TILE_WORKERS_PER_SOURCE`] of them, counted across every document on
+//!   the pool, so one slow source always leaves a worker to the others.
+//!   Several slow sources together can still fill the pool, each request
+//!   for at most the fetch timeout (30 s).
 //! - Each request carries a generation; the queue runs newest first. A
 //!   queued tile no layer's newest request still wants (a rapid pan, zoom,
 //!   CRS, style or source change, a hidden layer) is dropped unfetched; a
 //!   tile that was fetched is always stored: it is validated, reusable cache.
 //! - A failed tile is not asked for again for [`TILE_RETRY_BACKOFF`]. It is
 //!   never stored (`carto_data::tiles`), so it never becomes an empty tile.
+//!   When the backoff of a retryable failure (a 5xx, 429, timeout or
+//!   transport error) a layer still wants ends, a timer bumps that layer's
+//!   version and calls the observer, so a canvas that is not moving asks for
+//!   the tile again. An invalid tile (403, malformed body) is asked for again
+//!   only when a frame rebuilds the layer for another reason.
 //! - Closing the document (dropping its scene cache) or replacing its
 //!   database cancels the requests in flight and drops the queue.
 //!
@@ -45,9 +54,9 @@ use crate::cache::{BuildGuard, SceneObserver};
 
 /// Most tile requests in flight in the process.
 pub const TILE_WORKERS: usize = 4;
-/// Most requests in flight for one tile set (cache table): one worker is
-/// always left for every other source, so a slow host cannot hold up a
-/// local PMTiles archive or another provider.
+/// Most requests in flight for one tile set (cache table), across every
+/// document on the pool: a single slow host leaves a worker for a local
+/// PMTiles archive or another provider.
 pub const TILE_WORKERS_PER_SOURCE: usize = TILE_WORKERS - 1;
 /// How long a failed tile is not asked for again.
 pub const TILE_RETRY_BACKOFF: Duration = Duration::from_secs(5);
@@ -105,6 +114,16 @@ struct Pool {
 struct PoolInner {
     tokens: Mutex<PoolState>,
     ready: Condvar,
+    /// Requests in flight per tile set (cache table), across every loader
+    /// on the pool, and the loaders with a tile of it waiting for a slot.
+    /// Locked after a loader's state, never before.
+    sources: Mutex<HashMap<String, Slots>>,
+}
+
+#[derive(Default)]
+struct Slots {
+    inflight: usize,
+    waiting: Vec<Weak<Shared>>,
 }
 
 #[derive(Default)]
@@ -119,6 +138,7 @@ impl Pool {
         let inner = Arc::new(PoolInner {
             tokens: Mutex::new(PoolState::default()),
             ready: Condvar::new(),
+            sources: Mutex::new(HashMap::new()),
         });
         for i in 0..workers {
             let inner = inner.clone();
@@ -149,6 +169,26 @@ impl PoolInner {
         }
         drop(state);
         self.ready.notify_all();
+    }
+
+    /// A request of `table` ended: free its slot and give every loader that
+    /// waited for one a turn.
+    fn release(&self, table: &str) {
+        let waiting = {
+            let mut sources = lock(&self.sources);
+            let Some(slots) = sources.get_mut(table) else {
+                return;
+            };
+            slots.inflight = slots.inflight.saturating_sub(1);
+            let waiting = std::mem::take(&mut slots.waiting);
+            if slots.inflight == 0 {
+                sources.remove(table);
+            }
+            waiting
+        };
+        for shared in waiting.iter().filter_map(Weak::upgrade) {
+            self.push(&shared, 1);
+        }
     }
 
     /// The next token, or `None` once the pool stopped.
@@ -227,6 +267,11 @@ struct LayerState {
 struct Failure {
     reason: String,
     at: Instant,
+    /// A 5xx, 429, timeout or transport error: the retry timer wakes the
+    /// canvas when its backoff ends. An invalid tile waits for a rebuild.
+    retryable: bool,
+    /// The retry timer has woken the layers wanting it.
+    woken: bool,
 }
 
 #[derive(Default)]
@@ -254,6 +299,8 @@ struct State {
     observer: Option<SceneObserver>,
     /// Fetches that ended because they were cancelled (diagnostics).
     cancelled: usize,
+    /// The retry timer thread is running.
+    timer: bool,
 }
 
 impl State {
@@ -303,6 +350,50 @@ impl State {
         })
     }
 
+    /// When the next retryable failure some layer still wants may be asked
+    /// for again.
+    fn next_retry(&self) -> Option<Instant> {
+        self.failed
+            .iter()
+            .filter(|((table, coord), f)| f.retryable && !f.woken && self.wanted(table, *coord))
+            .map(|(_, f)| f.at + TILE_RETRY_BACKOFF)
+            .min()
+    }
+
+    /// Wake the layers wanting a retryable failure whose backoff ended at
+    /// `now`: bump their versions, so their fragments and the scene are
+    /// rebuilt and ask for the tile again. Whether any layer was woken.
+    fn wake_due(&mut self, now: Instant) -> bool {
+        let due: Vec<Key> = self
+            .failed
+            .iter()
+            .filter(|(_, f)| {
+                f.retryable && !f.woken && now.saturating_duration_since(f.at) >= TILE_RETRY_BACKOFF
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        let mut touched = false;
+        for key in due {
+            if let Some(f) = self.failed.get_mut(&key) {
+                f.woken = true;
+            }
+            for layer in self.layers.values_mut() {
+                if layer
+                    .latest
+                    .as_ref()
+                    .is_some_and(|r| r.table == key.0 && r.wanted.contains(&key.1))
+                {
+                    layer.version += 1;
+                    touched = true;
+                }
+            }
+        }
+        if touched {
+            self.version += 1;
+        }
+        touched
+    }
+
     /// Drop queued tiles no layer's newest request wants any more.
     fn prune(&mut self) {
         let queue = std::mem::take(&mut self.queue);
@@ -335,6 +426,9 @@ struct Shared {
     state: Mutex<State>,
     /// A tile finished or was dropped.
     idle: Condvar,
+    /// The retry timer waits on it: notified when the loader closes, its
+    /// database changes or (tests) the injected clock moves.
+    timer: Condvar,
     now: Clock,
 }
 
@@ -363,6 +457,7 @@ impl TileLoader {
             shared: Arc::new(Shared {
                 state: Mutex::new(State::default()),
                 idle: Condvar::new(),
+                timer: Condvar::new(),
                 now,
             }),
             pool,
@@ -376,7 +471,47 @@ impl TileLoader {
         workers: usize,
         now: impl Fn() -> Instant + Send + Sync + 'static,
     ) -> Self {
-        Self::with(Some(Pool::start(workers)), Arc::new(now))
+        Self::on_pool(Pool::start(workers), now)
+    }
+
+    /// A loader on `pool`, shared with other test loaders as documents share
+    /// the process's pool, and the clock `now`.
+    #[cfg(test)]
+    fn on_pool(pool: Arc<Pool>, now: impl Fn() -> Instant + Send + Sync + 'static) -> Self {
+        Self::with(Some(pool), Arc::new(now))
+    }
+
+    /// The injected clock moved: the retry timer re-reads it.
+    #[cfg(test)]
+    pub(crate) fn clock_moved(&self) {
+        let _state = lock(&self.shared.state);
+        self.shared.timer.notify_all();
+    }
+
+    /// Wait until [`version`](Self::version) passes `seen`; `false` after
+    /// `guard`, a hang guard only.
+    #[cfg(test)]
+    pub(crate) fn wait_version_past(&self, seen: u64, guard: Duration) -> bool {
+        let deadline = Instant::now() + guard;
+        let mut state = lock(&self.shared.state);
+        while state.version <= seen {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            state = self
+                .shared
+                .idle
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        true
+    }
+
+    /// Whether a retry timer is running (tests).
+    #[cfg(test)]
+    fn retry_timer_running(&self) -> bool {
+        lock(&self.shared.state).timer
     }
 
     fn pool(&self) -> &Arc<Pool> {
@@ -406,6 +541,7 @@ impl TileLoader {
         });
         drop(state);
         self.shared.idle.notify_all();
+        self.shared.timer.notify_all();
     }
 
     /// Stop for good: the document closed. Requests in flight are
@@ -417,6 +553,7 @@ impl TileLoader {
         state.connections = None;
         drop(state);
         self.shared.idle.notify_all();
+        self.shared.timer.notify_all();
     }
 
     /// Changes whenever a tile some layer's newest request wants is stored
@@ -523,6 +660,7 @@ impl TileLoader {
         // are not fetched unless another layer still wants them.
         state.prune();
         let mut tasks = Vec::new();
+        let mut backing_off = false;
         if !state.closed && state.connections.is_some() {
             for &coord in coords {
                 if prepared(&coord) {
@@ -534,6 +672,7 @@ impl TileLoader {
                 }
                 if let Some(failure) = state.failed.get(&key) {
                     if now.saturating_duration_since(failure.at) < TILE_RETRY_BACKOFF {
+                        backing_off |= failure.retryable && !failure.woken;
                         continue;
                     }
                     state.failed.remove(&key);
@@ -562,6 +701,11 @@ impl TileLoader {
                     true,
                 ));
             }
+        }
+        // A failure no layer wanted when the timer last looked (a pan away
+        // and back within its backoff) needs the timer again.
+        if backing_off && !state.timer {
+            state.timer = start_retry_timer(&self.shared);
         }
         let fresh = tasks.iter().filter(|(_, fresh)| *fresh).count();
         // Newest first, the view's tiles in request order (row by row).
@@ -671,12 +815,17 @@ fn fetcher(url: &TileUrl, cancel: Arc<AtomicBool>) -> Result<Box<dyn TileFetcher
     })
 }
 
-/// One worker turn: the loader's newest wanted tile whose source is under
-/// [`TILE_WORKERS_PER_SOURCE`], fetched and stored outside the state lock,
-/// then published.
+/// One worker turn: the loader's newest wanted tile whose source has fewer
+/// than [`TILE_WORKERS_PER_SOURCE`] requests in flight on the pool, fetched
+/// and stored outside the state lock, then published.
 fn work(shared: &Arc<Shared>, pool: &PoolInner) {
     let picked = {
         let mut state = lock(&shared.state);
+        if state.connections.is_none() {
+            // Nowhere to store a tile: nothing queued can run.
+            state.queue.clear();
+            state.queued.clear();
+        }
         let mut i = 0;
         let mut chosen = None;
         while !state.closed && i < state.queue.len() {
@@ -687,13 +836,23 @@ fn work(shared: &Arc<Shared>, pool: &PoolInner) {
                 state.queued.remove(&(table, coord));
                 continue;
             }
-            let busy = state.inflight.iter().filter(|(t, _)| *t == table).count();
-            if busy < TILE_WORKERS_PER_SOURCE {
+            let mut sources = lock(&pool.sources);
+            let slots = sources.entry(table).or_default();
+            if slots.inflight < TILE_WORKERS_PER_SOURCE {
+                slots.inflight += 1;
+                drop(sources);
                 chosen = state.queue.remove(i);
                 break;
             }
-            // Its source is at its limit: the next tile of that source to
-            // finish hands its turn on (below).
+            // Its source is at its limit, perhaps with another document's
+            // requests: the next of them to end gives this loader a turn.
+            if !slots
+                .waiting
+                .iter()
+                .any(|w| w.as_ptr() == Arc::as_ptr(shared))
+            {
+                slots.waiting.push(Arc::downgrade(shared));
+            }
             i += 1;
         }
         match (chosen, state.connections.clone()) {
@@ -703,11 +862,7 @@ fn work(shared: &Arc<Shared>, pool: &PoolInner) {
                 state.inflight.insert(key);
                 Some((task, connections, state.cancel.clone(), state.epoch))
             }
-            (Some(task), None) => {
-                state.queued.remove(&(task.table, task.coord));
-                None
-            }
-            (None, _) => None,
+            _ => None,
         }
     };
     let Some((task, connections, cancel, epoch)) = picked else {
@@ -727,6 +882,8 @@ fn work(shared: &Arc<Shared>, pool: &PoolInner) {
         }))
         .unwrap_or_else(|_| Err(TileFetchError::Invalid("storing the tile panicked".into()))),
     };
+    // The source's slot is free whatever became of the request.
+    pool.release(&task.table);
     let observer = {
         let mut state = lock(&shared.state);
         if matches!(result, Err(TileFetchError::Cancelled)) {
@@ -746,13 +903,19 @@ fn work(shared: &Arc<Shared>, pool: &PoolInner) {
                 Err(TileFetchError::Cancelled) => None,
                 Err(e) => {
                     let at = (shared.now)();
+                    let retryable = matches!(e, TileFetchError::Retryable(_));
                     state.failed.insert(
                         key.clone(),
                         Failure {
                             reason: e.to_string(),
                             at,
+                            retryable,
+                            woken: false,
                         },
                     );
+                    if retryable && !state.timer {
+                        state.timer = start_retry_timer(shared);
+                    }
                     None
                 }
             };
@@ -796,6 +959,50 @@ fn work(shared: &Arc<Shared>, pool: &PoolInner) {
         pool.push(shared, 1);
     }
     shared.idle.notify_all();
+}
+
+/// Wake the layers that want a retryable failed tile once its backoff
+/// ends, so a canvas that is not moving asks for it again. One thread per
+/// loader while it has such a failure; it ends when there is none left,
+/// the loader closes or its last handle goes. Called with the loader's
+/// state locked; whether the thread started.
+fn start_retry_timer(shared: &Arc<Shared>) -> bool {
+    let weak = Arc::downgrade(shared);
+    let spawned = std::thread::Builder::new()
+        .name("carto-tiles-retry".into())
+        .spawn(move || {
+            loop {
+                let Some(shared) = weak.upgrade() else {
+                    return;
+                };
+                let mut state = lock(&shared.state);
+                let next = (!state.closed).then(|| state.next_retry()).flatten();
+                let Some(next) = next else {
+                    state.timer = false;
+                    return;
+                };
+                let now = (shared.now)();
+                if now < next {
+                    let _ = shared
+                        .timer
+                        .wait_timeout(state, next - now)
+                        .unwrap_or_else(PoisonError::into_inner);
+                    continue;
+                }
+                let observer = state
+                    .wake_due(now)
+                    .then(|| state.observer.clone())
+                    .flatten();
+                drop(state);
+                shared.idle.notify_all();
+                if let Some(observer) = observer {
+                    let _ = catch_unwind(AssertUnwindSafe(|| observer()));
+                }
+            }
+        });
+    // Without a timer the tile is asked for again when the view next
+    // changes; the next retryable failure tries to start one again.
+    spawned.is_ok()
 }
 
 #[cfg(test)]
@@ -891,6 +1098,117 @@ mod tests {
         let c = loader.coverage(layer).unwrap();
         assert!(c.complete() && c.cached == 1 && c.empty == 0, "{c:?}");
         assert_eq!(server.requests().len(), 2);
+    }
+
+    /// An invalid tile (a 403) is not retried by the timer: it waits for a
+    /// rebuild of the layer for another reason, and the coverage still says
+    /// when it may be asked again.
+    #[test]
+    fn an_invalid_tile_does_not_start_the_retry_timer() {
+        use carto_testkit::catalog::server::{Fault, FaultServer};
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let server = FaultServer::start();
+        server.script(
+            "/0/0/0.pbf",
+            vec![Fault::Status {
+                code: 403,
+                body: vec![],
+                headers: vec![],
+            }],
+        );
+        let loader = TileLoader::for_test(1, Instant::now);
+        loader.set_database(Some(db.try_clone().unwrap()));
+        let url = TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf"));
+        let layer = LayerId::new();
+        let tile = [TileCoord::new(0, 0, 0).unwrap()];
+        loader
+            .request(&db, layer, &url.table_name(), &url, &tile)
+            .unwrap();
+        loader.wait();
+        let c = loader.coverage(layer).unwrap();
+        assert!(c.failed[0].reason.ends_with("HTTP 403"), "{c:?}");
+        assert!(!loader.retry_timer_running());
+        assert!(lock(&loader.shared.state).next_retry().is_none());
+    }
+
+    /// The per-source limit holds across documents on one pool: two
+    /// documents asking one held XYZ host for the same view have at most
+    /// `TILE_WORKERS_PER_SOURCE` requests open between them, and a third
+    /// document's PMTiles layer completes on the worker left.
+    #[test]
+    fn the_per_source_limit_is_shared_by_every_document_on_the_pool() {
+        use carto_data::pmtiles::{TileType, test_archives::archive};
+        use carto_testkit::catalog::server::{Fault, FaultServer, Gate};
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let server = FaultServer::start();
+        let gate = Gate::new();
+        for route in ["/1/0/0.pbf", "/1/1/0.pbf", "/1/0/1.pbf", "/1/1/1.pbf"] {
+            server.script(route, vec![Fault::Hold(gate.clone())]);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("water.pmtiles");
+        let mvt = carto_data::tiles::test_tiles::mvt();
+        let view: Vec<_> = (0..2)
+            .flat_map(|y| (0..2).map(move |x| TileCoord { z: 1, x, y }))
+            .collect();
+        let tiles: Vec<_> = view.iter().map(|t| (t.z, t.x, t.y, mvt.clone())).collect();
+        std::fs::write(
+            &path,
+            archive(
+                TileType::Mvt,
+                &tiles,
+                serde_json::json!({"vector_layers": []}),
+            ),
+        )
+        .unwrap();
+        let xyz = TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf"));
+        let pmtiles = TileUrl::Pmtiles(path.to_string_lossy().into_owned());
+        let pool = Pool::start(TILE_WORKERS);
+        let documents: Vec<(TileLoader, Database, LayerId)> = (0..2)
+            .map(|_| {
+                let db = Database::open_in_memory().unwrap();
+                let loader = TileLoader::on_pool(pool.clone(), Instant::now);
+                loader.set_database(Some(db.try_clone().unwrap()));
+                (loader, db, LayerId::new())
+            })
+            .collect();
+        for (loader, db, layer) in &documents {
+            loader
+                .request(db, *layer, &xyz.table_name(), &xyz, &view)
+                .unwrap();
+        }
+        assert!(server.wait_for_requests(TILE_WORKERS_PER_SOURCE, HANG_GUARD));
+        let archive_doc = TileLoader::on_pool(pool.clone(), Instant::now);
+        archive_doc.set_database(Some(db.try_clone().unwrap()));
+        let b = LayerId::new();
+        archive_doc
+            .request(&db, b, &pmtiles.table_name(), &pmtiles, &view)
+            .unwrap();
+        assert!(archive_doc.wait_for(b, HANG_GUARD, |c| c.complete()));
+        assert_eq!(archive_doc.coverage(b).unwrap().cached, 4);
+        let started = server.requests();
+        assert_eq!(
+            started.len(),
+            TILE_WORKERS_PER_SOURCE,
+            "the source's limit, across both documents"
+        );
+        assert!(started.iter().all(|r| r.end_seq.is_none()));
+        gate.release();
+        // Every tile of both documents is asked for in the end (each fails:
+        // a held response that ends without a reply), the slots handed on
+        // from one document to the other.
+        for (loader, _, layer) in &documents {
+            assert!(loader.wait_for(*layer, HANG_GUARD, |c| c.pending == 0));
+            loader.wait();
+            assert_eq!(loader.coverage(*layer).unwrap().failed.len(), 4);
+        }
+        assert!(lock(&pool.inner.sources).is_empty(), "every slot freed");
     }
 
     /// Closing (the document) cancels a request held on the server: its

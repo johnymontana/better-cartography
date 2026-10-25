@@ -411,6 +411,17 @@ mod tests {
     /// The longest a test waits on a worker: a hang guard only.
     const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(60);
 
+    /// Held by each test that holds a response on the process's tile
+    /// workers, so they never compete for its `TILE_WORKERS` threads: each
+    /// one's proof is about its own document.
+    static CANVAS_POOL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn canvas_pool() -> std::sync::MutexGuard<'static, ()> {
+        CANVAS_POOL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     impl Session {
         /// One settled canvas frame of the world, 1024 points square (tile
         /// zoom 1); whether it was stale.
@@ -444,6 +455,7 @@ mod tests {
     /// its reason and retry time, which is neither cached nor empty.
     #[test]
     fn tile_status_reports_cached_pending_and_failed() {
+        let _pool = canvas_pool();
         use carto_testkit::catalog::server::{Fault, FaultServer, Gate};
         let server = FaultServer::start();
         let gate = Gate::new();
@@ -528,6 +540,7 @@ mod tests {
     /// request: the fetch ends cancelled without a panic and stores nothing.
     #[test]
     fn closing_the_document_cancels_in_flight_tile_fetches() {
+        let _pool = canvas_pool();
         use carto_testkit::catalog::server::{Fault, FaultServer, Gate};
         let server = FaultServer::start();
         let gate = Gate::new();
@@ -559,6 +572,7 @@ mod tests {
     /// is not in it.
     #[test]
     fn save_during_fetch_reopens_with_whole_tiles_only() {
+        let _pool = canvas_pool();
         use carto_testkit::catalog::server::{Fault, FaultServer, Gate};
         let server = FaultServer::start();
         let gate = Gate::new();

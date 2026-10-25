@@ -660,6 +660,14 @@ impl SceneCache {
         start.elapsed()
     }
 
+    /// A cache whose tile fetches run on `tiles` (a test pool and clock).
+    #[cfg(test)]
+    fn with_tile_loader(tiles: TileLoader) -> Self {
+        let mut cache = Self::new();
+        cache.tiles = tiles;
+        cache
+    }
+
     /// [`wait`](Self::wait) for the render thread only, not for tile
     /// fetches: a test holding a tile proves the scene lands without it.
     #[cfg(test)]
@@ -2888,5 +2896,79 @@ mod tests {
         let failed = loader.coverage(a).unwrap();
         assert_eq!((failed.cached, failed.empty), (0, 0));
         assert_eq!(failed.failed.len(), 4);
+    }
+
+    /// A 503 on the only missing tile of a canvas that is not moving: the
+    /// frame settles with the hole and a warning, nothing is asked again
+    /// within the backoff however often it is drawn, and once the injected
+    /// clock passes the backoff the loader wakes the canvas by itself (the
+    /// observer fires), the next frame of the same viewport asks for the
+    /// tile again and the scene publishes it.
+    #[test]
+    fn a_failed_tile_is_retried_after_the_backoff_without_a_view_change() {
+        use crate::tile_loader::TILE_RETRY_BACKOFF;
+        use carto_testkit::catalog::server::{Fault, FaultServer};
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let server = FaultServer::start();
+        server.script(
+            "/0/0/0.pbf",
+            vec![
+                Fault::Status {
+                    code: 503,
+                    body: vec![],
+                    headers: vec![],
+                },
+                Fault::Ok(tile_resource()),
+            ],
+        );
+        let (project, layer) = tile_project(&server.url("/{z}/{x}/{y}.pbf"), 0);
+        let view = world(512);
+        let start = Instant::now();
+        let offset = Arc::new(Mutex::new(Duration::ZERO));
+        let clock = offset.clone();
+        let loader = TileLoader::for_test(1, move || start + *lock(&clock));
+        let mut cache = SceneCache::with_tile_loader(loader.clone());
+        let observed = Arc::new(AtomicU64::new(0));
+        let count = observed.clone();
+        cache.set_observer(Some(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        })));
+        let frame = cache.settled_scene(&db, &project, view).unwrap();
+        assert!(!frame.stale);
+        assert_eq!(paths(&frame.list.root.items), 0, "the tile is a hole");
+        assert!(
+            frame.list.warnings.iter().any(|w| w.contains("HTTP 503")),
+            "{:?}",
+            frame.list.warnings
+        );
+        let c = cache.tile_coverage(layer).unwrap();
+        assert_eq!((c.cached, c.empty, c.pending, c.failed.len()), (0, 0, 0, 1));
+        assert_eq!(c.failed[0].retry_after_ms, Some(5000));
+        // Drawn again and again within the backoff: nothing is asked.
+        for _ in 0..3 {
+            assert!(!cache.frame(&db, &project, view, Settled).unwrap().stale);
+        }
+        assert_eq!(server.requests().len(), 1, "within the backoff");
+        let seen = loader.version();
+        let notified = observed.load(Ordering::SeqCst);
+        *lock(&offset) = TILE_RETRY_BACKOFF;
+        loader.clock_moved();
+        assert!(
+            loader.wait_version_past(seen, HANG_GUARD),
+            "the retry timer woke the layer"
+        );
+        assert!(observed.load(Ordering::SeqCst) > notified, "and the canvas");
+        // The same viewport: the woken layer is rebuilt and asks again.
+        assert!(cache.frame(&db, &project, view, Settled).unwrap().stale);
+        let frame = cache.settled_scene(&db, &project, view).unwrap();
+        assert!(!frame.stale);
+        assert!(paths(&frame.list.root.items) > 0, "the retried tile draws");
+        assert!(frame.list.warnings.is_empty(), "{:?}", frame.list.warnings);
+        assert_eq!(server.requests_for("/0/0/0.pbf").len(), 2);
+        let c = cache.tile_coverage(layer).unwrap();
+        assert!(c.complete() && c.cached == 1 && c.empty == 0, "{c:?}");
     }
 }
