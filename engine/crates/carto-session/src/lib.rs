@@ -11832,3 +11832,13 @@ pub use terrain_source::{
     TerrainOfflineSnapshot, TerrainReplacementSpec, TerrainSourceConflict, TerrainSourceConflicts,
     TerrainSourceFacts, TerrainSourceOutcome, TerrainSourceSnapshot,
 };
+
+// Read-only vector tile attributes with snapshot-scoped selection (#273).
+mod tile_table;
+pub use tile_table::{
+    CachedZoom, MaterializeStatus, TILE_MATERIALIZE_UNAVAILABLE, TILE_PAGE_MAX_ROWS,
+    TILE_PROPERTY_COLUMNS_MAX, TILE_READ_ONLY_REASON, TILE_SELECTION_MAX_IDS,
+    TILE_SNAPSHOT_MAX_TILES, TileFeatureKey, TileFeatureStatus, TilePropertyColumn,
+    TileRangeSummary, TileScopeCounts, TileScopeRequest, TileSelectionResolution, TileTablePage,
+    TileTableQuery, TileTableRow, TileTableScope,
+};

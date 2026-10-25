@@ -31,6 +31,10 @@
 //! content), not across zoom, URL or source content change; a URL change is
 //! a new table, whose fids void the old ones. Attribute paging and
 //! selection reconciliation after a source change are #273's.
+//!
+//! Since #273 `crate::tile_table` browses a tile layer's cached attributes
+//! read-only, scoped to a snapshot of one source layer, zoom and tile range,
+//! and reconciles selected fids against it (a refetch makes them stale).
 use crate::{ColumnInfo, Database, LayerSchema, LayerSummary, Session, SessionError};
 use carto_core::{
     Layer, LayerKind, RasterSource, TileUrl, VectorSource, command::AddLayer, library,
@@ -287,7 +291,7 @@ impl Session {
                 ..
             })
         ) {
-            return Err(SessionError::Other("Tile attributes are available through style SQL; the attribute table and field calculator require imported vector data.".into()));
+            return Err(SessionError::Other("Tile attributes are available through style SQL; the attribute table and field calculator require imported vector data. Browse cached tile attributes read-only with tile.table.describe and tile.table.query (`carto tiles table`).".into()));
         }
         Ok(())
     }
