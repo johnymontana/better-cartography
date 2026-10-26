@@ -1,1 +1,0 @@
-- Added shared agent adapters for document history/project inspection, layer edits/tree, view/projection and cache/journal controls. Bounded layer pages and CRS search/previews preserve stable IDs, policy, locks and the existing session Undo behavior (#628, part of #326).

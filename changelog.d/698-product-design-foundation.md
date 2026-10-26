@@ -1,2 +1,0 @@
-- Establish the Product Design & UX workstream with a design index, draft experience/shell/system/collaboration specifications, workflow template, three workflow seeds, visual references and review rules.
-- Link design packages #699–#703 to existing engineering ownership without modifying milestone scope or application behavior.

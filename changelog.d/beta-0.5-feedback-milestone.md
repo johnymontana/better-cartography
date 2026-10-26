@@ -1,1 +1,0 @@
-Made Beta 0.5 a tester-feedback milestone that gates no other milestone, kept its process rules as the standing process in AGENTS.md, revised the sequence to M3.1 → M4 → M5 → M3.5 → M5.5 → M6 → M7 with #318 moved into M4, and pointed the roadmap loop at M3.1.

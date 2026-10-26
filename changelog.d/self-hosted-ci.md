@@ -1,1 +1,0 @@
-- CI's macOS jobs run on two self-hosted runners on the owner's Mac, chosen by repository variables, side by side and with persistent build directories; the hosted `xcode-27` image stays the fallback.

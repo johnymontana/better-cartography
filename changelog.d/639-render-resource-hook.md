@@ -1,1 +1,0 @@
-Terrain and canvas preview allocations now share the local coordinator's model/KV reservation policy. Native guards retain their reservations through physical cache/output/GPU lifetimes, refusals preserve the visible frame and selected quality, and genuine capacity recovery wakes live documents without own-cleanup retry loops.

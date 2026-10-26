@@ -1,1 +1,0 @@
-- Preserve same-document change-set inspection and retry history across Revert to Saved, report replaced-incarnation conflicts, release stale SQL snapshots, and refuse unsupported compensation operations.

@@ -1,1 +1,0 @@
-Legacy PNG render paths now refuse visible terrain and direct callers to the complete prepared map preview or export; the merge queue keeps coherent hosted CI results visible behind skipped label-event runs.

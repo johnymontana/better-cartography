@@ -1,4 +1,0 @@
-- Record the approved Next.js/MDX/Vercel website architecture and selective Radix strategy.
-- Add the branded landing page, Git-reviewed MDX journal, RSS, metadata, and explicit unavailable alpha/signup states. Public deployment and provider integrations remain pending.
-- Replace the standalone hero map with responsive application concept artwork showing map editing, terrain controls and a local assistant; retain explicit concept labeling.
-- Add detailed catalog, geoprocessing, and vector-editing feature stories with collaborative AI concept mockups, responsive images, full-size viewing, and accessible conversation transcripts.

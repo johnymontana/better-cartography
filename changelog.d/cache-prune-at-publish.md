@@ -1,1 +1,0 @@
-- The build-cache snapshot is pruned when it is published, so seeding a worktree clones 13 GB of warm dependencies instead of 70 GB (workspace artifacts, incremental state and test binaries were discarded at every seed anyway).

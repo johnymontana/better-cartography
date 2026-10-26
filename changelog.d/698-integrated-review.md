@@ -1,1 +1,0 @@
-- Add an integrated design-review fixture linking acquisition, derived processing, artwork proposals and source refresh through one document/history with inspectable lineage. Include cancellation, stale-work, snapshot restoration and two-document checks. No production or milestone changes.

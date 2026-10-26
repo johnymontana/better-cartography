@@ -1,1 +1,0 @@
-- Resource coordinator at warning pressure: a new export or import never passes a held one, a held job is released only when both the coordinator and every engine see nothing heavy in flight, and memory pressure is read from the kernel at launch so an app started under pressure reports it (#565).

@@ -1,1 +1,0 @@
-Extend the terrain CLI sequence to exercise the raster export capability with its exact file-write approval, committed job/output receipts and rendered image checks. Add direct stored-lineage checks to the existing controlled contour/class generation regression, retaining its one-step Undo/Redo and Stop coverage.

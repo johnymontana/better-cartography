@@ -1,1 +1,0 @@
-- `testdata/fetch.sh` fetches Natural Earth from one pinned natural-earth-vector commit (`ca96624a`, identical to v5.1.2) and checks every file, present or downloaded, against the committed `testdata/natural-earth.sha256`, failing with both hashes and the bump procedure on a mismatch (#546).

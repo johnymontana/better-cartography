@@ -1,1 +1,0 @@
-Add 800–1100 pt native concept states, retained pending inspector drafts and compact design boards accepted by the owner for the shell handoff; exact native measurements remain with #726 before it ships. (#764)

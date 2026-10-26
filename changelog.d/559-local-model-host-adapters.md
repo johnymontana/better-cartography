@@ -1,1 +1,0 @@
-Local agent tools can inspect the model catalog, selected profile and provider availability, approve profile selection, and track cancellable verification of pinned model files through the shared model manager.

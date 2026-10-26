@@ -1,1 +1,0 @@
-- Add a draft collaboration/recovery UX specification, scenario board and interactive fixture for #700: direct edits, staged variants, clarification, stale context, partial completion and conflict-aware selective revert. No production behavior or milestone assignments change.

@@ -1,1 +1,0 @@
-- Full vector style edits now reject unknown fields at their JSON pointers through capability calls, change-set steps and native JSON edits. A vector style step on a raster layer returns the same vector-layer refusal as a direct call, while raster style edits retain metadata validation (#613).
