@@ -105,6 +105,12 @@
     },
     "comparison": {
       "$ref": "#/$defs/Comparison"
+    },
+    "proposal_request": {
+      "$ref": "#/$defs/ProposalRequest"
+    },
+    "proposal": {
+      "$ref": "#/$defs/CatalogProposal"
     }
   },
   "required": [
@@ -141,7 +147,9 @@
     "area_rule",
     "area_outline",
     "compare_request",
-    "comparison"
+    "comparison",
+    "proposal_request",
+    "proposal"
   ],
   "$defs": {
     "DescriptorBundle": {
@@ -4721,6 +4729,195 @@
         }
       },
       "additionalProperties": false
+    },
+    "ProposalRequest": {
+      "description": "What a proposal is asked for: the request in words, the area every\ncandidate is planned for, and optionally the datasets to plan.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "description": "The request as the user wrote it (1 to 500 characters).",
+          "type": "string"
+        },
+        "area": {
+          "$ref": "#/$defs/AreaKind"
+        },
+        "dataset_ids": {
+          "description": "Up to three `<provider>.<product>` ids to plan, in this order;\nempty chooses them from the search.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "area"
+      ]
+    },
+    "CatalogProposal": {
+      "description": "A proposed set of acquisition plans, none of them run.",
+      "type": "object",
+      "properties": {
+        "proposal_id": {
+          "description": "Lowercase hex SHA-256 of `{area, candidates (their plan ids), text,\nwords}` ([`proposal_id`]).",
+          "type": "string"
+        },
+        "text": {
+          "description": "The request text, verbatim.",
+          "type": "string"
+        },
+        "words": {
+          "description": "The content words searched, in the request's order.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unmatched": {
+          "description": "The words no bundled descriptor matched.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "area_request": {
+          "description": "The area as requested: what the catalog's Area chip is set to.",
+          "$ref": "#/$defs/AreaKind"
+        },
+        "area": {
+          "description": "The area frozen once, at this revision; every candidate's plan has\nit.",
+          "$ref": "#/$defs/Area"
+        },
+        "cached_on": {
+          "description": "The bundle date of the descriptors searched.",
+          "type": "string"
+        },
+        "candidates": {
+          "description": "The datasets planned, best first; empty when no word matched.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProposalCandidate"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "proposal_id",
+        "text",
+        "words",
+        "unmatched",
+        "area_request",
+        "area",
+        "cached_on",
+        "candidates"
+      ]
+    },
+    "ProposalCandidate": {
+      "description": "One dataset of a proposal: what it is, why it matched, and its plan.",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "provider_name": {
+          "type": "string"
+        },
+        "geometry": {
+          "$ref": "#/$defs/Geometry"
+        },
+        "summary": {
+          "description": "The descriptor's summary, verbatim.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "Native resolution or source scale, as the descriptor states it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "matched": {
+          "description": "Which fields matched which words; empty for a dataset named by id\nthat no word matched.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MatchReason"
+          }
+        },
+        "plan_request": {
+          "description": "Exactly what `catalog.acquisition.preview`, `Engine.catalog_plan`\nand `carto catalog plan` take to make this plan.",
+          "$ref": "#/$defs/PlanRequest"
+        },
+        "plan_id": {
+          "description": "The plan's id: equal to the id of the same request planned at the\nsame revision.",
+          "type": "string"
+        },
+        "release_id": {
+          "type": "string"
+        },
+        "release_pinned": {
+          "type": "boolean"
+        },
+        "licence_status": {
+          "$ref": "#/$defs/LicenceStatus"
+        },
+        "licence_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attribution": {
+          "description": "The credit a map using the data must show.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credential": {
+          "$ref": "#/$defs/CredentialRef"
+        },
+        "destination": {
+          "description": "Where acquiring would connect and what it would send.",
+          "$ref": "#/$defs/NetworkDisclosure"
+        },
+        "estimates": {
+          "$ref": "#/$defs/Estimates"
+        },
+        "acquirable": {
+          "type": "boolean"
+        },
+        "blockers": {
+          "description": "The plan's blockers, verbatim: proposing clears none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Blocker"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "title",
+        "provider_name",
+        "geometry",
+        "summary",
+        "matched",
+        "plan_request",
+        "plan_id",
+        "release_id",
+        "release_pinned",
+        "licence_status",
+        "credential",
+        "destination",
+        "estimates",
+        "acquirable",
+        "blockers"
+      ]
     }
   }
 }

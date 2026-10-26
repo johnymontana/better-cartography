@@ -150,7 +150,12 @@ pub struct FixtureImport {
 }
 
 /// The bundled product skills a task may require a read of (#46, #510).
-pub(crate) const BUNDLED_SKILL_IDS: [&str; 3] = ["projection-selection", "style-labels", "export"];
+pub(crate) const BUNDLED_SKILL_IDS: [&str; 4] = [
+    "projection-selection",
+    "style-labels",
+    "export",
+    "catalog-plans",
+];
 
 const LIST_IMPLEMENTED: &str = "carto capability list --state implemented";
 

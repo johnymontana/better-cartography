@@ -1,4 +1,4 @@
-//! `carto catalog search|describe|plan|add|connect|connections|disconnect|refresh|compare`
+//! `carto catalog search|describe|plan|add|connect|connections|disconnect|refresh|compare|propose`
 //! (#51, #336, #338, ADR 0014): the data
 //! catalog over the descriptors bundled with the engine. Search, describe
 //! and plan are offline inspections: nothing is sent, nothing is saved, and
@@ -379,6 +379,17 @@ pub(crate) enum CatalogAction {
     Compare {
         #[command(flatten)]
         args: crate::catalog_compare::CompareArgs,
+    },
+    /// The catalog plan proposal the assistant offers for a request in
+    /// words ("Get trails and huts for this valley"), offline (#362): the
+    /// request's content words, those no dataset matched, up to three
+    /// datasets that cover the most words, each planned for the package's
+    /// map extent (or the --area given) frozen at its revision, and the
+    /// proposal's id. Sends nothing, starts no job and saves nothing;
+    /// `--json` prints the engine's `CatalogProposal`.
+    Propose {
+        #[command(flatten)]
+        args: crate::catalog_propose::ProposeArgs,
     },
 }
 
@@ -1600,6 +1611,7 @@ pub(crate) fn lines(
             Ok(out)
         }
         CatalogAction::Compare { args } => crate::catalog_compare::lines(args, open),
+        CatalogAction::Propose { args } => crate::catalog_propose::lines(args, open),
         refresh_action @ CatalogAction::Refresh { .. } => {
             let collected = Arc::new(Mutex::new(Vec::new()));
             let into = collected.clone();

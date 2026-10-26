@@ -33,6 +33,7 @@ mod natural_earth;
 mod ogc_imagery;
 mod overture;
 mod plan;
+mod proposal;
 mod provider;
 mod recipe;
 mod service;
@@ -79,6 +80,12 @@ pub use plan::{
     AcquisitionPlan, AreaOutline, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate,
     Estimates, PlanRequest, RESULT_CLIPPED_WORKING_COPY, SCENES_NOT_CHOSEN, Stage,
     UNTIL_SCENES_CHOSEN, plan_id, plan_id_full, plan_id_with, plan_id_with_extras,
+};
+// The assistant's catalog plan proposal (#362, CAT-07).
+pub use proposal::{
+    CatalogProposal, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT, PROPOSAL_MAX_WORDS,
+    PROPOSAL_STOP_WORDS, ProposalCandidate, ProposalRequest, choose_candidates, proposal_id,
+    proposal_words, unmatched_words,
 };
 pub use provider::{BundledProvider, NO_AREA, Provider};
 pub use recipe::{
@@ -172,6 +179,8 @@ struct CatalogSchemas {
     area_outline: AreaOutline,
     compare_request: CompareRequest,
     comparison: Comparison,
+    proposal_request: ProposalRequest,
+    proposal: CatalogProposal,
 }
 
 /// `schemas/catalog.schema.json`: the draft 2020-12 JSON Schema whose

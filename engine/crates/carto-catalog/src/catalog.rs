@@ -132,7 +132,7 @@ impl std::fmt::Debug for Catalog {
 }
 
 /// The lowercase alphanumeric words of `text` (`_`, `-` and `.` split).
-fn tokens(text: &str) -> Vec<String> {
+pub(crate) fn tokens(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
         .map(str::to_lowercase)

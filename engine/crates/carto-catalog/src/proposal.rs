@@ -1,0 +1,377 @@
+//! A catalog plan proposal (#362, CAT-07): what the assistant offers for a
+//! request such as "Get trails and huts for this valley", and what
+//! `carto catalog propose` prints for the same request.
+//!
+//! A proposal is an inspection. It searches the bundled descriptors with the
+//! request's content words, chooses up to [`PROPOSAL_MAX_CANDIDATES`]
+//! datasets that between them cover the most words, and plans each for one
+//! area frozen at the document's revision. It sends nothing, starts no job
+//! and commits nothing: Add stays a separate network job the user starts in
+//! the catalog. Each candidate carries the `PlanRequest` it was planned with
+//! and the plan's id, so the catalog (or `carto catalog plan`) planning the
+//! same dataset for the same area at the same revision gives the same id.
+//!
+//! The word filter here is the engine's; the app's keyword interpreter
+//! (#777) turns typed sentences into chips and is not consulted. A word no
+//! bundled descriptor matches is reported as `unmatched`, never dropped
+//! silently and never replaced by a guess.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::area::{Area, AreaKind};
+use crate::catalog::{MatchReason, SearchHit, tokens};
+use crate::descriptor::{DatasetDescriptor, Geometry, LicenceStatus, NetworkDisclosure};
+use crate::plan::{AcquisitionPlan, Blocker, CredentialRef, Estimates, PlanRequest};
+
+/// The most datasets one proposal plans (as a comparison holds at most
+/// three, CAT-01).
+pub const PROPOSAL_MAX_CANDIDATES: usize = 3;
+/// The longest request text, in characters.
+pub const PROPOSAL_MAX_TEXT: usize = 500;
+/// The most content words searched: as many as the catalog's Category chip
+/// holds (`CatalogQueryInterpretation.maxCategories`).
+pub const PROPOSAL_MAX_WORDS: usize = 8;
+
+/// Words that say nothing about which data: articles, prepositions, area
+/// phrases ("this", "current", "view", "map", "along", "route", "selected")
+/// and request verbs ("get", "find", "fetch", "add"). A word left after
+/// them that no descriptor matches ("valley") is `unmatched`.
+pub const PROPOSAL_STOP_WORDS: &[&str] = &[
+    "a",
+    "about",
+    "across",
+    "add",
+    "all",
+    "along",
+    "also",
+    "an",
+    "and",
+    "any",
+    "area",
+    "around",
+    "as",
+    "at",
+    "be",
+    "bring",
+    "by",
+    "can",
+    "corridor",
+    "could",
+    "current",
+    "data",
+    "dataset",
+    "datasets",
+    "download",
+    "every",
+    "extent",
+    "fetch",
+    "find",
+    "for",
+    "from",
+    "get",
+    "give",
+    "here",
+    "i",
+    "import",
+    "in",
+    "inside",
+    "into",
+    "is",
+    "it",
+    "layer",
+    "layers",
+    "let",
+    "list",
+    "load",
+    "map",
+    "maps",
+    "me",
+    "my",
+    "near",
+    "need",
+    "of",
+    "on",
+    "only",
+    "or",
+    "our",
+    "over",
+    "please",
+    "plus",
+    "polygon",
+    "region",
+    "route",
+    "selected",
+    "selection",
+    "shape",
+    "show",
+    "some",
+    "source",
+    "sources",
+    "that",
+    "the",
+    "their",
+    "there",
+    "these",
+    "this",
+    "those",
+    "to",
+    "us",
+    "view",
+    "visible",
+    "want",
+    "we",
+    "where",
+    "which",
+    "whole",
+    "with",
+    "within",
+    "would",
+    "you",
+    "your",
+];
+
+/// What a proposal is asked for: the request in words, the area every
+/// candidate is planned for, and optionally the datasets to plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProposalRequest {
+    /// The request as the user wrote it (1 to 500 characters).
+    pub text: String,
+    pub area: AreaKind,
+    /// Up to three `<provider>.<product>` ids to plan, in this order;
+    /// empty chooses them from the search.
+    #[serde(default)]
+    pub dataset_ids: Vec<String>,
+}
+
+/// A proposed set of acquisition plans, none of them run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogProposal {
+    /// Lowercase hex SHA-256 of `{area, candidates (their plan ids), text,
+    /// words}` ([`proposal_id`]).
+    pub proposal_id: String,
+    /// The request text, verbatim.
+    pub text: String,
+    /// The content words searched, in the request's order.
+    pub words: Vec<String>,
+    /// The words no bundled descriptor matched.
+    pub unmatched: Vec<String>,
+    /// The area as requested: what the catalog's Area chip is set to.
+    pub area_request: AreaKind,
+    /// The area frozen once, at this revision; every candidate's plan has
+    /// it.
+    pub area: Area,
+    /// The bundle date of the descriptors searched.
+    pub cached_on: String,
+    /// The datasets planned, best first; empty when no word matched.
+    pub candidates: Vec<ProposalCandidate>,
+}
+
+/// One dataset of a proposal: what it is, why it matched, and its plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProposalCandidate {
+    pub dataset_id: String,
+    pub title: String,
+    pub provider_name: String,
+    pub geometry: Geometry,
+    /// The descriptor's summary, verbatim.
+    pub summary: String,
+    /// Native resolution or source scale, as the descriptor states it.
+    pub detail: Option<String>,
+    /// Which fields matched which words; empty for a dataset named by id
+    /// that no word matched.
+    pub matched: Vec<MatchReason>,
+    /// Exactly what `catalog.acquisition.preview`, `Engine.catalog_plan`
+    /// and `carto catalog plan` take to make this plan.
+    pub plan_request: PlanRequest,
+    /// The plan's id: equal to the id of the same request planned at the
+    /// same revision.
+    pub plan_id: String,
+    pub release_id: String,
+    pub release_pinned: bool,
+    pub licence_status: LicenceStatus,
+    pub licence_name: Option<String>,
+    /// The credit a map using the data must show.
+    pub attribution: Option<String>,
+    pub credential: CredentialRef,
+    /// Where acquiring would connect and what it would send.
+    pub destination: NetworkDisclosure,
+    pub estimates: Estimates,
+    pub acquirable: bool,
+    /// The plan's blockers, verbatim: proposing clears none.
+    pub blockers: Vec<Blocker>,
+}
+
+impl ProposalCandidate {
+    /// `d` with its plan, made from `request`.
+    pub fn new(
+        d: &DatasetDescriptor,
+        matched: Vec<MatchReason>,
+        request: PlanRequest,
+        plan: &AcquisitionPlan,
+    ) -> ProposalCandidate {
+        ProposalCandidate {
+            dataset_id: d.id.clone(),
+            title: d.title.clone(),
+            provider_name: d.provider_name.clone(),
+            geometry: d.geometry,
+            summary: d.summary.clone(),
+            detail: d.detail.clone(),
+            matched,
+            plan_request: request,
+            plan_id: plan.plan_id.clone(),
+            release_id: plan.release.id.clone(),
+            release_pinned: plan.release.pinned,
+            licence_status: plan.licence.status,
+            licence_name: plan.licence.name.clone(),
+            attribution: plan.attribution.clone(),
+            credential: plan.credential.clone(),
+            destination: plan.destination.clone(),
+            estimates: plan.estimates.clone(),
+            acquirable: plan.acquirable,
+            blockers: plan.blockers.clone(),
+        }
+    }
+}
+
+/// The content words of `text`: lowercase, split as the catalog search
+/// splits them, without [`PROPOSAL_STOP_WORDS`] and words without a letter,
+/// each once, at most [`PROPOSAL_MAX_WORDS`].
+pub fn proposal_words(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for word in tokens(text) {
+        if words.len() == PROPOSAL_MAX_WORDS {
+            break;
+        }
+        if PROPOSAL_STOP_WORDS.contains(&word.as_str())
+            || !word.chars().any(char::is_alphabetic)
+            || words.contains(&word)
+        {
+            continue;
+        }
+        words.push(word);
+    }
+    words
+}
+
+/// The hits a proposal plans, from `hits` in search order: each one taken
+/// matches a word no earlier one did, until every matched word is covered
+/// or `max` are taken. A request for "trails and huts" takes Overture
+/// Places (huts) and Transportation (trails), not two datasets of huts.
+pub fn choose_candidates(hits: &[SearchHit], max: usize) -> Vec<&SearchHit> {
+    let mut covered: Vec<&str> = Vec::new();
+    let mut chosen = Vec::new();
+    for hit in hits {
+        if chosen.len() == max {
+            break;
+        }
+        let new: Vec<&str> = hit
+            .matched
+            .iter()
+            .map(|m| m.term.as_str())
+            .filter(|t| !covered.contains(t))
+            .collect();
+        if new.is_empty() {
+            continue;
+        }
+        covered.extend(new);
+        chosen.push(hit);
+    }
+    chosen
+}
+
+/// The words of `words` that no hit of `hits` matched, in order.
+pub fn unmatched_words(words: &[String], hits: &[SearchHit]) -> Vec<String> {
+    words
+        .iter()
+        .filter(|w| !hits.iter().any(|h| h.matched.iter().any(|m| &m.term == *w)))
+        .cloned()
+        .collect()
+}
+
+/// The id of a proposal: the lowercase hex SHA-256 of the compact JSON of
+/// `{"area":…,"candidates":[plan ids],"text":…,"words":[…]}`, keys sorted.
+pub fn proposal_id(text: &str, words: &[String], area: &Area, plan_ids: &[&str]) -> String {
+    let canonical = serde_json::json!({
+        "area": area,
+        "candidates": plan_ids,
+        "text": text,
+        "words": words,
+    });
+    let text = serde_json::to_string(&canonical).expect("canonical JSON serializes");
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, SearchRequest};
+
+    fn search(words: &[String]) -> Vec<SearchHit> {
+        Catalog::bundled()
+            .search(
+                &SearchRequest {
+                    text: words.join(" "),
+                    area: None,
+                    limit: crate::MAX_SEARCH_LIMIT,
+                    offset: 0,
+                },
+                None,
+            )
+            .hits
+    }
+
+    #[test]
+    fn proposal_words_drop_stop_words_and_keep_the_rest_in_order() {
+        assert_eq!(
+            proposal_words("Get trails and huts for this valley"),
+            ["trails", "huts", "valley"]
+        );
+        assert_eq!(
+            proposal_words("Find huts, viewpoints and water along the route in the current view"),
+            ["huts", "viewpoints", "water"]
+        );
+        // Each word once, no digits-only words, the split the search uses.
+        assert_eq!(
+            proposal_words("Huts HUTS 2026 sentinel-2"),
+            ["huts", "sentinel"]
+        );
+        assert!(proposal_words("get the data for this map").is_empty());
+        let many = (0..20)
+            .map(|i| format!("w{i}x"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(proposal_words(&many).len(), PROPOSAL_MAX_WORDS);
+    }
+
+    #[test]
+    fn candidates_cover_the_words_without_repeating_one() {
+        let words = proposal_words("Get trails and huts for this valley");
+        let hits = search(&words);
+        let chosen: Vec<&str> = choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
+            .iter()
+            .map(|h| h.dataset_id.as_str())
+            .collect();
+        assert_eq!(chosen, ["overture.places", "overture.transportation"]);
+        assert_eq!(unmatched_words(&words, &hits), ["valley"]);
+        // Three datasets of places cover one word: only the first is taken.
+        let words = proposal_words("places");
+        let hits = search(&words);
+        assert!(hits.len() >= 3);
+        assert_eq!(choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES).len(), 1);
+        // The cap holds.
+        let words = proposal_words("huts trails rivers lakes buildings countries");
+        let hits = search(&words);
+        assert_eq!(choose_candidates(&hits, 2).len(), 2);
+        assert_eq!(choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES).len(), 3);
+        // No hit, no candidate.
+        assert!(choose_candidates(&[], PROPOSAL_MAX_CANDIDATES).is_empty());
+    }
+}
