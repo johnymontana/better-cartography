@@ -1,0 +1,86 @@
+{
+  "description": "An A2 portrait poster with a main map and a locator frame over the same Natural Earth countries layer, in Equal Earth (EPSG:8857).",
+  "inputs": {
+    "countries": {
+      "fetched_by": "testdata/fetch.sh",
+      "licence": "public domain (Natural Earth)",
+      "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+      "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+    }
+  },
+  "placeholders": {
+    "$input:<name>": "the absolute path of a fetched input",
+    "$page:<n>": "the id of the recipe's n-th page (1-based)"
+  },
+  "recipe": "two-frame-a2",
+  "steps": [
+    {
+      "args": {
+        "crs": "EPSG:8857",
+        "name": "Two frames"
+      },
+      "op": "document.project.open_blank"
+    },
+    {
+      "args": {
+        "name": "Countries",
+        "path": "$input:countries"
+      },
+      "op": "data.vector.import"
+    },
+    {
+      "args": {
+        "bleed_pt": 8.503937007874017,
+        "margins_pt": [
+          42.51968503937008,
+          42.51968503937008,
+          42.51968503937008,
+          42.51968503937008
+        ],
+        "name": "Poster",
+        "size": "A2"
+      },
+      "op": "page.tree.add"
+    },
+    {
+      "args": {
+        "at_pt": [
+          42.51968503937008,
+          42.51968503937008
+        ],
+        "center_lonlat": [
+          10.0,
+          50.0
+        ],
+        "name": "Main map",
+        "page_id": "$page:1",
+        "scale_denominator": 15000000,
+        "size_pt": [
+          1105.5118110236222,
+          1275.5905511811025
+        ]
+      },
+      "op": "art.frame.create"
+    },
+    {
+      "args": {
+        "at_pt": [
+          42.51968503937008,
+          1360.6299212598426
+        ],
+        "center_lonlat": [
+          0.0,
+          0.0
+        ],
+        "name": "Locator",
+        "page_id": "$page:1",
+        "scale_denominator": 300000000,
+        "size_pt": [
+          340.15748031496065,
+          255.1181102362205
+        ]
+      },
+      "op": "art.frame.create"
+    }
+  ]
+}

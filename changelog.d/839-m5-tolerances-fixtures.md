@@ -1,0 +1,1 @@
+- M5 comparisons have frozen tolerances (`carto_testkit::tolerance`: geometry 0.01/0.05 pt, colour ΔE2000 1.0, raster DSSIM 0.02 plus hard-edge alpha 2/255, text 0.1 pt, effect extent ±0.5 px at 300 dpi) that report the measured value against the bound, and a synthetic seed pack `testdata/m5` whose hashes `testdata/fetch.sh --m5` reproduces (#839).

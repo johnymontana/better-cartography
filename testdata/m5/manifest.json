@@ -1,0 +1,301 @@
+{
+  "corpus": "synthetic seed fixtures only; the permissioned real-file corpus of #365 is owner decision D-3 and is never committed here",
+  "fixtures": {
+    "geometry.analytic-shapes": {
+      "bytes": 4184,
+      "expected": {
+        "shapes": {
+          "circle-r50": {
+            "area_pt2": 7856.180831641268,
+            "bounds_pt": [
+              350.0,
+              150.0,
+              450.0,
+              250.0
+            ],
+            "inside_pt": [
+              [
+                400.0,
+                200.0
+              ]
+            ],
+            "length_pt": 314.2033396147709,
+            "outside_pt": [
+              [
+                449.0,
+                249.0
+              ]
+            ],
+            "true_circle": {
+              "center_pt": [
+                400.0,
+                200.0
+              ],
+              "max_radial_deviation_pt": 0.013627,
+              "radius_pt": 50.0
+            }
+          },
+          "ring-r60-r25": {
+            "area_pt2": 9348.855189653112,
+            "bounds_pt": [
+              140.0,
+              440.0,
+              260.0,
+              560.0
+            ],
+            "inside_pt": [
+              [
+                242.0,
+                500.0
+              ],
+              [
+                158.0,
+                500.0
+              ]
+            ],
+            "length_pt": 534.1456773451126,
+            "outside_pt": [
+              [
+                200.0,
+                500.0
+              ],
+              [
+                200.0,
+                520.0
+              ]
+            ]
+          },
+          "s-curve-open": {
+            "bounds_pt": [
+              300.0,
+              671.1324865405187,
+              500.0,
+              728.8675134594812
+            ],
+            "length_pt": 239.69826328233071,
+            "midpoint_pt": [
+              400.0,
+              700.0
+            ]
+          },
+          "square-same-direction-hole": {
+            "area_pt2": 10800.0,
+            "area_pt2_nonzero": 14400.0,
+            "bounds_pt": [
+              60.0,
+              620.0,
+              180.0,
+              740.0
+            ],
+            "inside_pt": [
+              [
+                70.0,
+                680.0
+              ]
+            ],
+            "inside_pt_nonzero": [
+              [
+                120.0,
+                680.0
+              ]
+            ],
+            "length_pt": 720.0,
+            "outside_pt": [
+              [
+                120.0,
+                680.0
+              ]
+            ]
+          }
+        },
+        "tolerance": "geometry_analytic"
+      },
+      "inputs": [],
+      "kind": "geometry",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "geometry/analytic-shapes.json",
+      "recipe": "analytic_shapes(): a four-cubic circle (k = 4(sqrt 2 - 1)/3) of radius 50 pt, a ring of radii 60 and 25 pt with opposite windings, a square with a same-direction square hole (fills under nonzero, a hole under evenodd) and an open cubic S-curve",
+      "sha256": "ded3b51fcb38cbd17e458cea659c46ebad4ed0604afde1ac0c25660718f02452"
+    },
+    "page.blank-a4": {
+      "bytes": 240,
+      "expected": {
+        "bleed_pt": 0.0,
+        "item_count": 0,
+        "margins_pt": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "outcome": "loads",
+        "size_mm": [
+          210,
+          297
+        ],
+        "size_pt": [
+          595.2755905511812,
+          841.8897637795277
+        ],
+        "tolerance": "geometry_analytic"
+      },
+      "inputs": [],
+      "kind": "page",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "pages/blank-a4.json",
+      "recipe": "blank_a4(): ISO A4 portrait, 210 x 297 mm at 72/25.4 pt per mm, no margins, no bleed, no guides, no items, a fixed page id",
+      "sha256": "0a31e51bdb5815a362d3188de5f901bfce84385687a6acadb9a34e5ad5cb7b23"
+    },
+    "page.malformed-duplicate-art-id": {
+      "bytes": 1348,
+      "expected": {
+        "art_id": "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f",
+        "defect": "duplicate_art_id",
+        "outcome": "refused",
+        "pointer": "/items/1/id"
+      },
+      "inputs": [],
+      "kind": "page",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "pages/malformed-duplicate-art-id.json",
+      "recipe": "malformed_duplicate_art_id(): an A4 page with two rectangles sharing one id",
+      "sha256": "2974c3af076a518f8ac4f5feb9e199205f060b491ff70540ee8346ac3283efac"
+    },
+    "page.malformed-negative-size": {
+      "bytes": 253,
+      "expected": {
+        "defect": "non_positive_size",
+        "outcome": "refused",
+        "pointer": "/size_pt/0"
+      },
+      "inputs": [],
+      "kind": "page",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "pages/malformed-negative-size.json",
+      "recipe": "malformed_negative_size(): blank A4 with a negative width",
+      "sha256": "5c81666498687fdfb046c3bcc8eb7224b201c9c7b56c70bfdb0ef2b3ce2dbab1"
+    },
+    "page.malformed-truncated": {
+      "bytes": 120,
+      "expected": {
+        "defect": "invalid_json",
+        "outcome": "refused"
+      },
+      "inputs": [],
+      "kind": "page",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "pages/malformed-truncated.json",
+      "recipe": "malformed_truncated(): the first half of the blank A4 bytes",
+      "sha256": "e1c2303c4169c87e727842c4376cc980cef05518286b9a5ee7790a453804f626"
+    },
+    "page.malformed-unknown-kind": {
+      "bytes": 752,
+      "expected": {
+        "defect": "unknown_art_kind",
+        "outcome": "refused",
+        "pointer": "/items/0/kind/type",
+        "value": "hexagon"
+      },
+      "inputs": [],
+      "kind": "page",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "pages/malformed-unknown-kind.json",
+      "recipe": "malformed_unknown_kind(): an A4 page with an item of the unknown kind hexagon",
+      "sha256": "7e225d8122913981cc857808f3ce505395e4178f697fd075ef404fd1de1d8671"
+    },
+    "recipe.two-frame-a2": {
+      "bytes": 2035,
+      "expected": {
+        "frame_count": 2,
+        "frames": [
+          {
+            "at_pt": [
+              42.51968503937008,
+              42.51968503937008
+            ],
+            "name": "Main map",
+            "scale_denominator": 15000000,
+            "size_pt": [
+              1105.5118110236222,
+              1275.5905511811025
+            ]
+          },
+          {
+            "at_pt": [
+              42.51968503937008,
+              1360.6299212598426
+            ],
+            "name": "Locator",
+            "scale_denominator": 300000000,
+            "size_pt": [
+              340.15748031496065,
+              255.1181102362205
+            ]
+          }
+        ],
+        "frames_independent": true,
+        "global_view_unchanged": true,
+        "outcome": "renders",
+        "page_size_pt": [
+          1190.5511811023623,
+          1683.7795275590554
+        ],
+        "qualified_after": "#844",
+        "tolerance": "geometry_analytic"
+      },
+      "inputs": [
+        {
+          "fetched_by": "testdata/fetch.sh",
+          "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+          "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+        }
+      ],
+      "kind": "recipe",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "recipes/two-frame-a2.json",
+      "recipe": "two_frame_a2(): open a blank Equal Earth project, import the fetched Natural Earth countries, add an A2 portrait page with 15 mm margins and 3 mm bleed, then a 390 x 450 mm main map at 1:15,000,000 and a 120 x 90 mm locator at 1:300,000,000",
+      "sha256": "07fdb7ba1feb26015a379039e31b72ae38006d690aa6d7bf360996543b2d502a"
+    }
+  },
+  "generator": "scripts/m5-fixtures.py",
+  "licence": "CC0-1.0 (synthetic)",
+  "pack": "m5-fixture-pack",
+  "pack_version": 1,
+  "tolerances": {
+    "color_delta_e2000": {
+      "bound": 1.0,
+      "method": "CIEDE2000 (kL = kC = kH = 1) between CIELAB values, the actual against the reference transform's (sRGB: Bradford-adapted D50, the ICC PCS)",
+      "unit": "ΔE00"
+    },
+    "effect_extent": {
+      "bound": 0.5,
+      "method": "measured effect extent minus the expected physical extent, in 300 dpi pixels (0.12 pt) at every resolution",
+      "unit": "px at 300 dpi"
+    },
+    "geometry_analytic": {
+      "bound": 0.01,
+      "method": "Euclidean distance from the analytic value (points, bounds edges, lengths; areas as the area difference over the outline length)",
+      "unit": "pt"
+    },
+    "geometry_derived": {
+      "bound": 0.05,
+      "method": "as geometry_analytic, for geometry computed by a boolean or an offset",
+      "unit": "pt"
+    },
+    "hard_edge_alpha": {
+      "bound": 2.0,
+      "method": "largest 8-bit alpha difference on pixels whose 3x3 neighbourhood in the reference is fully clear or fully opaque",
+      "unit": "/255"
+    },
+    "raster_dssim": {
+      "bound": 0.02,
+      "method": "carto_testkit::golden::dssim, worst 64x64 tile, the golden-image threshold",
+      "unit": "DSSIM"
+    },
+    "text_position": {
+      "bound": 0.1,
+      "method": "Euclidean distance between glyph origins",
+      "unit": "pt"
+    }
+  }
+}

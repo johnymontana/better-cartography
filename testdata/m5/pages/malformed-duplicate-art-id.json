@@ -1,0 +1,72 @@
+{
+  "bleed_pt": 0.0,
+  "guides": [],
+  "id": "0b5e1f0c-4a2d-4c6e-9f3a-5d1b2c3a4a05",
+  "items": [
+    {
+      "appearance": {
+        "fill": {
+          "color": "#cc3333",
+          "type": "solid"
+        },
+        "stroke": null
+      },
+      "id": "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f",
+      "kind": {
+        "corner": 0.0,
+        "h": 85.03937007874016,
+        "type": "rect",
+        "w": 141.73228346456693
+      },
+      "locked": false,
+      "name": "First",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        56.69291338582678,
+        56.69291338582678
+      ],
+      "visible": true
+    },
+    {
+      "appearance": {
+        "fill": {
+          "color": "#cc3333",
+          "type": "solid"
+        },
+        "stroke": null
+      },
+      "id": "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f",
+      "kind": {
+        "corner": 0.0,
+        "h": 85.03937007874016,
+        "type": "rect",
+        "w": 141.73228346456693
+      },
+      "locked": false,
+      "name": "Second",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        56.69291338582678,
+        170.07874015748033
+      ],
+      "visible": true
+    }
+  ],
+  "margins_pt": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "name": "Duplicate artwork id",
+  "size_pt": [
+    595.2755905511812,
+    841.8897637795277
+  ]
+}
