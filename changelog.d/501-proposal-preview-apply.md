@@ -1,1 +1,0 @@
-Stage one assistant proposal without changing the map, compare Before/After on the canvas, then explicitly Apply as one Undo step or Discard. Refuse changed bases and unsupported view/data-writing proposal steps. (#501)

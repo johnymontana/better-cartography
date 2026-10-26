@@ -1,1 +1,0 @@
-Terrain source verification now explains unreadable linked DEM inputs with a bounded cause and recovery step, while preserving the document, history and previously valid Final image on I/O failure. (#770)

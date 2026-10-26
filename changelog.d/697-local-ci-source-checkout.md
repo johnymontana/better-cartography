@@ -1,1 +1,0 @@
-Local CI serializes engine/vendor trains so scene benchmark checkouts cannot replace source beneath concurrent app builds or tests. Source inventories retain both sides of renames and NUL framing; app-only concurrency and the explicit serial override remain available.

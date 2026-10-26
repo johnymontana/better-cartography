@@ -1,1 +1,0 @@
-Find a place by name: the catalog's Area picker and View › Go to Place… (⇧⌘G) search Apple Maps on Enter, sending only the typed name, list candidates with type, region and extent, and plan for or frame the chosen place (one Undo step); offline shows "Place search unavailable offline". The CLI plans a typed place with `--area place --place-name --place-bounds`. (#56)

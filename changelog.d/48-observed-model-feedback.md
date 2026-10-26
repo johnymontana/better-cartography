@@ -1,1 +1,0 @@
-Keep ID reads callable, route explicit operations and ordered actions, preserve typed constraint records around flexible JSON values, and retain actual generation usage and verified-result feedback cases.

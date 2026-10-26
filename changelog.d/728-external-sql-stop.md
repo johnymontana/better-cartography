@@ -1,1 +1,0 @@
-- Stop interrupts external SQL reads on their own read-only connection while the map remains available for inspection and manual edits, preserving factual completion and document identity.

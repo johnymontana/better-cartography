@@ -1,1 +1,0 @@
-Define Beta 0.5, the controlled tester build due 2026-10-29, and the process rules that make it the only active milestone: no loop-filed issues, one reviewer, no per-issue evidence documents, an unattended merge queue (#733).

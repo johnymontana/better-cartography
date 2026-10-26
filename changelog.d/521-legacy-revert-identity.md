@@ -1,1 +1,0 @@
-- Opening a map saved before schema 5 marks it as needing a save, and Revert to Saved keeps its document id and moves its revision forward, so the Assistant transcript and revision checks survive the reload; `carto describe` reports `migrated_from_schema` (#521).

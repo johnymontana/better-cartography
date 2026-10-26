@@ -1,1 +1,0 @@
-Add to Map runs a reviewed catalog plan as one cancellable network job (`catalog.acquisition.run`, `Engine.catalog_acquisition_run`, `carto catalog add`): named stages with byte counts, a size cap, Cancel at any stage adding nothing, a stale plan refused, one Undo step and a source snapshot in the job result; only the loopback fixture provider runs in this build (#336).

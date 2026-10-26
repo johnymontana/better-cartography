@@ -1,1 +1,0 @@
-Report incomplete tokenizer, weight-index and vision-processor assets consistently in local provider preflight and Models, and reject image prompts before accounting or execution when the host does not declare vision. #522

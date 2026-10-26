@@ -1,1 +1,0 @@
-- Added: `Engine.invoke` takes an optional idempotency key and `carto capability invoke` accepts `--idempotency-key`, so a retried agent call reaches #497's job registry with the same retry key (#535).

@@ -1,1 +1,0 @@
-Protect a layer from the assistant from the sidebar, its context menu, the Style inspector or `carto layer --protect-from-assistant`: the assistant's edits to that layer stop at one focused question, Allow Once or Keep Protected (Escape only hides it); the protection is saved with the document, the user's own edits are unaffected, and reopening never resumes a pending change.

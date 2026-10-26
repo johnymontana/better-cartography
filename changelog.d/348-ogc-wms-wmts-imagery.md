@@ -1,1 +1,0 @@
-WMS 1.1.1/1.3.0 and WMTS 1.0.0 imagery in Connect a Service: each named layer is a raster dataset with its CRSs (axis order from PROJ), styles, formats, time/elevation and tile matrix sets; a plan picks them, the job stores the service image as one attributed raster layer (or a live link when the terms do not permit stored copies), one Undo step (#348).

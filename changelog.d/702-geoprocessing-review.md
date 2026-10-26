@@ -1,1 +1,0 @@
-- Add draft geoprocessing UX review, annotated workflow board and interactive fixture for #702, covering explicit buffer/clip/summary semantics, preserved sources, result review and recovery. No production behavior or milestone changes.

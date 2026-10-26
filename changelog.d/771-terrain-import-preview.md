@@ -1,1 +1,0 @@
-Admit controlled terrain editor candidates through the shared pure Command preparation path, preserving native previews on refusal or no-op; verify explicit URL-import denial performs no acquisition or network request. #771

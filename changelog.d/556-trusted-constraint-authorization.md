@@ -1,1 +1,0 @@
-- Trusted host requests can authorize explicit user constraints without a second approval sheet, using one-use leases bound to the exact request, user event, document and revision. Runner context synchronization uses private scopes that mint exact request leases; model provenance claims and context tool calls cannot borrow host authority (#556).

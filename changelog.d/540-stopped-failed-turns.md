@@ -1,1 +1,0 @@
-Chat keeps a stopped or failed turn visible after save, close and reopen: the prompt is recorded with the run and Stopped/Failed status rows are restored from the conversation store without resuming work; the five agent.* history operations stay not callable and name their live owner (#404). (#540)

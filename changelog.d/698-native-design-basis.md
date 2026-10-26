@@ -1,1 +1,0 @@
-Adopted a runnable native SwiftUI concept (design/native-v0.2) as the product design basis, with ten annotated boards, a native adoption plan sequenced by milestone and the owner's decisions D1–D6; the v0.1 HTML fixtures are superseded visually and their requirement IDs retained.

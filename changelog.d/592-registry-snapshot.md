@@ -1,2 +1,0 @@
-- Host admission reconciliation can read an authoritative own-registry snapshot without the engine lock or journal IO, matching granted requests by registry and job UUID rather than ambiguous labels (#592).
-- Export/import admission now preserves FIFO across delayed document callbacks, refuses new work at the pending limit, reconciles delayed grants against actual registry state, and bounds visible-render holds to one second without cancelling the canvas (#592).

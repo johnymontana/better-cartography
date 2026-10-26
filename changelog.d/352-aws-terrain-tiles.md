@@ -1,1 +1,0 @@
-AWS Terrain Tiles in the catalog: the card says "No fixed release" and gives the resolution per zoom, the plan counts the Terrarium tiles and bounds the bytes at z13 (or `--zoom`), and Add to Map adds one undoable, offline terrain layer with its source record (#352).

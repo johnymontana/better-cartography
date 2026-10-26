@@ -1,1 +1,0 @@
-Run the observed fast-feedback cases through the production eval bridge in CI with explicit mocks, real scoped approval/finish controls, five additional observed variants and a deterministic corpus 001 image oracle. Add private suite receipts and reproducible owner local-model runs without changing qualification or model limits. (#48)

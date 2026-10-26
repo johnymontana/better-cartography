@@ -1,1 +1,0 @@
-- Assistant Stop cancels in-flight local and approved remote terrain source inspections, retaining their native resources until the work returns.

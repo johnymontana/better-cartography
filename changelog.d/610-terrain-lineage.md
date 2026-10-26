@@ -1,1 +1,0 @@
-- Inspect complete stored contour and slope/aspect lineage through the shared manifest, with whole-value size/numeric refusals and no source acquisition; retain #506 export ownership and the separate controlled Terrain job gate.

@@ -1,1 +1,0 @@
-Connect catalog providers that need an API key: a native Connect sheet saves the key in the Keychain (the CLI uses `carto catalog connect` with a 0600 file), plans name the profile with the key hidden, the key is sent only to the provider's host, and an expired key ends the job as "sign-in required", separate from "throttled". (#338)
