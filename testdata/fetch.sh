@@ -7,6 +7,9 @@
 #   testdata/fetch.sh --tetons  # also the pinned 3DEP DEM tile (~51 MB) for
 #                             # tetons-fixture-pack@1; vectors are committed subsets. See
 #                             # docs/qa/tetons-fixture/README.md
+#   testdata/fetch.sh --m5    # also regenerate the M5 seed pack (testdata/m5, #839) and check
+#                             # that it reproduces every sha256 in its manifest; its recipe
+#                             # inputs are the Natural Earth 1:110 m files above
 #
 # Natural Earth is pinned (#546): the files come from one immutable natural-earth-vector
 # commit (REV below), and every requested file is checked against the committed record
@@ -40,6 +43,10 @@ fi
 TETONS=
 if [ "${1:-}" = "--tetons" ]; then
   TETONS=1
+fi
+M5=
+if [ "${1:-}" = "--m5" ]; then
+  M5=1
 fi
 
 die() {
@@ -103,4 +110,8 @@ echo "fixtures in $NE"
 if [ -n "$TETONS" ]; then
   echo "running: python3 testdata/tetons/fetch.py --fetch tetons-n44w111"
   python3 "$HERE/tetons/fetch.py" --fetch tetons-n44w111
+fi
+if [ -n "$M5" ]; then
+  echo "running: python3 scripts/m5-fixtures.py --check"
+  python3 "$HERE/../scripts/m5-fixtures.py" --check
 fi

@@ -1067,13 +1067,7 @@ fn byte_range(value: &str, length: usize) -> Option<Range<usize>> {
     (start < end && start < length).then_some(start..end)
 }
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
+pub(crate) use crate::m5::sha256_hex;
 
 #[cfg(test)]
 mod tests {

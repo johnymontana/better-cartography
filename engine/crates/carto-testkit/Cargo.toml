@@ -15,14 +15,16 @@ sql-probe = ["dep:duckdb"]
 # `cargo test --workspace` only because carto-data's dev-dependency enables the
 # feature (see the comment there); on its own, use
 # `cargo test -p carto-testkit --features catalog`.
-catalog = ["dep:sha2", "dep:serde", "dep:serde_json"]
+# The M5 fixture manifest (`m5`, #839) reads JSON and checks sha256 without a
+# feature, so its sha2/serde dependencies are not optional any more.
+catalog = []
 
 [dependencies]
 duckdb = { version = "1", features = ["vscalar"], optional = true }
 png = "0.18"
-serde = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
-sha2 = { version = "0.10", optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
 
 [dev-dependencies]
 tempfile = { workspace = true }

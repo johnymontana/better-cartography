@@ -1,0 +1,793 @@
+#!/usr/bin/env python3
+"""Generate the M5 seed fixture pack (testdata/m5, #839, #365 task 4).
+
+Small, synthetic, deterministic inputs for M5 illustration, layout and print
+tests. Every byte is generated here from literal values with the Python
+standard library only, so the pack is identical on every machine. JSON is
+written with sorted keys, two-space indentation and Python's shortest float
+repr, which Rust's serde_json reads back exactly.
+
+The expected result of each fixture (sizes, bounds, areas, lengths, refusal
+reasons and the sha256 of its bytes) is a literal in SPEC below and is never
+read back from the output. The generator checks its output against SPEC by an
+independent computation (Gauss-Legendre areas, Simpson lengths, derivative
+roots for bounds) and refuses to write or pass a check otherwise:
+regenerating cannot silently approve a change. Changing a fixture means
+changing its data and its SPEC entry together, in review.
+
+The real-file corpus #365 asks for (customer files, AI/EPS samples,
+commercial fonts) is the owner's decision D-3 and is not here. Fixtures that
+need fetched, uncommitted data name it under `inputs` with its pinned sha256;
+tests that use them skip with a reason when it is absent.
+
+Usage (from the repository root):
+
+    python3 scripts/m5-fixtures.py --check          # regenerate and compare with testdata/m5
+    python3 scripts/m5-fixtures.py --write          # write testdata/m5
+    python3 scripts/m5-fixtures.py --write --out D  # write into directory D
+    python3 scripts/m5-fixtures.py --print-hashes   # sha256 of each output, unchecked
+
+`testdata/fetch.sh --m5` runs --check after fetching the Natural Earth inputs.
+UPDATE_GOLDEN does not apply to this pack.
+"""
+import argparse
+import hashlib
+import json
+import math
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PACK_DIR = ROOT / "testdata" / "m5"
+NATURAL_EARTH_RECORD = ROOT / "testdata" / "natural-earth.sha256"
+GENERATOR = "scripts/m5-fixtures.py"
+LICENCE = "CC0-1.0 (synthetic)"
+PACK = "m5-fixture-pack"
+PACK_VERSION = 1
+SIZE_CAP = 64 * 1024
+# Files in the pack directory that are not generated outputs.
+HAND_WRITTEN = {"README.md"}
+
+PT_PER_MM = 72.0 / 25.4
+# The four-cubic circle constant, 4(sqrt(2) - 1)/3.
+KAPPA = 4.0 * (math.sqrt(2.0) - 1.0) / 3.0
+
+
+def mm(value):
+    return value * PT_PER_MM
+
+
+# --- The frozen tolerances (#839) ---------------------------------------------
+# The same values as carto_testkit::tolerance::Tolerance::bound; the Rust test
+# `manifest_tolerances_are_the_frozen_ones` holds the two together.
+
+TOLERANCES = {
+    "geometry_analytic": {
+        "bound": 0.01, "unit": "pt",
+        "method": "Euclidean distance from the analytic value (points, bounds edges, lengths; "
+                  "areas as the area difference over the outline length)",
+    },
+    "geometry_derived": {
+        "bound": 0.05, "unit": "pt",
+        "method": "as geometry_analytic, for geometry computed by a boolean or an offset",
+    },
+    "color_delta_e2000": {
+        "bound": 1.0, "unit": "ΔE00",
+        "method": "CIEDE2000 (kL = kC = kH = 1) between CIELAB values, the actual against the "
+                  "reference transform's (sRGB: Bradford-adapted D50, the ICC PCS)",
+    },
+    "raster_dssim": {
+        "bound": 0.02, "unit": "DSSIM",
+        "method": "carto_testkit::golden::dssim, worst 64x64 tile, the golden-image threshold",
+    },
+    "hard_edge_alpha": {
+        "bound": 2.0, "unit": "/255",
+        "method": "largest 8-bit alpha difference on pixels whose 3x3 neighbourhood in the "
+                  "reference is fully clear or fully opaque",
+    },
+    "text_position": {
+        "bound": 0.1, "unit": "pt",
+        "method": "Euclidean distance between glyph origins",
+    },
+    "effect_extent": {
+        "bound": 0.5, "unit": "px at 300 dpi",
+        "method": "measured effect extent minus the expected physical extent, in 300 dpi pixels "
+                  "(0.12 pt) at every resolution",
+    },
+}
+
+# --- Literal source data --------------------------------------------------------
+
+A4_MM = (210, 297)
+A2_MM = (420, 594)
+BLANK_A4_PAGE_ID = "0b5e1f0c-4a2d-4c6e-9f3a-5d1b2c3a4a04"
+DUPLICATE_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
+SECOND_ART_PAGE_ID = "0b5e1f0c-4a2d-4c6e-9f3a-5d1b2c3a4a05"
+UNKNOWN_KIND_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e60"
+NATURAL_EARTH_COUNTRIES = "ne_110m_admin_0_countries.geojson"
+NATURAL_EARTH_COUNTRIES_SHA256 = "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+
+
+def circle(cx, cy, r, reverse=False):
+    """Four cubics from (cx + r, cy), turning towards +y (clockwise on a
+    y-down page); `reverse` runs the other way round."""
+    k = KAPPA * r
+    segments = [
+        ((cx + r, cy), (cx + r, cy + k), (cx + k, cy + r), (cx, cy + r)),
+        ((cx, cy + r), (cx - k, cy + r), (cx - r, cy + k), (cx - r, cy)),
+        ((cx - r, cy), (cx - r, cy - k), (cx - k, cy - r), (cx, cy - r)),
+        ((cx, cy - r), (cx + k, cy - r), (cx + r, cy - k), (cx + r, cy)),
+    ]
+    if reverse:
+        segments = [tuple(reversed(s)) for s in reversed(segments)]
+    commands = [["M", *segments[0][0]]]
+    for s in segments:
+        commands.append(["C", *s[1], *s[2], *s[3]])
+    commands.append(["Z"])
+    return commands
+
+
+def square(x0, y0, x1, y1):
+    return [["M", x0, y0], ["L", x1, y0], ["L", x1, y1], ["L", x0, y1], ["Z"]]
+
+
+# Analytic shapes in page points (y down). Their expected values are in SPEC.
+SHAPES = [
+    {"id": "circle-r50", "fill_rule": "nonzero", "subpaths": [circle(400.0, 200.0, 50.0)]},
+    {"id": "ring-r60-r25", "fill_rule": "nonzero",
+     "subpaths": [circle(200.0, 500.0, 60.0), circle(200.0, 500.0, 25.0, reverse=True)]},
+    {"id": "square-same-direction-hole", "fill_rule": "evenodd",
+     "subpaths": [square(60.0, 620.0, 180.0, 740.0), square(90.0, 650.0, 150.0, 710.0)]},
+    {"id": "s-curve-open", "fill_rule": "nonzero",
+     "subpaths": [[["M", 300.0, 700.0], ["C", 350.0, 600.0, 450.0, 800.0, 500.0, 700.0]]]},
+]
+
+# Main map and locator of the A2 poster recipe, in millimetres from the trim
+# box's top-left corner.
+A2_MARGIN_MM = 15
+A2_BLEED_MM = 3
+FRAMES = [
+    {"name": "Main map", "at_mm": (15, 15), "size_mm": (390, 450),
+     "center_lonlat": (10.0, 50.0), "scale_denominator": 15000000},
+    {"name": "Locator", "at_mm": (15, 480), "size_mm": (120, 90),
+     "center_lonlat": (0.0, 0.0), "scale_denominator": 300000000},
+]
+
+# --- Writers --------------------------------------------------------------------
+
+
+def dumps(value):
+    return (json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def page(page_id, name, size_mm, items=(), margins_mm=0, bleed_mm=0):
+    """A page as `carto_core::art::Page` serializes it (schema 6, #837)."""
+    m = mm(margins_mm)
+    return {
+        "id": page_id,
+        "name": name,
+        "size_pt": [mm(size_mm[0]), mm(size_mm[1])],
+        "margins_pt": [m, m, m, m],
+        "bleed_pt": mm(bleed_mm),
+        "guides": [],
+        "items": list(items),
+    }
+
+
+def rect_node(art_id, name, at_mm, size_mm, kind=None):
+    """An ArtNode (#837): a rectangle placed by its transform."""
+    return {
+        "id": art_id,
+        "name": name,
+        "visible": True,
+        "locked": False,
+        "transform": [1.0, 0.0, 0.0, 1.0, mm(at_mm[0]), mm(at_mm[1])],
+        "appearance": {"fill": {"type": "solid", "color": "#cc3333"}, "stroke": None},
+        "kind": kind or {"type": "rect", "w": mm(size_mm[0]), "h": mm(size_mm[1]), "corner": 0.0},
+    }
+
+
+def blank_a4():
+    return dumps(page(BLANK_A4_PAGE_ID, "A4", A4_MM))
+
+
+def analytic_shapes():
+    return dumps({
+        "coordinates": "page points, y down, origin at the trim box's top-left corner",
+        "commands": "M x y | L x y | C x1 y1 x2 y2 x y | Z (carto_core::display_list::PathCmd)",
+        "shapes": SHAPES,
+    })
+
+
+def two_frame_a2():
+    margin = mm(A2_MARGIN_MM)
+    steps = [
+        {"op": "document.project.open_blank", "args": {"name": "Two frames", "crs": "EPSG:8857"}},
+        {"op": "data.vector.import", "args": {"path": "$input:countries", "name": "Countries"}},
+        {"op": "page.tree.add", "args": {
+            "name": "Poster", "size": "A2", "margins_pt": [margin] * 4, "bleed_pt": mm(A2_BLEED_MM)}},
+    ]
+    for frame in FRAMES:
+        steps.append({"op": "art.frame.create", "args": {
+            "page_id": "$page:1",
+            "name": frame["name"],
+            "at_pt": [mm(v) for v in frame["at_mm"]],
+            "size_pt": [mm(v) for v in frame["size_mm"]],
+            "center_lonlat": list(frame["center_lonlat"]),
+            "scale_denominator": frame["scale_denominator"],
+        }})
+    return dumps({
+        "recipe": "two-frame-a2",
+        "description": "An A2 portrait poster with a main map and a locator frame over the same "
+                       "Natural Earth countries layer, in Equal Earth (EPSG:8857).",
+        "inputs": {"countries": {
+            "path": f"testdata/natural-earth/{NATURAL_EARTH_COUNTRIES}",
+            "sha256": NATURAL_EARTH_COUNTRIES_SHA256,
+            "fetched_by": "testdata/fetch.sh",
+            "licence": "public domain (Natural Earth)",
+        }},
+        "placeholders": {"$input:<name>": "the absolute path of a fetched input",
+                         "$page:<n>": "the id of the recipe's n-th page (1-based)"},
+        "steps": steps,
+    })
+
+
+def malformed_negative_size():
+    p = page(BLANK_A4_PAGE_ID, "Negative width", A4_MM)
+    p["size_pt"][0] = -p["size_pt"][0]
+    return dumps(p)
+
+
+def malformed_duplicate_art_id():
+    items = [
+        rect_node(DUPLICATE_ART_ID, "First", (20, 20), (50, 30)),
+        rect_node(DUPLICATE_ART_ID, "Second", (20, 60), (50, 30)),
+    ]
+    return dumps(page(SECOND_ART_PAGE_ID, "Duplicate artwork id", A4_MM, items))
+
+
+def malformed_unknown_kind():
+    items = [rect_node(UNKNOWN_KIND_ART_ID, "Hexagon", (20, 20), (50, 30),
+                       kind={"type": "hexagon", "r": mm(25)})]
+    return dumps(page(SECOND_ART_PAGE_ID, "Unknown artwork kind", A4_MM, items))
+
+
+def malformed_truncated():
+    data = blank_a4()
+    return data[: len(data) // 2]
+
+
+def outputs():
+    """Every generated file, by pack-relative path."""
+    files = {
+        "pages/blank-a4.json": blank_a4(),
+        "geometry/analytic-shapes.json": analytic_shapes(),
+        "recipes/two-frame-a2.json": two_frame_a2(),
+        "pages/malformed-negative-size.json": malformed_negative_size(),
+        "pages/malformed-duplicate-art-id.json": malformed_duplicate_art_id(),
+        "pages/malformed-unknown-kind.json": malformed_unknown_kind(),
+        "pages/malformed-truncated.json": malformed_truncated(),
+    }
+    return dict(sorted(files.items()))
+
+
+# --- SPEC: what each fixture must be, as literals ----------------------------------
+
+REFUSED = "refused"
+
+SPEC = {
+    "page.blank-a4": {
+        "path": "pages/blank-a4.json",
+        "kind": "page",
+        "recipe": "blank_a4(): ISO A4 portrait, 210 x 297 mm at 72/25.4 pt per mm, no margins, "
+                  "no bleed, no guides, no items, a fixed page id",
+        "sha256": "0a31e51bdb5815a362d3188de5f901bfce84385687a6acadb9a34e5ad5cb7b23",
+        "inputs": [],
+        "expected": {
+            "outcome": "loads",
+            "size_mm": [210, 297],
+            "size_pt": [595.2755905511812, 841.8897637795277],
+            "margins_pt": [0.0, 0.0, 0.0, 0.0],
+            "bleed_pt": 0.0,
+            "item_count": 0,
+            "tolerance": "geometry_analytic",
+        },
+    },
+    "geometry.analytic-shapes": {
+        "path": "geometry/analytic-shapes.json",
+        "kind": "geometry",
+        "recipe": "analytic_shapes(): a four-cubic circle (k = 4(sqrt 2 - 1)/3) of radius 50 pt, "
+                  "a ring of radii 60 and 25 pt with opposite windings, a square with a "
+                  "same-direction square hole (fills under nonzero, a hole under evenodd) and an "
+                  "open cubic S-curve",
+        "sha256": "ded3b51fcb38cbd17e458cea659c46ebad4ed0604afde1ac0c25660718f02452",
+        "inputs": [],
+        "expected": {
+            "tolerance": "geometry_analytic",
+            "shapes": {
+                "circle-r50": {
+                    "bounds_pt": [350.0, 150.0, 450.0, 250.0],
+                    # 4 r^2 (1/2 + 3k/5 - 3k^2/20), the exact area of the four cubics.
+                    "area_pt2": 7856.180831641268,
+                    "length_pt": 314.2033396147709,
+                    "inside_pt": [[400.0, 200.0]],
+                    "outside_pt": [[449.0, 249.0]],
+                    # Against the true circle of radius 50: 2.7253e-4 r. Inside
+                    # geometry_derived, outside geometry_analytic; compare with the
+                    # cubics' own analytic values, not with the circle.
+                    "true_circle": {"center_pt": [400.0, 200.0], "radius_pt": 50.0,
+                                    "max_radial_deviation_pt": 0.013627},
+                },
+                "ring-r60-r25": {
+                    "bounds_pt": [140.0, 440.0, 260.0, 560.0],
+                    "area_pt2": 9348.855189653112,
+                    "length_pt": 534.1456773451126,
+                    "inside_pt": [[242.0, 500.0], [158.0, 500.0]],
+                    "outside_pt": [[200.0, 500.0], [200.0, 520.0]],
+                },
+                "square-same-direction-hole": {
+                    "bounds_pt": [60.0, 620.0, 180.0, 740.0],
+                    "area_pt2": 10800.0,
+                    "area_pt2_nonzero": 14400.0,
+                    "length_pt": 720.0,
+                    "inside_pt": [[70.0, 680.0]],
+                    "outside_pt": [[120.0, 680.0]],
+                    "inside_pt_nonzero": [[120.0, 680.0]],
+                },
+                "s-curve-open": {
+                    # y extremes at t = (3 -+ sqrt 3)/6: 700 -+ 50/sqrt 3.
+                    "bounds_pt": [300.0, 671.1324865405187, 500.0, 728.8675134594812],
+                    "length_pt": 239.69826328233071,
+                    "midpoint_pt": [400.0, 700.0],
+                },
+            },
+        },
+    },
+    "recipe.two-frame-a2": {
+        "path": "recipes/two-frame-a2.json",
+        "kind": "recipe",
+        "recipe": "two_frame_a2(): open a blank Equal Earth project, import the fetched Natural "
+                  "Earth countries, add an A2 portrait page with 15 mm margins and 3 mm bleed, "
+                  "then a 390 x 450 mm main map at 1:15,000,000 and a 120 x 90 mm locator at "
+                  "1:300,000,000",
+        "sha256": "07fdb7ba1feb26015a379039e31b72ae38006d690aa6d7bf360996543b2d502a",
+        "inputs": [{
+            "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+            "sha256": NATURAL_EARTH_COUNTRIES_SHA256,
+            "fetched_by": "testdata/fetch.sh",
+        }],
+        "expected": {
+            "outcome": "renders",
+            "page_size_pt": [1190.5511811023623, 1683.7795275590554],
+            "frame_count": 2,
+            "frames": [
+                {"name": "Main map", "at_pt": [42.51968503937008, 42.51968503937008],
+                 "size_pt": [1105.5118110236222, 1275.5905511811025],
+                 "scale_denominator": 15000000},
+                {"name": "Locator", "at_pt": [42.51968503937008, 1360.6299212598426],
+                 "size_pt": [340.15748031496065, 255.1181102362205],
+                 "scale_denominator": 300000000},
+            ],
+            "frames_independent": True,
+            "global_view_unchanged": True,
+            "tolerance": "geometry_analytic",
+            # Map frames are #844; until a row for each step exists the recipe
+            # reports unqualified rather than passing.
+            "qualified_after": "#844",
+        },
+    },
+    "page.malformed-negative-size": {
+        "path": "pages/malformed-negative-size.json",
+        "kind": "page",
+        "recipe": "malformed_negative_size(): blank A4 with a negative width",
+        "sha256": "5c81666498687fdfb046c3bcc8eb7224b201c9c7b56c70bfdb0ef2b3ce2dbab1",
+        "inputs": [],
+        "expected": {"outcome": REFUSED, "defect": "non_positive_size", "pointer": "/size_pt/0"},
+    },
+    "page.malformed-duplicate-art-id": {
+        "path": "pages/malformed-duplicate-art-id.json",
+        "kind": "page",
+        "recipe": "malformed_duplicate_art_id(): an A4 page with two rectangles sharing one id",
+        "sha256": "2974c3af076a518f8ac4f5feb9e199205f060b491ff70540ee8346ac3283efac",
+        "inputs": [],
+        "expected": {"outcome": REFUSED, "defect": "duplicate_art_id", "pointer": "/items/1/id",
+                     "art_id": DUPLICATE_ART_ID},
+    },
+    "page.malformed-unknown-kind": {
+        "path": "pages/malformed-unknown-kind.json",
+        "kind": "page",
+        "recipe": "malformed_unknown_kind(): an A4 page with an item of the unknown kind hexagon",
+        "sha256": "7e225d8122913981cc857808f3ce505395e4178f697fd075ef404fd1de1d8671",
+        "inputs": [],
+        "expected": {"outcome": REFUSED, "defect": "unknown_art_kind",
+                     "pointer": "/items/0/kind/type", "value": "hexagon"},
+    },
+    "page.malformed-truncated": {
+        "path": "pages/malformed-truncated.json",
+        "kind": "page",
+        "recipe": "malformed_truncated(): the first half of the blank A4 bytes",
+        "sha256": "e1c2303c4169c87e727842c4376cc980cef05518286b9a5ee7790a453804f626",
+        "inputs": [],
+        "expected": {"outcome": REFUSED, "defect": "invalid_json"},
+    },
+}
+
+KINDS = {"page", "geometry", "recipe"}
+
+# --- Self-checks: generated bytes against SPEC ------------------------------------
+
+
+class SpecMismatch(ValueError):
+    pass
+
+
+def require(condition, name, message):
+    if not condition:
+        raise SpecMismatch(f"{name}: {message}")
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def close(a, b, eps=1e-9):
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(close(x, y, eps) for x, y in zip(a, b))
+    return abs(a - b) <= eps
+
+
+def segments(subpath):
+    """Cubic segments (lines as degenerate cubics) of one subpath, closed."""
+    out, start, at = [], None, None
+    for command in subpath:
+        op, values = command[0], command[1:]
+        if op == "M":
+            start = at = (values[0], values[1])
+        elif op == "L":
+            end = (values[0], values[1])
+            out.append((at, at, end, end))
+            at = end
+        elif op == "C":
+            p1, p2, end = (values[0], values[1]), (values[2], values[3]), (values[4], values[5])
+            out.append((at, p1, p2, end))
+            at = end
+        elif op == "Z":
+            if at != start:
+                out.append((at, at, start, start))
+            at = start
+    return out
+
+
+def point_at(s, t):
+    m = 1 - t
+    w = (m * m * m, 3 * m * m * t, 3 * m * t * t, t * t * t)
+    return tuple(sum(w[j] * s[j][c] for j in range(4)) for c in range(2))
+
+
+def velocity(s, t):
+    m = 1 - t
+    return tuple(3 * (m * m * (s[1][c] - s[0][c]) + 2 * m * t * (s[2][c] - s[1][c])
+                      + t * t * (s[3][c] - s[2][c])) for c in range(2))
+
+
+def signed_area(subpath):
+    """1/2 the integral of x dy - y dx: Gauss-Legendre with three nodes is
+    exact for a cubic's degree-5 integrand."""
+    nodes = ((-math.sqrt(0.6), 5 / 9), (0.0, 8 / 9), (math.sqrt(0.6), 5 / 9))
+    total = 0.0
+    for s in segments(subpath):
+        for x, w in nodes:
+            t = (x + 1) / 2
+            p, v = point_at(s, t), velocity(s, t)
+            total += w * (p[0] * v[1] - p[1] * v[0]) / 4
+    return total
+
+
+def length(subpath, n=20000):
+    total = 0.0
+    for s in segments(subpath):
+        h = 1 / n
+        acc = 0.0
+        for i in range(n + 1):
+            weight = 1 if i in (0, n) else (4 if i % 2 else 2)
+            acc += weight * math.hypot(*velocity(s, i * h))
+        total += acc * h / 3
+    return total
+
+
+def bounds(subpaths):
+    xs, ys = [], []
+    for subpath in subpaths:
+        for s in segments(subpath):
+            ts = [0.0, 1.0]
+            for c in range(2):
+                a = -s[0][c] + 3 * s[1][c] - 3 * s[2][c] + s[3][c]
+                b = 2 * (s[0][c] - 2 * s[1][c] + s[2][c])
+                d = s[1][c] - s[0][c]
+                if abs(a) > 1e-12:
+                    disc = b * b - 4 * a * d
+                    if disc >= 0:
+                        ts += [(-b + sign * math.sqrt(disc)) / (2 * a) for sign in (1, -1)]
+                elif abs(b) > 1e-12:
+                    ts.append(-d / b)
+            for t in ts:
+                if 0 <= t <= 1:
+                    x, y = point_at(s, t)
+                    xs.append(x)
+                    ys.append(y)
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def winding(subpath, p, steps=4000):
+    """Winding number of a closed subpath around p, by summed angles."""
+    total = 0.0
+    for s in segments(subpath):
+        prev = point_at(s, 0.0)
+        for i in range(1, steps + 1):
+            cur = point_at(s, i / steps)
+            a0 = math.atan2(prev[1] - p[1], prev[0] - p[0])
+            a1 = math.atan2(cur[1] - p[1], cur[0] - p[0])
+            d = a1 - a0
+            while d > math.pi:
+                d -= 2 * math.pi
+            while d < -math.pi:
+                d += 2 * math.pi
+            total += d
+            prev = cur
+    return round(total / (2 * math.pi))
+
+
+def nested_area(subpaths, rule):
+    """Filled area of an outer outline and holes nested directly inside it
+    (the only arrangement these fixtures use): each hole is subtracted when
+    the winding inside it does not fill under `rule`."""
+    areas = [signed_area(sp) for sp in subpaths]
+    outer = areas[0]
+    total = abs(outer)
+    for inner in areas[1:]:
+        inside = (1 if outer > 0 else -1) + (1 if inner > 0 else -1)
+        fills = inside != 0 if rule == "nonzero" else inside % 2 == 1
+        if not fills:
+            total -= abs(inner)
+    return total
+
+
+def filled(shape, p, rule):
+    w = [winding(sp, p) for sp in shape["subpaths"]]
+    return sum(w) != 0 if rule == "nonzero" else sum(abs(x) for x in w) % 2 == 1
+
+
+def check_shapes(name, data, expected):
+    doc = json.loads(data)
+    shapes = {s["id"]: s for s in doc["shapes"]}
+    require(sorted(shapes) == sorted(expected["shapes"]), name, "shape ids")
+    for sid, want in expected["shapes"].items():
+        shape = shapes[sid]
+        where = f"{name} {sid}"
+        require(close(bounds(shape["subpaths"]), want["bounds_pt"]), where,
+                f"bounds {bounds(shape['subpaths'])}")
+        got = sum(length(sp) for sp in shape["subpaths"])
+        require(close(got, want["length_pt"], 1e-7), where, f"length {got!r}")
+        closed = all(sp[-1] == ["Z"] for sp in shape["subpaths"])
+        if "area_pt2" in want:
+            require(closed, where, "an area needs closed subpaths")
+            rule = shape["fill_rule"]
+            got = nested_area(shape["subpaths"], rule)
+            require(close(got, want["area_pt2"], 1e-7), where, f"area {got!r}")
+            if "area_pt2_nonzero" in want:
+                got = nested_area(shape["subpaths"], "nonzero")
+                require(close(got, want["area_pt2_nonzero"], 1e-7), where, f"nonzero area {got!r}")
+            for p in want.get("inside_pt", []):
+                require(filled(shape, p, rule), where, f"{p} is filled under {rule}")
+            for p in want.get("outside_pt", []):
+                require(not filled(shape, p, rule), where, f"{p} is not filled under {rule}")
+            for p in want.get("inside_pt_nonzero", []):
+                require(filled(shape, p, "nonzero"), where, f"{p} is filled under nonzero")
+        if "midpoint_pt" in want:
+            s = segments(shape["subpaths"][0])[0]
+            require(close(point_at(s, 0.5), want["midpoint_pt"]), where, "midpoint")
+        if "true_circle" in want:
+            c = want["true_circle"]
+            worst = 0.0
+            for s in segments(shape["subpaths"][0]):
+                for i in range(1001):
+                    x, y = point_at(s, i / 1000)
+                    r = math.hypot(x - c["center_pt"][0], y - c["center_pt"][1])
+                    worst = max(worst, abs(r - c["radius_pt"]))
+            require(close(worst, c["max_radial_deviation_pt"], 1e-6), where,
+                    f"radial deviation {worst!r}")
+
+
+def check_page(name, data, expected):
+    if expected["outcome"] == REFUSED and expected["defect"] == "invalid_json":
+        try:
+            json.loads(data)
+        except ValueError:
+            return
+        raise SpecMismatch(f"{name}: parses, but SPEC says invalid JSON")
+    doc = json.loads(data)
+    for key in ("id", "name", "size_pt", "margins_pt", "bleed_pt", "guides", "items"):
+        require(key in doc, name, f"no {key}")
+    if expected["outcome"] == "loads":
+        require(close(doc["size_pt"], [mm(v) for v in expected["size_mm"]]), name, "size from mm")
+        require(doc["size_pt"] == expected["size_pt"], name, f"size_pt {doc['size_pt']}")
+        require(doc["margins_pt"] == expected["margins_pt"], name, "margins")
+        require(doc["bleed_pt"] == expected["bleed_pt"], name, "bleed")
+        require(len(doc["items"]) == expected["item_count"], name, "item count")
+        return
+    defect = expected["defect"]
+    if defect == "non_positive_size":
+        require(doc["size_pt"][0] <= 0 and doc["size_pt"][1] > 0, name, "only the width is bad")
+    elif defect == "duplicate_art_id":
+        ids = [item["id"] for item in doc["items"]]
+        require(ids.count(expected["art_id"]) == 2 and len(ids) == 2, name, "one duplicated id")
+    elif defect == "unknown_art_kind":
+        require(doc["items"][0]["kind"]["type"] == expected["value"], name, "kind")
+    else:
+        raise SpecMismatch(f"{name}: unknown defect {defect}")
+
+
+def natural_earth_pins():
+    record = NATURAL_EARTH_RECORD.read_text().split()
+    return dict(zip(record[1::2], record[0::2]))
+
+
+def check_inputs(name, inputs):
+    """Every fetched input is pinned by testdata/natural-earth.sha256."""
+    pinned = natural_earth_pins()
+    for entry in inputs:
+        file = entry["path"].rsplit("/", 1)[-1]
+        require(entry["path"].startswith("testdata/natural-earth/"), name,
+                f"input {entry['path']} is not a fetched Natural Earth file")
+        require(pinned.get(file) == entry["sha256"], name,
+                f"input {entry['path']} sha256 is not the testdata/natural-earth.sha256 pin")
+
+
+def check_recipe(name, data, expected, inputs):
+    doc = json.loads(data)
+    pages = [s for s in doc["steps"] if s["op"] == "page.tree.add"]
+    frames = [s["args"] for s in doc["steps"] if s["op"] == "art.frame.create"]
+    require(len(pages) == 1 and pages[0]["args"]["size"] == "A2", name, "one A2 page")
+    require(close([mm(v) for v in A2_MM], expected["page_size_pt"]), name, "A2 in points")
+    require(len(frames) == expected["frame_count"], name, "frame count")
+    for got, want in zip(frames, expected["frames"]):
+        for key in ("name", "at_pt", "size_pt", "scale_denominator"):
+            require(got[key] == want[key], name, f"{want['name']} {key} {got[key]}")
+        x, y = got["at_pt"]
+        w, h = got["size_pt"]
+        size = expected["page_size_pt"]
+        margin = mm(A2_MARGIN_MM)
+        require(x >= margin - 1e-9 and y >= margin - 1e-9 and x + w <= size[0] - margin + 1e-9
+                and y + h <= size[1] - margin + 1e-9, name, f"{want['name']} inside the margins")
+    a, b = frames[0], frames[1]
+    require(b["at_pt"][1] >= a["at_pt"][1] + a["size_pt"][1], name, "frames do not overlap")
+    check_inputs(name, list(doc["inputs"].values()))
+    listed = sorted((e["path"], e["sha256"]) for e in doc["inputs"].values())
+    require(listed == sorted((e["path"], e["sha256"]) for e in inputs), name,
+            "the recipe's inputs and SPEC's inputs differ")
+
+
+def verify(files, check_hashes=True):
+    """Raise SpecMismatch unless every output matches its SPEC entry."""
+    by_path = {spec["path"]: fid for fid, spec in SPEC.items()}
+    require(sorted(files) == sorted(by_path), "pack", "outputs and SPEC name the same files")
+    for path, data in files.items():
+        fid = by_path[path]
+        spec = SPEC[fid]
+        require(spec["kind"] in KINDS, fid, f"kind {spec['kind']}")
+        require(fid.split(".", 1)[0] == spec["kind"], fid, "id starts with its kind")
+        require(spec["recipe"].strip(), fid, "a recipe")
+        tolerance = spec["expected"].get("tolerance")
+        require(tolerance is None or tolerance in TOLERANCES, fid, f"tolerance {tolerance}")
+        if spec["kind"] == "geometry":
+            check_shapes(fid, data, spec["expected"])
+        elif spec["kind"] == "page":
+            check_page(fid, data, spec["expected"])
+        else:
+            check_recipe(fid, data, spec["expected"], spec["inputs"])
+        check_inputs(fid, spec["inputs"])
+        if check_hashes:
+            require(spec["sha256"] == sha256(data), fid,
+                    f"bytes (sha256 {sha256(data)}) differ from SPEC's sha256; review the "
+                    "change and update SPEC deliberately")
+    total = sum(len(d) for d in files.values())
+    require(total < SIZE_CAP, "pack", f"{total} bytes exceeds {SIZE_CAP}")
+
+
+def manifest(files):
+    by_path = {spec["path"]: fid for fid, spec in SPEC.items()}
+    fixtures = {}
+    for path, data in files.items():
+        fid = by_path[path]
+        spec = SPEC[fid]
+        fixtures[fid] = {
+            "path": path,
+            "kind": spec["kind"],
+            "recipe": spec["recipe"],
+            "licence": LICENCE,
+            "bytes": len(data),
+            "sha256": sha256(data),
+            "inputs": spec["inputs"],
+            "expected": spec["expected"],
+        }
+    return dumps({
+        "pack": PACK,
+        "pack_version": PACK_VERSION,
+        "generator": GENERATOR,
+        "licence": LICENCE,
+        "corpus": "synthetic seed fixtures only; the permissioned real-file corpus of #365 is "
+                  "owner decision D-3 and is never committed here",
+        "tolerances": TOLERANCES,
+        "fixtures": fixtures,
+    })
+
+
+def generate(check_hashes=True):
+    """Every file of the pack (outputs plus manifest.json), verified."""
+    files = outputs()
+    verify(files, check_hashes)
+    return {**files, "manifest.json": manifest(files)}
+
+
+def check(directory):
+    """Differences between `directory` and freshly generated bytes."""
+    problems = []
+    expected = generate()
+    for name, data in expected.items():
+        path = directory / name
+        if not path.is_file():
+            problems.append(f"missing {name}")
+        elif path.read_bytes() != data:
+            problems.append(f"differs {name} (sha256 {sha256(path.read_bytes())}, "
+                            f"generated {sha256(data)})")
+    allowed = set(expected) | HAND_WRITTEN
+    for path in sorted(directory.rglob("*")):
+        if path.is_file() and path.relative_to(directory).as_posix() not in allowed:
+            problems.append(f"unexpected {path.relative_to(directory).as_posix()}")
+    for name in HAND_WRITTEN:
+        if not (directory / name).is_file():
+            problems.append(f"missing {name}")
+    return problems
+
+
+def write(directory):
+    for name, data in generate().items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true", help="compare with the pack directory")
+    mode.add_argument("--write", action="store_true", help="write the pack directory")
+    mode.add_argument("--print-hashes", action="store_true",
+                      help="print each output's sha256 without checking SPEC hashes")
+    parser.add_argument("--out", type=Path, default=PACK_DIR, help="pack directory")
+    args = parser.parse_args(argv)
+    try:
+        if args.print_hashes:
+            files = outputs()
+            verify(files, check_hashes=False)
+            by_path = {spec["path"]: fid for fid, spec in SPEC.items()}
+            for name, data in files.items():
+                print(f"{sha256(data)}  {by_path[name]}  {name}")
+            return 0
+        if args.write:
+            write(args.out)
+            print(f"wrote {len(SPEC)} fixtures and manifest.json to {args.out}")
+            return 0
+        problems = check(args.out)
+    except SpecMismatch as error:
+        print(f"m5 fixtures: {error}", file=sys.stderr)
+        return 1
+    for problem in problems:
+        print(f"m5 fixtures: {problem}", file=sys.stderr)
+    if not problems:
+        print(f"m5 fixtures: {len(SPEC)} fixtures reproduce their manifest sha256 in {args.out}")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
