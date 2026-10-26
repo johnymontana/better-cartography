@@ -32,7 +32,8 @@ struct DocumentReadErrorTests {
         #expect(failure.code == CocoaError.fileReadUnknown.rawValue)
         let reason = try #require(failure.localizedRecoverySuggestion)
         #expect(reason.contains("unsupported project schema version 999"))
-        #expect(reason.contains("supported versions are 1–5"))
+        // The upper bound is the engine's SCHEMA_VERSION; a schema bump must not break this test.
+        #expect(reason.contains("supported versions are 1–"))
         #expect(failure.localizedFailureReason == nil)
         #expect(failure.userInfo[NSUnderlyingErrorKey] is EngineError)
 

@@ -1,0 +1,186 @@
+//! Pages and their artwork through the FFI (#837), as JSON text: each
+//! string is the `carto_session` type serialized exactly
+//! (`schemas/art.schema.json`), as `carto page|art --json` prints it, so
+//! Swift decodes it with Codable types and composes no text of its own.
+//! The Layout workspace (#841) reads and edits pages through these.
+
+use carto_session::{ArtPatch, PagePatch, PageSpec, RectSpec, SessionError};
+
+use crate::{Engine, EngineError};
+
+fn failed(e: serde_json::Error) -> EngineError {
+    EngineError::from(SessionError::from(e))
+}
+
+/// `value` as JSON text.
+macro_rules! to_json {
+    ($value:expr) => {
+        serde_json::to_string(&$value).map_err(failed)
+    };
+}
+
+/// `text` read as `$ty`.
+macro_rules! from_json {
+    ($text:expr, $ty:ty) => {
+        serde_json::from_str::<$ty>(&$text).map_err(failed)
+    };
+}
+
+#[uniffi::export]
+impl Engine {
+    /// The pages as a JSON array of `PageSummary`, in page order.
+    pub fn page_list(&self) -> String {
+        self.with_infallible(|s| serde_json::to_string(&s.page_list()))
+            .unwrap_or_else(|_| "[]".into())
+    }
+
+    /// Add a page from a `PageSpec` JSON object, as one undo step; its
+    /// `PageSummary` as JSON.
+    pub fn page_add(&self, spec_json: String) -> Result<String, EngineError> {
+        let spec = from_json!(spec_json, PageSpec)?;
+        to_json!(self.with(|s| s.add_page(spec))?)
+    }
+
+    /// Change a page's setup from a `PagePatch` JSON object, as one undo
+    /// step; `false` when nothing changes.
+    pub fn page_set(&self, page_id: String, patch_json: String) -> Result<bool, EngineError> {
+        let patch = from_json!(patch_json, PagePatch)?;
+        self.with(|s| s.set_page(&page_id, patch))
+    }
+
+    /// Remove a page and its artwork, as one undo step.
+    pub fn page_remove(&self, page_id: String) -> Result<(), EngineError> {
+        self.with(|s| s.remove_page(&page_id))
+    }
+
+    /// The artwork of one page, or of every page when `page_id` is `None`,
+    /// as a JSON array of `ArtRecord`.
+    pub fn art_list(&self, page_id: Option<String>) -> Result<String, EngineError> {
+        to_json!(self.with(|s| s.art_list(page_id.as_deref()))?)
+    }
+
+    /// One node's `ArtRecord` as JSON.
+    pub fn art_get(&self, art_id: String) -> Result<String, EngineError> {
+        to_json!(self.with(|s| s.art_get(&art_id))?)
+    }
+
+    /// Put a rectangle from a `RectSpec` JSON object on a page, as one undo
+    /// step; its `ArtRecord` as JSON.
+    pub fn art_add_rect(&self, page_id: String, spec_json: String) -> Result<String, EngineError> {
+        let spec = from_json!(spec_json, RectSpec)?;
+        to_json!(self.with(|s| s.add_rect(&page_id, spec))?)
+    }
+
+    /// Edit a node from an `ArtPatch` JSON object (`"fill": null` removes
+    /// the fill), as one undo step; `false` when nothing changes. Refused
+    /// for a locked node.
+    pub fn art_set(&self, art_id: String, patch_json: String) -> Result<bool, EngineError> {
+        let patch = from_json!(patch_json, ArtPatch)?;
+        self.with(|s| s.set_art(&art_id, patch))
+    }
+
+    /// Lock or unlock a node, as one undo step; `false` when unchanged.
+    pub fn art_set_locked(&self, art_id: String, locked: bool) -> Result<bool, EngineError> {
+        self.with(|s| s.set_art_locked(&art_id, locked))
+    }
+
+    /// Remove nodes as one undo step; how many were removed.
+    pub fn art_remove(&self, art_ids: Vec<String>) -> Result<u32, EngineError> {
+        self.with(|s| {
+            let ids: Vec<&str> = art_ids.iter().map(String::as_str).collect();
+            s.remove_art(&ids)
+                .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::{Value, json};
+
+    use crate::{ChangeEvent, ChangeFacet, ChangeObserver, Engine};
+
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<ChangeEvent>>);
+
+    impl ChangeObserver for Recorder {
+        fn document_changed(&self, event: ChangeEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+
+    #[test]
+    fn pages_and_rects_round_trip_engine_json_and_report_the_page_facet() {
+        let engine = Engine::new();
+        let recorder = Arc::new(Recorder::default());
+        engine.set_change_observer(Some(recorder.clone()));
+        assert_eq!(engine.page_list(), "[]");
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"size_pt": [595.0, 842.0], "name": "Sheet"}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let page_id = page["id"].as_str().unwrap().to_string();
+        assert_eq!(page["item_count"], 0);
+        let list: Value = serde_json::from_str(&engine.page_list()).unwrap();
+        assert_eq!(list, json!([page]));
+        let record: Value = serde_json::from_str(
+            &engine
+                .art_add_rect(
+                    page_id.clone(),
+                    json!({"at_pt": [10.0, 20.0], "size_pt": [30.0, 40.0], "fill": "#c33"})
+                        .to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let art = record["node"]["id"].as_str().unwrap().to_string();
+        assert_eq!(record["node"]["appearance"]["fill"]["color"], "#cc3333");
+        assert_eq!(
+            serde_json::from_str::<Value>(&engine.art_get(art.clone()).unwrap()).unwrap(),
+            record
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&engine.art_list(Some(page_id.clone())).unwrap())
+                .unwrap(),
+            json!([record])
+        );
+        assert!(
+            engine
+                .art_set(art.clone(), json!({"fill": null}).to_string())
+                .unwrap()
+        );
+        let edited: Value = serde_json::from_str(&engine.art_get(art.clone()).unwrap()).unwrap();
+        assert_eq!(edited["node"]["appearance"]["fill"], Value::Null);
+        assert!(
+            engine
+                .page_set(page_id.clone(), json!({"bleed_pt": 9.0}).to_string())
+                .unwrap()
+        );
+        assert!(engine.art_set_locked(art.clone(), true).unwrap());
+        assert!(
+            engine
+                .art_set(art.clone(), json!({"visible": false}).to_string())
+                .is_err()
+        );
+        assert!(engine.art_remove(vec![art.clone()]).is_err());
+        assert!(engine.art_set_locked(art.clone(), false).unwrap());
+        assert_eq!(engine.art_remove(vec![art.clone(), art]).unwrap(), 1);
+        engine.page_remove(page_id).unwrap();
+        assert_eq!(engine.page_list(), "[]");
+        // Malformed JSON is an error, not a panic.
+        assert!(engine.page_add("{".into()).is_err());
+        assert!(engine.page_add(json!({"size": "A4"}).to_string()).is_err());
+        let events = recorder.0.lock().unwrap();
+        // Page, rect, fill, setup, lock, unlock, remove art, remove page.
+        assert_eq!(events.len(), 8, "one event per commit, none for a refusal");
+        assert!(
+            events
+                .iter()
+                .all(|e| e.document == [ChangeFacet::Page] && e.layers.is_empty())
+        );
+    }
+}

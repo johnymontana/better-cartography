@@ -257,6 +257,16 @@
           "description": "The data catalog (#51): search, describe and plan acquisitions.",
           "type": "string",
           "const": "catalog"
+        },
+        {
+          "description": "Pages: their setup and order (#837).",
+          "type": "string",
+          "const": "page"
+        },
+        {
+          "description": "Artwork on pages (#837).",
+          "type": "string",
+          "const": "art"
         }
       ]
     },
@@ -896,7 +906,7 @@
           "const": "database"
         },
         {
-          "description": "The target layer, and every group it is in, is unlocked.",
+          "description": "The target layer, and every group it is in, is unlocked; or the\ntarget artwork node (and every node on a page being removed) is\nunlocked (#837).",
           "type": "string",
           "const": "unlocked"
         },

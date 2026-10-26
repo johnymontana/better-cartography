@@ -1,0 +1,267 @@
+//! #837's acceptance through the real binary: a blank document gets an A4
+//! page and a rectangle from the CLI, `art list --json` after reopening
+//! shows the same ids and points, and a schema 5 package opens as 6 without
+//! its file being rewritten.
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::{Value, json};
+
+fn run(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_carto"))
+        .env("CARTO_JOB_JOURNAL_DIR", "")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn carto(args: &[&str]) -> Vec<String> {
+    let output = run(args);
+    assert!(
+        output.status.success(),
+        "carto {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn json_of(args: &[&str]) -> Value {
+    let lines = carto(args);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    serde_json::from_str(&lines[0]).unwrap_or_else(|e| panic!("{}: {e}", lines[0]))
+}
+
+fn path(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+fn close(a: &Value, b: f64) -> bool {
+    (a.as_f64().unwrap() - b).abs() < 1e-9
+}
+
+#[test]
+fn a_page_and_a_rectangle_from_the_cli_survive_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("a.bcarto");
+    let p = path(&package);
+    carto(&["new", p]);
+    let added = carto(&["page", "add", p, "--size", "A4"]);
+    assert!(added[0].starts_with("added page 1 "), "{added:?}");
+    assert!(added[0].ends_with("“Page 1” 210×297 mm"), "{added:?}");
+    let rect = carto(&[
+        "art",
+        "add",
+        p,
+        "rect",
+        "--page",
+        "1",
+        "--at",
+        "20mm,20mm",
+        "--size",
+        "50mm,30mm",
+        "--fill",
+        "#c33",
+    ]);
+    assert!(
+        rect[0].ends_with("rect “Rectangle 1” at 20,20 mm size 50×30 mm fill #cc3333 stroke none"),
+        "{rect:?}"
+    );
+
+    // A fresh process reads the saved package: the same ids and points.
+    let pages = json_of(&["page", "list", p, "--json"]);
+    let page_id = pages[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(pages[0]["item_count"], 1);
+    assert!(close(&pages[0]["size_pt"][0], 595.275_590_551_181_1));
+    assert!(close(&pages[0]["size_pt"][1], 841.889_763_779_527_6));
+    let list = json_of(&["art", "list", p, "--json"]);
+    let records = list.as_array().unwrap();
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    assert_eq!(record["page_id"], page_id);
+    assert_eq!(
+        (record["page_index"].clone(), record["index"].clone()),
+        (json!(0), json!(0))
+    );
+    let node = &record["node"];
+    let id = node["id"].as_str().unwrap().to_string();
+    assert!(rect[0].contains(&id), "{rect:?}");
+    assert_eq!(node["kind"]["type"], "rect");
+    let t = &node["transform"];
+    assert_eq!(
+        (t[0].clone(), t[1].clone(), t[2].clone(), t[3].clone()),
+        (json!(1.0), json!(0.0), json!(0.0), json!(1.0))
+    );
+    assert!(close(&t[4], 56.692_913_385_826_77));
+    assert!(close(&t[5], 56.692_913_385_826_77));
+    assert!(close(&node["kind"]["w"], 141.732_283_464_566_93));
+    assert!(close(&node["kind"]["h"], 85.039_370_078_740_16));
+    assert_eq!(
+        node["appearance"]["fill"],
+        json!({"type": "solid", "color": "#cc3333"})
+    );
+    assert_eq!(node["appearance"]["stroke"], Value::Null);
+    // The page filter, by number and by id, gives the same.
+    assert_eq!(json_of(&["art", "list", p, "--page", "1", "--json"]), list);
+    assert_eq!(
+        json_of(&["art", "list", p, "--page", &page_id, "--json"]),
+        list
+    );
+    // project.json is schema 6 and holds the page.
+    let project: Value =
+        serde_json::from_slice(&std::fs::read(package.join("project.json")).unwrap()).unwrap();
+    assert_eq!(project["schema_version"], 6);
+    assert_eq!(project["pages"][0]["items"][0], *node);
+    let card = carto(&["describe", p]);
+    assert!(card.contains(&"schema_version 6".to_string()), "{card:?}");
+    assert!(
+        !card.iter().any(|l| l.starts_with("migrated_from_schema")),
+        "{card:?}"
+    );
+    assert!(card.contains(&"revision 2".to_string()), "{card:?}");
+
+    // Edits, each saved; a locked node refuses until unlocked.
+    let set = carto(&[
+        "art", "set", p, &id, "--at", "1in,0", "--stroke", "#000", "--lock",
+    ]);
+    assert!(set[0].starts_with("edited, locked 1.1 "), "{set:?}");
+    let refused = run(&["art", "set", p, &id, "--hide"]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("is locked"));
+    let refused = run(&["art", "remove", p, &id]);
+    assert!(!refused.status.success());
+    let set = carto(&["art", "set", p, &id, "--unlock", "--fill", "none"]);
+    assert!(set[0].starts_with("unlocked, edited "), "{set:?}");
+    assert!(
+        set[0].contains("fill none stroke #000000 0.35 mm"),
+        "{set:?}"
+    );
+    let unchanged = carto(&["art", "set", p, &id, "--fill", "none"]);
+    assert!(unchanged[0].starts_with("unchanged "), "{unchanged:?}");
+    let page = carto(&[
+        "page",
+        "set",
+        p,
+        "1",
+        "--landscape",
+        "--margins",
+        "10mm",
+        "--name",
+        "Cover",
+    ]);
+    assert!(
+        page[0].contains(" Cover 297×210 mm margins 10,10,10,10 mm bleed 0 mm 1 items"),
+        "{page:?}"
+    );
+    assert_eq!(
+        carto(&["art", "remove", p, &id]),
+        ["removed 1 artwork item(s)"]
+    );
+    assert_eq!(json_of(&["art", "list", p, "--json"]), json!([]));
+    // Units read in any case.
+    let upper = carto(&[
+        "art",
+        "add",
+        p,
+        "rect",
+        "--page",
+        "1",
+        "--at",
+        "50MM,1IN",
+        "--size",
+        "10Mm,10PT",
+    ]);
+    assert!(
+        upper[0].contains(" at 50,25.4 mm size 10×3.53 mm"),
+        "{upper:?}"
+    );
+    // A page that is not there is the caller's error.
+    let missing = run(&[
+        "art", "add", p, "rect", "--page", "2", "--at", "0,0", "--size", "1,1",
+    ]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no page 2"));
+}
+
+/// A package written before schema 6 opens as 6 with no pages and says it
+/// was migrated; reading it never rewrites it.
+#[test]
+fn a_schema_5_package_opens_as_6_without_being_rewritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("Five.bcarto");
+    std::fs::create_dir_all(package.join("assets")).unwrap();
+    let id = "5b0e9f0e-1c2d-4e3f-8a9b-0c1d2e3f4a5b";
+    let text = json!({
+        "schema_version": 5,
+        "document_id": id,
+        "revision": 4,
+        "name": "Five",
+        "crs": {"kind": "epsg", "code": 3857},
+        "view": {"extent": {"min_x": 0.0, "min_y": 0.0, "max_x": 10.0, "max_y": 10.0},
+                 "rotation_deg": 0.0},
+        "layers": [],
+        "terrain_presets": {}
+    })
+    .to_string();
+    let file = package.join("project.json");
+    std::fs::write(&file, &text).unwrap();
+    let p = path(&package);
+    let card = carto(&["describe", p]);
+    assert_eq!(card[0], format!("document_id {id}"));
+    assert_eq!(
+        card[2..6],
+        [
+            "revision 4",
+            "schema_version 6",
+            "migrated_from_schema 5",
+            "name Five"
+        ]
+    );
+    let info = json_of(&["describe", p, "--json"]);
+    assert_eq!(
+        (
+            info["schema_version"].clone(),
+            info["migrated_from_schema"].clone()
+        ),
+        (json!(6), json!(5))
+    );
+    assert_eq!(json_of(&["page", "list", p, "--json"]), json!([]));
+    assert_eq!(json_of(&["art", "list", p, "--json"]), json!([]));
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        text,
+        "the file is untouched"
+    );
+    // A schema 5 file that claims pages is refused, and left as it is.
+    let mut bad: Value = serde_json::from_str(&text).unwrap();
+    bad["pages"] = json!([]);
+    let bad = bad.to_string();
+    std::fs::write(&file, &bad).unwrap();
+    let refused = run(&["describe", p]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("before 6 cannot contain pages"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), bad);
+    // So is a kind this build does not know, in a schema 6 file.
+    let mut future: Value = serde_json::from_str(&text).unwrap();
+    future["schema_version"] = 6.into();
+    future["pages"] = json!([{"id": id, "name": "P", "size_pt": [100.0, 100.0],
+        "margins_pt": [0.0, 0.0, 0.0, 0.0], "bleed_pt": 0.0,
+        "items": [{"id": id, "name": "S", "visible": true, "locked": false,
+                   "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                   "appearance": {"fill": null, "stroke": null},
+                   "kind": {"type": "spiral", "turns": 3}}]}]);
+    let future = future.to_string();
+    std::fs::write(&file, &future).unwrap();
+    let refused = run(&["art", "list", p]);
+    assert!(!refused.status.success());
+    let refused = run(&["page", "add", p, "--size", "A5"]);
+    assert!(!refused.status.success());
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        future,
+        "never rewritten"
+    );
+}

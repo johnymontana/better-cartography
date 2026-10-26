@@ -912,6 +912,8 @@ fn pending_rows_are_reported_by_owner() {
 /// (edit, inspection). Every other available edit needs an inspect row of
 /// its own `domain.object`.
 const INSPECTED_BY: &[(&str, &str)] = &[
+    ("art.lock.set", "art.node.get"),
+    ("art.rect.add", "art.tree.list"),
     ("catalog.refresh.apply", "catalog.source.describe"),
     ("data.join.apply", "data.layer.describe"),
     ("data.raster.import", "layer.tree.list"),
@@ -923,6 +925,7 @@ const INSPECTED_BY: &[(&str, &str)] = &[
     ("layer.opacity.set", "layer.tree.list"),
     ("layer.scale_range.set", "layer.tree.list"),
     ("layer.visibility.set", "layer.tree.list"),
+    ("page.setup.set", "page.tree.list"),
     ("terrain.baseline.revert", "terrain.pipeline.get"),
     ("terrain.classes.run", "layer.tree.list"),
     ("terrain.contours.run", "layer.tree.list"),

@@ -1,0 +1,623 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ArtSchemas",
+  "description": "The `$defs` of `schemas/art.schema.json`.",
+  "type": "object",
+  "properties": {
+    "page_spec": {
+      "$ref": "#/$defs/PageSpec"
+    },
+    "page_summary": {
+      "$ref": "#/$defs/PageSummary"
+    },
+    "page_patch": {
+      "$ref": "#/$defs/PagePatch"
+    },
+    "rect_spec": {
+      "$ref": "#/$defs/RectSpec"
+    },
+    "art_patch": {
+      "$ref": "#/$defs/ArtPatch"
+    },
+    "art_record": {
+      "$ref": "#/$defs/ArtRecord"
+    },
+    "color_or_none": {
+      "$ref": "#/$defs/ColorOrNone"
+    }
+  },
+  "required": [
+    "page_spec",
+    "page_summary",
+    "page_patch",
+    "rect_spec",
+    "art_patch",
+    "art_record",
+    "color_or_none"
+  ],
+  "$defs": {
+    "PageSpec": {
+      "description": "A new page: its trim size and, optionally, its name, margins, bleed and\nposition among the pages.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "\"Page <n>\" when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "size_pt": {
+          "description": "`[width, height]`, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "margins_pt": {
+          "description": "`[top, right, bottom, left]`, in points; none when absent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "default": null
+        },
+        "bleed_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the pages; the end when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "size_pt"
+      ]
+    },
+    "PageSummary": {
+      "description": "One page as `page.tree.list` reports it: its setup and how many items\nit holds, without the artwork itself (`art.tree.list` has that).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "index": {
+          "description": "Zero-based position among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "size_pt": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "margins_pt": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "bleed_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "guides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Guide"
+          }
+        },
+        "item_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "index",
+        "name",
+        "size_pt",
+        "margins_pt",
+        "bleed_pt",
+        "guides",
+        "item_count"
+      ]
+    },
+    "PageId": {
+      "description": "A page's stable identity.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "Guide": {
+      "description": "A ruler guide of a page: a line in page points that artwork can snap to.\nIt is not drawn in output.",
+      "type": "object",
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/GuideAxis"
+        },
+        "position_pt": {
+          "description": "Distance from the trim box's left edge (vertical) or top edge\n(horizontal), in points.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "axis",
+        "position_pt"
+      ]
+    },
+    "GuideAxis": {
+      "description": "Which way a guide runs.",
+      "oneOf": [
+        {
+          "description": "A horizontal line at `y = position_pt`.",
+          "type": "string",
+          "const": "horizontal"
+        },
+        {
+          "description": "A vertical line at `x = position_pt`.",
+          "type": "string",
+          "const": "vertical"
+        }
+      ]
+    },
+    "PagePatch": {
+      "description": "A change to a page's setup; absent fields are left as they are. The\nartwork on the page is not touched.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "description": "`[width, height]`, in points.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "margins_pt": {
+          "description": "`[top, right, bottom, left]`, in points.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "bleed_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "guides": {
+          "description": "Replaces every guide.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Guide"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "RectSpec": {
+      "description": "A new rectangle: its top-left corner on the page and its size, in\npoints, and optionally its name, corner radius, fill, stroke and\nposition among the page's items.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "\"Rectangle <n>\" when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "at_pt": {
+          "description": "`[x, y]` of the top-left corner from the trim box's top-left, y down.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "size_pt": {
+          "description": "`[w, h]`.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "corner_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stroke": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stroke_width_pt": {
+          "description": "The stroke's width; 1 pt when a stroke colour is given without it.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the page's items (bottom first); on top\nwhen absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at_pt",
+        "size_pt"
+      ]
+    },
+    "Color": {
+      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+      "type": "string",
+      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
+    },
+    "ArtPatch": {
+      "description": "A change to one artwork node; absent fields are left as they are.\n`\"fill\": null` and `\"stroke\": null` remove the fill or stroke.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "visible": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "transform": {
+          "description": "The raw `[a, b, c, d, e, f]` transform, child to parent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "fill": {
+          "description": "A solid fill colour, or `null` for no fill.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "A solid stroke colour, or `null` for no stroke. A new stroke is\n[`DEFAULT_STROKE_WIDTH_PT`] wide unless `stroke_width_pt` says.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke_width_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "size_pt": {
+          "description": "A rectangle's `[w, h]`, in points.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "corner_pt": {
+          "description": "A rectangle's corner radius, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ArtRecord": {
+      "description": "One artwork node and where it is, as `art.tree.list` and `art.node.get`\nreport it.",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "page_index": {
+          "description": "Zero-based position of its page among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "Zero-based position among its page's items, bottom first.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "node": {
+          "$ref": "#/$defs/ArtNode"
+        }
+      },
+      "required": [
+        "page_id",
+        "page_index",
+        "index",
+        "node"
+      ]
+    },
+    "ArtNode": {
+      "description": "One artwork object on a page.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "visible": {
+          "description": "A hidden node is not drawn and not exported.",
+          "type": "boolean"
+        },
+        "locked": {
+          "description": "A locked node refuses every edit except unlocking.",
+          "type": "boolean"
+        },
+        "transform": {
+          "description": "`[a, b, c, d, e, f]`, child to parent: `x' = a·x + c·y + e`,\n`y' = b·x + d·y + f`, in page points, y down (see the module\ndocumentation).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "appearance": {
+          "$ref": "#/$defs/Appearance"
+        },
+        "kind": {
+          "$ref": "#/$defs/ArtKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "visible",
+        "locked",
+        "transform",
+        "appearance",
+        "kind"
+      ]
+    },
+    "ArtId": {
+      "description": "An artwork node's stable identity, unique across every page.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "Appearance": {
+      "description": "A node's fill and stroke; either may be absent.",
+      "type": "object",
+      "properties": {
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Paint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stroke": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stroke"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "Paint": {
+      "description": "What fills an area or a stroke: `{\"type\": \"solid\", \"color\": …}`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "type": {
+              "type": "string",
+              "const": "solid"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "color"
+          ]
+        }
+      ]
+    },
+    "Stroke": {
+      "description": "An outline: its paint and its width in points.",
+      "type": "object",
+      "properties": {
+        "paint": {
+          "$ref": "#/$defs/Paint"
+        },
+        "width_pt": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "paint",
+        "width_pt"
+      ]
+    },
+    "ArtKind": {
+      "description": "What an artwork node is: its geometry in its own space.",
+      "oneOf": [
+        {
+          "description": "A rectangle spanning `(0, 0)–(w, h)` in the node's space, its corners\nrounded by `corner` points.",
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "corner": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "type": {
+              "type": "string",
+              "const": "rect"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h"
+          ]
+        }
+      ]
+    },
+    "ColorOrNone": {
+      "description": "A solid sRGB colour, #rrggbb or #rrggbbaa, or null for none.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+    }
+  }
+}

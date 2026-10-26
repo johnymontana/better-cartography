@@ -1,0 +1,1 @@
+- Projects can hold pages (schema 6): `carto page add|list|set` and `carto art add rect|list|set|remove` create a blank art document with sized pages and rectangles in points, mm or inches, each edit one Undo step, with matching `page.*`/`art.*` capability rows and engine FFI; maps without pages are unchanged (#837).

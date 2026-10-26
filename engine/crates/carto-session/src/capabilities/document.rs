@@ -316,7 +316,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "document_identity_get_matches_session",
             "schema_5_round_trips_identity_and_revision",
-            "schema_4_loads_with_a_fresh_identity_and_saves_as_5",
+            "schema_4_loads_with_a_fresh_identity_and_saves_as_current",
             "forking_the_identity_keeps_the_old_one_as_parent",
         ],
         bindings: Bindings {

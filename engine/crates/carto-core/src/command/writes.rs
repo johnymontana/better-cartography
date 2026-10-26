@@ -45,10 +45,10 @@ impl WriteTarget {
         for facet in &changes.document {
             targets.push(Self {
                 layer_id: None,
-                path: if *facet == ChangeFacet::View {
-                    "/view"
-                } else {
-                    "/"
+                path: match facet {
+                    ChangeFacet::View => "/view",
+                    ChangeFacet::Page => "/pages",
+                    _ => "/",
                 }
                 .into(),
             });
@@ -112,5 +112,21 @@ mod tests {
             WriteTarget::canonical(vec![target("unsafe")]),
             vec![target("/")]
         );
+        // Page edits write `/pages` of the document, which a view edit
+        // does not overlap and a whole-document write does.
+        let pages = WriteTarget::from_changes(&ChangeSet::document(ChangeFacet::Page));
+        assert_eq!(
+            pages,
+            [WriteTarget {
+                layer_id: None,
+                path: "/pages".into()
+            }]
+        );
+        let view = WriteTarget::from_changes(&ChangeSet::document(ChangeFacet::View));
+        assert!(!pages[0].overlaps(&view[0]));
+        assert!(pages[0].overlaps(&WriteTarget {
+            layer_id: None,
+            path: "/".into()
+        }));
     }
 }

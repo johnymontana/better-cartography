@@ -2835,7 +2835,7 @@ mod tests {
                 name: "Empty".into(),
                 crs: Some("EPSG:3857".into()),
             }],
-            project_sha256: "eb549630c4dbd92b186c03573ae934999fb2ddde7bae44733c1eb6ee7b0b46a4"
+            project_sha256: "833ef82cac4614f11908386e321a42c3e2a346a0576cd50d30fd3b29fcf59115"
                 .into(),
         };
         let out = tempfile::tempdir().unwrap();

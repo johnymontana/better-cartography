@@ -24,4 +24,4 @@ steps:
   - op: import
     path: testdata/natural-earth/ne_110m_admin_0_countries.geojson
     name: Countries
-project_sha256: "7e04ca24ac9616c8c32d510c74a59be848b4cdbf558e4451141d3fa5a16a919e"
+project_sha256: "4f128b1da6e441dd1a319c257db4f27eea71a39ba5ca168ecad16d3a7dd82c3d"

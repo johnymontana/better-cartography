@@ -387,6 +387,16 @@ pub(crate) fn outcome_of_error(row: &Capability, arguments: &Value, e: SessionEr
             "missing_target",
             format!("no layer has the id {id}"),
         ),
+        SessionError::PageNotFound(id) => Outcome::problem(
+            &path_of_id(arguments, &id),
+            "missing_target",
+            format!("no page has the id {id}"),
+        ),
+        SessionError::ArtNotFound(id) => Outcome::problem(
+            &path_of_id(arguments, &id),
+            "missing_target",
+            format!("no artwork has the id {id}"),
+        ),
         SessionError::Constraint(diagnostic) => Outcome::Denied {
             reason_code: "policy.constraint".into(),
             scope: row.id.into(),

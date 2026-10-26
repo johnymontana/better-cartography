@@ -14,6 +14,7 @@ use carto_session::{
 };
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
+mod art;
 mod capability;
 mod catalog;
 mod catalog_3dep;
@@ -24,6 +25,7 @@ mod changeset;
 mod eval;
 mod jobs;
 mod label_tidy;
+mod page;
 mod proposal;
 mod terrain;
 
@@ -307,6 +309,19 @@ enum Command {
     Catalog {
         #[command(subcommand)]
         action: catalog::CatalogAction,
+    },
+    /// The pages of a package (#837): `carto page add|list|set`. Lengths are
+    /// `<number>(mm|in|pt)`, a bare number meaning points; `--json` prints
+    /// the engine's JSON exactly.
+    Page {
+        #[command(subcommand)]
+        action: page::PageAction,
+    },
+    /// Artwork on a package's pages (#837): `carto art add rect|list|set|remove`,
+    /// in page lengths from the trim box's top-left corner, y down.
+    Art {
+        #[command(subcommand)]
+        action: art::ArtAction,
     },
 }
 
@@ -2294,6 +2309,8 @@ fn main() -> Result<()> {
         Command::Proposal(args) => proposal::run(args, events)?,
         Command::Job { action } => jobs::run(action)?,
         Command::Catalog { action } => catalog::run(action, events)?,
+        Command::Page { action } => page::run(action, events)?,
+        Command::Art { action } => art::run(action, events)?,
     }
     Ok(())
 }
@@ -2462,7 +2479,7 @@ mod document_card_tests {
             [
                 "parent_document_id -",
                 "revision 1",
-                "schema_version 5",
+                "schema_version 6",
                 "name Card",
                 "crs EPSG:4326"
             ]
@@ -2485,7 +2502,7 @@ mod document_card_tests {
         let mut json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         json["schema_version"] = 4.into();
-        for key in ["document_id", "parent_document_id", "revision"] {
+        for key in ["document_id", "parent_document_id", "revision", "pages"] {
             json.as_object_mut().unwrap().remove(key);
         }
         std::fs::write(&file, json.to_string()).unwrap();
@@ -2493,7 +2510,7 @@ mod document_card_tests {
         let lines = document_lines(&s);
         assert_eq!(
             lines[3..6],
-            ["schema_version 5", "migrated_from_schema 4", "name Legacy"]
+            ["schema_version 6", "migrated_from_schema 4", "name Legacy"]
         );
     }
 }

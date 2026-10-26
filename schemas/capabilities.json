@@ -1645,6 +1645,418 @@
       }
     },
     {
+      "id": "art.lock.set",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Lock or unlock an artwork node; a locked node refuses every other edit. A protection change: the user decides.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The artwork node's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "locked",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Whether the node is locked."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#837",
+      "tests": [
+        "art_lock_set_is_a_protection_change_and_one_history_step",
+        "page_and_art_rows_report_missing_targets_and_locks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_art_locked"
+        ],
+        "ffi": [
+          "Engine.art_set_locked"
+        ],
+        "cli": [
+          "art set"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.node.get",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "One artwork node and where it is: its page id, page index and index on the page.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The artwork node's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#837",
+      "tests": [
+        "page_tree_list_and_art_reads_match_session",
+        "page_and_art_rows_report_missing_targets_and_locks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_get"
+        ],
+        "ffi": [
+          "Engine.art_get"
+        ],
+        "cli": [],
+        "native": []
+      }
+    },
+    {
+      "id": "art.node.set",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Edit one artwork node: name, visibility, raw transform, fill and stroke (null removes them), stroke width, and a rectangle's size and corner radius. Unchanged when nothing changes; refused while the node is locked.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The artwork node's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The new name; leading and trailing spaces are dropped."
+        },
+        {
+          "name": "visible",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Whether the node is drawn."
+        },
+        {
+          "name": "transform",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": false,
+          "doc": "[a, b, c, d, e, f], node to page: x' = a·x + c·y + e, y' = b·x + d·y + f."
+        },
+        {
+          "name": "fill",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ColorOrNone",
+          "unit": "none",
+          "required": false,
+          "doc": "Solid fill colour (#rrggbb or #rrggbbaa), or null for no fill."
+        },
+        {
+          "name": "stroke",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ColorOrNone",
+          "unit": "none",
+          "required": false,
+          "doc": "Solid stroke colour, or null for no stroke; a new stroke is 1 pt wide unless stroke_width_pt says."
+        },
+        {
+          "name": "stroke_width_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Stroke width; the node needs a stroke."
+        },
+        {
+          "name": "size_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": false,
+          "doc": "A rectangle's [width, height]."
+        },
+        {
+          "name": "corner_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "A rectangle's corner radius."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#837",
+      "tests": [
+        "art_adapters_match_session_and_one_history_step",
+        "page_and_art_rows_report_missing_targets_and_locks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_art"
+        ],
+        "ffi": [
+          "Engine.art_set"
+        ],
+        "cli": [
+          "art set"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.rect.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Put a rectangle on a page: its top-left corner and size in page points (y down from the trim box's top-left), with optional name, corner radius, solid fill and stroke, and position among the page's items (on top when omitted).",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "at_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "[x, y] of the top-left corner."
+        },
+        {
+          "name": "size_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "[width, height], not negative."
+        },
+        {
+          "name": "corner_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Corner radius; square corners when omitted."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The node's name; \"Rectangle <n>\" when omitted."
+        },
+        {
+          "name": "fill",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "Solid fill colour; no fill when omitted."
+        },
+        {
+          "name": "stroke",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "Solid stroke colour; no stroke when omitted."
+        },
+        {
+          "name": "stroke_width_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Stroke width; 1 pt when a stroke is given without it. Needs stroke."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based position among the page's items, bottom first; on top when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#837",
+      "tests": [
+        "art_adapters_match_session_and_one_history_step",
+        "page_and_art_rows_report_missing_targets_and_locks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_rect"
+        ],
+        "ffi": [
+          "Engine.art_add_rect"
+        ],
+        "cli": [
+          "art add rect"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.tree.list",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "The artwork of one page, bottom first, or of every page in page order: each node (id, name, visibility, lock, transform, fill and stroke, kind and geometry) with its page id, page index and index on the page.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Only this page's artwork (a page id of page.tree.list); every page's when omitted."
+        }
+      ],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ArtRecord"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#837",
+      "tests": [
+        "page_tree_list_and_art_reads_match_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_list"
+        ],
+        "ffi": [
+          "Engine.art_list"
+        ],
+        "cli": [
+          "art list"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.tree.remove",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Remove artwork nodes, from any pages, as one undo step; returns how many. Nothing is removed when any is missing or locked.",
+      "arguments": [
+        {
+          "name": "art_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The nodes' ids, as art.tree.list reports them; a repeated id counts once."
+        }
+      ],
+      "result": {
+        "type": "integer"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "staged_destructive_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#837",
+      "tests": [
+        "art_adapters_match_session_and_one_history_step",
+        "page_and_art_rows_report_missing_targets_and_locks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.remove_art"
+        ],
+        "ffi": [
+          "Engine.art_remove"
+        ],
+        "cli": [
+          "art remove"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "asset.file.import",
       "version": 1,
       "domain": "asset",
@@ -1895,7 +2307,9 @@
             "agent",
             "job",
             "capability",
-            "catalog"
+            "catalog",
+            "page",
+            "art"
           ],
           "unit": "none",
           "required": false,
@@ -5040,7 +5454,7 @@
       "tests": [
         "document_identity_get_matches_session",
         "schema_5_round_trips_identity_and_revision",
-        "schema_4_loads_with_a_fresh_identity_and_saves_as_5",
+        "schema_4_loads_with_a_fresh_identity_and_saves_as_current",
         "forking_the_identity_keeps_the_old_one_as_parent"
       ],
       "bindings": {
@@ -9360,6 +9774,249 @@
         "native": [
           "ModelManagement.verify"
         ]
+      }
+    },
+    {
+      "id": "page.setup.set",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Change a page's name, trim size, margins, bleed or guides; its artwork stays where it is. Unchanged when the patch changes nothing.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "patch",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/PagePatch",
+          "unit": "none",
+          "required": true,
+          "doc": "PagePatch: name, size_pt [w, h], margins_pt [top, right, bottom, left], bleed_pt, guides [{axis: horizontal|vertical, position_pt}]; omitted fields stay."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#837",
+      "tests": [
+        "page_adapters_match_session_and_one_history_step",
+        "page_and_art_rows_report_missing_targets_and_locks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_page"
+        ],
+        "ffi": [
+          "Engine.page_set"
+        ],
+        "cli": [
+          "page set"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.tree.add",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Add a page of a preset paper size or of size_pt, with optional name, margins, bleed and position among the pages.",
+      "arguments": [
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The page's name; \"Page <n>\" when omitted."
+        },
+        {
+          "name": "size",
+          "type": "enum",
+          "values": [
+            "A0",
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "A5",
+            "Letter",
+            "Tabloid",
+            "Legal"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "A preset paper size, portrait unless landscape; give this or size_pt."
+        },
+        {
+          "name": "landscape",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Turn the preset size to landscape (the longer side across)."
+        },
+        {
+          "name": "size_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": false,
+          "doc": "[width, height] of the trim box; give this or size."
+        },
+        {
+          "name": "margins_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": false,
+          "doc": "[top, right, bottom, left] margins; none when omitted."
+        },
+        {
+          "name": "bleed_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Bleed past the trim box on every side; none when omitted."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based position among the pages; the end when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/PageSummary"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#837",
+      "tests": [
+        "page_adapters_match_session_and_one_history_step",
+        "page_and_art_rows_report_missing_targets_and_locks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_page"
+        ],
+        "ffi": [
+          "Engine.page_add"
+        ],
+        "cli": [
+          "page add"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.tree.list",
+      "version": 1,
+      "domain": "page",
+      "kind": "inspect",
+      "summary": "The document's pages in page order: id, index, name, trim size, margins and bleed in points, guides and how many artwork items each holds.",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "art.schema.json#/$defs/PageSummary"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#837",
+      "tests": [
+        "page_tree_list_and_art_reads_match_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.page_list"
+        ],
+        "ffi": [
+          "Engine.page_list"
+        ],
+        "cli": [
+          "page list"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.tree.remove",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Remove a page with all its artwork, as one undo step. Refused while artwork on it is locked.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Nothing; success or an error."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "staged_destructive_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#837",
+      "tests": [
+        "page_adapters_match_session_and_one_history_step",
+        "page_and_art_rows_report_missing_targets_and_locks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.remove_page"
+        ],
+        "ffi": [
+          "Engine.page_remove"
+        ],
+        "cli": [],
+        "native": []
       }
     },
     {

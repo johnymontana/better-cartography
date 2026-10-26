@@ -9,6 +9,9 @@ pub(crate) use meta::prepare_registry_target;
 pub(crate) use render::{RenderInput, complete_render_output, prepare_render_input};
 
 mod agent;
+mod art;
+#[cfg(test)]
+mod art_tests;
 mod catalog;
 mod catalog_compare;
 mod catalog_proposal;
@@ -26,6 +29,7 @@ mod meta;
 mod model;
 mod offline;
 pub(crate) mod output;
+mod page;
 mod policy;
 mod proposal;
 mod recipe;
@@ -70,4 +74,6 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     elevation::HANDLERS,
     catalog_compare::HANDLERS,
     catalog_proposal::HANDLERS,
+    page::HANDLERS,
+    art::HANDLERS,
 ];

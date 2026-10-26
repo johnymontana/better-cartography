@@ -1,0 +1,356 @@
+//! `carto page add|list|set` (#837): the pages of a package, through
+//! `Session::add_page`, `page_list` and `set_page`. Lengths are
+//! `<number>(mm|in|pt)`, a bare number meaning points; `--json` prints the
+//! engine's JSON exactly (`PageSummary`, as `Engine.page_*` and the `page.*`
+//! rows return it).
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use carto_core::art::{PT_PER_IN, PT_PER_MM, PageSize};
+use carto_session::{PagePatch, PageSpec, PageSummary, Session};
+use clap::Subcommand;
+
+use crate::{open_cli_session, save_cli_session};
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum PageAction {
+    /// Add a page at the end, as one undo step, and print
+    /// `added page <n> <id> “<name>” <W>×<H> mm`.
+    Add {
+        package: PathBuf,
+        /// A preset (A0–A5, Letter, Tabloid, Legal), portrait, or
+        /// `<W>x<H>` with units (`200mmx100mm`, `8.5x11in`: a side without
+        /// a unit takes the other's).
+        #[arg(long)]
+        size: String,
+        /// The longer side across.
+        #[arg(long)]
+        landscape: bool,
+        /// "Page <n>" when omitted.
+        #[arg(long)]
+        name: Option<String>,
+        /// One length for every side, or `top,right,bottom,left`.
+        #[arg(long)]
+        margins: Option<String>,
+        #[arg(long, value_parser = parse_length)]
+        bleed: Option<f64>,
+        /// Print the new page's `PageSummary` JSON instead.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The pages in page order, one line each:
+    /// `<n> <id> <name> <W>×<H> mm margins <t>,<r>,<b>,<l> mm bleed <b> mm <k> items`.
+    List {
+        package: PathBuf,
+        /// Print the `PageSummary` array as JSON instead.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change a page's name, size, margins or bleed, as one undo step; its
+    /// artwork stays where it is.
+    Set {
+        package: PathBuf,
+        /// A 1-based page number or a page id.
+        page: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// A preset or `<W>x<H>`, as `page add` takes it.
+        #[arg(long)]
+        size: Option<String>,
+        /// The longer side across: of `--size`, or of the page's size.
+        #[arg(long)]
+        landscape: bool,
+        #[arg(long)]
+        margins: Option<String>,
+        #[arg(long, value_parser = parse_length)]
+        bleed: Option<f64>,
+    },
+}
+
+/// A length in points: `20mm`, `1.5in`, `12pt` or a bare number of points.
+/// The unit is case-insensitive (`50MM`, `1IN`).
+pub(crate) fn parse_length(text: &str) -> Result<f64, String> {
+    let text = text.trim();
+    let lower = text.to_ascii_lowercase();
+    let (number, scale) = if let Some(n) = lower.strip_suffix("mm") {
+        (n, PT_PER_MM)
+    } else if let Some(n) = lower.strip_suffix("in") {
+        (n, PT_PER_IN)
+    } else if let Some(n) = lower.strip_suffix("pt") {
+        (n, 1.0)
+    } else {
+        (lower.as_str(), 1.0)
+    };
+    let value: f64 = number
+        .trim()
+        .parse()
+        .map_err(|_| format!("{text:?} is not a length: a number with mm, in or pt"))?;
+    if !value.is_finite() {
+        return Err(format!("{text:?} is not a finite length"));
+    }
+    Ok(value * scale)
+}
+
+/// Two lengths, `x,y` or `w,h`, in points.
+pub(crate) fn parse_length_pair(text: &str) -> Result<[f64; 2], String> {
+    match text.split(',').collect::<Vec<_>>().as_slice() {
+        [a, b] => Ok([parse_length(a)?, parse_length(b)?]),
+        _ => Err(format!("{text:?} is not two lengths separated by a comma")),
+    }
+}
+
+/// One length for every side, or four: `top,right,bottom,left`.
+fn parse_margins(text: &str) -> Result<[f64; 4]> {
+    let parts = text
+        .split(',')
+        .map(parse_length)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(anyhow::Error::msg)?;
+    match parts.as_slice() {
+        [all] => Ok([*all; 4]),
+        [top, right, bottom, left] => Ok([*top, *right, *bottom, *left]),
+        _ => bail!("--margins takes one length or four (top,right,bottom,left)"),
+    }
+}
+
+/// A preset name or `<W>x<H>`, in points; a side without a unit takes the
+/// other side's.
+fn parse_size(text: &str) -> Result<[f64; 2]> {
+    if let Some(preset) = PageSize::from_name(text) {
+        return Ok(preset.size_pt(false));
+    }
+    let lower = text.trim().to_ascii_lowercase();
+    let Some((w, h)) = lower.split_once(['x', '×']) else {
+        bail!(
+            "--size {text:?} is not a preset ({}) or <W>x<H>",
+            PageSize::ALL.map(PageSize::name).join(", ")
+        );
+    };
+    let unit = |s: &str| {
+        ["mm", "in", "pt"]
+            .into_iter()
+            .find(|u| s.trim().ends_with(u))
+    };
+    let (w, h) = match (unit(w), unit(h)) {
+        (None, Some(u)) => (format!("{w}{u}"), h.to_string()),
+        (Some(u), None) => (w.to_string(), format!("{h}{u}")),
+        _ => (w.to_string(), h.to_string()),
+    };
+    Ok([
+        parse_length(&w).map_err(anyhow::Error::msg)?,
+        parse_length(&h).map_err(anyhow::Error::msg)?,
+    ])
+}
+
+/// `[w, h]` with the longer side across.
+fn landscape([w, h]: [f64; 2]) -> [f64; 2] {
+    if h > w { [h, w] } else { [w, h] }
+}
+
+/// A 1-based page number or a page id, as the page's id.
+pub(crate) fn resolve_page(s: &Session, page: &str) -> Result<String> {
+    let pages = s.page_list();
+    if let Ok(n) = page.trim().parse::<usize>() {
+        return match n.checked_sub(1).and_then(|i| pages.get(i)) {
+            Some(p) => Ok(p.id.to_string()),
+            None => bail!(
+                "there is no page {n}: the package has {} page(s)",
+                pages.len()
+            ),
+        };
+    }
+    match pages.iter().find(|p| p.id.to_string() == page.trim()) {
+        Some(p) => Ok(p.id.to_string()),
+        None => bail!("no page has the id {page}"),
+    }
+}
+
+/// Millimetres from points, to 0.01 mm, without trailing zeros.
+pub(crate) fn mm(pt: f64) -> String {
+    let text = format!("{:.2}", pt / PT_PER_MM);
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" {
+        "0".into()
+    } else {
+        text.into()
+    }
+}
+
+fn page_line(p: &PageSummary) -> String {
+    let [t, r, b, l] = p.margins_pt.map(mm);
+    format!(
+        "{} {} {} {}×{} mm margins {t},{r},{b},{l} mm bleed {} mm {} items",
+        p.index + 1,
+        p.id,
+        p.name,
+        mm(p.size_pt[0]),
+        mm(p.size_pt[1]),
+        mm(p.bleed_pt),
+        p.item_count
+    )
+}
+
+pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
+    match action {
+        PageAction::Add {
+            package,
+            size,
+            landscape: turn,
+            name,
+            margins,
+            bleed,
+            json,
+        } => {
+            let mut size_pt = parse_size(&size)?;
+            if turn {
+                size_pt = landscape(size_pt);
+            }
+            let mut s = open_cli_session(&package)?;
+            let page = s
+                .add_page(PageSpec {
+                    name,
+                    size_pt,
+                    margins_pt: margins.as_deref().map(parse_margins).transpose()?,
+                    bleed_pt: bleed,
+                    index: None,
+                })
+                .context("adding the page")?;
+            save_cli_session(&mut s, &package, events)?;
+            if json {
+                println!("{}", serde_json::to_string(&page)?);
+            } else {
+                println!(
+                    "added page {} {} “{}” {}×{} mm",
+                    page.index + 1,
+                    page.id,
+                    page.name,
+                    mm(page.size_pt[0]),
+                    mm(page.size_pt[1])
+                );
+            }
+        }
+        PageAction::List { package, json } => {
+            let s = open_cli_session(&package)?;
+            let pages = s.page_list();
+            if json {
+                println!("{}", serde_json::to_string(&pages)?);
+            } else {
+                for page in &pages {
+                    println!("{}", page_line(page));
+                }
+            }
+        }
+        PageAction::Set {
+            package,
+            page,
+            name,
+            size,
+            landscape: turn,
+            margins,
+            bleed,
+        } => {
+            let mut s = open_cli_session(&package)?;
+            let id = resolve_page(&s, &page)?;
+            let mut size_pt = size.as_deref().map(parse_size).transpose()?;
+            if turn {
+                let current = s
+                    .page_list()
+                    .into_iter()
+                    .find(|p| p.id.to_string() == id)
+                    .map(|p| p.size_pt)
+                    .context("the page")?;
+                size_pt = Some(landscape(size_pt.unwrap_or(current)));
+            }
+            let patch = PagePatch {
+                name,
+                size_pt,
+                margins_pt: margins.as_deref().map(parse_margins).transpose()?,
+                bleed_pt: bleed,
+                guides: None,
+            };
+            if patch == PagePatch::default() {
+                bail!("nothing to change: give --name, --size, --landscape, --margins or --bleed");
+            }
+            if s.set_page(&id, patch).context("setting up the page")? {
+                save_cli_session(&mut s, &package, events)?;
+                let page = s.page_list().into_iter().find(|p| p.id.to_string() == id);
+                println!("{}", page_line(&page.context("the page")?));
+            } else {
+                println!("page {page} is unchanged");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lengths_read_mm_inches_points_and_bare_numbers() {
+        assert!((parse_length("20mm").unwrap() - 56.692_913_385_826_77).abs() < 1e-12);
+        assert_eq!(parse_length("1.5in"), Ok(108.0));
+        assert_eq!(parse_length("12pt"), Ok(12.0));
+        assert_eq!(parse_length("1IN"), Ok(72.0));
+        assert_eq!(parse_length("12Pt"), Ok(12.0));
+        assert_eq!(parse_length("10MM"), parse_length("10mm"));
+        assert_eq!(parse_length_pair("50MM,1IN"), Ok([50.0 * PT_PER_MM, 72.0]));
+        assert_eq!(parse_length(" 7 "), Ok(7.0));
+        assert_eq!(parse_length("-3mm").map(|v| v < 0.0), Ok(true));
+        for bad in ["", "mm", "2cm", "NaN", "inf", "1e999pt"] {
+            assert!(parse_length(bad).is_err(), "{bad}");
+        }
+        assert_eq!(parse_length_pair("1in,2pt"), Ok([72.0, 2.0]));
+        assert!(parse_length_pair("1,2,3").is_err());
+        assert_eq!(parse_margins("1in").unwrap(), [72.0; 4]);
+        assert_eq!(parse_margins("1,2,3,4").unwrap(), [1.0, 2.0, 3.0, 4.0]);
+        assert!(parse_margins("1,2").is_err());
+    }
+
+    #[test]
+    fn sizes_are_presets_or_width_by_height() {
+        assert_eq!(parse_size("a4").unwrap(), PageSize::A4.size_pt(false));
+        assert_eq!(parse_size("Letter").unwrap(), [612.0, 792.0]);
+        assert_eq!(parse_size("8.5x11in").unwrap(), [612.0, 792.0]);
+        assert_eq!(parse_size("8.5in×11").unwrap(), [612.0, 792.0]);
+        assert_eq!(parse_size("100x200").unwrap(), [100.0, 200.0]);
+        assert_eq!(parse_size("1inx72pt").unwrap(), [72.0, 72.0]);
+        assert!(parse_size("A9").is_err());
+        assert_eq!(landscape([1.0, 2.0]), [2.0, 1.0]);
+        assert_eq!(landscape([2.0, 1.0]), [2.0, 1.0]);
+        assert_eq!(mm(PageSize::A4.size_pt(false)[0]), "210");
+        assert_eq!(mm(PT_PER_MM * 20.5), "20.5");
+        assert_eq!(mm(0.0), "0");
+    }
+
+    #[test]
+    fn pages_resolve_by_number_or_id() {
+        let mut s = Session::new("Pages");
+        let first = s
+            .add_page(PageSpec {
+                name: None,
+                size_pt: [100.0, 100.0],
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap();
+        let id = first.id.to_string();
+        assert_eq!(resolve_page(&s, "1").unwrap(), id);
+        assert_eq!(resolve_page(&s, &id).unwrap(), id);
+        assert!(resolve_page(&s, "0").is_err());
+        assert!(
+            resolve_page(&s, "2")
+                .unwrap_err()
+                .to_string()
+                .contains("1 page(s)")
+        );
+        assert!(resolve_page(&s, "Page 1").is_err());
+        assert_eq!(
+            page_line(&first),
+            format!("1 {id} Page 1 35.28×35.28 mm margins 0,0,0,0 mm bleed 0 mm 0 items")
+        );
+    }
+}

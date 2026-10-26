@@ -234,6 +234,8 @@ impl Key {
             view: _,
             layers,
             terrain_presets: _,
+            // Pages never change the map scene (#837).
+            pages: _,
         } = &self.project;
         self.data_version == other.data_version
             && self.terrain_compatibility == other.terrain_compatibility
@@ -258,6 +260,8 @@ fn same_project(a: &Project, b: &Project) -> bool {
         view,
         layers,
         terrain_presets,
+        // Pages never change the map scene (#837).
+        pages: _,
     } = a;
     *schema_version == b.schema_version
         && *name == b.name

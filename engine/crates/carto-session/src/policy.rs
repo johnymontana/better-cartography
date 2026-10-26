@@ -78,13 +78,19 @@ use crate::capabilities::{
 };
 use crate::invoke::{InvokeRequest, Outcome};
 
-/// Rows that change what is protected: locking or unlocking a layer and the
-/// terrain authoring permission. They need the user's explicit decision
-/// whatever their effect, so that a lock is never worked around by an
-/// automatic unlock. Both rows carry `Prerequisite::UserConsent` (#519) and
-/// `capabilities::validate()` refuses one without it; this list keeps their
-/// reason code `policy.protection_change`.
-pub const PROTECTION_ROWS: &[&str] = &["layer.lock.set", "host.terrain_authoring.set"];
+/// Rows that change what is protected: locking or unlocking a layer or an
+/// artwork node (#837) and the terrain authoring permission. They need the
+/// user's explicit decision whatever their effect, so that a lock is never
+/// worked around by an automatic unlock. Every row carries
+/// `Prerequisite::UserConsent` (#519) and `capabilities::validate()` refuses
+/// one without it; this list keeps their reason code
+/// `policy.protection_change`.
+pub const PROTECTION_ROWS: &[&str] = &[
+    "layer.lock.set",
+    "host.terrain_authoring.set",
+    // #837: an artwork node's lock, as a layer's.
+    "art.lock.set",
+];
 
 /// The reason code of a call staged because it would change a layer
 /// protected from the assistant (#508): the layer itself or a group it is

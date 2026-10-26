@@ -366,7 +366,7 @@ struct DocumentFileIdentityTests {
         let projectURL = original.appendingPathComponent("project.json")
         var legacy = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: projectURL)) as? [String: Any])
         legacy["schema_version"] = 4
-        for key in ["document_id", "parent_document_id", "revision"] { legacy.removeValue(forKey: key) }
+        for key in ["document_id", "parent_document_id", "revision", "pages"] { legacy.removeValue(forKey: key) }
         let source = try JSONSerialization.data(withJSONObject: legacy, options: [.sortedKeys])
         try source.write(to: projectURL)
         let document = MapDocument(identityRegistry: registry(in: root))

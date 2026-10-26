@@ -1,0 +1,300 @@
+//! Artwork on pages (#837): list, read, add rectangles, edit, lock and
+//! remove. Positions and sizes are page points, y down from the trim box's
+//! top-left corner.
+
+use super::prelude::*;
+
+/// The `art_id` argument of the art rows.
+const ART: Parameter = arg(
+    "art_id",
+    ValueType::String,
+    Unit::None,
+    "The artwork node's id (a UUID), as art.tree.list reports it.",
+);
+
+const RECORD: ValueType = ValueType::Json {
+    schema: "art.schema.json#/$defs/ArtRecord",
+};
+
+const TESTS: &[&str] = &[
+    "art_adapters_match_session_and_one_history_step",
+    "page_and_art_rows_report_missing_targets_and_locks",
+];
+
+pub(super) const ROWS: &[Capability] = &[
+    Capability {
+        id: "art.tree.list",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Inspect,
+        summary: "The artwork of one page, bottom first, or of every page in page order: each node (id, name, visibility, lock, transform, fill and stroke, kind and geometry) with its page id, page index and index on the page.",
+        arguments: &[opt(
+            "page_id",
+            ValueType::String,
+            Unit::None,
+            "Only this page's artwork (a page id of page.tree.list); every page's when omitted.",
+        )],
+        result: ValueType::Array { of: &RECORD },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#837",
+        tests: &["page_tree_list_and_art_reads_match_session"],
+        bindings: Bindings {
+            session: &["Session.art_list"],
+            ffi: &["Engine.art_list"],
+            cli: &["art list"],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "art.node.get",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Inspect,
+        summary: "One artwork node and where it is: its page id, page index and index on the page.",
+        arguments: &[ART],
+        result: RECORD,
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#837",
+        tests: &[
+            "page_tree_list_and_art_reads_match_session",
+            "page_and_art_rows_report_missing_targets_and_locks",
+        ],
+        bindings: Bindings {
+            session: &["Session.art_get"],
+            ffi: &["Engine.art_get"],
+            cli: &[],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "art.rect.add",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Action,
+        summary: "Put a rectangle on a page: its top-left corner and size in page points (y down from the trim box's top-left), with optional name, corner radius, solid fill and stroke, and position among the page's items (on top when omitted).",
+        arguments: &[
+            arg(
+                "page_id",
+                ValueType::String,
+                Unit::None,
+                "The page's id (a UUID), as page.tree.list reports it.",
+            ),
+            arg(
+                "at_pt",
+                ValueType::Array {
+                    of: &ValueType::Number,
+                },
+                Unit::Points,
+                "[x, y] of the top-left corner.",
+            ),
+            arg(
+                "size_pt",
+                ValueType::Array {
+                    of: &ValueType::Number,
+                },
+                Unit::Points,
+                "[width, height], not negative.",
+            ),
+            opt(
+                "corner_pt",
+                ValueType::Number,
+                Unit::Points,
+                "Corner radius; square corners when omitted.",
+            ),
+            opt(
+                "name",
+                ValueType::String,
+                Unit::None,
+                "The node's name; \"Rectangle <n>\" when omitted.",
+            ),
+            opt(
+                "fill",
+                ValueType::Color,
+                Unit::None,
+                "Solid fill colour; no fill when omitted.",
+            ),
+            opt(
+                "stroke",
+                ValueType::Color,
+                Unit::None,
+                "Solid stroke colour; no stroke when omitted.",
+            ),
+            opt(
+                "stroke_width_pt",
+                ValueType::Number,
+                Unit::Points,
+                "Stroke width; 1 pt when a stroke is given without it. Needs stroke.",
+            ),
+            opt(
+                "index",
+                ValueType::Integer,
+                Unit::None,
+                "Zero-based position among the page's items, bottom first; on top when omitted.",
+            ),
+        ],
+        result: RECORD,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: true,
+        owner: "#837",
+        tests: TESTS,
+        bindings: Bindings {
+            session: &["Session.add_rect"],
+            ffi: &["Engine.art_add_rect"],
+            cli: &["art add rect"],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "art.node.set",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Action,
+        summary: "Edit one artwork node: name, visibility, raw transform, fill and stroke (null removes them), stroke width, and a rectangle's size and corner radius. Unchanged when nothing changes; refused while the node is locked.",
+        arguments: &[
+            ART,
+            opt(
+                "name",
+                ValueType::String,
+                Unit::None,
+                "The new name; leading and trailing spaces are dropped.",
+            ),
+            opt(
+                "visible",
+                ValueType::Boolean,
+                Unit::None,
+                "Whether the node is drawn.",
+            ),
+            opt(
+                "transform",
+                ValueType::Array {
+                    of: &ValueType::Number,
+                },
+                Unit::Points,
+                "[a, b, c, d, e, f], node to page: x' = a·x + c·y + e, y' = b·x + d·y + f.",
+            ),
+            opt(
+                "fill",
+                ValueType::Json {
+                    schema: "art.schema.json#/$defs/ColorOrNone",
+                },
+                Unit::None,
+                "Solid fill colour (#rrggbb or #rrggbbaa), or null for no fill.",
+            ),
+            opt(
+                "stroke",
+                ValueType::Json {
+                    schema: "art.schema.json#/$defs/ColorOrNone",
+                },
+                Unit::None,
+                "Solid stroke colour, or null for no stroke; a new stroke is 1 pt wide unless stroke_width_pt says.",
+            ),
+            opt(
+                "stroke_width_pt",
+                ValueType::Number,
+                Unit::Points,
+                "Stroke width; the node needs a stroke.",
+            ),
+            opt(
+                "size_pt",
+                ValueType::Array {
+                    of: &ValueType::Number,
+                },
+                Unit::Points,
+                "A rectangle's [width, height].",
+            ),
+            opt(
+                "corner_pt",
+                ValueType::Number,
+                Unit::Points,
+                "A rectangle's corner radius.",
+            ),
+        ],
+        result: ValueType::Boolean,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Unlocked],
+        cancellable: false,
+        undoable: true,
+        owner: "#837",
+        tests: TESTS,
+        bindings: Bindings {
+            session: &["Session.set_art"],
+            ffi: &["Engine.art_set"],
+            cli: &["art set"],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "art.lock.set",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Action,
+        summary: "Lock or unlock an artwork node; a locked node refuses every other edit. A protection change: the user decides.",
+        arguments: &[
+            ART,
+            arg(
+                "locked",
+                ValueType::Boolean,
+                Unit::None,
+                "Whether the node is locked.",
+            ),
+        ],
+        result: ValueType::Boolean,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: true,
+        owner: "#837",
+        tests: &[
+            "art_lock_set_is_a_protection_change_and_one_history_step",
+            "page_and_art_rows_report_missing_targets_and_locks",
+        ],
+        bindings: Bindings {
+            session: &["Session.set_art_locked"],
+            ffi: &["Engine.art_set_locked"],
+            cli: &["art set"],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "art.tree.remove",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Action,
+        summary: "Remove artwork nodes, from any pages, as one undo step; returns how many. Nothing is removed when any is missing or locked.",
+        arguments: &[arg(
+            "art_ids",
+            ValueType::Array {
+                of: &ValueType::String,
+            },
+            Unit::None,
+            "The nodes' ids, as art.tree.list reports them; a repeated id counts once.",
+        )],
+        result: ValueType::Integer,
+        availability: Availability::Implemented,
+        effect: Effect::StagedDestructiveEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Unlocked],
+        cancellable: false,
+        undoable: true,
+        owner: "#837",
+        tests: TESTS,
+        bindings: Bindings {
+            session: &["Session.remove_art"],
+            ffi: &["Engine.art_remove"],
+            cli: &["art remove"],
+            native: &[],
+        },
+    },
+];

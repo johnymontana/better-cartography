@@ -654,7 +654,7 @@ mod tests {
         let mut json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         json["schema_version"] = 4.into();
-        for key in ["document_id", "parent_document_id", "revision"] {
+        for key in ["document_id", "parent_document_id", "revision", "pages"] {
             json.as_object_mut().unwrap().remove(key);
         }
         std::fs::write(path, json.to_string()).unwrap();
@@ -817,7 +817,7 @@ mod tests {
         let mut legacy: serde_json::Value =
             serde_json::from_str(&Project::new("Legacy").to_json().unwrap()).unwrap();
         legacy["schema_version"] = 4.into();
-        for key in ["document_id", "parent_document_id", "revision"] {
+        for key in ["document_id", "parent_document_id", "revision", "pages"] {
             legacy.as_object_mut().unwrap().remove(key);
         }
         session.load_project_json(&legacy.to_string()).unwrap();

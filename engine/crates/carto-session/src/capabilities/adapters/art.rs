@@ -1,0 +1,86 @@
+//! `art.*` (#837): each handler adapts its arguments to one `Session`
+//! artwork method.
+
+use carto_core::Color;
+
+use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
+use crate::{ArtPatch, RectSpec, Session, SessionError};
+
+fn list(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let page = a.opt_str("page_id")?;
+    let records = s.art_list(page.as_deref())?;
+    let summary = format!("{} artwork item(s)", records.len());
+    Ok(Reply::value(result_json(&records)?, summary))
+}
+
+fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("art_id")?;
+    let record = s.art_get(&id)?;
+    let summary = format!("“{}”", record.node.name);
+    Ok(Reply::value(result_json(&record)?, summary))
+}
+
+fn rect(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let page = a.str("page_id")?;
+    let spec = RectSpec {
+        at_pt: a.get("at_pt")?,
+        size_pt: a.get("size_pt")?,
+        corner_pt: a.opt_f64("corner_pt")?,
+        name: a.opt_str("name")?,
+        fill: a.opt::<Color>("fill")?,
+        stroke: a.opt::<Color>("stroke")?,
+        stroke_width_pt: a.opt_f64("stroke_width_pt")?,
+        index: a.opt::<usize>("index")?,
+    };
+    let record = s.add_rect(&page, spec)?;
+    let summary = format!("Added rectangle “{}”", record.node.name);
+    Ok(Reply::value(result_json(&record)?, summary))
+}
+
+fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("art_id")?;
+    let patch = ArtPatch {
+        name: a.opt_str("name")?,
+        visible: a.opt_bool("visible")?,
+        transform: a.opt::<[f64; 6]>("transform")?,
+        // Absent: unchanged; null: removed.
+        fill: a.opt::<Option<Color>>("fill")?,
+        stroke: a.opt::<Option<Color>>("stroke")?,
+        stroke_width_pt: a.opt_f64("stroke_width_pt")?,
+        size_pt: a.opt::<[f64; 2]>("size_pt")?,
+        corner_pt: a.opt_f64("corner_pt")?,
+    };
+    Ok(Reply::value(s.set_art(&id, patch)?, "Artwork edited"))
+}
+
+/// A protection change (#322): staged for the user's decision.
+fn lock(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("art_id")?;
+    let locked = a.bool("locked")?;
+    let changed = s.set_art_locked(&id, locked)?;
+    let summary = if locked {
+        "Artwork locked"
+    } else {
+        "Artwork unlocked"
+    };
+    Ok(Reply::value(changed, summary))
+}
+
+fn remove(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let ids: Vec<String> = a.get("art_ids")?;
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let removed = s.remove_art(&ids)?;
+    Ok(Reply::value(
+        removed,
+        format!("Removed {removed} artwork item(s)"),
+    ))
+}
+
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("art.tree.list", list),
+    ("art.node.get", get),
+    ("art.rect.add", rect),
+    ("art.node.set", set),
+    ("art.lock.set", lock),
+    ("art.tree.remove", remove),
+];
