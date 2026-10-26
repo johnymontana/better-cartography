@@ -17,4 +17,7 @@ One file per decision, numbered, never deleted. Superseded ADRs get a
 | 0010 | Prepared terrain-derived vectors and immutable generations | accepted |
 | 0011 | Approved business plan and release baseline | accepted |
 | 0012 | Capability registry and operation contract | accepted |
+| 0013 | Revocable agent commit and native issuance admission | accepted |
+| 0013 | Next.js and Git-reviewed MDX on Vercel (`0013-website-nextjs-mdx-vercel.md`) | accepted by owner |
 | 0014 | Catalog descriptors, plans and the provider contract | accepted |
+| 0015 | Page and artwork coordinates: spaces, units, transform order, rotation sign, binding classes | accepted |

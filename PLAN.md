@@ -386,6 +386,7 @@ the approved release-policy amendments while preserving original dated decisions
 | 8 | Model distribution | Verified downloads and explicit offline model bundles; runtime availability/licensing and measured memory tiers, no universal system-model availability assumption ([#42](https://github.com/johnymontana/better-cartography/issues/42)) |
 | 9 | Neural relief | In-house-data research direction retained only as a separately elected deferred experiment; required algorithmic terrain has no neural dependency (ADR 0005 amended by 0011) |
 | 10 | Minimum platform | macOS 27, Apple silicon (ADR 0006); RAM/model/storage claims require actual M6 qualification, not extrapolation from a spike |
+| 11 | Page and artwork coordinates | Physical points (`f64`) on a y-down page from the trim box's top left; `[f64; 6]` child-to-parent affine, T·R·S, degrees clockwise; page-bound, frame-bound and geo-anchored artwork; px and the PDF y-flip only at output; source geometry never rewritten (ADR 0015) |
 
 ### 4.3 Engine crates (Rust)
 

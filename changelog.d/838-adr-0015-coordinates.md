@@ -1,0 +1,1 @@
+- ADR 0015 fixes the page and artwork coordinate contract for M5: page points from the trim box's top left with y down, the `[f64; 6]` child-to-parent affine in T·R·S order, degrees clockwise, page-bound, frame-bound and geo-anchored artwork, px and the PDF y-flip only at output, and worked examples E1–E12 that tests cite by id (#838).
