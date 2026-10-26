@@ -551,4 +551,18 @@ jobs:
         run: |
           xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
             -destination 'platform=macOS' -configuration Debug -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO test
+            CODE_SIGNING_ALLOWED=NO -resultBundlePath "$RUNNER_TEMP/app-tests.xcresult" test
+      # On a self-hosted runner the derived-data result bundles are overwritten by the next
+      # run, and artifact upload is budget-gated, so the failing tests must be in the log.
+      - name: App test failures
+        if: failure()
+        run: |
+          bundle="$RUNNER_TEMP/app-tests.xcresult"
+          [ -d "$bundle" ] || { echo "no result bundle"; exit 0; }
+          xcrun xcresulttool get test-results summary --path "$bundle" | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)
+          print(f"result {d.get(\"result\")}: {d.get(\"failedTests\")} failed, {d.get(\"passedTests\")} passed, {d.get(\"skippedTests\")} skipped")
+          for f in d.get("testFailures", []):
+              print(f"::error title=App test failed::{f.get(\"targetName\")} {f.get(\"testName\")}: {(f.get(\"failureText\") or \"\").strip()[:500]}")
+          '
