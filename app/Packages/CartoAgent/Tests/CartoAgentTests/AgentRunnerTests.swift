@@ -808,7 +808,8 @@ struct AgentRunnerTests {
     @Test func catalogProposalEndsTheTurnWithCanonicalStatus() async throws {
         let result: JSONValue = .object([
             "proposal_id": .string("p1"), "text": .string("Get trails and huts for this valley"),
-            "unmatched": .array([.string("valley")]),
+            "unmatched": .array([.string("valley")]), "uncovered": .array([.string("roads")]),
+            "not_searched": .array([.string("glaciers")]),
             "candidates": .array([
                 .object(["title": .string("Places"), "acquirable": .bool(true)]),
                 .object(["title": .string("Transportation"), "acquirable": .bool(false)]),
@@ -826,6 +827,10 @@ struct AgentRunnerTests {
         #expect(summary.catalogPlan?.blocked == 1 && summary.catalogPlan?.unmatched == ["valley"])
         #expect(summary.message.hasPrefix("Proposed Places, Transportation for one frozen area."))
         #expect(summary.message.contains("1 of them blocked") && summary.message.contains("valley"))
+        // A word whose dataset the cap left out, and one past the word cap, are named.
+        #expect(summary.catalogPlan?.uncovered == ["roads"] && summary.catalogPlan?.notSearched == ["glaciers"])
+        #expect(summary.message.contains("Not in this plan (at most three datasets; search the catalog for them): roads."))
+        #expect(summary.message.contains("Not searched (at most eight words): glaciers."))
         #expect(summary.message.contains("Nothing was downloaded or added"))
         #expect(fixture.provider.model.turnsPlayed == 1)
         #expect(ProposedCatalogPlan(operationID: "catalog.proposal.get", arguments: .object([:]),

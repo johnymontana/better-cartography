@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 use carto_catalog::{
     AreaRule, CatalogProposal, CredentialRef, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT,
     ProposalCandidate, ProposalRequest, SearchHit, SearchRequest, choose_candidates, proposal_id,
-    proposal_words, unmatched_words,
+    proposal_words, uncovered_words, unmatched_words, unsearched_words,
 };
 
 use crate::catalog::{Frozen, invalid};
@@ -152,9 +152,15 @@ impl Session {
             ));
         }
         let plan_ids: Vec<&str> = candidates.iter().map(|c| c.plan_id.as_str()).collect();
+        let reasons: Vec<carto_catalog::MatchReason> = candidates
+            .iter()
+            .flat_map(|c| c.matched.iter().cloned())
+            .collect();
         Ok(CatalogProposal {
             proposal_id: proposal_id(&request.text, &words, &frozen, &plan_ids),
             unmatched: unmatched_words(&words, &hits),
+            uncovered: uncovered_words(&words, &hits, &reasons),
+            not_searched: unsearched_words(&request.text),
             text: request.text,
             words,
             area_request: request.area,
@@ -223,6 +229,7 @@ mod tests {
         assert!(s.take_change_events().is_empty());
         assert_eq!(p.words, ["trails", "huts", "valley"]);
         assert_eq!(p.unmatched, ["valley"]);
+        assert!(p.uncovered.is_empty() && p.not_searched.is_empty());
         assert_eq!(p.area_request, AreaKind::MapExtent);
         assert_eq!(p.area.frozen_at_revision, revision);
         assert_eq!(
@@ -295,6 +302,48 @@ mod tests {
         assert!(server.requests().is_empty());
     }
 
+    /// A request naming more data than three datasets hold: the words the
+    /// chosen candidates leave out are `uncovered`, the words past the
+    /// eight-word cap `not_searched`, so no requested word disappears.
+    #[test]
+    fn words_past_the_caps_are_reported_not_dropped() {
+        let server = FaultServer::start();
+        let s = session(&server);
+        let p = s
+            .catalog_propose(request(
+                "Get roads, buildings, rivers and huts for this valley",
+            ))
+            .unwrap();
+        assert_eq!(p.words, ["roads", "buildings", "rivers", "huts", "valley"]);
+        assert_eq!(p.candidates.len(), 3, "{:?}", p.candidates);
+        let covered = |w: &String| {
+            p.candidates
+                .iter()
+                .any(|c| c.matched.iter().any(|m| &m.term == w))
+        };
+        for w in &p.words {
+            let places = [covered(w), p.uncovered.contains(w), p.unmatched.contains(w)];
+            assert_eq!(
+                places.iter().filter(|x| **x).count(),
+                1,
+                "{w}: {places:?} in {p:?}"
+            );
+        }
+        assert!(
+            !p.uncovered.is_empty(),
+            "four matched words, three datasets: {p:?}"
+        );
+        assert_eq!(p.unmatched, ["valley"]);
+        let long = s
+            .catalog_propose(request(
+                "Get huts trails rivers lakes buildings countries ports airports railways glaciers",
+            ))
+            .unwrap();
+        assert_eq!(long.words.len(), carto_catalog::PROPOSAL_MAX_WORDS);
+        assert_eq!(long.not_searched, ["railways", "glaciers"]);
+        assert!(server.requests().is_empty());
+    }
+
     fn problem(e: SessionError) -> (String, String) {
         match e {
             SessionError::Validation(p) => (p[0].path.clone(), p[0].code.clone()),
@@ -352,6 +401,7 @@ mod tests {
             .catalog_propose(request("get the data for this map"))
             .unwrap();
         assert!(p.words.is_empty() && p.candidates.is_empty() && p.unmatched.is_empty());
+        assert!(p.uncovered.is_empty() && p.not_searched.is_empty());
         // A view snapshot reaching beyond the map projection's world (a
         // corner past it, not all of it) is refused as a plan's is.
         let mut s = Session::new("Propose");

@@ -88,6 +88,10 @@ public struct ProposedCatalogPlan: Sendable, Equatable {
     public let titles: [String]
     public let blocked: Int
     public let unmatched: [String]
+    /// Words a bundled dataset matched that no candidate covers (the
+    /// three-dataset cap), and words past the eight-word cap.
+    public let uncovered: [String]
+    public let notSearched: [String]
 
     init?(operationID: String, arguments: JSONValue, outcome: Outcome) {
         var id = operationID
@@ -101,6 +105,20 @@ public struct ProposedCatalogPlan: Sendable, Equatable {
         self.titles = titles
         self.blocked = candidates.filter { $0["acquirable"]?.boolValue != true }.count
         self.unmatched = result["unmatched"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        self.uncovered = result["uncovered"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        self.notSearched = result["not_searched"]?.arrayValue?.compactMap(\.stringValue) ?? []
+    }
+
+    /// What the proposal leaves out, as one or more sentences (each with a
+    /// leading space), or "": the run status and the card say the same.
+    public static func omissions(unmatched: [String], uncovered: [String], notSearched: [String]) -> String {
+        var text = ""
+        if !unmatched.isEmpty { text += " No bundled dataset matched: \(unmatched.joined(separator: ", "))." }
+        if !uncovered.isEmpty {
+            text += " Not in this plan (at most three datasets; search the catalog for them): \(uncovered.joined(separator: ", "))."
+        }
+        if !notSearched.isEmpty { text += " Not searched (at most eight words): \(notSearched.joined(separator: ", "))." }
+        return text
     }
 }
 

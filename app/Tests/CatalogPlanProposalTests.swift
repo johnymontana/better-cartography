@@ -46,7 +46,52 @@ struct CatalogPlanProposalTests {
             area: #"{"kind":"current_view","extent":{"min_x":-1000,"min_y":-1000,"max_x":1000,"max_y":1000}}"#)
         let placeChips = CatalogProposalChips.interpretation(of: places)
         #expect(placeChips.dataTerms == ["places"] && placeChips.area == .none)
-        #expect(CatalogProposalChips.area(.routeCorridor(line: [], distanceM: 800, feature: nil)) == .routeCorridor(distanceM: 800))
+        // A corridor or polygon is set exactly, never resolved against the
+        // current selection.
+        #expect(CatalogProposalChips.area(.routeCorridor(line: [], distanceM: 800, feature: nil)) == .none)
+        #expect(CatalogProposalChips.area(.selectedPolygon(feature: CatalogFeatureBinding(layerId: "l", featureId: 0, layerRevision: nil))) == .none)
+    }
+
+    /// Open in Catalog plans exactly what the proposal planned: after the user
+    /// turned Clip off and chose Cut, and after the selection the proposal's
+    /// polygon came from changed, the catalog's plan id is still the
+    /// candidate's.
+    @Test func appliedProposalReplansToTheCandidatesPlanIdAfterClipAndSelectionChange() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("valley.geojson")
+        try #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[-110.85,43.65],[-110.70,43.65],[-110.70,43.80],[-110.85,43.80],[-110.85,43.65]]]}},{"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[-111.5,44.0],[-111.4,44.0],[-111.4,44.1],[-111.5,44.1],[-111.5,44.0]]]}}]}"#
+            .write(to: source, atomically: true, encoding: .utf8)
+        let document = MapDocument(); defer { document.close() }
+        document.importFile(at: source)
+        let layer = try #require(document.state.layers.first?.id)
+        let catalog = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                         launcher: NotInThisBuildLauncher())
+        catalog.interpreter = nil
+        // The user's earlier choices, which persist across selections.
+        catalog.select("overture.buildings"); await catalog.settle()
+        catalog.clip = false; catalog.areaRule = .clip
+        await catalog.settle()
+        // Map extent: clip and the rule are the candidate's again.
+        let (_, extent) = try proposal(document.engine)
+        CatalogPlanProposal.apply(extent, to: catalog)
+        await catalog.settleInterpretation(); await catalog.settle()
+        #expect(catalog.clip && catalog.areaRule == .intersect)
+        #expect(catalog.plan?.planId == extent.candidates[0].planId, "\(catalog.planError ?? "no plan")")
+        // A polygon proposal for feature 0, then the selection moves to feature 1.
+        let feature = #"{"layer_id":"\#(layer)","feature_id":0}"#
+        let (_, polygon) = try proposal(document.engine, area: #"{"kind":"selected_polygon","feature":\#(feature)}"#)
+        document.state.selectedFeatureLayerID = layer
+        document.state.selectedFeatureIDs = [1]
+        catalog.clip = false
+        CatalogPlanProposal.apply(polygon, to: catalog)
+        await catalog.settleInterpretation(); await catalog.settle()
+        #expect(catalog.areaKind == polygon.areaRequest, "the proposal's feature, not the current selection")
+        #expect(catalog.interpretation?.unresolved.isEmpty == true)
+        #expect(catalog.plan?.planId == polygon.candidates[0].planId, "\(catalog.planError ?? "no plan")")
+        // The import's own job aside, applying starts none.
+        #expect(!document.engine.jobList().contains { $0.operationId?.hasPrefix("catalog.") == true })
     }
 
     /// Only a success of catalog.proposal.get with a candidate opens the card:

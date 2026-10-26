@@ -21,6 +21,8 @@ struct CatalogProposalValue: Codable, Equatable, Sendable {
     var text: String
     var words: [String]
     var unmatched: [String]
+    var uncovered: [String]
+    var notSearched: [String]
     var areaRequest: CatalogAreaKind
     var area: CatalogArea
     var cachedOn: String
@@ -69,17 +71,14 @@ enum CatalogProposalChips {
             area: area(proposal.areaRequest), releaseHint: nil, unresolved: [])
     }
 
-    /// The area chip of the proposal's area. Only kinds the chips choose from
-    /// local state map onto an area hint; the others (a view snapshot, typed
-    /// bounds, a place) are applied with `chooseArea` directly, so the catalog
-    /// plans exactly the frozen request.
+    /// The area hint of the proposal's area: only the map extent, which the
+    /// chips rebuild exactly. Every other kind (a view snapshot, typed bounds,
+    /// a place, a corridor or polygon of the feature or line the proposal was
+    /// planned with) is applied with `chooseArea` directly: a hint would be
+    /// resolved against the window's current selection, which may have
+    /// changed since, so the catalog would plan another area.
     static func area(_ kind: CatalogAreaKind) -> CatalogAreaHint {
-        switch kind {
-        case .mapExtent: .mapExtent
-        case .routeCorridor(_, let distanceM, _): .routeCorridor(distanceM: distanceM)
-        case .selectedPolygon: .selectedPolygon
-        default: .none
-        }
+        kind == .mapExtent ? .mapExtent : .none
     }
 }
 
@@ -152,11 +151,15 @@ final class CatalogPlanProposal {
     /// The one mapping from a proposal onto the catalog (tests call it).
     static func apply(_ proposal: CatalogProposalValue, to catalog: CatalogSearchModel) {
         catalog.applyInterpretation(CatalogProposalChips.interpretation(of: proposal))
-        // A view snapshot, typed bounds or a place is set exactly: the chips
-        // cannot rebuild it from local state.
-        if case .none = CatalogProposalChips.area(proposal.areaRequest), catalog.areaKind != proposal.areaRequest {
-            catalog.chooseArea(proposal.areaRequest)
+        // Every area but the map extent is set exactly, never rebuilt from the
+        // current selection or view.
+        if catalog.areaKind != proposal.areaRequest { catalog.chooseArea(proposal.areaRequest) }
+        // Clip and the area rule persist across selections; the catalog plans
+        // what the candidate was planned with, so its plan id is the same.
+        if let first = proposal.candidates.first {
+            catalog.clip = first.planRequest.clip
+            catalog.areaRule = first.planRequest.areaRule ?? .intersect
+            catalog.select(first.datasetId)
         }
-        if let first = proposal.candidates.first { catalog.select(first.datasetId) }
     }
 }

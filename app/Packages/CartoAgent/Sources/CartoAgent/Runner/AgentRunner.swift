@@ -268,7 +268,7 @@ public actor AgentRunner {
                         try monitor.prepareMetadata()
                         guard !monitor.snapshot.stopped else { continuation.resume(returning: nil); return }
                         let bridge = try ToolBridge(invoker: monitor, runID: id, skillLibrary: skillLibrary)
-                        bridge.turn.requireProposal(for: RoutingRequest(text: goal), ranking: bridge.router.ranking)
+                        bridge.turn.requireRoute(forGoal: RoutingRequest(text: goal), ranking: bridge.router.ranking)
                         bridge.requestInitialSkill(for: goal)
                         if binding.documentID() != documentID {
                             monitor.stop(reason: "The document identity changed during preparation.", kind: .documentChanged)
@@ -924,8 +924,8 @@ public actor AgentRunner {
             // #362: the engine's proposal, not model narration, says what the user
             // can review. Nothing was sent or added; Add is the user's, in the catalog.
             let blocked = plan.blocked == 0 ? "" : " \(plan.blocked) of them blocked; the catalog shows why."
-            let unmatched = plan.unmatched.isEmpty ? "" : " No bundled dataset matched: \(plan.unmatched.joined(separator: ", "))."
-            await finish(stage: .completed, message: "Proposed \(plan.titles.joined(separator: ", ")) for one frozen area.\(blocked)\(unmatched) Nothing was downloaded or added; choose Open in Catalog to review and Add.")
+            let omitted = ProposedCatalogPlan.omissions(unmatched: plan.unmatched, uncovered: plan.uncovered, notSearched: plan.notSearched)
+            await finish(stage: .completed, message: "Proposed \(plan.titles.joined(separator: ", ")) for one frozen area.\(blocked)\(omitted) Nothing was downloaded or added; choose Open in Catalog to review and Add.")
             return
         }
         if let staged = snapshot.stagedProposal {

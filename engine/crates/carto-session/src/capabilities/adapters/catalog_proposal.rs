@@ -45,6 +45,18 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
             proposal.unmatched.join(", ")
         ));
     }
+    if !proposal.uncovered.is_empty() {
+        summary.push_str(&format!(
+            "; not in the proposal (at most three datasets; the catalog search lists them): {}",
+            proposal.uncovered.join(", ")
+        ));
+    }
+    if !proposal.not_searched.is_empty() {
+        summary.push_str(&format!(
+            "; not searched (at most eight words): {}",
+            proposal.not_searched.join(", ")
+        ));
+    }
     Ok(Reply::value(result_json(&proposal)?, summary))
 }
 

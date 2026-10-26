@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
 import SwiftUI
 
 /// The assistant's catalog plan card (#362, boards 04/05, CAT-01/CAT-03,
@@ -37,9 +38,9 @@ struct CatalogProposalCard: View {
                 }
                 .padding(10)
                 .background(.background.opacity(0.35), in: .rect(cornerRadius: 12))
-                if !proposal.unmatched.isEmpty {
-                    Text("No bundled dataset matched: \(proposal.unmatched.joined(separator: ", "))")
-                        .font(.caption).foregroundStyle(.secondary)
+                let omitted = Self.omissions(proposal)
+                if !omitted.isEmpty {
+                    Text(omitted).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if model.isOutOfDate {
                     Label("The map changed since; the catalog plans again for it.", systemImage: "arrow.triangle.2.circlepath")
@@ -83,6 +84,13 @@ struct CatalogProposalCard: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// The words the plan leaves out (none matched, past the dataset cap,
+    /// past the word cap), worded as the run status words them.
+    static func omissions(_ p: CatalogProposalValue) -> String {
+        ProposedCatalogPlan.omissions(unmatched: p.unmatched, uncovered: p.uncovered, notSearched: p.notSearched)
+            .trimmingCharacters(in: .whitespaces)
     }
 
     static func licence(_ c: CatalogProposalCandidate) -> String {

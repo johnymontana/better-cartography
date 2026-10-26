@@ -4782,6 +4782,20 @@
             "type": "string"
           }
         },
+        "uncovered": {
+          "description": "The words a bundled dataset matched that no candidate covers: its\ndataset was left out by the three-dataset cap (or by the named\n`dataset_ids`). The catalog search still lists it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "not_searched": {
+          "description": "The content words past the eight-word cap, in order: never\nsearched.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "area_request": {
           "description": "The area as requested: what the catalog's Area chip is set to.",
           "$ref": "#/$defs/AreaKind"
@@ -4808,6 +4822,8 @@
         "text",
         "words",
         "unmatched",
+        "uncovered",
+        "not_searched",
         "area_request",
         "area",
         "cached_on",

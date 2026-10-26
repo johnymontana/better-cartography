@@ -36,13 +36,6 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
-        // #362: a data request proposes catalog plans; it is not a map design
-        // proposal, and it never adds data. Only the host goal sets this latch.
-        if PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil,
-           !state.withLock({ $0.proposalRequired }) {
-            state.withLock { $0.catalogPlanRequired = true }
-            return
-        }
         if state.withLock({ $0.catalogPlanRequired }) { return }
         if ranking.collaborationRoute(for: request) == .proposal {
             state.withLock {
@@ -50,6 +43,20 @@ public final class TurnContext: Sendable {
                 if PhaseRouter.isLabelOverlapRequest(request) { $0.labelOverlapRequired = true }
             }
         }
+    }
+    /// #362: a data request proposes catalog plans; it is not a map design
+    /// proposal, and it never adds data. Only the trusted host goal sets this
+    /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
+    /// text goes through `requireProposal` alone and cannot set it.
+    func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
+        state.withLock { if !$0.proposalRequired { $0.catalogPlanRequired = true } }
+    }
+    /// The trusted host goal's routes: the catalog route first, then the
+    /// map-proposal route, which the catalog latch excludes.
+    func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        requireCatalogPlan(forGoal: request, ranking: ranking)
+        requireProposal(for: request, ranking: ranking)
     }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }

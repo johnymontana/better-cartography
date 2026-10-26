@@ -3058,7 +3058,7 @@
       "version": 1,
       "domain": "catalog",
       "kind": "inspect",
-      "summary": "Propose catalog data for a request such as \"Get trails and huts for this valley\", offline: the request's content words (and those no bundled dataset matched), up to three datasets that between them match the most words, each with what it is, why it matched, its licence, attribution, credential by reference, destination, estimates (unknown with a reason) and blockers, all planned for one area frozen at this revision, and the exact plan request each was planned with (catalog.acquisition.preview gives the same plan id). Sends nothing, starts no job and commits nothing: the user reviews the proposal in the catalog and starts Add there.",
+      "summary": "Propose catalog data for a request such as \"Get trails and huts for this valley\", offline: the request's content words (and those no bundled dataset matched, those no proposed dataset covers, and those past the eight-word cap), up to three datasets that between them match the most words, each with what it is, why it matched, its licence, attribution, credential by reference, destination, estimates (unknown with a reason) and blockers, all planned for one area frozen at this revision, and the exact plan request each was planned with (catalog.acquisition.preview gives the same plan id). Sends nothing, starts no job and commits nothing: the user reviews the proposal in the catalog and starts Add there.",
       "arguments": [
         {
           "name": "text",
@@ -3156,6 +3156,8 @@
         "proposal_refuses_bad_text_ids_and_areas_and_keeps_blockers",
         "proposal_words_drop_stop_words_and_keep_the_rest_in_order",
         "candidates_cover_the_words_without_repeating_one",
+        "words_the_chosen_candidates_do_not_cover_are_reported",
+        "words_past_the_caps_are_reported_not_dropped",
         "catalog_ffi_propose_round_trips_and_replans",
         "catalog_cli_propose_equals_the_session_and_its_plans"
       ],

@@ -2,7 +2,8 @@
 //! catalog plan proposal the assistant offers for the same request, for the
 //! package's map extent (or a view snapshot, a typed place, or #778's typed
 //! bounds, route corridor or selected polygon), offline. Prints `words …`,
-//! `unmatched …`, one `candidate <dataset_id>  <title>  matched <field:term,…>
+//! `unmatched …`, `uncovered …` (matched words no candidate covers),
+//! `not searched …` (words past the eight-word cap), one `candidate <dataset_id>  <title>  matched <field:term,…>
 //! plan <plan_id>  acquirable|blocked: <reasons>` line per dataset, then
 //! `area <w,s,e,n> EPSG:4326 lon_lat, frozen at revision <n>`, `proposal
 //! <id>` and `nothing was sent; add from the catalog or with carto catalog
@@ -93,6 +94,8 @@ pub(crate) fn proposal_lines(p: &CatalogProposal) -> Vec<String> {
     let mut out = vec![
         format!("words {}", list(&p.words)),
         format!("unmatched {}", list(&p.unmatched)),
+        format!("uncovered {}", list(&p.uncovered)),
+        format!("not searched {}", list(&p.not_searched)),
     ];
     if p.candidates.is_empty() {
         out.push("candidates none: no bundled dataset matches the words".into());
@@ -183,24 +186,35 @@ mod tests {
         let out = run(&["propose", p, text]).unwrap();
         assert_eq!(out[0], "words trails huts valley");
         assert_eq!(out[1], "unmatched valley");
+        assert_eq!(out[2], "uncovered none");
+        assert_eq!(out[3], "not searched none");
         assert!(
-            out[2].starts_with("candidate overture.places  Places  matched "),
+            out[4].starts_with("candidate overture.places  Places  matched "),
             "{out:?}"
         );
-        assert!(out[2].ends_with("acquirable"), "{}", out[2]);
+        assert!(out[4].ends_with("acquirable"), "{}", out[4]);
         assert!(
-            out[3].starts_with("candidate overture.transportation  "),
+            out[5].starts_with("candidate overture.transportation  "),
             "{out:?}"
         );
-        assert!(out[4].starts_with("area -110.850000,43.650000,-110.700000,43.800000 EPSG:4326 lon_lat, frozen at revision "), "{}", out[4]);
-        assert_eq!(out[5], format!("proposal {}", direct.proposal_id));
-        assert!(out[6].starts_with("nothing was sent"));
+        assert!(out[6].starts_with("area -110.850000,43.650000,-110.700000,43.800000 EPSG:4326 lon_lat, frozen at revision "), "{}", out[6]);
+        assert_eq!(out[7], format!("proposal {}", direct.proposal_id));
+        assert!(out[8].starts_with("nothing was sent"));
         // Named datasets, a blocked one, and a request no dataset matches.
         let out = run(&["propose", p, "land", "--dataset", "overture.land_cover"]).unwrap();
-        assert!(out[2].contains("blocked: licence to check"), "{out:?}");
+        assert!(out[4].contains("blocked: licence to check"), "{out:?}");
         let out = run(&["propose", p, "get the data for this map"]).unwrap();
         assert_eq!(out[0], "words none");
-        assert!(out[2].starts_with("candidates none"), "{out:?}");
+        assert!(out[4].starts_with("candidates none"), "{out:?}");
+        // More data than three datasets hold: the rest is named, not lost.
+        let out = run(&[
+            "propose",
+            p,
+            "Get roads, buildings, rivers and huts for this valley",
+        ])
+        .unwrap();
+        assert_eq!(out[1], "unmatched valley");
+        assert!(out[2] != "uncovered none", "{out:?}");
         assert!(run(&["propose", p, "huts", "--area-rule", "clip"]).is_err());
         assert!(run(&["propose", p, ""]).is_err());
         assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);

@@ -23,5 +23,5 @@ The host shows the proposal as a card with Open in Catalog and ends the turn.
 Do not call catalog_acquisition_run: only the user adds data, from the
 catalog's Add to Map. In finish, name each candidate, its licence and any
 blocker or unknown estimate as the result states it, and the words in
-unmatched; say that nothing was downloaded. A blocker is not cleared by asking.
+unmatched, uncovered and not_searched; say that nothing was downloaded. A blocker is not cleared by asking.
 Use `switch_phase` with reason "read skill catalog-plans" for this read.

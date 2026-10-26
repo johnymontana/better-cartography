@@ -12,9 +12,11 @@
 //! same dataset for the same area at the same revision gives the same id.
 //!
 //! The word filter here is the engine's; the app's keyword interpreter
-//! (#777) turns typed sentences into chips and is not consulted. A word no
-//! bundled descriptor matches is reported as `unmatched`, never dropped
-//! silently and never replaced by a guess.
+//! (#777) turns typed sentences into chips and is not consulted. No word is
+//! dropped silently or replaced by a guess: a word no bundled descriptor
+//! matches is reported as `unmatched`, a word some dataset matches but no
+//! proposed candidate covers (the three-dataset cap) as `uncovered`, and a
+//! content word past the eight-word cap as `not_searched`.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -159,6 +161,13 @@ pub struct CatalogProposal {
     pub words: Vec<String>,
     /// The words no bundled descriptor matched.
     pub unmatched: Vec<String>,
+    /// The words a bundled dataset matched that no candidate covers: its
+    /// dataset was left out by the three-dataset cap (or by the named
+    /// `dataset_ids`). The catalog search still lists it.
+    pub uncovered: Vec<String>,
+    /// The content words past the eight-word cap, in order: never
+    /// searched.
+    pub not_searched: Vec<String>,
     /// The area as requested: what the catalog's Area chip is set to.
     pub area_request: AreaKind,
     /// The area frozen once, at this revision; every candidate's plan has
@@ -238,15 +247,12 @@ impl ProposalCandidate {
     }
 }
 
-/// The content words of `text`: lowercase, split as the catalog search
+/// Every content word of `text`: lowercase, split as the catalog search
 /// splits them, without [`PROPOSAL_STOP_WORDS`] and words without a letter,
-/// each once, at most [`PROPOSAL_MAX_WORDS`].
-pub fn proposal_words(text: &str) -> Vec<String> {
+/// each once, in order.
+fn content_words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     for word in tokens(text) {
-        if words.len() == PROPOSAL_MAX_WORDS {
-            break;
-        }
         if PROPOSAL_STOP_WORDS.contains(&word.as_str())
             || !word.chars().any(char::is_alphabetic)
             || words.contains(&word)
@@ -256,6 +262,23 @@ pub fn proposal_words(text: &str) -> Vec<String> {
         words.push(word);
     }
     words
+}
+
+/// The content words of `text` that are searched: the first
+/// [`PROPOSAL_MAX_WORDS`] of them.
+pub fn proposal_words(text: &str) -> Vec<String> {
+    let mut words = content_words(text);
+    words.truncate(PROPOSAL_MAX_WORDS);
+    words
+}
+
+/// The content words of `text` past [`PROPOSAL_MAX_WORDS`], in order: a
+/// proposal reports them as `not_searched` rather than drop them.
+pub fn unsearched_words(text: &str) -> Vec<String> {
+    content_words(text)
+        .into_iter()
+        .skip(PROPOSAL_MAX_WORDS)
+        .collect()
 }
 
 /// The hits a proposal plans, from `hits` in search order: each one taken
@@ -289,6 +312,21 @@ pub fn unmatched_words(words: &[String], hits: &[SearchHit]) -> Vec<String> {
     words
         .iter()
         .filter(|w| !hits.iter().any(|h| h.matched.iter().any(|m| &m.term == *w)))
+        .cloned()
+        .collect()
+}
+
+/// The words of `words` that some hit of `hits` matched but no reason of
+/// `chosen` (the candidates' matches) covers, in order.
+pub fn uncovered_words(
+    words: &[String],
+    hits: &[SearchHit],
+    chosen: &[MatchReason],
+) -> Vec<String> {
+    words
+        .iter()
+        .filter(|w| hits.iter().any(|h| h.matched.iter().any(|m| &m.term == *w)))
+        .filter(|w| !chosen.iter().any(|m| &m.term == *w))
         .cloned()
         .collect()
 }
@@ -349,6 +387,14 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         assert_eq!(proposal_words(&many).len(), PROPOSAL_MAX_WORDS);
+        // The words past the cap are kept apart, in order, never dropped.
+        assert_eq!(
+            unsearched_words(&many),
+            (PROPOSAL_MAX_WORDS..20)
+                .map(|i| format!("w{i}x"))
+                .collect::<Vec<_>>()
+        );
+        assert!(unsearched_words("Get trails and huts for this valley").is_empty());
     }
 
     #[test]
@@ -373,5 +419,29 @@ mod tests {
         assert_eq!(choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES).len(), 3);
         // No hit, no candidate.
         assert!(choose_candidates(&[], PROPOSAL_MAX_CANDIDATES).is_empty());
+    }
+
+    /// Four or more matched words and three datasets: a word whose dataset
+    /// the cap left out is `uncovered`, not lost between `unmatched` and the
+    /// candidates.
+    #[test]
+    fn words_the_chosen_candidates_do_not_cover_are_reported() {
+        let words = proposal_words("huts trails rivers lakes buildings countries");
+        let hits = search(&words);
+        let chosen = choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES);
+        assert_eq!(chosen.len(), PROPOSAL_MAX_CANDIDATES);
+        let reasons: Vec<MatchReason> = chosen.iter().flat_map(|h| h.matched.clone()).collect();
+        let uncovered = uncovered_words(&words, &hits, &reasons);
+        let unmatched = unmatched_words(&words, &hits);
+        assert!(!uncovered.is_empty(), "six words, three datasets");
+        // Every word is accounted for exactly once.
+        for w in &words {
+            let covered = reasons.iter().any(|m| &m.term == w);
+            let places = [covered, uncovered.contains(w), unmatched.contains(w)];
+            assert_eq!(places.iter().filter(|p| **p).count(), 1, "{w}: {places:?}");
+        }
+        // Everything chosen covers everything: nothing is uncovered.
+        let all: Vec<MatchReason> = hits.iter().flat_map(|h| h.matched.clone()).collect();
+        assert!(uncovered_words(&words, &hits, &all).is_empty());
     }
 }

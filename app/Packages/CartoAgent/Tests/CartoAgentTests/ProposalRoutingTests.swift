@@ -170,13 +170,21 @@ struct ProposalRoutingTests {
                      "Add data: elevation for the selected polygon"] {
             #expect(PhaseRouter.isCatalogDataRequest(.init(text: goal)), "\(goal)")
         }
+        for goal in ["Get roads for the map extent", "Fetch buildings in the visible area", "Get a satellite image of this valley"] {
+            #expect(PhaseRouter.isCatalogDataRequest(.init(text: goal)), "\(goal)")
+        }
         for goal in ["Find rivers", "Get the stroke width of the selected layer", "Make this map easier to read",
-                     "Add a hillshade", "What data is in this map?", "Rename the layer \"Get trails\""] {
+                     "Add a hillshade", "What data is in this map?", "Rename the layer \"Get trails\"",
+                     // Output, table and document goals keep their routes.
+                     "Download the map as a PNG", "Download the map as an image", "Get a PDF of this map",
+                     "Download an SVG", "Get the feature count of Countries", "Get the attributes of the selected feature",
+                     "Get the extent of Countries", "Fetch the column names", "Download the project",
+                     "Get the map in EPSG:3857", "Get rivers blue"] {
             #expect(!PhaseRouter.isCatalogDataRequest(.init(text: goal)), "\(goal)")
         }
         let goal = "Get trails and huts for this valley"
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
-        bridge.turn.requireProposal(for: .init(text: goal), ranking: bridge.router.ranking)
+        bridge.turn.requireRoute(forGoal: .init(text: goal), ranking: bridge.router.ranking)
         bridge.requestInitialSkill(for: goal)
         #expect(bridge.turn.requiresCatalogPlan && !bridge.turn.requiresProposal)
         #expect(bridge.skillState?.pendingID == "catalog-plans")
@@ -203,8 +211,48 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: "{}") == nil)
         // A map design request keeps #731's proposal route.
         let design = try ToolBridge(invoker: Engine(), runID: UUID())
-        design.turn.requireProposal(for: .init(text: "Make this map easier to read"), ranking: design.router.ranking)
+        design.turn.requireRoute(forGoal: .init(text: "Make this map easier to read"), ranking: design.router.ranking)
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
+    }
+
+    /// #362 regression: an export or table goal that starts with get or
+    /// download keeps the direct route and its tools; nothing refuses them
+    /// with catalog.plan_only.
+    @Test func exportAndTableGoalsKeepTheDirectRoute() throws {
+        let manifest = try CapabilityManifest.load(from: Engine())
+        let export = try #require(manifest.row(id: "export.raster.run"))
+        let png = try ToolBridge(invoker: Engine(), runID: UUID())
+        png.turn.requireRoute(forGoal: .init(text: "Download the map as a PNG"), ranking: png.router.ranking)
+        #expect(!png.turn.requiresCatalogPlan && !png.turn.requiresProposal, "the direct route, as before #362")
+        #expect(png.turn.collaborationRefusal(row: export, argumentsJSON: "{}") == nil)
+        let names = png.nextTurnTools(phase: .output, request: .init(text: "Download the map as a PNG")).map(\.name)
+        #expect(names.contains("export_raster_run") && !names.contains("catalog_proposal_get"), "\(names)")
+        // A table read keeps the route it had before #362; its inspections are
+        // never refused with catalog.plan_only.
+        let count = try ToolBridge(invoker: Engine(), runID: UUID())
+        count.turn.requireRoute(forGoal: .init(text: "Get the feature count of Countries"), ranking: count.router.ranking)
+        #expect(!count.turn.requiresCatalogPlan)
+        let layers = try #require(manifest.row(id: "layer.tree.list"))
+        #expect(count.turn.collaborationRefusal(row: layers, argumentsJSON: "{}") == nil)
+    }
+
+    /// Model-authored switch_phase text never sets the catalog latch: a
+    /// direct goal whose model asks to "download …" keeps its tools.
+    @Test func switchPhaseReasonCannotLatchTheCatalogRoute() throws {
+        let goal = "Rename the layer Countries to Nations"
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        bridge.turn.requireRoute(forGoal: .init(text: goal), ranking: bridge.router.ranking)
+        #expect(!bridge.turn.requiresCatalogPlan && !bridge.turn.requiresProposal)
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "document_data", reason: "download rivers for this valley")
+        #expect(!bridge.turn.requiresCatalogPlan)
+        // The direct route's ranked tools for that phase; no catalog latch.
+        let promised = try #require(bridge.controls.pendingPhaseSwitch?.toolNames)
+        let tools = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(tools == promised && !bridge.turn.requiresCatalogPlan)
+        let manifest = try CapabilityManifest.load(from: Engine())
+        let rename = try #require(manifest.row(id: "layer.name.set"))
+        #expect(bridge.turn.collaborationRefusal(row: rename, argumentsJSON: "{}") == nil)
     }
 
     /// The whole style skill pushed a real Qwen3-4B overlap request past its

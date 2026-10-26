@@ -340,12 +340,37 @@ extension PhaseRouter {
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }
-        // "Find the selected layer", "Get the stroke width": a layer or style
-        // read is not a data request.
-        let mapWords: Set<String> = ["layer", "layers", "label", "labels", "style", "stroke", "fill", "colour",
-                                     "color", "width", "opacity", "crs", "projection"]
-        return mapWords.isDisjoint(with: words)
+        // "Get the stroke width", "Download the map as a PNG", "Get the feature
+        // count of Countries": a word naming a layer, style, output, table or
+        // document operation keeps the goal on its existing route. A word with
+        // a routing hint (export, png, svg, reproject, hide, …) names a
+        // non-catalog row, so it is one too.
+        // "visible" and "show" are area phrases too ("in the visible area").
+        if words.contains(where: { ($0 != "visible" && $0 != "show" && ToolPhase.hints[$0] != nil) || ToolPhase.colourWords.contains($0) }) {
+            return false
+        }
+        if !nonCatalogWords.isDisjoint(with: words) { return false }
+        // "Get the extent of Countries" reads the document; "Get roads for the
+        // map extent" names an area.
+        if text.contains("extent of") { return false }
+        // "Download the map as an image" is an export; "Get a satellite image
+        // of this valley" is data.
+        if words.contains("image"), !Set(["map", "render", "canvas", "screenshot"]).isDisjoint(with: words) { return false }
+        return true
     }
+
+    /// Layer, style, output and table/document words that are never catalog
+    /// data (#362): "Get the stroke width", "Download a PDF", "Get the
+    /// attributes of the selected feature", "Get the extent of Countries".
+    static let nonCatalogWords: Set<String> = [
+        "layer", "layers", "label", "labels", "style", "stroke", "fill", "colour", "color", "width", "opacity",
+        "crs", "projection",
+        "export", "png", "pdf", "svg", "tiff", "geotiff", "jpeg", "jpg", "poster", "screenshot", "render",
+        "feature", "features", "attribute", "attributes", "field", "fields", "column", "columns", "row", "rows",
+        "count", "table", "value", "values", "statistics", "stats", "summary",
+        "revision", "history", "document", "project", "file", "package", "constraint", "constraints",
+        "job", "jobs", "capability", "capabilities",
+    ]
 }
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
