@@ -1,0 +1,108 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
+import SwiftUI
+
+/// The assistant's catalog plan card (#362, boards 04/05, CAT-01/CAT-03,
+/// COLLAB-002): the proposal the engine returned, every candidate with its
+/// licence, estimate and blockers, the words no dataset matched, and Open in
+/// Catalog. Presentation is ported from the concept's AssistantCard
+/// (design/native-v0.2/Sources/CartographyConcept/AssistantViews.swift):
+/// header, title and rationale, a change-style row list and the action row.
+/// There is no Add here: the catalog's Add to Map starts the network job.
+struct CatalogProposalCard: View {
+    @Bindable var model: CatalogPlanProposal
+    let openInCatalog: () -> Void
+
+    var body: some View {
+        if let proposal = model.proposal {
+            VStack(alignment: .trailing, spacing: 8) {
+                if !model.isCardVisible {
+                    Button("Catalog plan · not downloaded") { model.showCard() }
+                        .buttonStyle(.bordered).accessibilityHint("Show the catalog plan card")
+                } else {
+                    card(proposal)
+                }
+            }
+        }
+    }
+
+    private func card(_ proposal: CatalogProposalValue) -> some View {
+            CartoFloatingCard(title: "Catalog plan", subtitle: "Not downloaded") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("“\(proposal.text)”").font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                        .help(proposal.text)
+                    Text(Self.areaLine(proposal)).font(.caption).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(proposal.candidates) { candidate in row(candidate) }
+                }
+                .padding(10)
+                .background(.background.opacity(0.35), in: .rect(cornerRadius: 12))
+                let omitted = Self.omissions(proposal)
+                if !omitted.isEmpty {
+                    Text(omitted).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if model.isOutOfDate {
+                    Label("The map changed since; the catalog plans again for it.", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let message = model.message {
+                    Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Nothing is downloaded until you choose Add to Map in the catalog.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Dismiss") { model.dismiss() }
+                    Button("Hide", systemImage: "xmark") { model.hideCard() }.labelStyle(.iconOnly)
+                        .help("Hide the card; the plan stays until dismissed")
+                    Spacer()
+                    Button("Open in Catalog") { openInCatalog() }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityHint("Shows the catalog with these filters and area; nothing is downloaded")
+                }
+            }
+            .onExitCommand { model.hideCard() }
+    }
+
+    private func row(_ c: CatalogProposalCandidate) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(c.title).font(.callout.weight(.semibold))
+                Text(c.providerName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(CatalogText.inArea(c.estimates)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .help(CatalogText.inArea(c.estimates))
+            }
+            Text(Self.licence(c)).font(.caption)
+                .foregroundStyle(c.licenceStatus == .known ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+            if !c.matched.isEmpty {
+                Text("Matched " + Self.matched(c)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            ForEach(Array(c.blockers.enumerated()), id: \.offset) { _, blocker in
+                Label(blocker.reason, systemImage: "exclamationmark.triangle").font(.caption2).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The words the plan leaves out (none matched, past the dataset cap,
+    /// past the word cap), worded as the run status words them.
+    static func omissions(_ p: CatalogProposalValue) -> String {
+        ProposedCatalogPlan.omissions(unmatched: p.unmatched, uncovered: p.uncovered, notSearched: p.notSearched)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    static func licence(_ c: CatalogProposalCandidate) -> String {
+        CatalogText.licence(status: c.licenceStatus, name: c.licenceName, checkedOn: nil)
+    }
+
+    static func matched(_ c: CatalogProposalCandidate) -> String {
+        Array(Set(c.matched.map(\.term))).sorted().joined(separator: ", ")
+    }
+
+    /// `Map extent · 43.65–43.80° N` style: the area's kind and its frozen bounds.
+    static func areaLine(_ p: CatalogProposalValue) -> String {
+        "\(p.areaRequest.title) · \(CatalogText.area(p.area))"
+    }
+}

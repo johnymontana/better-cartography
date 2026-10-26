@@ -57,6 +57,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
         /// A proposal this run actually staged (#731): the engine answered
         /// agent.proposal.begin with a previewing record.
         let stagedProposal: StagedProposal?
+        /// Catalog plans this run actually proposed (#362).
+        let catalogPlan: ProposedCatalogPlan?
 
         var hasUnobservedResult: Bool {
             resultDeliveries.contains { entry in
@@ -98,6 +100,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
         var reconcilingJobIDs = Set<String>()
         var visualCritiques = 0
         var stagedProposal: StagedProposal?
+        var catalogPlan: ProposedCatalogPlan?
     }
 
     init(host: any AgentRunBinding, scope: AgentCapabilityScope, documentID: String, runID: UUID, limits: AgentRunLimits,
@@ -135,7 +138,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
                      activeSeconds: value.activeSeconds + Self.elapsed(value.computingSince),
                      jobs: value.latestJobs.values.map(\.job).sorted { $0.id < $1.id },
                      pendingJobIDs: value.jobCalls.keys.filter { value.latestJobs[$0]?.job.state.isTerminal != true }.sorted(),
-                     reconcilingJobIDs: value.reconcilingJobIDs, stagedProposal: value.stagedProposal)
+                     reconcilingJobIDs: value.reconcilingJobIDs, stagedProposal: value.stagedProposal,
+                     catalogPlan: value.catalogPlan)
         }
     }
 
@@ -583,6 +587,9 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
                 value.unresolvedFailures.remove(signature)
                 if value.stagedProposal == nil, let staged = StagedProposal(operationID: operationID, arguments: args, outcome: outcome) {
                     value.stagedProposal = staged
+                }
+                if value.catalogPlan == nil, let plan = ProposedCatalogPlan(operationID: operationID, arguments: args, outcome: outcome) {
+                    value.catalogPlan = plan
                 }
             case .failed, .staleRevision:
                 value.unresolvedFailures.insert(signature)

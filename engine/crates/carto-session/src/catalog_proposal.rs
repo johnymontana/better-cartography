@@ -1,0 +1,419 @@
+//! The assistant's catalog plan proposal (#362, CAT-07):
+//! `Session::catalog_propose`, the one composition behind
+//! `catalog.proposal.plan`, `Engine.catalog_propose` and
+//! `carto catalog propose`.
+//!
+//! A proposal searches the bundled descriptors with the request's content
+//! words ([`carto_catalog::proposal_words`]), chooses the datasets that
+//! between them cover the most words, and plans each with
+//! [`Session::catalog_plan`] for one area frozen at this revision. It runs
+//! under a [`NetworkDenied`](carto_data::http::NetworkDenied) scope: it
+//! reads the bundled descriptors and the document only, starts no job and
+//! commits nothing. Add stays `catalog.acquisition.run`, a network job the
+//! user starts from the catalog.
+//!
+//! Each candidate keeps the exact `PlanRequest` it was planned with, so the
+//! catalog (`Engine.catalog_plan`), `carto catalog plan` and
+//! `catalog.acquisition.preview` planning the same dataset for the same area
+//! at the same revision return the same plan, plan id included.
+
+use std::collections::BTreeSet;
+
+use carto_catalog::{
+    AreaRule, CatalogProposal, CredentialRef, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT,
+    ProposalCandidate, ProposalRequest, SearchHit, SearchRequest, choose_candidates, proposal_id,
+    proposal_words, uncovered_words, unmatched_words, unsearched_words,
+};
+
+use crate::catalog::{Frozen, invalid};
+use crate::{PlanRequest, Session, SessionError};
+
+impl Session {
+    /// A catalog plan proposal for `request`: the content words of
+    /// `request.text`, the bundled datasets that match them (or
+    /// `request.dataset_ids`, in that order) and the plan of each for
+    /// `request.area`, frozen once at this revision. Refuses an empty or
+    /// overlong text (`/text`, `range`), more than three dataset ids
+    /// (`/dataset_ids`, `range`), a repeated id (`/dataset_ids/<i>`,
+    /// `conflict`) and an unknown one (`/dataset_ids/<i>`,
+    /// `missing_target`); an area is refused as `catalog_plan` refuses it.
+    /// Licence, credential and area problems stay blockers on each
+    /// candidate. Offline; commits nothing.
+    pub fn catalog_propose(
+        &self,
+        request: ProposalRequest,
+    ) -> Result<CatalogProposal, SessionError> {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let length = request.text.chars().count();
+        if request.text.trim().is_empty() || length > PROPOSAL_MAX_TEXT {
+            return Err(invalid(
+                "/text",
+                "range",
+                format!("the request is 1 to {PROPOSAL_MAX_TEXT} characters, not {length}"),
+            ));
+        }
+        if request.dataset_ids.len() > PROPOSAL_MAX_CANDIDATES {
+            return Err(invalid(
+                "/dataset_ids",
+                "range",
+                format!(
+                    "a proposal plans at most {PROPOSAL_MAX_CANDIDATES} datasets, not {}",
+                    request.dataset_ids.len()
+                ),
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for (i, id) in request.dataset_ids.iter().enumerate() {
+            if !seen.insert(id.as_str()) {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "conflict",
+                    format!("{id} is already in the proposal"),
+                ));
+            }
+            if self.catalog().describe(id).is_none() {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "missing_target",
+                    format!("no catalog dataset {id}; catalog.dataset.query lists them"),
+                ));
+            }
+        }
+        // The area once, before any plan: a view snapshot that is not one
+        // lon/lat rectangle is refused here as catalog_plan refuses it.
+        let frozen = match self.freeze_area(request.area.clone())? {
+            Frozen::Area(area) => area,
+            Frozen::Unsupported { envelope, .. } => envelope,
+        };
+        let words = proposal_words(&request.text);
+        let hits: Vec<SearchHit> = if words.is_empty() {
+            Vec::new()
+        } else {
+            self.catalog()
+                .search(
+                    &SearchRequest {
+                        text: words.join(" "),
+                        area: None,
+                        limit: carto_catalog::MAX_SEARCH_LIMIT,
+                        offset: 0,
+                    },
+                    None,
+                )
+                .hits
+        };
+        let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
+            if request.dataset_ids.is_empty() {
+                choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
+                    .into_iter()
+                    .map(|h| (h.dataset_id.clone(), h.matched.clone()))
+                    .collect()
+            } else {
+                request
+                    .dataset_ids
+                    .iter()
+                    .map(|id| {
+                        let matched = hits
+                            .iter()
+                            .find(|h| &h.dataset_id == id)
+                            .map(|h| h.matched.clone())
+                            .unwrap_or_default();
+                        (id.clone(), matched)
+                    })
+                    .collect()
+            };
+        let mut candidates = Vec::with_capacity(chosen.len());
+        for (dataset_id, matched) in chosen {
+            // What the catalog sends for a selected dataset: the area, clip
+            // with intersecting features kept whole, the dataset's own name
+            // and defaults, no credential (a connected profile is filled in
+            // by catalog_plan, as for every plan).
+            let plan_request = PlanRequest {
+                dataset_id: dataset_id.clone(),
+                area: request.area.clone(),
+                clip: true,
+                area_rule: AreaRule::Intersect,
+                layer_name: None,
+                credential: CredentialRef::None,
+                zoom: None,
+                service_options: None,
+                ogc_imagery: None,
+            };
+            let plan = self.catalog_plan(plan_request.clone())?;
+            debug_assert_eq!(plan.area, frozen, "every candidate is planned for one area");
+            let descriptor = self
+                .catalog()
+                .describe(&dataset_id)
+                .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))?;
+            candidates.push(ProposalCandidate::new(
+                descriptor,
+                matched,
+                plan_request,
+                &plan,
+            ));
+        }
+        let plan_ids: Vec<&str> = candidates.iter().map(|c| c.plan_id.as_str()).collect();
+        let reasons: Vec<carto_catalog::MatchReason> = candidates
+            .iter()
+            .flat_map(|c| c.matched.iter().cloned())
+            .collect();
+        Ok(CatalogProposal {
+            proposal_id: proposal_id(&request.text, &words, &frozen, &plan_ids),
+            unmatched: unmatched_words(&words, &hits),
+            uncovered: uncovered_words(&words, &hits, &reasons),
+            not_searched: unsearched_words(&request.text),
+            text: request.text,
+            words,
+            area_request: request.area,
+            area: frozen,
+            cached_on: self.catalog().cached_on().to_string(),
+            candidates,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use carto_catalog::{
+        AreaKind, Blocker, Catalog, ProposalRequest, natural_earth_rebased, overture_rebased,
+    };
+    use carto_testkit::catalog::server::FaultServer;
+
+    use crate::{Bbox, PlanRequest, Session, SessionError};
+
+    /// A lon/lat map over a Teton valley whose Overture and Natural Earth
+    /// datasets read from `server`: any request would be logged there.
+    fn session(server: &FaultServer) -> Session {
+        let mut s = Session::new("Propose");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-110.85, 43.65, -110.70, 43.80))
+            .unwrap();
+        let catalog = Catalog::from_providers(
+            vec![
+                Box::new(overture_rebased(&server.base_url()).unwrap()),
+                Box::new(natural_earth_rebased(&server.base_url()).unwrap()),
+            ],
+            "2026-10-21",
+        )
+        .unwrap();
+        s.set_acquisition_catalog(Arc::new(catalog));
+        s.take_change_events();
+        s
+    }
+
+    fn request(text: &str) -> ProposalRequest {
+        ProposalRequest {
+            text: text.into(),
+            area: AreaKind::MapExtent,
+            dataset_ids: vec![],
+        }
+    }
+
+    /// #362's acceptance in the engine: "Get trails and huts for this
+    /// valley" searches, describes and plans Overture Places (huts) and
+    /// Transportation (trails) for the map extent frozen at this revision,
+    /// reports "valley" as unmatched, and sends nothing, opens no job and
+    /// commits nothing.
+    #[test]
+    fn trails_and_huts_proposal_plans_places_and_transportation_and_sends_nothing() {
+        let server = FaultServer::start();
+        let mut s = session(&server);
+        let revision = s.revision();
+        let p = s
+            .catalog_propose(request("Get trails and huts for this valley"))
+            .unwrap();
+        assert!(server.requests().is_empty(), "proposing sends nothing");
+        assert!(s.job_list().is_empty(), "proposing opens no job");
+        assert_eq!(s.revision(), revision);
+        assert!(s.take_change_events().is_empty());
+        assert_eq!(p.words, ["trails", "huts", "valley"]);
+        assert_eq!(p.unmatched, ["valley"]);
+        assert!(p.uncovered.is_empty() && p.not_searched.is_empty());
+        assert_eq!(p.area_request, AreaKind::MapExtent);
+        assert_eq!(p.area.frozen_at_revision, revision);
+        assert_eq!(
+            (p.area.crs.as_str(), p.area.axis_order.as_str()),
+            ("EPSG:4326", "lon_lat")
+        );
+        assert_eq!(p.cached_on, "2026-10-21");
+        let ids: Vec<&str> = p.candidates.iter().map(|c| c.dataset_id.as_str()).collect();
+        assert_eq!(ids, ["overture.places", "overture.transportation"]);
+        let [places, roads] = &p.candidates[..] else {
+            panic!("{p:?}")
+        };
+        assert!(places.matched.iter().any(|m| m.term == "huts"));
+        assert!(roads.matched.iter().any(|m| m.term == "trails"));
+        for c in &p.candidates {
+            assert!(c.acquirable, "{}: {:?}", c.dataset_id, c.blockers);
+            assert_eq!(c.licence_status, carto_catalog::LicenceStatus::Known);
+            assert!(c.attribution.is_some());
+            assert!(c.destination.can_reveal_area);
+            // An unknown estimate keeps its reason.
+            assert!(c.estimates.features.is_explained());
+            assert_eq!(c.plan_request.area, AreaKind::MapExtent);
+        }
+        // Equal inputs, equal proposal.
+        assert_eq!(
+            s.catalog_propose(request("Get trails and huts for this valley"))
+                .unwrap(),
+            p
+        );
+        assert!(server.requests().is_empty());
+    }
+
+    /// CAT-07: each candidate's plan request, planned again (as the catalog
+    /// and `carto catalog plan` do), gives the same plan id; a later
+    /// revision gives another.
+    #[test]
+    fn each_candidate_replans_to_its_plan_id() {
+        let server = FaultServer::start();
+        let mut s = session(&server);
+        let p = s
+            .catalog_propose(request("Get trails and huts for this valley"))
+            .unwrap();
+        for c in &p.candidates {
+            let plan = s.catalog_plan(c.plan_request.clone()).unwrap();
+            assert_eq!(plan.plan_id, c.plan_id, "{}", c.dataset_id);
+            assert_eq!(plan.area, p.area);
+            assert_eq!(plan.estimates, c.estimates);
+            assert_eq!(plan.blockers, c.blockers);
+        }
+        // The catalog's own request for a selected dataset is the same.
+        let app = PlanRequest {
+            dataset_id: "overture.places".into(),
+            area: AreaKind::MapExtent,
+            clip: true,
+            area_rule: Default::default(),
+            layer_name: None,
+            credential: Default::default(),
+            zoom: None,
+            service_options: None,
+            ogc_imagery: None,
+        };
+        assert_eq!(app, p.candidates[0].plan_request);
+        s.set_view_extent(Bbox::new(-110.9, 43.6, -110.6, 43.9))
+            .unwrap();
+        let later = s
+            .catalog_propose(request("Get trails and huts for this valley"))
+            .unwrap();
+        assert_ne!(later.proposal_id, p.proposal_id);
+        assert_ne!(later.candidates[0].plan_id, p.candidates[0].plan_id);
+        assert!(server.requests().is_empty());
+    }
+
+    /// A request naming more data than three datasets hold: the words the
+    /// chosen candidates leave out are `uncovered`, the words past the
+    /// eight-word cap `not_searched`, so no requested word disappears.
+    #[test]
+    fn words_past_the_caps_are_reported_not_dropped() {
+        let server = FaultServer::start();
+        let s = session(&server);
+        let p = s
+            .catalog_propose(request(
+                "Get roads, buildings, rivers and huts for this valley",
+            ))
+            .unwrap();
+        assert_eq!(p.words, ["roads", "buildings", "rivers", "huts", "valley"]);
+        assert_eq!(p.candidates.len(), 3, "{:?}", p.candidates);
+        let covered = |w: &String| {
+            p.candidates
+                .iter()
+                .any(|c| c.matched.iter().any(|m| &m.term == w))
+        };
+        for w in &p.words {
+            let places = [covered(w), p.uncovered.contains(w), p.unmatched.contains(w)];
+            assert_eq!(
+                places.iter().filter(|x| **x).count(),
+                1,
+                "{w}: {places:?} in {p:?}"
+            );
+        }
+        assert!(
+            !p.uncovered.is_empty(),
+            "four matched words, three datasets: {p:?}"
+        );
+        assert_eq!(p.unmatched, ["valley"]);
+        let long = s
+            .catalog_propose(request(
+                "Get huts trails rivers lakes buildings countries ports airports railways glaciers",
+            ))
+            .unwrap();
+        assert_eq!(long.words.len(), carto_catalog::PROPOSAL_MAX_WORDS);
+        assert_eq!(long.not_searched, ["railways", "glaciers"]);
+        assert!(server.requests().is_empty());
+    }
+
+    fn problem(e: SessionError) -> (String, String) {
+        match e {
+            SessionError::Validation(p) => (p[0].path.clone(), p[0].code.clone()),
+            other => panic!("{other}"),
+        }
+    }
+
+    #[test]
+    fn proposal_refuses_bad_text_ids_and_areas_and_keeps_blockers() {
+        let s = Session::new("Propose");
+        for text in ["", "   ", &"x".repeat(501)] {
+            let e = s.catalog_propose(request(text)).unwrap_err();
+            assert_eq!(problem(e), ("/text".into(), "range".into()));
+        }
+        let ids = |ids: &[&str]| ProposalRequest {
+            dataset_ids: ids.iter().map(|s| s.to_string()).collect(),
+            ..request("huts")
+        };
+        let e = s
+            .catalog_propose(ids(&[
+                "overture.places",
+                "overture.buildings",
+                "overture.transportation",
+                "overture.land_cover",
+            ]))
+            .unwrap_err();
+        assert_eq!(problem(e), ("/dataset_ids".into(), "range".into()));
+        let e = s
+            .catalog_propose(ids(&["overture.places", "overture.places"]))
+            .unwrap_err();
+        assert_eq!(problem(e), ("/dataset_ids/1".into(), "conflict".into()));
+        let e = s.catalog_propose(ids(&["nope.none"])).unwrap_err();
+        assert_eq!(
+            problem(e),
+            ("/dataset_ids/0".into(), "missing_target".into())
+        );
+        // Named datasets are planned in the order given; a licence to check
+        // stays a blocker.
+        let p = s
+            .catalog_propose(ids(&["overture.land_cover", "overture.places"]))
+            .unwrap();
+        let named: Vec<&str> = p.candidates.iter().map(|c| c.dataset_id.as_str()).collect();
+        assert_eq!(named, ["overture.land_cover", "overture.places"]);
+        assert!(
+            p.candidates[0].matched.is_empty(),
+            "no word matched land cover"
+        );
+        assert!(!p.candidates[0].acquirable);
+        assert!(matches!(
+            p.candidates[0].blockers[0],
+            Blocker::LicenceToCheck { .. }
+        ));
+        // No content word: no search and no candidate, the area still frozen.
+        let p = s
+            .catalog_propose(request("get the data for this map"))
+            .unwrap();
+        assert!(p.words.is_empty() && p.candidates.is_empty() && p.unmatched.is_empty());
+        assert!(p.uncovered.is_empty() && p.not_searched.is_empty());
+        // A view snapshot reaching beyond the map projection's world (a
+        // corner past it, not all of it) is refused as a plan's is.
+        let mut s = Session::new("Propose");
+        s.set_crs("EPSG:4326").unwrap();
+        let e = s
+            .catalog_propose(ProposalRequest {
+                area: AreaKind::CurrentView {
+                    extent: Bbox::new(170.0, 80.0, 200.0, 100.0),
+                },
+                ..request("huts")
+            })
+            .unwrap_err();
+        assert_eq!(problem(e).0, "/view_extent");
+    }
+}

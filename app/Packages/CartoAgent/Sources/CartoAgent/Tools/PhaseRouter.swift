@@ -323,6 +323,68 @@ public struct PhaseRouter: Sendable {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    /// A data request (#362): "Get trails and huts for this valley", "Fetch
+    /// buildings for this map", "Add data: rivers". The trusted goal starts with a
+    /// request verb and names data, not a layer edit; the run then presents the
+    /// catalog inspections, proposes plans and never adds data itself. "Find …"
+    /// is not one: the ⌘K composer opens the catalog for it (#777) and the
+    /// assistant reads it as a question. Quoted names and code spans are
+    /// arguments, not intent.
+    public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
+        let text = request.text.lowercased()
+            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        guard let first = words.first else { return false }
+        let verbs: Set<String> = ["get", "fetch", "download"]
+        let addData = first == "add" && words.dropFirst().first == "data"
+        guard verbs.contains(first) || addData else { return false }
+        // "Get the stroke width", "Download the map as a PNG", "Get the feature
+        // count of Countries": a word naming a layer, style, output, table or
+        // document operation keeps the goal on its existing route. A word with
+        // a routing hint (export, png, svg, reproject, hide, …) names a
+        // non-catalog row, so it is one too.
+        // "visible" and "show" are area phrases too ("in the visible area").
+        if words.contains(where: { ($0 != "visible" && $0 != "show" && ToolPhase.hints[$0] != nil) || ToolPhase.colourWords.contains($0) }) {
+            return false
+        }
+        if !nonCatalogWords.isDisjoint(with: words) { return false }
+        // "Get the extent of Countries" reads the document; "Get roads for the
+        // map extent" names an area.
+        if text.contains("extent of") { return false }
+        // "Download the map as an image" is an export; "Get a satellite image
+        // of this valley" is data.
+        if words.contains("image"), !Set(["map", "render", "canvas", "screenshot"]).isDisjoint(with: words) { return false }
+        return true
+    }
+
+    /// Layer, style, output and table/document words that are never catalog
+    /// data (#362): "Get the stroke width", "Download a PDF", "Get the
+    /// attributes of the selected feature", "Get the extent of Countries".
+    static let nonCatalogWords: Set<String> = [
+        "layer", "layers", "label", "labels", "style", "stroke", "fill", "colour", "color", "width", "opacity",
+        "crs", "projection",
+        "export", "png", "pdf", "svg", "tiff", "geotiff", "jpeg", "jpg", "poster", "screenshot", "render",
+        "feature", "features", "attribute", "attributes", "field", "fields", "column", "columns", "row", "rows",
+        "count", "table", "value", "values", "statistics", "stats", "summary",
+        "revision", "history", "document", "project", "file", "package", "constraint", "constraints",
+        "job", "jobs", "capability", "capabilities",
+    ]
+}
+extension PhaseRanking {
+    /// The catalog route's tools (#362): the proposal and the catalog's other
+    /// offline inspections, never a job or an action. At most `limit`.
+    func catalogPlanTools(limit: Int) -> [ManifestTool] {
+        let ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
+        return Array(ids.compactMap { id -> ManifestTool? in
+            guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
+                  tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }
+            return tool
+        }.prefix(max(0, limit)))
+    }
+}
+extension PhaseRouter {
     /// Trusted goal intent only; quoted names and URLs are never repair commands.
     static func isLabelOverlapRequest(_ request: RoutingRequest) -> Bool {
         if request.requestedOperationIDs.contains("agent.proposal.begin_labels") { return true }

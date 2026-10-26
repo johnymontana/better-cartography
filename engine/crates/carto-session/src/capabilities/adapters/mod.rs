@@ -11,6 +11,7 @@ pub(crate) use render::{RenderInput, complete_render_output, prepare_render_inpu
 mod agent;
 mod catalog;
 mod catalog_compare;
+mod catalog_proposal;
 mod changeset;
 mod data;
 mod document;
@@ -68,4 +69,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     stac::HANDLERS,
     elevation::HANDLERS,
     catalog_compare::HANDLERS,
+    catalog_proposal::HANDLERS,
 ];

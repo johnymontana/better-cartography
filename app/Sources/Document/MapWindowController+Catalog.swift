@@ -43,6 +43,20 @@ extension MapWindowController {
         return true
     }
 
+    /// Open in Catalog on the assistant's catalog plan card (#362): the
+    /// catalog shown, then #777's `applyInterpretation` with the card's
+    /// sentence, chips and area, and the first candidate selected, so the
+    /// catalog makes its own plan. Not `showCatalog(query:)`: its interpreters
+    /// would replace the proposal's chips. Starts no job: Add to Map does.
+    /// `false` when the switch was refused.
+    @discardableResult func openCatalogPlan(_ plan: CatalogPlanProposal) -> Bool {
+        plan.openInCatalog({ [weak self] _ in
+            guard let self else { return false }
+            self.showCatalog()
+            return self.isCatalogVisible
+        }, model: { [weak self] in self?.catalogWorkspace?.model })
+    }
+
     func showMap() {
         guard isCatalogVisible else { return }
         preparePanelFocusMove()

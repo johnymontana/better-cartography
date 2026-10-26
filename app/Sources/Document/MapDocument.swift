@@ -61,6 +61,8 @@ class MapDocument: DraftAwareDocument {
     @MainActor private var nativeHostClosed = false
     @MainActor private var agentChat: AgentChatModel?
     @MainActor lazy var proposalModel = AgentProposalModel(document: self)
+    /// The assistant's catalog plan card (#362).
+    @MainActor lazy var catalogPlanProposal = CatalogPlanProposal(document: self)
     /// Catalog acquisition jobs for the toolbar pill and job card (#336).
     @MainActor lazy var catalogJobs = CatalogJobModel(document: self)
     @MainActor var chatModel: AgentChatModel {
@@ -214,6 +216,7 @@ class MapDocument: DraftAwareDocument {
         nativeUndoManager.closeAdmissions()
         agentChat?.invalidate(closing: true)
         proposalModel.invalidate()
+        catalogPlanProposal.invalidate()
         nativeHostClosed = true
         nativeHostAdapter?.close()
         terrainRequests.close()

@@ -268,7 +268,7 @@ public actor AgentRunner {
                         try monitor.prepareMetadata()
                         guard !monitor.snapshot.stopped else { continuation.resume(returning: nil); return }
                         let bridge = try ToolBridge(invoker: monitor, runID: id, skillLibrary: skillLibrary)
-                        bridge.turn.requireProposal(for: RoutingRequest(text: goal), ranking: bridge.router.ranking)
+                        bridge.turn.requireRoute(forGoal: RoutingRequest(text: goal), ranking: bridge.router.ranking)
                         bridge.requestInitialSkill(for: goal)
                         if binding.documentID() != documentID {
                             monitor.stop(reason: "The document identity changed during preparation.", kind: .documentChanged)
@@ -776,14 +776,14 @@ public actor AgentRunner {
             let controls = current.bridge.controls
             let profile = GenerationProfile(willCall: { call in
                 if controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil
-                    || monitor.snapshot.stagedProposal != nil {
+                    || monitor.snapshot.stagedProposal != nil || monitor.snapshot.catalogPlan != nil {
                     throw ProviderError.generationFailed("runner.turn_boundary")
                 }
                 try monitor.admit(call)
             }, didOutput: { call, output in
                 monitor.correlate(call, output: output)
                 if controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil || monitor.snapshot.pending != nil || monitor.skillBoundaryPending
-                    || monitor.snapshot.stagedProposal != nil {
+                    || monitor.snapshot.stagedProposal != nil || monitor.snapshot.catalogPlan != nil {
                     throw ProviderError.generationFailed("runner.turn_boundary")
                 }
             })
@@ -920,6 +920,14 @@ public actor AgentRunner {
         let completionSummary = completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let noAnswer = !current.hasResponseText && completionSummary.isEmpty
         let noAnswerMessage = "The model returned no answer or explanation. The request is incomplete; try a shorter request or ask for one part at a time."
+        if let plan = snapshot.catalogPlan, snapshot.stagedProposal == nil {
+            // #362: the engine's proposal, not model narration, says what the user
+            // can review. Nothing was sent or added; Add is the user's, in the catalog.
+            let blocked = plan.blocked == 0 ? "" : " \(plan.blocked) of them blocked; the catalog shows why."
+            let omitted = ProposedCatalogPlan.omissions(unmatched: plan.unmatched, uncovered: plan.uncovered, notSearched: plan.notSearched)
+            await finish(stage: .completed, message: "Proposed \(plan.titles.joined(separator: ", ")) for one frozen area.\(blocked)\(omitted) Nothing was downloaded or added; choose Open in Catalog to review and Add.")
+            return
+        }
         if let staged = snapshot.stagedProposal {
             // The host ends the turn at a staged proposal (#731): the engine's
             // record, not model narration, says what awaits the user.
@@ -1032,7 +1040,8 @@ public actor AgentRunner {
                                       completion: completion?.outcome, finishSummary: finishSummary,
                                       presentationObservedKeys: finalSnapshot.presentationObservedKeys,
                                       resultDeliveries: finalSnapshot.resultDeliveries, skillReads: finalSnapshot.skillReads,
-                                      stagedProposal: terminalStage == .completed ? finalSnapshot.stagedProposal : nil)
+                                      stagedProposal: terminalStage == .completed ? finalSnapshot.stagedProposal : nil,
+                                      catalogPlan: terminalStage == .completed ? finalSnapshot.catalogPlan : nil)
         jobRelay.retireIfQuiescent(current.monitor)
         self.lifecycleStage = terminalStage
         lastSummary = summary

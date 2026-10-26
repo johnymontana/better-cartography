@@ -1,0 +1,63 @@
+//! The assistant's catalog plan proposal (#362) through the FFI, as JSON
+//! text like the other catalog calls: an offline inspection that sends
+//! nothing, starts no job and commits nothing.
+
+use carto_session::{ProposalRequest, SessionError};
+
+use crate::{Engine, EngineError};
+
+#[uniffi::export]
+impl Engine {
+    /// A `CatalogProposal` for `request_json`, a `ProposalRequest`
+    /// (`{"text": "Get trails and huts for this valley", "area": {"kind":
+    /// "map_extent"}}`): the datasets that match the request's words, each
+    /// planned for one area frozen at the document's current revision.
+    pub fn catalog_propose(&self, request_json: String) -> Result<String, EngineError> {
+        let request: ProposalRequest = serde_json::from_str(&request_json)
+            .map_err(|e| EngineError::Failed(format!("catalog proposal request: {e}")))?;
+        let proposal = self.with(|s| s.catalog_propose(request))?;
+        serde_json::to_string(&proposal).map_err(|e| EngineError::from(SessionError::from(e)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::Engine;
+
+    #[test]
+    fn catalog_ffi_propose_round_trips_and_replans() {
+        let engine = Engine::new();
+        let revision = engine.revision();
+        let request = json!({"text": "Get trails and huts for this valley",
+                             "area": {"kind": "map_extent"}});
+        let reply = engine.catalog_propose(request.to_string()).unwrap();
+        let direct = engine
+            .with(|s| s.catalog_propose(serde_json::from_value(request).unwrap()))
+            .unwrap();
+        // The reply is the engine's JSON exactly, as `carto catalog propose
+        // --json` and catalog.proposal.get return it.
+        assert_eq!(reply, serde_json::to_string(&direct).unwrap());
+        let value: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(value["candidates"][0]["dataset_id"], "overture.places");
+        assert_eq!(
+            value["candidates"][1]["dataset_id"],
+            "overture.transportation"
+        );
+        // Each candidate's plan request, sent to Engine.catalog_plan as the
+        // catalog sends it, gives the same plan id.
+        for candidate in value["candidates"].as_array().unwrap() {
+            let plan = engine
+                .catalog_plan(candidate["plan_request"].to_string())
+                .unwrap();
+            let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+            assert_eq!(plan["plan_id"], candidate["plan_id"]);
+        }
+        assert_eq!(engine.revision(), revision);
+        assert!(engine.job_list().is_empty());
+        assert!(engine.catalog_propose("{".into()).is_err());
+        let empty = json!({"text": "", "area": {"kind": "map_extent"}});
+        assert!(engine.catalog_propose(empty.to_string()).is_err());
+    }
+}
