@@ -56,6 +56,15 @@
 //! carto_testkit::svg::assert_snapshot(&golden_dir(), name, &svg.svg);
 //! ```
 //!
+//! # M5 tolerances and fixtures
+//!
+//! [`tolerance`] holds the frozen M5 comparison bounds (#839, #365): geometry
+//! 0.01 pt analytic and 0.05 pt after a boolean or offset, colour ΔE2000 1.0,
+//! raster DSSIM 0.02 ([`golden::THRESHOLD`]) plus alpha 2/255 on hard edges,
+//! text position 0.1 pt and effect extent ±0.5 px at 300 dpi. Each
+//! comparison returns a report of the measured value against the bound; a
+//! test names a bound and cannot loosen it.
+//!
 //! # Updating references
 //!
 //! Run the tests with `UPDATE_GOLDEN=1` to write the current output as the
@@ -83,6 +92,7 @@ pub mod sql_probe;
 pub mod svg;
 pub mod terrain;
 pub mod tiles;
+pub mod tolerance;
 
 /// The environment variable that turns assertions into reference updates.
 pub const UPDATE_ENV: &str = "UPDATE_GOLDEN";
