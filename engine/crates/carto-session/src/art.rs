@@ -1,0 +1,776 @@
+//! Pages and their artwork (#837): list, add, set up and remove pages, and
+//! add, edit, lock and remove artwork on them. Each edit is one undo step
+//! through a `carto_core::command::art` command; the CLI (`carto page`,
+//! `carto art`), the FFI (`Engine.page_*`, `Engine.art_*`) and the `page.*`
+//! and `art.*` capability rows all call these methods.
+
+use carto_core::art::{ArtId, ArtKind, ArtNode, Guide, IDENTITY, Page, PageId, Paint, Stroke};
+use carto_core::command::{
+    AddArt, AddPage, ArtPatch, Command, DEFAULT_STROKE_WIDTH_PT, PagePatch, RemoveArt, RemovePage,
+    SetArt, SetArtLock, SetPage,
+};
+use carto_core::{Appearance, Color};
+use serde::{Deserialize, Serialize};
+
+pub use carto_core::art::PageSize;
+
+use crate::{Session, SessionError};
+
+/// A new page: its trim size and, optionally, its name, margins, bleed and
+/// position among the pages.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PageSpec {
+    /// "Page <n>" when absent.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `[width, height]`, in points.
+    pub size_pt: [f64; 2],
+    /// `[top, right, bottom, left]`, in points; none when absent.
+    #[serde(default)]
+    pub margins_pt: Option<[f64; 4]>,
+    #[serde(default)]
+    pub bleed_pt: Option<f64>,
+    /// Zero-based position among the pages; the end when absent.
+    #[serde(default)]
+    pub index: Option<usize>,
+}
+
+/// One page as `page.tree.list` reports it: its setup and how many items
+/// it holds, without the artwork itself (`art.tree.list` has that).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PageSummary {
+    pub id: PageId,
+    /// Zero-based position among the pages.
+    pub index: usize,
+    pub name: String,
+    pub size_pt: [f64; 2],
+    pub margins_pt: [f64; 4],
+    pub bleed_pt: f64,
+    pub guides: Vec<Guide>,
+    pub item_count: usize,
+}
+
+/// A new rectangle: its top-left corner on the page and its size, in
+/// points, and optionally its name, corner radius, fill, stroke and
+/// position among the page's items.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RectSpec {
+    /// "Rectangle <n>" when absent.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `[x, y]` of the top-left corner from the trim box's top-left, y down.
+    pub at_pt: [f64; 2],
+    /// `[w, h]`.
+    pub size_pt: [f64; 2],
+    #[serde(default)]
+    pub corner_pt: Option<f64>,
+    #[serde(default)]
+    pub fill: Option<Color>,
+    #[serde(default)]
+    pub stroke: Option<Color>,
+    /// The stroke's width; 1 pt when a stroke colour is given without it.
+    #[serde(default)]
+    pub stroke_width_pt: Option<f64>,
+    /// Zero-based position among the page's items (bottom first); on top
+    /// when absent.
+    #[serde(default)]
+    pub index: Option<usize>,
+}
+
+/// One artwork node and where it is, as `art.tree.list` and `art.node.get`
+/// report it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ArtRecord {
+    pub page_id: PageId,
+    /// Zero-based position of its page among the pages.
+    pub page_index: usize,
+    /// Zero-based position among its page's items, bottom first.
+    pub index: usize,
+    pub node: ArtNode,
+}
+
+/// A solid colour, or `null` for none: `art.node.set`'s `fill` and
+/// `stroke`. The colour forms are the registry's (`#rrggbb`, `#rrggbbaa`).
+struct ColorOrNone;
+
+impl schemars::JsonSchema for ColorOrNone {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ColorOrNone".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "A solid sRGB colour, #rrggbb or #rrggbbaa, or null for none.",
+            "type": ["string", "null"],
+            "pattern": crate::capabilities::registry::COLOR_PATTERN,
+        })
+    }
+}
+
+/// The `$defs` of `schemas/art.schema.json`.
+#[derive(schemars::JsonSchema)]
+#[allow(dead_code)]
+struct ArtSchemas {
+    page_spec: PageSpec,
+    page_summary: PageSummary,
+    page_patch: PagePatch,
+    rect_spec: RectSpec,
+    art_patch: ArtPatch,
+    art_record: ArtRecord,
+    color_or_none: ColorOrNone,
+}
+
+/// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
+/// hold the page and artwork shapes the `page.*` and `art.*` rows, the CLI's
+/// `--json` and the FFI's JSON strings use: `PageSpec`, `PageSummary`,
+/// `PagePatch`, `RectSpec`, `ArtPatch`, `ArtRecord` and `ColorOrNone`.
+pub(crate) fn schema_file_contents() -> String {
+    let schema = schemars::generate::SchemaSettings::draft2020_12()
+        .into_generator()
+        .into_root_schema_for::<ArtSchemas>();
+    let mut s = serde_json::to_string_pretty(&schema).expect("a schema serializes");
+    s.push('\n');
+    s
+}
+
+fn parse_page_id(id: &str) -> Result<PageId, SessionError> {
+    id.trim()
+        .parse()
+        .map_err(|_| SessionError::PageNotFound(id.to_string()))
+}
+
+fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
+    id.trim()
+        .parse()
+        .map_err(|_| SessionError::ArtNotFound(id.to_string()))
+}
+
+fn invalid(path: &str, message: impl Into<String>) -> SessionError {
+    SessionError::Validation(vec![crate::ValidationProblem {
+        path: path.into(),
+        code: "range".into(),
+        message: message.into(),
+    }])
+}
+
+impl Session {
+    /// The pages, in page order.
+    pub fn page_list(&self) -> Vec<PageSummary> {
+        self.project
+            .pages
+            .iter()
+            .enumerate()
+            .map(|(index, page)| PageSummary {
+                id: page.id,
+                index,
+                name: page.name.clone(),
+                size_pt: page.size_pt,
+                margins_pt: page.margins_pt,
+                bleed_pt: page.bleed_pt,
+                guides: page.guides.clone(),
+                item_count: page.items.len(),
+            })
+            .collect()
+    }
+
+    fn existing_page(&self, id: &str) -> Result<PageId, SessionError> {
+        let page = parse_page_id(id)?;
+        match self.project.page(page) {
+            Some(_) => Ok(page),
+            None => Err(SessionError::PageNotFound(id.to_string())),
+        }
+    }
+
+    fn existing_art(&self, id: &str) -> Result<ArtId, SessionError> {
+        let art = parse_art_id(id)?;
+        match self.project.art(art) {
+            Some(_) => Ok(art),
+            None => Err(SessionError::ArtNotFound(id.to_string())),
+        }
+    }
+
+    fn page_summary(&self, id: PageId) -> Result<PageSummary, SessionError> {
+        self.page_list()
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| SessionError::PageNotFound(id.to_string()))
+    }
+
+    fn art_record(&self, id: ArtId) -> Result<ArtRecord, SessionError> {
+        let (page_id, index) = self
+            .project
+            .locate_art(id)
+            .ok_or_else(|| SessionError::ArtNotFound(id.to_string()))?;
+        let page_index = self
+            .project
+            .page_index(page_id)
+            .ok_or_else(|| SessionError::PageNotFound(page_id.to_string()))?;
+        Ok(ArtRecord {
+            page_id,
+            page_index,
+            index,
+            node: self.project.pages[page_index].items[index].clone(),
+        })
+    }
+
+    /// Refuse to change a locked node.
+    fn check_art_unlocked(&self, id: ArtId) -> Result<(), SessionError> {
+        match self.project.art(id) {
+            Some(node) if node.locked => Err(SessionError::Locked(format!(
+                "artwork “{}” is locked",
+                node.name
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    fn execute_art_command(&mut self, command: Box<dyn Command>) -> Result<(), SessionError> {
+        self.history.execute(&mut self.project, command)?;
+        Ok(())
+    }
+
+    /// Add a page as one undo step and return its row of
+    /// [`page_list`](Self::page_list).
+    pub fn add_page(&mut self, spec: PageSpec) -> Result<PageSummary, SessionError> {
+        let command = self.prepare_add_page(spec)?;
+        let id = command.page.id;
+        self.execute_art_command(Box::new(command))?;
+        self.page_summary(id)
+    }
+
+    /// [`add_page`](Self::add_page)'s checks and command.
+    pub(crate) fn prepare_add_page(&self, spec: PageSpec) -> Result<AddPage, SessionError> {
+        let name = match spec.name.as_deref().map(str::trim) {
+            Some(name) => name.to_string(),
+            None => format!("Page {}", self.project.pages.len() + 1),
+        };
+        let mut page = Page::new(name, spec.size_pt);
+        if let Some(margins) = spec.margins_pt {
+            page.margins_pt = margins;
+        }
+        if let Some(bleed) = spec.bleed_pt {
+            page.bleed_pt = bleed;
+        }
+        page.validate().map_err(|e| invalid("/size_pt", e))?;
+        Ok(AddPage {
+            page,
+            index: spec.index,
+        })
+    }
+
+    /// Change a page's setup as one undo step; `false`, and no step, when
+    /// the patch changes nothing. Names are trimmed.
+    pub fn set_page(&mut self, page_id: &str, patch: PagePatch) -> Result<bool, SessionError> {
+        let id = self.existing_page(page_id)?;
+        let patch = PagePatch {
+            name: patch.name.map(|n| n.trim().to_string()),
+            ..patch
+        };
+        let page = self.project.page(id).expect("checked above");
+        let next = patch.apply_to(page).map_err(|e| invalid("/patch", e))?;
+        if next == *page {
+            return Ok(false);
+        }
+        self.execute_art_command(Box::new(SetPage::new(id, patch)))?;
+        Ok(true)
+    }
+
+    /// Remove a page and its artwork as one undo step. Refused while a node
+    /// on it is locked.
+    pub fn remove_page(&mut self, page_id: &str) -> Result<(), SessionError> {
+        let id = self.existing_page(page_id)?;
+        if let Some(node) = self
+            .project
+            .page(id)
+            .and_then(|p| p.items.iter().find(|n| n.locked))
+        {
+            return Err(SessionError::Locked(format!(
+                "artwork “{}” on the page is locked",
+                node.name
+            )));
+        }
+        self.execute_art_command(Box::new(RemovePage::new(id)))
+    }
+
+    /// The artwork of one page, bottom first, or of every page in page
+    /// order when `page_id` is `None`.
+    pub fn art_list(&self, page_id: Option<&str>) -> Result<Vec<ArtRecord>, SessionError> {
+        let only = page_id.map(|id| self.existing_page(id)).transpose()?;
+        Ok(self
+            .project
+            .pages
+            .iter()
+            .enumerate()
+            .filter(|(_, page)| only.is_none_or(|id| page.id == id))
+            .flat_map(|(page_index, page)| {
+                page.items
+                    .iter()
+                    .enumerate()
+                    .map(move |(index, node)| ArtRecord {
+                        page_id: page.id,
+                        page_index,
+                        index,
+                        node: node.clone(),
+                    })
+            })
+            .collect())
+    }
+
+    /// One artwork node and where it is.
+    pub fn art_get(&self, art_id: &str) -> Result<ArtRecord, SessionError> {
+        let id = self.existing_art(art_id)?;
+        self.art_record(id)
+    }
+
+    /// Put a rectangle on a page as one undo step and return its record.
+    pub fn add_rect(&mut self, page_id: &str, spec: RectSpec) -> Result<ArtRecord, SessionError> {
+        let command = self.prepare_add_rect(page_id, spec)?;
+        let id = command.node.id;
+        self.execute_art_command(Box::new(command))?;
+        self.art_record(id)
+    }
+
+    /// [`add_rect`](Self::add_rect)'s checks and command.
+    pub(crate) fn prepare_add_rect(
+        &self,
+        page_id: &str,
+        spec: RectSpec,
+    ) -> Result<AddArt, SessionError> {
+        let page = self.existing_page(page_id)?;
+        let name = match spec.name.as_deref().map(str::trim) {
+            Some(name) => name.to_string(),
+            None => {
+                let rects = self
+                    .project
+                    .pages
+                    .iter()
+                    .flat_map(|p| &p.items)
+                    .filter(|n| matches!(n.kind, ArtKind::Rect { .. }))
+                    .count();
+                format!("Rectangle {}", rects + 1)
+            }
+        };
+        if spec.stroke.is_none() && spec.stroke_width_pt.is_some() {
+            return Err(invalid(
+                "/stroke_width_pt",
+                "a stroke width needs a stroke colour",
+            ));
+        }
+        let [w, h] = spec.size_pt;
+        let mut node = ArtNode::new(
+            name,
+            ArtKind::Rect {
+                w,
+                h,
+                corner: spec.corner_pt.unwrap_or(0.0),
+            },
+        );
+        let [x, y] = spec.at_pt;
+        let mut transform = IDENTITY;
+        (transform[4], transform[5]) = (x, y);
+        node.transform = transform;
+        node.appearance = Appearance::none()
+            .with_fill(spec.fill.map(Paint::solid))
+            .with_stroke(spec.stroke.map(|c| {
+                Stroke::solid(c, spec.stroke_width_pt.unwrap_or(DEFAULT_STROKE_WIDTH_PT))
+            }));
+        node.validate().map_err(|e| invalid("", e))?;
+        Ok(AddArt {
+            page,
+            node,
+            index: spec.index,
+        })
+    }
+
+    /// Edit one artwork node as one undo step; `false`, and no step, when
+    /// the patch changes nothing. Refused for a locked node. Names are
+    /// trimmed.
+    pub fn set_art(&mut self, art_id: &str, patch: ArtPatch) -> Result<bool, SessionError> {
+        let id = self.existing_art(art_id)?;
+        self.check_art_unlocked(id)?;
+        let patch = ArtPatch {
+            name: patch.name.map(|n| n.trim().to_string()),
+            ..patch
+        };
+        let node = self.project.art(id).expect("checked above");
+        let next = patch.apply_to(node).map_err(|e| invalid("", e))?;
+        if next == *node {
+            return Ok(false);
+        }
+        self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
+        Ok(true)
+    }
+
+    /// Lock or unlock an artwork node as one undo step; this works on a
+    /// locked node. `false` when unchanged.
+    pub fn set_art_locked(&mut self, art_id: &str, locked: bool) -> Result<bool, SessionError> {
+        let id = self.existing_art(art_id)?;
+        if self.project.art(id).is_some_and(|n| n.locked == locked) {
+            return Ok(false);
+        }
+        self.execute_art_command(Box::new(SetArtLock::new(id, locked)))?;
+        Ok(true)
+    }
+
+    /// Remove artwork nodes as one undo step ("Remove artwork") and return
+    /// how many were removed; a repeated id counts once. Nothing is removed
+    /// when any of them is missing or locked, and an empty list records no
+    /// step.
+    pub fn remove_art(&mut self, art_ids: &[&str]) -> Result<usize, SessionError> {
+        let mut ids = Vec::with_capacity(art_ids.len());
+        for art_id in art_ids {
+            let id = self.existing_art(art_id)?;
+            self.check_art_unlocked(id)?;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        self.history
+            .transaction(&mut self.project, "Remove artwork", |h, p| {
+                for id in &ids {
+                    h.execute(p, Box::new(RemoveArt::new(*id)))?;
+                }
+                Ok::<_, SessionError>(())
+            })?;
+        Ok(ids.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use carto_core::art::PT_PER_MM;
+    use carto_core::command::ChangeFacet;
+
+    fn a4() -> PageSpec {
+        PageSpec {
+            name: None,
+            size_pt: PageSize::A4.size_pt(false),
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        }
+    }
+
+    fn rect_at(x_mm: f64, y_mm: f64) -> RectSpec {
+        RectSpec {
+            name: None,
+            at_pt: [x_mm * PT_PER_MM, y_mm * PT_PER_MM],
+            size_pt: [50.0 * PT_PER_MM, 30.0 * PT_PER_MM],
+            corner_pt: None,
+            fill: Some(Color::rgb(0xcc, 0x33, 0x33)),
+            stroke: None,
+            stroke_width_pt: None,
+            index: None,
+        }
+    }
+
+    /// `project.json` without the revision, to compare content.
+    fn content(s: &Session) -> serde_json::Value {
+        crate::revision::content_json(&s.project_json().unwrap())
+    }
+
+    #[test]
+    fn pages_and_rects_are_listed_and_each_edit_is_one_undo_step() {
+        let mut s = Session::new("Art");
+        let empty = content(&s);
+        assert!(s.page_list().is_empty());
+        let page = s.add_page(a4()).unwrap();
+        assert_eq!((page.index, page.name.as_str()), (0, "Page 1"));
+        assert_eq!(s.undo_label(), Some("Add page “Page 1”"));
+        let events = s.take_change_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].document, [ChangeFacet::Page]);
+        assert!(events[0].layers.is_empty());
+        let rect = s
+            .add_rect(&page.id.to_string(), rect_at(20.0, 20.0))
+            .unwrap();
+        assert_eq!(s.undo_label(), Some("Add rectangle “Rectangle 1”"));
+        let [_, _, _, _, e, f] = rect.node.transform;
+        assert!((e - 56.692_913_385_826_77).abs() < 1e-9, "{e}");
+        assert!((f - 56.692_913_385_826_77).abs() < 1e-9, "{f}");
+        assert_eq!(
+            rect.node.appearance.fill_paint().map(Paint::color),
+            Some(Color::rgb(0xcc, 0x33, 0x33))
+        );
+        assert_eq!((rect.page_index, rect.index), (0, 0));
+        assert_eq!(s.art_list(None).unwrap(), std::slice::from_ref(&rect));
+        assert_eq!(
+            s.art_list(Some(&page.id.to_string())).unwrap(),
+            std::slice::from_ref(&rect)
+        );
+        assert_eq!(s.art_get(&rect.node.id.to_string()).unwrap(), rect);
+        assert_eq!(s.page_list()[0].item_count, 1);
+        let full = content(&s);
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert_eq!(content(&s), empty);
+        s.redo().unwrap();
+        s.redo().unwrap();
+        assert_eq!(content(&s), full);
+    }
+
+    #[test]
+    fn edits_that_change_nothing_record_nothing() {
+        let mut s = Session::new("Art");
+        let page = s.add_page(a4()).unwrap().id.to_string();
+        let rect = s
+            .add_rect(&page, rect_at(0.0, 0.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let revision = s.revision();
+        assert!(!s.set_page(&page, PagePatch::default()).unwrap());
+        assert!(
+            !s.set_page(
+                &page,
+                PagePatch {
+                    name: Some(" Page 1 ".into()),
+                    ..PagePatch::default()
+                }
+            )
+            .unwrap()
+        );
+        assert!(!s.set_art(&rect, ArtPatch::default()).unwrap());
+        assert!(!s.set_art_locked(&rect, false).unwrap());
+        assert_eq!(s.remove_art(&[]).unwrap(), 0);
+        assert_eq!(s.revision(), revision);
+        assert!(
+            s.set_page(
+                &page,
+                PagePatch {
+                    bleed_pt: Some(9.0),
+                    ..PagePatch::default()
+                }
+            )
+            .unwrap()
+        );
+        assert_eq!(s.undo_label(), Some("Set up page “Page 1”"));
+        assert!(
+            s.set_art(
+                &rect,
+                ArtPatch {
+                    visible: Some(false),
+                    ..ArtPatch::default()
+                }
+            )
+            .unwrap()
+        );
+        assert_eq!(s.undo_label(), Some("Edit “Rectangle 1”"));
+        assert_eq!(s.revision(), revision + 2);
+    }
+
+    #[test]
+    fn locked_art_refuses_edits_and_removal_until_unlocked() {
+        let mut s = Session::new("Art");
+        let page = s.add_page(a4()).unwrap().id.to_string();
+        let a = s
+            .add_rect(&page, rect_at(0.0, 0.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let b = s
+            .add_rect(&page, rect_at(10.0, 0.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        assert!(s.set_art_locked(&a, true).unwrap());
+        assert_eq!(s.undo_label(), Some("Lock “Rectangle 1”"));
+        let revision = s.revision();
+        let hide = ArtPatch {
+            visible: Some(false),
+            ..ArtPatch::default()
+        };
+        assert!(matches!(
+            s.set_art(&a, hide.clone()),
+            Err(SessionError::Locked(_))
+        ));
+        assert!(matches!(
+            s.remove_art(&[&b, &a]),
+            Err(SessionError::Locked(_))
+        ));
+        assert!(matches!(s.remove_page(&page), Err(SessionError::Locked(_))));
+        assert_eq!(s.revision(), revision, "nothing, not even b, was removed");
+        assert_eq!(s.art_list(None).unwrap().len(), 2);
+        assert!(s.set_art_locked(&a, false).unwrap());
+        assert_eq!(s.undo_label(), Some("Unlock “Rectangle 1”"));
+        assert!(s.set_art(&a, hide).unwrap());
+    }
+
+    #[test]
+    fn removing_art_is_one_step_and_restores_pages_and_order() {
+        let mut s = Session::new("Art");
+        let one = s.add_page(a4()).unwrap().id.to_string();
+        let two = s.add_page(a4()).unwrap().id.to_string();
+        let a = s
+            .add_rect(&one, rect_at(0.0, 0.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let b = s
+            .add_rect(&one, rect_at(1.0, 0.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let c = s
+            .add_rect(&two, rect_at(2.0, 0.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let before = content(&s);
+        s.take_change_events();
+        assert_eq!(s.remove_art(&[&c, &a, &a]).unwrap(), 2);
+        assert_eq!(s.undo_label(), Some("Remove artwork"));
+        let events = s.take_change_events();
+        assert_eq!(events.len(), 1, "one commit");
+        let left: Vec<String> = s
+            .art_list(None)
+            .unwrap()
+            .iter()
+            .map(|r| r.node.id.to_string())
+            .collect();
+        assert_eq!(left, std::slice::from_ref(&b));
+        let after = content(&s);
+        s.undo().unwrap();
+        assert_eq!(content(&s), before);
+        s.redo().unwrap();
+        assert_eq!(content(&s), after);
+        // A missing id removes nothing.
+        let missing = ArtId::new().to_string();
+        assert!(matches!(
+            s.remove_art(&[&b, &missing]),
+            Err(SessionError::ArtNotFound(id)) if id == missing
+        ));
+        assert_eq!(content(&s), after);
+        // A page goes with its artwork, and comes back with it.
+        s.remove_page(&one).unwrap();
+        assert_eq!(s.undo_label(), Some("Remove page “Page 1”"));
+        assert_eq!(s.page_list().len(), 1);
+        s.undo().unwrap();
+        assert_eq!(content(&s), after);
+    }
+
+    #[test]
+    fn bad_input_is_refused_before_anything_changes() {
+        let mut s = Session::new("Art");
+        let revision = s.revision();
+        let mut tiny = a4();
+        tiny.size_pt = [0.5, 10.0];
+        assert!(matches!(s.add_page(tiny), Err(SessionError::Validation(_))));
+        let mut margins = a4();
+        margins.margins_pt = Some([500.0, 0.0, 500.0, 0.0]);
+        assert!(matches!(
+            s.add_page(margins),
+            Err(SessionError::Validation(_))
+        ));
+        assert!(matches!(
+            s.add_rect("not-a-uuid", rect_at(0.0, 0.0)),
+            Err(SessionError::PageNotFound(id)) if id == "not-a-uuid"
+        ));
+        let page = s.add_page(a4()).unwrap().id.to_string();
+        let revision_with_page = s.revision();
+        assert_eq!(revision_with_page, revision + 1);
+        let mut negative = rect_at(0.0, 0.0);
+        negative.size_pt = [-1.0, 1.0];
+        assert!(matches!(
+            s.add_rect(&page, negative),
+            Err(SessionError::Validation(_))
+        ));
+        let mut width = rect_at(0.0, 0.0);
+        width.stroke_width_pt = Some(2.0);
+        assert!(matches!(
+            s.add_rect(&page, width),
+            Err(SessionError::Validation(_))
+        ));
+        let mut nan = rect_at(0.0, 0.0);
+        nan.at_pt = [f64::NAN, 0.0];
+        assert!(matches!(
+            s.add_rect(&page, nan),
+            Err(SessionError::Validation(_))
+        ));
+        assert!(matches!(
+            s.art_get(&ArtId::new().to_string()),
+            Err(SessionError::ArtNotFound(_))
+        ));
+        assert!(matches!(
+            s.art_list(Some(&PageId::new().to_string())),
+            Err(SessionError::PageNotFound(_))
+        ));
+        assert_eq!(s.revision(), revision_with_page);
+        // Inserted where asked, among pages and items.
+        let first = s
+            .add_page(PageSpec {
+                name: Some(" Cover ".into()),
+                index: Some(0),
+                ..a4()
+            })
+            .unwrap();
+        assert_eq!((first.index, first.name.as_str()), (0, "Cover"));
+        let top = s.add_rect(&page, rect_at(0.0, 0.0)).unwrap();
+        let bottom = s
+            .add_rect(
+                &page,
+                RectSpec {
+                    index: Some(0),
+                    stroke: Some(Color::BLACK),
+                    ..rect_at(0.0, 0.0)
+                },
+            )
+            .unwrap();
+        assert_eq!((bottom.index, bottom.page_index), (0, 1));
+        assert_eq!(
+            bottom.node.appearance.stroke().map(Stroke::width_pt),
+            Some(DEFAULT_STROKE_WIDTH_PT)
+        );
+        assert_eq!(s.art_get(&top.node.id.to_string()).unwrap().index, 1);
+    }
+
+    #[test]
+    fn m5_page_fixtures_load_or_refuse_as_the_manifest_says() {
+        use carto_core::art::Page;
+        use carto_testkit::m5;
+        use carto_testkit::tolerance::{Geometry, points};
+
+        let (_, bytes) = m5::read("page.blank-a4");
+        let page: Page = serde_json::from_slice(&bytes).unwrap();
+        page.validate().unwrap();
+        assert!(page.items.is_empty() && page.guides.is_empty());
+        assert_eq!((page.margins_pt, page.bleed_pt), ([0.0; 4], 0.0));
+        points(
+            &[PageSize::A4.size_pt(false)],
+            &[page.size_pt],
+            Geometry::Analytic,
+        )
+        .assert("page.blank-a4 size_pt");
+
+        for (id, message) in [
+            ("page.malformed-negative-size", "each side"),
+            ("page.malformed-duplicate-art-id", "twice"),
+        ] {
+            let (_, bytes) = m5::read(id);
+            let page: Page = serde_json::from_slice(&bytes)
+                .unwrap_or_else(|e| panic!("{id} should deserialize: {e}"));
+            let err = page.validate().unwrap_err();
+            assert!(err.contains(message), "{id}: {err}");
+        }
+
+        let (_, bytes) = m5::read("page.malformed-unknown-kind");
+        let err = serde_json::from_slice::<Page>(&bytes).unwrap_err();
+        assert!(err.to_string().contains("hexagon"), "{err}");
+
+        let (_, bytes) = m5::read("page.malformed-truncated");
+        assert!(serde_json::from_slice::<serde_json::Value>(&bytes).is_err());
+        assert!(serde_json::from_slice::<Page>(&bytes).is_err());
+    }
+}

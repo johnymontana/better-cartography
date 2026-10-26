@@ -37,6 +37,7 @@ pub(crate) use adapters::output::{
 pub(crate) use adapters::{
     RenderInput, complete_render_output, prepare_registry_target, prepare_render_input,
 };
+mod art;
 mod asset;
 mod catalog;
 mod catalog_compare;
@@ -59,6 +60,7 @@ mod layer_source;
 mod meta;
 mod model;
 mod offline;
+mod page;
 mod proposal;
 mod recipe;
 mod refresh;
@@ -134,6 +136,10 @@ pub enum Domain {
     Capability,
     /// The data catalog (#51): search, describe and plan acquisitions.
     Catalog,
+    /// Pages: their setup and order (#837).
+    Page,
+    /// Artwork on pages (#837).
+    Art,
 }
 
 impl Domain {
@@ -159,6 +165,8 @@ impl Domain {
             Domain::Job => "job",
             Domain::Capability => "capability",
             Domain::Catalog => "catalog",
+            Domain::Page => "page",
+            Domain::Art => "art",
         }
     }
 }
@@ -349,7 +357,9 @@ pub enum Prerequisite {
     VectorLayer,
     RasterLayer,
     TerrainLayer,
-    /// The target layer, and every group it is in, is unlocked.
+    /// The target layer, and every group it is in, is unlocked; or the
+    /// target artwork node (and every node on a page being removed) is
+    /// unlocked (#837).
     Unlocked,
     /// The document permits terrain authoring (not read-only or locked).
     TerrainWritable,
@@ -543,6 +553,8 @@ pub fn manifest() -> &'static [Capability] {
             elevation::ROWS,
             catalog_compare::ROWS,
             catalog_proposal::ROWS,
+            page::ROWS,
+            art::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));
@@ -948,7 +960,7 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 11] {
+pub fn files() -> [(&'static str, String); 12] {
     [
         ("capabilities.json", to_file_contents()),
         (
@@ -982,6 +994,8 @@ pub fn files() -> [(&'static str, String); 11] {
         ),
         // The catalog's descriptors, plans and snapshots (#51, ADR 0014).
         ("catalog.schema.json", carto_catalog::schema_file_contents()),
+        // Pages and artwork as the page.* and art.* rows use them (#837).
+        ("art.schema.json", crate::art::schema_file_contents()),
     ]
 }
 

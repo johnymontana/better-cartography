@@ -32,6 +32,8 @@ pub(super) const ROWS: &[Capability] = &[
                     "job",
                     "capability",
                     "catalog",
+                    "page",
+                    "art",
                 ],
             },
             Unit::None,

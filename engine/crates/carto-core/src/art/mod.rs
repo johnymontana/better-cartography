@@ -1,0 +1,740 @@
+//! Pages and their artwork (M5, #837; requirements in #366 and #59).
+//!
+//! A project holds zero or more [`Page`]s (`Project::pages`, schema 6). A
+//! page is a sheet of a given size with margins, bleed and guides, and an
+//! ordered list of [`ArtNode`]s drawn on it, bottom first. A map without
+//! pages is exactly what it was before schema 6: pages never change the map
+//! scene.
+//!
+//! # Coordinates
+//!
+//! This module implements the accepted page and artwork coordinate contract,
+//! ADR 0015 (`docs/adr/0015-page-and-artwork-coordinates.md`, #838). A change
+//! of unit, sign or order is made in that ADR first, never silently here.
+//!
+//! - Page space is in typographic points (1/72 inch), `f64` in the model
+//!   (`f32` only in the display-list IR). Its origin is the top-left corner
+//!   of the trim box (the page's [`size_pt`](Page::size_pt) without bleed),
+//!   x to the right, **y down**. Device pixels exist only at output, with a
+//!   DPI.
+//! - [`ArtNode::transform`] is a 2×3 affine `[a, b, c, d, e, f]` mapping the
+//!   node's own space to its parent's (the page for a top-level node):
+//!   `x' = a·x + c·y + e`, `y' = b·x + d·y + f`. Composed as T·R·S about the
+//!   node's origin; rotation is in degrees, positive clockwise on the page
+//!   (clockwise because y points down).
+//! - A kind's geometry is in the node's own space. A rectangle spans
+//!   `(0, 0)–(w, h)` there, so with a translation-only transform `e, f` is
+//!   the page position of its top-left corner.
+//!
+//! # Kinds
+//!
+//! [`ArtKind`] holds geometry only; name, visibility, lock, transform and
+//! [`Appearance`] are common to every kind. Its variants are dispatched in
+//! this file only, one `match` arm per variant in [`ArtKind::kind_name`],
+//! [`ArtKind::validate`] and [`ArtKind::local_bounds`], so a slice adding a
+//! kind (`Path`, `Text`, `Frame`, `Group`) adds one arm to each. The enum is
+//! internally tagged by `"type"` with no catch-all variant: a build that
+//! meets a kind it does not know fails to read the file and never rewrites
+//! it. Every artwork object also refuses fields it does not know, for the
+//! same reason.
+
+mod appearance;
+mod rect;
+
+use std::collections::HashSet;
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+pub use appearance::{Appearance, Paint, Stroke};
+
+use crate::project::Project;
+
+/// Points per millimetre.
+pub const PT_PER_MM: f64 = 72.0 / 25.4;
+/// Points per inch.
+pub const PT_PER_IN: f64 = 72.0;
+/// The largest page side, in points: 200 inches (5.08 m), PDF's user-space
+/// limit at the default unit.
+pub const MAX_PAGE_SIDE_PT: f64 = 14_400.0;
+/// The most artwork items one page holds.
+pub const MAX_ITEMS_PER_PAGE: usize = 100_000;
+/// The most guides one page holds.
+pub const MAX_GUIDES_PER_PAGE: usize = 1_000;
+/// The longest page or artwork name, in bytes.
+pub const MAX_NAME_BYTES: usize = 256;
+
+macro_rules! uuid_id {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(
+            Debug,
+            Clone,
+            Copy,
+            PartialEq,
+            Eq,
+            PartialOrd,
+            Ord,
+            Hash,
+            Serialize,
+            Deserialize,
+            schemars::JsonSchema,
+        )]
+        #[serde(transparent)]
+        pub struct $name(pub Uuid);
+
+        impl $name {
+            pub fn new() -> Self {
+                $name(Uuid::new_v4())
+            }
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = uuid::Error;
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                Uuid::parse_str(s).map($name)
+            }
+        }
+    };
+}
+
+uuid_id!(
+    /// A page's stable identity.
+    PageId
+);
+uuid_id!(
+    /// An artwork node's stable identity, unique across every page.
+    ArtId
+);
+
+/// A named paper size. ISO sizes are defined in millimetres, US sizes in
+/// inches; [`size_pt`](Self::size_pt) converts exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageSize {
+    A0,
+    A1,
+    A2,
+    A3,
+    A4,
+    A5,
+    Letter,
+    Tabloid,
+    Legal,
+}
+
+impl PageSize {
+    pub const ALL: [PageSize; 9] = [
+        PageSize::A0,
+        PageSize::A1,
+        PageSize::A2,
+        PageSize::A3,
+        PageSize::A4,
+        PageSize::A5,
+        PageSize::Letter,
+        PageSize::Tabloid,
+        PageSize::Legal,
+    ];
+
+    /// The preset's name, as `--size` and `page.tree.add`'s `size` take it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            PageSize::A0 => "A0",
+            PageSize::A1 => "A1",
+            PageSize::A2 => "A2",
+            PageSize::A3 => "A3",
+            PageSize::A4 => "A4",
+            PageSize::A5 => "A5",
+            PageSize::Letter => "Letter",
+            PageSize::Tabloid => "Tabloid",
+            PageSize::Legal => "Legal",
+        }
+    }
+
+    /// The preset of `name`, case-insensitively.
+    pub fn from_name(name: &str) -> Option<PageSize> {
+        Self::ALL
+            .into_iter()
+            .find(|size| size.name().eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// `[width, height]` in points: portrait (the shorter side first)
+    /// unless `landscape`.
+    pub fn size_pt(self, landscape: bool) -> [f64; 2] {
+        let [w, h] = match self {
+            PageSize::A0 => [841.0 * PT_PER_MM, 1189.0 * PT_PER_MM],
+            PageSize::A1 => [594.0 * PT_PER_MM, 841.0 * PT_PER_MM],
+            PageSize::A2 => [420.0 * PT_PER_MM, 594.0 * PT_PER_MM],
+            PageSize::A3 => [297.0 * PT_PER_MM, 420.0 * PT_PER_MM],
+            PageSize::A4 => [210.0 * PT_PER_MM, 297.0 * PT_PER_MM],
+            PageSize::A5 => [148.0 * PT_PER_MM, 210.0 * PT_PER_MM],
+            PageSize::Letter => [8.5 * PT_PER_IN, 11.0 * PT_PER_IN],
+            PageSize::Tabloid => [11.0 * PT_PER_IN, 17.0 * PT_PER_IN],
+            PageSize::Legal => [8.5 * PT_PER_IN, 14.0 * PT_PER_IN],
+        };
+        if landscape { [h, w] } else { [w, h] }
+    }
+}
+
+impl FromStr for PageSize {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        PageSize::from_name(s).ok_or_else(|| {
+            format!(
+                "unknown page size {s:?}; one of {}",
+                PageSize::ALL.map(PageSize::name).join(", ")
+            )
+        })
+    }
+}
+
+/// Which way a guide runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GuideAxis {
+    /// A horizontal line at `y = position_pt`.
+    Horizontal,
+    /// A vertical line at `x = position_pt`.
+    Vertical,
+}
+
+/// A ruler guide of a page: a line in page points that artwork can snap to.
+/// It is not drawn in output.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Guide {
+    pub axis: GuideAxis,
+    /// Distance from the trim box's left edge (vertical) or top edge
+    /// (horizontal), in points.
+    pub position_pt: f64,
+}
+
+/// One page of a project: its trim size, margins, bleed and guides, and the
+/// artwork on it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    pub id: PageId,
+    pub name: String,
+    /// `[width, height]` of the trim box, in points; each side is 1 to
+    /// [`MAX_PAGE_SIDE_PT`].
+    pub size_pt: [f64; 2],
+    /// `[top, right, bottom, left]` margins inside the trim box, in points.
+    pub margins_pt: [f64; 4],
+    /// How far artwork may extend past the trim box on every side, in
+    /// points.
+    pub bleed_pt: f64,
+    #[serde(default)]
+    pub guides: Vec<Guide>,
+    /// The artwork, bottom first: the last item draws on top.
+    #[serde(default)]
+    pub items: Vec<ArtNode>,
+}
+
+/// One artwork object on a page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArtNode {
+    pub id: ArtId,
+    pub name: String,
+    /// A hidden node is not drawn and not exported.
+    pub visible: bool,
+    /// A locked node refuses every edit except unlocking.
+    pub locked: bool,
+    /// `[a, b, c, d, e, f]`, child to parent: `x' = a·x + c·y + e`,
+    /// `y' = b·x + d·y + f`, in page points, y down (see the module
+    /// documentation).
+    pub transform: [f64; 6],
+    pub appearance: Appearance,
+    pub kind: ArtKind,
+}
+
+/// What an artwork node is: its geometry in its own space.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ArtKind {
+    /// A rectangle spanning `(0, 0)–(w, h)` in the node's space, its corners
+    /// rounded by `corner` points.
+    Rect {
+        w: f64,
+        h: f64,
+        #[serde(default)]
+        corner: f64,
+    },
+}
+
+/// The identity transform.
+pub const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+/// Map a point from a node's local space to its parent's with the transform
+/// `t = [a, b, c, d, e, f]`: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`
+/// (ADR 0015).
+pub fn apply_transform(t: &[f64; 6], p: [f64; 2]) -> [f64; 2] {
+    let [a, b, c, d, e, f] = *t;
+    [a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f]
+}
+
+/// Whether `name` is 1 to [`MAX_NAME_BYTES`] bytes, not blank, without
+/// control characters.
+pub fn is_valid_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= MAX_NAME_BYTES && !name.chars().any(char::is_control)
+}
+
+fn check_name(what: &str, name: &str) -> Result<(), String> {
+    if is_valid_name(name) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what} name {name:?} must be 1–{MAX_NAME_BYTES} bytes of printable text"
+        ))
+    }
+}
+
+impl Page {
+    /// A page of `size_pt` without margins, bleed, guides or artwork.
+    pub fn new(name: impl Into<String>, size_pt: [f64; 2]) -> Page {
+        Page {
+            id: PageId::new(),
+            name: name.into(),
+            size_pt,
+            margins_pt: [0.0; 4],
+            bleed_pt: 0.0,
+            guides: Vec::new(),
+            items: Vec::new(),
+        }
+    }
+
+    /// Check the page and its artwork: finite values everywhere, each side 1
+    /// to [`MAX_PAGE_SIDE_PT`], margins not negative and leaving room inside
+    /// the trim box, bleed not negative, at most [`MAX_ITEMS_PER_PAGE`]
+    /// items and [`MAX_GUIDES_PER_PAGE`] guides, artwork ids unique on the
+    /// page and every node valid.
+    pub fn validate(&self) -> Result<(), String> {
+        check_name("page", &self.name)?;
+        let [w, h] = self.size_pt;
+        if !(w.is_finite() && h.is_finite())
+            || !(1.0..=MAX_PAGE_SIDE_PT).contains(&w)
+            || !(1.0..=MAX_PAGE_SIDE_PT).contains(&h)
+        {
+            return Err(format!(
+                "page “{}” size {w}×{h} pt: each side must be 1 to {MAX_PAGE_SIDE_PT} pt",
+                self.name
+            ));
+        }
+        let [top, right, bottom, left] = self.margins_pt;
+        if self.margins_pt.iter().any(|m| !m.is_finite() || *m < 0.0) {
+            return Err(format!(
+                "page “{}” margins must be finite and not negative",
+                self.name
+            ));
+        }
+        if left + right >= w || top + bottom >= h {
+            return Err(format!(
+                "page “{}” margins leave no room inside its {w}×{h} pt trim box",
+                self.name
+            ));
+        }
+        if !self.bleed_pt.is_finite() || self.bleed_pt < 0.0 {
+            return Err(format!(
+                "page “{}” bleed must be finite and not negative",
+                self.name
+            ));
+        }
+        if self.guides.len() > MAX_GUIDES_PER_PAGE {
+            return Err(format!(
+                "page “{}” has more than {MAX_GUIDES_PER_PAGE} guides",
+                self.name
+            ));
+        }
+        if self.guides.iter().any(|g| !g.position_pt.is_finite()) {
+            return Err(format!(
+                "page “{}” guide positions must be finite",
+                self.name
+            ));
+        }
+        if self.items.len() > MAX_ITEMS_PER_PAGE {
+            return Err(format!(
+                "page “{}” has more than {MAX_ITEMS_PER_PAGE} items",
+                self.name
+            ));
+        }
+        let mut ids = HashSet::with_capacity(self.items.len());
+        for node in &self.items {
+            node.validate()?;
+            if !ids.insert(node.id) {
+                return Err(format!("artwork id {} is used twice", node.id));
+            }
+        }
+        Ok(())
+    }
+
+    /// The index of artwork `id` among the page's items.
+    pub fn item_index(&self, id: ArtId) -> Option<usize> {
+        self.items.iter().position(|n| n.id == id)
+    }
+}
+
+impl ArtNode {
+    /// A visible, unlocked node of `kind` with the identity transform and no
+    /// fill or stroke.
+    pub fn new(name: impl Into<String>, kind: ArtKind) -> ArtNode {
+        ArtNode {
+            id: ArtId::new(),
+            name: name.into(),
+            visible: true,
+            locked: false,
+            transform: IDENTITY,
+            appearance: Appearance::none(),
+            kind,
+        }
+    }
+
+    /// Check the node: a valid name, a finite transform, a valid appearance
+    /// and geometry.
+    pub fn validate(&self) -> Result<(), String> {
+        check_name("artwork", &self.name)?;
+        if self.transform.iter().any(|v| !v.is_finite()) {
+            return Err(format!("artwork “{}” transform must be finite", self.name));
+        }
+        let [a, b, c, d, _, _] = self.transform;
+        if a * d - b * c == 0.0 {
+            return Err(format!(
+                "artwork “{}” transform must not be singular (zero determinant)",
+                self.name
+            ));
+        }
+        self.appearance
+            .validate()
+            .map_err(|e| format!("artwork “{}”: {e}", self.name))?;
+        self.kind
+            .validate()
+            .map_err(|e| format!("artwork “{}”: {e}", self.name))
+    }
+
+    /// `[min_x, min_y, max_x, max_y]` of the geometry in the node's own
+    /// space, before its transform.
+    pub fn local_bounds(&self) -> [f64; 4] {
+        self.kind.local_bounds()
+    }
+}
+
+impl ArtKind {
+    /// The kind's name as serialized (`"rect"`), and as a label reads it.
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            ArtKind::Rect { .. } => "rect",
+        }
+    }
+
+    /// The noun an Undo label uses: "Add rectangle “Box”".
+    pub fn noun(&self) -> &'static str {
+        match self {
+            ArtKind::Rect { .. } => "rectangle",
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            ArtKind::Rect { w, h, corner } => rect::validate(*w, *h, *corner),
+        }
+    }
+
+    pub fn local_bounds(&self) -> [f64; 4] {
+        match self {
+            ArtKind::Rect { w, h, .. } => rect::bounds(*w, *h),
+        }
+    }
+}
+
+/// Check every page ([`Page::validate`]), and that page ids are unique and
+/// artwork ids unique across all pages.
+pub fn validate_pages(pages: &[Page]) -> Result<(), String> {
+    let mut page_ids = HashSet::with_capacity(pages.len());
+    let mut art_ids = HashSet::new();
+    for page in pages {
+        page.validate()?;
+        if !page_ids.insert(page.id) {
+            return Err(format!("page id {} is used twice", page.id));
+        }
+        for node in &page.items {
+            if !art_ids.insert(node.id) {
+                return Err(format!("artwork id {} is used on two pages", node.id));
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Project {
+    pub fn page(&self, id: PageId) -> Option<&Page> {
+        self.pages.iter().find(|p| p.id == id)
+    }
+
+    pub fn page_mut(&mut self, id: PageId) -> Option<&mut Page> {
+        self.pages.iter_mut().find(|p| p.id == id)
+    }
+
+    /// The page's position in [`pages`](Project::pages).
+    pub fn page_index(&self, id: PageId) -> Option<usize> {
+        self.pages.iter().position(|p| p.id == id)
+    }
+
+    /// The page artwork `id` is on and its index among the page's items.
+    pub fn locate_art(&self, id: ArtId) -> Option<(PageId, usize)> {
+        self.pages
+            .iter()
+            .find_map(|p| p.item_index(id).map(|i| (p.id, i)))
+    }
+
+    pub fn art(&self, id: ArtId) -> Option<&ArtNode> {
+        self.pages
+            .iter()
+            .find_map(|p| p.items.iter().find(|n| n.id == id))
+    }
+
+    pub fn art_mut(&mut self, id: ArtId) -> Option<&mut ArtNode> {
+        self.pages
+            .iter_mut()
+            .find_map(|p| p.items.iter_mut().find(|n| n.id == id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::style::Color;
+
+    fn rect(w: f64, h: f64) -> ArtNode {
+        ArtNode::new("Box", ArtKind::Rect { w, h, corner: 0.0 })
+    }
+
+    #[test]
+    fn presets_convert_exactly_and_turn_for_landscape() {
+        let [w, h] = PageSize::A4.size_pt(false);
+        assert!((w - 595.275_590_551_181_1).abs() < 1e-9, "{w}");
+        assert!((h - 841.889_763_779_527_6).abs() < 1e-9, "{h}");
+        assert_eq!(PageSize::A4.size_pt(true), [h, w]);
+        assert_eq!(PageSize::Letter.size_pt(false), [612.0, 792.0]);
+        assert_eq!(PageSize::Tabloid.size_pt(false), [792.0, 1224.0]);
+        assert_eq!(PageSize::Legal.size_pt(false), [612.0, 1008.0]);
+        assert_eq!("letter".parse::<PageSize>(), Ok(PageSize::Letter));
+        assert!("A6".parse::<PageSize>().unwrap_err().contains("A0, A1"));
+        for size in PageSize::ALL {
+            let [w, h] = size.size_pt(false);
+            assert!(w < h && h <= MAX_PAGE_SIDE_PT, "{size:?}");
+            Page::new("p", [w, h]).validate().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_page_with_a_rect_round_trips_as_documented_json() {
+        let mut page = Page::new("Sheet", PageSize::A4.size_pt(false));
+        page.guides.push(Guide {
+            axis: GuideAxis::Vertical,
+            position_pt: 36.0,
+        });
+        let mut node = rect(10.0, 20.0);
+        node.transform = [1.0, 0.0, 0.0, 1.0, 5.0, 6.0];
+        node.appearance = Appearance::fill(Paint::solid(Color::rgb(0xcc, 0x33, 0x33)))
+            .with_stroke(Some(Stroke::solid(Color::BLACK, 0.5)));
+        page.items.push(node.clone());
+        let json = serde_json::to_value(&page).unwrap();
+        assert_eq!(
+            json["items"][0]["appearance"],
+            serde_json::json!({
+                "fill": {"type": "solid", "color": "#cc3333"},
+                "stroke": {"paint": {"type": "solid", "color": "#000000"}, "width_pt": 0.5}
+            })
+        );
+        assert_eq!(
+            json["items"][0]["kind"],
+            serde_json::json!({"type": "rect", "w": 10.0, "h": 20.0, "corner": 0.0})
+        );
+        let back: Page = serde_json::from_value(json).unwrap();
+        assert_eq!(back, page);
+        assert_eq!(back.items[0].local_bounds(), [0.0, 0.0, 10.0, 20.0]);
+        assert_eq!(
+            ArtNode::new("n", node.kind.clone()).appearance.fill_paint(),
+            None
+        );
+    }
+
+    #[test]
+    fn unknown_kinds_and_fields_are_refused_not_dropped() {
+        let node = serde_json::to_value(rect(1.0, 1.0)).unwrap();
+        let mut future = node.clone();
+        future["kind"] = serde_json::json!({"type": "spiral", "turns": 3});
+        assert!(serde_json::from_value::<ArtNode>(future).is_err());
+        let mut extra = node.clone();
+        extra["kind"]["skew"] = 1.0.into();
+        assert!(serde_json::from_value::<ArtNode>(extra).is_err());
+        let mut extra = node.clone();
+        extra["blend"] = "multiply".into();
+        assert!(serde_json::from_value::<ArtNode>(extra).is_err());
+        let mut extra = node;
+        extra["appearance"]["stack"] = serde_json::json!([]);
+        assert!(serde_json::from_value::<ArtNode>(extra).is_err());
+        // The corner is optional on read.
+        let plain: ArtKind = serde_json::from_str(r#"{"type":"rect","w":2,"h":3}"#).unwrap();
+        assert_eq!(
+            plain,
+            ArtKind::Rect {
+                w: 2.0,
+                h: 3.0,
+                corner: 0.0
+            }
+        );
+    }
+
+    #[test]
+    fn adr0015_e7_transform_order_is_clockwise() {
+        // T(56.693, 56.693) · R(30°) · S(2, 1), ADR 0015 example E7.
+        let t = [1.732051, 1.0, -0.5, 0.866025, 56.692913, 56.692913];
+        let [x, y] = apply_transform(&t, [10.0, 0.0]);
+        assert!((x - 74.013).abs() < 1e-3, "x = {x}");
+        assert!((y - 66.693).abs() < 1e-3, "y = {y}");
+        // Positive θ turns the local x axis clockwise on a y-down page: down
+        // and to the right.
+        assert!(y > t[5] && x > t[4]);
+        assert_eq!(apply_transform(&IDENTITY, [3.0, 4.0]), [3.0, 4.0]);
+        let mut n = rect(1.0, 1.0);
+        n.transform = t;
+        n.validate().unwrap();
+    }
+
+    #[test]
+    fn validation_refuses_non_finite_values_sizes_and_duplicate_ids() {
+        let ok = Page::new("Sheet", [600.0, 800.0]);
+        ok.validate().unwrap();
+        let bad = |edit: &dyn Fn(&mut Page)| {
+            let mut p = ok.clone();
+            edit(&mut p);
+            p.validate().unwrap_err()
+        };
+        assert!(bad(&|p| p.size_pt[0] = f64::NAN).contains("each side"));
+        assert!(bad(&|p| p.size_pt[1] = 0.5).contains("each side"));
+        assert!(bad(&|p| p.size_pt[1] = MAX_PAGE_SIDE_PT + 1.0).contains("each side"));
+        assert!(bad(&|p| p.margins_pt[2] = -1.0).contains("margins"));
+        assert!(bad(&|p| p.margins_pt = [0.0, 300.0, 0.0, 300.0]).contains("no room"));
+        assert!(bad(&|p| p.bleed_pt = f64::INFINITY).contains("bleed"));
+        assert!(bad(&|p| p.name = " ".into()).contains("name"));
+        assert!(bad(&|p| p.name = "x".repeat(257)).contains("name"));
+        assert!(bad(&|p| p.name = "a\nb".into()).contains("name"));
+        assert!(
+            bad(&|p| p.guides.push(Guide {
+                axis: GuideAxis::Horizontal,
+                position_pt: f64::NAN
+            }))
+            .contains("guide")
+        );
+        assert!(bad(&|p| p.items.push(rect(-1.0, 1.0))).contains("width"));
+        assert!(
+            bad(&|p| p.items.push(ArtNode::new(
+                "r",
+                ArtKind::Rect {
+                    w: 1.0,
+                    h: 1.0,
+                    corner: -2.0
+                }
+            )))
+            .contains("corner")
+        );
+        assert!(
+            bad(&|p| {
+                let mut n = rect(1.0, 1.0);
+                n.transform[4] = f64::NAN;
+                p.items.push(n);
+            })
+            .contains("transform")
+        );
+        assert!(
+            bad(&|p| {
+                let mut n = rect(1.0, 1.0);
+                n.transform = [2.0, 1.0, 4.0, 2.0, 0.0, 0.0];
+                p.items.push(n);
+            })
+            .contains("singular")
+        );
+        assert!(
+            bad(&|p| {
+                let mut n = rect(1.0, 1.0);
+                n.transform = [0.0, 0.0, 0.0, 0.0, 10.0, 10.0];
+                p.items.push(n);
+            })
+            .contains("singular")
+        );
+        assert!(
+            bad(&|p| {
+                let mut n = rect(1.0, 1.0);
+                n.appearance =
+                    Appearance::none().with_stroke(Some(Stroke::solid(Color::BLACK, -1.0)));
+                p.items.push(n);
+            })
+            .contains("stroke")
+        );
+        assert!(
+            bad(&|p| {
+                let n = rect(1.0, 1.0);
+                p.items.push(n.clone());
+                p.items.push(n);
+            })
+            .contains("twice")
+        );
+        // Across pages.
+        let mut a = ok.clone();
+        a.items.push(rect(1.0, 1.0));
+        let mut b = Page::new("Other", [100.0, 100.0]);
+        b.items.push(a.items[0].clone());
+        assert!(
+            validate_pages(&[a.clone(), b])
+                .unwrap_err()
+                .contains("two pages")
+        );
+        assert!(
+            validate_pages(&[a.clone(), a.clone()])
+                .unwrap_err()
+                .contains("page id")
+        );
+        validate_pages(&[a, Page::new("Other", [100.0, 100.0])]).unwrap();
+    }
+
+    #[test]
+    fn project_lookups_find_pages_and_art() {
+        let mut p = Project::new("Lookups");
+        let mut first = Page::new("One", [100.0, 100.0]);
+        let second = Page::new("Two", [100.0, 100.0]);
+        let node = rect(1.0, 2.0);
+        let (art, page) = (node.id, second.id);
+        first.items.push(rect(3.0, 3.0));
+        let mut second = second;
+        second.items.push(rect(4.0, 4.0));
+        second.items.push(node);
+        p.pages = vec![first, second];
+        assert_eq!(p.page_index(page), Some(1));
+        assert_eq!(p.page(page).unwrap().name, "Two");
+        assert_eq!(p.locate_art(art), Some((page, 1)));
+        assert_eq!(p.art(art).unwrap().local_bounds(), [0.0, 0.0, 1.0, 2.0]);
+        p.art_mut(art).unwrap().visible = false;
+        assert!(!p.art(art).unwrap().visible);
+        p.page_mut(page).unwrap().bleed_pt = 9.0;
+        assert_eq!(p.pages[1].bleed_pt, 9.0);
+        assert_eq!(p.locate_art(ArtId::new()), None);
+        assert_eq!(p.page(PageId::new()), None);
+        let id = PageId::new();
+        assert_eq!(id.to_string().parse::<PageId>().unwrap(), id);
+        assert!("x".parse::<ArtId>().is_err());
+    }
+}

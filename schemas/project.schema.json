@@ -6,8 +6,8 @@
     "schema_version": {
       "type": "integer",
       "format": "uint32",
-      "minimum": 5,
-      "maximum": 5
+      "minimum": 6,
+      "maximum": 6
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -52,6 +52,13 @@
       "additionalProperties": {
         "$ref": "#/$defs/TerrainPreset"
       }
+    },
+    "pages": {
+      "description": "The project's pages, in page order (schema 6, #837): each with its\nown artwork. Empty for a map without pages.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Page"
+      }
     }
   },
   "required": [
@@ -62,7 +69,8 @@
     "crs",
     "view",
     "layers",
-    "terrain_presets"
+    "terrain_presets",
+    "pages"
   ],
   "$defs": {
     "DocumentId": {
@@ -4277,6 +4285,259 @@
         "revision",
         "pipeline",
         "map_scale_denominator"
+      ]
+    },
+    "Page": {
+      "description": "One page of a project: its trim size, margins, bleed and guides, and the\nartwork on it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size_pt": {
+          "description": "`[width, height]` of the trim box, in points; each side is 1 to\n[`MAX_PAGE_SIDE_PT`].",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "margins_pt": {
+          "description": "`[top, right, bottom, left]` margins inside the trim box, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "bleed_pt": {
+          "description": "How far artwork may extend past the trim box on every side, in\npoints.",
+          "type": "number",
+          "format": "double"
+        },
+        "guides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Guide"
+          },
+          "default": []
+        },
+        "items": {
+          "description": "The artwork, bottom first: the last item draws on top.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtNode"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "size_pt",
+        "margins_pt",
+        "bleed_pt"
+      ]
+    },
+    "PageId": {
+      "description": "A page's stable identity.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "Guide": {
+      "description": "A ruler guide of a page: a line in page points that artwork can snap to.\nIt is not drawn in output.",
+      "type": "object",
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/GuideAxis"
+        },
+        "position_pt": {
+          "description": "Distance from the trim box's left edge (vertical) or top edge\n(horizontal), in points.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "axis",
+        "position_pt"
+      ]
+    },
+    "GuideAxis": {
+      "description": "Which way a guide runs.",
+      "oneOf": [
+        {
+          "description": "A horizontal line at `y = position_pt`.",
+          "type": "string",
+          "const": "horizontal"
+        },
+        {
+          "description": "A vertical line at `x = position_pt`.",
+          "type": "string",
+          "const": "vertical"
+        }
+      ]
+    },
+    "ArtNode": {
+      "description": "One artwork object on a page.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "visible": {
+          "description": "A hidden node is not drawn and not exported.",
+          "type": "boolean"
+        },
+        "locked": {
+          "description": "A locked node refuses every edit except unlocking.",
+          "type": "boolean"
+        },
+        "transform": {
+          "description": "`[a, b, c, d, e, f]`, child to parent: `x' = a·x + c·y + e`,\n`y' = b·x + d·y + f`, in page points, y down (see the module\ndocumentation).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "appearance": {
+          "$ref": "#/$defs/Appearance"
+        },
+        "kind": {
+          "$ref": "#/$defs/ArtKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "visible",
+        "locked",
+        "transform",
+        "appearance",
+        "kind"
+      ]
+    },
+    "ArtId": {
+      "description": "An artwork node's stable identity, unique across every page.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "Appearance": {
+      "description": "A node's fill and stroke; either may be absent.",
+      "type": "object",
+      "properties": {
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Paint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stroke": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stroke"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "Paint": {
+      "description": "What fills an area or a stroke: `{\"type\": \"solid\", \"color\": …}`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "type": {
+              "type": "string",
+              "const": "solid"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "color"
+          ]
+        }
+      ]
+    },
+    "Stroke": {
+      "description": "An outline: its paint and its width in points.",
+      "type": "object",
+      "properties": {
+        "paint": {
+          "$ref": "#/$defs/Paint"
+        },
+        "width_pt": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "paint",
+        "width_pt"
+      ]
+    },
+    "ArtKind": {
+      "description": "What an artwork node is: its geometry in its own space.",
+      "oneOf": [
+        {
+          "description": "A rectangle spanning `(0, 0)–(w, h)` in the node's space, its corners\nrounded by `corner` points.",
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "corner": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "type": {
+              "type": "string",
+              "const": "rect"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h"
+          ]
+        }
       ]
     }
   }

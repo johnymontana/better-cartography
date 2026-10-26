@@ -1,0 +1,831 @@
+//! Page and artwork commands (#837). Each is one undo step that stores what
+//! `apply` displaced, so `revert` puts back exactly what was there: the page
+//! or node itself, at the index it had. All report the document facet
+//! [`ChangeFacet::Page`] and write `/pages`.
+//!
+//! A locked node refuses every command but [`SetArtLock`]; a page with a
+//! locked node on it cannot be removed.
+
+use serde::{Deserialize, Serialize};
+
+use super::{ChangeFacet, ChangeSet, Command, CommandError};
+use crate::art::{
+    ArtId, ArtKind, ArtNode, Guide, MAX_ITEMS_PER_PAGE, Page, PageId, Paint, Stroke, validate_pages,
+};
+use crate::project::Project;
+use crate::style::Color;
+
+/// The width a stroke gets when a colour is given without one.
+pub const DEFAULT_STROKE_WIDTH_PT: f64 = 1.0;
+
+/// `Some(None)` for an explicit JSON `null`, `None` for an absent field.
+mod double_option {
+    use serde::{Deserialize, Deserializer};
+
+    pub fn deserialize<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: Deserialize<'de>,
+    {
+        Option::<T>::deserialize(d).map(Some)
+    }
+}
+
+/// A change to a page's setup; absent fields are left as they are. The
+/// artwork on the page is not touched.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PagePatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// `[width, height]`, in points.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_pt: Option<[f64; 2]>,
+    /// `[top, right, bottom, left]`, in points.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margins_pt: Option<[f64; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bleed_pt: Option<f64>,
+    /// Replaces every guide.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guides: Option<Vec<Guide>>,
+}
+
+impl PagePatch {
+    /// `page` with the patch applied, checked ([`Page::validate`]).
+    pub fn apply_to(&self, page: &Page) -> Result<Page, String> {
+        let mut next = page.clone();
+        if let Some(name) = &self.name {
+            next.name = name.clone();
+        }
+        if let Some(size) = self.size_pt {
+            next.size_pt = size;
+        }
+        if let Some(margins) = self.margins_pt {
+            next.margins_pt = margins;
+        }
+        if let Some(bleed) = self.bleed_pt {
+            next.bleed_pt = bleed;
+        }
+        if let Some(guides) = &self.guides {
+            next.guides = guides.clone();
+        }
+        next.validate()?;
+        Ok(next)
+    }
+}
+
+/// A change to one artwork node; absent fields are left as they are.
+/// `"fill": null` and `"stroke": null` remove the fill or stroke.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ArtPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
+    /// The raw `[a, b, c, d, e, f]` transform, child to parent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transform: Option<[f64; 6]>,
+    /// A solid fill colour, or `null` for no fill.
+    #[serde(
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<Color>>,
+    /// A solid stroke colour, or `null` for no stroke. A new stroke is
+    /// [`DEFAULT_STROKE_WIDTH_PT`] wide unless `stroke_width_pt` says.
+    #[serde(
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stroke: Option<Option<Color>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_width_pt: Option<f64>,
+    /// A rectangle's `[w, h]`, in points.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_pt: Option<[f64; 2]>,
+    /// A rectangle's corner radius, in points.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corner_pt: Option<f64>,
+}
+
+impl ArtPatch {
+    /// `node` with the patch applied, checked ([`ArtNode::validate`]). A
+    /// stroke width without a stroke, and a size or corner for a kind that
+    /// has none, are refused.
+    pub fn apply_to(&self, node: &ArtNode) -> Result<ArtNode, String> {
+        let mut next = node.clone();
+        if let Some(name) = &self.name {
+            next.name = name.clone();
+        }
+        if let Some(visible) = self.visible {
+            next.visible = visible;
+        }
+        if let Some(transform) = self.transform {
+            next.transform = transform;
+        }
+        let mut appearance = next.appearance.clone();
+        if let Some(fill) = self.fill {
+            appearance = appearance.with_fill(fill.map(Paint::solid));
+        }
+        let mut stroke = appearance.stroke().cloned();
+        if let Some(color) = self.stroke {
+            stroke = color.map(|c| {
+                let width = stroke
+                    .as_ref()
+                    .map_or(DEFAULT_STROKE_WIDTH_PT, Stroke::width_pt);
+                Stroke::solid(c, width)
+            });
+        }
+        if let Some(width) = self.stroke_width_pt {
+            let Some(current) = &stroke else {
+                return Err(format!(
+                    "artwork “{}” has no stroke to set the width of; give a stroke colour",
+                    node.name
+                ));
+            };
+            stroke = Some(Stroke::solid(current.paint().color(), width));
+        }
+        next.appearance = appearance.with_stroke(stroke);
+        match &mut next.kind {
+            ArtKind::Rect { w, h, corner } => {
+                if let Some([new_w, new_h]) = self.size_pt {
+                    (*w, *h) = (new_w, new_h);
+                }
+                if let Some(c) = self.corner_pt {
+                    *corner = c;
+                }
+            }
+        }
+        next.validate()?;
+        Ok(next)
+    }
+}
+
+fn page_not_found(id: PageId) -> CommandError {
+    CommandError::Other(format!("page not found: {id}"))
+}
+
+fn art_not_found(id: ArtId) -> CommandError {
+    CommandError::Other(format!("artwork not found: {id}"))
+}
+
+fn locked(node: &ArtNode) -> CommandError {
+    CommandError::Other(format!("artwork “{}” is locked", node.name))
+}
+
+fn page_changes() -> ChangeSet {
+    ChangeSet::document(ChangeFacet::Page)
+}
+
+/// Insert a page at `index` (clamped to the end; `None` appends).
+#[derive(Debug)]
+pub struct AddPage {
+    pub page: Page,
+    pub index: Option<usize>,
+}
+
+impl Command for AddPage {
+    fn changes(&self) -> ChangeSet {
+        page_changes()
+    }
+
+    fn label(&self) -> String {
+        format!("Add page “{}”", self.page.name)
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let index = self
+            .index
+            .unwrap_or(project.pages.len())
+            .min(project.pages.len());
+        let mut pages = project.pages.clone();
+        pages.insert(index, self.page.clone());
+        validate_pages(&pages).map_err(CommandError::Other)?;
+        project.pages = pages;
+        self.index = Some(index);
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let index = project
+            .page_index(self.page.id)
+            .ok_or_else(|| page_not_found(self.page.id))?;
+        project.pages.remove(index);
+        Ok(())
+    }
+}
+
+/// Change a page's setup ([`PagePatch`]); its artwork stays.
+#[derive(Debug)]
+pub struct SetPage {
+    pub id: PageId,
+    pub patch: PagePatch,
+    /// The page as it was before.
+    previous: Option<Page>,
+}
+
+impl SetPage {
+    pub fn new(id: PageId, patch: PagePatch) -> Self {
+        SetPage {
+            id,
+            patch,
+            previous: None,
+        }
+    }
+}
+
+impl Command for SetPage {
+    fn changes(&self) -> ChangeSet {
+        page_changes()
+    }
+
+    fn label(&self) -> String {
+        let name = match (&self.patch.name, &self.previous) {
+            (Some(name), _) => name.as_str(),
+            (None, Some(page)) => page.name.as_str(),
+            (None, None) => "",
+        };
+        format!("Set up page “{name}”")
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let page = project
+            .page_mut(self.id)
+            .ok_or_else(|| page_not_found(self.id))?;
+        let next = self.patch.apply_to(page).map_err(CommandError::Other)?;
+        self.previous = Some(std::mem::replace(page, next));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let previous = self
+            .previous
+            .take()
+            .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
+        let page = project
+            .page_mut(self.id)
+            .ok_or_else(|| page_not_found(self.id))?;
+        // Setup only: what is on the page is whatever the history left.
+        let items = std::mem::take(&mut page.items);
+        *page = Page { items, ..previous };
+        Ok(())
+    }
+}
+
+/// Remove a page with its artwork; revert puts it back where it was.
+#[derive(Debug)]
+pub struct RemovePage {
+    pub id: PageId,
+    removed: Option<(usize, Page)>,
+}
+
+impl RemovePage {
+    pub fn new(id: PageId) -> Self {
+        RemovePage { id, removed: None }
+    }
+}
+
+impl Command for RemovePage {
+    fn changes(&self) -> ChangeSet {
+        page_changes()
+    }
+
+    fn label(&self) -> String {
+        match &self.removed {
+            Some((_, page)) => format!("Remove page “{}”", page.name),
+            None => "Remove page".into(),
+        }
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let index = project
+            .page_index(self.id)
+            .ok_or_else(|| page_not_found(self.id))?;
+        if let Some(node) = project.pages[index].items.iter().find(|n| n.locked) {
+            return Err(locked(node));
+        }
+        self.removed = Some((index, project.pages.remove(index)));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let (index, page) = self
+            .removed
+            .take()
+            .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
+        project.pages.insert(index.min(project.pages.len()), page);
+        Ok(())
+    }
+}
+
+/// Put an artwork node on a page at `index` among its items (clamped to the
+/// end; `None` puts it on top).
+#[derive(Debug)]
+pub struct AddArt {
+    pub page: PageId,
+    pub node: ArtNode,
+    pub index: Option<usize>,
+}
+
+impl Command for AddArt {
+    fn changes(&self) -> ChangeSet {
+        page_changes()
+    }
+
+    fn label(&self) -> String {
+        format!("Add {} “{}”", self.node.kind.noun(), self.node.name)
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        self.node.validate().map_err(CommandError::Other)?;
+        if project.art(self.node.id).is_some() {
+            return Err(CommandError::Other(format!(
+                "artwork id {} is already used",
+                self.node.id
+            )));
+        }
+        let page = project
+            .page_mut(self.page)
+            .ok_or_else(|| page_not_found(self.page))?;
+        if page.items.len() >= MAX_ITEMS_PER_PAGE {
+            return Err(CommandError::Other(format!(
+                "page “{}” already has {MAX_ITEMS_PER_PAGE} items",
+                page.name
+            )));
+        }
+        let index = self.index.unwrap_or(page.items.len()).min(page.items.len());
+        page.items.insert(index, self.node.clone());
+        self.index = Some(index);
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let page = project
+            .page_mut(self.page)
+            .ok_or_else(|| page_not_found(self.page))?;
+        let index = page
+            .item_index(self.node.id)
+            .ok_or_else(|| art_not_found(self.node.id))?;
+        page.items.remove(index);
+        Ok(())
+    }
+}
+
+/// Change one artwork node ([`ArtPatch`]). Refused for a locked node.
+#[derive(Debug)]
+pub struct SetArt {
+    pub id: ArtId,
+    pub patch: ArtPatch,
+    previous: Option<ArtNode>,
+}
+
+impl SetArt {
+    pub fn new(id: ArtId, patch: ArtPatch) -> Self {
+        SetArt {
+            id,
+            patch,
+            previous: None,
+        }
+    }
+}
+
+impl Command for SetArt {
+    fn changes(&self) -> ChangeSet {
+        page_changes()
+    }
+
+    fn label(&self) -> String {
+        let name = match (&self.previous, &self.patch.name) {
+            (Some(node), _) => node.name.as_str(),
+            (None, Some(name)) => name.as_str(),
+            (None, None) => "",
+        };
+        format!("Edit “{name}”")
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let node = project
+            .art_mut(self.id)
+            .ok_or_else(|| art_not_found(self.id))?;
+        if node.locked {
+            return Err(locked(node));
+        }
+        let next = self.patch.apply_to(node).map_err(CommandError::Other)?;
+        self.previous = Some(std::mem::replace(node, next));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let previous = self
+            .previous
+            .take()
+            .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
+        let node = project
+            .art_mut(self.id)
+            .ok_or_else(|| art_not_found(self.id))?;
+        *node = previous;
+        Ok(())
+    }
+}
+
+/// Lock or unlock an artwork node: the one edit a locked node takes.
+#[derive(Debug)]
+pub struct SetArtLock {
+    pub id: ArtId,
+    pub locked: bool,
+    previous: Option<bool>,
+    name: String,
+}
+
+impl SetArtLock {
+    pub fn new(id: ArtId, locked: bool) -> Self {
+        SetArtLock {
+            id,
+            locked,
+            previous: None,
+            name: String::new(),
+        }
+    }
+}
+
+impl Command for SetArtLock {
+    fn changes(&self) -> ChangeSet {
+        page_changes()
+    }
+
+    fn label(&self) -> String {
+        let verb = if self.locked { "Lock" } else { "Unlock" };
+        format!("{verb} “{}”", self.name)
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let node = project
+            .art_mut(self.id)
+            .ok_or_else(|| art_not_found(self.id))?;
+        self.name = node.name.clone();
+        self.previous = Some(std::mem::replace(&mut node.locked, self.locked));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let previous = self
+            .previous
+            .take()
+            .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
+        let node = project
+            .art_mut(self.id)
+            .ok_or_else(|| art_not_found(self.id))?;
+        node.locked = previous;
+        Ok(())
+    }
+}
+
+/// Remove an artwork node; revert puts it back on its page at its index.
+/// Refused for a locked node.
+#[derive(Debug)]
+pub struct RemoveArt {
+    pub id: ArtId,
+    removed: Option<(PageId, usize, ArtNode)>,
+}
+
+impl RemoveArt {
+    pub fn new(id: ArtId) -> Self {
+        RemoveArt { id, removed: None }
+    }
+}
+
+impl Command for RemoveArt {
+    fn changes(&self) -> ChangeSet {
+        page_changes()
+    }
+
+    fn label(&self) -> String {
+        match &self.removed {
+            Some((_, _, node)) => format!("Remove “{}”", node.name),
+            None => "Remove artwork".into(),
+        }
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let (page_id, index) = project
+            .locate_art(self.id)
+            .ok_or_else(|| art_not_found(self.id))?;
+        let page = project
+            .page_mut(page_id)
+            .ok_or_else(|| page_not_found(page_id))?;
+        if page.items[index].locked {
+            return Err(locked(&page.items[index]));
+        }
+        let node = page.items.remove(index);
+        self.removed = Some((page_id, index, node));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let (page_id, index, node) = self
+            .removed
+            .take()
+            .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
+        let page = project
+            .page_mut(page_id)
+            .ok_or_else(|| page_not_found(page_id))?;
+        page.items.insert(index.min(page.items.len()), node);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::art::{Appearance, GuideAxis};
+    use crate::command::History;
+
+    /// `p` with its revision zeroed, to compare content across commits.
+    fn content(p: &Project) -> Project {
+        Project {
+            revision: 0,
+            ..p.clone()
+        }
+    }
+
+    fn rect(name: &str) -> ArtNode {
+        let mut node = ArtNode::new(
+            name,
+            ArtKind::Rect {
+                w: 50.0,
+                h: 30.0,
+                corner: 0.0,
+            },
+        );
+        node.transform[4] = 20.0;
+        node.transform[5] = 10.0;
+        node.appearance = Appearance::fill(Paint::solid(Color::rgb(0xcc, 0x33, 0x33)));
+        node
+    }
+
+    /// A project with two pages, the first holding two rectangles.
+    fn sample() -> (Project, PageId, PageId, ArtId, ArtId) {
+        let mut p = Project::new("Art");
+        let mut first = Page::new("One", [595.0, 842.0]);
+        let (a, b) = (rect("A"), rect("B"));
+        let (a_id, b_id) = (a.id, b.id);
+        first.items = vec![a, b];
+        let second = Page::new("Two", [612.0, 792.0]);
+        let (one, two) = (first.id, second.id);
+        p.pages = vec![first, second];
+        (p, one, two, a_id, b_id)
+    }
+
+    /// Execute `cmd`, then check that undo restores `before` exactly, that
+    /// redo restores the edited project exactly, and that the commit
+    /// reports the page facet only; the edited project.
+    fn round_trip(p: &mut Project, cmd: Box<dyn Command>) -> Project {
+        let before = content(p);
+        let mut h = History::new();
+        h.execute(p, cmd).unwrap();
+        let after = content(p);
+        assert_ne!(after, before, "the command changed nothing");
+        let committed = h.take_committed();
+        assert_eq!(committed.len(), 1);
+        assert_eq!(committed[0].changes, ChangeSet::document(ChangeFacet::Page));
+        h.undo(p).unwrap();
+        assert_eq!(content(p), before, "undo");
+        h.redo(p).unwrap();
+        assert_eq!(content(p), after, "redo");
+        h.undo(p).unwrap();
+        assert_eq!(content(p), before, "undo again");
+        h.redo(p).unwrap();
+        after
+    }
+
+    #[test]
+    fn page_commands_apply_and_revert_exactly() {
+        let (mut p, one, two, _, _) = sample();
+        // Added in the middle, removed from there on undo.
+        let page = Page::new("Middle", [100.0, 200.0]);
+        let middle = page.id;
+        let mut add = AddPage {
+            page,
+            index: Some(1),
+        };
+        assert_eq!(add.label(), "Add page “Middle”");
+        add.apply(&mut p.clone()).unwrap();
+        let after = round_trip(
+            &mut p,
+            Box::new(AddPage {
+                page: add.page.clone(),
+                index: Some(1),
+            }),
+        );
+        assert_eq!(
+            after.pages.iter().map(|p| p.id).collect::<Vec<_>>(),
+            [one, middle, two]
+        );
+        // Setup changes; the artwork stays where it is.
+        let patch = PagePatch {
+            name: Some("Front".into()),
+            size_pt: Some([842.0, 595.0]),
+            margins_pt: Some([10.0, 20.0, 30.0, 40.0]),
+            bleed_pt: Some(9.0),
+            guides: Some(vec![Guide {
+                axis: GuideAxis::Horizontal,
+                position_pt: 100.0,
+            }]),
+        };
+        let after = round_trip(&mut p, Box::new(SetPage::new(one, patch.clone())));
+        let page = after.page(one).unwrap();
+        assert_eq!(
+            (page.name.as_str(), page.size_pt, page.bleed_pt),
+            ("Front", [842.0, 595.0], 9.0)
+        );
+        assert_eq!(page.items.len(), 2);
+        let mut set = SetPage::new(one, patch);
+        assert_eq!(set.label(), "Set up page “Front”");
+        // A patch that makes the page invalid changes nothing.
+        let mut bad = SetPage::new(
+            one,
+            PagePatch {
+                size_pt: Some([0.0, 1.0]),
+                ..PagePatch::default()
+            },
+        );
+        let before = p.clone();
+        assert!(bad.apply(&mut p).is_err());
+        assert_eq!(p, before);
+        assert!(set.apply(&mut p).is_ok());
+        set.revert(&mut p).unwrap();
+        assert_eq!(p, before);
+        // Removed with its artwork, put back at its index.
+        let art = p.page(one).unwrap().items[0].id;
+        let after = round_trip(&mut p, Box::new(RemovePage::new(one)));
+        assert_eq!(after.pages.len(), 2);
+        assert_eq!(after.locate_art(art), None, "its artwork went with it");
+        assert_eq!(content(&p), after, "left redone");
+        let mut missing = RemovePage::new(PageId::new());
+        assert!(missing.apply(&mut p).is_err());
+    }
+
+    #[test]
+    fn art_commands_apply_and_revert_exactly() {
+        let (mut p, one, two, a, b) = sample();
+        // On top by default, at an index when given.
+        let c = rect("C");
+        let c_id = c.id;
+        let add = AddArt {
+            page: one,
+            node: c.clone(),
+            index: Some(0),
+        };
+        assert_eq!(add.label(), "Add rectangle “C”");
+        let after = round_trip(&mut p, Box::new(add));
+        assert_eq!(
+            after
+                .page(one)
+                .unwrap()
+                .items
+                .iter()
+                .map(|n| n.id)
+                .collect::<Vec<_>>(),
+            [c_id, a, b]
+        );
+        // The same id twice, an invalid node and a missing page are refused.
+        let before = p.clone();
+        for mut cmd in [
+            AddArt {
+                page: two,
+                node: c.clone(),
+                index: None,
+            },
+            AddArt {
+                page: PageId::new(),
+                node: rect("D"),
+                index: None,
+            },
+            AddArt {
+                page: two,
+                node: ArtNode::new(
+                    "E",
+                    ArtKind::Rect {
+                        w: f64::NAN,
+                        h: 1.0,
+                        corner: 0.0,
+                    },
+                ),
+                index: None,
+            },
+        ] {
+            assert!(cmd.apply(&mut p).is_err());
+            assert_eq!(p, before);
+        }
+        // Every field of a patch, one step.
+        let patch = ArtPatch {
+            name: Some("Renamed".into()),
+            visible: Some(false),
+            transform: Some([1.0, 0.0, 0.0, 1.0, 5.0, 6.0]),
+            fill: Some(None),
+            stroke: Some(Some(Color::BLACK)),
+            stroke_width_pt: Some(2.0),
+            size_pt: Some([7.0, 8.0]),
+            corner_pt: Some(1.5),
+        };
+        let mut edit = SetArt::new(a, patch.clone());
+        edit.apply(&mut p.clone()).unwrap();
+        assert_eq!(edit.label(), "Edit “A”");
+        let after = round_trip(&mut p, Box::new(SetArt::new(a, patch)));
+        let node = after.art(a).unwrap();
+        assert_eq!(node.name, "Renamed");
+        assert!(!node.visible);
+        assert_eq!(node.appearance.fill_paint(), None);
+        let stroke = node.appearance.stroke().unwrap();
+        assert_eq!(
+            (stroke.paint().color(), stroke.width_pt()),
+            (Color::BLACK, 2.0)
+        );
+        assert_eq!(
+            node.kind,
+            ArtKind::Rect {
+                w: 7.0,
+                h: 8.0,
+                corner: 1.5
+            }
+        );
+        // Removed, and back at its page and index.
+        let after = round_trip(&mut p, Box::new(RemoveArt::new(b)));
+        assert_eq!(after.locate_art(b), None);
+        assert_eq!(p.locate_art(b), None);
+        assert!(RemoveArt::new(ArtId::new()).apply(&mut p).is_err());
+    }
+
+    #[test]
+    fn a_locked_node_refuses_every_edit_but_unlocking() {
+        let (mut p, one, _, a, _) = sample();
+        let mut lock = SetArtLock::new(a, true);
+        lock.apply(&mut p.clone()).unwrap();
+        assert_eq!(lock.label(), "Lock “A”");
+        round_trip(&mut p, Box::new(SetArtLock::new(a, true)));
+        assert!(p.art(a).unwrap().locked);
+        let before = p.clone();
+        let refused = |e: CommandError| assert!(e.to_string().contains("“A” is locked"), "{e}");
+        refused(
+            SetArt::new(
+                a,
+                ArtPatch {
+                    visible: Some(false),
+                    ..ArtPatch::default()
+                },
+            )
+            .apply(&mut p)
+            .unwrap_err(),
+        );
+        refused(RemoveArt::new(a).apply(&mut p).unwrap_err());
+        refused(RemovePage::new(one).apply(&mut p).unwrap_err());
+        assert_eq!(p, before, "nothing changed");
+        let mut unlock = SetArtLock::new(a, false);
+        unlock.apply(&mut p).unwrap();
+        assert_eq!(unlock.label(), "Unlock “A”");
+        assert!(!p.art(a).unwrap().locked);
+        unlock.revert(&mut p).unwrap();
+        assert_eq!(p, before);
+    }
+
+    #[test]
+    fn patches_read_null_as_clear_and_refuse_unknown_fields() {
+        let patch: ArtPatch =
+            serde_json::from_str(r##"{"fill": null, "stroke": "#c33"}"##).unwrap();
+        assert_eq!(patch.fill, Some(None));
+        assert_eq!(patch.stroke, Some(Some(Color::rgb(0xcc, 0x33, 0x33))));
+        assert_eq!(patch.name, None);
+        let empty: ArtPatch = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty, ArtPatch::default());
+        assert!(serde_json::from_str::<ArtPatch>(r#"{"colour": "red"}"#).is_err());
+        assert!(serde_json::from_str::<PagePatch>(r#"{"items": []}"#).is_err());
+        assert_eq!(
+            serde_json::to_value(&patch).unwrap(),
+            serde_json::json!({"fill": null, "stroke": "#cc3333"})
+        );
+        // A width needs a stroke.
+        let (p, _, _, a, _) = sample();
+        let width = ArtPatch {
+            stroke_width_pt: Some(3.0),
+            ..ArtPatch::default()
+        };
+        assert!(
+            width
+                .apply_to(p.art(a).unwrap())
+                .unwrap_err()
+                .contains("no stroke")
+        );
+        // A new stroke is 1 pt unless the patch says.
+        let stroke = ArtPatch {
+            stroke: Some(Some(Color::WHITE)),
+            ..ArtPatch::default()
+        };
+        let node = stroke.apply_to(p.art(a).unwrap()).unwrap();
+        assert_eq!(
+            node.appearance.stroke().unwrap().width_pt(),
+            DEFAULT_STROKE_WIDTH_PT
+        );
+    }
+}

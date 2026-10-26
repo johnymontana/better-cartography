@@ -241,6 +241,12 @@ pub enum SessionError {
     PreparedTerrainRequired,
     #[error("layer not found: {0}")]
     LayerNotFound(String),
+    /// No page of the project has the id (#837).
+    #[error("page not found: {0}")]
+    PageNotFound(String),
+    /// No artwork node of the project has the id (#837).
+    #[error("artwork not found: {0}")]
+    ArtNotFound(String),
     #[error("{0}")]
     Other(String),
     #[error(transparent)]
@@ -11854,3 +11860,8 @@ pub use tile_table::{
     TileRangeSummary, TileScopeCounts, TileScopeRequest, TileSelectionResolution, TileTablePage,
     TileTableQuery, TileTableRow, TileTableScope,
 };
+
+// Pages and their artwork (#837).
+mod art;
+pub use art::{ArtRecord, PageSize, PageSpec, PageSummary, RectSpec};
+pub use carto_core::command::{ArtPatch, PagePatch};

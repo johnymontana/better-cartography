@@ -873,6 +873,11 @@
           "description": "Document-wide state: the CRS, terrain presets, the identity.",
           "type": "string",
           "const": "document"
+        },
+        {
+          "description": "A page's existence, setup or artwork (#837).",
+          "type": "string",
+          "const": "page"
         }
       ]
     },

@@ -6,14 +6,17 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::art::{Page, validate_pages};
 use crate::display_list::BlendMode;
 use crate::geo::{Bbox, Crs};
 use crate::style::{RasterStyle, VectorStyle};
 use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument, TerrainPreset};
 
 /// Bumped whenever `project.json` changes shape; `package::load` refuses
-/// newer versions and migrates older ones.
-pub const SCHEMA_VERSION: u32 = 5;
+/// newer versions and migrates older ones. Schema 6 (#837) adds `pages`;
+/// later M5 slices add defaulted fields and artwork kinds to it without
+/// another bump.
+pub const SCHEMA_VERSION: u32 = 6;
 
 #[derive(
     Debug,
@@ -91,7 +94,7 @@ impl FromStr for DocumentId {
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 pub struct Project {
-    #[schemars(range(min = 5, max = 5))]
+    #[schemars(range(min = 6, max = 6))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -108,6 +111,9 @@ pub struct Project {
     pub layers: Vec<Layer>,
     /// Project-owned, undoable user terrain presets.
     pub terrain_presets: BTreeMap<String, TerrainPreset>,
+    /// The project's pages, in page order (schema 6, #837): each with its
+    /// own artwork. Empty for a map without pages.
+    pub pages: Vec<Page>,
 }
 
 // A single version gate covers package loading, native document JSON, session
@@ -128,6 +134,8 @@ struct ProjectWire {
     layers: Vec<Layer>,
     #[serde(default)]
     terrain_presets: BTreeMap<String, TerrainPreset>,
+    #[serde(default)]
+    pages: Vec<Page>,
 }
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -222,6 +230,11 @@ impl<'de> Deserialize<'de> for Project {
                 "project schema before 5 cannot contain document_id, parent_document_id or revision",
             ));
         }
+        if version < 6 && value.get("pages").is_some() {
+            return Err(serde::de::Error::custom(
+                "project schema before 6 cannot contain pages",
+            ));
+        }
         if version < 3 && value.get("terrain_presets").is_some() {
             return Err(serde::de::Error::custom(
                 "project schema before 3 cannot contain terrain_presets",
@@ -240,7 +253,8 @@ impl<'de> Deserialize<'de> for Project {
         value["schema_version"] = SCHEMA_VERSION.into();
         let wire: ProjectWire = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
         // Before schema 5 a project had no identity or revision: it gets a
-        // fresh id and starts at revision 0, and is written back as 5.
+        // fresh id and starts at revision 0, and is written back as the
+        // current schema. Before schema 6 it had no pages: it gets none.
         let (document_id, revision) = if version < 5 {
             (DocumentId::new(), 0)
         } else {
@@ -261,6 +275,7 @@ impl<'de> Deserialize<'de> for Project {
             view: wire.view,
             layers: wire.layers,
             terrain_presets: wire.terrain_presets,
+            pages: wire.pages,
         };
         project
             .validate_terrain_storage()
@@ -284,6 +299,7 @@ impl Serialize for Project {
             view: &'a View,
             layers: &'a [Layer],
             terrain_presets: &'a BTreeMap<String, TerrainPreset>,
+            pages: &'a [Page],
         }
         Wire {
             schema_version: self.schema_version,
@@ -295,6 +311,7 @@ impl Serialize for Project {
             view: &self.view,
             layers: &self.layers,
             terrain_presets: &self.terrain_presets,
+            pages: &self.pages,
         }
         .serialize(serializer)
     }
@@ -336,6 +353,7 @@ impl Project {
                     .join("; ")
             })?;
         }
+        validate_pages(&self.pages)?;
         Ok(())
     }
 
@@ -350,6 +368,7 @@ impl Project {
             view: View::default(),
             layers: Vec::new(),
             terrain_presets: BTreeMap::new(),
+            pages: Vec::new(),
         }
     }
 
@@ -1101,7 +1120,7 @@ mod tests {
         let back = Project::from_json(&json).unwrap();
         assert_eq!(back, p);
         assert_eq!(back.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 5);
+        assert_eq!(SCHEMA_VERSION, 6);
     }
 
     /// Label overrides round-trip with only the fields set; a project
@@ -1251,9 +1270,17 @@ mod tests {
         assert!(p.assistant_protection_holder(p.layers[0].id).is_none());
     }
 
-    /// `sample()` as a schema 4 file: no identity or revision.
-    fn v4_json() -> serde_json::Value {
+    /// `sample()` as a schema 5 file: no pages.
+    fn v5_json() -> serde_json::Value {
         let mut v = serde_json::to_value(sample()).unwrap();
+        v["schema_version"] = 5.into();
+        v.as_object_mut().unwrap().remove("pages");
+        v
+    }
+
+    /// `sample()` as a schema 4 file: no identity, revision or pages.
+    fn v4_json() -> serde_json::Value {
+        let mut v = v5_json();
         v["schema_version"] = 4.into();
         let object = v.as_object_mut().unwrap();
         object.remove("document_id");
@@ -1262,15 +1289,16 @@ mod tests {
     }
 
     #[test]
-    fn schema_4_loads_with_a_fresh_identity_and_saves_as_5() {
+    fn schema_4_loads_with_a_fresh_identity_and_saves_as_current() {
         let text = v4_json().to_string();
         let a = Project::from_json(&text).unwrap();
         let b = Project::from_json(&text).unwrap();
-        assert_eq!(a.schema_version, 5);
+        assert_eq!(a.schema_version, SCHEMA_VERSION);
         assert_eq!((a.revision, a.parent_document_id), (0, None));
         assert_ne!(a.document_id, b.document_id, "assigned on load");
+        assert!(a.pages.is_empty());
         let saved: serde_json::Value = serde_json::to_value(&a).unwrap();
-        assert_eq!(saved["schema_version"], 5);
+        assert_eq!(saved["schema_version"], 6);
         assert_eq!(saved["document_id"], a.document_id.to_string());
         assert_eq!(saved["revision"], 0);
         assert!(
@@ -1313,6 +1341,77 @@ mod tests {
         }
         let mut v = serde_json::to_value(sample()).unwrap();
         v["document_id"] = "not-a-uuid".into();
+        assert!(Project::from_json(&v.to_string()).is_err());
+    }
+
+    /// Schema 6 (#837): a schema 5 file reads with no pages, keeps its
+    /// identity and revision, and is written back as 6 with `pages` last;
+    /// nothing else of it changes.
+    #[test]
+    fn schema_5_loads_without_pages_and_saves_as_6() {
+        let mut v5 = v5_json();
+        v5["revision"] = 7.into();
+        let p = Project::from_json(&v5.to_string()).unwrap();
+        assert_eq!(SCHEMA_VERSION, 6);
+        assert_eq!(p.schema_version, 6);
+        assert_eq!((p.document_id, p.revision), (sample_id(&v5), 7));
+        assert!(p.pages.is_empty());
+        let saved = serde_json::to_value(&p).unwrap();
+        let keys: Vec<&str> = saved
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys.last(), Some(&"pages"));
+        assert_eq!(saved["pages"], serde_json::json!([]));
+        let mut expected = v5.clone();
+        expected["schema_version"] = 6.into();
+        expected["pages"] = serde_json::json!([]);
+        assert_eq!(saved, expected, "only the version and pages differ");
+    }
+
+    fn sample_id(v: &serde_json::Value) -> DocumentId {
+        v["document_id"].as_str().unwrap().parse().unwrap()
+    }
+
+    #[test]
+    fn pages_are_refused_before_6_and_validated_in_6() {
+        for version in [1, 4, 5] {
+            let mut v = if version == 5 { v5_json() } else { v4_json() };
+            v["schema_version"] = version.into();
+            if version == 1 {
+                v.as_object_mut().unwrap().remove("terrain_presets");
+            }
+            v["pages"] = serde_json::json!([]);
+            let error = Project::from_json(&v.to_string()).unwrap_err().to_string();
+            assert!(
+                error.contains("before 6 cannot contain pages"),
+                "{version}: {error}"
+            );
+        }
+        let mut p = sample();
+        let mut page = crate::art::Page::new("Sheet", [595.0, 842.0]);
+        page.items.push(crate::art::ArtNode::new(
+            "Box",
+            crate::art::ArtKind::Rect {
+                w: 10.0,
+                h: 10.0,
+                corner: 1.0,
+            },
+        ));
+        p.pages.push(page);
+        let back = Project::from_json(&p.to_json().unwrap()).unwrap();
+        assert_eq!(back, p);
+        // An invalid page fails to read, and fails to write.
+        let mut v = serde_json::to_value(&p).unwrap();
+        v["pages"][0]["size_pt"] = serde_json::json!([0.0, 842.0]);
+        assert!(Project::from_json(&v.to_string()).is_err());
+        p.pages[0].bleed_pt = -1.0;
+        assert!(p.to_json().is_err());
+        // An artwork kind this build does not know fails to read.
+        let mut v = serde_json::to_value(&back).unwrap();
+        v["pages"][0]["items"][0]["kind"] = serde_json::json!({"type": "hexagon", "r": 2});
         assert!(Project::from_json(&v.to_string()).is_err());
     }
 }

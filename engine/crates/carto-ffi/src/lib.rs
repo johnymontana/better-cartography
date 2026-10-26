@@ -1898,6 +1898,8 @@ pub enum ChangeFacet {
     Data,
     View,
     Document,
+    /// A page's existence, setup or artwork (#837).
+    Page,
 }
 
 impl From<carto_session::ChangeFacet> for ChangeFacet {
@@ -1911,6 +1913,7 @@ impl From<carto_session::ChangeFacet> for ChangeFacet {
             F::Data => ChangeFacet::Data,
             F::View => ChangeFacet::View,
             F::Document => ChangeFacet::Document,
+            F::Page => ChangeFacet::Page,
         }
     }
 }
@@ -2192,7 +2195,7 @@ mod revision_tests {
         assert_eq!(engine.document_id(), forked);
         assert!(engine.parent_document_id().is_some());
         let info = engine.document_info();
-        assert_eq!((info.revision, info.schema_version), (1, 5));
+        assert_eq!((info.revision, info.schema_version), (1, 6));
         let last = recorder.seen.lock().unwrap().last().unwrap().0.clone();
         assert_eq!(last.document, [ChangeFacet::Document]);
         assert_eq!(last.origin, ChangeOrigin::Manual);
@@ -2345,7 +2348,7 @@ mod revision_tests {
             (seen[0].revision, seen[0].label.as_str()),
             (1, "Replace document")
         );
-        assert_eq!(seen[0].document.len(), 7, "every facet");
+        assert_eq!(seen[0].document.len(), 8, "every facet");
         let other = Engine::new();
         other.set_change_observer(Some(events.clone()));
         other.open_package(package).unwrap();
@@ -2393,7 +2396,7 @@ mod tests {
         let info = engine.document_info();
         assert_eq!(
             (info.schema_version, info.migrated_from_schema),
-            (5, Some(4))
+            (6, Some(4))
         );
     }
 
@@ -3600,3 +3603,6 @@ mod catalog_compare;
 
 // The assistant's catalog plan proposal, as JSON text (#362).
 mod catalog_proposal;
+
+// Pages and their artwork, as JSON text (#837).
+mod art;

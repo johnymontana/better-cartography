@@ -312,7 +312,7 @@ steps:                            # run in order on a new session (change origin
   # - op: invoke                  # an implemented manifest operation; anything but
   #   operation_id: …             # success or unchanged fails the generation
   #   arguments: {}
-project_sha256: "eb549630…"       # what carto eval fixture prints
+project_sha256: "833ef82c…"       # what carto eval fixture prints
 ```
 
 The recorded hash is reproducible by definition: the SHA-256 (lower-case hex) of the

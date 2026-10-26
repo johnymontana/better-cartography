@@ -202,7 +202,7 @@ pub(crate) fn legacy_package(directory: &Path) -> PathBuf {
     let mut json: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     json["schema_version"] = 4.into();
-    for key in ["document_id", "parent_document_id", "revision"] {
+    for key in ["document_id", "parent_document_id", "revision", "pages"] {
         json.as_object_mut().unwrap().remove(key);
     }
     std::fs::write(file, json.to_string()).unwrap();

@@ -382,8 +382,35 @@ mod tests {
             countries,
             rivers,
         ];
+        // A page with guides and a filled, stroked, locked rectangle (#837).
+        let mut page = crate::art::Page::new("Sheet", crate::art::PageSize::A4.size_pt(true));
+        page.margins_pt = [10.0, 10.0, 10.0, 10.0];
+        page.bleed_pt = 9.0;
+        page.guides.push(crate::art::Guide {
+            axis: crate::art::GuideAxis::Horizontal,
+            position_pt: 20.0,
+        });
+        let mut rect = crate::art::ArtNode::new(
+            "Box",
+            crate::art::ArtKind::Rect {
+                w: 10.0,
+                h: 5.0,
+                corner: 1.0,
+            },
+        );
+        rect.locked = true;
+        rect.appearance = crate::art::Appearance::fill(crate::art::Paint::solid(Color::WHITE))
+            .with_stroke(Some(crate::art::Stroke::solid(Color::BLACK, 0.5)));
+        page.items.push(rect);
+        p.pages.push(page);
         let doc: Value = serde_json::from_str(&p.to_json().unwrap()).unwrap();
         assert_eq!(errors(&validator(project()), &doc), Vec::<String>::new());
+        let mut bad = doc.clone();
+        bad["pages"][0]["items"][0]["kind"]["type"] = "spiral".into();
+        assert!(!validator(project()).is_valid(&bad), "an unknown kind");
+        let mut bad = doc;
+        bad["pages"][0]["items"][0]["appearance"]["fill"]["type"] = "pattern".into();
+        assert!(!validator(project()).is_valid(&bad), "an unknown paint");
     }
 
     #[test]

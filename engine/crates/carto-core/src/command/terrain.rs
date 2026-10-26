@@ -221,7 +221,7 @@ mod tests {
             let mut old = serde_json::to_value(Project::new("old")).unwrap();
             old["schema_version"] = version.into();
             old.as_object_mut().unwrap().remove("terrain_presets");
-            for key in ["document_id", "revision"] {
+            for key in ["document_id", "revision", "pages"] {
                 old.as_object_mut().unwrap().remove(key);
             }
             let migrated: Project = serde_json::from_value(old.clone()).unwrap();

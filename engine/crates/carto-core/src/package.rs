@@ -197,6 +197,6 @@ mod tests {
         assert_eq!(back.document_id, p.document_id);
         assert_eq!(back.revision, 9);
         assert_eq!(back.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 5);
+        assert_eq!(SCHEMA_VERSION, 6);
     }
 }

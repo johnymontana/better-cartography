@@ -90,10 +90,12 @@ pub enum ChangeFacet {
     View,
     /// Document-wide state: the CRS, terrain presets, the identity.
     Document,
+    /// A page's existence, setup or artwork (#837).
+    Page,
 }
 
 impl ChangeFacet {
-    pub const ALL: [ChangeFacet; 7] = [
+    pub const ALL: [ChangeFacet; 8] = [
         ChangeFacet::Tree,
         ChangeFacet::Style,
         ChangeFacet::Labels,
@@ -101,6 +103,7 @@ impl ChangeFacet {
         ChangeFacet::Data,
         ChangeFacet::View,
         ChangeFacet::Document,
+        ChangeFacet::Page,
     ];
 }
 
@@ -2899,7 +2902,7 @@ mod tests {
     fn change_facets_serialize_lowercase() {
         assert_eq!(
             serde_json::to_string(&ChangeFacet::ALL).unwrap(),
-            r#"["tree","style","labels","terrain","data","view","document"]"#
+            r#"["tree","style","labels","terrain","data","view","document","page"]"#
         );
         let mut a = ChangeSet::layer(LayerId::new(), ChangeFacet::Style);
         assert!(!a.is_empty() && ChangeSet::default().is_empty());
@@ -3490,3 +3493,10 @@ pub use layer_source::SetLayerSource;
 // managed files and source record in one step.
 mod terrain_source;
 pub use terrain_source::{SetTerrainSource, TerrainSourceChangeKind};
+
+// Pages and their artwork (#837): each command one exact, revertible step.
+mod art;
+pub use art::{
+    AddArt, AddPage, ArtPatch, DEFAULT_STROKE_WIDTH_PT, PagePatch, RemoveArt, RemovePage, SetArt,
+    SetArtLock, SetPage,
+};

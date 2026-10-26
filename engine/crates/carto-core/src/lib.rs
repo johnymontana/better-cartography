@@ -5,6 +5,7 @@
 //! no dependency on DuckDB, GDAL or Skia and does no I/O beyond reading and
 //! writing the `.bcarto` package on disk.
 
+pub mod art;
 pub mod assets;
 pub mod command;
 pub mod derived_terrain;
@@ -21,6 +22,7 @@ pub mod schema;
 pub mod style;
 pub mod terrain;
 
+pub use art::{Appearance, ArtId, ArtKind, ArtNode, Guide, GuideAxis, Page, PageId, Paint, Stroke};
 pub use assets::{Asset, AssetError, Assets};
 pub use geo::{Bbox, Crs};
 pub use layer_source::LayerSource;

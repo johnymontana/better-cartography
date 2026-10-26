@@ -96,7 +96,7 @@ fn events_print_each_commit_before_the_saved_line_and_describe_reports_revisions
         [
             "parent_document_id -".to_string(),
             "revision 3".into(),
-            "schema_version 5".into(),
+            "schema_version 6".into(),
             "name Events".into(),
             "crs EPSG:8857".into(),
             format!("layer {id} revision 3 Square"),
@@ -108,7 +108,7 @@ fn events_print_each_commit_before_the_saved_line_and_describe_reports_revisions
     assert_eq!(info["document_id"], document_id);
     assert_eq!(info["parent_document_id"], serde_json::Value::Null);
     assert_eq!(info["revision"], 3);
-    assert_eq!(info["schema_version"], 5);
+    assert_eq!(info["schema_version"], 6);
     assert_eq!(info["layers"][0]["id"], id);
     assert_eq!(info["layers"][0]["revision"], 3);
 
