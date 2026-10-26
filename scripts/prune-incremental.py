@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the newest N incremental-compilation directories per crate in a Cargo target.
+"""Keep the newest N incremental-compilation directories and workspace artifact sets per crate in a Cargo target.
 
 Cargo names them <crate>-<hash>, one per (branch, feature set, profile) that ever built
 there; only the current branch's are reused. On a persistent CI runner they were 22 GB of
@@ -11,21 +11,45 @@ import sys
 from pathlib import Path
 
 
+import re
+
+# Workspace crates are rebuilt on every run; only their newest artifact sets are reused.
+# External dependencies in deps/ are what keep the second run fast and are never touched.
+WORKSPACE = re.compile(r"^(?:lib)?(carto(?:_[a-z0-9]+)?|uniffi_bindgen)-([0-9a-f]{16})(?:[.-].*)?$")
+
+
 def prune(target: Path, keep: int) -> list[Path]:
     removed = []
     for profile in target.iterdir() if target.is_dir() else []:
         incremental = profile / "incremental"
-        if not incremental.is_dir():
-            continue
-        by_crate: dict[str, list[Path]] = {}
-        for entry in incremental.iterdir():
-            if entry.is_dir():
-                by_crate.setdefault(entry.name.rsplit("-", 1)[0], []).append(entry)
-        for entries in by_crate.values():
-            entries.sort(key=lambda e: e.stat().st_mtime, reverse=True)
-            for stale in entries[keep:]:
-                shutil.rmtree(stale, ignore_errors=True)
-                removed.append(stale)
+        if incremental.is_dir():
+            by_crate: dict[str, list[Path]] = {}
+            for entry in incremental.iterdir():
+                if entry.is_dir():
+                    by_crate.setdefault(entry.name.rsplit("-", 1)[0], []).append(entry)
+            for entries in by_crate.values():
+                entries.sort(key=lambda e: e.stat().st_mtime, reverse=True)
+                for stale in entries[keep:]:
+                    shutil.rmtree(stale, ignore_errors=True)
+                    removed.append(stale)
+        deps = profile / "deps"
+        if deps.is_dir():
+            # One artifact set per (crate, metadata hash): the rlib, the test binary, its
+            # .d file and every .o kept beside them share the hash.
+            sets: dict[str, dict[str, list[Path]]] = {}
+            for entry in deps.iterdir():
+                match = WORKSPACE.match(entry.name)
+                if match:
+                    sets.setdefault(match.group(1), {}).setdefault(match.group(2), []).append(entry)
+            for hashes in sets.values():
+                ordered = sorted(hashes.values(), key=lambda files: max(f.stat().st_mtime for f in files), reverse=True)
+                for files in ordered[keep:]:
+                    for stale in files:
+                        if stale.is_dir():
+                            shutil.rmtree(stale, ignore_errors=True)
+                        else:
+                            stale.unlink(missing_ok=True)
+                        removed.append(stale)
     return removed
 
 
