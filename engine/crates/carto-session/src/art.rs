@@ -4,7 +4,9 @@
 //! `carto art`), the FFI (`Engine.page_*`, `Engine.art_*`) and the `page.*`
 //! and `art.*` capability rows all call these methods.
 
-use carto_core::art::{ArtId, ArtKind, ArtNode, Guide, IDENTITY, Page, PageId, Paint, Stroke};
+use carto_core::art::{
+    ArtError, ArtField, ArtId, ArtKind, ArtNode, Guide, IDENTITY, Page, PageId, Paint, Stroke,
+};
 use carto_core::command::{
     AddArt, AddPage, ArtPatch, Command, DEFAULT_STROKE_WIDTH_PT, PagePatch, RemoveArt, RemovePage,
     SetArt, SetArtLock, SetPage,
@@ -147,6 +149,19 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
         .map_err(|_| SessionError::ArtNotFound(id.to_string()))
 }
 
+/// A refused page or artwork value at the argument that holds it: `/<field>`
+/// under `prefix` (`""` for top-level arguments, `"/patch"` for
+/// `page.setup.set`'s), except that a new rectangle's translation is its
+/// `/at_pt`.
+fn refused(prefix: &str, error: ArtError) -> SessionError {
+    let field = match (prefix, error.field) {
+        ("/rect", ArtField::Transform) => "at_pt",
+        (_, field) => field.name(),
+    };
+    let prefix = if prefix == "/rect" { "" } else { prefix };
+    invalid(&format!("{prefix}/{field}"), error.message)
+}
+
 fn invalid(path: &str, message: impl Into<String>) -> SessionError {
     SessionError::Validation(vec![crate::ValidationProblem {
         path: path.into(),
@@ -253,7 +268,7 @@ impl Session {
         if let Some(bleed) = spec.bleed_pt {
             page.bleed_pt = bleed;
         }
-        page.validate().map_err(|e| invalid("/size_pt", e))?;
+        page.validate().map_err(|e| refused("", e))?;
         Ok(AddPage {
             page,
             index: spec.index,
@@ -269,7 +284,7 @@ impl Session {
             ..patch
         };
         let page = self.project.page(id).expect("checked above");
-        let next = patch.apply_to(page).map_err(|e| invalid("/patch", e))?;
+        let next = patch.apply_to(page).map_err(|e| refused("/patch", e))?;
         if next == *page {
             return Ok(false);
         }
@@ -376,7 +391,7 @@ impl Session {
             .with_stroke(spec.stroke.map(|c| {
                 Stroke::solid(c, spec.stroke_width_pt.unwrap_or(DEFAULT_STROKE_WIDTH_PT))
             }));
-        node.validate().map_err(|e| invalid("", e))?;
+        node.validate().map_err(|e| refused("/rect", e))?;
         Ok(AddArt {
             page,
             node,
@@ -395,7 +410,7 @@ impl Session {
             ..patch
         };
         let node = self.project.art(id).expect("checked above");
-        let next = patch.apply_to(node).map_err(|e| invalid("", e))?;
+        let next = patch.apply_to(node).map_err(|e| refused("", e))?;
         if next == *node {
             return Ok(false);
         }
@@ -736,6 +751,146 @@ mod tests {
         assert_eq!(s.art_get(&top.node.id.to_string()).unwrap().index, 1);
     }
 
+    /// The path of the one problem a refused call reports.
+    fn refused_path<T: std::fmt::Debug>(result: Result<T, SessionError>) -> String {
+        match result {
+            Err(SessionError::Validation(problems)) => {
+                assert_eq!(problems.len(), 1, "{problems:?}");
+                problems[0].path.clone()
+            }
+            other => panic!("expected a validation error, not {other:?}"),
+        }
+    }
+
+    #[test]
+    fn refusals_name_the_argument_that_holds_the_bad_value() {
+        let mut s = Session::new("Art");
+        // page.tree.add: one path per field.
+        let page_add = |s: &mut Session, edit: &dyn Fn(&mut PageSpec)| {
+            let mut spec = a4();
+            edit(&mut spec);
+            refused_path(s.add_page(spec))
+        };
+        assert_eq!(
+            page_add(&mut s, &|p| p.size_pt = [1e300, 1e300]),
+            "/size_pt"
+        );
+        assert_eq!(
+            page_add(&mut s, &|p| p.margins_pt = Some([-1.0, 0.0, 0.0, 0.0])),
+            "/margins_pt"
+        );
+        assert_eq!(
+            page_add(&mut s, &|p| p.margins_pt = Some([500.0, 0.0, 500.0, 0.0])),
+            "/margins_pt"
+        );
+        assert_eq!(page_add(&mut s, &|p| p.bleed_pt = Some(1e300)), "/bleed_pt");
+        assert_eq!(page_add(&mut s, &|p| p.name = Some("a\nb".into())), "/name");
+        let page = s.add_page(a4()).unwrap().id.to_string();
+        // page.setup.set: the same fields under /patch.
+        for (patch, path) in [
+            (
+                PagePatch {
+                    bleed_pt: Some(-1.0),
+                    ..PagePatch::default()
+                },
+                "/patch/bleed_pt",
+            ),
+            (
+                PagePatch {
+                    margins_pt: Some([0.0, 600.0, 0.0, 0.0]),
+                    ..PagePatch::default()
+                },
+                "/patch/margins_pt",
+            ),
+            (
+                PagePatch {
+                    size_pt: Some([0.0, 1.0]),
+                    ..PagePatch::default()
+                },
+                "/patch/size_pt",
+            ),
+            (
+                PagePatch {
+                    name: Some(" ".into()),
+                    ..PagePatch::default()
+                },
+                "/patch/name",
+            ),
+        ] {
+            assert_eq!(refused_path(s.set_page(&page, patch)), path);
+        }
+        // art.rect.add: the spec's fields, the translation as /at_pt.
+        let rect_add = |s: &mut Session, edit: &dyn Fn(&mut RectSpec)| {
+            let mut spec = rect_at(0.0, 0.0);
+            edit(&mut spec);
+            refused_path(s.add_rect(&page, spec))
+        };
+        assert_eq!(
+            rect_add(&mut s, &|r| r.size_pt = [1e300, 1e300]),
+            "/size_pt"
+        );
+        assert_eq!(
+            rect_add(&mut s, &|r| r.corner_pt = Some(-1.0)),
+            "/corner_pt"
+        );
+        assert_eq!(rect_add(&mut s, &|r| r.at_pt = [f64::NAN, 0.0]), "/at_pt");
+        assert_eq!(rect_add(&mut s, &|r| r.at_pt = [0.0, 1e300]), "/at_pt");
+        assert_eq!(
+            rect_add(&mut s, &|r| {
+                r.stroke = Some(Color::BLACK);
+                r.stroke_width_pt = Some(1e300);
+            }),
+            "/stroke_width_pt"
+        );
+        assert_eq!(rect_add(&mut s, &|r| r.name = Some("".into())), "/name");
+        // art.node.set: its top-level arguments.
+        let art = s
+            .add_rect(&page, rect_at(0.0, 0.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        for (patch, path) in [
+            (
+                ArtPatch {
+                    transform: Some([1e200, 1e200, 1e200, 1e200, 0.0, 0.0]),
+                    ..ArtPatch::default()
+                },
+                "/transform",
+            ),
+            (
+                ArtPatch {
+                    size_pt: Some([-1.0, 1.0]),
+                    ..ArtPatch::default()
+                },
+                "/size_pt",
+            ),
+            (
+                ArtPatch {
+                    corner_pt: Some(1e300),
+                    ..ArtPatch::default()
+                },
+                "/corner_pt",
+            ),
+            (
+                ArtPatch {
+                    stroke_width_pt: Some(2.0),
+                    ..ArtPatch::default()
+                },
+                "/stroke_width_pt",
+            ),
+            (
+                ArtPatch {
+                    name: Some("x".repeat(300)),
+                    ..ArtPatch::default()
+                },
+                "/name",
+            ),
+        ] {
+            assert_eq!(refused_path(s.set_art(&art, patch)), path);
+        }
+    }
+
     #[test]
     fn m5_page_fixtures_load_or_refuse_as_the_manifest_says() {
         use carto_core::art::Page;
@@ -761,7 +916,7 @@ mod tests {
             let (_, bytes) = m5::read(id);
             let page: Page = serde_json::from_slice(&bytes)
                 .unwrap_or_else(|e| panic!("{id} should deserialize: {e}"));
-            let err = page.validate().unwrap_err();
+            let err = page.validate().unwrap_err().message;
             assert!(err.contains(message), "{id}: {err}");
         }
 

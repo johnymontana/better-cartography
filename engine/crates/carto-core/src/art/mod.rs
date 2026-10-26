@@ -37,6 +37,15 @@
 //! meets a kind it does not know fails to read the file and never rewrites
 //! it. Every artwork object also refuses fields it does not know, for the
 //! same reason.
+//!
+//! # Bounds
+//!
+//! Every value is finite. A page side is 1 to [`MAX_PAGE_SIDE_PT`] and its
+//! bleed 0 to [`MAX_PAGE_SIDE_PT`]. A rectangle's width, height and corner
+//! radius, a stroke width and a transform's translation (`e`, `f`) are at
+//! most [`MAX_ART_EXTENT_PT`] (four page sides) in magnitude, so they stay
+//! finite as the display list's `f32`. A transform's determinant is finite
+//! and not zero. A refused value is reported with the [`ArtField`] it is in.
 
 mod appearance;
 mod rect;
@@ -59,6 +68,9 @@ pub const PT_PER_IN: f64 = 72.0;
 /// The largest page side, in points: 200 inches (5.08 m), PDF's user-space
 /// limit at the default unit.
 pub const MAX_PAGE_SIDE_PT: f64 = 14_400.0;
+/// The largest rectangle side, corner radius, stroke width or translation
+/// magnitude, in points: four of the largest page side.
+pub const MAX_ART_EXTENT_PT: f64 = 4.0 * MAX_PAGE_SIDE_PT;
 /// The most artwork items one page holds.
 pub const MAX_ITEMS_PER_PAGE: usize = 100_000;
 /// The most guides one page holds.
@@ -276,6 +288,71 @@ pub enum ArtKind {
     },
 }
 
+/// The input a refused page or artwork value is in, named as the page and
+/// artwork JSON shapes spell it ([`name`](Self::name)), so a caller can
+/// point at the argument that holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtField {
+    Name,
+    SizePt,
+    MarginsPt,
+    BleedPt,
+    Guides,
+    /// A page's artwork: too many items, a duplicate id or an invalid node.
+    Items,
+    Transform,
+    CornerPt,
+    StrokeWidthPt,
+}
+
+impl ArtField {
+    /// `"name"`, `"size_pt"`, `"margins_pt"`, `"bleed_pt"`, `"guides"`,
+    /// `"items"`, `"transform"`, `"corner_pt"` or `"stroke_width_pt"`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            ArtField::Name => "name",
+            ArtField::SizePt => "size_pt",
+            ArtField::MarginsPt => "margins_pt",
+            ArtField::BleedPt => "bleed_pt",
+            ArtField::Guides => "guides",
+            ArtField::Items => "items",
+            ArtField::Transform => "transform",
+            ArtField::CornerPt => "corner_pt",
+            ArtField::StrokeWidthPt => "stroke_width_pt",
+        }
+    }
+}
+
+/// A refused page or artwork value: the field it is in and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtError {
+    pub field: ArtField,
+    pub message: String,
+}
+
+impl ArtError {
+    pub fn new(field: ArtField, message: impl Into<String>) -> ArtError {
+        ArtError {
+            field,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for ArtError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ArtError {}
+
+impl From<ArtError> for String {
+    fn from(error: ArtError) -> String {
+        error.message
+    }
+}
+
 /// The identity transform.
 pub const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
@@ -293,12 +370,13 @@ pub fn is_valid_name(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= MAX_NAME_BYTES && !name.chars().any(char::is_control)
 }
 
-fn check_name(what: &str, name: &str) -> Result<(), String> {
+fn check_name(what: &str, name: &str) -> Result<(), ArtError> {
     if is_valid_name(name) {
         Ok(())
     } else {
-        Err(format!(
-            "{what} name {name:?} must be 1–{MAX_NAME_BYTES} bytes of printable text"
+        Err(ArtError::new(
+            ArtField::Name,
+            format!("{what} name {name:?} must be 1–{MAX_NAME_BYTES} bytes of printable text"),
         ))
     }
 }
@@ -319,63 +397,75 @@ impl Page {
 
     /// Check the page and its artwork: finite values everywhere, each side 1
     /// to [`MAX_PAGE_SIDE_PT`], margins not negative and leaving room inside
-    /// the trim box, bleed not negative, at most [`MAX_ITEMS_PER_PAGE`]
-    /// items and [`MAX_GUIDES_PER_PAGE`] guides, artwork ids unique on the
-    /// page and every node valid.
-    pub fn validate(&self) -> Result<(), String> {
+    /// the trim box, bleed 0 to [`MAX_PAGE_SIDE_PT`], at most
+    /// [`MAX_ITEMS_PER_PAGE`] items and [`MAX_GUIDES_PER_PAGE`] guides,
+    /// artwork ids unique on the page and every node valid. A node's own
+    /// failure is reported as [`ArtField::Items`].
+    pub fn validate(&self) -> Result<(), ArtError> {
         check_name("page", &self.name)?;
+        let name = &self.name;
+        let fail = |field, message: String| Err(ArtError::new(field, message));
         let [w, h] = self.size_pt;
         if !(w.is_finite() && h.is_finite())
             || !(1.0..=MAX_PAGE_SIDE_PT).contains(&w)
             || !(1.0..=MAX_PAGE_SIDE_PT).contains(&h)
         {
-            return Err(format!(
-                "page “{}” size {w}×{h} pt: each side must be 1 to {MAX_PAGE_SIDE_PT} pt",
-                self.name
-            ));
+            return fail(
+                ArtField::SizePt,
+                format!(
+                    "page “{name}” size {w}×{h} pt: each side must be 1 to {MAX_PAGE_SIDE_PT} pt"
+                ),
+            );
         }
         let [top, right, bottom, left] = self.margins_pt;
         if self.margins_pt.iter().any(|m| !m.is_finite() || *m < 0.0) {
-            return Err(format!(
-                "page “{}” margins must be finite and not negative",
-                self.name
-            ));
+            return fail(
+                ArtField::MarginsPt,
+                format!("page “{name}” margins must be finite and not negative"),
+            );
         }
         if left + right >= w || top + bottom >= h {
-            return Err(format!(
-                "page “{}” margins leave no room inside its {w}×{h} pt trim box",
-                self.name
-            ));
+            return fail(
+                ArtField::MarginsPt,
+                format!("page “{name}” margins leave no room inside its {w}×{h} pt trim box"),
+            );
         }
-        if !self.bleed_pt.is_finite() || self.bleed_pt < 0.0 {
-            return Err(format!(
-                "page “{}” bleed must be finite and not negative",
-                self.name
-            ));
+        if !(self.bleed_pt.is_finite() && (0.0..=MAX_PAGE_SIDE_PT).contains(&self.bleed_pt)) {
+            return fail(
+                ArtField::BleedPt,
+                format!(
+                    "page “{name}” bleed must be 0 to {MAX_PAGE_SIDE_PT} pt, not {}",
+                    self.bleed_pt
+                ),
+            );
         }
         if self.guides.len() > MAX_GUIDES_PER_PAGE {
-            return Err(format!(
-                "page “{}” has more than {MAX_GUIDES_PER_PAGE} guides",
-                self.name
-            ));
+            return fail(
+                ArtField::Guides,
+                format!("page “{name}” has more than {MAX_GUIDES_PER_PAGE} guides"),
+            );
         }
         if self.guides.iter().any(|g| !g.position_pt.is_finite()) {
-            return Err(format!(
-                "page “{}” guide positions must be finite",
-                self.name
-            ));
+            return fail(
+                ArtField::Guides,
+                format!("page “{name}” guide positions must be finite"),
+            );
         }
         if self.items.len() > MAX_ITEMS_PER_PAGE {
-            return Err(format!(
-                "page “{}” has more than {MAX_ITEMS_PER_PAGE} items",
-                self.name
-            ));
+            return fail(
+                ArtField::Items,
+                format!("page “{name}” has more than {MAX_ITEMS_PER_PAGE} items"),
+            );
         }
         let mut ids = HashSet::with_capacity(self.items.len());
         for node in &self.items {
-            node.validate()?;
+            node.validate()
+                .map_err(|e| ArtError::new(ArtField::Items, e.message))?;
             if !ids.insert(node.id) {
-                return Err(format!("artwork id {} is used twice", node.id));
+                return fail(
+                    ArtField::Items,
+                    format!("artwork id {} is used twice", node.id),
+                );
             }
         }
         Ok(())
@@ -402,26 +492,32 @@ impl ArtNode {
         }
     }
 
-    /// Check the node: a valid name, a finite transform, a valid appearance
-    /// and geometry.
-    pub fn validate(&self) -> Result<(), String> {
+    /// Check the node: a valid name; a finite transform whose determinant
+    /// is finite and not zero and whose translation is at most
+    /// [`MAX_ART_EXTENT_PT`] in magnitude (ADR 0015); a valid appearance and
+    /// geometry.
+    pub fn validate(&self) -> Result<(), ArtError> {
         check_name("artwork", &self.name)?;
+        let name = &self.name;
+        let transform = |message: String| Err(ArtError::new(ArtField::Transform, message));
         if self.transform.iter().any(|v| !v.is_finite()) {
-            return Err(format!("artwork “{}” transform must be finite", self.name));
+            return transform(format!("artwork “{name}” transform must be finite"));
         }
-        let [a, b, c, d, _, _] = self.transform;
-        if a * d - b * c == 0.0 {
-            return Err(format!(
-                "artwork “{}” transform must not be singular (zero determinant)",
-                self.name
+        let [a, b, c, d, e, f] = self.transform;
+        let det = a * d - b * c;
+        if !det.is_finite() || det == 0.0 {
+            return transform(format!(
+                "artwork “{name}” transform must not be singular (its determinant is {det})"
             ));
         }
-        self.appearance
-            .validate()
-            .map_err(|e| format!("artwork “{}”: {e}", self.name))?;
-        self.kind
-            .validate()
-            .map_err(|e| format!("artwork “{}”: {e}", self.name))
+        if e.abs() > MAX_ART_EXTENT_PT || f.abs() > MAX_ART_EXTENT_PT {
+            return transform(format!(
+                "artwork “{name}” translation {e}, {f} pt must be within ±{MAX_ART_EXTENT_PT} pt"
+            ));
+        }
+        let context = |e: ArtError| ArtError::new(e.field, format!("artwork “{name}”: {e}"));
+        self.appearance.validate().map_err(context)?;
+        self.kind.validate().map_err(context)
     }
 
     /// `[min_x, min_y, max_x, max_y]` of the geometry in the node's own
@@ -446,7 +542,7 @@ impl ArtKind {
         }
     }
 
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), ArtError> {
         match self {
             ArtKind::Rect { w, h, corner } => rect::validate(*w, *h, *corner),
         }
@@ -622,7 +718,7 @@ mod tests {
         let bad = |edit: &dyn Fn(&mut Page)| {
             let mut p = ok.clone();
             edit(&mut p);
-            p.validate().unwrap_err()
+            p.validate().unwrap_err().message
         };
         assert!(bad(&|p| p.size_pt[0] = f64::NAN).contains("each side"));
         assert!(bad(&|p| p.size_pt[1] = 0.5).contains("each side"));
@@ -676,6 +772,16 @@ mod tests {
             })
             .contains("singular")
         );
+        // Finite entries whose determinant overflows to NaN (∞ − ∞) are as
+        // singular as a zero determinant (ADR 0015).
+        assert!(
+            bad(&|p| {
+                let mut n = rect(1.0, 1.0);
+                n.transform = [1e200, 1e200, 1e200, 1e200, 0.0, 0.0];
+                p.items.push(n);
+            })
+            .contains("singular")
+        );
         assert!(
             bad(&|p| {
                 let mut n = rect(1.0, 1.0);
@@ -709,6 +815,137 @@ mod tests {
                 .contains("page id")
         );
         validate_pages(&[a, Page::new("Other", [100.0, 100.0])]).unwrap();
+    }
+
+    #[test]
+    fn geometry_strokes_translations_and_bleed_are_bounded_and_name_their_field() {
+        let page = Page::new("Sheet", [600.0, 800.0]);
+        let node_error = |edit: &dyn Fn(&mut ArtNode)| {
+            let mut n = rect(1.0, 1.0);
+            edit(&mut n);
+            n.validate().unwrap_err()
+        };
+        let max = MAX_ART_EXTENT_PT;
+        assert_eq!(max, 57_600.0);
+        // At the bound is accepted; past it, refused with its field.
+        let mut edge = ArtNode::new(
+            "Edge",
+            ArtKind::Rect {
+                w: max,
+                h: max,
+                corner: max,
+            },
+        );
+        edge.transform = [1.0, 0.0, 0.0, 1.0, -max, max];
+        edge.appearance = Appearance::none().with_stroke(Some(Stroke::solid(Color::BLACK, max)));
+        edge.validate().unwrap();
+        for (edit, field, words) in [
+            (
+                &(|n: &mut ArtNode| {
+                    n.kind = ArtKind::Rect {
+                        w: 1e300,
+                        h: 1.0,
+                        corner: 0.0,
+                    }
+                }) as &dyn Fn(&mut ArtNode),
+                ArtField::SizePt,
+                "width and height",
+            ),
+            (
+                &|n: &mut ArtNode| {
+                    n.kind = ArtKind::Rect {
+                        w: 1.0,
+                        h: max * 1.01,
+                        corner: 0.0,
+                    }
+                },
+                ArtField::SizePt,
+                "width and height",
+            ),
+            (
+                &|n: &mut ArtNode| {
+                    n.kind = ArtKind::Rect {
+                        w: 1.0,
+                        h: 1.0,
+                        corner: max + 1.0,
+                    }
+                },
+                ArtField::CornerPt,
+                "corner",
+            ),
+            (
+                &|n: &mut ArtNode| {
+                    n.appearance =
+                        Appearance::none().with_stroke(Some(Stroke::solid(Color::BLACK, 1e300)))
+                },
+                ArtField::StrokeWidthPt,
+                "stroke width",
+            ),
+            (
+                &|n: &mut ArtNode| n.transform[4] = max + 1.0,
+                ArtField::Transform,
+                "translation",
+            ),
+            (
+                &|n: &mut ArtNode| n.transform[5] = -1e300,
+                ArtField::Transform,
+                "translation",
+            ),
+            (
+                &|n: &mut ArtNode| n.transform = [1e200, 1e200, 1e200, 1e200, 0.0, 0.0],
+                ArtField::Transform,
+                "singular",
+            ),
+            (
+                &|n: &mut ArtNode| n.name = "".into(),
+                ArtField::Name,
+                "name",
+            ),
+        ] {
+            let error = node_error(edit);
+            assert_eq!(error.field, field, "{error}");
+            assert!(error.message.contains(words), "{error}");
+        }
+        // Each page value names its own field; a node's names the items.
+        let page_error = |edit: &dyn Fn(&mut Page)| {
+            let mut p = page.clone();
+            edit(&mut p);
+            p.validate().unwrap_err()
+        };
+        let mut at_bound = page.clone();
+        at_bound.bleed_pt = MAX_PAGE_SIDE_PT;
+        at_bound.validate().unwrap();
+        for (edit, field) in [
+            (
+                &(|p: &mut Page| p.bleed_pt = MAX_PAGE_SIDE_PT + 1.0) as &dyn Fn(&mut Page),
+                ArtField::BleedPt,
+            ),
+            (&|p: &mut Page| p.bleed_pt = 1e300, ArtField::BleedPt),
+            (&|p: &mut Page| p.size_pt = [1e300, 1e300], ArtField::SizePt),
+            (&|p: &mut Page| p.margins_pt[0] = -1.0, ArtField::MarginsPt),
+            (
+                &|p: &mut Page| p.margins_pt = [400.0, 0.0, 400.0, 0.0],
+                ArtField::MarginsPt,
+            ),
+            (&|p: &mut Page| p.name = "a\tb".into(), ArtField::Name),
+            (
+                &|p: &mut Page| {
+                    p.guides.push(Guide {
+                        axis: GuideAxis::Vertical,
+                        position_pt: f64::INFINITY,
+                    })
+                },
+                ArtField::Guides,
+            ),
+            (
+                &|p: &mut Page| p.items.push(rect(-1.0, 1.0)),
+                ArtField::Items,
+            ),
+        ] {
+            assert_eq!(page_error(edit).field, field);
+        }
+        assert_eq!(ArtField::StrokeWidthPt.name(), "stroke_width_pt");
+        assert_eq!(ArtField::BleedPt.name(), "bleed_pt");
     }
 
     #[test]

@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
 use crate::art::{
-    ArtId, ArtKind, ArtNode, Guide, MAX_ITEMS_PER_PAGE, Page, PageId, Paint, Stroke, validate_pages,
+    ArtError, ArtField, ArtId, ArtKind, ArtNode, Guide, MAX_ITEMS_PER_PAGE, Page, PageId, Paint,
+    Stroke, validate_pages,
 };
 use crate::project::Project;
 use crate::style::Color;
@@ -53,7 +54,7 @@ pub struct PagePatch {
 
 impl PagePatch {
     /// `page` with the patch applied, checked ([`Page::validate`]).
-    pub fn apply_to(&self, page: &Page) -> Result<Page, String> {
+    pub fn apply_to(&self, page: &Page) -> Result<Page, ArtError> {
         let mut next = page.clone();
         if let Some(name) = &self.name {
             next.name = name.clone();
@@ -114,7 +115,7 @@ impl ArtPatch {
     /// `node` with the patch applied, checked ([`ArtNode::validate`]). A
     /// stroke width without a stroke, and a size or corner for a kind that
     /// has none, are refused.
-    pub fn apply_to(&self, node: &ArtNode) -> Result<ArtNode, String> {
+    pub fn apply_to(&self, node: &ArtNode) -> Result<ArtNode, ArtError> {
         let mut next = node.clone();
         if let Some(name) = &self.name {
             next.name = name.clone();
@@ -140,9 +141,12 @@ impl ArtPatch {
         }
         if let Some(width) = self.stroke_width_pt {
             let Some(current) = &stroke else {
-                return Err(format!(
-                    "artwork “{}” has no stroke to set the width of; give a stroke colour",
-                    node.name
+                return Err(ArtError::new(
+                    ArtField::StrokeWidthPt,
+                    format!(
+                        "artwork “{}” has no stroke to set the width of; give a stroke colour",
+                        node.name
+                    ),
                 ));
             };
             stroke = Some(Stroke::solid(current.paint().color(), width));
@@ -161,6 +165,10 @@ impl ArtPatch {
         next.validate()?;
         Ok(next)
     }
+}
+
+fn other(error: ArtError) -> CommandError {
+    CommandError::Other(error.message)
 }
 
 fn page_not_found(id: PageId) -> CommandError {
@@ -254,7 +262,7 @@ impl Command for SetPage {
         let page = project
             .page_mut(self.id)
             .ok_or_else(|| page_not_found(self.id))?;
-        let next = self.patch.apply_to(page).map_err(CommandError::Other)?;
+        let next = self.patch.apply_to(page).map_err(other)?;
         self.previous = Some(std::mem::replace(page, next));
         Ok(())
     }
@@ -339,7 +347,7 @@ impl Command for AddArt {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
-        self.node.validate().map_err(CommandError::Other)?;
+        self.node.validate().map_err(other)?;
         if project.art(self.node.id).is_some() {
             return Err(CommandError::Other(format!(
                 "artwork id {} is already used",
@@ -412,7 +420,7 @@ impl Command for SetArt {
         if node.locked {
             return Err(locked(node));
         }
-        let next = self.patch.apply_to(node).map_err(CommandError::Other)?;
+        let next = self.patch.apply_to(node).map_err(other)?;
         self.previous = Some(std::mem::replace(node, next));
         Ok(())
     }
@@ -815,6 +823,7 @@ mod tests {
             width
                 .apply_to(p.art(a).unwrap())
                 .unwrap_err()
+                .message
                 .contains("no stroke")
         );
         // A new stroke is 1 pt unless the patch says.

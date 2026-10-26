@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::{ArtError, ArtField, MAX_ART_EXTENT_PT};
 use crate::style::Color;
 
 /// What fills an area or a stroke. Only a solid sRGB colour so far.
@@ -114,13 +115,20 @@ impl Appearance {
         self.stroke.as_ref()
     }
 
-    /// A stroke width finite and not negative.
-    pub fn validate(&self) -> Result<(), String> {
+    /// A stroke width finite, 0 to [`MAX_ART_EXTENT_PT`].
+    pub fn validate(&self) -> Result<(), ArtError> {
         match &self.stroke {
-            Some(s) if !(s.width_pt.is_finite() && s.width_pt >= 0.0) => Err(format!(
-                "stroke width must be finite and not negative, not {}",
-                s.width_pt
-            )),
+            Some(s)
+                if !(s.width_pt.is_finite() && (0.0..=MAX_ART_EXTENT_PT).contains(&s.width_pt)) =>
+            {
+                Err(ArtError::new(
+                    ArtField::StrokeWidthPt,
+                    format!(
+                        "stroke width must be 0 to {MAX_ART_EXTENT_PT} pt, not {}",
+                        s.width_pt
+                    ),
+                ))
+            }
             _ => Ok(()),
         }
     }
