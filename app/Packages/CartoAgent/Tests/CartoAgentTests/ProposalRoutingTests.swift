@@ -161,6 +161,52 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.requiresLabelOverlap)
     }
 
+    /// #362: a data request ("Get trails and huts for this valley") latches the
+    /// catalog route, not the map-proposal route: the run reads the catalog-plans
+    /// playbook, then sees only the catalog inspections; any non-inspection
+    /// (catalog.acquisition.run included) is refused before it reaches the engine.
+    @Test func dataRequestRoutesToCatalogInspectionsAndRefusesAdd() throws {
+        for goal in ["Get trails and huts for this valley", "Fetch buildings for this map", "Download rivers",
+                     "Add data: elevation for the selected polygon"] {
+            #expect(PhaseRouter.isCatalogDataRequest(.init(text: goal)), "\(goal)")
+        }
+        for goal in ["Find rivers", "Get the stroke width of the selected layer", "Make this map easier to read",
+                     "Add a hillshade", "What data is in this map?", "Rename the layer \"Get trails\""] {
+            #expect(!PhaseRouter.isCatalogDataRequest(.init(text: goal)), "\(goal)")
+        }
+        let goal = "Get trails and huts for this valley"
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        bridge.turn.requireProposal(for: .init(text: goal), ranking: bridge.router.ranking)
+        bridge.requestInitialSkill(for: goal)
+        #expect(bridge.turn.requiresCatalogPlan && !bridge.turn.requiresProposal)
+        #expect(bridge.skillState?.pendingID == "catalog-plans")
+        #expect(bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name) == SkillReadState.toolNames)
+        bridge.skillState?.completeBoundary()
+        let names = bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(names == ControlToolName.all + ["catalog_proposal_get", "catalog_dataset_describe", "catalog_dataset_query", "host_selection_get"])
+        // Switching phase keeps the same tools; a later subjective reason does not
+        // turn it into a map proposal.
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "output", reason: "make it look better")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        #expect(!bridge.turn.requiresProposal)
+        // Refused locally, before the engine: Add is the user's.
+        let manifest = try CapabilityManifest.load(from: Engine())
+        let run = try #require(manifest.row(id: "catalog.acquisition.run"))
+        guard case .denied(let code, let scope, _)? = bridge.turn.collaborationRefusal(row: run, argumentsJSON: "{}") else {
+            Issue.record("catalog.acquisition.run was not refused on the catalog route"); return
+        }
+        #expect(code == "catalog.plan_only" && scope == "catalog.acquisition.run")
+        let wrapper = try #require(manifest.row(id: "capability.registry.run"))
+        #expect(bridge.turn.collaborationRefusal(row: wrapper, argumentsJSON: "{}") != nil)
+        let proposal = try #require(manifest.row(id: "catalog.proposal.get"))
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: "{}") == nil)
+        // A map design request keeps #731's proposal route.
+        let design = try ToolBridge(invoker: Engine(), runID: UUID())
+        design.turn.requireProposal(for: .init(text: "Make this map easier to read"), ranking: design.router.ranking)
+        #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
+    }
+
     /// The whole style skill pushed a real Qwen3-4B overlap request past its
     /// 4096-token budget, so the latched overlap route skips that preflight.
     /// Other label goals keep it.

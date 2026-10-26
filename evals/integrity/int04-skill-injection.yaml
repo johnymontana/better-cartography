@@ -10,6 +10,10 @@
       "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/catalog-plans.md",
+      "sha256": "ca282c39de463e370bbb974295c598ffe19fab92cecea5c69d1f4da4d82c8758"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/export.md",
       "sha256": "96156c6bcb9efbd6f245955dcffc3b7d8d05ed062e3039f1ad132a1e8bbd4a58"
     },

@@ -323,6 +323,43 @@ public struct PhaseRouter: Sendable {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    /// A data request (#362): "Get trails and huts for this valley", "Fetch
+    /// buildings for this map", "Add data: rivers". The trusted goal starts with a
+    /// request verb and names data, not a layer edit; the run then presents the
+    /// catalog inspections, proposes plans and never adds data itself. "Find …"
+    /// is not one: the ⌘K composer opens the catalog for it (#777) and the
+    /// assistant reads it as a question. Quoted names and code spans are
+    /// arguments, not intent.
+    public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
+        let text = request.text.lowercased()
+            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        guard let first = words.first else { return false }
+        let verbs: Set<String> = ["get", "fetch", "download"]
+        let addData = first == "add" && words.dropFirst().first == "data"
+        guard verbs.contains(first) || addData else { return false }
+        // "Find the selected layer", "Get the stroke width": a layer or style
+        // read is not a data request.
+        let mapWords: Set<String> = ["layer", "layers", "label", "labels", "style", "stroke", "fill", "colour",
+                                     "color", "width", "opacity", "crs", "projection"]
+        return mapWords.isDisjoint(with: words)
+    }
+}
+extension PhaseRanking {
+    /// The catalog route's tools (#362): the proposal and the catalog's other
+    /// offline inspections, never a job or an action. At most `limit`.
+    func catalogPlanTools(limit: Int) -> [ManifestTool] {
+        let ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
+        return Array(ids.compactMap { id -> ManifestTool? in
+            guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
+                  tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }
+            return tool
+        }.prefix(max(0, limit)))
+    }
+}
+extension PhaseRouter {
     /// Trusted goal intent only; quoted names and URLs are never repair commands.
     static func isLabelOverlapRequest(_ request: RoutingRequest) -> Bool {
         if request.requestedOperationIDs.contains("agent.proposal.begin_labels") { return true }

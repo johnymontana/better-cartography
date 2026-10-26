@@ -802,6 +802,40 @@ struct AgentRunnerTests {
         #expect(fixture.store.run(id)?.state == .completed)
     }
 
+    /// #362: the host ends the turn at a catalog proposal the engine returned; the
+    /// summary, not model narration, names the candidates and says nothing was added.
+    /// An empty proposal does not end it.
+    @Test func catalogProposalEndsTheTurnWithCanonicalStatus() async throws {
+        let result: JSONValue = .object([
+            "proposal_id": .string("p1"), "text": .string("Get trails and huts for this valley"),
+            "unmatched": .array([.string("valley")]),
+            "candidates": .array([
+                .object(["title": .string("Places"), "acquirable": .bool(true)]),
+                .object(["title": .string("Transportation"), "acquirable": .bool(false)]),
+            ]),
+        ])
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "catalog_proposal_get", argumentsJSON: #"{"text":"Get trails and huts for this valley","area":"map_extent"}"#)]),
+            FakeTurn(steps: [.text("This turn must never be played.")]),
+        ], outcomes: ["catalog.proposal.get": [.success(revision: 0, result: result, summary: "Proposal receipt")]])
+        let stream = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Get trails and huts for this valley", profile: Self.profile)
+        let (summary, _) = try await Self.ended(stream)
+        #expect(summary.stage == .completed, Comment(rawValue: summary.message))
+        #expect(summary.catalogPlan?.titles == ["Places", "Transportation"])
+        #expect(summary.catalogPlan?.blocked == 1 && summary.catalogPlan?.unmatched == ["valley"])
+        #expect(summary.message.hasPrefix("Proposed Places, Transportation for one frozen area."))
+        #expect(summary.message.contains("1 of them blocked") && summary.message.contains("valley"))
+        #expect(summary.message.contains("Nothing was downloaded or added"))
+        #expect(fixture.provider.model.turnsPlayed == 1)
+        #expect(ProposedCatalogPlan(operationID: "catalog.proposal.get", arguments: .object([:]),
+            outcome: .success(revision: 0, result: .object(["proposal_id": .string("p"), "candidates": .array([])]), summary: "")) == nil)
+        #expect(ProposedCatalogPlan(operationID: "catalog.dataset.query", arguments: .object([:]),
+            outcome: .success(revision: 0, result: result, summary: "")) == nil)
+        #expect(ProposedCatalogPlan(operationID: "capability.registry.run", arguments: .object(["id": .string("catalog.proposal.get")]),
+            outcome: .success(revision: 0, result: result, summary: ""))?.proposalID == "p1")
+    }
+
     /// #731: only a trusted catalog name from the provider's rejection drives the one
     /// recovery relaunch; `unknown` (a non-catalog or private name) never does.
     @Test func undeclaredRecoveryOnlyNamesTrustedCatalogTools() {

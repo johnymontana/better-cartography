@@ -28,6 +28,7 @@ public final class TurnContext: Sendable {
         var lastKnownRevision: UInt64
         var proposalRequired = false
         var labelOverlapRequired = false
+        var catalogPlanRequired = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
     }
@@ -35,6 +36,14 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
+        // #362: a data request proposes catalog plans; it is not a map design
+        // proposal, and it never adds data. Only the host goal sets this latch.
+        if PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil,
+           !state.withLock({ $0.proposalRequired }) {
+            state.withLock { $0.catalogPlanRequired = true }
+            return
+        }
+        if state.withLock({ $0.catalogPlanRequired }) { return }
         if ranking.collaborationRoute(for: request) == .proposal {
             state.withLock {
                 $0.proposalRequired = true
@@ -44,7 +53,14 @@ public final class TurnContext: Sendable {
     }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
+    var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+        if requiresCatalogPlan, row.kind != "inspect" {
+            // #362: the assistant proposes; Add stays the user's network job in the
+            // catalog. A generic dispatcher is still a non-inspection.
+            return .denied(reasonCode: "catalog.plan_only", scope: row.id,
+                diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
+        }
         guard requiresProposal else { return nil }
         if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }
         // A generic dispatcher is still an action. It cannot hide changeset or

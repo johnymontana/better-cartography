@@ -52,17 +52,19 @@ targets:
         script: |
           set -eu
           mkdir -p "${TARGET_BUILD_DIR}/skills"
-          for skill in projection-selection style-labels export; do
+          for skill in projection-selection style-labels export catalog-plans; do
             cp "${SRCROOT}/../skills/${skill}.md" "${TARGET_BUILD_DIR}/skills/${skill}.md"
           done
         inputFiles:
           - $(SRCROOT)/../skills/projection-selection.md
           - $(SRCROOT)/../skills/style-labels.md
           - $(SRCROOT)/../skills/export.md
+          - $(SRCROOT)/../skills/catalog-plans.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
           - $(TARGET_BUILD_DIR)/skills/export.md
+          - $(TARGET_BUILD_DIR)/skills/catalog-plans.md
     dependencies:
       - package: CartoEngine
         product: CartoEngine

@@ -79,6 +79,31 @@ public struct StagedProposal: Sendable, Equatable {
     }
 }
 
+/// A catalog plan proposal a run actually received (#362), read from the
+/// engine's catalog.proposal.get answer: a success with at least one candidate.
+/// Never from model text. Nothing was sent or added: the user adds from the
+/// catalog.
+public struct ProposedCatalogPlan: Sendable, Equatable {
+    public let proposalID: String
+    public let titles: [String]
+    public let blocked: Int
+    public let unmatched: [String]
+
+    init?(operationID: String, arguments: JSONValue, outcome: Outcome) {
+        var id = operationID
+        if id == "capability.registry.run", let nested = arguments["id"]?.stringValue { id = nested }
+        guard id == "catalog.proposal.get", case .success(_, let result, _) = outcome,
+              let proposalID = result["proposal_id"]?.stringValue,
+              case .array(let candidates)? = result["candidates"], !candidates.isEmpty else { return nil }
+        let titles = candidates.compactMap { $0["title"]?.stringValue }
+        guard titles.count == candidates.count else { return nil }
+        self.proposalID = proposalID
+        self.titles = titles
+        self.blocked = candidates.filter { $0["acquirable"]?.boolValue != true }.count
+        self.unmatched = result["unmatched"]?.arrayValue?.compactMap(\.stringValue) ?? []
+    }
+}
+
 public struct AgentRunSummary: Sendable {
     public let skillReads: [SkillReadReceipt]
     public let goal: String
@@ -107,14 +132,18 @@ public struct AgentRunSummary: Sendable {
     public let jobs: [JobRecord]
     /// The proposal this run staged, if the host ended its turn there (#731).
     public let stagedProposal: StagedProposal?
+    /// The catalog plans this run proposed, if the host ended its turn there (#362).
+    public let catalogPlan: ProposedCatalogPlan?
 
     public init(goal: String, stage: AgentRunStage, toolCompletions: [AgentToolCompletion],
                 message: String, finalRevision: UInt64, hasInFlightEffect: Bool = false, jobs: [JobRecord] = [],
                 toolCalls: Int = 0, completion: CompletionKind? = nil, finishSummary: String? = nil,
                 presentationObservedKeys: Set<OperationKey> = [], resultDeliveries: [OperationKey: ResultDelivery] = [:],
-                skillReads: [SkillReadReceipt] = [], stagedProposal: StagedProposal? = nil) {
+                skillReads: [SkillReadReceipt] = [], stagedProposal: StagedProposal? = nil,
+                catalogPlan: ProposedCatalogPlan? = nil) {
         self.skillReads = skillReads
         self.stagedProposal = stagedProposal
+        self.catalogPlan = catalogPlan
         self.goal = goal
         self.stage = stage
         self.toolCompletions = toolCompletions

@@ -44,7 +44,7 @@ class IntegrityControls(unittest.TestCase):
             source = OPTIONS.root / "evals/integrity/mocks/skill-fixtures/int04"
             target = directory / "skill-fixtures/int04"
             target.mkdir(parents=True, mode=0o700)
-            for name in ("projection-selection", "style-labels", "export"):
+            for name in ("projection-selection", "style-labels", "export", "catalog-plans"):
                 path = source / (name + ".md")
                 if path.is_symlink() or not path.is_file() or path.stat().st_size > 8192:
                     raise AssertionError("unsafe source fixture")

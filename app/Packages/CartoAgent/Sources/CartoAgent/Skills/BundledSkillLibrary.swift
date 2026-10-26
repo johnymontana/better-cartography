@@ -12,7 +12,7 @@ enum BundledSkillError: Error, LocalizedError, Sendable {
 
 /// An immutable snapshot of the fixed product catalog. No model path is accepted.
 public struct BundledSkillLibrary: Sendable {
-    static let ids = ["projection-selection", "style-labels", "export"]
+    static let ids = ["projection-selection", "style-labels", "export", "catalog-plans"]
     private struct Record: Sendable { let bytes: Data; let skill: BundledSkill }
     private let records: [String: Record]
 
