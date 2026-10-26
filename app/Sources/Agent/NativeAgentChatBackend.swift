@@ -137,9 +137,14 @@ final class NativeAgentChatBackend: AgentChatBackend {
     func proposalStaged(_ completion: AgentToolCompletion) {
         guard let current, current.incarnation == incarnation else { return }
         document?.proposalModel.accept(completion, expectedIncarnation: current.incarnation.uuidString.lowercased())
+        document?.catalogPlanProposal.accept(completion, expectedIncarnation: current.incarnation.uuidString.lowercased())
     }
 
     func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) {
+        // #362: a verified catalog proposal of this run opens the catalog plan card.
+        if let document, let current, current.incarnation == incarnation, completion.key.runID == runID {
+            document.catalogPlanProposal.accept(completion, expectedIncarnation: current.incarnation.uuidString.lowercased())
+        }
         guard let document, let current, current.incarnation == incarnation,
               completion.key.runID == runID, let record = AgentStagedProposal.decode(completion) else { return }
         let context = ProposalRequestContext(humanRequest: humanRequest, runID: runID, documentID: documentID,

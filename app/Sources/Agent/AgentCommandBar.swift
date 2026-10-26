@@ -19,10 +19,15 @@ final class AgentComposerPresentation {
     /// assistant is not involved. `false` when the window refused the switch
     /// (an unfinished field): the draft stays.
     @ObservationIgnored var onOpenCatalog: ((String) -> Bool)?
+    /// Open in Catalog on the assistant's catalog plan card (#362): the window
+    /// shows the catalog with the card's chips and area. `false` when refused.
+    @ObservationIgnored var onOpenCatalogPlan: ((CatalogPlanProposal) -> Bool)?
     /// Raw SwiftUI frames, kept while hidden: hiding changes only opacity, so
     /// SwiftUI does not deliver them again on re-show. Hit testing filters by
     /// `isPresented` instead.
     fileprivate(set) var controlBounds: [CGRect] = []
+    /// The catalog plan card's frame (#362), for hit testing over the canvas.
+    fileprivate(set) var catalogPlanBounds: CGRect = .zero
 
     func showAndFocus() {
         isPresented = true
@@ -73,6 +78,17 @@ struct AgentCanvasOverlay: View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
                 AgentProposalOverlay(model: document.proposalModel, bottomInset: presentation.isPresented ? 94 : 0)
+                if document.catalogPlanProposal.hasCard, !document.proposalModel.hasCard {
+                    CatalogProposalCard(model: document.catalogPlanProposal) {
+                        guard isCurrent(incarnation) else { return }
+                        _ = presentation.onOpenCatalogPlan?(document.catalogPlanProposal)
+                    }
+                    .background(GeometryReader { proxy in
+                        Color.clear.preference(key: CatalogPlanCardBounds.self, value: proxy.frame(in: .named("assistantCanvas")))
+                    })
+                    .padding(12).padding(.bottom, presentation.isPresented ? 94 : 0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                }
                 VStack(spacing: 8) {
                     if presentation.isPresented, let question = document.chatModel.question {
                         CartoFloatingCard(title: "Waiting for you") {
@@ -118,6 +134,9 @@ struct AgentCanvasOverlay: View {
             .coordinateSpace(name: "assistantCanvas")
             .onPreferenceChange(AgentComposerBounds.self) { bounds in
                 if presentation.controlBounds != bounds { presentation.controlBounds = bounds }
+            }
+            .onPreferenceChange(CatalogPlanCardBounds.self) { bounds in
+                if presentation.catalogPlanBounds != bounds { presentation.catalogPlanBounds = bounds }
             }
         }
     }
@@ -228,7 +247,9 @@ final class AgentCanvasOverlayHostingView: NSHostingView<AgentCanvasOverlay> {
         let model = rootView.document.proposalModel
         let local = superview.map { convert(point, from: $0) } ?? point
         let composer = rootView.presentation.isPresented && rootView.presentation.controlBounds.contains { $0.contains(local) }
-        guard composer || model.hasComparison || (model.hasCard && model.interactionBounds.contains(local)) else { return nil }
+        let plan = rootView.document.catalogPlanProposal
+        let planCard = plan.hasCard && !model.hasCard && rootView.presentation.catalogPlanBounds.contains(local)
+        guard composer || planCard || model.hasComparison || (model.hasCard && model.interactionBounds.contains(local)) else { return nil }
         let hit = super.hitTest(point)
         if composer, NSApp.currentEvent?.type == .leftMouseDown,
            NSApp.currentEvent?.window === window,
@@ -236,6 +257,14 @@ final class AgentCanvasOverlayHostingView: NSHostingView<AgentCanvasOverlay> {
             beforeFocusMove?()
         }
         return hit
+    }
+}
+
+/// The visible card's content frame; zero when no card is shown.
+private struct CatalogPlanCardBounds: PreferenceKey {
+    static let defaultValue = CGRect.zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue(); if next != .zero { value = next }
     }
 }
 

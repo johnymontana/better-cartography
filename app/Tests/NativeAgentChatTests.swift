@@ -424,6 +424,75 @@ struct NativeAgentChatTests {
         #expect(document.state.crs == "EPSG:4326")
     }
 
+    /// #362's acceptance with a stub model (never a real one): "Get trails and huts for
+    /// this valley" runs the actual runner, routes to the catalog plan tools, reads the
+    /// catalog-plans playbook and calls catalog.proposal.get through the real engine.
+    /// The host ends the turn at the engine's proposal; the card's Open in Catalog
+    /// shows the catalog with the same chips and area and selects the first candidate,
+    /// whose catalog plan has the proposal's plan id. No job starts and nothing commits;
+    /// a scripted catalog_acquisition_run is never offered or played.
+    @Test func catalogPlanCardOpensTheCatalogWithTheSameChipsAndAreaAndStartsNoJob() async throws {
+        _ = NSApplication.shared
+        let root = try directory(); let document = MapDocument(); defer { document.close() }
+        let library = try BundledSkillLibrary(directory: URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../skills").standardized, manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let defaultsName = "362-plan-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let settings = AgentChatSettings(defaults: defaults); settings.mode = .full
+        let goal = "Get trails and huts for this valley"
+        let probe = GenerationProbe()
+        let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"catalog-plans"}"#)]),
+            .init(steps: [.toolCall(name: "catalog_proposal_get", argumentsJSON:
+                JSONValue.object(["text": .string(goal), "area": .string("map_extent")]).jsonText)]),
+            .init(steps: [.toolCall(name: "catalog_acquisition_run", argumentsJSON: #"{"plan_id":"x","plan":{}}"#)]),
+        ], probe: probe, settings: settings, skillLibrary: library)
+        #expect(document.installChatPresentationForTesting(chat))
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let catalog = try #require(controller.catalogWorkspace?.model)
+        catalog.interpreter = nil
+        let project = try document.engine.projectJson(), revision = document.engine.revision()
+        try await eventually(model: chat) { !chat.loadingHistory }
+        chat.composer = goal; chat.send()
+        try await eventually(model: chat) { !chat.busy }
+        #expect(chat.stage == .completed)
+        #expect(probe.provider?.model.turnsPlayed == 2, "the host ends the turn at the proposal")
+        #expect(chat.rows.contains { $0.kind == .skill && $0.text.hasPrefix("catalog-plans v1") })
+        #expect(chat.rows.contains { $0.kind == .verified && $0.text.contains("catalog.proposal.get") })
+        #expect(chat.rows.contains { $0.kind == .status && $0.text.contains("Nothing was downloaded or added") })
+
+        // The card holds the engine's proposal, exactly what the session gives.
+        let card = document.catalogPlanProposal
+        let proposal = try #require(card.proposal)
+        #expect(card.isCardVisible && card.hasCard && !card.isOutOfDate)
+        #expect(proposal.candidates.map(\.datasetId) == ["overture.places", "overture.transportation"])
+        #expect(proposal.unmatched == ["valley"] && proposal.areaRequest == .mapExtent)
+        let direct = try CatalogJSON.decode(CatalogProposalValue.self, from: document.engine.catalogPropose(
+            requestJson: #"{"text":"Get trails and huts for this valley","area":{"kind":"map_extent"}}"#))
+        #expect(direct == proposal)
+
+        // Open in Catalog: the chips and area of the proposal, the first candidate.
+        #expect(controller.openCatalogPlan(card))
+        #expect(controller.isCatalogVisible && !card.isCardVisible)
+        await catalog.settleInterpretation(); await catalog.settle()
+        #expect(catalog.query == goal)
+        #expect(catalog.interpretation?.source == .model)
+        #expect(catalog.categoryWords == "trails huts")
+        #expect(catalog.areaKind == .mapExtent)
+        #expect(catalog.collection == .suggested, "two collections, so the data chip stays Suggested")
+        #expect(catalog.selectedDatasetId == "overture.places")
+        #expect(catalog.plan?.planId == proposal.candidates[0].planId, "the catalog's own plan is the proposal's")
+        #expect(catalog.visibleHits.map(\.datasetId).contains("overture.transportation"))
+        // Nothing was fetched or committed: no job, the same project and revision.
+        #expect(document.engine.jobList().isEmpty)
+        #expect(document.catalogJobs.live == nil && document.catalogJobs.last == nil)
+        #expect(try document.engine.projectJson() == project && document.engine.revision() == revision)
+        #expect(!chat.rows.contains { $0.text.contains("catalog.acquisition.run") })
+        controller.showMap()
+    }
+
     @Test func productionToolbarShowsActualSDKQuestionWithoutAnsweringOrResuming() async throws {
         let root = try directory(); let document = MapDocument(); defer { document.close() }
         let probe = GenerationProbe()
