@@ -211,10 +211,14 @@ const results = await pipeline(plans,
   async (r) => {
     const { item, plan } = r
     let current = r.impl
-    if (!current || current.status !== 'pr_open' || !current.pr) {
+    // An implementer that pushed a PR and then stopped at the disk floor before the app
+    // build still gets reviewed: the review reads the worktree, and the hosted App job
+    // builds the Swift side. Only a missing PR skips the review.
+    if (!current || !current.pr) {
       log(`#${item.number}: no PR (${current ? current.status + ': ' + String(current.summary).slice(0, 200) : 'agent returned nothing'})`)
       return { ...r, approved: false, findings: [] }
     }
+    if (current.status !== 'pr_open') log(`#${item.number}: PR #${current.pr} is open but the implementer reported '${current.status}' (${String(current.summary).slice(0, 160)}); reviewing anyway`)
     let findings = [], acceptance = '', previous = []
     for (let attempt = 1; attempt <= MAX_REVIEW_ROUNDS + 1; attempt++) {
       const reviews = (await parallel(LENSES.filter(lens => args.reviewers === 'both' || lens.key === 'correctness').map(lens => () =>
