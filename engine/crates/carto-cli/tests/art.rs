@@ -161,6 +161,23 @@ fn a_page_and_a_rectangle_from_the_cli_survive_reopening() {
         ["removed 1 artwork item(s)"]
     );
     assert_eq!(json_of(&["art", "list", p, "--json"]), json!([]));
+    // Units read in any case.
+    let upper = carto(&[
+        "art",
+        "add",
+        p,
+        "rect",
+        "--page",
+        "1",
+        "--at",
+        "50MM,1IN",
+        "--size",
+        "10Mm,10PT",
+    ]);
+    assert!(
+        upper[0].contains(" at 50,25.4 mm size 10×3.53 mm"),
+        "{upper:?}"
+    );
     // A page that is not there is the caller's error.
     let missing = run(&[
         "art", "add", p, "rect", "--page", "2", "--at", "0,0", "--size", "1,1",

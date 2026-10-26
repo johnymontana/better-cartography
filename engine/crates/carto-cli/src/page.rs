@@ -69,16 +69,18 @@ pub(crate) enum PageAction {
 }
 
 /// A length in points: `20mm`, `1.5in`, `12pt` or a bare number of points.
+/// The unit is case-insensitive (`50MM`, `1IN`).
 pub(crate) fn parse_length(text: &str) -> Result<f64, String> {
     let text = text.trim();
-    let (number, scale) = if let Some(n) = text.strip_suffix("mm") {
+    let lower = text.to_ascii_lowercase();
+    let (number, scale) = if let Some(n) = lower.strip_suffix("mm") {
         (n, PT_PER_MM)
-    } else if let Some(n) = text.strip_suffix("in") {
+    } else if let Some(n) = lower.strip_suffix("in") {
         (n, PT_PER_IN)
-    } else if let Some(n) = text.strip_suffix("pt") {
+    } else if let Some(n) = lower.strip_suffix("pt") {
         (n, 1.0)
     } else {
-        (text, 1.0)
+        (lower.as_str(), 1.0)
     };
     let value: f64 = number
         .trim()
@@ -291,6 +293,10 @@ mod tests {
         assert!((parse_length("20mm").unwrap() - 56.692_913_385_826_77).abs() < 1e-12);
         assert_eq!(parse_length("1.5in"), Ok(108.0));
         assert_eq!(parse_length("12pt"), Ok(12.0));
+        assert_eq!(parse_length("1IN"), Ok(72.0));
+        assert_eq!(parse_length("12Pt"), Ok(12.0));
+        assert_eq!(parse_length("10MM"), parse_length("10mm"));
+        assert_eq!(parse_length_pair("50MM,1IN"), Ok([50.0 * PT_PER_MM, 72.0]));
         assert_eq!(parse_length(" 7 "), Ok(7.0));
         assert_eq!(parse_length("-3mm").map(|v| v < 0.0), Ok(true));
         for bad in ["", "mm", "2cm", "NaN", "inf", "1e999pt"] {
