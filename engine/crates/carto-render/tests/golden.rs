@@ -2591,6 +2591,53 @@ fn a4_page_with_one_rectangle_at_150_dpi() {
     golden::assert_png(&golden_dir(), "page-a4-rect-150dpi", &rgba, width, height);
 }
 
+/// #927's fixture page `page.paths-a4` (#839): the open S-curve, stroked
+/// only, and the closed ring, filled and stroked, compiled under their
+/// node transforms and drawn at 150 dpi. The ring is filled between its
+/// radii and not in its hole; the open curve is not filled at all.
+#[test]
+fn a4_page_with_an_open_and_a_closed_path_at_150_dpi() {
+    use carto_core::art::Page;
+    use carto_render::page::{PageCompileOptions, compile_page, output_size};
+    let (_, bytes) = carto_testkit::m5::read("page.paths-a4");
+    let page: Page = serde_json::from_slice(&bytes).unwrap();
+    let mut project = Project::new("Paths");
+    let id = page.id;
+    project.pages.push(page);
+    let dl = compile_page(&project, None, id, &PageCompileOptions::default()).unwrap();
+    let [w, h] = output_size(project.page(id).unwrap(), false);
+    let scale = 150.0 / 72.0;
+    let (width, height) = ((w * scale).round() as u32, (h * scale).round() as u32);
+    assert_eq!((width, height), (1240, 1754));
+    let mut rgba = Vec::new();
+    carto_render::render_tiled(
+        &dl,
+        scale,
+        (width, height),
+        Some(Color::WHITE),
+        carto_render::DEFAULT_TILE,
+        &mut |strip| {
+            rgba.extend_from_slice(&strip.rgba);
+            Ok(true)
+        },
+    )
+    .unwrap();
+    let pixel = |x_pt: f64, y_pt: f64| {
+        let (x, y) = ((x_pt * scale) as usize, (y_pt * scale) as usize);
+        let i = (y * width as usize + x) * 4;
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    };
+    // The ring, at (140, 440) pt: radii 60 and 25 about (200, 500).
+    assert_eq!(pixel(242.0, 500.0), [0x33, 0x66, 0x99], "the ring's body");
+    assert_eq!(pixel(200.0, 500.0), [0xff; 3], "the ring's hole");
+    // The S-curve, at (300, 700) pt: inked at its midpoint, and the area
+    // between it and its chord is paper, not fill.
+    assert!(pixel(400.0, 700.0)[0] < 0x80, "the curve's midpoint");
+    assert_eq!(pixel(350.0, 690.0), [0xff; 3], "inside the open curve");
+    assert_eq!(pixel(450.0, 710.0), [0xff; 3], "inside the open curve");
+    golden::assert_png(&golden_dir(), "page-a4-paths-150dpi", &rgba, width, height);
+}
+
 /// The canvas (#841) draws pages with the Metal backend: a page with a
 /// turned, scaled rectangle (`Group::transform`) matches the CPU raster.
 #[cfg(feature = "offscreen")]

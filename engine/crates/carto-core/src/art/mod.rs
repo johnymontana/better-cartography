@@ -34,8 +34,9 @@
 //! [`ArtKind`] holds geometry only; name, visibility, lock, transform and
 //! [`Appearance`] are common to every kind. Its variants are dispatched in
 //! this file only, one `match` arm per variant in [`ArtKind::kind_name`],
-//! [`ArtKind::validate`] and [`ArtKind::local_bounds`], so a slice adding a
-//! kind (`Text`, `Frame`, `Group`) adds one arm to each. `Rect` (#837) and
+//! [`ArtKind::validate`], [`ArtKind::local_bounds`], [`ArtKind::to_items`]
+//! and [`ArtNode::page_bounds`], so a slice adding a kind (`Text`, `Frame`,
+//! `Group`) adds one arm to each. `Rect` (#837) and
 //! `Path` (#842) are the kinds so far. The enum is
 //! internally tagged by `"type"` with no catch-all variant: a build that
 //! meets a kind it does not know fails to read the file and never rewrites

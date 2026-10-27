@@ -54,7 +54,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT, apply_transform};
-use crate::display_list::{self, Item, PathItem};
+use crate::display_list::{self, Item, LineCap, LineJoin, PathItem};
 
 /// The most nodes one path holds, over all its subpaths.
 pub const MAX_PATH_NODES: usize = 100_000;
@@ -355,22 +355,49 @@ pub fn to_ir_path(subpaths: &[Subpath], fill_rule: FillRule) -> display_list::Pa
 }
 
 /// The display-list items of a path with `appearance`, in the node's own
-/// space (the page compiler applies the node's transform, #840): one path
-/// item with the fill and the stroke, or none when it has neither.
+/// space (y down); the page compiler (`carto_render::page`, #840) puts them
+/// under the node's transform, as it does a rectangle's. The fill paints
+/// the closed subpaths only: an open subpath is a line, never an area. The
+/// stroke outlines every subpath, centred, with miter joins and butt caps
+/// (SVG's defaults, as a rectangle's). One path item when every subpath is
+/// closed or none is; with both, the fill of the closed ones under the
+/// stroke of all, bottom first. Nothing when nothing paints it.
 pub fn to_items(subpaths: &[Subpath], fill_rule: FillRule, appearance: &Appearance) -> Vec<Item> {
-    let fill = appearance.fill_paint().map(|p| p.color().into());
+    let closed: Vec<Subpath> = subpaths.iter().filter(|s| s.closed).cloned().collect();
+    let fill = appearance
+        .fill_paint()
+        .filter(|_| !closed.is_empty())
+        .map(|p| p.color().into());
     let stroke = appearance
         .stroke()
-        .map(|s| display_list::Stroke::new(s.paint().color(), s.width_pt() as f32));
+        .filter(|s| s.width_pt() > 0.0)
+        .map(|s| display_list::Stroke {
+            paint: s.paint().color().into(),
+            width: s.width_pt() as f32,
+            cap: LineCap::Butt,
+            join: LineJoin::Miter,
+            dash: None,
+        });
+    let item = |subpaths: &[Subpath], fill, stroke| {
+        Item::Path(PathItem {
+            path: to_ir_path(subpaths, fill_rule),
+            fill,
+            stroke,
+            feature: None,
+        })
+    };
     if fill.is_none() && stroke.is_none() {
         return Vec::new();
     }
-    vec![Item::Path(PathItem {
-        path: to_ir_path(subpaths, fill_rule),
-        fill,
-        stroke,
-        feature: None,
-    })]
+    // `fill` is only set when a subpath is closed.
+    if fill.is_some() && closed.len() < subpaths.len() {
+        let mut items = vec![item(&closed, fill, None)];
+        if stroke.is_some() {
+            items.push(item(subpaths, None, stroke));
+        }
+        return items;
+    }
+    vec![item(subpaths, fill, stroke)]
 }
 
 // --- SVG path data ------------------------------------------------------------
@@ -1129,6 +1156,107 @@ mod tests {
         );
         assert_eq!(item.stroke.as_ref().unwrap().width, 2.0);
         assert_eq!(item.path.fill_rule, display_list::FillRule::NonZero);
+    }
+
+    #[test]
+    fn an_open_two_node_path_is_one_unfilled_cubic_in_its_own_space() {
+        // Fill and stroke both set: an open subpath is a line, so only the
+        // stroke draws it.
+        let look = Appearance::fill(Paint::solid(Color::rgb(0x33, 0x66, 0x99)))
+            .with_stroke(Some(Stroke::solid(Color::BLACK, 1.5)));
+        let curve = [open(vec![
+            node(1, [10.0, 10.0], Some([0.0, 0.0]), Some([40.0, 0.0])),
+            node(2, [90.0, 10.0], Some([60.0, 40.0]), Some([99.0, 99.0])),
+        ])];
+        let items = to_items(&curve, FillRule::Nonzero, &look);
+        let [Item::Path(item)] = items.as_slice() else {
+            panic!("{items:?}");
+        };
+        // anchor 1, its out handle, anchor 2's in handle, anchor 2; the
+        // first node's in and the last node's out draw nothing; no Close.
+        assert_eq!(
+            item.path.commands,
+            [
+                PathCmd::MoveTo([10.0, 10.0]),
+                PathCmd::CubicTo([40.0, 0.0], [60.0, 40.0], [90.0, 10.0]),
+            ]
+        );
+        assert!(item.fill.is_none());
+        let stroke = item.stroke.as_ref().unwrap();
+        assert_eq!((stroke.paint.color, stroke.width), (Color::BLACK, 1.5));
+        assert_eq!(
+            (stroke.cap, stroke.join),
+            (display_list::LineCap::Butt, display_list::LineJoin::Miter)
+        );
+        // A missing handle sits on its anchor.
+        let half = [open(vec![
+            node(1, [0.0, 0.0], None, None),
+            node(2, [10.0, 0.0], Some([5.0, 5.0]), None),
+        ])];
+        let items = to_items(&half, FillRule::Nonzero, &look);
+        let [Item::Path(item)] = items.as_slice() else {
+            panic!("{items:?}");
+        };
+        assert_eq!(
+            item.path.commands[1],
+            PathCmd::CubicTo([0.0, 0.0], [5.0, 5.0], [10.0, 0.0])
+        );
+        // Fill only, on an open path: nothing paints it.
+        let fill_only = Appearance::fill(Paint::solid(Color::BLACK));
+        assert!(to_items(&curve, FillRule::Nonzero, &fill_only).is_empty());
+        // A zero-width stroke draws nothing either, as a rectangle's.
+        let hairline = Appearance::none().with_stroke(Some(Stroke::solid(Color::BLACK, 0.0)));
+        assert!(to_items(&curve, FillRule::Nonzero, &hairline).is_empty());
+    }
+
+    #[test]
+    fn a_closed_triangle_is_filled_and_an_open_subpath_beside_it_is_not() {
+        let red = Color::rgb(0xcc, 0x33, 0x33);
+        let triangle = Subpath {
+            closed: true,
+            nodes: vec![
+                node(1, [0.0, 0.0], None, None),
+                node(2, [30.0, 0.0], None, None),
+                node(3, [15.0, 20.0], None, None),
+            ],
+        };
+        let fill = Appearance::fill(Paint::solid(red));
+        let items = to_items(std::slice::from_ref(&triangle), FillRule::Evenodd, &fill);
+        let [Item::Path(item)] = items.as_slice() else {
+            panic!("{items:?}");
+        };
+        assert_eq!(item.fill.as_ref().unwrap().color, red);
+        assert!(item.stroke.is_none());
+        assert_eq!(item.path.fill_rule, display_list::FillRule::EvenOdd);
+        // Two lines and the closing one `Close` draws.
+        assert_eq!(
+            item.path.commands,
+            [
+                PathCmd::MoveTo([0.0, 0.0]),
+                PathCmd::LineTo([30.0, 0.0]),
+                PathCmd::LineTo([15.0, 20.0]),
+                PathCmd::Close,
+            ]
+        );
+        // With an open tail: the triangle's fill below, the stroke of both
+        // above it.
+        let tail = open(vec![
+            node(4, [40.0, 0.0], None, Some([50.0, 10.0])),
+            node(5, [60.0, 0.0], None, None),
+        ]);
+        let look = fill.with_stroke(Some(Stroke::solid(Color::BLACK, 1.0)));
+        let items = to_items(&[triangle, tail], FillRule::Nonzero, &look);
+        let [Item::Path(under), Item::Path(over)] = items.as_slice() else {
+            panic!("{items:?}");
+        };
+        assert!(under.fill.is_some() && under.stroke.is_none());
+        assert_eq!(under.path.commands.len(), 4);
+        assert!(over.fill.is_none() && over.stroke.is_some());
+        assert_eq!(over.path.commands.len(), 6);
+        assert_eq!(
+            over.path.commands[5],
+            PathCmd::CubicTo([50.0, 10.0], [60.0, 0.0], [60.0, 0.0])
+        );
     }
 
     #[test]

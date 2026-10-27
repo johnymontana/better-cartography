@@ -188,6 +188,68 @@ fn the_rectangle_exports_at_its_physical_size_and_position_at_every_dpi() {
     }
 }
 
+/// #927's fixture page `page.paths-a4` (#839), an open S-curve and a closed
+/// ring, exported at 150 dpi: the PNG matches carto-render's golden
+/// `page-a4-paths-150dpi` within #839's raster tolerances (DSSIM and
+/// hard-edge alpha), and the SVG carries each node's translation and its
+/// cubic path data in points, the open curve unfilled.
+#[test]
+fn the_paths_fixture_page_exports_its_open_and_closed_paths() {
+    let (_, bytes) = carto_testkit::m5::read("page.paths-a4");
+    let page: carto_core::art::Page = serde_json::from_slice(&bytes).unwrap();
+    let id = page.id.to_string();
+    let mut s = Session::new("Paths");
+    s.project.pages.push(page);
+    let dir = tempfile::tempdir().unwrap();
+
+    let path = dir.path().join("paths.png");
+    let done = export(&s, &id, &path, &png(PageExportFormat::Png, 150.0));
+    assert_eq!((done.width_px, done.height_px), (Some(1240), Some(1754)));
+    let image = decode(&path);
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../carto-render/tests/golden/page-a4-paths-150dpi.png");
+    let reference = carto_testkit::golden::read_png(&golden).unwrap();
+    let actual = carto_testkit::golden::Image {
+        width: image.width,
+        height: image.height,
+        rgba: image.rgba,
+    };
+    tolerance::raster(&reference, &actual).assert("page.paths-a4 at 150 dpi");
+
+    let path = dir.path().join("paths.svg");
+    export(&s, &id, &path, &png(PageExportFormat::Svg, 150.0));
+    let svg = std::fs::read_to_string(&path).unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawn = |name: &str| {
+        let g = doc
+            .descendants()
+            .find(|n| n.attribute("data-name") == Some(name))
+            .unwrap_or_else(|| panic!("{name}'s group in {svg}"));
+        let paths: Vec<_> = g.descendants().filter(|n| n.has_tag_name("path")).collect();
+        (g.attribute("transform").unwrap().to_owned(), paths)
+    };
+    let (transform, curve) = drawn("S-curve");
+    assert_eq!(transform, "matrix(1 0 0 1 300 700)");
+    let [curve] = curve.as_slice() else {
+        panic!("{curve:?}");
+    };
+    assert_eq!(curve.attribute("d"), Some("M0 0C50 -100 150 100 200 0"));
+    assert_eq!(curve.attribute("fill"), Some("none"));
+    assert_eq!(curve.attribute("stroke"), Some("#000000"));
+    let (transform, ring) = drawn("Ring");
+    assert_eq!(transform, "matrix(1 0 0 1 140 440)");
+    let [ring] = ring.as_slice() else {
+        panic!("{ring:?}");
+    };
+    let d = ring.attribute("d").unwrap();
+    assert_eq!(
+        (d.matches('C').count(), d.matches('Z').count()),
+        (8, 2),
+        "{d}"
+    );
+    assert_eq!(ring.attribute("fill"), Some("#336699"));
+}
+
 #[test]
 fn the_svg_is_in_points_with_a_physical_size_and_ignores_the_dpi() {
     let (s, page) = a4_with_rect(None);
