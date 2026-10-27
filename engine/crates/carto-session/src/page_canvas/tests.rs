@@ -284,3 +284,39 @@ fn the_canvas_keeps_the_rectangle_on_the_export_within_a_pixel_at_every_zoom() {
         }
     }
 }
+
+/// #845: a page holding only point text compiles its text into one drawn
+/// group, and the scene's path count and bounds leave the text out (they
+/// summarise drawn paths).
+#[test]
+fn a_text_only_page_draws_one_group_and_no_paths() {
+    let mut s = Session::new("Canvas");
+    let page = s
+        .add_page(PageSpec {
+            name: None,
+            size_pt: PageSize::A4.size_pt(false),
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    s.add_text(
+        &page,
+        crate::TextSpec {
+            name: Some("Title".into()),
+            at_pt: [56.0, 72.0],
+            content: "Title".into(),
+            font: carto_core::art::FontSpec::new("Helvetica", 24.0),
+            align: None,
+            tracking_pt: None,
+            fill: None,
+            index: None,
+        },
+    )
+    .unwrap();
+    let scene = s.page_scene(&page).unwrap();
+    assert_eq!((scene.item_count, scene.path_count), (1, 0));
+    assert_eq!(scene.bounds_pt, None);
+}
