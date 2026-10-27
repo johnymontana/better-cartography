@@ -70,7 +70,7 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &["Session.art_get"],
             ffi: &["Engine.art_get"],
-            cli: &[],
+            cli: &["art get"],
             native: &[],
         },
     },
@@ -160,7 +160,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Edit one artwork node: name, visibility, raw transform, fill and stroke (null removes them), stroke width, and a rectangle's size and corner radius. Unchanged when nothing changes; refused while the node is locked.",
+        summary: "Edit one artwork node: name, visibility, raw transform, fill and stroke (null removes them), stroke width, a rectangle's size and corner radius, and a path's fill rule (art.path.set_nodes replaces its nodes). Unchanged when nothing changes; refused while the node is locked.",
         arguments: &[
             ART,
             opt(
@@ -218,6 +218,14 @@ pub(super) const ROWS: &[Capability] = &[
                 ValueType::Number,
                 Unit::Points,
                 "A rectangle's corner radius.",
+            ),
+            opt(
+                "fill_rule",
+                ValueType::Enum {
+                    values: &["nonzero", "evenodd"],
+                },
+                Unit::None,
+                "A path's fill rule (#842).",
             ),
         ],
         result: ValueType::Boolean,

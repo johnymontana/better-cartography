@@ -10,6 +10,9 @@ pub(crate) use render::{RenderInput, complete_render_output, prepare_render_inpu
 
 mod agent;
 mod art;
+mod art_path;
+#[cfg(test)]
+mod art_path_tests;
 #[cfg(test)]
 mod art_tests;
 mod catalog;
@@ -76,4 +79,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     catalog_proposal::HANDLERS,
     page::HANDLERS,
     art::HANDLERS,
+    art_path::HANDLERS,
 ];

@@ -203,6 +203,66 @@
       "recipe": "malformed_unknown_kind(): an A4 page with an item of the unknown kind hexagon",
       "sha256": "7e225d8122913981cc857808f3ce505395e4178f697fd075ef404fd1de1d8671"
     },
+    "page.paths-a4": {
+      "bytes": 5362,
+      "expected": {
+        "bleed_pt": 0.0,
+        "item_count": 2,
+        "items": [
+          {
+            "bounds_pt": [
+              300.0,
+              671.1324865405187,
+              500.0,
+              728.8675134594812
+            ],
+            "closed": [
+              false
+            ],
+            "kind": "path",
+            "name": "S-curve",
+            "node_count": 2
+          },
+          {
+            "bounds_pt": [
+              140.0,
+              440.0,
+              260.0,
+              560.0
+            ],
+            "closed": [
+              true,
+              true
+            ],
+            "kind": "path",
+            "name": "Ring",
+            "node_count": 8
+          }
+        ],
+        "margins_pt": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "outcome": "loads",
+        "size_mm": [
+          210,
+          297
+        ],
+        "size_pt": [
+          595.2755905511812,
+          841.8897637795277
+        ],
+        "tolerance": "geometry_analytic"
+      },
+      "inputs": [],
+      "kind": "page",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "pages/paths-a4.json",
+      "recipe": "paths_a4(): an A4 page with two path items (#842): the open cubic S-curve (two corner nodes) translated to (300, 700) pt and a closed nonzero ring of two four-node symmetric subpaths (r 60 and 25 pt, opposite windings) translated to (140, 440) pt, the analytic shapes' positions",
+      "sha256": "56fdc0bdabdfca452c95a56f584f15b9aa34b4dbe755964335b47802cd28e743"
+    },
     "recipe.two-frame-a2": {
       "bytes": 2035,
       "expected": {

@@ -596,6 +596,7 @@ dependencies = [
 name = "carto-core"
 version = "0.1.0"
 dependencies = [
+ "carto-testkit",
  "jsonschema",
  "schemars",
  "serde",

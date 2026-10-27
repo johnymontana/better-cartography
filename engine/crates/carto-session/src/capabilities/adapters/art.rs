@@ -2,6 +2,7 @@
 //! artwork method.
 
 use carto_core::Color;
+use carto_core::art::FillRule;
 
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
 use crate::{ArtPatch, RectSpec, Session, SessionError};
@@ -49,6 +50,9 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         stroke_width_pt: a.opt_f64("stroke_width_pt")?,
         size_pt: a.opt::<[f64; 2]>("size_pt")?,
         corner_pt: a.opt_f64("corner_pt")?,
+        // A path's nodes are art.path.set_nodes's (#842).
+        subpaths: None,
+        fill_rule: a.opt::<FillRule>("fill_rule")?,
     };
     Ok(Reply::value(s.set_art(&id, patch)?, "Artwork edited"))
 }

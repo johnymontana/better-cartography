@@ -18,6 +18,10 @@ pub use carto_core::art::PageSize;
 
 use crate::{Session, SessionError};
 
+// Bézier paths (#842).
+mod path;
+pub use path::{PathNodes, PathRecord, PathSpec};
+
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -91,6 +95,22 @@ pub struct ArtRecord {
     /// Zero-based position among its page's items, bottom first.
     pub index: usize,
     pub node: ArtNode,
+    /// `[min_x, min_y, max_x, max_y]` of the node's geometry on the page,
+    /// through its transform, in points: exact (a path's curve extremes,
+    /// not its control points), without the stroke's width (#842).
+    pub bounds_pt: [f64; 4],
+}
+
+impl ArtRecord {
+    fn new(page_id: PageId, page_index: usize, index: usize, node: &ArtNode) -> ArtRecord {
+        ArtRecord {
+            page_id,
+            page_index,
+            index,
+            bounds_pt: node.page_bounds(),
+            node: node.clone(),
+        }
+    }
 }
 
 /// A solid colour, or `null` for none: `art.node.set`'s `fill` and
@@ -122,12 +142,16 @@ struct ArtSchemas {
     art_patch: ArtPatch,
     art_record: ArtRecord,
     color_or_none: ColorOrNone,
+    path_spec: PathSpec,
+    path_nodes: PathNodes,
+    path_record: PathRecord,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
 /// hold the page and artwork shapes the `page.*` and `art.*` rows, the CLI's
 /// `--json` and the FFI's JSON strings use: `PageSpec`, `PageSummary`,
-/// `PagePatch`, `RectSpec`, `ArtPatch`, `ArtRecord` and `ColorOrNone`.
+/// `PagePatch`, `RectSpec`, `ArtPatch`, `ArtRecord`, `ColorOrNone`,
+/// `PathSpec`, `PathNodes` and `PathRecord`.
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -151,14 +175,15 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 
 /// A refused page or artwork value at the argument that holds it: `/<field>`
 /// under `prefix` (`""` for top-level arguments, `"/patch"` for
-/// `page.setup.set`'s), except that a new rectangle's translation is its
-/// `/at_pt`.
+/// `page.setup.set`'s), except that a new rectangle's or path's translation
+/// is its `/at_pt` (prefix `"/rect"` or `"/path"`).
 fn refused(prefix: &str, error: ArtError) -> SessionError {
-    let field = match (prefix, error.field) {
-        ("/rect", ArtField::Transform) => "at_pt",
-        (_, field) => field.name(),
+    let new_node = matches!(prefix, "/rect" | "/path");
+    let field = match error.field {
+        ArtField::Transform if new_node => "at_pt",
+        field => field.name(),
     };
-    let prefix = if prefix == "/rect" { "" } else { prefix };
+    let prefix = if new_node { "" } else { prefix };
     invalid(&format!("{prefix}/{field}"), error.message)
 }
 
@@ -222,12 +247,12 @@ impl Session {
             .project
             .page_index(page_id)
             .ok_or_else(|| SessionError::PageNotFound(page_id.to_string()))?;
-        Ok(ArtRecord {
+        Ok(ArtRecord::new(
             page_id,
             page_index,
             index,
-            node: self.project.pages[page_index].items[index].clone(),
-        })
+            &self.project.pages[page_index].items[index],
+        ))
     }
 
     /// Refuse to change a locked node.
@@ -323,12 +348,7 @@ impl Session {
                 page.items
                     .iter()
                     .enumerate()
-                    .map(move |(index, node)| ArtRecord {
-                        page_id: page.id,
-                        page_index,
-                        index,
-                        node: node.clone(),
-                    })
+                    .map(move |(index, node)| ArtRecord::new(page.id, page_index, index, node))
             })
             .collect())
     }

@@ -265,3 +265,134 @@ fn a_schema_5_package_opens_as_6_without_being_rewritten() {
         "never rewritten"
     );
 }
+
+/// #842's acceptance through the real binary: the issue's curve from SVG
+/// path data, read back with nodes, handles and exact bounds; a closed
+/// ring; invalid input changes nothing; nodes are replaced and read back.
+#[test]
+fn bezier_paths_from_the_cli_show_nodes_handles_and_exact_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("a.bcarto");
+    let p = path(&package);
+    carto(&["new", p]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    let added = carto(&[
+        "art",
+        "add",
+        p,
+        "path",
+        "--page",
+        "1",
+        "--svg-d",
+        "M10 10 C40 0 60 40 90 10",
+        "--stroke",
+        "#000",
+    ]);
+    // Bounds in mm: x 10–90 pt, y at t = (5 ∓ √13)/12.
+    assert!(
+        added[0].ends_with(
+            "path “Path 1” at 0,0 mm nodes 2 open bounds 3.53,2.95–31.75,7.54 mm \
+             fill none stroke #000000 0.35 mm"
+        ),
+        "{added:?}"
+    );
+    let list = json_of(&["art", "list", p, "--json"]);
+    let id = list[0]["node"]["id"].as_str().unwrap().to_string();
+    let got = json_of(&["art", "get", p, &id, "--json"]);
+    assert_eq!(got["node"], list[0]["node"]);
+    assert_eq!(got["bounds_pt"], list[0]["bounds_pt"]);
+    assert_eq!(
+        got["node"]["kind"],
+        json!({"type": "path", "fill_rule": "nonzero", "subpaths": [{"closed": false, "nodes": [
+            {"id": 1, "p": [10.0, 10.0], "out": [40.0, 0.0], "mode": "corner"},
+            {"id": 2, "p": [90.0, 10.0], "in": [60.0, 40.0], "mode": "corner"}]}]})
+    );
+    assert_eq!(got["svg_d"], "M10 10 C40 0 60 40 90 10");
+    assert_eq!(
+        (got["node_count"].clone(), got["closed"].clone()),
+        (json!(2), json!([false]))
+    );
+    let y = |t: f64| {
+        let m = 1.0 - t;
+        m * m * m * 10.0 + 3.0 * m * t * t * 40.0 + t * t * t * 10.0
+    };
+    let r = 13f64.sqrt();
+    let analytic = [10.0, y((5.0 - r) / 12.0), 90.0, y((5.0 + r) / 12.0)];
+    for (i, want) in analytic.iter().enumerate() {
+        // #839's analytic tolerance, 0.01 pt.
+        assert!(
+            (got["bounds_pt"][i].as_f64().unwrap() - want).abs() <= 0.01,
+            "{got}"
+        );
+    }
+    let text = carto(&["art", "get", p, &id]);
+    assert_eq!(text.len(), 2, "{text:?}");
+    assert_eq!(text[1], "svg-d M10 10 C40 0 60 40 90 10");
+
+    // A closed ring, placed with --at, from Subpath JSON.
+    let ring = json!([{"closed": true, "nodes": [
+        {"id": 1, "p": [0, 50], "in": [0, 116], "out": [0, -16], "mode": "symmetric"},
+        {"id": 2, "p": [100, 50], "in": [100, -16], "out": [100, 116], "mode": "symmetric"}]}]);
+    let added = carto(&[
+        "art",
+        "add",
+        p,
+        "path",
+        "--page",
+        "1",
+        "--subpaths",
+        &ring.to_string(),
+        "--at",
+        "20mm,20mm",
+        "--fill",
+        "#336699",
+        "--fill-rule",
+        "evenodd",
+        "--name",
+        "Lens",
+    ]);
+    assert!(
+        added[0].contains("path “Lens” at 20,20 mm nodes 2 closed "),
+        "{added:?}"
+    );
+
+    // Invalid input fails and leaves the package as it was.
+    let project = || std::fs::read(package.join("project.json")).unwrap();
+    let before = project();
+    for args in [
+        vec!["art", "add", p, "path", "--page", "1", "--svg-d", "M10 10"],
+        vec![
+            "art",
+            "add",
+            p,
+            "path",
+            "--page",
+            "1",
+            "--svg-d",
+            "M0 0 A5 5 0 0 1 10 0",
+        ],
+        vec!["art", "add", p, "path", "--page", "1", "--subpaths", "[]"],
+        vec!["art", "add", p, "path", "--page", "1"],
+        vec!["art", "set", p, &id, "--svg-d", "M0 0 L1"],
+        vec!["art", "set", p, &id, "--size", "1,1"],
+    ] {
+        let out = run(&args);
+        assert!(!out.status.success(), "{args:?}");
+        assert!(!String::from_utf8_lossy(&out.stderr).is_empty(), "{args:?}");
+    }
+    assert_eq!(project(), before, "nothing was written");
+
+    // Replacing the nodes is saved; the same nodes again are not. (The CLI
+    // has no undo command: the exact undo of a node replacement is checked
+    // in carto-session and carto-ffi.)
+    let set = carto(&["art", "set", p, &id, "--svg-d", "M0 0 L10 0 L10 10 Z"]);
+    assert!(set[0].starts_with("nodes replaced 1.1 "), "{set:?}");
+    assert!(
+        set[0].contains("nodes 3 closed bounds 0,0–3.53,3.53 mm"),
+        "{set:?}"
+    );
+    let again = carto(&["art", "set", p, &id, "--svg-d", "M0 0 L10 0 L10 10 Z"]);
+    assert!(again[0].starts_with("unchanged "), "{again:?}");
+    let text = carto(&["art", "get", p, &id]);
+    assert_eq!(text[1], "svg-d M0 0 L10 0 L10 10 Z");
+}

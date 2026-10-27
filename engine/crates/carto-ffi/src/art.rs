@@ -4,7 +4,7 @@
 //! Swift decodes it with Codable types and composes no text of its own.
 //! The Layout workspace (#841) reads and edits pages through these.
 
-use carto_session::{ArtPatch, PagePatch, PageSpec, RectSpec, SessionError};
+use carto_session::{ArtPatch, PagePatch, PageSpec, PathNodes, PathSpec, RectSpec, SessionError};
 
 use crate::{Engine, EngineError};
 
@@ -69,6 +69,32 @@ impl Engine {
     pub fn art_add_rect(&self, page_id: String, spec_json: String) -> Result<String, EngineError> {
         let spec = from_json!(spec_json, RectSpec)?;
         to_json!(self.with(|s| s.add_rect(&page_id, spec))?)
+    }
+
+    /// Put a Bézier path from a `PathSpec` JSON object (nodes as `subpaths`
+    /// or SVG path data as `svg_d`) on a page, as one undo step; its
+    /// `ArtRecord` as JSON (#842).
+    pub fn art_add_path(&self, page_id: String, spec_json: String) -> Result<String, EngineError> {
+        let spec = from_json!(spec_json, PathSpec)?;
+        to_json!(self.with(|s| s.add_path(&page_id, spec))?)
+    }
+
+    /// One path's `PathRecord` as JSON: its record, SVG path data, local
+    /// bounds and node count (#842).
+    pub fn art_path_get(&self, art_id: String) -> Result<String, EngineError> {
+        to_json!(self.with(|s| s.path_get(&art_id))?)
+    }
+
+    /// Replace a path's nodes from a `PathNodes` JSON object, as one undo
+    /// step; `false` when nothing changes. Refused for a locked node and a
+    /// node that is not a path (#842).
+    pub fn art_path_set_nodes(
+        &self,
+        art_id: String,
+        nodes_json: String,
+    ) -> Result<bool, EngineError> {
+        let nodes = from_json!(nodes_json, PathNodes)?;
+        self.with(|s| s.set_path_nodes(&art_id, nodes))
     }
 
     /// Edit a node from an `ArtPatch` JSON object (`"fill": null` removes
@@ -182,5 +208,56 @@ mod tests {
                 .iter()
                 .all(|e| e.document == [ChangeFacet::Page] && e.layers.is_empty())
         );
+    }
+
+    #[test]
+    fn paths_round_trip_engine_json_and_undo_exactly() {
+        let engine = Engine::new();
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"size_pt": [595.0, 842.0]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let page_id = page["id"].as_str().unwrap().to_string();
+        let record: Value = serde_json::from_str(
+            &engine
+                .art_add_path(
+                    page_id.clone(),
+                    json!({"svg_d": "M10 10 C40 0 60 40 90 10", "stroke": "#000"}).to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let art = record["node"]["id"].as_str().unwrap().to_string();
+        assert_eq!(record["node"]["kind"]["type"], "path");
+        let path: Value = serde_json::from_str(&engine.art_path_get(art.clone()).unwrap()).unwrap();
+        assert_eq!(path["svg_d"], "M10 10 C40 0 60 40 90 10");
+        assert_eq!(path["node"], record["node"]);
+        let before = engine.art_get(art.clone()).unwrap();
+        assert!(
+            engine
+                .art_path_set_nodes(
+                    art.clone(),
+                    json!({"svg_d": "M0 0 L5 5 L0 5 Z"}).to_string()
+                )
+                .unwrap()
+        );
+        assert_ne!(engine.art_get(art.clone()).unwrap(), before);
+        engine.undo().unwrap();
+        assert_eq!(
+            engine.art_get(art.clone()).unwrap(),
+            before,
+            "undo restores the nodes"
+        );
+        // Bad nodes and malformed JSON are errors, not panics or changes.
+        assert!(
+            engine
+                .art_path_set_nodes(art.clone(), json!({"svg_d": "M0 0"}).to_string())
+                .is_err()
+        );
+        assert!(engine.art_path_set_nodes(art.clone(), "{".into()).is_err());
+        assert!(engine.art_add_path(page_id, json!({}).to_string()).is_err());
+        assert_eq!(engine.art_get(art).unwrap(), before);
     }
 }

@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
 use crate::art::{
-    ArtError, ArtField, ArtId, ArtKind, ArtNode, Guide, MAX_ITEMS_PER_PAGE, Page, PageId, Paint,
-    Stroke, validate_pages,
+    ArtError, ArtField, ArtId, ArtKind, ArtNode, FillRule, Guide, MAX_ITEMS_PER_PAGE, Page, PageId,
+    Paint, Stroke, Subpath, validate_pages,
 };
 use crate::project::Project;
 use crate::style::Color;
@@ -109,12 +109,19 @@ pub struct ArtPatch {
     /// A rectangle's corner radius, in points.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corner_pt: Option<f64>,
+    /// A path's subpaths, replacing every node (#842).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subpaths: Option<Vec<Subpath>>,
+    /// A path's fill rule (#842).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_rule: Option<FillRule>,
 }
 
 impl ArtPatch {
     /// `node` with the patch applied, checked ([`ArtNode::validate`]). A
-    /// stroke width without a stroke, and a size or corner for a kind that
-    /// has none, are refused.
+    /// stroke width without a stroke, and a field of another kind (a size
+    /// or corner for a path, subpaths or a fill rule for a rectangle), are
+    /// refused with that field.
     pub fn apply_to(&self, node: &ArtNode) -> Result<ArtNode, ArtError> {
         let mut next = node.clone();
         if let Some(name) = &self.name {
@@ -152,13 +159,47 @@ impl ArtPatch {
             stroke = Some(Stroke::solid(current.paint().color(), width));
         }
         next.appearance = appearance.with_stroke(stroke);
+        let not_for = |field: ArtField| {
+            Err(ArtError::new(
+                field,
+                format!(
+                    "artwork “{}” is a {}, which has no {}",
+                    node.name,
+                    node.kind.noun(),
+                    field.name()
+                ),
+            ))
+        };
         match &mut next.kind {
             ArtKind::Rect { w, h, corner } => {
+                if self.subpaths.is_some() {
+                    return not_for(ArtField::Subpaths);
+                }
+                if self.fill_rule.is_some() {
+                    return not_for(ArtField::FillRule);
+                }
                 if let Some([new_w, new_h]) = self.size_pt {
                     (*w, *h) = (new_w, new_h);
                 }
                 if let Some(c) = self.corner_pt {
                     *corner = c;
+                }
+            }
+            ArtKind::Path {
+                subpaths,
+                fill_rule,
+            } => {
+                if self.size_pt.is_some() {
+                    return not_for(ArtField::SizePt);
+                }
+                if self.corner_pt.is_some() {
+                    return not_for(ArtField::CornerPt);
+                }
+                if let Some(new) = &self.subpaths {
+                    subpaths.clone_from(new);
+                }
+                if let Some(rule) = self.fill_rule {
+                    *fill_rule = rule;
                 }
             }
         }
@@ -737,6 +778,8 @@ mod tests {
             stroke_width_pt: Some(2.0),
             size_pt: Some([7.0, 8.0]),
             corner_pt: Some(1.5),
+            subpaths: None,
+            fill_rule: None,
         };
         let mut edit = SetArt::new(a, patch.clone());
         edit.apply(&mut p.clone()).unwrap();
@@ -836,5 +879,119 @@ mod tests {
             node.appearance.stroke().unwrap().width_pt(),
             DEFAULT_STROKE_WIDTH_PT
         );
+    }
+
+    /// A path is added, its nodes replaced and its fill rule changed as one
+    /// exact step each (#842); undo restores the previous nodes exactly,
+    /// and a refused patch changes nothing.
+    #[test]
+    fn path_commands_replace_nodes_and_revert_exactly() {
+        use crate::art::path::parse_svg_d;
+        let (mut p, one, _, _, rect_id) = sample();
+        let mut node = ArtNode::new(
+            "Curve",
+            ArtKind::Path {
+                subpaths: parse_svg_d("M10 10 C40 0 60 40 90 10").unwrap(),
+                fill_rule: FillRule::Nonzero,
+            },
+        );
+        node.appearance = Appearance::none().with_stroke(Some(Stroke::solid(Color::BLACK, 1.0)));
+        let id = node.id;
+        let add = AddArt {
+            page: one,
+            node: node.clone(),
+            index: None,
+        };
+        assert_eq!(add.label(), "Add path “Curve”");
+        let after = round_trip(&mut p, Box::new(add));
+        assert_eq!(after.art(id), Some(&node));
+        let ring = parse_svg_d("M0 0 C0 -10 10 -10 10 0 C10 10 0 10 0 0 Z").unwrap();
+        let patch = ArtPatch {
+            subpaths: Some(ring.clone()),
+            fill_rule: Some(FillRule::Evenodd),
+            ..ArtPatch::default()
+        };
+        let before = p.clone();
+        let after = round_trip(&mut p, Box::new(SetArt::new(id, patch)));
+        assert_eq!(
+            after.art(id).unwrap().kind,
+            ArtKind::Path {
+                subpaths: ring,
+                fill_rule: FillRule::Evenodd
+            }
+        );
+        // round_trip leaves the edit applied; undo puts the old nodes back.
+        let mut h = History::new();
+        h.execute(
+            &mut p,
+            Box::new(SetArt::new(
+                id,
+                ArtPatch {
+                    name: Some("Again".into()),
+                    ..ArtPatch::default()
+                },
+            )),
+        )
+        .unwrap();
+        h.undo(&mut p).unwrap();
+        assert_eq!(p.art(id), after.art(id));
+        // Refused: an invalid node list, and fields of the other kind.
+        let refused = |p: &mut Project, target: ArtId, patch: ArtPatch, field: ArtField| {
+            let snapshot = p.clone();
+            let node = p.art(target).unwrap().clone();
+            assert_eq!(patch.apply_to(&node).unwrap_err().field, field);
+            assert!(SetArt::new(target, patch).apply(p).is_err());
+            assert_eq!(*p, snapshot, "nothing changed");
+        };
+        let one_node = vec![Subpath {
+            closed: false,
+            nodes: vec![crate::art::PathNode::corner(1, [0.0, 0.0])],
+        }];
+        refused(
+            &mut p,
+            id,
+            ArtPatch {
+                subpaths: Some(one_node),
+                ..ArtPatch::default()
+            },
+            ArtField::Subpaths,
+        );
+        refused(
+            &mut p,
+            id,
+            ArtPatch {
+                size_pt: Some([1.0, 1.0]),
+                ..ArtPatch::default()
+            },
+            ArtField::SizePt,
+        );
+        refused(
+            &mut p,
+            id,
+            ArtPatch {
+                corner_pt: Some(1.0),
+                ..ArtPatch::default()
+            },
+            ArtField::CornerPt,
+        );
+        refused(
+            &mut p,
+            rect_id,
+            ArtPatch {
+                subpaths: Some(parse_svg_d("M0 0 L1 1").unwrap()),
+                ..ArtPatch::default()
+            },
+            ArtField::Subpaths,
+        );
+        refused(
+            &mut p,
+            rect_id,
+            ArtPatch {
+                fill_rule: Some(FillRule::Evenodd),
+                ..ArtPatch::default()
+            },
+            ArtField::FillRule,
+        );
+        assert_ne!(before, p);
     }
 }

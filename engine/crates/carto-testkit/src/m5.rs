@@ -528,6 +528,7 @@ mod tests {
                 "page.malformed-negative-size",
                 "page.malformed-truncated",
                 "page.malformed-unknown-kind",
+                "page.paths-a4",
                 "recipe.two-frame-a2",
             ]
         );
