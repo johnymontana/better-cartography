@@ -1,0 +1,1 @@
+- Point text on pages: `carto art add text --page 1 --at 30mm,25mm --text 'Larkspur Range' --font Georgia --size 48pt` puts a title on a page, shaped by the map-label shaper; page exports write it as real SVG `<text>` and report a font that is not installed as a warning; `art.text.add/get/set` and `Engine.art_add_text` (#845).

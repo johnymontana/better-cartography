@@ -15,6 +15,9 @@ mod art_path;
 mod art_path_tests;
 #[cfg(test)]
 mod art_tests;
+mod art_text;
+#[cfg(test)]
+mod art_text_tests;
 mod catalog;
 mod catalog_compare;
 mod catalog_proposal;
@@ -82,4 +85,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art::HANDLERS,
     art_path::HANDLERS,
     page_export::HANDLERS,
+    art_text::HANDLERS,
 ];

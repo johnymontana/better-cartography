@@ -2638,6 +2638,110 @@ fn a4_page_with_an_open_and_a_closed_path_at_150_dpi() {
     golden::assert_png(&golden_dir(), "page-a4-paths-150dpi", &rgba, width, height);
 }
 
+/// #845's fixture page `page.text-a4`: the title "Larkspur Range" in
+/// Georgia 48 pt at (30, 25) mm and a centred two-line multilingual caption
+/// in Helvetica 18 pt, shaped by the label shaper under their node
+/// transforms and drawn at 150 dpi. Glyph ink is inside each text's ink
+/// box (`art_text::layout`) and the paper just outside it is blank.
+#[test]
+fn a4_page_with_a_point_text_title_at_150_dpi() {
+    use carto_core::art::Page;
+    use carto_render::art_text;
+    use carto_render::page::{PageCompileOptions, compile_page, output_size};
+    let (_, bytes) = carto_testkit::m5::read("page.text-a4");
+    let page: Page = serde_json::from_slice(&bytes).unwrap();
+    for node in &page.items {
+        let layout = art_text::layout(node).unwrap();
+        if layout.substituted {
+            eprintln!(
+                "skipped a4_page_with_a_point_text_title_at_150_dpi: {} is not installed",
+                layout.requested_family
+            );
+            return;
+        }
+    }
+    let mut project = Project::new("Text");
+    let id = page.id;
+    project.pages.push(page);
+    let dl = compile_page(&project, None, id, &PageCompileOptions::default()).unwrap();
+    assert!(dl.warnings.is_empty(), "{:?}", dl.warnings);
+    let [w, h] = output_size(project.page(id).unwrap(), false);
+    let scale = 150.0 / 72.0;
+    let (width, height) = ((w * scale).round() as u32, (h * scale).round() as u32);
+    let mut rgba = Vec::new();
+    carto_render::render_tiled(
+        &dl,
+        scale,
+        (width, height),
+        Some(Color::WHITE),
+        carto_render::DEFAULT_TILE,
+        &mut |strip| {
+            rgba.extend_from_slice(&strip.rgba);
+            Ok(true)
+        },
+    )
+    .unwrap();
+    let pixel = |x: usize, y: usize| {
+        let i = (y * width as usize + x) * 4;
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    };
+    let page = project.page(id).unwrap();
+    for node in &page.items {
+        let [x0, y0, x1, y1] = art_text::layout(node).unwrap().ink_bounds_pt.unwrap();
+        let px = |v: f64| (v * scale).floor() as usize;
+        // Some pixel inside the ink box is inked, darker than mid grey.
+        let inked = (px(y0)..=px(y1))
+            .flat_map(|y| (px(x0)..=px(x1)).map(move |x| (x, y)))
+            .filter(|&(x, y)| pixel(x, y)[0] < 0x80)
+            .count();
+        assert!(inked > 100, "{}: {inked} inked pixels", node.name);
+        // A frame 2 pt outside the ink box is paper all round.
+        let (l, t, r, b) = (px(x0 - 2.0), px(y0 - 2.0), px(x1 + 2.0), px(y1 + 2.0));
+        for x in l..=r {
+            assert_eq!(
+                pixel(x, t),
+                [0xff; 3],
+                "{} above its ink at x {x}",
+                node.name
+            );
+            assert_eq!(
+                pixel(x, b),
+                [0xff; 3],
+                "{} below its ink at x {x}",
+                node.name
+            );
+        }
+        for y in t..=b {
+            assert_eq!(
+                pixel(l, y),
+                [0xff; 3],
+                "{} left of its ink at y {y}",
+                node.name
+            );
+            assert_eq!(
+                pixel(r, y),
+                [0xff; 3],
+                "{} right of its ink at y {y}",
+                node.name
+            );
+        }
+    }
+    // The title is coloured by its fill, #1a2b3c: its darkest pixel.
+    let title = art_text::layout(&page.items[0])
+        .unwrap()
+        .ink_bounds_pt
+        .unwrap();
+    let darkest = ((title[1] * scale) as usize..(title[3] * scale) as usize)
+        .flat_map(|y| {
+            ((title[0] * scale) as usize..(title[2] * scale) as usize).map(move |x| (x, y))
+        })
+        .map(|(x, y)| pixel(x, y))
+        .min_by_key(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]))
+        .unwrap();
+    assert_eq!(darkest, [0x1a, 0x2b, 0x3c]);
+    golden::assert_png(&golden_dir(), "page-a4-title-150dpi", &rgba, width, height);
+}
+
 /// The canvas (#841) draws pages with the Metal backend: a page with a
 /// turned, scaled rectangle (`Group::transform`) matches the CPU raster.
 #[cfg(feature = "offscreen")]

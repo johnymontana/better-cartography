@@ -53,5 +53,6 @@ tolerances, the analytic values recomputed in Rust).
 | `page.malformed-duplicate-art-id` | `pages/malformed-duplicate-art-id.json` | Two rectangles sharing one id. | refused at `/items/1/id` |
 | `page.malformed-unknown-kind` | `pages/malformed-unknown-kind.json` | An item of the unknown kind `hexagon`. | refused at `/items/0/kind/type` |
 | `page.paths-a4` | `pages/paths-a4.json` | An A4 page with two path items (#842): the open S-curve and the closed ring of `geometry.analytic-shapes` as Bézier nodes, translated to the same page positions. | loads; each item's page bounds are the analytic shape's |
+| `page.text-a4` | `pages/text-a4.json` | An A4 page with two point-text items (#845): the title “Larkspur Range” in Georgia 48 pt anchored at (30, 25) mm, and a two-line caption centred at (105, 120) mm in Helvetica 18 pt with Latin (a decomposed A + U+030A), Greek (combining U+0313 U+0301) and Japanese. | loads; content code points unnormalized, anchors on the page |
 | `page.malformed-truncated` | `pages/malformed-truncated.json` | The first half of the blank A4 bytes. | refused: invalid JSON |
 | | `manifest.json` | Id, path, recipe, licence, size, sha256, inputs and expected result of each fixture, and the frozen tolerances. | |

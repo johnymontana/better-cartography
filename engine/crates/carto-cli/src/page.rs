@@ -75,7 +75,9 @@ pub(crate) enum PageAction {
     /// round(size × dpi / 72) pixels with the DPI in pHYs, or an SVG whose
     /// viewBox is in points and whose width and height are in mm (or pt).
     /// Prints `wrote <path> (<W>×<H> px at <dpi> dpi, <w>×<h> mm)`, or
-    /// `(<w>×<h> mm)` for an SVG. Nothing is written when it fails.
+    /// `(<w>×<h> mm)` for an SVG, then `warning: <text>` on stderr for
+    /// each thing drawn other than as asked (a font that is not installed,
+    /// set in the fallback face). Nothing is written when it fails.
     Export {
         package: PathBuf,
         /// A 1-based page number or a page id.
@@ -362,6 +364,9 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
                 Started::New(done) => done,
                 Started::Existing(record) => return crate::jobs::existing_export(&record),
             };
+            for warning in &done.warnings {
+                eprintln!("warning: {warning}");
+            }
             if json {
                 println!("{}", serde_json::to_string(&done)?);
             } else {

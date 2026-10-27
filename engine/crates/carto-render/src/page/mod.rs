@@ -11,6 +11,10 @@
 //! node's transform ([`Group::transform`]) and the items its kind converts
 //! itself to ([`ArtKind::to_items`](carto_core::art::ArtKind::to_items)),
 //! bottom first. Hidden nodes and nodes that paint nothing are left out.
+//!
+//! The list's warnings name what was drawn differently from what was asked:
+//! text whose font is not installed and is set in the fallback face instead
+//! (#845, [`crate::art_text::substitution_warning`]).
 
 use std::fmt;
 
@@ -101,10 +105,11 @@ pub fn compile_page(
             root.push(Item::Group(group));
         }
     }
-    Ok(DisplayList {
-        root,
-        warnings: Vec::new(),
-    })
+    // Point text (#845): a substituted font is reported, never silent.
+    let warnings = (page.items.iter().filter(|n| n.visible))
+        .filter_map(crate::art_text::substitution_warning)
+        .collect();
+    Ok(DisplayList { root, warnings })
 }
 
 /// The group of one node: its items under its transform; `None` when it

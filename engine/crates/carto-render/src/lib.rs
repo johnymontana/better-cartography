@@ -3,6 +3,7 @@
 //! draws the interactive canvas; M1 adds the structured SVG writer, and the
 //! PDF writer follows.
 
+pub mod art_text;
 pub mod cache;
 pub mod geometry;
 mod hatch;

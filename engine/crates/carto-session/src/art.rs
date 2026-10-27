@@ -21,6 +21,11 @@ use crate::{Session, SessionError};
 // Bézier paths (#842).
 mod path;
 pub use path::{PathNodes, PathRecord, PathSpec};
+// Point text (#845).
+mod text;
+pub use text::{
+    DEFAULT_TEXT_FILL, TextAlign, TextLayout, TextLine, TextPatch, TextRecord, TextSpec,
+};
 
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
@@ -97,17 +102,20 @@ pub struct ArtRecord {
     pub node: ArtNode,
     /// `[min_x, min_y, max_x, max_y]` of the node's geometry on the page,
     /// through its transform, in points: exact (a path's curve extremes,
-    /// not its control points), without the stroke's width (#842).
+    /// not its control points), without the stroke's width (#842). A
+    /// text's is the box the label shaper sets its glyphs in (its layout's
+    /// `page_bounds_pt`, #845), its anchor when nothing is drawn.
     pub bounds_pt: [f64; 4],
 }
 
 impl ArtRecord {
     fn new(page_id: PageId, page_index: usize, index: usize, node: &ArtNode) -> ArtRecord {
+        let shaped = carto_render::art_text::layout(node).and_then(|l| l.page_bounds_pt);
         ArtRecord {
             page_id,
             page_index,
             index,
-            bounds_pt: node.page_bounds(),
+            bounds_pt: shaped.unwrap_or_else(|| node.page_bounds()),
             node: node.clone(),
         }
     }
@@ -147,6 +155,9 @@ struct ArtSchemas {
     path_record: PathRecord,
     page_export: crate::PageExport,
     page_scene: crate::PageScene,
+    text_spec: TextSpec,
+    text_patch: TextPatch,
+    text_record: TextRecord,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -154,7 +165,8 @@ struct ArtSchemas {
 /// `--json` and the FFI's JSON strings use: `PageSpec`, `PageSummary`,
 /// `PagePatch`, `RectSpec`, `ArtPatch`, `ArtRecord`, `ColorOrNone`,
 /// `PathSpec`, `PathNodes`, `PathRecord`, `export.page.run`'s
-/// `PageExport` (#840) and the Layout canvas's `PageScene` (#843).
+/// `PageExport` (#840), the Layout canvas's `PageScene` (#843), and
+/// `TextSpec`, `TextPatch` and `TextRecord` (#845).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -178,10 +190,10 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 
 /// A refused page or artwork value at the argument that holds it: `/<field>`
 /// under `prefix` (`""` for top-level arguments, `"/patch"` for
-/// `page.setup.set`'s), except that a new rectangle's or path's translation
-/// is its `/at_pt` (prefix `"/rect"` or `"/path"`).
+/// `page.setup.set`'s), except that a new rectangle's, path's or text's
+/// translation is its `/at_pt` (prefix `"/rect"`, `"/path"` or `"/text"`).
 fn refused(prefix: &str, error: ArtError) -> SessionError {
-    let new_node = matches!(prefix, "/rect" | "/path");
+    let new_node = matches!(prefix, "/rect" | "/path" | "/text");
     let field = match error.field {
         ArtField::Transform if new_node => "at_pt",
         field => field.name(),
@@ -437,6 +449,8 @@ impl Session {
         if next == *node {
             return Ok(false);
         }
+        // A text's glyphs, through a new transform or font, stay in bounds.
+        text::check_shaped_reach(&next, "/transform")?;
         self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
         Ok(true)
     }

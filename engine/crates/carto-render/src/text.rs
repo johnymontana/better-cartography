@@ -324,6 +324,29 @@ pub(crate) fn measure(t: &TextItem) -> Option<[f32; 4]> {
     extent.filter(|e| e.iter().all(|v| v.is_finite()))
 }
 
+/// The ink box of `t`: the tight bounds of its glyphs' outlines as
+/// [`glyph_paths`] places them (straight or on its path, at `t.origin`),
+/// `[min_x, min_y, max_x, max_y]` in output units, halo not included;
+/// `None` when no glyph has an outline. What the raster backend inks, to
+/// its anti-aliasing (#845).
+pub(crate) fn ink_bounds(t: &TextItem) -> Option<[f32; 4]> {
+    let mut extent: Option<[f32; 4]> = None;
+    for path in glyph_paths(t) {
+        let r = path.compute_tight_bounds();
+        let g = [r.left, r.top, r.right, r.bottom];
+        extent = Some(match extent {
+            None => g,
+            Some(e) => [
+                e[0].min(g[0]),
+                e[1].min(g[1]),
+                e[2].max(g[2]),
+                e[3].max(g[3]),
+            ],
+        });
+    }
+    extent.filter(|e| e.iter().all(|v| v.is_finite()))
+}
+
 /// Every glyph of `t` as drawn, straight or along its path: its advance
 /// times the font's ascent to descent, as four corners in output
 /// coordinates (clockwise from the top left of the glyph). The halo is not

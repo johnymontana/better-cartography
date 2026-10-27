@@ -160,7 +160,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Edit one artwork node: name, visibility, raw transform, fill and stroke (null removes them), stroke width, a rectangle's size and corner radius, and a path's fill rule (art.path.set_nodes replaces its nodes). Unchanged when nothing changes; refused while the node is locked.",
+        summary: "Edit one artwork node: name, visibility, raw transform, fill and stroke (null removes them), stroke width, a rectangle's size and corner radius, and a path's fill rule (art.path.set_nodes replaces its nodes; art.text.set edits a text's content and font). A text takes a fill and no stroke. Unchanged when nothing changes; refused while the node is locked.",
         arguments: &[
             ART,
             opt(

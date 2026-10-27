@@ -39,6 +39,15 @@
     },
     "page_scene": {
       "$ref": "#/$defs/PageScene"
+    },
+    "text_spec": {
+      "$ref": "#/$defs/TextSpec"
+    },
+    "text_patch": {
+      "$ref": "#/$defs/TextPatch"
+    },
+    "text_record": {
+      "$ref": "#/$defs/TextRecord"
     }
   },
   "required": [
@@ -53,7 +62,10 @@
     "path_nodes",
     "path_record",
     "page_export",
-    "page_scene"
+    "page_scene",
+    "text_spec",
+    "text_patch",
+    "text_record"
   ],
   "$defs": {
     "PageSpec": {
@@ -464,6 +476,43 @@
               "type": "null"
             }
           ]
+        },
+        "content": {
+          "description": "A text's content, replacing all of it, byte for byte (#845).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "font": {
+          "description": "A text's font: the fields given replace the font's own (#845).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "align": {
+          "description": "A text's alignment (#845).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tracking_pt": {
+          "description": "A text's tracking, in points (#845).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "additionalProperties": false
@@ -582,6 +631,52 @@
         }
       ]
     },
+    "FontPatch": {
+      "description": "A change to a text's font; absent fields are left as they are.",
+      "type": "object",
+      "properties": {
+        "family": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "description": "The em, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "description": "CSS weight, 1–1000.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "TextAlign": {
+      "description": "Which end of each line sits at the anchor.",
+      "type": "string",
+      "enum": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
     "ArtRecord": {
       "description": "One artwork node and where it is, as `art.tree.list` and `art.node.get`\nreport it.",
       "type": "object",
@@ -605,7 +700,7 @@
           "$ref": "#/$defs/ArtNode"
         },
         "bounds_pt": {
-          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842).",
+          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn.",
           "type": "array",
           "items": {
             "type": "number",
@@ -799,7 +894,85 @@
             "type",
             "subpaths"
           ]
+        },
+        {
+          "description": "Point text: `content` set in `font` at `anchor` on its first\nbaseline, `align` saying which end of each line is there ([`text`]).\nFilled with the node's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "font": {
+              "$ref": "#/$defs/FontSpec"
+            },
+            "align": {
+              "$ref": "#/$defs/TextAlign",
+              "default": "left"
+            },
+            "tracking_pt": {
+              "description": "Extra advance after each character, in points.",
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "anchor": {
+              "description": "`[x, y]` in the node's own space.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": [
+                0.0,
+                0.0
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "content",
+            "font"
+          ]
         }
+      ]
+    },
+    "FontSpec": {
+      "description": "The requested face and size of a text node.",
+      "type": "object",
+      "properties": {
+        "family": {
+          "description": "The family as the system knows it (\"Georgia\", \"Avenir Next\"), as\nrequested: kept when it is not installed.",
+          "type": "string"
+        },
+        "size_pt": {
+          "description": "The em, in points: more than 0 and at most `MAX_ART_EXTENT_PT`.",
+          "type": "number",
+          "format": "double"
+        },
+        "weight": {
+          "description": "CSS weight, 1–1000: 400 regular, 700 bold; the nearest installed\nface is used.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 400
+        },
+        "italic": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "size_pt"
       ]
     },
     "ColorOrNone": {
@@ -970,7 +1143,7 @@
           "$ref": "#/$defs/ArtNode"
         },
         "bounds_pt": {
-          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842).",
+          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn.",
           "type": "array",
           "items": {
             "type": "number",
@@ -1081,6 +1254,13 @@
           ],
           "format": "uint32",
           "minimum": 0
+        },
+        "warnings": {
+          "description": "What was drawn other than as asked, from the compiled page: a text\nwhose font is not installed, set in the fallback face (#845). Empty\nwhen everything was drawn as asked.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -1090,7 +1270,8 @@
         "file",
         "size_pt",
         "size_mm",
-        "include_bleed"
+        "include_bleed",
+        "warnings"
       ]
     },
     "PageExportFormat": {
@@ -1149,6 +1330,268 @@
         "size_pt",
         "item_count",
         "path_count"
+      ]
+    },
+    "TextSpec": {
+      "description": "A new point text: where its anchor goes on the page, its content and\nfont, and optionally its name, alignment, tracking, fill and position\namong the page's items.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The content's first 40 characters when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "at_pt": {
+          "description": "`[x, y]` on the page of the anchor (the first line's baseline at the\naligned end), in points: the transform's translation, the kind's own\nanchor staying at `[0, 0]`.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "content": {
+          "description": "Any UTF-8 text, kept byte for byte; `\\n` breaks a line.",
+          "type": "string"
+        },
+        "font": {
+          "$ref": "#/$defs/FontSpec"
+        },
+        "align": {
+          "description": "`left` when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "description": "Extra advance after each character, in points; 0 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "fill": {
+          "description": "The glyphs' colour; black when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the page's items (bottom first); on top\nwhen absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at_pt",
+        "content",
+        "font"
+      ]
+    },
+    "TextPatch": {
+      "description": "A change to a text's own fields; absent fields are left as they are.\nName, visibility, transform and fill are `art.node.set`'s.",
+      "type": "object",
+      "properties": {
+        "content": {
+          "description": "Replaces all of the content, byte for byte.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "font": {
+          "description": "The font fields given replace the font's own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPatch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "TextRecord": {
+      "description": "A text node as `art.text.get` reports it: its record and its layout by\nthe label shaper.",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "page_index": {
+          "description": "Zero-based position of its page among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "Zero-based position among its page's items, bottom first.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "node": {
+          "$ref": "#/$defs/ArtNode"
+        },
+        "bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "layout": {
+          "$ref": "#/$defs/TextLayout"
+        }
+      },
+      "required": [
+        "page_id",
+        "page_index",
+        "index",
+        "node",
+        "bounds_pt",
+        "layout"
+      ]
+    },
+    "TextLayout": {
+      "description": "A text node laid out by the shared shaper.",
+      "type": "object",
+      "properties": {
+        "requested_family": {
+          "description": "The family the node asks for.",
+          "type": "string"
+        },
+        "resolved_family": {
+          "description": "The family the glyphs are set in: the requested one when it is\ninstalled, otherwise the system's fallback face. `None` when no face\ncould be found at all.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "substituted": {
+          "description": "Whether the text is set in another family than the one requested.",
+          "type": "boolean"
+        },
+        "lines": {
+          "description": "The lines, top to bottom; a blank line is an empty string.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextLine"
+          }
+        },
+        "local_bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the glyphs' box in the node's own\nspace, in points; `None` when nothing is drawn.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "page_bounds_pt": {
+          "description": "The same box through the node's transform, on the page.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "ink_bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the ink, the glyph outlines' tight\nbounds, through the node's transform, on the page: what a PNG export\ninks, to its anti-aliasing. `None` when no glyph has an outline.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "requested_family",
+        "substituted",
+        "lines"
+      ]
+    },
+    "TextLine": {
+      "description": "One line of a text node as laid out.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "description": "The line without its break and trailing whitespace.",
+          "type": "string"
+        },
+        "baseline_y_pt": {
+          "description": "The line's baseline in the node's own space, y down: the anchor's y\nfor the first line.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "text",
+        "baseline_y_pt"
       ]
     }
   }

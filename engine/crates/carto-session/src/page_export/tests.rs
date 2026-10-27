@@ -533,3 +533,180 @@ fn formats_come_from_the_extension() {
     assert_eq!(PageExportFormat::from_path(Path::new("b.pdf")), None);
     assert_eq!(PageExportFormat::from_path(Path::new("b")), None);
 }
+
+/// A session with an A4 page holding #845's title, "Larkspur Range" in
+/// `family` 48 pt at (30 mm, 25 mm), filled #1a2b3c: (session, page, art).
+fn a4_with_title(family: &str) -> (Session, String, String) {
+    let mut s = Session::new("Title");
+    let page = s
+        .add_page(PageSpec {
+            name: None,
+            size_pt: PageSize::A4.size_pt(false),
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    let art = s
+        .add_text(
+            &page,
+            crate::TextSpec {
+                name: Some("Title".into()),
+                at_pt: [30.0 * PT_PER_MM, 25.0 * PT_PER_MM],
+                content: "Larkspur Range".into(),
+                font: carto_core::art::FontSpec::new(family, 48.0),
+                align: None,
+                tracking_pt: None,
+                fill: Some(Color::rgb(0x1a, 0x2b, 0x3c)),
+                index: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    (s, page, art)
+}
+
+/// The ink's edges `[left, top, right, bottom]` in page points, measured in
+/// `image` to a fraction of a pixel: the outermost row (column) with ink,
+/// less the part of it the ink leaves uncovered at its most covered pixel.
+/// Exact for a straight edge along the axis, which a serif's foot and side
+/// are; the coverage is from the green channel against #1a2b3c's 0x2b.
+fn measured_ink_pt(image: &Decoded, dpi: f64) -> [f64; 4] {
+    let ink = |x: u32, y: u32| {
+        let g = f64::from(image.rgba[((y * image.width + x) * 4 + 1) as usize]);
+        ((255.0 - g) / (255.0 - 43.0)).clamp(0.0, 1.0)
+    };
+    let column = |x: u32| (0..image.height).map(|y| ink(x, y)).fold(0.0, f64::max);
+    let row = |y: u32| (0..image.width).map(|x| ink(x, y)).fold(0.0, f64::max);
+    fn first(range: impl Iterator<Item = u32>, f: impl Fn(u32) -> f64) -> (u32, f64) {
+        let mut range = range;
+        range
+            .find_map(|i| Some((i, f(i))).filter(|(_, c)| *c > 0.0))
+            .expect("some ink")
+    }
+    let (l, cl) = first(0..image.width, column);
+    let (r, cr) = first((0..image.width).rev(), column);
+    let (t, ct) = first(0..image.height, row);
+    let (b, cb) = first((0..image.height).rev(), row);
+    let px_per_pt = dpi / 72.0;
+    [
+        f64::from(l) + 1.0 - cl,
+        f64::from(t) + 1.0 - ct,
+        f64::from(r) + cr,
+        f64::from(b) + cb,
+    ]
+    .map(|v| v / px_per_pt)
+}
+
+/// #845's acceptance on the session: the title exported to PNG inks
+/// exactly the box the label shaper lays it out in (the canvas draws the
+/// same layout), within 0.1 pt, and the SVG carries it as a real `<text>`
+/// element at its anchor, in its font and fill.
+#[test]
+fn a_point_text_title_exports_as_real_text_at_its_shaped_metrics() {
+    let (s, page, art) = a4_with_title("Georgia");
+    let layout = s.text_get(&art).unwrap().layout;
+    if layout.substituted {
+        eprintln!("skipped: Georgia is not installed");
+        return;
+    }
+    let expected = layout.ink_bounds_pt.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.png");
+    let dpi = 600.0;
+    let done = export(&s, &page, &path, &png(PageExportFormat::Png, dpi));
+    assert!(done.warnings.is_empty(), "{:?}", done.warnings);
+    let measured = measured_ink_pt(&decode(&path), dpi);
+    for (edge, i) in [("left", 0), ("top", 1), ("right", 2), ("bottom", 3)] {
+        let off = (measured[i] - expected[i]).abs();
+        assert!(
+            off <= 0.1,
+            "the title's {edge} ink edge is {off:.3} pt from the layout's: {measured:?} against \
+             {expected:?}"
+        );
+    }
+
+    let path = dir.path().join("t.svg");
+    let done = export(&s, &page, &path, &png(PageExportFormat::Svg, 150.0));
+    assert!(done.warnings.is_empty(), "{:?}", done.warnings);
+    let svg = std::fs::read_to_string(&path).unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let g = doc
+        .descendants()
+        .find(|n| n.attribute("data-name") == Some("Title"))
+        .unwrap_or_else(|| panic!("the title's group in {svg}"));
+    assert_eq!(
+        g.attribute("transform"),
+        Some("matrix(1 0 0 1 85.0394 70.8661)")
+    );
+    let text = g
+        .descendants()
+        .find(|n| n.has_tag_name("text"))
+        .unwrap_or_else(|| panic!("a <text> in {svg}"));
+    assert_eq!(text.text(), Some("Larkspur Range"));
+    assert_eq!(
+        (text.attribute("x"), text.attribute("y")),
+        (Some("0"), Some("0"))
+    );
+    assert_eq!(text.attribute("font-family"), Some("'Georgia'"));
+    assert_eq!(text.attribute("font-size"), Some("48"));
+    assert_eq!(text.attribute("fill"), Some("#1a2b3c"));
+    assert!(
+        !g.descendants().any(|n| n.has_tag_name("path")),
+        "not outlined"
+    );
+}
+
+/// Multilingual content reaches the SVG unnormalized, a line a `<tspan>`;
+/// a family that is not installed is set in the fallback face, which the
+/// PNG and the SVG both use, and the export says so in its warnings.
+#[test]
+fn multilingual_text_and_a_substituted_font_export_truthfully() {
+    let content = "A\u{30A}lesund Ο\u{313}\u{301}λυμπος\n槍ヶ岳";
+    let (mut s, page, art) = a4_with_title("Aventa Next 4c1d");
+    s.set_text(
+        &art,
+        crate::TextPatch {
+            content: Some(content.into()),
+            ..crate::TextPatch::default()
+        },
+    )
+    .unwrap();
+    let layout = s.text_get(&art).unwrap().layout;
+    assert!(layout.substituted);
+    let fallback = layout.resolved_family.clone().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["m.png", "m.svg"] {
+        let path = dir.path().join(name);
+        let options = png(PageExportFormat::from_path(&path).unwrap(), 150.0);
+        let done = export(&s, &page, &path, &options);
+        let [warning] = done.warnings.as_slice() else {
+            panic!("{name}: {:?}", done.warnings);
+        };
+        assert!(
+            warning.contains("“Aventa Next 4c1d”, which is not installed")
+                && warning.contains(&format!("“{fallback}” instead")),
+            "{warning}"
+        );
+    }
+    let svg = std::fs::read_to_string(dir.path().join("m.svg")).unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let text = doc
+        .descendants()
+        .find(|n| n.has_tag_name("text"))
+        .unwrap_or_else(|| panic!("a <text> in {svg}"));
+    assert_eq!(
+        text.attribute("font-family"),
+        Some(format!("'{fallback}'").as_str())
+    );
+    let lines: Vec<&str> = text
+        .children()
+        .filter(|n| n.has_tag_name("tspan"))
+        .filter_map(|n| n.text())
+        .collect();
+    assert_eq!(lines, ["A\u{30A}lesund Ο\u{313}\u{301}λυμπος", "槍ヶ岳"]);
+}

@@ -39,6 +39,7 @@ pub(crate) use adapters::{
 };
 mod art;
 mod art_path;
+mod art_text;
 mod asset;
 mod catalog;
 mod catalog_compare;
@@ -559,6 +560,7 @@ pub fn manifest() -> &'static [Capability] {
             art::ROWS,
             art_path::ROWS,
             page_export::ROWS,
+            art_text::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

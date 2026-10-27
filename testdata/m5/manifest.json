@@ -263,6 +263,103 @@
       "recipe": "paths_a4(): an A4 page with two path items (#842): the open cubic S-curve (two corner nodes) translated to (300, 700) pt and a closed nonzero ring of two four-node symmetric subpaths (r 60 and 25 pt, opposite windings) translated to (140, 440) pt, the analytic shapes' positions",
       "sha256": "56fdc0bdabdfca452c95a56f584f15b9aa34b4dbe755964335b47802cd28e743"
     },
+    "page.text-a4": {
+      "bytes": 1764,
+      "expected": {
+        "bleed_pt": 0.0,
+        "item_count": 2,
+        "items": [
+          {
+            "align": "left",
+            "anchor_pt": [
+              85.03937007874016,
+              70.86614173228347
+            ],
+            "codepoints": [
+              76,
+              97,
+              114,
+              107,
+              115,
+              112,
+              117,
+              114,
+              32,
+              82,
+              97,
+              110,
+              103,
+              101
+            ],
+            "family": "Georgia",
+            "kind": "text",
+            "lines": 1,
+            "name": "Title",
+            "size_pt": 48.0
+          },
+          {
+            "align": "center",
+            "anchor_pt": [
+              297.6377952755906,
+              340.15748031496065
+            ],
+            "codepoints": [
+              65,
+              778,
+              108,
+              101,
+              115,
+              117,
+              110,
+              100,
+              32,
+              183,
+              32,
+              927,
+              787,
+              769,
+              955,
+              965,
+              956,
+              960,
+              959,
+              962,
+              10,
+              27085,
+              12534,
+              23731
+            ],
+            "family": "Helvetica",
+            "kind": "text",
+            "lines": 2,
+            "name": "Places",
+            "size_pt": 18.0
+          }
+        ],
+        "margins_pt": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "outcome": "loads",
+        "size_mm": [
+          210,
+          297
+        ],
+        "size_pt": [
+          595.2755905511812,
+          841.8897637795277
+        ],
+        "tolerance": "text_position"
+      },
+      "inputs": [],
+      "kind": "page",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "pages/text-a4.json",
+      "recipe": "text_a4(): an A4 page with two point-text items (#845): the title 'Larkspur Range' in Georgia 48 pt anchored at (30, 25) mm, left-aligned, and a two-line caption centred at (105, 120) mm in Helvetica 18 pt mixing Latin with a decomposed A + U+030A, Greek with combining U+0313 U+0301 and Japanese",
+      "sha256": "a9f4951cead4925cf7b9dafbf921ad7d9b64f036b957f74bae886931e60c7645"
+    },
     "recipe.two-frame-a2": {
       "bytes": 2035,
       "expected": {

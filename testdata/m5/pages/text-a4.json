@@ -1,0 +1,92 @@
+{
+  "bleed_pt": 0.0,
+  "guides": [],
+  "id": "0b5e1f0c-4a2d-4c6e-9f3a-5d1b2c3a4a07",
+  "items": [
+    {
+      "appearance": {
+        "fill": {
+          "color": "#1a2b3c",
+          "type": "solid"
+        },
+        "stroke": null
+      },
+      "id": "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e63",
+      "kind": {
+        "align": "left",
+        "anchor": [
+          0.0,
+          0.0
+        ],
+        "content": "Larkspur Range",
+        "font": {
+          "family": "Georgia",
+          "italic": false,
+          "size_pt": 48.0,
+          "weight": 400
+        },
+        "tracking_pt": 0.0,
+        "type": "text"
+      },
+      "locked": false,
+      "name": "Title",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        85.03937007874016,
+        70.86614173228347
+      ],
+      "visible": true
+    },
+    {
+      "appearance": {
+        "fill": {
+          "color": "#000000",
+          "type": "solid"
+        },
+        "stroke": null
+      },
+      "id": "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e64",
+      "kind": {
+        "align": "center",
+        "anchor": [
+          0.0,
+          0.0
+        ],
+        "content": "Ålesund · Ὄλυμπος\n槍ヶ岳",
+        "font": {
+          "family": "Helvetica",
+          "italic": false,
+          "size_pt": 18.0,
+          "weight": 400
+        },
+        "tracking_pt": 0.0,
+        "type": "text"
+      },
+      "locked": false,
+      "name": "Places",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        297.6377952755906,
+        340.15748031496065
+      ],
+      "visible": true
+    }
+  ],
+  "margins_pt": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "name": "Text",
+  "size_pt": [
+    595.2755905511812,
+    841.8897637795277
+  ]
+}

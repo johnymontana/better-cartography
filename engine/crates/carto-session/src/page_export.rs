@@ -114,6 +114,10 @@ pub struct PageExport {
     pub dpi: Option<f64>,
     pub width_px: Option<u32>,
     pub height_px: Option<u32>,
+    /// What was drawn other than as asked, from the compiled page: a text
+    /// whose font is not installed, set in the fallback face (#845). Empty
+    /// when everything was drawn as asked.
+    pub warnings: Vec<String>,
 }
 
 /// A page export ready to run: the page compiled into a display list, and
@@ -372,6 +376,7 @@ impl PageExportJob {
             dpi: png.then_some(self.options.dpi),
             width_px: self.pixels.map(|p| p.0),
             height_px: self.pixels.map(|p| p.1),
+            warnings: self.dl.warnings.clone(),
         }
     }
 
