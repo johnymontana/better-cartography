@@ -3,10 +3,10 @@
 //! `carto_core::art::path::to_items` into cubic display-list paths and drawn
 //! by the raster backend and the SVG writer.
 //!
-//! The page compiler and the IR's group transform are #840's; until they
-//! land this test places each node by its translation itself, mapping the
-//! nodes before the conversion, so it draws exactly the page points the
-//! fixture's manifest bounds describe. One pixel is one point: the 400 ×
+//! This test places each node by its translation itself, mapping the nodes
+//! before the conversion, so it draws exactly the page points the fixture's
+//! manifest bounds describe; the same page through #840's page compiler and
+//! group transform is `golden.rs`'s `page-a4-paths-150dpi`. One pixel is one point: the 400 ×
 //! 320 px canvas shows page points x 120–520, y 420–740.
 //!
 //! Rewrite the references with

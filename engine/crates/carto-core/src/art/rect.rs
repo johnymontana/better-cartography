@@ -1,6 +1,7 @@
 //! The rectangle kind: `(0, 0)–(w, h)` in the node's own space.
 
-use super::{ArtError, ArtField, MAX_ART_EXTENT_PT};
+use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT};
+use crate::display_list::{Item, LineCap, LineJoin, Path, PathItem, Stroke};
 
 /// Width, height and corner radius finite, 0 to [`MAX_ART_EXTENT_PT`]. A
 /// zero-sized rectangle is allowed (it draws nothing).
@@ -23,4 +24,108 @@ pub(super) fn validate(w: f64, h: f64, corner: f64) -> Result<(), ArtError> {
 
 pub(super) fn bounds(w: f64, h: f64) -> [f64; 4] {
     [0.0, 0.0, w, h]
+}
+
+/// The rectangle as one path item: `(0, 0)–(w, h)`, its corners rounded by
+/// `corner` (at most half the shorter side, as SVG's `rx` is) with the
+/// four-cubic quarter circles of `Path::circle`, filled and stroked as
+/// `appearance` says. The stroke is centred on the outline with miter joins
+/// and butt caps, SVG's defaults. Nothing when the rectangle has no area or
+/// nothing paints it.
+pub(super) fn to_items(w: f64, h: f64, corner: f64, appearance: &Appearance) -> Vec<Item> {
+    let fill = appearance.fill_paint().map(|p| p.color().into());
+    let stroke = appearance
+        .stroke()
+        .filter(|s| s.width_pt() > 0.0)
+        .map(|s| Stroke {
+            paint: s.paint().color().into(),
+            width: s.width_pt() as f32,
+            cap: LineCap::Butt,
+            join: LineJoin::Miter,
+            dash: None,
+        });
+    if w <= 0.0 || h <= 0.0 || (fill.is_none() && stroke.is_none()) {
+        return Vec::new();
+    }
+    vec![Item::Path(PathItem {
+        path: outline(w as f32, h as f32, corner.min(w.min(h) / 2.0) as f32),
+        fill,
+        stroke,
+        feature: None,
+    })]
+}
+
+/// Clockwise from the top-left corner (y down), closed.
+fn outline(w: f32, h: f32, r: f32) -> Path {
+    let mut p = Path::new();
+    if r <= 0.0 {
+        p.move_to([0.0, 0.0])
+            .line_to([w, 0.0])
+            .line_to([w, h])
+            .line_to([0.0, h])
+            .close();
+        return p;
+    }
+    // The control-point distance of a quarter circle, as `Path::circle`.
+    let k = 0.552_284_8 * r;
+    p.move_to([r, 0.0])
+        .line_to([w - r, 0.0])
+        .cubic_to([w - r + k, 0.0], [w, r - k], [w, r])
+        .line_to([w, h - r])
+        .cubic_to([w, h - r + k], [w - r + k, h], [w - r, h])
+        .line_to([r, h])
+        .cubic_to([r - k, h], [0.0, h - r + k], [0.0, h - r])
+        .line_to([0.0, r])
+        .cubic_to([0.0, r - k], [r - k, 0.0], [r, 0.0])
+        .close();
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::art::{Paint, Stroke as ArtStroke};
+    use crate::display_list::PathCmd;
+    use crate::style::Color;
+
+    #[test]
+    fn a_filled_and_stroked_rectangle_is_one_closed_path_in_its_own_space() {
+        let red = Color::rgb(0xcc, 0x33, 0x33);
+        let look = Appearance::fill(Paint::solid(red))
+            .with_stroke(Some(ArtStroke::solid(Color::BLACK, 0.5)));
+        let items = to_items(10.0, 20.0, 0.0, &look);
+        let [Item::Path(item)] = items.as_slice() else {
+            panic!("{items:?}");
+        };
+        assert_eq!(item.fill.as_ref().unwrap().color, red);
+        let stroke = item.stroke.as_ref().unwrap();
+        assert_eq!(
+            (stroke.width, stroke.cap, stroke.join),
+            (0.5, LineCap::Butt, LineJoin::Miter)
+        );
+        assert_eq!(item.path.bounds(), Some([0.0, 0.0, 10.0, 20.0]));
+        assert_eq!(
+            item.path.commands.first(),
+            Some(&PathCmd::MoveTo([0.0, 0.0]))
+        );
+        assert_eq!(item.path.commands.last(), Some(&PathCmd::Close));
+    }
+
+    #[test]
+    fn corners_round_to_at_most_half_the_shorter_side_and_empty_rects_draw_nothing() {
+        let look = Appearance::fill(Paint::solid(Color::BLACK));
+        let items = to_items(10.0, 4.0, 9.0, &look);
+        let [Item::Path(item)] = items.as_slice() else {
+            panic!("{items:?}");
+        };
+        // r = 2: the top edge runs from x = 2 to x = 8.
+        assert_eq!(item.path.commands[0], PathCmd::MoveTo([2.0, 0.0]));
+        assert_eq!(item.path.commands[1], PathCmd::LineTo([8.0, 0.0]));
+        assert_eq!(item.path.bounds(), Some([0.0, 0.0, 10.0, 4.0]));
+        assert!(to_items(0.0, 4.0, 0.0, &look).is_empty());
+        assert!(to_items(4.0, 4.0, 0.0, &Appearance::none()).is_empty());
+        // A zero-width stroke draws nothing, so a stroke-only rect is empty.
+        let hairline = Appearance::none().with_stroke(Some(ArtStroke::solid(Color::BLACK, 0.0)));
+        assert!(to_items(4.0, 4.0, 0.0, &hairline).is_empty());
+    }
 }

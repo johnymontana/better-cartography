@@ -3606,3 +3606,4 @@ mod catalog_proposal;
 
 // Pages and their artwork, as JSON text (#837).
 mod art;
+mod page_export;

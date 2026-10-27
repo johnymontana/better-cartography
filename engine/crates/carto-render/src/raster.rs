@@ -695,6 +695,11 @@ pub(crate) fn draw_group_with(
     picture: &mut dyn FnMut(&Group) -> Option<Picture>,
 ) {
     let count = canvas.save();
+    // The group's own space: its clip and items are in it (`Group::transform`).
+    // The identity is skipped, so untransformed lists draw exactly as before.
+    if g.is_transformed() {
+        canvas.concat(&sk_matrix(&g.transform));
+    }
     // The clip applies to the group's composite, which also bounds the layer.
     if let Some(clip) = &g.clip {
         canvas.clip_path(&sk_path(clip), ClipOp::Intersect, true);
@@ -1029,6 +1034,13 @@ fn draw_image(canvas: &Canvas, i: &ImageItem) {
 /// empty image, or fewer bytes than its size needs).
 pub(crate) fn sk_image(i: &ImageItem) -> Option<Image> {
     crate::image_resource::image(i)
+}
+
+/// Skia's matrix of an IR transform `[a, b, c, d, e, f]`
+/// (`x' = a·x + c·y + e`, `y' = b·x + d·y + f`).
+pub(crate) fn sk_matrix(t: &[f32; 6]) -> Matrix {
+    let [a, b, c, d, e, f] = *t;
+    Matrix::new_all(a, c, e, b, d, f, 0.0, 0.0, 1.0)
 }
 
 pub(crate) fn sk_path(path: &Path) -> SkPath {

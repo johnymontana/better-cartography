@@ -1,0 +1,461 @@
+//! Page export (#840): a page's artwork to PNG or SVG at its physical size.
+//!
+//! [`Session::prepare_page_export`] compiles the page into the display list
+//! (`carto_render::page::compile_page`) and returns a [`PageExportJob`] that
+//! holds nothing of the session, so the app can write it off the engine lock.
+//! The job draws through the existing backends only: the tiled CPU raster
+//! and [`PngWriter`] for PNG (pHYs carries the DPI), the SVG writer for SVG
+//! (`viewBox` in points, `width`/`height` in mm or pt). It is an
+//! `export.page.run` job in the session's registry and publishes through
+//! the shared staged export (`map_export::StagedExport`): the file is
+//! written privately beside its destination and renamed into place only
+//! when complete, so Cancel or a failure leaves no file behind and an
+//! existing file untouched.
+//!
+//! Sizes follow ADR 0015: an image is `round(size_pt × dpi / 72)` pixels a
+//! side (`ExportSize::Page` rounds the same way), and pixel = (page point +
+//! bleed when bleed is exported) × dpi / 72.
+
+use std::path::{Path, PathBuf};
+
+use carto_core::art::{PT_PER_MM, PageId};
+use carto_core::display_list::DisplayList;
+use carto_core::style::Color;
+use carto_render::page::{PageCompileError, PageCompileOptions, compile_page, output_size};
+use carto_render::svg::write_svg_page;
+use carto_render::{PngWriter, SvgOptions, SvgUnit, render_tiled};
+use serde::Serialize;
+
+use crate::{
+    ExportProgress, JobHandle, JobRegistry, JobRequest, JobSpec, JobTicket, Session, SessionError,
+    Started, ValidationProblem, map_export, publication,
+};
+
+/// The highest resolution of a PNG page export, in dots per inch.
+pub const MAX_PAGE_EXPORT_DPI: f64 = 2400.0;
+/// The longest side of a PNG page export, in pixels: an A0 sheet at 1200
+/// dpi fits, and so does a 200-inch side at 300 dpi.
+pub const MAX_PAGE_EXPORT_SIDE_PX: u32 = 65_535;
+/// Decimal places of an exported page's SVG coordinates: 0.0001 pt, far
+/// below the 0.01 pt position tolerance of M5 (#839).
+const SVG_PRECISION: usize = 4;
+/// Bytes a strip of rows may hold before the tile side shrinks below
+/// [`carto_render::DEFAULT_TILE`].
+const STRIP_BYTES: u64 = 32 << 20;
+
+/// What a page is exported as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PageExportFormat {
+    Png,
+    Svg,
+}
+
+impl PageExportFormat {
+    /// The format a file name's extension names (`.png`, `.svg`, any case).
+    pub fn from_path(path: &Path) -> Option<PageExportFormat> {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        match ext.as_str() {
+            "png" => Some(PageExportFormat::Png),
+            "svg" => Some(PageExportFormat::Svg),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PageExportFormat::Png => "png",
+            PageExportFormat::Svg => "svg",
+        }
+    }
+}
+
+/// How [`Session::prepare_page_export`] writes a page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageExportOptions {
+    pub format: PageExportFormat,
+    /// PNG pixels per inch, more than 0 and at most [`MAX_PAGE_EXPORT_DPI`];
+    /// recorded in the PNG's pHYs chunk. An SVG has no resolution and
+    /// ignores it.
+    pub dpi: f64,
+    /// Export the media box (trim plus bleed on every side) instead of the
+    /// trim box.
+    pub include_bleed: bool,
+    /// The unit of the SVG's `width` and `height` attributes, `Mm` or `Pt`
+    /// (`Px` is refused: a CSS pixel is not a physical size). The
+    /// `viewBox` is in points either way.
+    pub svg_unit: SvgUnit,
+}
+
+impl Default for PageExportOptions {
+    fn default() -> Self {
+        PageExportOptions {
+            format: PageExportFormat::Png,
+            dpi: 150.0,
+            include_bleed: false,
+            svg_unit: SvgUnit::Mm,
+        }
+    }
+}
+
+/// What a page export wrote.
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+pub struct PageExport {
+    pub job_id: String,
+    pub page_id: PageId,
+    pub format: PageExportFormat,
+    pub file: PathBuf,
+    /// `[width, height]` of what was exported (trim or media box), in points.
+    pub size_pt: [f64; 2],
+    /// The same in millimetres.
+    pub size_mm: [f64; 2],
+    pub include_bleed: bool,
+    /// PNG only: the image's resolution and size in pixels.
+    pub dpi: Option<f64>,
+    pub width_px: Option<u32>,
+    pub height_px: Option<u32>,
+}
+
+/// A page export ready to run: the page compiled into a display list, and
+/// nothing of the session. See [`Session::prepare_page_export`].
+#[derive(Debug, Clone)]
+pub struct PageExportJob {
+    agent: Option<publication::AgentExportBinding>,
+    dl: DisplayList,
+    page_id: PageId,
+    size_pt: [f64; 2],
+    options: PageExportOptions,
+    /// PNG only: the image in pixels.
+    pixels: Option<(u32, u32)>,
+}
+
+fn refuse(path: &str, message: impl Into<String>) -> SessionError {
+    SessionError::Validation(vec![ValidationProblem {
+        path: path.into(),
+        code: "range".into(),
+        message: message.into(),
+    }])
+}
+
+/// The image of `size_pt` at `dpi`: `round(pt × dpi / 72)` pixels a side.
+fn pixels(size_pt: [f64; 2], dpi: f64) -> Result<(u32, u32), SessionError> {
+    if !(dpi.is_finite() && dpi > 0.0 && dpi <= MAX_PAGE_EXPORT_DPI) {
+        return Err(refuse(
+            "/dpi",
+            format!(
+                "the resolution must be more than 0 and at most {MAX_PAGE_EXPORT_DPI} dpi, not {dpi}"
+            ),
+        ));
+    }
+    let side = |pt: f64| (pt * dpi / 72.0).round();
+    let (w, h) = (side(size_pt[0]), side(size_pt[1]));
+    let max = f64::from(MAX_PAGE_EXPORT_SIDE_PX);
+    if !(w >= 1.0 && h >= 1.0 && w <= max && h <= max) {
+        return Err(refuse(
+            "/dpi",
+            format!(
+                "a page of {:.2} × {:.2} mm at {dpi} dpi is {w} × {h} px; each side must be 1 to \
+                 {MAX_PAGE_EXPORT_SIDE_PX} px",
+                size_pt[0] / PT_PER_MM,
+                size_pt[1] / PT_PER_MM
+            ),
+        ));
+    }
+    Ok((w as u32, h as u32))
+}
+
+impl Session {
+    /// Compile page `page_id` for export (see the module documentation) and
+    /// return the job that writes it, which needs nothing more from the
+    /// session. A page id that does not exist is
+    /// [`SessionError::PageNotFound`]; a resolution or image size out of
+    /// range, an SVG unit of `px`, or a visible node that cannot be drawn
+    /// (named, with its field) is a [`SessionError::Validation`].
+    pub fn prepare_page_export(
+        &self,
+        page_id: &str,
+        options: &PageExportOptions,
+    ) -> Result<PageExportJob, SessionError> {
+        let id = self.existing_page(page_id)?;
+        let page = self.project.page(id).expect("checked above");
+        let size_pt = output_size(page, options.include_bleed);
+        let pixels = match options.format {
+            PageExportFormat::Png => Some(pixels(size_pt, options.dpi)?),
+            PageExportFormat::Svg if options.svg_unit == SvgUnit::Px => {
+                return Err(refuse(
+                    "/size_attribute_unit",
+                    "a page's SVG has its physical size in mm or pt, not CSS px",
+                ));
+            }
+            PageExportFormat::Svg => None,
+        };
+        let compile = PageCompileOptions {
+            include_bleed: options.include_bleed,
+        };
+        let dl =
+            compile_page(&self.project, self.db.as_ref(), id, &compile).map_err(|e| match e {
+                PageCompileError::PageNotFound(id) => SessionError::PageNotFound(id.to_string()),
+                PageCompileError::Art {
+                    id: art,
+                    name,
+                    field,
+                    message,
+                } => refuse(
+                    "/page_id",
+                    format!(
+                        "artwork “{name}” ({art}) on the page cannot be drawn: its {field} is out \
+                         of range: {message}"
+                    ),
+                ),
+            })?;
+        Ok(PageExportJob {
+            agent: self.agent_export_binding(),
+            dl,
+            page_id: id,
+            size_pt,
+            options: *options,
+            pixels,
+        })
+    }
+
+    /// [`prepare_page_export`](Self::prepare_page_export) and
+    /// [`PageExportJob::run_registered`] in one call, for the CLI and the
+    /// `export.page.run` row: an `export.page.run` job in the session's
+    /// registry. A retried idempotency key returns the existing job and
+    /// writes nothing.
+    pub fn export_page(
+        &self,
+        page_id: &str,
+        path: &Path,
+        options: &PageExportOptions,
+        request: JobRequest,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<Started<PageExport>, SessionError> {
+        if let Some(record) = self.existing_job(&request) {
+            return Ok(Started::Existing(record));
+        }
+        self.prepare_page_export(page_id, options)?
+            .run_registered(&self.jobs, request, path, progress)
+    }
+}
+
+impl PageExportJob {
+    /// The image size in pixels; `None` for an SVG.
+    pub fn pixel_size(&self) -> Option<(u32, u32)> {
+        self.pixels
+    }
+
+    /// `[width, height]` of the exported box, in points.
+    pub fn size_pt(&self) -> [f64; 2] {
+        self.size_pt
+    }
+
+    /// The compiled page, as every backend draws it.
+    pub fn display_list(&self) -> &DisplayList {
+        &self.dl
+    }
+
+    /// Register this export in `jobs` (`export.page.run`, labelled after
+    /// the file) and run it as that job; a retried idempotency key returns
+    /// the existing job and writes nothing.
+    pub fn run_registered(
+        &self,
+        jobs: &JobRegistry,
+        request: JobRequest,
+        path: &Path,
+        listener: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<Started<PageExport>, SessionError> {
+        self.run_registered_unless_cancelled(jobs, request, path, listener, &|| false)
+    }
+
+    /// [`run_registered`](Self::run_registered) whose caller's own cancel
+    /// (`cancelled`, polled while #325's admission holds the job) cancels
+    /// the held job through the registry.
+    pub fn run_registered_unless_cancelled(
+        &self,
+        jobs: &JobRegistry,
+        request: JobRequest,
+        path: &Path,
+        listener: &mut dyn FnMut(ExportProgress) -> bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Started<PageExport>, SessionError> {
+        if let Some(agent) = &self.agent {
+            agent.validate_registry(jobs)?;
+        }
+        let spec = JobSpec::export_to("export.page.run", path, request);
+        let ticket = match &self.agent {
+            Some(agent) => agent.register(jobs, spec)?,
+            None => jobs.register(spec)?,
+        };
+        match ticket {
+            JobTicket::New(handle) => {
+                handle.start_unless_cancelled(cancelled)?;
+                let (result, published) = self.run_staged(path, listener, &handle);
+                publication::finish_legacy_export(handle, result, published).map(Started::New)
+            }
+            JobTicket::Existing(record) => Ok(Started::Existing(record)),
+        }
+    }
+
+    /// Write the file privately, then publish it as `handle`'s output.
+    /// `false` from `progress`, a cancel of the job or a stopped agent run
+    /// before publication discards the private file:
+    /// [`SessionError::Cancelled`], nothing at `path`.
+    fn run_staged(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+        handle: &JobHandle,
+    ) -> (
+        Result<PageExport, SessionError>,
+        Option<map_export::ExportPublication>,
+    ) {
+        let stopped = || {
+            handle.cancel_requested()
+                || self
+                    .agent
+                    .as_ref()
+                    .is_some_and(publication::AgentExportBinding::stopped)
+        };
+        let mut published = None;
+        let result = (|| {
+            if stopped() {
+                return Err(SessionError::Cancelled);
+            }
+            let control = carto_terrain::TerrainReadControl::new(128 << 20)?;
+            let staging = map_export::StagedExport::new(path, &control).map_err(|error| {
+                SessionError::Write {
+                    path: path.to_path_buf(),
+                    error,
+                }
+            })?;
+            let mut step = |p: ExportProgress| {
+                handle.progress(
+                    "page",
+                    u64::from(p.done_rows),
+                    Some(u64::from(p.total_rows)),
+                );
+                progress(p) && !stopped()
+            };
+            match self.pixels {
+                Some(size) => self.write_png(staging.main(), size, &mut step)?,
+                None => self.write_svg(staging.main(), &mut step)?,
+            }
+            let done = staging.publish_issued(stopped, |outputs, recovery, issued| {
+                publication::issue_export(
+                    self.agent.as_ref(),
+                    Some(handle),
+                    outputs,
+                    recovery,
+                    issued,
+                )
+            });
+            let result =
+                publication::export_publication_result(&done, self.agent.as_ref(), Some(handle))
+                    .map(|()| self.export(handle, path));
+            published = Some(done);
+            result
+        })();
+        (result, published)
+    }
+
+    fn export(&self, handle: &JobHandle, path: &Path) -> PageExport {
+        let png = self.options.format == PageExportFormat::Png;
+        PageExport {
+            job_id: handle.id().as_str().to_owned(),
+            page_id: self.page_id,
+            format: self.options.format,
+            file: path.to_path_buf(),
+            size_pt: self.size_pt,
+            size_mm: self.size_pt.map(|v| v / PT_PER_MM),
+            include_bleed: self.options.include_bleed,
+            dpi: png.then_some(self.options.dpi),
+            width_px: self.pixels.map(|p| p.0),
+            height_px: self.pixels.map(|p| p.1),
+        }
+    }
+
+    /// The page through the tiled CPU raster into a PNG with the DPI in
+    /// pHYs, strip by strip; each strip is a progress step.
+    fn write_png(
+        &self,
+        file: &Path,
+        (width, height): (u32, u32),
+        step: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<(), SessionError> {
+        let write_error = |error| SessionError::Write {
+            path: file.to_path_buf(),
+            error,
+        };
+        // A strip is the image's width by a tile's height; narrow the tile
+        // for a wide image so a strip stays near STRIP_BYTES.
+        let tile = (STRIP_BYTES / (u64::from(width) * 4))
+            .clamp(256, u64::from(carto_render::DEFAULT_TILE)) as u32;
+        let total_rows = height.div_ceil(tile.min(height));
+        let out = std::io::BufWriter::new(std::fs::File::create(file).map_err(write_error)?);
+        let mut png =
+            PngWriter::new(out, width, height, false, self.options.dpi).map_err(write_error)?;
+        let mut failure = None;
+        let mut done_rows = 0;
+        let finished = render_tiled(
+            &self.dl,
+            self.options.dpi / 72.0,
+            (width, height),
+            Some(Color::WHITE),
+            tile,
+            &mut |strip| {
+                if let Err(e) = png.write_strip(strip) {
+                    failure = Some(write_error(e));
+                    return Ok(false);
+                }
+                done_rows += 1;
+                Ok(step(ExportProgress {
+                    done_rows,
+                    total_rows,
+                }))
+            },
+        )?;
+        if let Some(e) = failure {
+            return Err(e);
+        }
+        if !finished {
+            return Err(SessionError::Cancelled);
+        }
+        png.finish().map_err(write_error)?;
+        Ok(())
+    }
+
+    /// The page through the SVG writer: two steps, the document and the
+    /// file.
+    fn write_svg(
+        &self,
+        file: &Path,
+        step: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<(), SessionError> {
+        let options = SvgOptions {
+            precision: SVG_PRECISION,
+            unit: self.options.svg_unit,
+            ..SvgOptions::default()
+        };
+        let doc = write_svg_page(&self.dl, self.size_pt, Some(Color::WHITE), &options)?;
+        let mut go_on = |done_rows| {
+            if step(ExportProgress {
+                done_rows,
+                total_rows: 2,
+            }) {
+                Ok(())
+            } else {
+                Err(SessionError::Cancelled)
+            }
+        };
+        go_on(1)?;
+        std::fs::write(file, doc.svg.as_bytes()).map_err(|error| SessionError::Write {
+            path: file.to_path_buf(),
+            error,
+        })?;
+        go_on(2)
+    }
+}
+
+#[cfg(test)]
+mod tests;

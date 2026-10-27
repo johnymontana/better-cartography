@@ -33,6 +33,7 @@ mod model;
 mod offline;
 pub(crate) mod output;
 mod page;
+mod page_export;
 mod policy;
 mod proposal;
 mod recipe;
@@ -80,4 +81,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page::HANDLERS,
     art::HANDLERS,
     art_path::HANDLERS,
+    page_export::HANDLERS,
 ];

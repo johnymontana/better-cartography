@@ -1,0 +1,177 @@
+//! Conformance for `export.page.run` (#840): through `invoke` it writes the
+//! bytes `Session::export_page` writes, as one `export.page.run` job, reads
+//! every argument it declares, is staged as a file overwrite, and reports a
+//! missing page and bad arguments at their pointers.
+use serde_json::{Value, json};
+
+use carto_core::art::{PT_PER_MM, PageSize};
+
+use crate::capabilities::conformance::{assert_reads_every_argument, invoke_approved};
+use crate::invoke::{InvokeRequest, Outcome};
+use crate::{
+    Color, JobRequest, JobState, PageExportFormat, PageExportOptions, PageSpec, RectSpec, Session,
+    Started, SvgUnit,
+};
+
+/// A session with an A4 page holding #837's rectangle: (session, page id).
+fn session() -> (Session, String) {
+    let mut s = Session::new("Export");
+    let page = s
+        .add_page(PageSpec {
+            name: None,
+            size_pt: PageSize::A4.size_pt(false),
+            margins_pt: None,
+            bleed_pt: Some(3.0 * PT_PER_MM),
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    s.add_rect(
+        &page,
+        RectSpec {
+            name: Some("Box".into()),
+            at_pt: [20.0 * PT_PER_MM, 20.0 * PT_PER_MM],
+            size_pt: [50.0 * PT_PER_MM, 30.0 * PT_PER_MM],
+            corner_pt: None,
+            fill: Some(Color::rgb(0xcc, 0x33, 0x33)),
+            stroke: None,
+            stroke_width_pt: None,
+            index: None,
+        },
+    )
+    .unwrap();
+    (s, page)
+}
+
+fn successful(outcome: Outcome) -> Value {
+    match outcome {
+        Outcome::Success { result, .. } => result,
+        other => panic!("{}", other.to_json()),
+    }
+}
+
+#[test]
+fn export_page_run_matches_session_and_reads_every_argument() {
+    let (mut s, page) = session();
+    let dir = tempfile::tempdir().unwrap();
+    for (format, unit) in [("png", None), ("svg", Some("pt"))] {
+        let invoked = dir.path().join(format!("invoked.{format}"));
+        let mut args = json!({
+            "page_id": page,
+            "path": invoked.to_str().unwrap(),
+            "format": format,
+            "dpi": 72,
+            "include_bleed": true,
+        });
+        if let Some(unit) = unit {
+            args["size_attribute_unit"] = json!(unit);
+        }
+        // A file overwrite: the policy stages it for the user's approval.
+        let staged = s.invoke(InvokeRequest::new("export.page.run", args.clone()));
+        assert!(
+            matches!(&staged, Outcome::NeedsApproval { .. }),
+            "{}",
+            staged.to_json()
+        );
+        assert!(!invoked.exists());
+        let result = successful(invoke_approved(
+            &mut s,
+            InvokeRequest::new("export.page.run", args),
+        ));
+        assert_eq!(result["page_id"], json!(page));
+        assert_eq!(result["format"], json!(format));
+        assert_eq!(result["include_bleed"], json!(true));
+        let job = s.job_record(result["job_id"].as_str().unwrap()).unwrap();
+        assert_eq!(job.state, JobState::Completed);
+        assert_eq!(job.operation_id.as_deref(), Some("export.page.run"));
+        // The bytes the direct call writes.
+        let direct = dir.path().join(format!("direct.{format}"));
+        let options = PageExportOptions {
+            format: PageExportFormat::from_path(&direct).unwrap(),
+            dpi: 72.0,
+            include_bleed: true,
+            svg_unit: SvgUnit::Pt,
+        };
+        assert!(matches!(
+            s.export_page(&page, &direct, &options, JobRequest::default(), &mut |_| {
+                true
+            })
+            .unwrap(),
+            Started::New(_)
+        ));
+        assert_eq!(
+            std::fs::read(&invoked).unwrap(),
+            std::fs::read(&direct).unwrap(),
+            "{format}"
+        );
+    }
+    // An export is no document edit: the last undo step is still the rect.
+    assert_eq!(s.undo_label(), Some("Add rectangle “Box”"));
+    let path = dir.path().join("every.svg");
+    let args = json!({
+        "page_id": page,
+        "path": path.to_str().unwrap(),
+        "format": "svg",
+        "dpi": 300,
+        "include_bleed": false,
+        "size_attribute_unit": "mm",
+    });
+    // The helper approves the staged call, as the host's sheet does.
+    assert_reads_every_argument(&mut s, "export.page.run", args);
+    assert!(path.exists());
+}
+
+#[test]
+fn export_page_run_refuses_a_missing_page_and_bad_arguments() {
+    let (mut s, page) = session();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.png");
+    let call = |s: &mut Session, args: Value| {
+        invoke_approved(s, InvokeRequest::new("export.page.run", args))
+    };
+    let problem = |outcome: Outcome| match outcome {
+        Outcome::ValidationError { errors } => (errors[0].path.clone(), errors[0].code.clone()),
+        other => panic!("{}", other.to_json()),
+    };
+    let missing = carto_core::art::PageId::new().to_string();
+    assert_eq!(
+        problem(call(
+            &mut s,
+            json!({"page_id": missing, "path": path.to_str().unwrap(), "format": "png"})
+        )),
+        ("/page_id".into(), "missing_target".into())
+    );
+    assert_eq!(
+        problem(call(
+            &mut s,
+            json!({"page_id": page, "path": path.to_str().unwrap(), "format": "png", "dpi": 0})
+        )),
+        ("/dpi".into(), "range".into())
+    );
+    assert_eq!(
+        problem(call(
+            &mut s,
+            json!({"page_id": page, "path": "relative.png", "format": "png"})
+        )),
+        ("/path".into(), "destination".into())
+    );
+    assert_eq!(
+        problem(call(
+            &mut s,
+            json!({"page_id": page, "path": path.to_str().unwrap(), "format": "png",
+                   "size_attribute_unit": "mm"})
+        )),
+        ("/size_attribute_unit".into(), "format".into())
+    );
+    assert_eq!(
+        problem(call(
+            &mut s,
+            json!({"page_id": page, "path": path.to_str().unwrap(), "format": "pdf"})
+        ))
+        .0,
+        "/format"
+    );
+    assert!(!path.exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}

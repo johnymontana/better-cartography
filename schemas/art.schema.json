@@ -33,6 +33,9 @@
     },
     "path_record": {
       "$ref": "#/$defs/PathRecord"
+    },
+    "page_export": {
+      "$ref": "#/$defs/PageExport"
     }
   },
   "required": [
@@ -45,7 +48,8 @@
     "color_or_none",
     "path_spec",
     "path_nodes",
-    "path_record"
+    "path_record",
+    "page_export"
   ],
   "$defs": {
     "PageSpec": {
@@ -1009,6 +1013,88 @@
         "local_bounds_pt",
         "node_count",
         "closed"
+      ]
+    },
+    "PageExport": {
+      "description": "What a page export wrote.",
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "format": {
+          "$ref": "#/$defs/PageExportFormat"
+        },
+        "file": {
+          "type": "string"
+        },
+        "size_pt": {
+          "description": "`[width, height]` of what was exported (trim or media box), in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "size_mm": {
+          "description": "The same in millimetres.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "include_bleed": {
+          "type": "boolean"
+        },
+        "dpi": {
+          "description": "PNG only: the image's resolution and size in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width_px": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height_px": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "job_id",
+        "page_id",
+        "format",
+        "file",
+        "size_pt",
+        "size_mm",
+        "include_bleed"
+      ]
+    },
+    "PageExportFormat": {
+      "description": "What a page is exported as.",
+      "type": "string",
+      "enum": [
+        "png",
+        "svg"
       ]
     }
   }
