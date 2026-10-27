@@ -64,9 +64,11 @@
 //! it is in.
 
 mod appearance;
+pub mod hit;
 pub mod path;
 mod rect;
 pub mod text;
+pub mod transform;
 
 use std::collections::HashSet;
 use std::fmt;

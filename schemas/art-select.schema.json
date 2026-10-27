@@ -1,0 +1,339 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ArtSelectSchemas",
+  "description": "The `$defs` of `schemas/art-select.schema.json`.",
+  "type": "object",
+  "properties": {
+    "art_hits": {
+      "$ref": "#/$defs/ArtHits"
+    },
+    "transform_request": {
+      "$ref": "#/$defs/TransformRequest"
+    },
+    "align_request": {
+      "$ref": "#/$defs/AlignRequest"
+    },
+    "art_order": {
+      "$ref": "#/$defs/ArtOrder"
+    }
+  },
+  "required": [
+    "art_hits",
+    "transform_request",
+    "align_request",
+    "art_order"
+  ],
+  "$defs": {
+    "ArtHits": {
+      "description": "The nodes a page point hits, topmost first.",
+      "type": "object",
+      "properties": {
+        "hits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtHit"
+          }
+        }
+      },
+      "required": [
+        "hits"
+      ]
+    },
+    "ArtHit": {
+      "description": "One node a point hit.",
+      "type": "object",
+      "properties": {
+        "art_id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "part": {
+          "$ref": "#/$defs/HitPart"
+        }
+      },
+      "required": [
+        "art_id",
+        "part"
+      ]
+    },
+    "ArtId": {
+      "description": "An artwork node's stable identity, unique across every page.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "HitPart": {
+      "description": "Which part of a node a point hit.",
+      "type": "string",
+      "enum": [
+        "fill",
+        "stroke"
+      ]
+    },
+    "TransformRequest": {
+      "description": "A transform of one page's nodes about one origin.",
+      "type": "object",
+      "properties": {
+        "art_ids": {
+          "description": "The nodes, all on one page; a repeated id counts once.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "op": {
+          "$ref": "#/$defs/TransformOp"
+        },
+        "origin_pt": {
+          "description": "`[x, y]` on the page that a scale, rotation or reflection keeps in\nplace; the centre of the nodes' bounds when absent. A move or a set\ntakes none.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "art_ids",
+        "op"
+      ]
+    },
+    "TransformOp": {
+      "description": "One transform of [`TransformRequest`], in page points and degrees\n(positive clockwise, y down).",
+      "oneOf": [
+        {
+          "description": "Move by `dx_pt` across and `dy_pt` down the page.",
+          "type": "object",
+          "properties": {
+            "dx_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "dy_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "move"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "dx_pt",
+            "dy_pt"
+          ]
+        },
+        {
+          "description": "Scale by `sx` across and `sy` down, in page axes; a negative factor\nreflects, zero is refused (the transform would be singular). With\n`keep_stroke_width` the stroke keeps its width on the page: a\nuniform scale divides the stroke width, a non-uniform one bakes the\nscale into the geometry of a node whose axes are along the page's\n(a rectangle's size, a path's nodes); a rotated or sheared node\nrefuses it.",
+          "type": "object",
+          "properties": {
+            "sx": {
+              "type": "number",
+              "format": "double"
+            },
+            "sy": {
+              "type": "number",
+              "format": "double"
+            },
+            "keep_stroke_width": {
+              "type": "boolean",
+              "default": false
+            },
+            "type": {
+              "type": "string",
+              "const": "scale"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "sx",
+            "sy"
+          ]
+        },
+        {
+          "description": "Rotate by `angle_deg`, positive clockwise on the page.",
+          "type": "object",
+          "properties": {
+            "angle_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "rotate"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "angle_deg"
+          ]
+        },
+        {
+          "description": "Mirror across the horizontal or vertical line through the origin.",
+          "type": "object",
+          "properties": {
+            "axis": {
+              "$ref": "#/$defs/ReflectAxis"
+            },
+            "type": {
+              "type": "string",
+              "const": "reflect"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "axis"
+          ]
+        },
+        {
+          "description": "Replace each node's transform with `[a, b, c, d, e, f]`.",
+          "type": "object",
+          "properties": {
+            "transform": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 6,
+              "maxItems": 6
+            },
+            "type": {
+              "type": "string",
+              "const": "set"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "transform"
+          ]
+        }
+      ]
+    },
+    "ReflectAxis": {
+      "description": "Which line a reflection mirrors across.",
+      "oneOf": [
+        {
+          "description": "Across the horizontal line through the origin: top and bottom swap\n(`y → −y`).",
+          "type": "string",
+          "const": "horizontal"
+        },
+        {
+          "description": "Across the vertical line through the origin: left and right swap\n(`x → −x`).",
+          "type": "string",
+          "const": "vertical"
+        }
+      ]
+    },
+    "AlignRequest": {
+      "description": "Align or distribute one page's nodes by their exact page bounds\n(strokes excluded), moving each without turning or scaling it.",
+      "type": "object",
+      "properties": {
+        "art_ids": {
+          "description": "The nodes, all on one page; a repeated id counts once.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "edge": {
+          "$ref": "#/$defs/AlignEdge"
+        },
+        "to": {
+          "$ref": "#/$defs/AlignTo",
+          "default": "selection"
+        },
+        "distribute": {
+          "description": "Space the nodes' `edge` coordinates evenly instead of lining them\nup; needs at least three nodes. To the selection, the outermost two\nstay; to the margins or the page, they move to touch its sides.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "art_ids",
+        "edge"
+      ]
+    },
+    "AlignEdge": {
+      "description": "Which edge or centre line [`AlignRequest`] lines up.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "left",
+            "right",
+            "top",
+            "bottom"
+          ]
+        },
+        {
+          "description": "The vertical centre line.",
+          "type": "string",
+          "const": "center"
+        },
+        {
+          "description": "The horizontal centre line.",
+          "type": "string",
+          "const": "middle"
+        }
+      ]
+    },
+    "AlignTo": {
+      "description": "What [`AlignRequest`] aligns to.",
+      "oneOf": [
+        {
+          "description": "The union of the nodes' bounds.",
+          "type": "string",
+          "const": "selection"
+        },
+        {
+          "description": "The page's trim box inside its margins.",
+          "type": "string",
+          "const": "margins"
+        },
+        {
+          "description": "The page's trim box.",
+          "type": "string",
+          "const": "page"
+        }
+      ]
+    },
+    "ArtOrder": {
+      "description": "Where [`ReorderArt`] moves its nodes in their page's stacking order\n(bottom first: the last item draws on top). The moved nodes keep their\norder relative to each other.",
+      "oneOf": [
+        {
+          "description": "Above every other node.",
+          "type": "string",
+          "const": "front"
+        },
+        {
+          "description": "Below every other node.",
+          "type": "string",
+          "const": "back"
+        },
+        {
+          "description": "Each one step up, past the next node above that is not moved.",
+          "type": "string",
+          "const": "forward"
+        },
+        {
+          "description": "Each one step down, past the next node below that is not moved.",
+          "type": "string",
+          "const": "backward"
+        }
+      ]
+    }
+  }
+}

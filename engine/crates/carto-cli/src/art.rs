@@ -153,6 +153,9 @@ pub(crate) enum ArtAction {
         #[arg(required = true)]
         art_ids: Vec<String>,
     },
+    /// `hit`, `move`, `scale`, `rotate`, `reflect`, `transform`, `align` and `order` (#846).
+    #[command(flatten)]
+    Select(crate::art_transform::TransformAction),
 }
 
 #[derive(Subcommand, Debug)]
@@ -401,6 +404,7 @@ fn record(s: &Session, id: &str) -> Result<ArtRecord> {
 
 pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
     match action {
+        ArtAction::Select(action) => return crate::art_transform::run(action, events),
         ArtAction::Add {
             package,
             kind:

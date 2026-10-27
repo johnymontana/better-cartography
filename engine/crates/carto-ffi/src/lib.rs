@@ -3610,3 +3610,6 @@ mod page_export;
 
 // The Layout canvas draws a page through the Metal renderer (#843).
 mod page_canvas;
+
+// Hit-test, transform, align and order page artwork, as JSON text (#846).
+mod art_select;

@@ -39,6 +39,7 @@ pub(crate) use adapters::{
 };
 mod art;
 mod art_path;
+mod art_select;
 mod art_text;
 mod asset;
 mod catalog;
@@ -560,6 +561,7 @@ pub fn manifest() -> &'static [Capability] {
             art::ROWS,
             art_path::ROWS,
             page_export::ROWS,
+            art_select::ROWS,
             art_text::ROWS,
         ]
         .concat();
@@ -966,7 +968,7 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 12] {
+pub fn files() -> [(&'static str, String); 13] {
     [
         ("capabilities.json", to_file_contents()),
         (
@@ -1002,6 +1004,11 @@ pub fn files() -> [(&'static str, String); 12] {
         ("catalog.schema.json", carto_catalog::schema_file_contents()),
         // Pages and artwork as the page.* and art.* rows use them (#837).
         ("art.schema.json", crate::art::schema_file_contents()),
+        // Hit tests, transforms, alignment and stacking order (#846).
+        (
+            "art-select.schema.json",
+            crate::art_select::schema_file_contents(),
+        ),
     ]
 }
 

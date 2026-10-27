@@ -1,0 +1,610 @@
+//! Targeting and transforming page artwork (#846): hit-test a page point,
+//! move, scale, rotate, reflect or set the transform of nodes, align and
+//! distribute them, and change their stacking order. One engine model for
+//! the canvas, the CLI (`carto art hit|move|scale|rotate|reflect|transform|
+//! align|order`), the FFI (`Engine.art_hit`, `art_transform`, `art_align`,
+//! `art_order`) and the `art.hit.query`, `art.transform.apply`,
+//! `art.align.apply` and `art.order.set` rows.
+//!
+//! Every edit of several nodes is one undo step ("Rotate artwork"), and any
+//! missing or locked id refuses the whole edit without a change. Transforms
+//! follow ADR 0015 (`carto_core::art::transform`): an edit `X` about a page
+//! point `p` makes a node's transform `T(p) · X · T(−p) · M`; without an
+//! origin, `p` is the centre of the selection's bounds (the union of the
+//! nodes' exact page bounds, strokes excluded). Hit tests go through each
+//! node's inverse transform and resolve stable [`ArtId`]s
+//! (`carto_core::art::hit`).
+
+use carto_core::art::hit::{ArtHit, hit_page};
+use carto_core::art::transform::{
+    self, Affine, ReflectAxis, about, compose, invert, reflection, rotation, scaling, translation,
+};
+use carto_core::art::{ArtError, ArtField, ArtId, ArtKind, ArtNode, PageId, Subpath};
+use carto_core::command::{ArtOrder, ArtPatch, ReorderArt, SetArt};
+use serde::{Deserialize, Serialize};
+
+use crate::{ArtRecord, Session, SessionError, ValidationProblem};
+
+/// The nodes a page point hits, topmost first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ArtHits {
+    pub hits: Vec<ArtHit>,
+}
+
+/// One transform of [`TransformRequest`], in page points and degrees
+/// (positive clockwise, y down).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TransformOp {
+    /// Move by `dx_pt` across and `dy_pt` down the page.
+    Move { dx_pt: f64, dy_pt: f64 },
+    /// Scale by `sx` across and `sy` down, in page axes; a negative factor
+    /// reflects, zero is refused (the transform would be singular). With
+    /// `keep_stroke_width` the stroke keeps its width on the page: a
+    /// uniform scale divides the stroke width, a non-uniform one bakes the
+    /// scale into the geometry of a node whose axes are along the page's
+    /// (a rectangle's size, a path's nodes); a rotated or sheared node
+    /// refuses it.
+    Scale {
+        sx: f64,
+        sy: f64,
+        #[serde(default)]
+        keep_stroke_width: bool,
+    },
+    /// Rotate by `angle_deg`, positive clockwise on the page.
+    Rotate { angle_deg: f64 },
+    /// Mirror across the horizontal or vertical line through the origin.
+    Reflect { axis: ReflectAxis },
+    /// Replace each node's transform with `[a, b, c, d, e, f]`.
+    Set { transform: [f64; 6] },
+}
+
+impl TransformOp {
+    fn label(&self) -> &'static str {
+        match self {
+            TransformOp::Move { .. } => "Move artwork",
+            TransformOp::Scale { .. } => "Scale artwork",
+            TransformOp::Rotate { .. } => "Rotate artwork",
+            TransformOp::Reflect { .. } => "Reflect artwork",
+            TransformOp::Set { .. } => "Transform artwork",
+        }
+    }
+}
+
+/// A transform of one page's nodes about one origin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransformRequest {
+    /// The nodes, all on one page; a repeated id counts once.
+    pub art_ids: Vec<String>,
+    pub op: TransformOp,
+    /// `[x, y]` on the page that a scale, rotation or reflection keeps in
+    /// place; the centre of the nodes' bounds when absent. A move or a set
+    /// takes none.
+    #[serde(default)]
+    pub origin_pt: Option<[f64; 2]>,
+}
+
+/// Which edge or centre line [`AlignRequest`] lines up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AlignEdge {
+    Left,
+    /// The vertical centre line.
+    Center,
+    Right,
+    Top,
+    /// The horizontal centre line.
+    Middle,
+    Bottom,
+}
+
+impl AlignEdge {
+    pub const ALL: [AlignEdge; 6] = [
+        AlignEdge::Left,
+        AlignEdge::Center,
+        AlignEdge::Right,
+        AlignEdge::Top,
+        AlignEdge::Middle,
+        AlignEdge::Bottom,
+    ];
+
+    /// Whether the edge is a vertical line (moves go across).
+    fn across(self) -> bool {
+        matches!(self, AlignEdge::Left | AlignEdge::Center | AlignEdge::Right)
+    }
+
+    /// The edge's coordinate in `[min_x, min_y, max_x, max_y]` bounds.
+    fn of(self, b: &[f64; 4]) -> f64 {
+        match self {
+            AlignEdge::Left => b[0],
+            AlignEdge::Center => (b[0] + b[2]) / 2.0,
+            AlignEdge::Right => b[2],
+            AlignEdge::Top => b[1],
+            AlignEdge::Middle => (b[1] + b[3]) / 2.0,
+            AlignEdge::Bottom => b[3],
+        }
+    }
+}
+
+/// What [`AlignRequest`] aligns to.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AlignTo {
+    /// The union of the nodes' bounds.
+    #[default]
+    Selection,
+    /// The page's trim box inside its margins.
+    Margins,
+    /// The page's trim box.
+    Page,
+}
+
+/// Align or distribute one page's nodes by their exact page bounds
+/// (strokes excluded), moving each without turning or scaling it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AlignRequest {
+    /// The nodes, all on one page; a repeated id counts once.
+    pub art_ids: Vec<String>,
+    pub edge: AlignEdge,
+    #[serde(default)]
+    pub to: AlignTo,
+    /// Space the nodes' `edge` coordinates evenly instead of lining them
+    /// up; needs at least three nodes. To the selection, the outermost two
+    /// stay; to the margins or the page, they move to touch its sides.
+    #[serde(default)]
+    pub distribute: bool,
+}
+
+/// The `$defs` of `schemas/art-select.schema.json`.
+#[derive(schemars::JsonSchema)]
+#[allow(dead_code)]
+struct ArtSelectSchemas {
+    art_hits: ArtHits,
+    transform_request: TransformRequest,
+    align_request: AlignRequest,
+    art_order: ArtOrder,
+}
+
+/// `schemas/art-select.schema.json`: the draft 2020-12 JSON Schema whose
+/// `$defs` hold the hit-test, transform, align and stacking-order shapes
+/// of the `art.hit.query`, `art.transform.apply`, `art.align.apply` and
+/// `art.order.set` rows, the CLI's `--json` and the FFI's JSON strings:
+/// `ArtHits`, `ArtHit`, `HitPart`, `TransformRequest`, `TransformOp`,
+/// `ReflectAxis`, `AlignRequest`, `AlignEdge`, `AlignTo` and `ArtOrder`.
+pub(crate) fn schema_file_contents() -> String {
+    let schema = schemars::generate::SchemaSettings::draft2020_12()
+        .into_generator()
+        .into_root_schema_for::<ArtSelectSchemas>();
+    let mut s = serde_json::to_string_pretty(&schema).expect("a schema serializes");
+    s.push('\n');
+    s
+}
+
+fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
+    SessionError::Validation(vec![ValidationProblem {
+        path: path.into(),
+        code: code.into(),
+        message: message.into(),
+    }])
+}
+
+fn range(path: &str, message: impl Into<String>) -> SessionError {
+    problem(path, "range", message)
+}
+
+/// The union of `[min_x, min_y, max_x, max_y]` bounds.
+fn union(bounds: impl IntoIterator<Item = [f64; 4]>) -> [f64; 4] {
+    bounds.into_iter().fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |u, b| {
+            [
+                u[0].min(b[0]),
+                u[1].min(b[1]),
+                u[2].max(b[2]),
+                u[3].max(b[3]),
+            ]
+        },
+    )
+}
+
+/// `t` with its translation dropped: its linear part.
+fn linear(t: &Affine) -> Affine {
+    [t[0], t[1], t[2], t[3], 0.0, 0.0]
+}
+
+/// The edit a [`TransformOp`] makes to node `node` about `origin`, as the
+/// patch [`SetArt`] applies, with the field a refusal is reported at.
+fn transform_patch(
+    node: &ArtNode,
+    op: &TransformOp,
+    origin: [f64; 2],
+) -> Result<ArtPatch, SessionError> {
+    let m = node.transform;
+    let edit = |x: &Affine| compose(&about(origin, x), &m);
+    let transform = match op {
+        TransformOp::Move { dx_pt, dy_pt } => transform::translate(&m, *dx_pt, *dy_pt),
+        TransformOp::Rotate { angle_deg } => edit(&rotation(*angle_deg)),
+        TransformOp::Reflect { axis } => edit(&reflection(*axis)),
+        TransformOp::Set { transform } => *transform,
+        TransformOp::Scale {
+            sx,
+            sy,
+            keep_stroke_width,
+        } => {
+            let stroke = node
+                .appearance
+                .stroke()
+                .map(|s| s.width_pt())
+                .filter(|w| *w > 0.0);
+            let scaled = edit(&scaling(*sx, *sy));
+            match stroke {
+                Some(width) if *keep_stroke_width => {
+                    return keep_stroke(node, width, *sx, *sy, origin, scaled);
+                }
+                _ => scaled,
+            }
+        }
+    };
+    Ok(ArtPatch {
+        transform: Some(transform),
+        ..ArtPatch::default()
+    })
+}
+
+/// A scale by `sx`, `sy` about `origin` that keeps a stroke `width` wide on
+/// the page (ADR 0015: "a resize that keeps stroke widths bakes the scale
+/// into geometry"). `scaled` is the plain scaled transform.
+fn keep_stroke(
+    node: &ArtNode,
+    width: f64,
+    sx: f64,
+    sy: f64,
+    origin: [f64; 2],
+    scaled: Affine,
+) -> Result<ArtPatch, SessionError> {
+    if sx.abs() == sy.abs() {
+        // The page width is width · sqrt(|det|); a uniform scale multiplies
+        // it by |s|.
+        return Ok(ArtPatch {
+            transform: Some(scaled),
+            stroke_width_pt: Some(width / sx.abs()),
+            ..ArtPatch::default()
+        });
+    }
+    // The same scale in the node's own axes, K = L⁻¹ · S · L: a scale there
+    // only when the node's axes lie along the page's.
+    let l = linear(&node.transform);
+    let inverse = invert(&l).ok_or_else(|| range("/op", "the node's transform is singular"))?;
+    let k = compose(&compose(&inverse, &scaling(sx, sy)), &l);
+    let (kx, ky) = (k[0], k[3]);
+    let size = kx.abs().max(ky.abs());
+    if k[1].abs() > 1e-9 * size || k[2].abs() > 1e-9 * size {
+        return Err(range(
+            "/op/keep_stroke_width",
+            format!(
+                "artwork “{}” is rotated or sheared, so a non-uniform scale cannot keep its \
+                 stroke width; scale it uniformly or without keep_stroke_width",
+                node.name
+            ),
+        ));
+    }
+    let mut patch = ArtPatch::default();
+    // The baked geometry is K·p + shift; its transform takes it back:
+    // T(p) · S · T(−p) · M · K⁻¹ · T(−shift), whose linear part is M's.
+    let shift = match &node.kind {
+        ArtKind::Rect { w, h, .. } => {
+            let (w, h) = (w * kx.abs(), h * ky.abs());
+            patch.size_pt = Some([w, h]);
+            [
+                if kx < 0.0 { w } else { 0.0 },
+                if ky < 0.0 { h } else { 0.0 },
+            ]
+        }
+        ArtKind::Path { subpaths, .. } => {
+            let map = |p: [f64; 2]| [p[0] * kx, p[1] * ky];
+            let baked: Vec<Subpath> = subpaths
+                .iter()
+                .map(|s| {
+                    let mut s = s.clone();
+                    for n in &mut s.nodes {
+                        n.p = map(n.p);
+                        n.in_handle = n.in_handle.map(map);
+                        n.out_handle = n.out_handle.map(map);
+                    }
+                    s
+                })
+                .collect();
+            patch.subpaths = Some(baked);
+            [0.0, 0.0]
+        }
+    };
+    let back = compose(
+        &scaling(1.0 / kx, 1.0 / ky),
+        &translation(-shift[0], -shift[1]),
+    );
+    let s = about(origin, &scaling(sx, sy));
+    patch.transform = Some(compose(&compose(&s, &node.transform), &back));
+    Ok(patch)
+}
+
+/// Where a refused node value of a transform is reported.
+fn transform_refusal(op: &TransformOp, error: ArtError) -> SessionError {
+    let path = match (op, error.field) {
+        (TransformOp::Set { .. }, ArtField::Transform) => "/op/transform",
+        (_, ArtField::StrokeWidthPt) => "/op/keep_stroke_width",
+        _ => "/op",
+    };
+    range(path, error.message)
+}
+
+impl Session {
+    /// The visible, unlocked nodes of a page at `point_pt`, topmost first,
+    /// each with the part it hit: its stroke within `tolerance_pt` page
+    /// points (a canvas at zoom `z` passes its screen tolerance divided by
+    /// `z`), else its fill (`carto_core::art::hit`).
+    pub fn art_hit(
+        &self,
+        page_id: &str,
+        point_pt: [f64; 2],
+        tolerance_pt: f64,
+    ) -> Result<ArtHits, SessionError> {
+        let id = self.existing_page(page_id)?;
+        if !point_pt.iter().all(|v| v.is_finite()) {
+            return Err(range("/point_pt", "the point must be finite"));
+        }
+        if !(tolerance_pt.is_finite() && tolerance_pt >= 0.0) {
+            return Err(range(
+                "/tolerance_pt",
+                format!("the tolerance must be finite and not negative, not {tolerance_pt}"),
+            ));
+        }
+        let page = self.project.page(id).expect("checked above");
+        Ok(ArtHits {
+            hits: hit_page(page, point_pt, tolerance_pt),
+        })
+    }
+
+    /// The distinct ids of `art_ids`, in order, each existing and unlocked,
+    /// all on one page, and that page. Any missing or locked id refuses.
+    fn selection(&self, art_ids: &[String]) -> Result<(PageId, Vec<ArtId>), SessionError> {
+        if art_ids.is_empty() {
+            return Err(range("/art_ids", "give at least one artwork id"));
+        }
+        let mut page = None;
+        let mut ids = Vec::with_capacity(art_ids.len());
+        for art_id in art_ids {
+            let record = self.art_get(art_id)?;
+            let node = &record.node;
+            if node.locked {
+                return Err(SessionError::Locked(format!(
+                    "artwork “{}” is locked",
+                    node.name
+                )));
+            }
+            match page {
+                None => page = Some(record.page_id),
+                Some(p) if p != record.page_id => {
+                    return Err(range("/art_ids", "the artwork must all be on one page"));
+                }
+                Some(_) => {}
+            }
+            if !ids.contains(&node.id) {
+                ids.push(node.id);
+            }
+        }
+        Ok((page.expect("one id at least"), ids))
+    }
+
+    fn node(&self, id: ArtId) -> &ArtNode {
+        self.project.art(id).expect("a selected node exists")
+    }
+
+    /// Apply `patches` to their nodes as one undo step labelled `label`,
+    /// leaving out those that change nothing; their records, in order.
+    fn commit_patches(
+        &mut self,
+        label: &str,
+        patches: Vec<(ArtId, ArtPatch)>,
+    ) -> Result<Vec<ArtRecord>, SessionError> {
+        let ids: Vec<ArtId> = patches.iter().map(|(id, _)| *id).collect();
+        let changed: Vec<(ArtId, ArtPatch)> = patches
+            .into_iter()
+            .filter(|(id, patch)| {
+                let node = self.node(*id);
+                patch.apply_to(node).is_ok_and(|next| next != *node)
+            })
+            .collect();
+        if !changed.is_empty() {
+            self.history.transaction(&mut self.project, label, |h, p| {
+                for (id, patch) in changed {
+                    h.execute(p, Box::new(SetArt::new(id, patch)))?;
+                }
+                Ok::<_, SessionError>(())
+            })?;
+        }
+        ids.iter().map(|id| self.art_get(&id.to_string())).collect()
+    }
+
+    /// Transform one page's nodes about one origin (see [`TransformOp`]) as
+    /// one undo step, and return their records; no step when nothing
+    /// changes. Refused, with nothing changed, when any id is missing or
+    /// locked, the nodes are on more than one page, a value is not finite,
+    /// a scale is zero, or a result is not a valid node (a singular or
+    /// out-of-range transform).
+    pub fn art_transform(
+        &mut self,
+        request: TransformRequest,
+    ) -> Result<Vec<ArtRecord>, SessionError> {
+        let TransformRequest {
+            art_ids,
+            op,
+            origin_pt,
+        } = request;
+        let finite = |path: &str, values: &[f64]| {
+            if values.iter().all(|v| v.is_finite()) {
+                Ok(())
+            } else {
+                Err(range(path, "the value must be finite"))
+            }
+        };
+        match &op {
+            TransformOp::Move { dx_pt, dy_pt } => {
+                finite("/op/dx_pt", &[*dx_pt])?;
+                finite("/op/dy_pt", &[*dy_pt])?;
+            }
+            TransformOp::Scale { sx, sy, .. } => {
+                for (path, v) in [("/op/sx", *sx), ("/op/sy", *sy)] {
+                    finite(path, &[v])?;
+                    if v == 0.0 {
+                        return Err(range(
+                            path,
+                            "a zero scale would make the transform singular",
+                        ));
+                    }
+                }
+            }
+            TransformOp::Rotate { angle_deg } => finite("/op/angle_deg", &[*angle_deg])?,
+            TransformOp::Reflect { .. } => {}
+            TransformOp::Set { transform } => finite("/op/transform", transform)?,
+        }
+        if let Some(origin) = origin_pt {
+            if matches!(op, TransformOp::Move { .. } | TransformOp::Set { .. }) {
+                return Err(range(
+                    "/origin_pt",
+                    "a move or a set transform takes no origin",
+                ));
+            }
+            finite("/origin_pt", &origin)?;
+        }
+        let (_, ids) = self.selection(&art_ids)?;
+        let origin = origin_pt.unwrap_or_else(|| {
+            let [x0, y0, x1, y1] = union(ids.iter().map(|id| self.node(*id).page_bounds()));
+            [(x0 + x1) / 2.0, (y0 + y1) / 2.0]
+        });
+        let mut patches = Vec::with_capacity(ids.len());
+        for id in &ids {
+            let node = self.node(*id);
+            let patch = transform_patch(node, &op, origin)?;
+            patch
+                .apply_to(node)
+                .map_err(|e| transform_refusal(&op, e))?;
+            patches.push((*id, patch));
+        }
+        self.commit_patches(op.label(), patches)
+    }
+
+    /// Align or distribute one page's nodes ([`AlignRequest`]) as one undo
+    /// step ("Align artwork", "Distribute artwork"), moving each by a
+    /// translation only, and return their records; no step when nothing
+    /// moves. Refused, with nothing changed, when any id is missing or
+    /// locked, the nodes are on more than one page, or fewer than three are
+    /// distributed.
+    pub fn art_align(&mut self, request: AlignRequest) -> Result<Vec<ArtRecord>, SessionError> {
+        let (page_id, ids) = self.selection(&request.art_ids)?;
+        if request.distribute && ids.len() < 3 {
+            return Err(range(
+                "/art_ids",
+                format!(
+                    "distributing needs at least three artwork items, not {}",
+                    ids.len()
+                ),
+            ));
+        }
+        let page = self.project.page(page_id).expect("the selection's page");
+        let [w, h] = page.size_pt;
+        let [top, right, bottom, left] = page.margins_pt;
+        let bounds: Vec<[f64; 4]> = ids.iter().map(|id| self.node(*id).page_bounds()).collect();
+        let reference = match request.to {
+            AlignTo::Selection => union(bounds.iter().copied()),
+            AlignTo::Page => [0.0, 0.0, w, h],
+            AlignTo::Margins => [left, top, w - right, h - bottom],
+        };
+        let edge = request.edge;
+        let targets: Vec<f64> = if request.distribute {
+            // By edge coordinate, ties in the given order.
+            let mut order: Vec<usize> = (0..ids.len()).collect();
+            order.sort_by(|a, b| edge.of(&bounds[*a]).total_cmp(&edge.of(&bounds[*b])));
+            let (first, last) = (order[0], order[order.len() - 1]);
+            let (lo, hi) = match request.to {
+                AlignTo::Selection => (edge.of(&bounds[first]), edge.of(&bounds[last])),
+                // The outer nodes touch the reference's sides.
+                AlignTo::Margins | AlignTo::Page => {
+                    let (min, max) = if edge.across() { (0, 2) } else { (1, 3) };
+                    (
+                        reference[min] + edge.of(&bounds[first]) - bounds[first][min],
+                        reference[max] - (bounds[last][max] - edge.of(&bounds[last])),
+                    )
+                }
+            };
+            let step = (hi - lo) / (ids.len() - 1) as f64;
+            let mut targets = vec![0.0; ids.len()];
+            for (rank, i) in order.into_iter().enumerate() {
+                targets[i] = lo + step * rank as f64;
+            }
+            targets
+        } else {
+            vec![edge.of(&reference); ids.len()]
+        };
+        let patches = ids
+            .iter()
+            .zip(&bounds)
+            .zip(&targets)
+            .map(|((id, b), target)| {
+                let delta = target - edge.of(b);
+                let (dx, dy) = if edge.across() {
+                    (delta, 0.0)
+                } else {
+                    (0.0, delta)
+                };
+                let patch = ArtPatch {
+                    transform: Some(transform::translate(&self.node(*id).transform, dx, dy)),
+                    ..ArtPatch::default()
+                };
+                patch
+                    .apply_to(self.node(*id))
+                    .map_err(|e| range("/edge", e.message))?;
+                Ok((*id, patch))
+            })
+            .collect::<Result<Vec<_>, SessionError>>()?;
+        let label = if request.distribute {
+            "Distribute artwork"
+        } else {
+            "Align artwork"
+        };
+        self.commit_patches(label, patches)
+    }
+
+    /// Move one page's nodes in its stacking order ([`ArtOrder`]), keeping
+    /// their order relative to each other, as one undo step ("Bring to
+    /// front"), and return their records with their new indices; no step
+    /// when the order is unchanged. Refused, with nothing changed, when any
+    /// id is missing or locked, or the nodes are on more than one page.
+    pub fn art_order(
+        &mut self,
+        art_ids: &[String],
+        order: ArtOrder,
+    ) -> Result<Vec<ArtRecord>, SessionError> {
+        let (page_id, ids) = self.selection(art_ids)?;
+        let page = self.project.page(page_id).expect("the selection's page");
+        let current: Vec<ArtId> = page.items.iter().map(|n| n.id).collect();
+        if order.apply(&current, &ids) != current {
+            self.history.execute(
+                &mut self.project,
+                Box::new(ReorderArt::new(page_id, ids.clone(), order)),
+            )?;
+        }
+        ids.iter().map(|id| self.art_get(&id.to_string())).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;
