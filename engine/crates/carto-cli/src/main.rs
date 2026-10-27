@@ -317,7 +317,7 @@ enum Command {
         #[command(subcommand)]
         action: page::PageAction,
     },
-    /// Artwork on a package's pages (#837): `carto art add rect|list|set|remove`,
+    /// Artwork on a package's pages (#837, #842): `carto art add rect|path`, `list`, `get`, `set`, `remove`,
     /// in page lengths from the trim box's top-left corner, y down.
     Art {
         #[command(subcommand)]

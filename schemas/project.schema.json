@@ -4537,6 +4537,145 @@
             "w",
             "h"
           ]
+        },
+        {
+          "description": "Open and closed subpaths of Bézier nodes and the rule that decides\nwhat their fill covers ([`path`]).",
+          "type": "object",
+          "properties": {
+            "subpaths": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Subpath"
+              }
+            },
+            "fill_rule": {
+              "$ref": "#/$defs/FillRule",
+              "default": "nonzero"
+            },
+            "type": {
+              "type": "string",
+              "const": "path"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "subpaths"
+          ]
+        }
+      ]
+    },
+    "Subpath": {
+      "description": "One open or closed run of nodes.",
+      "type": "object",
+      "properties": {
+        "closed": {
+          "description": "Whether a segment runs from the last node back to the first.",
+          "type": "boolean"
+        },
+        "nodes": {
+          "description": "At least two.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PathNode"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "closed",
+        "nodes"
+      ]
+    },
+    "PathNode": {
+      "description": "One node of a subpath: its anchor and its handles, absolute in the\nnode's own space.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Unique within the path, across its subpaths.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "p": {
+          "description": "The anchor, `[x, y]`.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "in": {
+          "description": "The handle towards the previous node; on the anchor when absent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "out": {
+          "description": "The handle towards the next node; on the anchor when absent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "mode": {
+          "$ref": "#/$defs/NodeMode",
+          "default": "corner"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "p"
+      ]
+    },
+    "NodeMode": {
+      "description": "How node editing keeps a node's handles (#861); see the module\ndocumentation.",
+      "oneOf": [
+        {
+          "description": "The handles move independently.",
+          "type": "string",
+          "const": "corner"
+        },
+        {
+          "description": "The handles stay on one line through the anchor.",
+          "type": "string",
+          "const": "smooth"
+        },
+        {
+          "description": "The handles stay on one line through the anchor, equally long.",
+          "type": "string",
+          "const": "symmetric"
+        }
+      ]
+    },
+    "FillRule": {
+      "description": "Which areas of a path its fill paints.",
+      "oneOf": [
+        {
+          "description": "Inside where the winding number is not zero (SVG `nonzero`).",
+          "type": "string",
+          "const": "nonzero"
+        },
+        {
+          "description": "Inside where the winding number is odd (SVG `evenodd`).",
+          "type": "string",
+          "const": "evenodd"
         }
       ]
     }

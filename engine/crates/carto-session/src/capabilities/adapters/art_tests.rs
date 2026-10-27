@@ -266,6 +266,9 @@ fn art_adapters_match_session_and_one_history_step() {
     let args = json!({"art_id": art, "name": " Moved ", "visible": false,
         "transform": [1.0, 0.0, 0.0, 1.0, 5.0, 6.0], "fill": null, "stroke": "#336699",
         "stroke_width_pt": 2.0, "size_pt": [7.0, 8.0], "corner_pt": 1.0});
+    // fill_rule is a path's (#842): the rectangle refuses it, once read.
+    let mut with_rule = args.clone();
+    with_rule["fill_rule"] = json!("evenodd");
     fn set(s: &mut Session) {
         let art = s.art_list(None).unwrap()[0].node.id.to_string();
         let patch: ArtPatch = serde_json::from_value(json!({"name": " Moved ",
@@ -284,7 +287,9 @@ fn art_adapters_match_session_and_one_history_step() {
         s.invoke(InvokeRequest::new("art.node.set", args.clone())),
         Outcome::Unchanged { revision }
     );
-    assert_reads_every_argument(&mut s, "art.node.set", args);
+    let revision = s.revision();
+    assert_reads_every_argument(&mut s, "art.node.set", with_rule);
+    assert_eq!(s.revision(), revision, "refused for a rectangle");
     // An absent fill is left as it is.
     let (mut s, _, art) = session();
     successful(s.invoke(InvokeRequest::new(

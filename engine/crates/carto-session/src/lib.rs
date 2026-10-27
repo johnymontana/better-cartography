@@ -11863,5 +11863,7 @@ pub use tile_table::{
 
 // Pages and their artwork (#837).
 mod art;
-pub use art::{ArtRecord, PageSize, PageSpec, PageSummary, RectSpec};
+pub use art::{
+    ArtRecord, PageSize, PageSpec, PageSummary, PathNodes, PathRecord, PathSpec, RectSpec,
+};
 pub use carto_core::command::{ArtPatch, PagePatch};

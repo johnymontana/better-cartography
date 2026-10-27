@@ -38,6 +38,7 @@ pub(crate) use adapters::{
     RenderInput, complete_render_output, prepare_registry_target, prepare_render_input,
 };
 mod art;
+mod art_path;
 mod asset;
 mod catalog;
 mod catalog_compare;
@@ -555,6 +556,7 @@ pub fn manifest() -> &'static [Capability] {
             catalog_proposal::ROWS,
             page::ROWS,
             art::ROWS,
+            art_path::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

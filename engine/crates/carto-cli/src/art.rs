@@ -1,15 +1,26 @@
-//! `carto art add rect|list|set|remove` (#837): artwork on a package's
-//! pages, through `Session::add_rect`, `art_list`, `set_art`,
-//! `set_art_locked` and `remove_art`. Positions and sizes are page lengths
-//! (`20mm`, `1.5in`, `12pt`, a bare number of points), x right and y down
-//! from the trim box's top-left corner; `--json` prints the engine's JSON
-//! exactly (`ArtRecord`, as `Engine.art_*` and the `art.*` rows return it).
+//! `carto art add rect|path`, `list`, `get`, `set` and `remove` (#837,
+//! #842): artwork on a package's pages, through `Session::add_rect`,
+//! `add_path`, `art_list`, `art_get`, `path_get`, `set_art`,
+//! `set_path_nodes`, `set_art_locked` and `remove_art`. Positions and sizes
+//! are page lengths (`20mm`, `1.5in`, `12pt`, a bare number of points), x
+//! right and y down from the trim box's top-left corner; `--json` prints the
+//! engine's JSON exactly (`ArtRecord`, or `PathRecord` for `art get` of a
+//! path, as `Engine.art_*` and the `art.*` rows return them).
+//!
+//! A path's nodes are given as SVG path data (`--svg-d`), in points of the
+//! path's own space, whose origin `--at` puts on the page (the page's
+//! top-left corner when omitted, so the data's coordinates are page
+//! points). SVG path data is the syntax every illustration tool and the
+//! SVG export already speak, so no mini-syntax of our own is needed;
+//! `--subpaths` takes the engine's `Subpath` JSON instead, for exact node
+//! ids and modes.
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use carto_core::art::{FillRule, Subpath};
 use carto_core::{ArtKind, Color};
-use carto_session::{ArtPatch, ArtRecord, RectSpec, Session};
+use carto_session::{ArtPatch, ArtRecord, PathNodes, PathSpec, RectSpec, Session};
 use clap::{ArgGroup, Subcommand};
 
 use crate::page::{mm, parse_length, parse_length_pair, resolve_page};
@@ -25,7 +36,10 @@ pub(crate) enum ArtAction {
     },
     /// The artwork of every page in page order, or of one page, bottom
     /// first, one line each:
-    /// `<page>.<n> <id> <kind> “<name>” at <x>,<y> mm size <w>×<h> mm fill <c>|none stroke <c> <w> mm|none [hidden] [locked]`.
+    /// `<page>.<n> <id> <kind> “<name>” at <x>,<y> mm <geometry> fill <c>|none stroke <c> <w> mm|none [hidden] [locked]`,
+    /// the geometry being `size <w>×<h> mm` for a rectangle and
+    /// `nodes <n> open|closed[,…] bounds <x0>,<y0>–<x1>,<y1> mm` (exact, on
+    /// the page) for a path.
     List {
         package: PathBuf,
         /// A 1-based page number or a page id.
@@ -35,8 +49,21 @@ pub(crate) enum ArtAction {
         #[arg(long)]
         json: bool,
     },
+    /// One artwork node: its `art list` line and, for a path, a second line
+    /// `svg-d <path data>` (absolute, in the path's own space, points).
+    Get {
+        package: PathBuf,
+        /// The node's id, as `art list` prints it.
+        art_id: String,
+        /// Print the node's JSON instead: a path's `PathRecord` (its
+        /// `ArtRecord` with `svg_d`, `local_bounds_pt`, `node_count` and
+        /// `closed`), another kind's `ArtRecord`.
+        #[arg(long)]
+        json: bool,
+    },
     /// Edit one artwork node, as one undo step per change. A locked node
-    /// takes no edit but --unlock, which runs first; --lock runs last.
+    /// takes no edit but --unlock, which runs first; --svg-d replaces a
+    /// path's nodes after the other edits; --lock runs last.
     #[command(group(ArgGroup::new("visibility").args(["show", "hide"])))]
     #[command(group(ArgGroup::new("locking").args(["lock", "unlock"])))]
     Set {
@@ -55,6 +82,12 @@ pub(crate) enum ArtAction {
         /// A rectangle's corner radius.
         #[arg(long, value_parser = parse_length)]
         corner: Option<f64>,
+        /// A path's new nodes as SVG path data, replacing every node.
+        #[arg(long, allow_hyphen_values = true)]
+        svg_d: Option<String>,
+        /// A path's fill rule: `nonzero` or `evenodd`.
+        #[arg(long, value_parser = parse_fill_rule)]
+        fill_rule: Option<FillRule>,
         /// A colour (`#rgb`, `#rrggbb`, `#rrggbbaa`) or `none`.
         #[arg(long, value_parser = parse_color_or_none)]
         fill: Option<ColorOrNone>,
@@ -111,6 +144,43 @@ pub(crate) enum ArtAddKind {
         #[arg(long)]
         json: bool,
     },
+    /// A Bézier path, and print its `art list` line.
+    #[command(group(ArgGroup::new("nodes").args(["svg_d", "subpaths"]).required(true)))]
+    Path {
+        /// A 1-based page number or a page id.
+        #[arg(long)]
+        page: String,
+        /// The nodes as SVG path data, in points: `M`, `L`, `H`, `V`, `C`,
+        /// `S`, `Q`, `T`, `Z`, absolute or relative (no arcs), e.g.
+        /// `'M10 10 C40 0 60 40 90 10'`.
+        #[arg(long, allow_hyphen_values = true)]
+        svg_d: Option<String>,
+        /// The nodes as the engine's `Subpath` JSON array:
+        /// `[{"closed": false, "nodes": [{"id": 1, "p": [x, y], "out": [x, y]}, …]}]`,
+        /// handles absolute, in points.
+        #[arg(long)]
+        subpaths: Option<String>,
+        /// Where the path's origin goes on the page, `x,y`; the page's
+        /// top-left corner when omitted.
+        #[arg(long, value_parser = parse_length_pair, allow_hyphen_values = true)]
+        at: Option<[f64; 2]>,
+        /// `nonzero` (when omitted) or `evenodd`.
+        #[arg(long, value_parser = parse_fill_rule)]
+        fill_rule: Option<FillRule>,
+        /// "Path <n>" when omitted.
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, value_parser = parse_color)]
+        fill: Option<Color>,
+        #[arg(long, value_parser = parse_color)]
+        stroke: Option<Color>,
+        /// 1 pt when --stroke is given without it.
+        #[arg(long, value_parser = parse_length, requires = "stroke")]
+        stroke_width: Option<f64>,
+        /// Print the new node's `ArtRecord` JSON instead.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// A colour, or `none` to remove one.
@@ -129,11 +199,27 @@ fn parse_color_or_none(text: &str) -> Result<ColorOrNone, String> {
     }
 }
 
+fn parse_fill_rule(text: &str) -> Result<FillRule, String> {
+    text.parse()
+}
+
 fn art_line(r: &ArtRecord) -> String {
     let node = &r.node;
     let [_, _, _, _, x, y] = node.transform;
-    let size = match &node.kind {
-        ArtKind::Rect { w, h, .. } => format!("{}×{}", mm(*w), mm(*h)),
+    let geometry = match &node.kind {
+        ArtKind::Rect { w, h, .. } => format!("size {}×{} mm", mm(*w), mm(*h)),
+        ArtKind::Path { subpaths, .. } => {
+            let nodes: usize = subpaths.iter().map(|s| s.nodes.len()).sum();
+            let closed: Vec<&str> = subpaths
+                .iter()
+                .map(|s| if s.closed { "closed" } else { "open" })
+                .collect();
+            let [x0, y0, x1, y1] = r.bounds_pt.map(mm);
+            format!(
+                "nodes {nodes} {} bounds {x0},{y0}–{x1},{y1} mm",
+                closed.join(",")
+            )
+        }
     };
     let fill = node
         .appearance
@@ -143,7 +229,7 @@ fn art_line(r: &ArtRecord) -> String {
         format!("{} {} mm", s.paint().color().to_hex(), mm(s.width_pt()))
     });
     let mut line = format!(
-        "{}.{} {} {} “{}” at {},{} mm size {size} mm fill {fill} stroke {stroke}",
+        "{}.{} {} {} “{}” at {},{} mm {geometry} fill {fill} stroke {stroke}",
         r.page_index + 1,
         r.index + 1,
         node.id,
@@ -206,6 +292,73 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 println!("added {}", art_line(&added));
             }
         }
+        ArtAction::Add {
+            package,
+            kind:
+                ArtAddKind::Path {
+                    page,
+                    svg_d,
+                    subpaths,
+                    at,
+                    fill_rule,
+                    name,
+                    fill,
+                    stroke,
+                    stroke_width,
+                    json,
+                },
+        } => {
+            let subpaths = subpaths
+                .map(|text| serde_json::from_str::<Vec<Subpath>>(&text))
+                .transpose()
+                .context("reading --subpaths as Subpath JSON")?;
+            let mut s = open_cli_session(&package)?;
+            let page = resolve_page(&s, &page)?;
+            let added = s
+                .add_path(
+                    &page,
+                    PathSpec {
+                        name,
+                        subpaths,
+                        svg_d,
+                        at_pt: at,
+                        fill_rule,
+                        fill,
+                        stroke,
+                        stroke_width_pt: stroke_width,
+                        index: None,
+                    },
+                )
+                .context("adding the path")?;
+            save_cli_session(&mut s, &package, events)?;
+            if json {
+                println!("{}", serde_json::to_string(&added)?);
+            } else {
+                println!("added {}", art_line(&added));
+            }
+        }
+        ArtAction::Get {
+            package,
+            art_id,
+            json,
+        } => {
+            let s = open_cli_session(&package)?;
+            let r = record(&s, &art_id)?;
+            let path = match r.node.kind {
+                ArtKind::Path { .. } => Some(s.path_get(&art_id).context("reading the path")?),
+                ArtKind::Rect { .. } => None,
+            };
+            match (json, path) {
+                (true, Some(path)) => println!("{}", serde_json::to_string(&path)?),
+                (true, None) => println!("{}", serde_json::to_string(&r)?),
+                (false, path) => {
+                    println!("{}", art_line(&r));
+                    if let Some(path) = path {
+                        println!("svg-d {}", path.svg_d);
+                    }
+                }
+            }
+        }
         ArtAction::List {
             package,
             page,
@@ -229,6 +382,8 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             at,
             size,
             corner,
+            svg_d,
+            fill_rule,
             fill,
             stroke,
             stroke_width,
@@ -259,9 +414,24 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 stroke_width_pt: stroke_width,
                 size_pt: size,
                 corner_pt: corner,
+                subpaths: None,
+                // With new nodes the fill rule goes with them.
+                fill_rule: fill_rule.filter(|_| svg_d.is_none()),
             };
             if patch != ArtPatch::default() && s.set_art(&art_id, patch).context("editing")? {
                 changes.push("edited");
+            }
+            if let Some(d) = svg_d {
+                let nodes = PathNodes {
+                    subpaths: None,
+                    svg_d: Some(d),
+                    fill_rule,
+                };
+                if s.set_path_nodes(&art_id, nodes)
+                    .context("replacing the path's nodes")?
+                {
+                    changes.push("nodes replaced");
+                }
             }
             if lock && s.set_art_locked(&art_id, true).context("locking")? {
                 changes.push("locked");
@@ -288,6 +458,17 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fill_rules_read_in_any_case() {
+        assert_eq!(parse_fill_rule("EvenOdd"), Ok(FillRule::Evenodd));
+        assert_eq!(parse_fill_rule("nonzero"), Ok(FillRule::Nonzero));
+        assert!(
+            parse_fill_rule("winding")
+                .unwrap_err()
+                .contains("nonzero, evenodd")
+        );
+    }
 
     #[test]
     fn colours_read_hex_or_none() {

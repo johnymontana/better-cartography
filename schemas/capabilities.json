@@ -1737,7 +1737,9 @@
         "ffi": [
           "Engine.art_get"
         ],
-        "cli": [],
+        "cli": [
+          "art get"
+        ],
         "native": []
       }
     },
@@ -1746,7 +1748,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Edit one artwork node: name, visibility, raw transform, fill and stroke (null removes them), stroke width, and a rectangle's size and corner radius. Unchanged when nothing changes; refused while the node is locked.",
+      "summary": "Edit one artwork node: name, visibility, raw transform, fill and stroke (null removes them), stroke width, a rectangle's size and corner radius, and a path's fill rule (art.path.set_nodes replaces its nodes). Unchanged when nothing changes; refused while the node is locked.",
       "arguments": [
         {
           "name": "art_id",
@@ -1818,6 +1820,17 @@
           "unit": "points",
           "required": false,
           "doc": "A rectangle's corner radius."
+        },
+        {
+          "name": "fill_rule",
+          "type": "enum",
+          "values": [
+            "nonzero",
+            "evenodd"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "A path's fill rule (#842)."
         }
       ],
       "result": {
@@ -1844,6 +1857,247 @@
         ],
         "ffi": [
           "Engine.art_set"
+        ],
+        "cli": [
+          "art set"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.path.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Put a Bézier path on a page: open or closed subpaths of nodes with in and out handles, given as nodes or as SVG path data, with optional page position of its origin, name, fill rule, solid fill and stroke, and position among the page's items (on top when omitted).",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "subpaths",
+          "type": "array",
+          "of": {
+            "type": "json",
+            "schema": "art.schema.json#/$defs/Subpath"
+          },
+          "unit": "points",
+          "required": false,
+          "doc": "The nodes: [{closed, nodes: [{id, p: [x, y], in?: [x, y], out?: [x, y], mode?}]}], handles absolute in the path's own space, a cubic segment from each node's out to the next one's in; give this or svg_d."
+        },
+        {
+          "name": "svg_d",
+          "type": "string",
+          "unit": "points",
+          "required": false,
+          "doc": "The nodes as SVG path data (M, L, H, V, C, S, Q, T, Z, absolute or relative; no arcs), node ids from 1; give this or subpaths."
+        },
+        {
+          "name": "at_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": false,
+          "doc": "[x, y] on the page of the path's local origin; [0, 0] when omitted, so the nodes are page points."
+        },
+        {
+          "name": "fill_rule",
+          "type": "enum",
+          "values": [
+            "nonzero",
+            "evenodd"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Which areas the fill paints; nonzero when a new path omits it, unchanged when an edit does."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The node's name; \"Path <n>\" when omitted."
+        },
+        {
+          "name": "fill",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "Solid fill colour; no fill when omitted."
+        },
+        {
+          "name": "stroke",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "Solid stroke colour; no stroke when omitted."
+        },
+        {
+          "name": "stroke_width_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Stroke width; 1 pt when a stroke is given without it. Needs stroke."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based position among the page's items, bottom first; on top when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#842",
+      "tests": [
+        "art_path_adapters_match_session_and_one_history_step",
+        "art_path_rows_refuse_bad_nodes_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_path"
+        ],
+        "ffi": [
+          "Engine.art_add_path"
+        ],
+        "cli": [
+          "art add path"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.path.get",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "One path: its record (nodes with handles and modes, fill rule, transform, appearance, page and index, exact page bounds), its geometry as absolute SVG path data, its exact bounds in its own space, its node count and which subpaths are closed.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The path's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/PathRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#842",
+      "tests": [
+        "art_path_adapters_match_session_and_one_history_step",
+        "art_path_rows_refuse_bad_nodes_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.path_get"
+        ],
+        "ffi": [
+          "Engine.art_path_get"
+        ],
+        "cli": [
+          "art get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.path.set_nodes",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Replace every node of a path, given as nodes or as SVG path data, and optionally its fill rule, as one undo step. Unchanged when nothing changes; refused while the node is locked and for a node that is not a path.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The path's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "subpaths",
+          "type": "array",
+          "of": {
+            "type": "json",
+            "schema": "art.schema.json#/$defs/Subpath"
+          },
+          "unit": "points",
+          "required": false,
+          "doc": "The nodes: [{closed, nodes: [{id, p: [x, y], in?: [x, y], out?: [x, y], mode?}]}], handles absolute in the path's own space, a cubic segment from each node's out to the next one's in; give this or svg_d."
+        },
+        {
+          "name": "svg_d",
+          "type": "string",
+          "unit": "points",
+          "required": false,
+          "doc": "The nodes as SVG path data (M, L, H, V, C, S, Q, T, Z, absolute or relative; no arcs), node ids from 1; give this or subpaths."
+        },
+        {
+          "name": "fill_rule",
+          "type": "enum",
+          "values": [
+            "nonzero",
+            "evenodd"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Which areas the fill paints; nonzero when a new path omits it, unchanged when an edit does."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#842",
+      "tests": [
+        "art_path_adapters_match_session_and_one_history_step",
+        "art_path_rows_refuse_bad_nodes_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_path_nodes"
+        ],
+        "ffi": [
+          "Engine.art_path_set_nodes"
         ],
         "cli": [
           "art set"

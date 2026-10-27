@@ -52,5 +52,6 @@ tolerances, the analytic values recomputed in Rust).
 | `page.malformed-negative-size` | `pages/malformed-negative-size.json` | Blank A4 with a negative width. | refused at `/size_pt/0` |
 | `page.malformed-duplicate-art-id` | `pages/malformed-duplicate-art-id.json` | Two rectangles sharing one id. | refused at `/items/1/id` |
 | `page.malformed-unknown-kind` | `pages/malformed-unknown-kind.json` | An item of the unknown kind `hexagon`. | refused at `/items/0/kind/type` |
+| `page.paths-a4` | `pages/paths-a4.json` | An A4 page with two path items (#842): the open S-curve and the closed ring of `geometry.analytic-shapes` as Bézier nodes, translated to the same page positions. | loads; each item's page bounds are the analytic shape's |
 | `page.malformed-truncated` | `pages/malformed-truncated.json` | The first half of the blank A4 bytes. | refused: invalid JSON |
 | | `manifest.json` | Id, path, recipe, licence, size, sha256, inputs and expected result of each fixture, and the frozen tolerances. | |

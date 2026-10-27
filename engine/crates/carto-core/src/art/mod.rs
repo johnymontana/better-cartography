@@ -25,6 +25,9 @@
 //! - A kind's geometry is in the node's own space. A rectangle spans
 //!   `(0, 0)–(w, h)` there, so with a translation-only transform `e, f` is
 //!   the page position of its top-left corner.
+//! - A path ([`path`]) is Bézier nodes in the node's own space, its handles
+//!   absolute there, too; with a translation-only transform the nodes'
+//!   coordinates plus `e, f` are page points.
 //!
 //! # Kinds
 //!
@@ -32,7 +35,8 @@
 //! [`Appearance`] are common to every kind. Its variants are dispatched in
 //! this file only, one `match` arm per variant in [`ArtKind::kind_name`],
 //! [`ArtKind::validate`] and [`ArtKind::local_bounds`], so a slice adding a
-//! kind (`Path`, `Text`, `Frame`, `Group`) adds one arm to each. The enum is
+//! kind (`Text`, `Frame`, `Group`) adds one arm to each. `Rect` (#837) and
+//! `Path` (#842) are the kinds so far. The enum is
 //! internally tagged by `"type"` with no catch-all variant: a build that
 //! meets a kind it does not know fails to read the file and never rewrites
 //! it. Every artwork object also refuses fields it does not know, for the
@@ -45,9 +49,11 @@
 //! radius, a stroke width and a transform's translation (`e`, `f`) are at
 //! most [`MAX_ART_EXTENT_PT`] (four page sides) in magnitude, so they stay
 //! finite as the display list's `f32`. A transform's determinant is finite
-//! and not zero. A refused value is reported with the [`ArtField`] it is in.
+//! and not zero. A path's coordinates are bounded as a translation is
+//! ([`path`]). A refused value is reported with the [`ArtField`] it is in.
 
 mod appearance;
+pub mod path;
 mod rect;
 
 use std::collections::HashSet;
@@ -58,6 +64,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use appearance::{Appearance, Paint, Stroke};
+pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 
 use crate::project::Project;
 
@@ -286,6 +293,13 @@ pub enum ArtKind {
         #[serde(default)]
         corner: f64,
     },
+    /// Open and closed subpaths of Bézier nodes and the rule that decides
+    /// what their fill covers ([`path`]).
+    Path {
+        subpaths: Vec<Subpath>,
+        #[serde(default)]
+        fill_rule: FillRule,
+    },
 }
 
 /// The input a refused page or artwork value is in, named as the page and
@@ -303,11 +317,18 @@ pub enum ArtField {
     Transform,
     CornerPt,
     StrokeWidthPt,
+    /// A path's nodes (#842).
+    Subpaths,
+    /// A path's nodes given as SVG path data (#842).
+    SvgD,
+    /// A path's fill rule (#842).
+    FillRule,
 }
 
 impl ArtField {
     /// `"name"`, `"size_pt"`, `"margins_pt"`, `"bleed_pt"`, `"guides"`,
-    /// `"items"`, `"transform"`, `"corner_pt"` or `"stroke_width_pt"`.
+    /// `"items"`, `"transform"`, `"corner_pt"`, `"stroke_width_pt"`,
+    /// `"subpaths"`, `"svg_d"` or `"fill_rule"`.
     pub const fn name(self) -> &'static str {
         match self {
             ArtField::Name => "name",
@@ -319,6 +340,9 @@ impl ArtField {
             ArtField::Transform => "transform",
             ArtField::CornerPt => "corner_pt",
             ArtField::StrokeWidthPt => "stroke_width_pt",
+            ArtField::Subpaths => "subpaths",
+            ArtField::SvgD => "svg_d",
+            ArtField::FillRule => "fill_rule",
         }
     }
 }
@@ -525,6 +549,36 @@ impl ArtNode {
     pub fn local_bounds(&self) -> [f64; 4] {
         self.kind.local_bounds()
     }
+
+    /// `[min_x, min_y, max_x, max_y]` of the geometry on the page, through
+    /// the node's transform: exact for every kind (a rectangle's mapped
+    /// corners, a path's curve extremes after the transform), without the
+    /// stroke's width.
+    pub fn page_bounds(&self) -> [f64; 4] {
+        match &self.kind {
+            ArtKind::Rect { w, h, .. } => {
+                let corners = [[0.0, 0.0], [*w, 0.0], [0.0, *h], [*w, *h]]
+                    .map(|p| apply_transform(&self.transform, p));
+                corners.iter().fold(
+                    [
+                        f64::INFINITY,
+                        f64::INFINITY,
+                        f64::NEG_INFINITY,
+                        f64::NEG_INFINITY,
+                    ],
+                    |b, p| {
+                        [
+                            b[0].min(p[0]),
+                            b[1].min(p[1]),
+                            b[2].max(p[0]),
+                            b[3].max(p[1]),
+                        ]
+                    },
+                )
+            }
+            ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &self.transform),
+        }
+    }
 }
 
 impl ArtKind {
@@ -532,6 +586,7 @@ impl ArtKind {
     pub fn kind_name(&self) -> &'static str {
         match self {
             ArtKind::Rect { .. } => "rect",
+            ArtKind::Path { .. } => "path",
         }
     }
 
@@ -539,18 +594,21 @@ impl ArtKind {
     pub fn noun(&self) -> &'static str {
         match self {
             ArtKind::Rect { .. } => "rectangle",
+            ArtKind::Path { .. } => "path",
         }
     }
 
     pub fn validate(&self) -> Result<(), ArtError> {
         match self {
             ArtKind::Rect { w, h, corner } => rect::validate(*w, *h, *corner),
+            ArtKind::Path { subpaths, .. } => path::validate_subpaths(subpaths),
         }
     }
 
     pub fn local_bounds(&self) -> [f64; 4] {
         match self {
             ArtKind::Rect { w, h, .. } => rect::bounds(*w, *h),
+            ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &IDENTITY),
         }
     }
 }

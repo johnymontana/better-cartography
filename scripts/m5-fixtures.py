@@ -104,6 +104,9 @@ BLANK_A4_PAGE_ID = "0b5e1f0c-4a2d-4c6e-9f3a-5d1b2c3a4a04"
 DUPLICATE_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
 SECOND_ART_PAGE_ID = "0b5e1f0c-4a2d-4c6e-9f3a-5d1b2c3a4a05"
 UNKNOWN_KIND_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e60"
+PATHS_PAGE_ID = "0b5e1f0c-4a2d-4c6e-9f3a-5d1b2c3a4a06"
+S_CURVE_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e61"
+RING_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e62"
 NATURAL_EARTH_COUNTRIES = "ne_110m_admin_0_countries.geojson"
 NATURAL_EARTH_COUNTRIES_SHA256 = "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
 
@@ -187,6 +190,64 @@ def rect_node(art_id, name, at_mm, size_mm, kind=None):
     }
 
 
+def path_node(node_id, p, in_handle=None, out_handle=None, mode="corner"):
+    """A PathNode (#842): an anchor and absolute handles in the node's space."""
+    node = {"id": node_id, "p": list(p), "mode": mode}
+    if in_handle is not None:
+        node["in"] = list(in_handle)
+    if out_handle is not None:
+        node["out"] = list(out_handle)
+    return node
+
+
+def circle_nodes(first_id, cx, cy, r, reverse=False):
+    """The four symmetric nodes of `circle()`'s cubics, as one subpath's
+    nodes: each node's `in` is the previous cubic's second control point."""
+    k = KAPPA * r
+    anchors = [
+        ((cx + r, cy), (cx + r, cy - k), (cx + r, cy + k)),
+        ((cx, cy + r), (cx + k, cy + r), (cx - k, cy + r)),
+        ((cx - r, cy), (cx - r, cy + k), (cx - r, cy - k)),
+        ((cx, cy - r), (cx - k, cy - r), (cx + k, cy - r)),
+    ]
+    if reverse:
+        anchors = [(a, o, i) for a, i, o in reversed(anchors)]
+    return [path_node(first_id + n, a, i, o, "symmetric") for n, (a, i, o) in enumerate(anchors)]
+
+
+def path_art(art_id, name, at_pt, subpaths, fill_rule, fill, stroke):
+    """An ArtNode (#842) of kind path, placed by its transform's translation."""
+    return {
+        "id": art_id,
+        "name": name,
+        "visible": True,
+        "locked": False,
+        "transform": [1.0, 0.0, 0.0, 1.0, at_pt[0], at_pt[1]],
+        "appearance": {"fill": fill and {"type": "solid", "color": fill},
+                       "stroke": {"paint": {"type": "solid", "color": stroke}, "width_pt": 2.0}},
+        "kind": {"type": "path", "fill_rule": fill_rule, "subpaths": subpaths},
+    }
+
+
+def paths_a4():
+    """An A4 page with the open S-curve and the ring of `analytic_shapes()` as
+    path artwork: local nodes, translated onto the page where the analytic
+    shapes are."""
+    s_curve = [{"closed": False, "nodes": [
+        path_node(1, (0.0, 0.0), out_handle=(50.0, -100.0)),
+        path_node(2, (200.0, 0.0), in_handle=(150.0, 100.0)),
+    ]}]
+    ring = [
+        {"closed": True, "nodes": circle_nodes(1, 60.0, 60.0, 60.0)},
+        {"closed": True, "nodes": circle_nodes(5, 60.0, 60.0, 25.0, reverse=True)},
+    ]
+    items = [
+        path_art(S_CURVE_ART_ID, "S-curve", (300.0, 700.0), s_curve, "nonzero", None, "#000000"),
+        path_art(RING_ART_ID, "Ring", (140.0, 440.0), ring, "nonzero", "#336699", "#000000"),
+    ]
+    return dumps(page(PATHS_PAGE_ID, "Paths", A4_MM, items))
+
+
 def blank_a4():
     return dumps(page(BLANK_A4_PAGE_ID, "A4", A4_MM))
 
@@ -267,6 +328,7 @@ def outputs():
         "pages/malformed-duplicate-art-id.json": malformed_duplicate_art_id(),
         "pages/malformed-unknown-kind.json": malformed_unknown_kind(),
         "pages/malformed-truncated.json": malformed_truncated(),
+        "pages/paths-a4.json": paths_a4(),
     }
     return dict(sorted(files.items()))
 
@@ -374,6 +436,33 @@ SPEC = {
             # Map frames are #844; until a row for each step exists the recipe
             # reports unqualified rather than passing.
             "qualified_after": "#844",
+        },
+    },
+    "page.paths-a4": {
+        "path": "pages/paths-a4.json",
+        "kind": "page",
+        "recipe": "paths_a4(): an A4 page with two path items (#842): the open cubic S-curve "
+                  "(two corner nodes) translated to (300, 700) pt and a closed nonzero ring of "
+                  "two four-node symmetric subpaths (r 60 and 25 pt, opposite windings) "
+                  "translated to (140, 440) pt, the analytic shapes' positions",
+        "sha256": "56fdc0bdabdfca452c95a56f584f15b9aa34b4dbe755964335b47802cd28e743",
+        "inputs": [],
+        "expected": {
+            "outcome": "loads",
+            "size_mm": [210, 297],
+            "size_pt": [595.2755905511812, 841.8897637795277],
+            "margins_pt": [0.0, 0.0, 0.0, 0.0],
+            "bleed_pt": 0.0,
+            "item_count": 2,
+            # Page bounds through each node's transform, the analytic
+            # shapes' bounds: y extremes of the S-curve at 700 -+ 50/sqrt 3.
+            "items": [
+                {"name": "S-curve", "kind": "path", "closed": [False], "node_count": 2,
+                 "bounds_pt": [300.0, 671.1324865405187, 500.0, 728.8675134594812]},
+                {"name": "Ring", "kind": "path", "closed": [True, True], "node_count": 8,
+                 "bounds_pt": [140.0, 440.0, 260.0, 560.0]},
+            ],
+            "tolerance": "geometry_analytic",
         },
     },
     "page.malformed-negative-size": {
@@ -598,6 +687,38 @@ def check_shapes(name, data, expected):
                     f"radial deviation {worst!r}")
 
 
+def node_commands(subpath):
+    """A path subpath's nodes (#842) as M/L/C/Z commands: a cubic from each
+    node's `out` to the next one's `in` (a missing handle on its anchor), a
+    line when both are missing, and the closing segment of a closed one."""
+    nodes = subpath["nodes"]
+    commands = [["M", *nodes[0]["p"]]]
+    pairs = list(zip(nodes, nodes[1:]))
+    if subpath["closed"]:
+        pairs.append((nodes[-1], nodes[0]))
+    for a, b in pairs:
+        if "out" not in a and "in" not in b:
+            commands.append(["L", *b["p"]])
+        else:
+            commands.append(["C", *a.get("out", a["p"]), *b.get("in", b["p"]), *b["p"]])
+    if subpath["closed"]:
+        commands.append(["Z"])
+    return commands
+
+
+def check_path_item(name, item, want):
+    kind = item["kind"]
+    require(kind["type"] == want["kind"], name, "kind")
+    require([sp["closed"] for sp in kind["subpaths"]] == want["closed"], name, "closed flags")
+    ids = [n["id"] for sp in kind["subpaths"] for n in sp["nodes"]]
+    require(len(ids) == want["node_count"] and len(set(ids)) == len(ids), name, "node ids")
+    a, b, c, d, e, f = item["transform"]
+    require((a, b, c, d) == (1.0, 0.0, 0.0, 1.0), name, "a translation-only transform")
+    local = bounds([node_commands(sp) for sp in kind["subpaths"]])
+    got = [local[0] + e, local[1] + f, local[2] + e, local[3] + f]
+    require(close(got, want["bounds_pt"]), name, f"bounds {got}")
+
+
 def check_page(name, data, expected):
     if expected["outcome"] == REFUSED and expected["defect"] == "invalid_json":
         try:
@@ -614,6 +735,8 @@ def check_page(name, data, expected):
         require(doc["margins_pt"] == expected["margins_pt"], name, "margins")
         require(doc["bleed_pt"] == expected["bleed_pt"], name, "bleed")
         require(len(doc["items"]) == expected["item_count"], name, "item count")
+        for item, want in zip(doc["items"], expected.get("items", [])):
+            check_path_item(f"{name} {want['name']}", item, want)
         return
     defect = expected["defect"]
     if defect == "non_positive_size":
