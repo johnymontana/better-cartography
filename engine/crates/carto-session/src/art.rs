@@ -146,14 +146,15 @@ struct ArtSchemas {
     path_nodes: PathNodes,
     path_record: PathRecord,
     page_export: crate::PageExport,
+    page_scene: crate::PageScene,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
 /// hold the page and artwork shapes the `page.*` and `art.*` rows, the CLI's
 /// `--json` and the FFI's JSON strings use: `PageSpec`, `PageSummary`,
 /// `PagePatch`, `RectSpec`, `ArtPatch`, `ArtRecord`, `ColorOrNone`,
-/// `PathSpec`, `PathNodes`, `PathRecord` and `export.page.run`'s
-/// `PageExport` (#840).
+/// `PathSpec`, `PathNodes`, `PathRecord`, `export.page.run`'s
+/// `PageExport` (#840) and the Layout canvas's `PageScene` (#843).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()

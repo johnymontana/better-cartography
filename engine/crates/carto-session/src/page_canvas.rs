@@ -1,0 +1,204 @@
+//! The Layout canvas's page (#843): a page's artwork drawn into the app's
+//! Metal view through the display list the export draws
+//! (`carto_render::page::compile_page`, #840), by the shared Skia Metal
+//! renderer the map canvas uses. The page scene is static: no scene cache,
+//! render thread or tile loader. Each frame compiles the page (a handful of
+//! nodes) and draws it under one uniform zoom and offset, so the canvas
+//! shows exactly what a PNG export of the page holds, only scaled.
+//!
+//! [`Session::page_scene`] reports what that display list holds (how many
+//! nodes paint, how many paths, their bounds) without a GPU, for the app's
+//! tests and diagnostics.
+
+use carto_core::art::PageId;
+use carto_core::display_list::{DisplayList, Group, Item, PathCmd};
+use carto_render::ViewTransform;
+use carto_render::metal::{MetalTarget, with_shared_renderer};
+use carto_render::page::{PageCompileError, PageCompileOptions, compile_page};
+use serde::Serialize;
+
+use crate::{Session, SessionError, ValidationProblem};
+
+/// What the Layout canvas draws of one page: [`Session::page_scene`].
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+pub struct PageScene {
+    pub page_id: PageId,
+    /// `[width, height]` of the trim box, in points.
+    pub size_pt: [f64; 2],
+    /// The nodes drawn: the visible nodes that paint something, one group
+    /// each, bottom first.
+    pub item_count: usize,
+    /// The path items those groups hold (a filled and stroked rectangle is
+    /// one path with both).
+    pub path_count: usize,
+    /// `[min_x, min_y, max_x, max_y]` in page points from the trim box's
+    /// top-left corner, y down, of every drawn path's control points
+    /// through its node's transform (exact for straight segments, the
+    /// control hull for curves; stroke widths left out). `None` when
+    /// nothing is drawn.
+    pub bounds_pt: Option<[f64; 4]>,
+}
+
+/// The largest zoom of [`Session::render_page_into_texture`], in texture
+/// pixels per page point: 64 is 6400 % on a 1× display.
+pub const MAX_PAGE_CANVAS_ZOOM: f64 = 128.0;
+
+fn refuse(path: &str, message: impl Into<String>) -> SessionError {
+    SessionError::Validation(vec![ValidationProblem {
+        path: path.into(),
+        code: "range".into(),
+        message: message.into(),
+    }])
+}
+
+impl Session {
+    /// The page's display list as the canvas draws it: the trim box at the
+    /// origin, as [`prepare_page_export`](Self::prepare_page_export)
+    /// compiles it without bleed.
+    fn compile_canvas_page(&self, page_id: &str) -> Result<(PageId, DisplayList), SessionError> {
+        let id = self.existing_page(page_id)?;
+        let dl = compile_page(
+            &self.project,
+            self.db.as_ref(),
+            id,
+            &PageCompileOptions::default(),
+        )
+        .map_err(|e| match e {
+            PageCompileError::PageNotFound(id) => SessionError::PageNotFound(id.to_string()),
+            PageCompileError::Art {
+                id: art,
+                name,
+                field,
+                message,
+            } => refuse(
+                "/page_id",
+                format!(
+                    "artwork “{name}” ({art}) on the page cannot be drawn: its {field} is out of \
+                     range: {message}"
+                ),
+            ),
+        })?;
+        Ok((id, dl))
+    }
+
+    /// What the canvas draws of page `page_id` (see [`PageScene`]). A page
+    /// id that does not exist is [`SessionError::PageNotFound`].
+    pub fn page_scene(&self, page_id: &str) -> Result<PageScene, SessionError> {
+        let (id, dl) = self.compile_canvas_page(page_id)?;
+        let page = self.project.page(id).expect("compiled above");
+        let mut path_count = 0;
+        let mut bounds = None;
+        let parent = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        walk(&dl.root, parent, &mut path_count, &mut bounds);
+        Ok(PageScene {
+            page_id: id,
+            size_pt: page.size_pt,
+            item_count: dl
+                .root
+                .items
+                .iter()
+                .filter(|i| matches!(i, Item::Group(_)))
+                .count(),
+            path_count,
+            bounds_pt: bounds,
+        })
+    }
+
+    /// Clear `target` to transparent and draw page `page_id`'s artwork into
+    /// it: page point `p` (from the trim box's top-left, y down) lands on
+    /// texture pixel `p × zoom + offset`. The app's Layout canvas passes its
+    /// drawable, the view's points-to-pixels scale times the page scale as
+    /// `zoom`, and the trim box's top-left corner in pixels as `offset`; the
+    /// paper, margins and guides are the view's own chrome under and over
+    /// the texture. The GPU work is submitted to the target's queue, not
+    /// waited for, exactly as for the map canvas.
+    ///
+    /// A missing page is [`SessionError::PageNotFound`]; a zoom that is not
+    /// more than 0 and at most [`MAX_PAGE_CANVAS_ZOOM`], or an offset that
+    /// is not finite, is a [`SessionError::Validation`], and nothing is
+    /// drawn.
+    ///
+    /// # Safety
+    ///
+    /// The pointers in `target` must be live Metal objects as described on
+    /// [`MetalTarget`]; the device and queue are retained by the
+    /// process-wide renderer until a different pair is passed.
+    pub unsafe fn render_page_into_texture(
+        &self,
+        page_id: &str,
+        target: &MetalTarget,
+        zoom: f64,
+        offset: [f64; 2],
+    ) -> Result<(), SessionError> {
+        if !(zoom.is_finite() && zoom > 0.0 && zoom <= MAX_PAGE_CANVAS_ZOOM) {
+            return Err(refuse(
+                "/zoom",
+                format!(
+                    "the zoom must be more than 0 and at most {MAX_PAGE_CANVAS_ZOOM} pixels per \
+                     point, not {zoom}"
+                ),
+            ));
+        }
+        if !offset.iter().all(|v| v.is_finite()) {
+            return Err(refuse("/offset", "the offset must be finite"));
+        }
+        let (_, dl) = self.compile_canvas_page(page_id)?;
+        let transform = ViewTransform {
+            scale: zoom,
+            translate: offset,
+        };
+        // SAFETY: forwarded from the caller.
+        unsafe {
+            with_shared_renderer(target.device, target.queue, |renderer| {
+                renderer.render(target, &dl, None, transform)
+            })
+        }?;
+        Ok(())
+    }
+}
+
+/// `a` after `b`: the affine map of applying `a` (a child's transform) and
+/// then `b` (its parent's), in `[a, b, c, d, e, f]` order.
+fn concat(child: [f64; 6], parent: [f64; 6]) -> [f64; 6] {
+    let [a, b, c, d, e, f] = child;
+    let [pa, pb, pc, pd, pe, pf] = parent;
+    [
+        pa * a + pc * b,
+        pb * a + pd * b,
+        pa * c + pc * d,
+        pb * c + pd * d,
+        pa * e + pc * f + pe,
+        pb * e + pd * f + pf,
+    ]
+}
+
+fn walk(group: &Group, parent: [f64; 6], paths: &mut usize, bounds: &mut Option<[f64; 4]>) {
+    let t = concat(group.transform.map(f64::from), parent);
+    for item in &group.items {
+        match item {
+            Item::Group(g) => walk(g, t, paths, bounds),
+            Item::Path(p) => {
+                *paths += 1;
+                for cmd in &p.path.commands {
+                    let points: &[[f32; 2]] = match cmd {
+                        PathCmd::MoveTo(p) | PathCmd::LineTo(p) => std::slice::from_ref(p),
+                        PathCmd::QuadTo(c, p) => &[*c, *p],
+                        PathCmd::CubicTo(c1, c2, p) => &[*c1, *c2, *p],
+                        PathCmd::Close => &[],
+                    };
+                    for q in points {
+                        let [x, y] = carto_core::art::apply_transform(&t, q.map(f64::from));
+                        *bounds = Some(match *bounds {
+                            None => [x, y, x, y],
+                            Some([x0, y0, x1, y1]) => [x0.min(x), y0.min(y), x1.max(x), y1.max(y)],
+                        });
+                    }
+                }
+            }
+            Item::Text(_) | Item::Image(_) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

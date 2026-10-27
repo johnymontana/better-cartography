@@ -514,6 +514,48 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "host.page_canvas.render",
+        version: 1,
+        domain: Domain::Host,
+        kind: Kind::Inspect,
+        summary: "Draw one page's artwork into the Layout canvas's Metal view through the display list a page export draws (zoom in texture pixels per point, the trim box's corner at offset), and summarize that list (nodes and paths drawn, their bounds in page points); the app canvas only, never an agent path. A page id that does not exist is missing_target.",
+        arguments: &[
+            arg(
+                "page_id",
+                ValueType::String,
+                Unit::None,
+                "The page's id (a UUID), as page.tree.list reports it.",
+            ),
+            opt(
+                "zoom",
+                ValueType::Number,
+                Unit::None,
+                "Drawing only: texture pixels per page point, more than 0 and at most 128.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "art.schema.json#/$defs/PageScene",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::MetalDevice],
+        cancellable: false,
+        undoable: false,
+        owner: "#843",
+        tests: &[
+            "the_page_scene_counts_and_bounds_what_the_canvas_draws",
+            "render_page_into_texture_refuses_a_bad_zoom_offset_or_page_without_drawing",
+            "the_canvas_keeps_the_rectangle_on_the_export_within_a_pixel_at_every_zoom",
+            "the_page_canvas_draws_through_the_engine_and_reports_its_scene",
+        ],
+        bindings: Bindings {
+            session: &["Session.page_scene", "Session.render_page_into_texture"],
+            ffi: &["Engine.page_scene", "Engine.render_page_into_texture"],
+            cli: &[],
+            native: &["LayoutPageRenderer", "LayoutPageScene"],
+        },
+    },
+    Capability {
         id: "host.settings.set_package_location",
         version: 1,
         domain: Domain::Host,
