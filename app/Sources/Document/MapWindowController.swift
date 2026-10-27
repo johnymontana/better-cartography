@@ -52,6 +52,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private(set) var layersContext: InspectorPresentationContext?
     private(set) var inspector: MapInspectorController?
     var catalogWorkspace: CatalogWorkspaceController?
+    /// The Layout workspace (#841); offered while LayoutWorkspacePreference allows.
+    var layoutWorkspace: LayoutWorkspaceController?
     private var preferencesStore = MapShellPreferencesStore(defaults: .standard)
     private(set) var shellPreferences = MapShellPreferences()
     private(set) var overlay: MapShellOverlay?
@@ -81,9 +83,17 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let layersContext = InspectorPresentationContext(document: document)
         self.layersContext = layersContext
         let catalogWorkspace = CatalogWorkspaceController(document: document); self.catalogWorkspace = catalogWorkspace
+        let layoutWorkspace = LayoutWorkspaceController(document: document, defaults: preferences); self.layoutWorkspace = layoutWorkspace
         let layers = MapSidebarController(layerList: NSHostingController(rootView: LayerListView(state: document.state, document: document, initialRenameID: initialRenameID)
-            .environment(\.inspectorPresentationContext, layersContext)), catalog: catalogWorkspace.collections)
-        layers.onChoose = { [weak self] workspace in if workspace == .catalog { self?.showCatalog() } else { self?.showMap() } }
+            .environment(\.inspectorPresentationContext, layersContext)), catalog: catalogWorkspace.collections,
+            layout: layoutWorkspace.pages, layoutAvailable: LayoutWorkspacePreference.isEnabled(preferences))
+        layers.onChoose = { [weak self] workspace in
+            switch workspace {
+            case .catalog: self?.showCatalog()
+            case .layout: self?.showLayout()
+            case .map: self?.showMap()
+            }
+        }
         catalogWorkspace.sidebar = layers
         shell.addChild(layers); self.layersHost = layers
         layersContext.dismissFocus = { [weak window] in if let window { window.makeFirstResponder(window) } }
@@ -102,7 +112,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document)))
         table.minimumThickness = 160; table.canCollapse = true; table.isCollapsed = true
         center.addSplitViewItem(table); attributeTable = table
-        let mapCenter = MapCenterController(map: center, catalog: catalogWorkspace.center); catalogWorkspace.mapCenter = mapCenter
+        let mapCenter = MapCenterController(map: center, catalog: catalogWorkspace.center, layout: layoutWorkspace.center)
+        catalogWorkspace.mapCenter = mapCenter
         let content = NSSplitViewItem(viewController: mapCenter); content.minimumThickness = 160
         shell.split.addSplitViewItem(content)
         let inspector = MapInspectorController(document: document, tab: shellPreferences.tab)
@@ -137,6 +148,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         NotificationCenter.default.addObserver(self, selector: #selector(measurementWindowBecameMain(_:)), name: NSWindow.didBecomeMainNotification, object: window)
         #endif
         NotificationCenter.default.addObserver(self, selector: #selector(windowResized(_:)), name: NSWindow.didResizeNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(layoutPreferenceDidChange(_:)), name: LayoutWorkspacePreference.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(dividerMoved(_:)), name: NSSplitView.didResizeSubviewsNotification, object: shell.split.splitView)
         NotificationCenter.default.addObserver(self, selector: #selector(dividerMoved(_:)), name: NSSplitView.didResizeSubviewsNotification, object: center.splitView)
         let toolbar = NSToolbar(identifier: "MapToolbar")
@@ -163,6 +175,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         }
     }
     private func savePreferences() { preferencesStore.save(shellPreferences) }
+    /// For the workspaces' own inspector presentation (MapWindowController+Layout).
+    func setOverlay(_ value: MapShellOverlay?) { overlay = value }
+    @objc private func layoutPreferenceDidChange(_ notification: Notification) {
+        layoutPreferenceChanged(enabled: LayoutWorkspacePreference.isEnabled(preferencesStore.defaults))
+    }
     func refuse(_ panel: String) {
         transitionRefusal = "Keep the unfinished \(panel) edit open. Correct it and press Return, or save after correcting it."
         shell?.showRefusal(transitionRefusal)
@@ -186,7 +203,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // The catalog's acquisition plan is the inspector: shown while the
         // catalog is, without touching the saved request (#52).
         let state = MapShellLayout.resolve(windowWidth: window.frame.width,
-            inspectorRequested: catalogInspectorRequest ?? shellPreferences.inspectorRequested, sidebarRequested: shellPreferences.sidebarRequested,
+            inspectorRequested: catalogInspectorRequest ?? layoutInspectorRequest ?? shellPreferences.inspectorRequested, sidebarRequested: shellPreferences.sidebarRequested,
             pendingInspectorEdit: inspector.hasPendingEdits, pendingSidebarEdit: layersContext?.hasPendingFields == true)
         let size = shell.view.bounds.size
         let reposition = state != layoutState || previousSize != size
@@ -216,7 +233,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         mount(layersHost.view, in: layersContainer)
         mount(inspector.view, in: inspectorContainer)
         // The catalog hides the layer list in place: hidden, it is not presented.
-        layersContext?.isPresented = (state.sidebarDocked || overlay == .layers) && !isCatalogVisible
+        layersContext?.isPresented = (state.sidebarDocked || overlay == .layers) && !isCatalogVisible && !isLayoutVisible
         inspector.setPresented(state.inspectorDocked || overlay == .inspector)
         shell.showOverlay(overlay, width: overlay == .layers ? shellPreferences.sidebarWidth : shellPreferences.inspectorWidth)
         if reposition {
@@ -256,6 +273,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // View › Style/Data/History/Assistant name a map tab: leave the
         // catalog first so the choice is visible.
         showMap()
+        // Leaving the layout is refused while a page field is unfinished.
+        guard !isLayoutVisible else { return }
         clearRefusal(); shellPreferences.tab = tab; shellPreferences.inspectorRequested = true
         inspector?.select(tab)
         if window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
@@ -294,8 +313,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth {
             overlay = overlay == .inspector ? nil : .inspector
             catalogWorkspace?.openedInspectorOverlay = false
+            layoutWorkspace?.openedInspectorOverlay = false
         } else if let request = catalogInspectorRequest {
             catalogWorkspace?.inspectorRequest = !request; applyShellLayout(); return
+        } else if let request = layoutInspectorRequest {
+            layoutWorkspace?.inspectorRequest = !request; applyShellLayout(); return
         } else { shellPreferences.inspectorRequested.toggle() }
         applyShellLayout(); savePreferences()
     }
@@ -370,7 +392,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     var acceptsAssistantProposalShortcut: Bool {
         // The catalog hides the Assistant tab and its proposal card: ⌘↩ there
         // must never commit a proposal the user cannot see (#52).
-        guard let window, window.attachedSheet == nil, !isCatalogVisible,
+        guard let window, window.attachedSheet == nil, !isCatalogVisible, !isLayoutVisible,
               inspector?.hasPendingEdits != true, layersContext?.hasPendingFields != true,
               canvas?.hasActiveLabelGesture != true else { return false }
         if window.firstResponder is NSText { return false }
@@ -501,13 +523,13 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     /// (#56): find a place through Apple Maps and frame it, one Undo step.
     /// Only the typed name is sent; composer text never is.
     @IBAction func goToPlace(_ sender: Any?) {
-        if isCatalogVisible { showMap() }
+        if isCatalogVisible || isLayoutVisible { showMap() }
         // showMap refuses while a panel holds an unfinished field.
-        guard !isCatalogVisible else { return }
+        guard !isCatalogVisible, !isLayoutVisible else { return }
         canvas?.presentPlaceSearch()
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(askAssistant(_:)) { return !isCatalogVisible && window?.attachedSheet == nil && inspector?.document.engine.documentLifecycleControl().isClosed() == false }
+        if item.action == #selector(askAssistant(_:)) { return !isCatalogVisible && !isLayoutVisible && window?.attachedSheet == nil && inspector?.document.engine.documentLifecycleControl().isClosed() == false }
         if item.action == #selector(stopAssistant(_:)) { return inspector?.document.chatModel.canStop == true }
         if item.action == #selector(applyAssistantProposal(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.canApply == true }
         if item.action == #selector(toggleAssistantComparison(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.hasComparison == true && inspector?.document.proposalModel.isBusy == false }
@@ -518,6 +540,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         else if item.action == #selector(toggleLayersSidebar(_:)) { item.state = isLayersVisible ? .on : .off }
         else if item.action == #selector(toggleAttributeTable(_:)) { item.state = attributeTable?.isCollapsed == false ? .on : .off }
         else if item.action == #selector(toggleCatalog(_:)) { item.state = isCatalogVisible ? .on : .off }
+        else if item.action == #selector(toggleLayout(_:)) {
+            item.state = isLayoutVisible ? .on : .off
+            return isLayoutAvailable
+        }
         return true
     }
 }

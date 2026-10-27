@@ -3,9 +3,10 @@ import AppKit
 import SwiftUI
 
 /// What the map window's center and sidebar show. Not persisted: every
-/// window opens on the map.
+/// window opens on the map. `layout` is offered only while
+/// `LayoutWorkspacePreference` allows it (#841, D-7).
 enum MapWorkspace: String, Sendable {
-    case map, catalog
+    case map, catalog, layout
 }
 
 /// The Catalog workspace of one map window (#52, D4): the collections in the
@@ -69,30 +70,40 @@ final class CatalogWorkspaceController {
     }
 }
 
-/// The sidebar with its "Layers | Catalog" switch. Both children stay
-/// attached; switching changes visibility only, so the layer list keeps its
-/// pending rename and selection.
+/// The sidebar with its "Layers | Catalog | Layout" switch (Layout only
+/// while the preference offers it, #841). Every child stays attached;
+/// switching changes visibility only, so the layer list keeps its pending
+/// rename and selection.
 @MainActor
 final class MapSidebarController: NSViewController {
     let layerList: NSViewController
     let catalog: NSViewController
+    /// The Layout workspace's pages (#841).
+    let layout: NSViewController?
     private(set) var workspace: MapWorkspace = .map
+    /// Whether the Layout segment is offered.
+    private(set) var layoutAvailable: Bool
     private let control = NSSegmentedControl(labels: ["Layers", "Catalog"], trackingMode: .selectOne, target: nil, action: nil)
     /// The user chose a segment; the window controller switches the workspace.
     var onChoose: ((MapWorkspace) -> Void)?
 
-    init(layerList: NSViewController, catalog: NSViewController) {
-        self.layerList = layerList; self.catalog = catalog
+    init(layerList: NSViewController, catalog: NSViewController, layout: NSViewController? = nil,
+         layoutAvailable: Bool = false) {
+        self.layerList = layerList; self.catalog = catalog; self.layout = layout
+        self.layoutAvailable = layoutAvailable && layout != nil
         super.init(nibName: nil, bundle: nil)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
     var segmentedControl: NSSegmentedControl { control }
+    /// The workspaces the control offers, in segment order.
+    var segments: [MapWorkspace] { layoutAvailable ? [.map, .catalog, .layout] : [.map, .catalog] }
 
     override func loadView() {
         let root = NSView()
         control.target = self; control.action = #selector(choose(_:))
         control.controlSize = .small
+        configureSegments()
         control.selectedSegment = 0
         control.setAccessibilityLabel("Sidebar workspace")
         control.translatesAutoresizingMaskIntoConstraints = false
@@ -107,7 +118,7 @@ final class MapSidebarController: NSViewController {
             content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
-        for child in [layerList, catalog] {
+        for child in [layerList, catalog] + (layout.map { [$0] } ?? []) {
             addChild(child)
             child.view.frame = content.bounds; child.view.autoresizingMask = [.width, .height]
             content.addSubview(child.view)
@@ -116,42 +127,65 @@ final class MapSidebarController: NSViewController {
         show(workspace)
     }
 
+    /// Offer or withdraw the Layout segment. The window controller leaves
+    /// the Layout workspace before withdrawing it.
+    func setLayoutAvailable(_ available: Bool) {
+        let available = available && layout != nil
+        guard available != layoutAvailable else { return }
+        layoutAvailable = available
+        guard isViewLoaded else { return }
+        configureSegments()
+        show(workspace == .layout && !available ? .map : workspace)
+    }
+
+    private func configureSegments() {
+        let labels = segments.map { $0 == .map ? "Layers" : $0 == .catalog ? "Catalog" : "Layout" }
+        control.segmentCount = labels.count
+        for (index, label) in labels.enumerated() {
+            control.setLabel(label, forSegment: index)
+            control.setWidth(0, forSegment: index)
+        }
+    }
+
     func show(_ workspace: MapWorkspace) {
         self.workspace = workspace
         loadViewIfNeeded()
-        control.selectedSegment = workspace == .catalog ? 1 : 0
+        control.selectedSegment = segments.firstIndex(of: workspace) ?? 0
         layerList.view.isHidden = workspace != .map
         layerList.view.setAccessibilityHidden(workspace != .map)
         catalog.view.isHidden = workspace != .catalog
         catalog.view.setAccessibilityHidden(workspace != .catalog)
+        layout?.view.isHidden = workspace != .layout
+        layout?.view.setAccessibilityHidden(workspace != .layout)
     }
 
     @objc private func choose(_ sender: NSSegmentedControl) {
-        let chosen: MapWorkspace = sender.selectedSegment == 1 ? .catalog : .map
+        let chosen = segments.indices.contains(sender.selectedSegment) ? segments[sender.selectedSegment] : .map
         if let onChoose { onChoose(chosen) } else { show(chosen) }
         // A refused switch leaves the control on the workspace still shown.
-        control.selectedSegment = workspace == .catalog ? 1 : 0
+        control.selectedSegment = segments.firstIndex(of: workspace) ?? 0
     }
 }
 
-/// The window's center: the map (canvas and attribute table) or the
-/// catalog. Both stay attached; the Metal canvas is hidden, never
-/// reparented.
+/// The window's center: the map (canvas and attribute table), the catalog
+/// or the layout's page (#841). All stay attached; the Metal canvas is
+/// hidden, never reparented.
 @MainActor
 final class MapCenterController: NSViewController {
     let map: NSViewController
     let catalog: NSViewController
+    let layout: NSViewController?
     private(set) var workspace: MapWorkspace = .map
 
-    init(map: NSViewController, catalog: NSViewController) {
-        self.map = map; self.catalog = catalog
+    init(map: NSViewController, catalog: NSViewController, layout: NSViewController? = nil) {
+        self.map = map; self.catalog = catalog; self.layout = layout
         super.init(nibName: nil, bundle: nil)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
     override func loadView() {
         let root = NSView()
-        for child in [map, catalog] {
+        for child in [map, catalog] + (layout.map { [$0] } ?? []) {
             addChild(child)
             child.view.frame = root.bounds; child.view.autoresizingMask = [.width, .height]
             root.addSubview(child.view)
@@ -167,5 +201,7 @@ final class MapCenterController: NSViewController {
         map.view.setAccessibilityHidden(workspace != .map)
         catalog.view.isHidden = workspace != .catalog
         catalog.view.setAccessibilityHidden(workspace != .catalog)
+        layout?.view.isHidden = workspace != .layout
+        layout?.view.setAccessibilityHidden(workspace != .layout)
     }
 }
