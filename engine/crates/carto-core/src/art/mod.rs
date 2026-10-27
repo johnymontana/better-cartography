@@ -36,9 +36,9 @@
 //! this file only, one `match` arm per variant in [`ArtKind::kind_name`],
 //! [`ArtKind::validate`], [`ArtKind::local_bounds`], [`ArtKind::to_items`]
 //! [`ArtKind::check_appearance`] and [`ArtNode::page_bounds`], so a slice
-//! adding a kind (`Frame`, `Group`) adds one arm to each. `Rect` (#837),
-//! `Path` (#842) and point `Text` (#845, [`text`]) are the kinds so far.
-//! The enum is
+//! adding a kind (`Group`) adds one arm to each. `Rect` (#837), `Path`
+//! (#842), point `Text` (#845, [`text`]) and the map frame `Frame`
+//! ([`frame`], #844) are the kinds so far. The enum is
 //! internally tagged by `"type"` with no catch-all variant: a build that
 //! meets a kind it does not know fails to read the file and never rewrites
 //! it. Every artwork object also refuses fields it does not know, for the
@@ -64,6 +64,7 @@
 //! it is in.
 
 mod appearance;
+pub mod frame;
 pub mod hit;
 pub mod path;
 mod rect;
@@ -78,6 +79,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use appearance::{Appearance, Paint, Stroke};
+pub use frame::{FRAME_ROTATION_ISSUE, FrameView};
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign};
 
@@ -330,6 +332,21 @@ pub enum ArtKind {
         #[serde(default)]
         anchor: [f64; 2],
     },
+    /// A map frame ([`frame`], #844): a `w` × `h` box spanning `(0, 0)–(w,
+    /// h)` in the node's space that shows the project's layers as `view`
+    /// says, clipped to the box when `clip` is set. Its fill draws under
+    /// the map and its stroke (the neatline) over it.
+    Frame {
+        w: f64,
+        h: f64,
+        view: FrameView,
+        #[serde(default = "clip_by_default")]
+        clip: bool,
+    },
+}
+
+fn clip_by_default() -> bool {
+    true
 }
 
 /// The input a refused page or artwork value is in, named as the page and
@@ -368,15 +385,24 @@ pub enum ArtField {
     Anchor,
     /// A node's stroke, which a text refuses (#845).
     Stroke,
+    /// A map frame's view centre (#844).
+    Center,
+    /// A map frame's scale denominator (#844).
+    ScaleDenominator,
+    /// A map frame's view rotation (#844; unavailable until #895).
+    RotationDeg,
+    /// Whether a map frame clips its map (#844).
+    Clip,
 }
 
 impl ArtField {
     /// `"name"`, `"size_pt"`, `"margins_pt"`, `"bleed_pt"`, `"guides"`,
     /// `"items"`, `"transform"`, `"corner_pt"`, `"stroke_width_pt"`,
     /// `"subpaths"`, `"svg_d"`, `"fill_rule"`, `"content"`, `"font"`, `"align"`,
-    /// `"tracking_pt"`, `"anchor"` or `"stroke"`; a font's own fields are
-    /// the JSON pointer below `font`: `"font/family"`, `"font/size_pt"`,
-    /// `"font/weight"`.
+    /// `"tracking_pt"`, `"anchor"`, `"stroke"`, `"center"`,
+    /// `"scale_denominator"`, `"rotation_deg"` or `"clip"`; a font's own
+    /// fields are the JSON pointer below `font`: `"font/family"`,
+    /// `"font/size_pt"`, `"font/weight"`.
     pub const fn name(self) -> &'static str {
         match self {
             ArtField::Name => "name",
@@ -400,6 +426,10 @@ impl ArtField {
             ArtField::TrackingPt => "tracking_pt",
             ArtField::Anchor => "anchor",
             ArtField::Stroke => "stroke",
+            ArtField::Center => "center",
+            ArtField::ScaleDenominator => "scale_denominator",
+            ArtField::RotationDeg => "rotation_deg",
+            ArtField::Clip => "clip",
         }
     }
 }
@@ -409,6 +439,10 @@ impl ArtField {
 pub struct ArtError {
     pub field: ArtField,
     pub message: String,
+    /// Set when the value is well formed but asks for something not
+    /// implemented yet: the issue that owns it (`"#895"` for a turned map
+    /// frame). Callers report it as unavailable rather than out of range.
+    pub unavailable_until: Option<&'static str>,
 }
 
 impl ArtError {
@@ -416,6 +450,20 @@ impl ArtError {
         ArtError {
             field,
             message: message.into(),
+            unavailable_until: None,
+        }
+    }
+
+    /// A value refused because what it asks for is owned by `issue` and not
+    /// available yet.
+    pub fn unavailable(
+        field: ArtField,
+        issue: &'static str,
+        message: impl Into<String>,
+    ) -> ArtError {
+        ArtError {
+            unavailable_until: Some(issue),
+            ..ArtError::new(field, message)
         }
     }
 }
@@ -604,12 +652,18 @@ impl ArtNode {
                  a, b, c and d must be within ±{MAX_ART_EXTENT_PT}"
             ));
         }
-        let context = |e: ArtError| ArtError::new(e.field, format!("artwork “{name}”: {e}"));
+        let context = |e: ArtError| ArtError {
+            message: format!("artwork “{name}”: {e}"),
+            ..e
+        };
         self.appearance.validate().map_err(context)?;
         self.kind
             .check_appearance(&self.appearance)
             .map_err(context)?;
         self.kind.validate().map_err(context)?;
+        if let ArtKind::Frame { .. } = self.kind {
+            frame::validate_transform(&self.transform).map_err(context)?;
+        }
         let reach = self
             .page_bounds()
             .iter()
@@ -636,7 +690,9 @@ impl ArtNode {
     /// take the shaper (`carto_render::art_text`).
     pub fn page_bounds(&self) -> [f64; 4] {
         match &self.kind {
-            ArtKind::Rect { w, h, .. } => transformed_box(&self.transform, [0.0, 0.0, *w, *h]),
+            ArtKind::Rect { w, h, .. } | ArtKind::Frame { w, h, .. } => {
+                transformed_box(&self.transform, [0.0, 0.0, *w, *h])
+            }
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &self.transform),
             ArtKind::Text { anchor, .. } => transformed_box(&self.transform, text::bounds(*anchor)),
         }
@@ -673,6 +729,7 @@ impl ArtKind {
             ArtKind::Rect { .. } => "rect",
             ArtKind::Path { .. } => "path",
             ArtKind::Text { .. } => "text",
+            ArtKind::Frame { .. } => "frame",
         }
     }
 
@@ -682,6 +739,7 @@ impl ArtKind {
             ArtKind::Rect { .. } => "rectangle",
             ArtKind::Path { .. } => "path",
             ArtKind::Text { .. } => "text",
+            ArtKind::Frame { .. } => "map frame",
         }
     }
 
@@ -696,6 +754,7 @@ impl ArtKind {
                 anchor,
                 ..
             } => text::validate(content, font, *tracking_pt, *anchor),
+            ArtKind::Frame { w, h, view, .. } => frame::validate(*w, *h, view),
         }
     }
 
@@ -703,7 +762,7 @@ impl ArtKind {
     /// valid fill and stroke; text refuses a stroke ([`text`]).
     pub fn check_appearance(&self, appearance: &Appearance) -> Result<(), ArtError> {
         match self {
-            ArtKind::Rect { .. } | ArtKind::Path { .. } => Ok(()),
+            ArtKind::Rect { .. } | ArtKind::Path { .. } | ArtKind::Frame { .. } => Ok(()),
             ArtKind::Text { .. } => text::check_appearance(appearance),
         }
     }
@@ -713,6 +772,7 @@ impl ArtKind {
             ArtKind::Rect { w, h, .. } => rect::bounds(*w, *h),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &IDENTITY),
             ArtKind::Text { anchor, .. } => text::bounds(*anchor),
+            ArtKind::Frame { w, h, .. } => rect::bounds(*w, *h),
         }
     }
 
@@ -720,7 +780,9 @@ impl ArtKind {
     /// node's own space (`f32` points, y down), bottom first; the page
     /// compiler (`carto_render::page`, #840) puts them under the node's
     /// transform. Empty when nothing is drawn. Call it on a node that passed
-    /// [`ArtNode::validate`], whose geometry is then finite as `f32`.
+    /// [`ArtNode::validate`], whose geometry is then finite as `f32`. A map
+    /// frame's items are its fill and neatline only: its map needs the
+    /// project's data, which the page compiler draws between them.
     pub fn to_items(&self, appearance: &Appearance) -> Vec<crate::display_list::Item> {
         match self {
             ArtKind::Rect { w, h, corner } => rect::to_items(*w, *h, *corner, appearance),
@@ -735,6 +797,7 @@ impl ArtKind {
                 tracking_pt,
                 anchor,
             } => text::to_items(content, font, *align, *tracking_pt, *anchor, appearance),
+            ArtKind::Frame { w, h, .. } => frame::to_items(*w, *h, appearance),
         }
     }
 }

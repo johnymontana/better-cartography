@@ -4608,6 +4608,38 @@
             "content",
             "font"
           ]
+        },
+        {
+          "description": "A map frame ([`frame`], #844): a `w` × `h` box spanning `(0, 0)–(w,\nh)` in the node's space that shows the project's layers as `view`\nsays, clipped to the box when `clip` is set. Its fill draws under\nthe map and its stroke (the neatline) over it.",
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "view": {
+              "$ref": "#/$defs/FrameView"
+            },
+            "clip": {
+              "type": "boolean",
+              "default": true
+            },
+            "type": {
+              "type": "string",
+              "const": "frame"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h",
+            "view"
+          ]
         }
       ]
     },
@@ -4764,6 +4796,38 @@
         "left",
         "center",
         "right"
+      ]
+    },
+    "FrameView": {
+      "description": "What a frame shows: the frame-CRS point at the centre of its box, the\nnominal scale (ADR 0015: in CRS units, not true ground scale) and the\nmap's rotation inside the box, which must be 0 until #895.",
+      "type": "object",
+      "properties": {
+        "center": {
+          "description": "`[x, y]` in the frame CRS (x easting or longitude), its units.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "scale_denominator": {
+          "description": "The N of 1 : N, [`MIN_FRAME_SCALE`] to [`MAX_FRAME_SCALE`].",
+          "type": "number",
+          "format": "double"
+        },
+        "rotation_deg": {
+          "description": "Degrees clockwise; only 0 until #895.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "center",
+        "scale_denominator"
       ]
     }
   }

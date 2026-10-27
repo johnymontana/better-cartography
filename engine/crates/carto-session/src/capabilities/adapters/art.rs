@@ -58,6 +58,11 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         font: None,
         align: None,
         tracking_pt: None,
+        // A map frame's view and clip are art.frame.set's (#844).
+        center: None,
+        scale_denominator: None,
+        rotation_deg: None,
+        clip: None,
     };
     Ok(Reply::value(s.set_art(&id, patch)?, "Artwork edited"))
 }

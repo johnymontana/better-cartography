@@ -304,7 +304,9 @@ fn keep_stroke(
     // The baked geometry is K·p + shift; its transform takes it back:
     // T(p) · S · T(−p) · M · K⁻¹ · T(−shift), whose linear part is M's.
     let shift = match &node.kind {
-        ArtKind::Rect { w, h, .. } => {
+        // A map frame keeps its rigid transform (ADR 0015) the same way: the
+        // scale goes into its box, and its map keeps its own scale.
+        ArtKind::Rect { w, h, .. } | ArtKind::Frame { w, h, .. } => {
             let (w, h) = (w * kx.abs(), h * ky.abs());
             patch.size_pt = Some([w, h]);
             [
@@ -359,14 +361,19 @@ fn transform_path(op: &TransformOp) -> &'static str {
     }
 }
 
-/// Where a refused node value of a transform is reported.
+/// Where a refused node value of a transform is reported. A value that asks
+/// for what is not implemented yet (a turned map frame, #895) is
+/// `unavailable`, as `art.frame.set` reports it.
 fn transform_refusal(op: &TransformOp, error: ArtError) -> SessionError {
     let path = match (op, error.field) {
         (TransformOp::Set { .. }, ArtField::Transform) => "/op/transform",
         (_, ArtField::StrokeWidthPt) => "/op/keep_stroke_width",
         _ => "/op",
     };
-    range(path, error.message)
+    match error.unavailable_until {
+        Some(_) => problem(path, "unavailable", error.message),
+        None => range(path, error.message),
+    }
 }
 
 impl Session {

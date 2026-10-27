@@ -38,6 +38,7 @@ pub(crate) use adapters::{
     RenderInput, complete_render_output, prepare_registry_target, prepare_render_input,
 };
 mod art;
+mod art_frame;
 mod art_path;
 mod art_select;
 mod art_text;
@@ -560,6 +561,7 @@ pub fn manifest() -> &'static [Capability] {
             page::ROWS,
             art::ROWS,
             art_path::ROWS,
+            art_frame::ROWS,
             page_export::ROWS,
             art_select::ROWS,
             art_text::ROWS,

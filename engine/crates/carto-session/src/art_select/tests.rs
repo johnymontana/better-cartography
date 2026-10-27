@@ -942,3 +942,101 @@ fn text_aligns_and_turns_about_its_shaped_box_and_undoes_exactly() {
     s.undo().unwrap();
     assert_eq!(page_of(&s), original);
 }
+
+fn frame(s: &mut Session, page: &str, at: [f64; 2], size: [f64; 2]) -> String {
+    s.add_frame(
+        page,
+        crate::FrameSpec {
+            name: None,
+            at_pt: at,
+            size_pt: size,
+            center: [0.0, 0.0],
+            scale_denominator: 25_000.0,
+            rotation_deg: None,
+            clip: None,
+            fill: None,
+            stroke: Some(Color::BLACK),
+            stroke_width_pt: Some(1.0),
+            index: None,
+        },
+    )
+    .unwrap()
+    .node
+    .id
+    .to_string()
+}
+
+/// #844 with #846: a map frame is hit anywhere in its box, moves and aligns
+/// like any node, keeps its rigid transform when a scale keeps its stroke
+/// width (the scale goes into its box, its map keeps its own scale), and a
+/// turn or a plain scale of its transform is refused without a change: a
+/// rotation is `unavailable` until #895, a scale `range` (ADR 0015).
+#[test]
+fn a_map_frame_is_hit_moved_and_resized_but_not_turned_or_scaled() {
+    let mut s = Session::new("Frame");
+    let page = a4(&mut s);
+    let id = frame(&mut s, &page, [100.0, 100.0], [200.0, 100.0]);
+    assert_eq!(
+        hit_ids(&s, &page, [200.0, 150.0], 0.0),
+        [(id.clone(), HitPart::Fill)],
+        "no fill paint, but its map draws there"
+    );
+    assert_eq!(
+        hit_ids(&s, &page, [100.0, 150.0], 0.0),
+        [(id.clone(), HitPart::Stroke)]
+    );
+    let original = page_of(&s);
+    let revision = s.revision();
+    let request = |op| TransformRequest {
+        art_ids: vec![id.clone()],
+        origin_pt: (!matches!(op, TransformOp::Move { .. })).then_some([100.0, 100.0]),
+        op,
+    };
+    let refused = |s: &mut Session, op, code: &str| {
+        let Err(SessionError::Validation(problems)) = s.art_transform(request(op)) else {
+            panic!("refused")
+        };
+        assert_eq!(problems[0].code, code, "{problems:?}");
+        assert_eq!(page_of(s), original);
+        assert_eq!(s.revision(), revision);
+        problems[0].message.clone()
+    };
+    let message = refused(
+        &mut s,
+        TransformOp::Rotate { angle_deg: 30.0 },
+        "unavailable",
+    );
+    assert!(message.contains("#895"), "{message}");
+    refused(
+        &mut s,
+        TransformOp::Scale {
+            sx: 2.0,
+            sy: 2.0,
+            keep_stroke_width: false,
+        },
+        "range",
+    );
+    let moved = s
+        .art_transform(request(TransformOp::Move {
+            dx_pt: 10.0,
+            dy_pt: -5.0,
+        }))
+        .unwrap();
+    assert_eq!(moved[0].node.transform, [1.0, 0.0, 0.0, 1.0, 110.0, 95.0]);
+    s.undo().unwrap();
+    let scaled = s
+        .art_transform(request(TransformOp::Scale {
+            sx: 2.0,
+            sy: 0.5,
+            keep_stroke_width: true,
+        }))
+        .unwrap();
+    let ArtKind::Frame { w, h, view, .. } = &scaled[0].node.kind else {
+        panic!("a frame")
+    };
+    assert_eq!([*w, *h], [400.0, 50.0]);
+    assert_eq!(view.scale_denominator, 25_000.0, "the map keeps its scale");
+    assert_eq!(scaled[0].node.transform, [1.0, 0.0, 0.0, 1.0, 100.0, 100.0]);
+    s.undo().unwrap();
+    assert_eq!(page_of(&s), original);
+}

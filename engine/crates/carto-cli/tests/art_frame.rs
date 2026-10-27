@@ -1,0 +1,178 @@
+//! #844's acceptance through the real binary on the Natural Earth fixture:
+//! `carto art add frame`, then `carto page export` at 150 and 300 dpi gives
+//! the same physical page (pHYs) with the map drawn in the frame, and
+//! `carto capability invoke … view.extent.get` is the same before and
+//! after. A turned frame is refused naming #895. Skips, saying `make
+//! fixtures`, when the fixture is absent.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn run(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_carto"))
+        .env("CARTO_JOB_JOURNAL_DIR", "")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn carto(args: &[&str]) -> Vec<String> {
+    let output = run(args);
+    assert!(
+        output.status.success(),
+        "carto {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn path(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+fn countries() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/natural-earth/ne_110m_admin_0_countries.geojson")
+}
+
+/// (width, height, pixels per metre, RGB) of a PNG.
+fn decode(file: &Path) -> (u32, u32, u32, Vec<u8>) {
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(file).unwrap()));
+    let mut reader = decoder.read_info().unwrap();
+    let dims = reader.info().pixel_dims.expect("pHYs");
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgb);
+    buf.truncate(info.buffer_size());
+    (info.width, info.height, dims.xppu, buf)
+}
+
+#[test]
+fn a_frame_exports_at_150_and_300_dpi_and_the_map_view_is_unchanged() {
+    if !countries().exists() {
+        eprintln!(
+            "skipped a_frame_exports_at_150_and_300_dpi_and_the_map_view_is_unchanged: run `make fixtures`"
+        );
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("f.bcarto");
+    let p = path(&package);
+    carto(&["new", p, "--crs", "EPSG:32632"]);
+    carto(&["add", p, path(&countries())]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    let extent_get = || carto(&["capability", "invoke", p, "view.extent.get"]);
+    let result = |lines: Vec<String>| -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&lines[0]).unwrap()["result"].clone()
+    };
+    let before_add = result(extent_get());
+    let added = carto(&[
+        "art",
+        "add",
+        p,
+        "frame",
+        "--page",
+        "1",
+        "--at",
+        "20mm,20mm",
+        "--size",
+        "101.6mm,76.2mm",
+        "--center",
+        "652049.037,5207105.327",
+        "--scale",
+        "25000",
+        "--fill",
+        "#ffffff",
+        "--stroke",
+        "#000000",
+    ]);
+    assert!(added[0].starts_with("added 1.1 "), "{added:?}");
+    assert!(
+        added[0].contains(
+            " frame “Map 1” at 20,20 mm size 101.6×76.2 mm centre 652049.037,5207105.327 \
+             scale 1:25000 fill #ffffff stroke #000000 0.35 mm"
+        ),
+        "{added:?}"
+    );
+    let id = added[0].split(' ').nth(2).unwrap().to_string();
+    let got = carto(&["art", "get", p, &id]);
+    assert_eq!(
+        got[1],
+        "map EPSG:32632 extent 650779.037,5206152.827–653319.037,5208057.827"
+    );
+    // Adding the frame is an edit (the revision moves), not a view change.
+    let before = extent_get();
+    assert_eq!(
+        result(before.clone()),
+        before_add,
+        "the frame moved the view"
+    );
+    let mut pixels = Vec::new();
+    for dpi in [150u32, 300] {
+        let out = dir.path().join(format!("p{dpi}.png"));
+        let lines = carto(&[
+            "page",
+            "export",
+            p,
+            "--page",
+            "1",
+            "--out",
+            path(&out),
+            "--dpi",
+            &dpi.to_string(),
+        ]);
+        let (w, h, ppm, rgb) = decode(&out);
+        let side = |mm: f64| (mm / 25.4 * f64::from(dpi)).round() as u32;
+        assert_eq!((w, h), (side(210.0), side(297.0)));
+        assert_eq!(ppm, (f64::from(dpi) / 0.0254).round() as u32);
+        assert_eq!(
+            lines,
+            [format!(
+                "wrote {} ({w}×{h} px at {dpi} dpi, 210×297 mm)",
+                out.display()
+            )]
+        );
+        // The frame's centre (70.8 mm, 58.1 mm) is inside Austria or
+        // Italy: country fill, not the frame's white or the page's.
+        let at = |x_mm: f64, y_mm: f64| {
+            let (x, y) = (
+                (x_mm / 25.4 * f64::from(dpi)) as usize,
+                (y_mm / 25.4 * f64::from(dpi)) as usize,
+            );
+            let i = (y * w as usize + x) * 3;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        pixels.push((at(70.8, 58.1), at(15.0, 58.1)));
+    }
+    for (inside, outside) in &pixels {
+        assert_ne!(*inside, [0xff; 3], "the map is drawn in the frame");
+        assert_eq!(*outside, [0xff; 3], "nothing is drawn outside it");
+    }
+    assert_eq!(pixels[0], pixels[1], "the same colours at both resolutions");
+    assert_eq!(extent_get(), before, "view.extent.get, byte for byte");
+
+    // Rotation is #895's: a turned frame is refused and nothing changes.
+    let list = carto(&["art", "list", p, "--json"]);
+    let turned = run(&[
+        "capability",
+        "invoke",
+        p,
+        "art.frame.set",
+        "--args",
+        &format!(r#"{{"art_id": "{id}", "rotation_deg": 30}}"#),
+    ]);
+    let out = String::from_utf8_lossy(&turned.stdout);
+    assert!(
+        out.contains("\"unavailable\"") && out.contains("#895"),
+        "{out}"
+    );
+    assert_eq!(carto(&["art", "list", p, "--json"]), list);
+    // The CLI's view edits change it, and --clip false is kept.
+    let set = carto(&["art", "set", p, &id, "--scale", "50000", "--clip", "false"]);
+    assert!(set[0].starts_with("view changed "), "{set:?}");
+    assert!(set[0].contains("scale 1:50000 unclipped"), "{set:?}");
+    assert_eq!(result(extent_get()), before_add);
+}

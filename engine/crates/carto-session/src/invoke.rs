@@ -132,7 +132,9 @@ pub struct ValidationProblem {
     pub path: String,
     /// `unknown_field`, `missing_required`, `type`, `range`, `enum`,
     /// `format`, `nonfinite`, `invalid_json`, `unknown_operation`,
-    /// `missing_target`, `not_dispatchable` or `engine`.
+    /// `missing_target`, `not_dispatchable`, `engine`, or `unavailable` for
+    /// a well-formed value that asks for what is not implemented yet (a
+    /// turned map frame, #895), its message naming the owning issue.
     pub code: String,
     pub message: String,
 }

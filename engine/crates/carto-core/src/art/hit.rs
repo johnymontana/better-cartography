@@ -36,6 +36,10 @@
 //!   hit. Text has no stroke (`text::check_appearance`), so it is only ever
 //!   a fill hit, and only when it has a fill paint.
 //!
+//! - a **map frame** (#844) like a rectangle with square corners: its
+//!   neatline is its stroke, and anywhere in its box is a fill hit, with or
+//!   without a fill paint, because its map draws over the whole box.
+//!
 //! The stroke is drawn over the fill, so a point on both is a stroke hit.
 //! [`hit_page`] skips hidden and locked nodes and lists the rest topmost
 //! first (the page's last item first). The tolerance is in page points: a
@@ -137,6 +141,19 @@ pub fn hit_node_shaped(
                 return Some(HitPart::Fill);
             }
             None
+        }
+        ArtKind::Frame { w, h, .. } => {
+            if *w <= 0.0 || *h <= 0.0 {
+                return None;
+            }
+            if let Some(band) = &band
+                && band.hits(t, p, rect_outline(*w, *h, 0.0))
+            {
+                return Some(HitPart::Stroke);
+            }
+            // The map draws over the whole box, with or without a fill.
+            let local = apply_transform(&invert(t)?, p);
+            inside_rounded_rect(local, *w, *h, 0.0).then_some(HitPart::Fill)
         }
         ArtKind::Text { .. } => {
             let [bx0, by0, bx1, by1] = text_box?;
@@ -610,6 +627,33 @@ mod tests {
         assert_eq!(hit_page(&page, p, 0.0).len(), 1, "no box, no text hit");
         page.items[1].locked = true;
         assert_eq!(hit_page_shaped(&page, p, 0.0, boxes).len(), 1);
+    }
+
+    /// #844: a map frame is hit in its whole box even without a fill (its
+    /// map draws there), and on its neatline as a stroke.
+    #[test]
+    fn a_map_frame_is_a_fill_hit_anywhere_in_its_box_and_a_stroke_on_its_neatline() {
+        let mut n = ArtNode::new(
+            "Map",
+            ArtKind::Frame {
+                w: 200.0,
+                h: 100.0,
+                view: crate::art::FrameView {
+                    center: [0.0, 0.0],
+                    scale_denominator: 25_000.0,
+                    rotation_deg: 0.0,
+                },
+                clip: true,
+            },
+        );
+        n.transform = [1.0, 0.0, 0.0, 1.0, 50.0, 60.0];
+        assert_eq!(hit_node(&n, [150.0, 110.0], 0.0), Some(HitPart::Fill));
+        assert_eq!(hit_node(&n, [49.0, 110.0], 0.0), None);
+        assert_eq!(hit_node(&n, [50.2, 110.0], 0.0), Some(HitPart::Fill));
+        n.appearance = Appearance::none().with_stroke(Some(Stroke::solid(Color::BLACK, 1.0)));
+        assert_eq!(hit_node(&n, [50.2, 110.0], 0.0), Some(HitPart::Stroke));
+        assert_eq!(hit_node(&n, [49.2, 110.0], 0.5), Some(HitPart::Stroke));
+        assert_eq!(hit_node(&n, [150.0, 110.0], 0.0), Some(HitPart::Fill));
     }
 
     #[test]

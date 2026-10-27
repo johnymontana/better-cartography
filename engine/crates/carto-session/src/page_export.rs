@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use carto_core::art::{PT_PER_MM, PageId};
 use carto_core::display_list::DisplayList;
 use carto_core::style::Color;
-use carto_render::page::{PageCompileError, PageCompileOptions, compile_page, output_size};
+use carto_render::page::{PageCompileError, PageCompileOptions, compile_page_with, output_size};
 use carto_render::svg::write_svg_page;
 use carto_render::{PngWriter, SvgOptions, SvgUnit, render_tiled};
 use serde::Serialize;
@@ -209,8 +209,11 @@ impl Session {
         let compile = PageCompileOptions {
             include_bleed: options.include_bleed,
         };
-        let dl =
-            compile_page(&self.project, self.db.as_ref(), id, &compile).map_err(|e| match e {
+        // Map frames (#844) build their scenes as a map export does: every
+        // feature, labels, the package's assets.
+        let scene = self.export_scene_options();
+        let dl = compile_page_with(&self.project, self.db.as_ref(), id, &compile, &scene).map_err(
+            |e| match e {
                 PageCompileError::PageNotFound(id) => SessionError::PageNotFound(id.to_string()),
                 PageCompileError::Art {
                     id: art,
@@ -224,10 +227,13 @@ impl Session {
                          of range: {message}"
                     ),
                 ),
-            })?;
+                e @ PageCompileError::Map { .. } => SessionError::Other(e.to_string()),
+            },
+        )?;
         if options.format == PageExportFormat::Pdf {
             pdf::refuse_unsupported(&dl)?;
         }
+        self.last_warnings.replace(dl.warnings.clone());
         Ok(PageExportJob {
             agent: self.agent_export_binding(),
             dl,

@@ -48,6 +48,15 @@
     },
     "text_record": {
       "$ref": "#/$defs/TextRecord"
+    },
+    "frame_spec": {
+      "$ref": "#/$defs/FrameSpec"
+    },
+    "frame_patch": {
+      "$ref": "#/$defs/FramePatch"
+    },
+    "frame_record": {
+      "$ref": "#/$defs/FrameRecord"
     }
   },
   "required": [
@@ -65,7 +74,10 @@
     "page_scene",
     "text_spec",
     "text_patch",
-    "text_record"
+    "text_record",
+    "frame_spec",
+    "frame_patch",
+    "frame_record"
   ],
   "$defs": {
     "PageSpec": {
@@ -513,6 +525,42 @@
             "null"
           ],
           "format": "double"
+        },
+        "center": {
+          "description": "A map frame's view centre, `[x, y]` in the map CRS (#844).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "scale_denominator": {
+          "description": "A map frame's scale denominator, the N of 1 : N (#844).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "rotation_deg": {
+          "description": "A map frame's view rotation in degrees; only 0 until #895.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "clip": {
+          "description": "Whether a map frame clips its map to its box (#844).",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -940,6 +988,38 @@
             "content",
             "font"
           ]
+        },
+        {
+          "description": "A map frame ([`frame`], #844): a `w` × `h` box spanning `(0, 0)–(w,\nh)` in the node's space that shows the project's layers as `view`\nsays, clipped to the box when `clip` is set. Its fill draws under\nthe map and its stroke (the neatline) over it.",
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "view": {
+              "$ref": "#/$defs/FrameView"
+            },
+            "clip": {
+              "type": "boolean",
+              "default": true
+            },
+            "type": {
+              "type": "string",
+              "const": "frame"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h",
+            "view"
+          ]
         }
       ]
     },
@@ -973,6 +1053,38 @@
       "required": [
         "family",
         "size_pt"
+      ]
+    },
+    "FrameView": {
+      "description": "What a frame shows: the frame-CRS point at the centre of its box, the\nnominal scale (ADR 0015: in CRS units, not true ground scale) and the\nmap's rotation inside the box, which must be 0 until #895.",
+      "type": "object",
+      "properties": {
+        "center": {
+          "description": "`[x, y]` in the frame CRS (x easting or longitude), its units.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "scale_denominator": {
+          "description": "The N of 1 : N, [`MIN_FRAME_SCALE`] to [`MAX_FRAME_SCALE`].",
+          "type": "number",
+          "format": "double"
+        },
+        "rotation_deg": {
+          "description": "Degrees clockwise; only 0 until #895.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "center",
+        "scale_denominator"
       ]
     },
     "ColorOrNone": {
@@ -1593,6 +1705,229 @@
       "required": [
         "text",
         "baseline_y_pt"
+      ]
+    },
+    "FrameSpec": {
+      "description": "A new map frame: where its top-left corner goes on the page, its size,\nthe map point at its centre and its scale, and optionally its name,\nrotation (0 only, until #895), clip, fill, stroke (its neatline) and\nposition among the page's items.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "\"Map <n>\" when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "at_pt": {
+          "description": "`[x, y]` of the top-left corner from the trim box's top-left, y\ndown, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "size_pt": {
+          "description": "`[w, h]` of the frame's box, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "center": {
+          "description": "`[x, y]` in the project CRS of the map point at the box's centre.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "scale_denominator": {
+          "description": "The N of 1 : N, nominal (in CRS units, ADR 0015).",
+          "type": "number",
+          "format": "double"
+        },
+        "rotation_deg": {
+          "description": "Degrees; only 0 until #895, which any other value names.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "clip": {
+          "description": "Clip the map to the box; `true` when absent.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "fill": {
+          "description": "Drawn under the map; none when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stroke": {
+          "description": "The neatline, drawn over the map and not clipped; none when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stroke_width_pt": {
+          "description": "The neatline's width; 1 pt when a stroke colour is given without it.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the page's items (bottom first); on top\nwhen absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at_pt",
+        "size_pt",
+        "center",
+        "scale_denominator"
+      ]
+    },
+    "FramePatch": {
+      "description": "A change to a frame's view; absent fields are unchanged. Its size,\nposition, fill and neatline are `art.node.set`'s.",
+      "type": "object",
+      "properties": {
+        "center": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "default": null
+        },
+        "scale_denominator": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "rotation_deg": {
+          "description": "Only 0 until #895.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "clip": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "FrameRecord": {
+      "description": "A map frame as `art.frame.get` reports it: its record (with the page\nbounds) and what its map shows.",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "page_index": {
+          "description": "Zero-based position of its page among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "Zero-based position among its page's items, bottom first.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "node": {
+          "$ref": "#/$defs/ArtNode"
+        },
+        "bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "crs": {
+          "description": "The CRS the map is drawn in: the project's (#850 adds a frame CRS).",
+          "type": "string"
+        },
+        "extent": {
+          "description": "`[min_x, min_y, max_x, max_y]` in `crs` of the map the box shows.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "units_per_point": {
+          "description": "CRS units one point of the box spans (ADR 0015's `m`).",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "page_id",
+        "page_index",
+        "index",
+        "node",
+        "bounds_pt",
+        "crs",
+        "extent",
+        "units_per_point"
       ]
     }
   }

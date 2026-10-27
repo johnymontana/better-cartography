@@ -27,6 +27,10 @@ pub use text::{
     DEFAULT_TEXT_FILL, TextAlign, TextLayout, TextLine, TextPatch, TextRecord, TextSpec,
 };
 
+// Map frames (#844).
+mod frame;
+pub use frame::{FramePatch, FrameRecord, FrameSpec};
+
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -182,6 +186,9 @@ struct ArtSchemas {
     text_spec: TextSpec,
     text_patch: TextPatch,
     text_record: TextRecord,
+    frame_spec: FrameSpec,
+    frame_patch: FramePatch,
+    frame_record: FrameRecord,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -190,7 +197,8 @@ struct ArtSchemas {
 /// `PagePatch`, `RectSpec`, `ArtPatch`, `ArtRecord`, `ColorOrNone`,
 /// `PathSpec`, `PathNodes`, `PathRecord`, `export.page.run`'s
 /// `PageExport` (#840), the Layout canvas's `PageScene` (#843), and
-/// `TextSpec`, `TextPatch` and `TextRecord` (#845).
+/// `TextSpec`, `TextPatch` and `TextRecord` (#845), and `FrameSpec`,
+/// `FramePatch` and `FrameRecord` (#844).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -214,16 +222,27 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 
 /// A refused page or artwork value at the argument that holds it: `/<field>`
 /// under `prefix` (`""` for top-level arguments, `"/patch"` for
-/// `page.setup.set`'s), except that a new rectangle's, path's or text's
-/// translation is its `/at_pt` (prefix `"/rect"`, `"/path"` or `"/text"`).
+/// `page.setup.set`'s), except that a new rectangle's, path's, text's or
+/// map frame's translation is its `/at_pt` (prefix `"/rect"`, `"/path"`,
+/// `"/text"` or `"/frame"`). A value that asks for what is not implemented
+/// yet (a turned map frame, #895) is `unavailable` rather than `range`; its
+/// message names the issue.
 fn refused(prefix: &str, error: ArtError) -> SessionError {
-    let new_node = matches!(prefix, "/rect" | "/path" | "/text");
+    let new_node = matches!(prefix, "/rect" | "/path" | "/text" | "/frame");
     let field = match error.field {
         ArtField::Transform if new_node => "at_pt",
         field => field.name(),
     };
     let prefix = if new_node { "" } else { prefix };
-    invalid(&format!("{prefix}/{field}"), error.message)
+    let code = match error.unavailable_until {
+        Some(_) => "unavailable",
+        None => "range",
+    };
+    SessionError::Validation(vec![crate::ValidationProblem {
+        path: format!("{prefix}/{field}"),
+        code: code.into(),
+        message: error.message,
+    }])
 }
 
 fn invalid(path: &str, message: impl Into<String>) -> SessionError {

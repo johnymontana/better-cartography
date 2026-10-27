@@ -1,0 +1,51 @@
+//! `art.frame.*` (#844): each handler adapts its arguments to one `Session`
+//! map-frame method.
+
+use carto_core::Color;
+
+use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
+use crate::{FramePatch, FrameSpec, Session, SessionError};
+
+fn add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let page = a.str("page_id")?;
+    let spec = FrameSpec {
+        at_pt: a.get("at_pt")?,
+        size_pt: a.get("size_pt")?,
+        center: a.get("center")?,
+        scale_denominator: a.get("scale_denominator")?,
+        rotation_deg: a.opt_f64("rotation_deg")?,
+        clip: a.opt_bool("clip")?,
+        name: a.opt_str("name")?,
+        fill: a.opt::<Color>("fill")?,
+        stroke: a.opt::<Color>("stroke")?,
+        stroke_width_pt: a.opt_f64("stroke_width_pt")?,
+        index: a.opt::<usize>("index")?,
+    };
+    let record = s.add_frame(&page, spec)?;
+    let summary = format!("Added map frame “{}”", record.node.name);
+    Ok(Reply::value(result_json(&record)?, summary))
+}
+
+fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("art_id")?;
+    let frame = s.frame_get(&id)?;
+    let summary = format!("Map frame “{}”", frame.record.node.name);
+    Ok(Reply::value(result_json(&frame)?, summary))
+}
+
+fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("art_id")?;
+    let patch = FramePatch {
+        center: a.opt::<[f64; 2]>("center")?,
+        scale_denominator: a.opt_f64("scale_denominator")?,
+        rotation_deg: a.opt_f64("rotation_deg")?,
+        clip: a.opt_bool("clip")?,
+    };
+    Ok(Reply::value(s.set_frame(&id, patch)?, "Map frame edited"))
+}
+
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("art.frame.add", add),
+    ("art.frame.get", get),
+    ("art.frame.set", set),
+];

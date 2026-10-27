@@ -14,7 +14,7 @@ use carto_core::art::PageId;
 use carto_core::display_list::{DisplayList, Group, Item, PathCmd};
 use carto_render::ViewTransform;
 use carto_render::metal::{MetalTarget, with_shared_renderer};
-use carto_render::page::{PageCompileError, PageCompileOptions, compile_page};
+use carto_render::page::{PageCompileError, PageCompileOptions, compile_page_with};
 use serde::Serialize;
 
 use crate::{Session, SessionError, ValidationProblem};
@@ -57,11 +57,15 @@ impl Session {
     /// compiles it without bleed.
     fn compile_canvas_page(&self, page_id: &str) -> Result<(PageId, DisplayList), SessionError> {
         let id = self.existing_page(page_id)?;
-        let dl = compile_page(
+        // Map frames (#844) build their scenes as the page export does (the
+        // package's assets and caches), so the canvas shows a frame exactly
+        // as its PNG holds it.
+        let dl = compile_page_with(
             &self.project,
             self.db.as_ref(),
             id,
             &PageCompileOptions::default(),
+            &self.export_scene_options(),
         )
         .map_err(|e| match e {
             PageCompileError::PageNotFound(id) => SessionError::PageNotFound(id.to_string()),
@@ -77,6 +81,7 @@ impl Session {
                      range: {message}"
                 ),
             ),
+            e @ PageCompileError::Map { .. } => SessionError::Other(e.to_string()),
         })?;
         Ok((id, dl))
     }

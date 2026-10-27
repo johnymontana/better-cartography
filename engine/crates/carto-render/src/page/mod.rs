@@ -12,15 +12,26 @@
 //! itself to ([`ArtKind::to_items`](carto_core::art::ArtKind::to_items)),
 //! bottom first. Hidden nodes and nodes that paint nothing are left out.
 //!
-//! The list's warnings name what was drawn differently from what was asked:
-//! text whose font is not installed and is set in the fallback face instead
-//! (#845, [`crate::art_text::substitution_warning`]).
+//! A map frame (#844, [`frame`]) is one group too: its fill, the project's
+//! layers drawn by the scene builder for the frame's own centre and scale
+//! and clipped to its box, then its neatline. The scene is built in points,
+//! so the list is the same at every DPI.
+//!
+//! The list's [`DisplayList::warnings`] name what was drawn differently from
+//! what was asked, in page order: text whose font is not installed and is
+//! set in the fallback face instead (#845,
+//! [`crate::art_text::substitution_warning`]), and a map frame's scene
+//! warnings, named after their frame.
 
 use std::fmt;
 
 use carto_core::Project;
-use carto_core::art::{ArtId, ArtNode, Page, PageId};
+use carto_core::art::{ArtId, ArtKind, ArtNode, Page, PageId};
 use carto_core::display_list::{DisplayList, Group, Item};
+
+use crate::SceneOptions;
+
+pub mod frame;
 
 /// How [`compile_page`] lays a page out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -45,6 +56,13 @@ pub enum PageCompileError {
         field: &'static str,
         message: String,
     },
+    /// A map frame's scene could not be built (#844): the frame and the
+    /// scene builder's error.
+    Map {
+        id: ArtId,
+        name: String,
+        message: String,
+    },
 }
 
 impl fmt::Display for PageCompileError {
@@ -60,6 +78,12 @@ impl fmt::Display for PageCompileError {
                 f,
                 "artwork “{name}” ({id}) cannot be drawn: {field}: {message}"
             ),
+            PageCompileError::Map { id, name, message } => {
+                write!(
+                    f,
+                    "map frame “{name}” ({id}) could not draw its map: {message}"
+                )
+            }
         }
     }
 }
@@ -83,15 +107,28 @@ pub fn output_size(page: &Page, include_bleed: bool) -> [f64; 2] {
 
 /// The display list of page `page` of `project`, laid out as `opts` says
 /// (see the module documentation): one group per visible node, bottom
-/// first. `db` is the map data map frames will draw (#844); a page of
-/// artwork alone does not read it.
+/// first. `db` is the map data map frames draw (#844); a page without
+/// frames does not read it, and without it a frame draws its fill and
+/// neatline and warns. This is [`compile_page_with`] and
+/// [`SceneOptions::default`].
 pub fn compile_page(
     project: &Project,
     db: Option<&carto_data::Database>,
     page: PageId,
     opts: &PageCompileOptions,
 ) -> Result<DisplayList, PageCompileError> {
-    let _ = db;
+    compile_page_with(project, db, page, opts, &SceneOptions::default())
+}
+
+/// [`compile_page`] whose map frames build their scenes with `scene`: the
+/// package's assets (SVG markers) and disk caches, as a map export does.
+pub fn compile_page_with(
+    project: &Project,
+    db: Option<&carto_data::Database>,
+    page: PageId,
+    opts: &PageCompileOptions,
+    scene: &SceneOptions,
+) -> Result<DisplayList, PageCompileError> {
     let page = project
         .page(page)
         .ok_or(PageCompileError::PageNotFound(page))?;
@@ -100,29 +137,51 @@ pub fn compile_page(
         let b = page.bleed_pt as f32;
         root.transform = [1.0, 0.0, 0.0, 1.0, b, b];
     }
+    let mut warnings = Vec::new();
     for node in page.items.iter().filter(|n| n.visible) {
-        if let Some(group) = node_group(node)? {
+        let group = match &node.kind {
+            ArtKind::Frame { w, h, view, clip } => {
+                validate(node)?;
+                let f = frame::FrameNode {
+                    node,
+                    w: *w,
+                    h: *h,
+                    view,
+                    clip: *clip,
+                };
+                Some(frame::frame_group(&f, project, db, scene, &mut warnings)?)
+            }
+            _ => {
+                let group = node_group(node)?;
+                // Point text (#845): a substituted font is reported, never
+                // silent.
+                warnings.extend(crate::art_text::substitution_warning(node));
+                group
+            }
+        };
+        if let Some(group) = group {
             root.push(Item::Group(group));
         }
     }
-    // Point text (#845): a substituted font is reported, never silent.
-    let warnings = (page.items.iter().filter(|n| n.visible))
-        .filter_map(crate::art_text::substitution_warning)
-        .collect();
     Ok(DisplayList { root, warnings })
 }
 
-/// The group of one node: its items under its transform; `None` when it
-/// paints nothing. The node is validated first, which bounds every value
-/// the conversion to `f32` takes (its transform entries and its transformed
-/// corners within ±`MAX_ART_EXTENT_PT`).
-fn node_group(node: &ArtNode) -> Result<Option<Group>, PageCompileError> {
+/// `node` checked, which bounds every value the conversion to `f32` takes
+/// (its transform entries and its transformed corners within
+/// ±`MAX_ART_EXTENT_PT`).
+fn validate(node: &ArtNode) -> Result<(), PageCompileError> {
     node.validate().map_err(|e| PageCompileError::Art {
         id: node.id,
         name: node.name.clone(),
         field: e.field.name(),
         message: e.message,
-    })?;
+    })
+}
+
+/// The group of one node: its items under its transform; `None` when it
+/// paints nothing. The node is [validated](validate) first.
+fn node_group(node: &ArtNode) -> Result<Option<Group>, PageCompileError> {
+    validate(node)?;
     let items = node.kind.to_items(&node.appearance);
     if items.is_empty() {
         return Ok(None);

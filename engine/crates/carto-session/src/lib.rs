@@ -3506,8 +3506,10 @@ impl Session {
     }
 
     /// The warnings of the last scene drawn by [`render_png`](Self::render_png),
-    /// [`render_svg`](Self::render_svg), [`export_svg`](Self::export_svg) or
-    /// [`render_into_texture`](Self::render_into_texture): one line per
+    /// [`render_svg`](Self::render_svg), [`export_svg`](Self::export_svg),
+    /// [`render_into_texture`](Self::render_into_texture) or
+    /// [`prepare_page_export`](Self::prepare_page_export) (its map frames'
+    /// scenes, #844): one line per
     /// problem that did not stop the render, e.g. a layer whose style SQL
     /// DuckDB rejected and that was drawn with defaults instead, or features
     /// whose SQL gave no usable colour. Empty when the last render was clean.
@@ -11864,8 +11866,9 @@ pub use tile_table::{
 // Pages and their artwork (#837).
 mod art;
 pub use art::{
-    ArtRecord, DEFAULT_TEXT_FILL, PageSize, PageSpec, PageSummary, PathNodes, PathRecord, PathSpec,
-    RectSpec, TextAlign, TextLayout, TextLine, TextPatch, TextRecord, TextSpec,
+    ArtRecord, DEFAULT_TEXT_FILL, FramePatch, FrameRecord, FrameSpec, PageSize, PageSpec,
+    PageSummary, PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout, TextLine,
+    TextPatch, TextRecord, TextSpec,
 };
 mod page_export;
 pub use carto_core::command::{ArtPatch, FontPatch, PagePatch};

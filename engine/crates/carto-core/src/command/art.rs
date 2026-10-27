@@ -127,6 +127,18 @@ pub struct ArtPatch {
     /// A text's tracking, in points (#845).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tracking_pt: Option<f64>,
+    /// A map frame's view centre, `[x, y]` in the map CRS (#844).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub center: Option<[f64; 2]>,
+    /// A map frame's scale denominator, the N of 1 : N (#844).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale_denominator: Option<f64>,
+    /// A map frame's view rotation in degrees; only 0 until #895.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation_deg: Option<f64>,
+    /// Whether a map frame clips its map to its box (#844).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
 }
 
 /// A change to a text's font; absent fields are left as they are.
@@ -155,8 +167,9 @@ impl ArtPatch {
     /// `node` with the patch applied, checked ([`ArtNode::validate`]). A
     /// stroke width without a stroke, and a field of another kind (a size
     /// or corner for a path, subpaths or a fill rule for a rectangle, text
-    /// fields for either, geometry for a text), are refused with that
-    /// field.
+    /// fields for any kind but text, geometry for a text, a frame's view or
+    /// clip for any kind but a frame, a corner, subpaths or a fill rule for
+    /// a frame), are refused with that field.
     pub fn apply_to(&self, node: &ArtNode) -> Result<ArtNode, ArtError> {
         let mut next = node.clone();
         if let Some(name) = &self.name {
@@ -218,6 +231,14 @@ impl ArtPatch {
                 }
             }
         }
+        let frame_field = [
+            (self.center.is_some(), ArtField::Center),
+            (self.scale_denominator.is_some(), ArtField::ScaleDenominator),
+            (self.rotation_deg.is_some(), ArtField::RotationDeg),
+            (self.clip.is_some(), ArtField::Clip),
+        ]
+        .into_iter()
+        .find_map(|(given, field)| given.then_some(field));
         match &mut next.kind {
             ArtKind::Rect { w, h, corner } => {
                 if self.subpaths.is_some() {
@@ -225,6 +246,9 @@ impl ArtPatch {
                 }
                 if self.fill_rule.is_some() {
                     return not_for(ArtField::FillRule);
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
                 }
                 if let Some([new_w, new_h]) = self.size_pt {
                     (*w, *h) = (new_w, new_h);
@@ -242,6 +266,9 @@ impl ArtPatch {
                 }
                 if self.corner_pt.is_some() {
                     return not_for(ArtField::CornerPt);
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
                 }
                 if let Some(new) = &self.subpaths {
                     subpaths.clone_from(new);
@@ -267,6 +294,9 @@ impl ArtPatch {
                         return not_for(field);
                     }
                 }
+                if let Some(field) = frame_field {
+                    return not_for(field);
+                }
                 if let Some(new) = &self.content {
                     content.clone_from(new);
                 }
@@ -289,6 +319,32 @@ impl ArtPatch {
                 }
                 if let Some(new) = self.tracking_pt {
                     *tracking_pt = new;
+                }
+            }
+            ArtKind::Frame { w, h, view, clip } => {
+                if self.corner_pt.is_some() {
+                    return not_for(ArtField::CornerPt);
+                }
+                if self.subpaths.is_some() {
+                    return not_for(ArtField::Subpaths);
+                }
+                if self.fill_rule.is_some() {
+                    return not_for(ArtField::FillRule);
+                }
+                if let Some([new_w, new_h]) = self.size_pt {
+                    (*w, *h) = (new_w, new_h);
+                }
+                if let Some(center) = self.center {
+                    view.center = center;
+                }
+                if let Some(scale) = self.scale_denominator {
+                    view.scale_denominator = scale;
+                }
+                if let Some(rotation) = self.rotation_deg {
+                    view.rotation_deg = rotation;
+                }
+                if let Some(c) = self.clip {
+                    *clip = c;
                 }
             }
         }
@@ -873,6 +929,10 @@ mod tests {
             font: None,
             align: None,
             tracking_pt: None,
+            center: None,
+            scale_denominator: None,
+            rotation_deg: None,
+            clip: None,
         };
         let mut edit = SetArt::new(a, patch.clone());
         edit.apply(&mut p.clone()).unwrap();
@@ -1086,5 +1146,108 @@ mod tests {
             ArtField::FillRule,
         );
         assert_ne!(before, p);
+    }
+
+    /// #844: a frame's view, size and clip edit in one step and undo
+    /// exactly; a frame field on a rectangle and a rectangle's corner on a
+    /// frame are refused with their field; a turned view names #895 and
+    /// changes nothing.
+    #[test]
+    fn frame_patches_apply_revert_and_refuse_other_kinds_fields() {
+        use crate::art::FrameView;
+        let (mut p, one, _, rect_id, _) = sample();
+        let mut frame = ArtNode::new(
+            "Map",
+            ArtKind::Frame {
+                w: 288.0,
+                h: 216.0,
+                view: FrameView {
+                    center: [10.0, 20.0],
+                    scale_denominator: 25_000.0,
+                    rotation_deg: 0.0,
+                },
+                clip: true,
+            },
+        );
+        frame.transform[4] = 56.0;
+        let id = frame.id;
+        let add = AddArt {
+            page: one,
+            node: frame,
+            index: None,
+        };
+        assert_eq!(add.label(), "Add map frame “Map”");
+        round_trip(&mut p, Box::new(add));
+        let patch = ArtPatch {
+            size_pt: Some([300.0, 200.0]),
+            center: Some([11.0, 21.0]),
+            scale_denominator: Some(50_000.0),
+            rotation_deg: Some(0.0),
+            clip: Some(false),
+            ..ArtPatch::default()
+        };
+        let after = round_trip(&mut p, Box::new(SetArt::new(id, patch)));
+        assert_eq!(
+            after.art(id).unwrap().kind,
+            ArtKind::Frame {
+                w: 300.0,
+                h: 200.0,
+                view: FrameView {
+                    center: [11.0, 21.0],
+                    scale_denominator: 50_000.0,
+                    rotation_deg: 0.0,
+                },
+                clip: false,
+            }
+        );
+        let before = p.clone();
+        let refused = |p: &mut Project, target: ArtId, patch: ArtPatch| {
+            let mut cmd = SetArt::new(target, patch);
+            let error = cmd.apply(p).unwrap_err().to_string();
+            assert_eq!(*p, before);
+            error
+        };
+        for patch in [
+            ArtPatch {
+                scale_denominator: Some(1.0e4),
+                ..ArtPatch::default()
+            },
+            ArtPatch {
+                clip: Some(true),
+                ..ArtPatch::default()
+            },
+        ] {
+            assert!(refused(&mut p, rect_id, patch).contains("rectangle"));
+        }
+        assert!(
+            refused(
+                &mut p,
+                id,
+                ArtPatch {
+                    corner_pt: Some(1.0),
+                    ..ArtPatch::default()
+                }
+            )
+            .contains("corner_pt")
+        );
+        assert!(
+            refused(
+                &mut p,
+                id,
+                ArtPatch {
+                    rotation_deg: Some(30.0),
+                    ..ArtPatch::default()
+                }
+            )
+            .contains("#895")
+        );
+        let field = ArtPatch {
+            scale_denominator: Some(0.0),
+            ..ArtPatch::default()
+        }
+        .apply_to(before.art(id).unwrap())
+        .unwrap_err()
+        .field;
+        assert_eq!(field, ArtField::ScaleDenominator);
     }
 }

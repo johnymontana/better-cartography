@@ -1732,6 +1732,261 @@
       }
     },
     {
+      "id": "art.frame.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Put a map frame on a page: a box that shows the project's layers in the project CRS at its own centre and fixed scale, clipped to the box, its fill under the map and its stroke (the neatline) over it. Labels and strokes keep their point sizes at any export DPI. The project's map view is unchanged. A non-zero rotation is unavailable until #895.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "at_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "[x, y] of the frame's top-left corner from the trim box's top-left, y down."
+        },
+        {
+          "name": "size_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "[width, height] of the frame's box, each more than 0 and at most 57600."
+        },
+        {
+          "name": "center",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "map_units",
+          "required": true,
+          "doc": "[x, y] in the project CRS of the map point at the frame's centre."
+        },
+        {
+          "name": "scale_denominator",
+          "type": "number",
+          "unit": "scale_denominator",
+          "required": true,
+          "doc": "The N of the frame's fixed scale 1 : N, 1 to 1e10; nominal, in CRS units (ADR 0015)."
+        },
+        {
+          "name": "rotation_deg",
+          "type": "number",
+          "unit": "degrees",
+          "required": false,
+          "doc": "The map's rotation in the frame; only 0 until #895, and any other value is refused as unavailable."
+        },
+        {
+          "name": "clip",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Clip the map to the frame's box; true when a new frame omits it."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The node's name; \"Map <n>\" when omitted."
+        },
+        {
+          "name": "fill",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "Solid fill under the map; none when omitted."
+        },
+        {
+          "name": "stroke",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "The neatline's colour, drawn over the map; none when omitted."
+        },
+        {
+          "name": "stroke_width_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "The neatline's width; 1 pt when a stroke is given without it. Needs stroke."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based position among the page's items, bottom first; on top when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#844",
+      "tests": [
+        "art_frame_adapters_match_session_and_one_history_step",
+        "art_frame_rows_refuse_rotation_and_bad_values_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_frame"
+        ],
+        "ffi": [
+          "Engine.art_add_frame"
+        ],
+        "cli": [
+          "art add frame"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.frame.get",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "One map frame: its record (box, view centre, scale, rotation, clip, transform, appearance, page and index, page bounds), the CRS its map is drawn in, the extent of the map it shows and the CRS units one point of its box spans.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The frame's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/FrameRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#844",
+      "tests": [
+        "art_frame_adapters_match_session_and_one_history_step",
+        "art_frame_rows_refuse_rotation_and_bad_values_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.frame_get"
+        ],
+        "ffi": [
+          "Engine.art_frame_get"
+        ],
+        "cli": [
+          "art get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.frame.set",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Change a map frame's centre, scale, rotation (0 only, until #895) or clip as one undo step; its size, position, fill and neatline are art.node.set's. The project's map view and other frames are unchanged. Unchanged when nothing changes; refused while the node is locked and for a node that is not a frame.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The frame's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "center",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "map_units",
+          "required": false,
+          "doc": "[x, y] in the project CRS of the map point at the frame's centre."
+        },
+        {
+          "name": "scale_denominator",
+          "type": "number",
+          "unit": "scale_denominator",
+          "required": false,
+          "doc": "The N of the frame's fixed scale 1 : N, 1 to 1e10; nominal, in CRS units (ADR 0015)."
+        },
+        {
+          "name": "rotation_deg",
+          "type": "number",
+          "unit": "degrees",
+          "required": false,
+          "doc": "The map's rotation in the frame; only 0 until #895, and any other value is refused as unavailable."
+        },
+        {
+          "name": "clip",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Clip the map to the frame's box."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#844",
+      "tests": [
+        "art_frame_adapters_match_session_and_one_history_step",
+        "art_frame_rows_refuse_rotation_and_bad_values_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_frame"
+        ],
+        "ffi": [
+          "Engine.art_frame_set"
+        ],
+        "cli": [
+          "art set"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.hit.query",
       "version": 1,
       "domain": "art",
