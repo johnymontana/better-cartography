@@ -181,7 +181,7 @@ pub(super) const ROWS: &[Capability] = &[
                     of: &ValueType::Number,
                 },
                 Unit::Points,
-                "[a, b, c, d, e, f], node to page: x' = a·x + c·y + e, y' = b·x + d·y + f.",
+                "[a, b, c, d, e, f], node to page: x' = a·x + c·y + e, y' = b·x + d·y + f. Finite and not singular; |a|, |b|, |c|, |d|, |e| and |f| at most 57600 (MAX_ART_EXTENT_PT, four 14400 pt page sides), and the node's transformed corners within ±57600 pt of the page origin on both axes.",
             ),
             opt(
                 "fill",
