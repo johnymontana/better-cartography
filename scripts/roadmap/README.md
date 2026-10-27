@@ -91,3 +91,15 @@ update them before the first M4 round.
 Another coding agent can run the same phases by hand. The prompt functions in `m3-round.js`
 (`pickPrompt`, `planPrompt`, `implementPrompt`, `reviewPrompt`, `fixPrompt`) are the
 specification of each role.
+
+## m5-scheduler.js (2026-10-27)
+
+Pipelined driver for M5: keeps up to `totalSlots` slices in flight (`appSlots` of them
+may build the app), launching a slice the moment every issue under its *Depends on* is
+merged and a slot of its lane type is free. Each slice runs `m4-round.js` as a child
+workflow (implement in a persistent worktree, review on disk, fix, label `approved`); the
+self-hosted CI and `scripts/merge-queue.sh` merge it. `m5-schedule.json` is the slice
+table (number, round, lane, deps) generated from the slicing plan; `done` is refreshed
+from GitHub every tick. Pass `inFlightNow` for slices whose loops are already running
+outside the scheduler, and `maxRound` to stop early. Measured in round 2: serial rounds
+land about 0.46 slices/hour; pipelining is expected to land about 0.85.

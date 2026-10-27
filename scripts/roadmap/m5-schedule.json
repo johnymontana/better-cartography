@@ -1,0 +1,1347 @@
+[
+ {
+  "number": 837,
+  "id": "M5-01",
+  "title": "A tester can create a blank art document with a page and a rectangle from the CLI",
+  "round": 1,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [],
+  "parents": [
+   366,
+   59
+  ],
+  "pointers": "engine/crates/carto-core/src/project.rs, command.rs, package.rs; carto-session/src/capabilities/mod.rs; ADR 0012",
+  "done": true
+ },
+ {
+  "number": 838,
+  "id": "M5-02",
+  "title": "A tester can read one coordinate contract for pages, frames and anchored art (ADR 0015)",
+  "round": 1,
+  "lane": "D",
+  "buildsApp": false,
+  "deps": [],
+  "parents": [
+   366,
+   171
+  ],
+  "pointers": "docs/adr/0000-template.md, docs/adr/0009-versioned-terrain-contracts.md, carto-render/src/scene.rs (Viewport), carto-session/src/map_export/layout.rs",
+  "done": true
+ },
+ {
+  "number": 839,
+  "id": "M5-03",
+  "title": "A tester can run M5 comparisons against frozen tolerances and a small fixture set",
+  "round": 1,
+  "lane": "T",
+  "buildsApp": false,
+  "deps": [],
+  "parents": [
+   365
+  ],
+  "pointers": "carto-testkit/src/golden.rs (THRESHOLD), testdata/README.md, #365 tasks 4\u20135",
+  "done": true
+ },
+ {
+  "number": 840,
+  "id": "M5-04",
+  "title": "A tester can export a page to PNG and SVG at its physical size",
+  "round": 2,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   837
+  ],
+  "parents": [
+   59
+  ],
+  "pointers": "carto-render/src/raster.rs (draw), svg.rs (write_svg), carto-session/src/map_export/layout.rs, output.rs",
+  "done": true
+ },
+ {
+  "number": 841,
+  "id": "M5-05",
+  "title": "A tester can open a Layout workspace, add an A2 page and set its margins and bleed",
+  "round": 2,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   837
+  ],
+  "parents": [
+   61
+  ],
+  "pointers": "app/Sources/Catalog/CatalogWorkspaceController.swift, Document/MapShellLayout.swift, Document/PendingDocumentEdits.swift, design/native-v0.2/boards/18-layout.jpg",
+  "done": true
+ },
+ {
+  "number": 842,
+  "id": "M5-06",
+  "title": "A tester can create and inspect open and closed Bezier paths from the CLI",
+  "round": 2,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   837,
+   839
+  ],
+  "parents": [
+   63
+  ],
+  "pointers": "carto-core/src/display_list.rs (Path, PathCmd), carto-testkit/src/tolerance.rs, docs/design/workflows/vector-editing.md (VEC-003)",
+  "done": true
+ },
+ {
+  "number": 843,
+  "id": "M5-07",
+  "title": "A tester can see page artwork on the Layout canvas, then save and reopen it",
+  "round": 3,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   840,
+   841
+  ],
+  "parents": [
+   61
+  ],
+  "pointers": "app/Sources/Canvas/MapCanvasRenderer.swift, carto-render/src/metal.rs, carto-ffi/src/lib.rs (render_into_texture)",
+  "done": false
+ },
+ {
+  "number": 844,
+  "id": "M5-08",
+  "title": "A tester can render a page with one map frame headlessly",
+  "round": 3,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   838,
+   840
+  ],
+  "parents": [
+   59
+  ],
+  "pointers": "carto-render/src/scene.rs (build_scene_with, Viewport, map_scale_denominator), docs/adr/0015 (M5-02)",
+  "done": false
+ },
+ {
+  "number": 845,
+  "id": "M5-09",
+  "title": "A tester can put a point-text title on a page",
+  "round": 3,
+  "lane": "E",
+  "buildsApp": true,
+  "deps": [
+   840
+  ],
+  "parents": [
+   65
+  ],
+  "pointers": "carto-render/src/text.rs, carto-core/src/display_list.rs (TextItem, FontSpec)",
+  "done": false
+ },
+ {
+  "number": 846,
+  "id": "M5-10",
+  "title": "A tester can hit-test, move, scale, rotate and align page items from the CLI",
+  "round": 4,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   838,
+   839,
+   842
+  ],
+  "parents": [
+   367
+  ],
+  "pointers": "docs/adr/0015 (M5-02), carto-session/src/feature_hits.rs (pattern), carto-core/src/art/",
+  "done": false
+ },
+ {
+  "number": 847,
+  "id": "M5-11",
+  "title": "A tester can add a map frame to a page and set its centre and scale in the inspector",
+  "round": 4,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   843,
+   844
+  ],
+  "parents": [
+   61
+  ],
+  "pointers": "design/native-v0.2/boards/19-frame-contents.jpg, app/Sources/Inspectors/StyleInspectorView.swift (layout pattern)",
+  "done": false
+ },
+ {
+  "number": 848,
+  "id": "M5-12",
+  "title": "A tester can export a single vector page as PDF",
+  "round": 4,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   840
+  ],
+  "parents": [
+   66
+  ],
+  "pointers": "carto-render/src/svg.rs (writer structure), raster.rs:1346, vendor/skia-bindings/Cargo.toml (pdf feature)",
+  "done": false
+ },
+ {
+  "number": 849,
+  "id": "M5-13",
+  "title": "A tester can select, move and resize page items with the pointer and keyboard",
+  "round": 5,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   843,
+   846
+  ],
+  "parents": [
+   367,
+   61
+  ],
+  "pointers": "app/Sources/Canvas/LabelOverlayView.swift (overlay pattern), carto-session/src/host_context.rs",
+  "done": false
+ },
+ {
+  "number": 850,
+  "id": "M5-14",
+  "title": "A tester can give a frame its own CRS and a fit-to-extent scale policy",
+  "round": 5,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   844
+  ],
+  "parents": [
+   59
+  ],
+  "pointers": "carto-session/src/projection.rs, carto-render/src/scene.rs (query_rect)",
+  "done": false
+ },
+ {
+  "number": 851,
+  "id": "M5-15",
+  "title": "A tester can set area text that wraps in a box and text on a path, with visible overset",
+  "round": 5,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   845
+  ],
+  "parents": [
+   65
+  ],
+  "pointers": "carto-render/src/text.rs (lines, glyph_paths), display_list.rs (TextItem.path)",
+  "done": false
+ },
+ {
+  "number": 852,
+  "id": "M5-16",
+  "title": "A tester can switch a frame into contents mode and pan its map inside the frame",
+  "round": 6,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   847,
+   849
+  ],
+  "parents": [
+   61
+  ],
+  "pointers": "design/native-v0.2/boards/19-frame-contents.jpg, docs/design/reviews/698-native-adoption-plan.md (D2)",
+  "done": false
+ },
+ {
+  "number": 853,
+  "id": "M5-17",
+  "title": "A tester can add a frame-linked scale bar that updates when the frame's scale changes",
+  "round": 6,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   844,
+   845,
+   850
+  ],
+  "parents": [
+   377
+  ],
+  "pointers": "carto-render/src/scene.rs (map_scale_denominator), carto-session/src/projection.rs",
+  "done": false
+ },
+ {
+  "number": 854,
+  "id": "M5-18",
+  "title": "A tester can give a fill a CMYK or named spot colour and see it unchanged after save",
+  "round": 6,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   837
+  ],
+  "parents": [
+   67
+  ],
+  "pointers": "carto-core/src/style.rs (Color parse), display_list.rs (Color, Paint)",
+  "done": false
+ },
+ {
+  "number": 855,
+  "id": "M5-19",
+  "title": "A tester can group, ungroup and lock items from the Items on This Page list",
+  "round": 7,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   849,
+   846
+  ],
+  "parents": [
+   366,
+   367
+  ],
+  "pointers": "app/Sources/Inspectors/LayerListView.swift (tree pattern), carto-core/src/command.rs (GroupLayers)",
+  "done": false
+ },
+ {
+  "number": 856,
+  "id": "M5-20",
+  "title": "A tester can place a legend that lists a frame's style rules with real symbol samples",
+  "round": 7,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   844,
+   845
+  ],
+  "parents": [
+   60
+  ],
+  "pointers": "carto-render/src/scene.rs (ResolvedSymbol, SymbolTemplate), carto-core/src/style.rs (Rule)",
+  "done": false
+ },
+ {
+  "number": 857,
+  "id": "M5-21",
+  "title": "A tester can export a page with text to PDF and copy the text from the PDF",
+  "round": 7,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   845,
+   848
+  ],
+  "parents": [
+   66,
+   372
+  ],
+  "pointers": "carto-render/src/text.rs (lines, family, glyph_paths), labels_export.rs",
+  "done": false
+ },
+ {
+  "number": 858,
+  "id": "M5-22",
+  "title": "A tester can draw a Bezier path with the pen tool",
+  "round": 8,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   842,
+   849
+  ],
+  "parents": [
+   63
+  ],
+  "pointers": "design/native-v0.2/boards/07-vector-editing.jpg, docs/design/workflows/vector-editing.md (VEC-003, VEC-005)",
+  "done": false
+ },
+ {
+  "number": 859,
+  "id": "M5-23",
+  "title": "A tester can hide layers in one frame only and add a locator frame",
+  "round": 8,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   847,
+   850
+  ],
+  "parents": [
+   59,
+   61
+  ],
+  "pointers": "design/native-v0.2/boards/19-frame-contents.jpg, design/native-v0.2/README.md (One map, many frames)",
+  "done": false
+ },
+ {
+  "number": 860,
+  "id": "M5-24",
+  "title": "A tester can assign or convert a document to a CMYK profile and see a correct preview",
+  "round": 8,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   854
+  ],
+  "parents": [
+   67
+  ],
+  "pointers": "deps/ (vcpkg triplet), carto-core/src/assets.rs, #67 task 2",
+  "done": false
+ },
+ {
+  "number": 861,
+  "id": "M5-25",
+  "title": "A tester can edit nodes and handles of a path, numerically and by dragging",
+  "round": 9,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   846,
+   858
+  ],
+  "parents": [
+   63
+  ],
+  "pointers": "design/native-v0.2/boards/07-vector-editing.jpg, docs/design/workflows/vector-editing.md",
+  "done": false
+ },
+ {
+  "number": 862,
+  "id": "M5-26",
+  "title": "A tester can see which fonts are missing or substituted and outline text for output",
+  "round": 9,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   845,
+   857
+  ],
+  "parents": [
+   372
+  ],
+  "pointers": "carto-render/src/text.rs (FONTS collection, family), #372 tasks 1\u20133",
+  "done": false
+ },
+ {
+  "number": 863,
+  "id": "M5-27",
+  "title": "A tester can export a two-page document with map frames and images to one PDF with layers",
+  "round": 9,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   844,
+   857
+  ],
+  "parents": [
+   66
+  ],
+  "pointers": "carto-core/src/display_list.rs (ImageItem), carto-render/src/terrain_scene.rs",
+  "done": false
+ },
+ {
+  "number": 864,
+  "id": "M5-28",
+  "title": "A tester can click with the text tool, type a title and edit it on the page, including IME",
+  "round": 10,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   849,
+   851
+  ],
+  "parents": [
+   373
+  ],
+  "pointers": "app/Sources/Canvas/CanvasLabelEditor.swift (editing pattern), Document/PendingDocumentEdits.swift",
+  "done": false
+ },
+ {
+  "number": 865,
+  "id": "M5-29",
+  "title": "A tester can add a north arrow that shows true or grid north for its frame",
+  "round": 10,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   850,
+   853
+  ],
+  "parents": [
+   377
+  ],
+  "pointers": "carto-session/src/projection.rs, docs/adr/0015 (rotation sign)",
+  "done": false
+ },
+ {
+  "number": 866,
+  "id": "M5-30",
+  "title": "A tester can stack several fills and strokes on one object",
+  "round": 10,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   854
+  ],
+  "parents": [
+   368
+  ],
+  "pointers": "carto-core/src/display_list.rs (Paint, Stroke), carto-core/src/style.rs (symbol layers)",
+  "done": false
+ },
+ {
+  "number": 867,
+  "id": "M5-31",
+  "title": "A tester can define paragraph and character styles and apply them to text",
+  "round": 11,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   851
+  ],
+  "parents": [
+   65
+  ],
+  "pointers": "#65 task 3, carto-render/src/text.rs (layout)",
+  "done": false
+ },
+ {
+  "number": 868,
+  "id": "M5-32",
+  "title": "A tester can export CMYK and spot colours to PDF as real process and Separation colour spaces",
+  "round": 11,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   860,
+   863
+  ],
+  "parents": [
+   66,
+   67
+  ],
+  "pointers": "carto-core/src/display_list.rs (Paint), #67 task 3, #380",
+  "done": false
+ },
+ {
+  "number": 869,
+  "id": "M5-33",
+  "title": "A tester can drag guides from the rulers and snap items to guides, grid and other items",
+  "round": 11,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   846,
+   849
+  ],
+  "parents": [
+   367
+  ],
+  "pointers": "design/native-v0.2/boards/07-vector-editing.jpg (snap), docs/design/workflows/vector-editing.md (VEC-003)",
+  "done": false
+ },
+ {
+  "number": 870,
+  "id": "M5-34",
+  "title": "A tester can format selected text in a typography inspector and apply named styles",
+  "round": 12,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   862,
+   864,
+   867
+  ],
+  "parents": [
+   373
+  ],
+  "pointers": "design/native-v0.2/README.md (Typography), app/Sources/Inspectors/StyleEditor.swift",
+  "done": false
+ },
+ {
+  "number": 871,
+  "id": "M5-35",
+  "title": "A tester can draw rectangles, ellipses, polygons, stars and lines with shape tools",
+  "round": 12,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   842,
+   849
+  ],
+  "parents": [
+   63
+  ],
+  "pointers": "carto-core/src/display_list.rs (Path::circle), #63 task 1, 4",
+  "done": false
+ },
+ {
+  "number": 872,
+  "id": "M5-36",
+  "title": "A tester can turn on a graticule or projected grid for a frame",
+  "round": 12,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   850
+  ],
+  "parents": [
+   378
+  ],
+  "pointers": "carto-session/src/projection.rs, #378 tasks 1\u20133",
+  "done": false
+ },
+ {
+  "number": 873,
+  "id": "M5-37",
+  "title": "A tester can combine shapes into a compound path and unite, subtract, intersect or exclude them",
+  "round": 13,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   839,
+   842
+  ],
+  "parents": [
+   369
+  ],
+  "pointers": "Cargo.lock (i_overlay, kurbo), carto-testkit/src/tolerance.rs, #369 tasks 1\u20133",
+  "done": false
+ },
+ {
+  "number": 874,
+  "id": "M5-38",
+  "title": "A tester can place a PNG, JPEG or TIFF image on a page and crop it",
+  "round": 13,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   843,
+   849
+  ],
+  "parents": [
+   374
+  ],
+  "pointers": "carto-core/src/assets.rs, carto-session/src/asset_import.rs, app/Sources/Document/DocumentNativeHostAdapter.swift",
+  "done": false
+ },
+ {
+  "number": 875,
+  "id": "M5-39",
+  "title": "A tester can export transparency, blend modes, gradients and patterns to PDF faithfully",
+  "round": 13,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   863
+  ],
+  "parents": [
+   66
+  ],
+  "pointers": "carto-core/src/display_list.rs (Gradient, Pattern, BlendMode), carto-render/tests/golden/",
+  "done": false
+ },
+ {
+  "number": 876,
+  "id": "M5-40",
+  "title": "A tester can recolour one feature and nudge its symbol without changing its geometry",
+  "round": 14,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   844
+  ],
+  "parents": [
+   62
+  ],
+  "pointers": "carto-core/src/project.rs (LabelOverride pattern), carto-catalog/src/descriptor.rs (FeatureKey), carto-session/src/acquisition/refresh.rs",
+  "done": false
+ },
+ {
+  "number": 877,
+  "id": "M5-41",
+  "title": "A tester can edit linear and radial gradients and pattern fills in the appearance inspector",
+  "round": 14,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   849,
+   866
+  ],
+  "parents": [
+   368
+  ],
+  "pointers": "app/Sources/Inspectors/SymbolLayerStack.swift (stack UI pattern)",
+  "done": false
+ },
+ {
+  "number": 878,
+  "id": "M5-42",
+  "title": "A tester can duplicate, reorder and delete pages without breaking frame links",
+  "round": 14,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   841,
+   844,
+   853
+  ],
+  "parents": [
+   59
+  ],
+  "pointers": "carto-core/src/command.rs (RemoveLayer revert pattern)",
+  "done": false
+ },
+ {
+  "number": 879,
+  "id": "M5-43",
+  "title": "A tester can clip artwork to a shape",
+  "round": 15,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   855,
+   866
+  ],
+  "parents": [
+   368
+  ],
+  "pointers": "carto-core/src/display_list.rs (Group.clip, isolation comment)",
+  "done": false
+ },
+ {
+  "number": 880,
+  "id": "M5-44",
+  "title": "A tester can manage document swatches including spots and update every use at once",
+  "round": 15,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   849,
+   860,
+   866
+  ],
+  "parents": [
+   67
+  ],
+  "pointers": "design/native-v0.2/boards/22-proof.jpg, #67 task 5",
+  "done": false
+ },
+ {
+  "number": 881,
+  "id": "M5-45",
+  "title": "A tester can label grid and graticule lines at the frame edges",
+  "round": 15,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   845,
+   872
+  ],
+  "parents": [
+   378
+  ],
+  "pointers": "engine/crates/carto-labels/, carto-render/src/labels.rs",
+  "done": false
+ },
+ {
+  "number": 882,
+  "id": "M5-46",
+  "title": "A tester can apply an editable opacity or luminance mask",
+  "round": 16,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   879
+  ],
+  "parents": [
+   368
+  ],
+  "pointers": "carto-render/src/raster.rs (group layers), svg.rs (clipPath writer)",
+  "done": false
+ },
+ {
+  "number": 883,
+  "id": "M5-47",
+  "title": "A tester can refresh a source and see which feature overrides were kept or need a decision",
+  "round": 16,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   876
+  ],
+  "parents": [
+   62
+  ],
+  "pointers": "carto-session/src/acquisition/refresh.rs, design/native-v0.2/boards/16-source-refresh.jpg",
+  "done": false
+ },
+ {
+  "number": 884,
+  "id": "M5-48",
+  "title": "A tester can add an attribution block that lists the credits of the sources on the page",
+  "round": 16,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   844,
+   845
+  ],
+  "parents": [
+   379
+  ],
+  "pointers": "carto-core/src/layer_source.rs, carto-session/src/layer_source.rs (provenance)",
+  "done": false
+ },
+ {
+  "number": 885,
+  "id": "M5-49",
+  "title": "A tester can add a drop shadow or Gaussian blur that keeps its physical size at any DPI",
+  "round": 17,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   839,
+   866
+  ],
+  "parents": [
+   64
+  ],
+  "pointers": "carto-render/src/raster.rs, carto-render/src/cache.rs (tiling), #64 tasks 1\u20133",
+  "done": false
+ },
+ {
+  "number": 886,
+  "id": "M5-50",
+  "title": "A tester can rename, reorder and hide legend entries and keep those edits through style changes",
+  "round": 17,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   849,
+   856
+  ],
+  "parents": [
+   60
+  ],
+  "pointers": "design/native-v0.2/boards/20-legend.jpg",
+  "done": false
+ },
+ {
+  "number": 887,
+  "id": "M5-51",
+  "title": "A tester can see the main frame's live footprint on the locator frame",
+  "round": 17,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   852,
+   859
+  ],
+  "parents": [
+   378
+  ],
+  "pointers": "design/native-v0.2/boards/18-layout.jpg (callout 3), #378 task 3",
+  "done": false
+ },
+ {
+  "number": 888,
+  "id": "M5-52",
+  "title": "A tester can turn on Proof Colors for a CMYK profile and see that colour values are unchanged",
+  "round": 18,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   843,
+   860
+  ],
+  "parents": [
+   380
+  ],
+  "pointers": "design/native-v0.2/boards/22-proof.jpg, #380 tasks 1, 4",
+  "done": false
+ },
+ {
+  "number": 889,
+  "id": "M5-53",
+  "title": "A tester can offset a path and outline a stroke into an editable shape",
+  "round": 18,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   873
+  ],
+  "parents": [
+   369
+  ],
+  "pointers": "#369 tasks 1, 4",
+  "done": false
+ },
+ {
+  "number": 890,
+  "id": "M5-54",
+  "title": "A tester can make a symbol from artwork, place instances on several pages and edit them all at once",
+  "round": 18,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   855,
+   866
+  ],
+  "parents": [
+   370
+  ],
+  "pointers": "carto-core/src/library.rs (existing presets), #370 tasks 1\u20134",
+  "done": false
+ },
+ {
+  "number": 891,
+  "id": "M5-55",
+  "title": "A tester can add inner shadow, outer glow and inner glow effects",
+  "round": 19,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   885
+  ],
+  "parents": [
+   64
+  ],
+  "pointers": "#64 tasks 1\u20133, carto-render/src/effects.rs (M5-49)",
+  "done": false
+ },
+ {
+  "number": 892,
+  "id": "M5-56",
+  "title": "A tester can hide individual plates and preview overprint on the page",
+  "round": 19,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   888,
+   868
+  ],
+  "parents": [
+   380
+  ],
+  "pointers": "design/native-v0.2/boards/22-proof.jpg, #380 tasks 2\u20133",
+  "done": false
+ },
+ {
+  "number": 893,
+  "id": "M5-57",
+  "title": "A tester can run preflight from the CLI and get structured findings with object targets",
+  "round": 19,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   851,
+   860,
+   862,
+   874,
+   884
+  ],
+  "parents": [
+   382
+  ],
+  "pointers": "design/native-v0.2/boards/21-preflight.jpg, #382 tasks 1\u20133",
+  "done": false
+ },
+ {
+  "number": 894,
+  "id": "M5-58",
+  "title": "A tester can give strokes arrowheads, variable width profiles and inside or outside alignment",
+  "round": 20,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   866,
+   889
+  ],
+  "parents": [
+   368
+  ],
+  "pointers": "#368 task 2, carto-render/src/markers.rs",
+  "done": false
+ },
+ {
+  "number": 895,
+  "id": "M5-59",
+  "title": "A tester can rotate a map frame and get upright labels and a matching north arrow",
+  "round": 20,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   846,
+   850,
+   865
+  ],
+  "parents": [
+   171
+  ],
+  "pointers": "carto-session/src/output.rs:478 (current refusal), docs/adr/0015 (M5-02), carto-render/src/labels.rs",
+  "done": false
+ },
+ {
+  "number": 896,
+  "id": "M5-60",
+  "title": "A tester can open the Preflight tab, locate each finding and fix it with an undoable remedy",
+  "round": 20,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   849,
+   893
+  ],
+  "parents": [
+   382
+  ],
+  "pointers": "design/native-v0.2/boards/21-preflight.jpg",
+  "done": false
+ },
+ {
+  "number": 897,
+  "id": "M5-61",
+  "title": "A tester can make a road band knock out the water and labels beneath it",
+  "round": 21,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   839
+  ],
+  "parents": [
+   211
+  ],
+  "pointers": "#211 (full contract), carto-core/src/style.rs, carto-render/src/raster.rs",
+  "done": false
+ },
+ {
+  "number": 899,
+  "id": "M5-63",
+  "title": "A tester can export PDF/X-4 with an embedded output intent and correct page boxes",
+  "round": 21,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   857,
+   868,
+   875
+  ],
+  "parents": [
+   381
+  ],
+  "pointers": "#381 tasks 1\u20134",
+  "done": false
+ },
+ {
+  "number": 901,
+  "id": "M5-65",
+  "title": "A tester can export pages from the app as PDF, SVG or PNG with page range and DPI",
+  "round": 21,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   843,
+   863
+  ],
+  "parents": [
+   383
+  ],
+  "pointers": "app/Sources/Export/ExportSheet.swift, ExportRunner.swift, design/native-v0.2/boards/23-export.jpg",
+  "done": false
+ },
+ {
+  "number": 898,
+  "id": "M5-62",
+  "title": "A tester can export a rotated single-frame map as a GeoTIFF that GIS tools place correctly",
+  "round": 22,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   895
+  ],
+  "parents": [
+   171
+  ],
+  "pointers": "carto-session/src/lib.rs:1486 (world-file comment), map_export/raster.rs",
+  "done": false
+ },
+ {
+  "number": 900,
+  "id": "M5-64",
+  "title": "A tester can export masks, effects and knockouts to PDF without silently rasterising",
+  "round": 22,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   875,
+   882,
+   885,
+   891,
+   897
+  ],
+  "parents": [
+   66,
+   64,
+   211
+  ],
+  "pointers": "#66 task 5, #64 task 3, #211 task 6",
+  "done": false
+ },
+ {
+  "number": 902,
+  "id": "M5-66",
+  "title": "A tester can edit a representation's nodes and keep the edit linked to the source feature",
+  "round": 22,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   842,
+   876,
+   883
+  ],
+  "parents": [
+   62
+  ],
+  "pointers": "#62 tasks 3\u20134, design/native-v0.2/boards/08-geometry-proposal.jpg",
+  "done": false
+ },
+ {
+  "number": 903,
+  "id": "M5-67",
+  "title": "A tester can export with a PDF/X-4 preset that is blocked while a preflight error stands",
+  "round": 23,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   896,
+   899,
+   901
+  ],
+  "parents": [
+   383,
+   382
+  ],
+  "pointers": "design/native-v0.2/boards/23-export.jpg, #383 tasks 1\u20132, #382 task 5",
+  "done": false
+ },
+ {
+  "number": 904,
+  "id": "M5-68",
+  "title": "A tester can drag a feature's anchors on the map and see the source line it came from",
+  "round": 23,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   861,
+   902
+  ],
+  "parents": [
+   62,
+   63
+  ],
+  "pointers": "design/native-v0.2/boards/07-vector-editing.jpg, 08-geometry-proposal.jpg, docs/design/workflows/vector-editing.md (VEC-001, VEC-002)",
+  "done": false
+ },
+ {
+  "number": 905,
+  "id": "M5-69",
+  "title": "A tester can freeze a live layer into editable artwork from the CLI",
+  "round": 23,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   842,
+   844,
+   845,
+   859,
+   866
+  ],
+  "parents": [
+   371
+  ],
+  "pointers": "#371 tasks 1\u20135, carto-render/src/scene.rs",
+  "done": false
+ },
+ {
+  "number": 906,
+  "id": "M5-70",
+  "title": "A tester can freeze a layer to artwork from the app after reading the scope and loss report",
+  "round": 24,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   849,
+   905
+  ],
+  "parents": [
+   371
+  ],
+  "pointers": "design/native-v0.2/README.md (Freeze to art)",
+  "done": false
+ },
+ {
+  "number": 907,
+  "id": "M5-71",
+  "title": "A tester can import an SVG as editable paths and groups with a compatibility report",
+  "round": 24,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   842,
+   855,
+   866
+  ],
+  "parents": [
+   375
+  ],
+  "pointers": "carto-render/Cargo.toml (usvg), carto-render/src/svg_symbol.rs, #375 tasks 1\u20133",
+  "done": false
+ },
+ {
+  "number": 908,
+  "id": "M5-72",
+  "title": "A tester can copy, cut, paste and paste in place artwork within a document",
+  "round": 24,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   855
+  ],
+  "parents": [
+   376
+  ],
+  "pointers": "#376 tasks 1\u20133",
+  "done": false
+ },
+ {
+  "number": 909,
+  "id": "M5-73",
+  "title": "A tester can import SVG text, masks and patterns as editable objects",
+  "round": 25,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   851,
+   879,
+   882,
+   907
+  ],
+  "parents": [
+   375
+  ],
+  "pointers": "#375 tasks 1, 4\u20135",
+  "done": false
+ },
+ {
+  "number": 910,
+  "id": "M5-74",
+  "title": "A tester can copy artwork from one document and paste it into another with its assets",
+  "round": 25,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   874,
+   907,
+   908
+  ],
+  "parents": [
+   376
+  ],
+  "pointers": "#376 tasks 2\u20135",
+  "done": false
+ },
+ {
+  "number": 911,
+  "id": "M5-75",
+  "title": "A tester can ask the assistant about the current page and selection and get answers grounded in object IDs",
+  "round": 25,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   849,
+   855
+  ],
+  "parents": [
+   388
+  ],
+  "pointers": "carto-session/src/host_context.rs, app/Sources/Document/HostContextSync.swift, #388 task 2",
+  "done": false
+ },
+ {
+  "number": 912,
+  "id": "M5-76",
+  "title": "A tester can ask for two layout variants and apply one while pinned labels stay put",
+  "round": 26,
+  "lane": "E",
+  "buildsApp": false,
+  "deps": [
+   911
+  ],
+  "parents": [
+   388
+  ],
+  "pointers": "carto-session/src/proposal.rs, app/Sources/Agent/AgentProposalModel.swift, #388 tasks 3\u20135",
+  "done": false
+ },
+ {
+  "number": 913,
+  "id": "M5-77",
+  "title": "A tester can relink a missing or changed image and Save As a portable package",
+  "round": 26,
+  "lane": "N",
+  "buildsApp": true,
+  "deps": [
+   874
+  ],
+  "parents": [
+   374
+  ],
+  "pointers": "#374 tasks 1\u20134, carto-session/src/package_io.rs",
+  "done": false
+ },
+ {
+  "number": 914,
+  "id": "M5-78",
+  "title": "The owner can see independent PDF/X-4 validation reports for the fixture corpus",
+  "round": 26,
+  "lane": "O",
+  "buildsApp": false,
+  "deps": [
+   899
+  ],
+  "parents": [
+   381
+  ],
+  "pointers": "#381 task 4, testdata/m5/manifest.json (M5-03)",
+  "done": false
+ },
+ {
+  "number": 915,
+  "id": "M5-79",
+  "title": "A tester can run the deterministic M5 agent task suite headlessly",
+  "round": 27,
+  "lane": "T",
+  "buildsApp": false,
+  "deps": [
+   893,
+   903,
+   911
+  ],
+  "parents": [
+   389
+  ],
+  "pointers": "evals/README.md, evals/tasks/001-import-and-style.yaml, #389 tasks 1\u20132",
+  "done": false
+ }
+]
