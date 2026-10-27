@@ -536,6 +536,7 @@ class MapDocument: DraftAwareDocument {
 
     func nativeHistoryDidReconcile(_ receipt: NativeHistoryReceipt) {
         inspectorHistory.append(receipt)
+        if receipt.document.contains(.page) { state.pagesChanged() }
         if receipt.document.contains(.tree) || receipt.layers.contains(where: { $0.facets.contains(.data) }) { state.schemas.reset() }
         switch receipt.stackChange {
         case .added:
@@ -563,6 +564,7 @@ class MapDocument: DraftAwareDocument {
             nativeRedoSteps.remove(step)
         }
         state.schemas.reset()
+        state.pagesChanged()
         refreshAfterNativeHistory()
     }
 

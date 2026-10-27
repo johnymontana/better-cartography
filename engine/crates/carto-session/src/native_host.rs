@@ -189,6 +189,7 @@ impl Session {
         if matches!(
             row.id,
             "host.canvas.render"
+                | "host.page_canvas.render"
                 | "host.settings.set_package_location"
                 | "host.terrain_authoring.set"
                 | "host.terrain_authoring.close"
@@ -405,6 +406,7 @@ mod tests {
         ));
         for id in [
             "host.canvas.render",
+            "host.page_canvas.render",
             "host.settings.set_package_location",
             "host.terrain_authoring.set",
             "host.terrain_authoring.close",

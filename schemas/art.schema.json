@@ -36,6 +36,9 @@
     },
     "page_export": {
       "$ref": "#/$defs/PageExport"
+    },
+    "page_scene": {
+      "$ref": "#/$defs/PageScene"
     }
   },
   "required": [
@@ -49,7 +52,8 @@
     "path_spec",
     "path_nodes",
     "path_record",
-    "page_export"
+    "page_export",
+    "page_scene"
   ],
   "$defs": {
     "PageSpec": {
@@ -1095,6 +1099,56 @@
       "enum": [
         "png",
         "svg"
+      ]
+    },
+    "PageScene": {
+      "description": "What the Layout canvas draws of one page: [`Session::page_scene`].",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "size_pt": {
+          "description": "`[width, height]` of the trim box, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "item_count": {
+          "description": "The nodes drawn: the visible nodes that paint something, one group\neach, bottom first.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "path_count": {
+          "description": "The path items those groups hold (a filled and stroked rectangle is\none path with both).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` in page points from the trim box's\ntop-left corner, y down, of every drawn path's control points\nthrough its node's transform (exact for straight segments, the\ncontrol hull for curves; stroke widths left out). `None` when\nnothing is drawn.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "page_id",
+        "size_pt",
+        "item_count",
+        "path_count"
       ]
     }
   }

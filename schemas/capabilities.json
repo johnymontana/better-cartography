@@ -2210,7 +2210,9 @@
         "cli": [
           "art add rect"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.addRectangle"
+        ]
       }
     },
     {
@@ -7622,6 +7624,65 @@
           "DocumentNativeHostAdapter",
           "NativeHostRouter",
           "MapDocument.importSymbol"
+        ]
+      }
+    },
+    {
+      "id": "host.page_canvas.render",
+      "version": 1,
+      "domain": "host",
+      "kind": "inspect",
+      "summary": "Draw one page's artwork into the Layout canvas's Metal view through the display list a page export draws (zoom in texture pixels per point, the trim box's corner at offset), and summarize that list (nodes and paths drawn, their bounds in page points); the app canvas only, never an agent path. A page id that does not exist is missing_target.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "zoom",
+          "type": "number",
+          "unit": "none",
+          "required": false,
+          "doc": "Drawing only: texture pixels per page point, more than 0 and at most 128."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/PageScene"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "metal_device"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#843",
+      "tests": [
+        "the_page_scene_counts_and_bounds_what_the_canvas_draws",
+        "render_page_into_texture_refuses_a_bad_zoom_offset_or_page_without_drawing",
+        "the_canvas_keeps_the_rectangle_on_the_export_within_a_pixel_at_every_zoom",
+        "the_page_canvas_draws_through_the_engine_and_reports_its_scene"
+      ],
+      "bindings": {
+        "session": [
+          "Session.page_scene",
+          "Session.render_page_into_texture"
+        ],
+        "ffi": [
+          "Engine.page_scene",
+          "Engine.render_page_into_texture"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutPageRenderer",
+          "LayoutPageScene"
         ]
       }
     },

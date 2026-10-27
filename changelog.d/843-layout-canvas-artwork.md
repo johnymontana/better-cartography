@@ -1,0 +1,1 @@
+- The Layout canvas draws a page's artwork through the display list its PNG and SVG export draws, with the map canvas's Metal renderer; the pasteboard zooms (pinch, ⌘+, ⌘−, Fit Page ⌘0) and pans, shows the zoom beside the physical size, redraws only on page changes, and Add Rectangle puts a 50 × 30 mm rectangle at the page centre as one undo step (#843).

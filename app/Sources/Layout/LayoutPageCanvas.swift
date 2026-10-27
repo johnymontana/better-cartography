@@ -46,9 +46,11 @@ struct LayoutPageGeometry: Equatable {
 }
 
 /// The Layout workspace's center (board 18): the selected page on the
-/// pasteboard with its margin, bleed and ruler guides. Guides are workspace
-/// chrome and never output; the page's artwork is drawn from the display
-/// list by #843, not here.
+/// pasteboard, with its artwork drawn by the engine from the display list a
+/// page export draws (#843, `LayoutPageArtworkView`) between the paper and
+/// the margin, bleed and ruler guides. Guides are workspace chrome and never
+/// output. All three layers are placed by one `LayoutPageGeometry`, so the
+/// artwork stays on the guides at every zoom.
 @MainActor
 struct LayoutPageCanvas: View {
     @Bindable var model: LayoutWorkspaceModel
@@ -59,19 +61,43 @@ struct LayoutPageCanvas: View {
             Color(nsColor: .underPageBackgroundColor).ignoresSafeArea()
             if let page = model.selectedPage {
                 GeometryReader { proxy in
-                    Canvas { context, size in
-                        guard let geometry = LayoutPageGeometry.fit(page, in: size) else { return }
-                        Self.draw(&context, page: page, geometry: geometry)
+                    let pasteboard = model.pasteboard
+                    ZStack {
+                        Canvas { context, size in
+                            guard let geometry = pasteboard.geometry(page, in: size) else { return }
+                            Self.drawPaper(&context, geometry: geometry)
+                        }
+                        LayoutPageArtworkView(model: model, request: model.drawRequest)
+                        Canvas { context, size in
+                            guard let geometry = pasteboard.geometry(page, in: size) else { return }
+                            Self.drawGuides(&context, page: page, geometry: geometry)
+                        }
+                        .allowsHitTesting(false)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
-                }
-                .accessibilityElement()
-                // The page's own name ("Page 1", "Poster"), never "Page Page 1".
-                .accessibilityLabel(page.name)
-                .accessibilityValue(Self.spokenSummary(page, unit: model.unit))
-                .accessibilityAddTraits(.isImage)
-                .overlay(alignment: .bottomTrailing) {
-                    LayoutPageStrip(page: page, unit: model.unit).padding(16)
+                    .accessibilityElement()
+                    // The page's own name ("Page 1", "Poster"), never "Page Page 1".
+                    .accessibilityLabel(page.name)
+                    .accessibilityValue(Self.spokenSummary(page, unit: model.unit)
+                        + (model.selectedScene.map { ", \($0.spokenItems)" } ?? ""))
+                    .accessibilityAddTraits(.isImage)
+                    .onAppear { model.canvasSize = proxy.size }
+                    .onChange(of: proxy.size) { _, size in model.canvasSize = size }
+                    .overlay(alignment: .bottomTrailing) {
+                        HStack(spacing: 8) {
+                            LayoutZoomControl(model: model, page: page, size: proxy.size)
+                            LayoutPageStrip(page: page, unit: model.unit)
+                        }
+                        .padding(16)
+                    }
+                    .overlay(alignment: .topLeading) {
+                        Button { model.addRectangle() } label: {
+                            Label("Add Rectangle", systemImage: "rectangle")
+                        }
+                        .help("Add a 50 × 30 mm rectangle at the centre of the page")
+                        .buttonStyle(.bordered)
+                        .padding(16)
+                    }
                 }
             } else if let message = model.pageListError {
                 ContentUnavailableView("Pages Unavailable", systemImage: "exclamationmark.triangle",
@@ -91,10 +117,21 @@ struct LayoutPageCanvas: View {
     }
 
     static func draw(_ context: inout GraphicsContext, page: LayoutPageSummary, geometry g: LayoutPageGeometry) {
+        drawPaper(&context, geometry: g)
+        drawGuides(&context, page: page, geometry: g)
+    }
+
+    /// The white trim box and its shadow, under the artwork.
+    static func drawPaper(_ context: inout GraphicsContext, geometry g: LayoutPageGeometry) {
         context.drawLayer { layer in
             layer.addFilter(.shadow(color: .black.opacity(0.22), radius: 16, y: 5))
             layer.fill(Path(g.trim), with: .color(.white))
         }
+    }
+
+    /// The bleed, margin and ruler guides and the trim outline, over the
+    /// artwork.
+    static func drawGuides(_ context: inout GraphicsContext, page: LayoutPageSummary, geometry g: LayoutPageGeometry) {
         if page.bleedPt > 0 {
             context.stroke(Path(g.bleed), with: .color(.red.opacity(0.6)),
                            style: StrokeStyle(lineWidth: 0.8, dash: [5, 4]))
@@ -144,5 +181,36 @@ struct LayoutPageStrip: View {
         .padding(.horizontal, 10).padding(.vertical, 6)
         .cartoFloatingSurface(in: Capsule())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The pasteboard's zoom beside the size strip: −, the zoom shown (a click
+/// fits the page), +. The View menu's Zoom In, Zoom Out and Zoom to Fit
+/// (⌘+, ⌘−, ⌘0) do the same while the layout is shown.
+@MainActor
+struct LayoutZoomControl: View {
+    let model: LayoutWorkspaceModel
+    let page: LayoutPageSummary
+    let size: CGSize
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button { model.zoom(in: false) } label: { Image(systemName: "minus") }
+                .help("Zoom Out (⌘−)").accessibilityLabel("Zoom Out")
+            Button { model.fitPage() } label: {
+                Text(model.pasteboard.percentText(page, in: size)).monospacedDigit().frame(minWidth: 44)
+            }
+            .help("Fit Page (⌘0)")
+            .accessibilityLabel("Zoom")
+            .accessibilityValue(model.pasteboard.percentText(page, in: size))
+            .accessibilityHint("Fits the page")
+            Button { model.zoom(in: true) } label: { Image(systemName: "plus") }
+                .help("Zoom In (⌘+)").accessibilityLabel("Zoom In")
+        }
+        .buttonStyle(.borderless)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .cartoFloatingSurface(in: Capsule())
     }
 }

@@ -152,7 +152,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.add_rect"],
             ffi: &["Engine.art_add_rect"],
             cli: &["art add rect"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.addRectangle"],
         },
     },
     Capability {

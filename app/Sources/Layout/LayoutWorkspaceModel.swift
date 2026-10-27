@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -22,6 +23,14 @@ final class LayoutWorkspaceModel {
     /// The engine's words for the last refused edit; cleared by the next
     /// accepted one.
     private(set) var errorMessage: String?
+
+    /// The pasteboard's zoom and pan (#843): presentation only, kept while
+    /// the window is open, reset to Fit Page when another page is selected.
+    var pasteboard = LayoutPasteboard.fit
+    /// The canvas's size in points, set by the canvas on layout; the menu's
+    /// zoom steps and Fit Page are about its centre.
+    @ObservationIgnored var canvasSize = CGSize(width: 900, height: 600)
+    @ObservationIgnored var cachedScene: (key: String, scene: LayoutPageScene?)?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var cachedPages: [LayoutPageSummary] = []
@@ -59,7 +68,10 @@ final class LayoutWorkspaceModel {
         return pages.first { $0.id == selectedPageID } ?? pages.first
     }
 
-    func select(_ id: String?) { selectedPageID = id }
+    func select(_ id: String?) {
+        if id != selectedPage?.id { pasteboard = .fit }
+        selectedPageID = id
+    }
 
     // MARK: Edits, one undo step each
 
@@ -83,7 +95,7 @@ final class LayoutWorkspaceModel {
         }
         guard changed else { return nil }
         errorMessage = nil
-        if let added { selectedPageID = added.id }
+        if let added { select(added.id) }
         return added
     }
 
@@ -116,7 +128,7 @@ final class LayoutWorkspaceModel {
         guard changed else { return false }
         errorMessage = nil
         let remaining = before.filter { $0.id != pageID }
-        selectedPageID = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
+        select(remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id)
         return true
     }
 
@@ -141,7 +153,7 @@ final class LayoutWorkspaceModel {
 
     func clearError() { errorMessage = nil }
 
-    private func fail(_ error: Error) {
+    func fail(_ error: Error) {
         errorMessage = if case let EngineError.Failed(message) = error { message } else { error.localizedDescription }
     }
 }
