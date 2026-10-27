@@ -45,7 +45,9 @@ reflects) first, then rotation θ, then translation (e, f): a = sx·cos θ, b = 
 c = −sy·sin θ, d = sy·cos θ; with y down, positive θ is clockwise on the page. Rotating about a
 parent-space point p gives T(p) · R · T(−p) · M. Reading back: θ = atan2(b, a), sx = hypot(a, b),
 sy = (a·d − b·c) / sx; any residual is shear, kept but not offered in the inspector. A zero
-determinant or a non-finite entry is refused. Stroke widths and text sizes are local and scale with
+determinant or a non-finite entry is refused, and so (#840) is any of `a`…`f` above
+`MAX_ART_EXTENT_PT` (57 600 pt) in magnitude or a node whose transformed `local_bounds` corners
+reach further than that from the page origin, so every value stays finite as the IR's `f32`. Stroke widths and text sizes are local and scale with
 the transform, as in SVG and PDF; a resize that keeps stroke widths bakes the scale into geometry
 (#846). A frame's transform is rigid (no scale or reflection): resizing changes `w`/`h`, so no
 transform changes a map's scale.

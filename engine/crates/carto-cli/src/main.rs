@@ -310,7 +310,8 @@ enum Command {
         #[command(subcommand)]
         action: catalog::CatalogAction,
     },
-    /// The pages of a package (#837): `carto page add|list|set`. Lengths are
+    /// The pages of a package (#837): `carto page add|list|set`, and
+    /// `carto page export` to PNG or SVG (#840). Lengths are
     /// `<number>(mm|in|pt)`, a bare number meaning points; `--json` prints
     /// the engine's JSON exactly.
     Page {

@@ -174,6 +174,21 @@ pub fn write_svg(
     )
 }
 
+/// [`write_svg`] for a page whose size in points need not be whole, such as
+/// a layout page (`crate::page`, #840): an A4 sheet is 595.2756 ×
+/// 841.8898 pt. The `viewBox` spans `page` in points and the `width` and
+/// `height` attributes give the same size in [`SvgOptions::unit`], so the
+/// file has the page's physical size. A page side that is not finite and
+/// positive is refused with [`RenderError::Build`].
+pub fn write_svg_page(
+    dl: &DisplayList,
+    page: [f64; 2],
+    background: Option<Color>,
+    opts: &SvgOptions,
+) -> Result<SvgDocument, RenderError> {
+    write_svg_inner(dl, page, background, opts, None, None)
+}
+
 /// The same in-memory native writer with explicit XML, glyph and image
 /// admission. The caller retains its matching XML grant through publication.
 pub fn write_svg_admitted(
@@ -288,7 +303,8 @@ fn write_svg_inner<'a>(
     let plain = root.id.is_none()
         && root.opacity >= 1.0
         && root.blend == BlendMode::Normal
-        && root.clip.is_none();
+        && root.clip.is_none()
+        && !root.is_transformed();
     // Every group's id is settled before any feature, clip or text path
     // takes one, so it does not depend on how many of those come first; and
     // every layer's before the groups inside layers take theirs.
@@ -520,6 +536,22 @@ impl Writer<'_> {
         fmt_num(v, self.opts.precision)
     }
 
+    /// `matrix(a b c d e f)`: the linear part to six decimals whatever the
+    /// precision (a rotation's cosines rounded to two would move a point
+    /// 1000 pt away by several points), the translation as a coordinate.
+    fn matrix(&self, t: &[f32; 6]) -> String {
+        let linear = |v: f32| fmt_num(f64::from(v), SvgOptions::MAX_PRECISION);
+        format!(
+            "matrix({} {} {} {} {} {})",
+            linear(t[0]),
+            linear(t[1]),
+            linear(t[2]),
+            linear(t[3]),
+            self.num(f64::from(t[4])),
+            self.num(f64::from(t[5]))
+        )
+    }
+
     /// Stroke widths, dashes and font sizes keep three decimals even at a
     /// coarse precision: rounding them changes the drawing (a 0.25 pt
     /// hairline would vanish), while they add next to nothing to the size.
@@ -660,6 +692,12 @@ impl Writer<'_> {
                 "opacity",
                 &fmt_num(f64::from(g.opacity.max(0.0)), 3),
             );
+        }
+        // `Group::transform` applies to the group's clip too, as SVG applies
+        // a `<g>`'s `transform` to its `clip-path` in user space.
+        if g.is_transformed() {
+            let matrix = self.matrix(&g.transform);
+            attr(&mut self.body, "transform", &matrix);
         }
         if let Some(clip) = clip {
             attr(&mut self.body, "clip-path", &format!("url(#{clip})"));
@@ -2888,6 +2926,59 @@ mod tests {
                 assert!((d - 10.0).abs() < 1e-3, "{p:?}");
             }
         }
+    }
+
+    /// `Group::transform` (#840) means the same in both backends: a group
+    /// turned 30°, scaled 2 × 1 and moved, with a clip in its own space and
+    /// a stroke that scales with it, drawn by the raster backend and, as
+    /// SVG `matrix()`, by resvg. An untransformed group writes no attribute.
+    #[test]
+    fn group_transforms_draw_alike_in_the_raster_and_svg_backends() {
+        let (c, s) = (30f32.to_radians().cos(), 30f32.to_radians().sin());
+        let mut g = Group {
+            transform: [2.0 * c, 2.0 * s, -s, c, 20.0, 6.0],
+            clip: Some(Path::polygon(&[
+                [0.0, 0.0],
+                [12.0, 0.0],
+                [12.0, 9.0],
+                [0.0, 9.0],
+            ])),
+            ..Group::named("turned")
+        };
+        let mut stroke = Stroke::new(Color::BLACK, 1.5);
+        stroke.join = LineJoin::Miter;
+        g.push(Item::Path(PathItem {
+            path: Path::polygon(&[[2.0, 2.0], [14.0, 2.0], [14.0, 7.0], [2.0, 7.0]]),
+            fill: Some(Color::rgb(0xcc, 0x33, 0x33).into()),
+            stroke: Some(stroke),
+            feature: None,
+        }));
+        let mut dl = DisplayList::default();
+        dl.root.push(Item::Group(g));
+        let (w, h) = (48, 40);
+        let doc = write_svg(&dl, w, h, Some(Color::WHITE), &SvgOptions::default()).unwrap();
+        assert!(
+            doc.svg
+                .contains("transform=\"matrix(1.732051 1 -0.5 0.866025 20 6)\""),
+            "{}",
+            doc.svg
+        );
+        let skia = crate::raster::render_rgba(&dl, w, h, Some(Color::WHITE)).unwrap();
+        let other = resvg_rgba(&doc.svg, w, h, Color::WHITE, false);
+        let score = carto_testkit::golden::dssim(&skia, &other, w, h);
+        assert!(score < carto_testkit::golden::THRESHOLD, "DSSIM {score}");
+        // The transform moved the drawing: the untransformed one differs.
+        let mut plain = dl.clone();
+        let Item::Group(g) = &mut plain.root.items[0] else {
+            unreachable!()
+        };
+        g.transform = carto_core::display_list::IDENTITY_TRANSFORM;
+        let unmoved = crate::raster::render_rgba(&plain, w, h, Some(Color::WHITE)).unwrap();
+        assert!(carto_testkit::golden::dssim(&skia, &unmoved, w, h) > 0.1);
+        let plain_svg = write_svg(&plain, w, h, Some(Color::WHITE), &SvgOptions::default())
+            .unwrap()
+            .svg;
+        assert!(!plain_svg.contains("transform="), "{plain_svg}");
     }
 
     /// `svg` drawn by resvg over `background`, as unpremultiplied RGBA.

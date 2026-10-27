@@ -49,7 +49,12 @@
 //! radius, a stroke width and a transform's translation (`e`, `f`) are at
 //! most [`MAX_ART_EXTENT_PT`] (four page sides) in magnitude, so they stay
 //! finite as the display list's `f32`. A transform's determinant is finite
-//! and not zero. A path's coordinates are bounded as a translation is
+//! and not zero, its linear part `a..d` is at most [`MAX_ART_EXTENT_PT`] in
+//! magnitude, and the node's geometry, transformed, stays within
+//! ±[`MAX_ART_EXTENT_PT`] of the trim box's origin on both axes
+//! ([`ArtNode::page_bounds`]), so every transform entry and every page
+//! coordinate is finite as `f32` (#840; the translation bound alone did not
+//! bound `a..d`). A path's coordinates are bounded as a translation is
 //! ([`path`]). A refused value is reported with the [`ArtField`] it is in.
 
 mod appearance;
@@ -517,9 +522,11 @@ impl ArtNode {
     }
 
     /// Check the node: a valid name; a finite transform whose determinant
-    /// is finite and not zero and whose translation is at most
+    /// is finite and not zero and whose entries are each at most
     /// [`MAX_ART_EXTENT_PT`] in magnitude (ADR 0015); a valid appearance and
-    /// geometry.
+    /// geometry; and [`page_bounds`](Self::page_bounds) within
+    /// ±[`MAX_ART_EXTENT_PT`] on both axes, reported as
+    /// [`ArtField::Transform`].
     pub fn validate(&self) -> Result<(), ArtError> {
         check_name("artwork", &self.name)?;
         let name = &self.name;
@@ -539,9 +546,26 @@ impl ArtNode {
                 "artwork “{name}” translation {e}, {f} pt must be within ±{MAX_ART_EXTENT_PT} pt"
             ));
         }
+        if [a, b, c, d].iter().any(|v| v.abs() > MAX_ART_EXTENT_PT) {
+            return transform(format!(
+                "artwork “{name}” transform scales by more than {MAX_ART_EXTENT_PT}: \
+                 a, b, c and d must be within ±{MAX_ART_EXTENT_PT}"
+            ));
+        }
         let context = |e: ArtError| ArtError::new(e.field, format!("artwork “{name}”: {e}"));
         self.appearance.validate().map_err(context)?;
-        self.kind.validate().map_err(context)
+        self.kind.validate().map_err(context)?;
+        let reach = self
+            .page_bounds()
+            .iter()
+            .fold(0.0_f64, |m, v| m.max(v.abs()));
+        if !reach.is_finite() || reach > MAX_ART_EXTENT_PT {
+            return transform(format!(
+                "artwork “{name}” reaches {reach} pt from the page origin once transformed; \
+                 it must stay within ±{MAX_ART_EXTENT_PT} pt"
+            ));
+        }
+        Ok(())
     }
 
     /// `[min_x, min_y, max_x, max_y]` of the geometry in the node's own
@@ -609,6 +633,21 @@ impl ArtKind {
         match self {
             ArtKind::Rect { w, h, .. } => rect::bounds(*w, *h),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &IDENTITY),
+        }
+    }
+
+    /// The display-list items that draw the kind with `appearance`, in the
+    /// node's own space (`f32` points, y down), bottom first; the page
+    /// compiler (`carto_render::page`, #840) puts them under the node's
+    /// transform. Empty when nothing is drawn. Call it on a node that passed
+    /// [`ArtNode::validate`], whose geometry is then finite as `f32`.
+    pub fn to_items(&self, appearance: &Appearance) -> Vec<crate::display_list::Item> {
+        match self {
+            ArtKind::Rect { w, h, corner } => rect::to_items(*w, *h, *corner, appearance),
+            ArtKind::Path {
+                subpaths,
+                fill_rule,
+            } => path::to_items(subpaths, *fill_rule, appearance),
         }
     }
 }
@@ -894,9 +933,16 @@ mod tests {
                 corner: max,
             },
         );
-        edge.transform = [1.0, 0.0, 0.0, 1.0, -max, max];
+        edge.transform = [1.0, 0.0, 0.0, 1.0, -max, 0.0];
         edge.appearance = Appearance::none().with_stroke(Some(Stroke::solid(Color::BLACK, max)));
         edge.validate().unwrap();
+        assert_eq!(edge.page_bounds(), [-max, 0.0, 0.0, max]);
+        // A translation and a size each at the bound reach twice as far.
+        let mut far = edge.clone();
+        far.transform[5] = max;
+        let error = far.validate().unwrap_err();
+        assert_eq!(error.field, ArtField::Transform, "{error}");
+        assert!(error.message.contains("reaches"), "{error}");
         for (edit, field, words) in [
             (
                 &(|n: &mut ArtNode| {
@@ -953,6 +999,23 @@ mod tests {
                 &|n: &mut ArtNode| n.transform = [1e200, 1e200, 1e200, 1e200, 0.0, 0.0],
                 ArtField::Transform,
                 "singular",
+            ),
+            // #922's review: a finite, invertible linear part that maps the
+            // geometry past what the display list's f32 can hold.
+            (
+                &|n: &mut ArtNode| n.transform = [1e150, 0.0, 0.0, 1e-150, 0.0, 0.0],
+                ArtField::Transform,
+                "scales",
+            ),
+            (
+                &|n: &mut ArtNode| n.transform = [2.0, 0.0, 0.0, 1.0, max - 1.0, 0.0],
+                ArtField::Transform,
+                "reaches",
+            ),
+            (
+                &|n: &mut ArtNode| n.transform = [1.0, 0.0, 0.0, max * 2.0, 0.0, 0.0],
+                ArtField::Transform,
+                "scales",
             ),
             (
                 &|n: &mut ArtNode| n.name = "".into(),

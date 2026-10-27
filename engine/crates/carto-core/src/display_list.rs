@@ -41,9 +41,23 @@ pub struct Group {
     /// §3.2), and the Skia backends draw such a group into a layer of its
     /// own. A PDF clip does not isolate, so the PDF writer has to draw a
     /// clipped group as an isolated transparency group (`/I true`).
+    ///
+    /// The clip is in the group's own space, after [`transform`](Self::transform),
+    /// as SVG's `clip-path` on a transformed `<g>` is.
     pub clip: Option<Path>,
+    /// `[a, b, c, d, e, f]`, mapping the group's own space (its clip and
+    /// items) to its parent's: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`,
+    /// the order of SVG `matrix()`, CoreGraphics and PDF `cm` (ADR 0015).
+    /// [`IDENTITY_TRANSFORM`] by default, which every backend skips, so a
+    /// display list without transforms draws exactly as before. Stroke
+    /// widths, text sizes, gradients and patterns are in the group's space
+    /// and scale with it, as in SVG. A transform does not isolate the group.
+    pub transform: [f32; 6],
     pub items: Vec<Item>,
 }
+
+/// The identity of [`Group::transform`].
+pub const IDENTITY_TRANSFORM: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 impl Default for Group {
     fn default() -> Self {
@@ -53,6 +67,7 @@ impl Default for Group {
             opacity: 1.0,
             blend: BlendMode::Normal,
             clip: None,
+            transform: IDENTITY_TRANSFORM,
             items: Vec::new(),
         }
     }
@@ -72,6 +87,11 @@ impl Group {
 
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    /// Whether [`transform`](Self::transform) is not the identity.
+    pub fn is_transformed(&self) -> bool {
+        self.transform != IDENTITY_TRANSFORM
     }
 
     /// Total number of leaf items, recursively.

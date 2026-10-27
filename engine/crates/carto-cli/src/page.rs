@@ -1,5 +1,6 @@
 //! `carto page add|list|set` (#837): the pages of a package, through
-//! `Session::add_page`, `page_list` and `set_page`. Lengths are
+//! `Session::add_page`, `page_list` and `set_page`; `carto page export`
+//! (#840) writes one to PNG or SVG through `Session::export_page`. Lengths are
 //! `<number>(mm|in|pt)`, a bare number meaning points; `--json` prints the
 //! engine's JSON exactly (`PageSummary`, as `Engine.page_*` and the `page.*`
 //! rows return it).
@@ -8,8 +9,11 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use carto_core::art::{PT_PER_IN, PT_PER_MM, PageSize};
-use carto_session::{PagePatch, PageSpec, PageSummary, Session};
-use clap::Subcommand;
+use carto_session::{
+    JobRequest, PageExportFormat, PageExportOptions, PagePatch, PageSpec, PageSummary, Session,
+    Started, SvgUnit,
+};
+use clap::{Subcommand, ValueEnum};
 
 use crate::{open_cli_session, save_cli_session};
 
@@ -66,6 +70,45 @@ pub(crate) enum PageAction {
         #[arg(long, value_parser = parse_length)]
         bleed: Option<f64>,
     },
+    /// Export a page's artwork to PNG or SVG (by `--out`'s extension) at its
+    /// physical size, as an `export.page.run` job: a PNG of
+    /// round(size × dpi / 72) pixels with the DPI in pHYs, or an SVG whose
+    /// viewBox is in points and whose width and height are in mm (or pt).
+    /// Prints `wrote <path> (<W>×<H> px at <dpi> dpi, <w>×<h> mm)`, or
+    /// `(<w>×<h> mm)` for an SVG. Nothing is written when it fails.
+    Export {
+        package: PathBuf,
+        /// A 1-based page number or a page id.
+        #[arg(long)]
+        page: String,
+        /// The file to write: `.png` or `.svg`.
+        #[arg(long, short)]
+        out: PathBuf,
+        /// PNG resolution in dots per inch (150 by default; 150, 300 and
+        /// 600 are the usual ones). An SVG has none.
+        #[arg(long)]
+        dpi: Option<f64>,
+        /// Export the media box: the trim box grown by the page's bleed.
+        #[arg(long)]
+        bleed: bool,
+        /// SVG: the unit of the file's width and height.
+        #[arg(long, value_enum, default_value_t = SvgSizeUnit::Mm)]
+        svg_unit: SvgSizeUnit,
+        /// The job's idempotency key (#497): a second export with the key
+        /// writes nothing and prints the existing job.
+        #[arg(long)]
+        idempotency_key: Option<String>,
+        /// Print the `PageExport` JSON instead.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// The unit of a page SVG's `width` and `height`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum SvgSizeUnit {
+    Mm,
+    Pt,
 }
 
 /// A length in points: `20mm`, `1.5in`, `12pt` or a bare number of points.
@@ -278,6 +321,59 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
                 println!("{}", page_line(&page.context("the page")?));
             } else {
                 println!("page {page} is unchanged");
+            }
+        }
+        PageAction::Export {
+            package,
+            page,
+            out,
+            dpi,
+            bleed,
+            svg_unit,
+            idempotency_key,
+            json,
+        } => {
+            let Some(format) = PageExportFormat::from_path(&out) else {
+                bail!("--out {} must end in .png or .svg", out.display());
+            };
+            if format == PageExportFormat::Svg && dpi.is_some() {
+                bail!("--dpi applies to a PNG; an SVG has its physical size without one");
+            }
+            let s = open_cli_session(&package)?;
+            crate::jobs::print_events(&s, events);
+            let id = resolve_page(&s, &page)?;
+            let options = PageExportOptions {
+                format,
+                dpi: dpi.unwrap_or(PageExportOptions::default().dpi),
+                include_bleed: bleed,
+                svg_unit: match svg_unit {
+                    SvgSizeUnit::Mm => SvgUnit::Mm,
+                    SvgSizeUnit::Pt => SvgUnit::Pt,
+                },
+            };
+            let request = JobRequest {
+                idempotency_key,
+                label: None,
+            };
+            let done = match s
+                .export_page(&id, &out, &options, request, &mut |_| true)
+                .context("exporting the page")?
+            {
+                Started::New(done) => done,
+                Started::Existing(record) => return crate::jobs::existing_export(&record),
+            };
+            if json {
+                println!("{}", serde_json::to_string(&done)?);
+            } else {
+                let size = format!("{}×{} mm", mm(done.size_pt[0]), mm(done.size_pt[1]));
+                match (done.width_px, done.height_px) {
+                    (Some(w), Some(h)) => println!(
+                        "wrote {} ({w}×{h} px at {} dpi, {size})",
+                        out.display(),
+                        options.dpi
+                    ),
+                    _ => println!("wrote {} ({size})", out.display()),
+                }
             }
         }
     }

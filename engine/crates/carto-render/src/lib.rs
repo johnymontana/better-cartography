@@ -10,6 +10,7 @@ mod image_resource;
 mod labels;
 mod markers;
 pub mod metal;
+pub mod page;
 mod pattern;
 pub mod picture;
 pub mod raster;

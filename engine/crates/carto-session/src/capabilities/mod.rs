@@ -62,6 +62,7 @@ mod meta;
 mod model;
 mod offline;
 mod page;
+mod page_export;
 mod proposal;
 mod recipe;
 mod refresh;
@@ -557,6 +558,7 @@ pub fn manifest() -> &'static [Capability] {
             page::ROWS,
             art::ROWS,
             art_path::ROWS,
+            page_export::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));
