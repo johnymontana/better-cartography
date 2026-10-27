@@ -46,6 +46,11 @@ extension MapWindowController {
         catalogWorkspace?.mapCenter?.show(.map)
         inspector?.setWorkspaceOverride(nil)
         dismissLayoutInspector()
+        // A withdrawal refused while a field was unfinished takes effect now.
+        if layoutWorkspace?.withdrawalPending == true {
+            layoutWorkspace?.withdrawalPending = false
+            catalogWorkspace?.sidebar?.setLayoutAvailable(false)
+        }
         return true
     }
 
@@ -78,9 +83,14 @@ extension MapWindowController {
 
     /// Settings › Show Layout workspace changed: offer or withdraw the tab.
     /// A window showing the layout leaves it first; with an unfinished field
-    /// the tab stays until the next change.
+    /// it stays, and the tab goes when the user next leaves the layout
+    /// (unless the preference is turned back on before then).
     func layoutPreferenceChanged(enabled: Bool) {
-        if !enabled, isLayoutVisible, !leaveLayout() { return }
+        layoutWorkspace?.withdrawalPending = false
+        if !enabled, isLayoutVisible, !leaveLayout() {
+            layoutWorkspace?.withdrawalPending = true
+            return
+        }
         catalogWorkspace?.sidebar?.setLayoutAvailable(enabled)
     }
 }

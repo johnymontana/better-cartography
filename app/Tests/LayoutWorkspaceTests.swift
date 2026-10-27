@@ -361,6 +361,36 @@ struct LayoutWorkspaceTests {
         #expect(!controller.isLayoutVisible && controller.transitionRefusal == nil)
     }
 
+    @Test func aWithdrawalRefusedByAnUnfinishedFieldTakesEffectOnLeaving() throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let controller = MapWindowController(document: document, preferences: try defaults("withdraw"))
+        document.addWindowController(controller)
+        let sidebar = try #require(controller.catalogWorkspace?.sidebar)
+        let draft = PendingDocumentEdit()
+
+        controller.showLayout()
+        draft.set(in: document.pendingEdits, phase: .text) {}
+        controller.layoutPreferenceChanged(enabled: false)
+        #expect(controller.isLayoutVisible && sidebar.segments.count == 3, "the unfinished field stays shown")
+        draft.cancel()
+        controller.showMap()
+        #expect(!controller.isLayoutVisible && sidebar.segments == [.map, .catalog])
+        controller.showLayout()
+        #expect(!controller.isLayoutVisible)
+
+        // Turned back on before leaving: the tab stays.
+        controller.layoutPreferenceChanged(enabled: true)
+        controller.showLayout()
+        draft.set(in: document.pendingEdits, phase: .text) {}
+        controller.layoutPreferenceChanged(enabled: false)
+        controller.layoutPreferenceChanged(enabled: true)
+        draft.cancel()
+        controller.showCatalog()
+        #expect(controller.isCatalogVisible && sidebar.segments == [.map, .catalog, .layout])
+    }
+
     @Test func viewLayoutOwnsShiftCommandL() {
         _ = NSApplication.shared
         func entries(_ menu: NSMenu) -> [NSMenuItem] {

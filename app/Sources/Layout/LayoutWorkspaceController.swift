@@ -18,6 +18,9 @@ final class LayoutWorkspaceController {
     var inspectorRequest: Bool?
     /// The layout opened the compact inspector overlay and closes it again.
     var openedInspectorOverlay = false
+    /// Settings withdrew the workspace while a page field was unfinished:
+    /// the tab goes as soon as the window leaves the layout.
+    var withdrawalPending = false
 
     init(document: MapDocument, defaults: UserDefaults = .standard) {
         let model = LayoutWorkspaceModel(document: document, defaults: defaults)
