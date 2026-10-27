@@ -72,9 +72,14 @@ struct LayoutCommitField: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ field: NSTextField, coordinator: Coordinator) {
-        // Leaving the view (another page selected, the workspace rebuilt)
-        // abandons the draft rather than committing it to another page.
-        coordinator.pending.cancel()
+        // A field torn down while still holding a draft (its page removed
+        // by Remove Page or Undo, the form rebuilt for another page)
+        // abandons the draft: a later end-editing from AppKit, in whatever
+        // order it tears the field down, must not commit through the stale
+        // closure to a page that is gone or replaced. Focus leaving the
+        // field first (Return, Tab, a click in the page list) commits it
+        // before this point.
+        coordinator.dismantle()
     }
 
     @MainActor
@@ -88,11 +93,13 @@ struct LayoutCommitField: NSViewRepresentable {
         private(set) var isEditing = false
         /// The session the draft began in.
         private var draftSession: String?
+        /// The view was torn down: nothing is committed any more.
+        private(set) var isDismantled = false
 
         init(parent: LayoutCommitField) { self.parent = parent }
 
         func controlTextDidChange(_ notification: Notification) {
-            guard let field else { return }
+            guard let field, !isDismantled else { return }
             let wasEditing = isEditing
             isEditing = field.stringValue != parent.text
             if isEditing {
@@ -125,7 +132,7 @@ struct LayoutCommitField: NSViewRepresentable {
             let draft = field.stringValue
             let wasEditing = isEditing
             isEditing = false
-            guard wasEditing, draft != parent.text else { return }
+            guard wasEditing, !isDismantled, draft != parent.text else { return }
             // Revert or close abandoned the draft's session: show the
             // current value instead of editing the replacement.
             if let began = draftSession, began != parent.session() {
@@ -133,6 +140,13 @@ struct LayoutCommitField: NSViewRepresentable {
             }
             if !parent.commit(draft) { field.stringValue = parent.text }
             parent.onEnd()
+        }
+
+        /// The view is gone: abandon the draft for good.
+        func dismantle() {
+            isDismantled = true
+            isEditing = false
+            pending.cancel()
         }
 
         func cancel() {

@@ -179,19 +179,107 @@ struct LayoutWorkspaceTests {
         #expect(model.pages.count == 1)
     }
 
-    @Test func aPendingLengthFlushesOnSave() async throws {
+    /// The inspector's Bleed field, as `LayoutLengthField` builds it, with
+    /// its coordinator wired the way `makeNSView` wires it.
+    private func bleedField(_ model: LayoutWorkspaceModel, _ document: MapDocument, page: String,
+                            session: @escaping () -> String?)
+        -> (LayoutCommitField.Coordinator, NSTextField, () -> Int) {
+        var commits = 0
+        let stored = model.pages.first { $0.id == page }?.bleedPt ?? 0
+        let parent = LayoutCommitField(text: model.unit.format(stored), accessibilityName: "Bleed", commit: { text in
+            commits += 1
+            guard let value = model.unit.parse(text) else { return false }
+            return model.apply(.bleed(value), to: page, actionName: "Change Bleed")
+        }, session: session)
+        let coordinator = LayoutCommitField.Coordinator(parent: parent)
+        let field = NSTextField(string: parent.text)
+        field.delegate = coordinator
+        coordinator.field = field
+        coordinator.pendingEdits = document.pendingEdits
+        return (coordinator, field, { commits })
+    }
+
+    private func typeDraft(_ text: String, into field: NSTextField, _ coordinator: LayoutCommitField.Coordinator) {
+        field.stringValue = text
+        coordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+    }
+
+    @Test func aTypedLengthIsADraftThatSaveFlushes() throws {
         let document = MapDocument()
         defer { document.close() }
         let model = LayoutWorkspaceModel(document: document, defaults: try defaults("flush"))
         let page = try #require(model.addPage(.a4, landscape: false))
-        let draft = PendingDocumentEdit()
-        draft.set(in: document.pendingEdits, phase: .text) {
-            _ = model.apply(.bleed(9), to: page.id, actionName: "Change Bleed")
-        }
-        #expect(document.isDocumentEdited && document.pendingEdits.hasPendingEdits)
-        try document.flushPendingDocumentEdits()
+        let (coordinator, field, commits) = bleedField(model, document, page: page.id, session: model.session)
         #expect(!document.pendingEdits.hasPendingEdits)
-        #expect(model.selectedPage?.bleedPt == 9)
+
+        typeDraft("9", into: field, coordinator)
+        #expect(coordinator.isEditing && document.pendingEdits.hasPendingEdits)
+        #expect(model.selectedPage?.bleedPt == 0, "a draft is not yet the engine's")
+        try document.flushPendingDocumentEdits()
+        #expect(!document.pendingEdits.hasPendingEdits && !coordinator.isEditing)
+        #expect(model.selectedPage?.bleedPt == 9 * LayoutUnits.pointsPerMillimetre)
+        #expect(commits() == 1)
+        // The draft was handed on once: a later end-editing sends nothing.
+        coordinator.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
+        #expect(commits() == 1)
+
+        // Typing back the stored value is no draft.
+        typeDraft("5", into: field, coordinator)
+        #expect(document.pendingEdits.hasPendingEdits)
+        typeDraft(coordinator.parent.text, into: field, coordinator)
+        #expect(!coordinator.isEditing && !document.pendingEdits.hasPendingEdits)
+    }
+
+    @Test func escapeRestoresTheStoredLength() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = LayoutWorkspaceModel(document: document, defaults: try defaults("escape"))
+        let page = try #require(model.addPage(.a4, landscape: false))
+        let (coordinator, field, commits) = bleedField(model, document, page: page.id, session: model.session)
+        let revision = document.engine.revision()
+        typeDraft("9", into: field, coordinator)
+        #expect(coordinator.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(field.stringValue == "0" && !coordinator.isEditing && !document.pendingEdits.hasPendingEdits)
+        coordinator.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
+        #expect(commits() == 0 && document.engine.revision() == revision)
+    }
+
+    @Test func aDraftFromAReplacedSessionNeverCommits() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = LayoutWorkspaceModel(document: document, defaults: try defaults("session"))
+        let session = try #require(model.session())
+        #expect(session == document.engine.documentLifecycleControl().incarnationId())
+        let page = try #require(model.addPage(.a4, landscape: false))
+        var current: String? = session
+        let (coordinator, field, commits) = bleedField(model, document, page: page.id, session: { current })
+        let revision = document.engine.revision()
+        typeDraft("9", into: field, coordinator)
+        // Revert replaces the session while the draft is held.
+        current = "replacement"
+        try document.flushPendingDocumentEdits()
+        #expect(commits() == 0 && document.engine.revision() == revision)
+        #expect(field.stringValue == "0" && !coordinator.isEditing)
+    }
+
+    @Test func aDismantledFieldAbandonsItsDraft() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = LayoutWorkspaceModel(document: document, defaults: try defaults("dismantle"))
+        let page = try #require(model.addPage(.a4, landscape: false))
+        let (coordinator, field, commits) = bleedField(model, document, page: page.id, session: model.session)
+        let revision = document.engine.revision()
+        typeDraft("9", into: field, coordinator)
+        // Remove Page (a button: it takes no focus) rebuilds the form while
+        // the draft is held; AppKit may end editing after the teardown.
+        LayoutCommitField.dismantleNSView(field, coordinator: coordinator)
+        #expect(!document.pendingEdits.hasPendingEdits && !coordinator.isEditing)
+        coordinator.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
+        #expect(coordinator.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        typeDraft("10", into: field, coordinator)
+        #expect(!document.pendingEdits.hasPendingEdits)
+        coordinator.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
+        #expect(commits() == 0 && document.engine.revision() == revision)
     }
 
     // MARK: The shell
@@ -284,15 +372,5 @@ struct LayoutWorkspaceTests {
         #expect(owners.first?.title == "Layout")
         // Debug builds offer the workspace: the item is shown.
         #expect(owners.first?.isHidden == false)
-    }
-
-    /// Fields compare this before handing a draft on (Revert replaces it).
-    @Test func theFieldSessionIsTheDocumentIncarnation() throws {
-        let document = MapDocument()
-        defer { document.close() }
-        let model = LayoutWorkspaceModel(document: document, defaults: try defaults("session"))
-        let session = try #require(model.session())
-        #expect(model.session() == session)
-        #expect(session == document.engine.documentLifecycleControl().incarnationId())
     }
 }

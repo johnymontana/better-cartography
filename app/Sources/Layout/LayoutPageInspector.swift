@@ -50,7 +50,9 @@ struct LayoutPageInspector: View {
         }
         .formStyle(.grouped)
         // Another page gets new fields: a draft typed for one page is never
-        // handed to the next one's patch (leaving a field commits it first).
+        // handed to the next one's patch. Focus leaving a field (Return,
+        // Tab, a click in the page list) commits it first; a field torn
+        // down still holding its draft (Remove Page, Undo) abandons it.
         .id(model.selectedPage?.id)
         .onChange(of: model.selectedPage?.id, initial: true) { _, _ in
             separateMargins = model.selectedPage.map { $0.uniformMargin == nil } ?? false
