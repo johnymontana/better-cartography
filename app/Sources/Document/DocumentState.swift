@@ -24,6 +24,13 @@ final class DocumentState {
     /// requests, attached databases, relinks and assets change what they
     /// show without a new revision.
     private(set) var refreshGeneration = 0
+    /// Bumped by every committed change whose receipt names the page facet
+    /// (`ChangeFacet.page`: a page's existence, setup or artwork, applied,
+    /// undone or redone, by anyone) and when the document is replaced. The
+    /// Layout canvas redraws a page's artwork on it, and only on it (#843).
+    private(set) var pageGeneration = 0
+
+    func pagesChanged() { pageGeneration &+= 1 }
     /// The canvas size in points, which the map scale depends on; the canvas
     /// sets it on layout (`setCanvasSize`).
     private(set) var canvasSize = CGSize(width: 900, height: 600)

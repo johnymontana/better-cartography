@@ -516,9 +516,17 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         default: return nil
         }
     }
-    @IBAction func zoomToFit(_ sender: Any?) { canvas?.zoomToFit(sender) }
-    @IBAction func zoomIn(_ sender: Any?) { canvas?.zoomIn(sender) }
-    @IBAction func zoomOut(_ sender: Any?) { canvas?.zoomOut(sender) }
+    // While the layout is shown, ⌘0, ⌘+ and ⌘− fit and zoom the page on the
+    // pasteboard (#843): presentation only, no undo step.
+    @IBAction func zoomToFit(_ sender: Any?) {
+        if isLayoutVisible { layoutWorkspace?.model.fitPage() } else { canvas?.zoomToFit(sender) }
+    }
+    @IBAction func zoomIn(_ sender: Any?) {
+        if isLayoutVisible { layoutWorkspace?.model.zoom(in: true) } else { canvas?.zoomIn(sender) }
+    }
+    @IBAction func zoomOut(_ sender: Any?) {
+        if isLayoutVisible { layoutWorkspace?.model.zoom(in: false) } else { canvas?.zoomOut(sender) }
+    }
     /// View › Go to Place… (⇧⌘G) and the composer's Go to Place… button
     /// (#56): find a place through Apple Maps and frame it, one Undo step.
     /// Only the typed name is sent; composer text never is.
