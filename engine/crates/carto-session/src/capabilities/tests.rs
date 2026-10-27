@@ -1293,6 +1293,9 @@ fn menu_actions_have_rows() {
         // presentation switch; it invokes no engine capability (the catalog
         // rows cite their own native views).
         .filter(|s| s != "MapWindowController.toggleCatalog")
+        // #841: likewise the Layout workspace switch; its page edits are the
+        // page.* rows, which cite the Layout views.
+        .filter(|s| s != "MapWindowController.toggleLayout")
         .collect();
     assert!(
         missing.is_empty(),
