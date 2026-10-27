@@ -42,7 +42,7 @@ Free disk: 'df -g / | tail -1 | awk "{print \\$4}"' (gigabytes). Return merged (
 function hintsPrompt(slice, mergedDeps) {
   const deps = mergedDeps.map(d => `#${d.number} ${d.title} (merged${d.pr ? ', PR #' + d.pr : ''})`).join('; ') || 'none'
   return `Write the orchestrator hints for implementing GitHub issue #${slice.number} "${slice.title}" of ${REPO} (M5 slice ${slice.id}, round ${slice.round}, lane ${slice.lane}). Do not modify anything.
-Read: 'gh issue view ${slice.number} --repo ${REPO} --comments' (the body is the spec; Pointers: ${slice.pointers || 'see body'}); its parent issue(s) ${slice.parents.map(p => '#' + p).join(', ')} for the full requirement text; the M5 slicing plan at ${MAIN}/.claude/plans/m5-slicing-proposal.md (sections A and the ${slice.id} body); and, for each merged dependency, its PR body and the 'Deviations' and 'Contracts' it declares: ${deps} ('gh pr view N --repo ${REPO} --json body'; find the PR with 'gh pr list --repo ${REPO} --state merged --search "Closes #N"'). Then read the actual code the slice extends in ${MAIN} (read-only; it is current origin/main): exact file paths, type names, Session methods, capability rows, FFI exports, CLI subcommands, Swift types.
+Read: 'gh issue view ${slice.number} --repo ${REPO} --comments' (the body is the spec; Pointers: ${slice.pointers || 'see body'}); its parent issue(s) ${slice.parents.map(p => '#' + p).join(', ')} for the full requirement text; the M5 slicing plan at ${MAIN}/.claude/plans/m5-slicing-proposal.md (sections A and the ${slice.id} body); and, for each merged dependency, its PR body and the 'Deviations' and 'Contracts' it declares: ${deps} ('gh pr view N --repo ${REPO} --json body'; find the PR with 'gh pr list --repo ${REPO} --state merged --search "Closes #N"'). Then read the actual code the slice extends in ${MAIN} (read-only; it is current origin/main): exact file paths, type names, Session methods, capability rows, FFI exports, CLI subcommands, Swift types. ALSO check for a previous attempt: if ${MAIN}/.claude/worktrees/issue-${slice.number}-* exists, run 'git -C <it> log --oneline origin/main..HEAD', 'git -C <it> status --short' and 'git ls-remote --heads origin issue-${slice.number}-*'; if there are commits, a pushed branch or uncommitted files, say so in the hints under 'RESUME NOTE' with the branch name, what the commits/files contain (read them), whether a PR exists ('gh pr list --repo ${REPO} --head <branch>'), and tell the implementer to continue from that worktree and branch (commit any WIP first, rebase onto origin/main) rather than start over, unless the work contradicts the merged contracts.
 Produce 'hints' of 15-30 lines, concrete and opinionated, in the style of this example: "Build on #837 (merged as 04f677ca): carto_core::art {Page, ArtNode, ArtKind::Rect, Appearance constructors, apply_transform ADR 0015 order ...}. Deliverable: ... Tests: ... File seams: new files under X; append-only edits to Y; do not touch Z (in flight for #NNN). Humans only: ...". Name the exact contracts from the merged dependencies (type and function names, capability ids, JSON shapes), the owner decisions on #68 that apply (D-1..D-8), the lanes in flight that must not be touched (I will append them), what only a human can do, and the acceptance commands. Also produce 'slug': a kebab-case branch slug of at most 4 words. Return the object only.`
 }
 
@@ -100,8 +100,18 @@ while (done.size < schedule.length) {
     for (const n of state.merged) if (byNumber.has(n) && !done.has(n)) { done.add(n); log(`merged #${n}`); if (inFlight.has(n)) { const f = inFlight.get(n); if (!f.external) results.push(await f.promise); inFlight.delete(n) } }
     for (const p of state.inFlightPrs) if (byNumber.has(p.issue)) byNumber.get(p.issue).pr = p.pr
   }
-  // 2. collect finished children whose PR is not merged yet (review failed or blocked): keep their result, free the slot
+  // 2. collect finished children whose PR is not merged yet (review failed or blocked): keep their result, free the slot.
+  //    An external slice (launched outside this scheduler) is released once its issue has an open PR
+  //    (the queue finishes it) or after externalTicks ticks without one (its loop died): it is then
+  //    relaunched here like any other ready slice, with fresh hints.
+  const openPrIssues = new Set((state ? state.inFlightPrs : []).filter(p => p.state === 'OPEN').map(p => p.issue))
   for (const [n, f] of [...inFlight]) {
+    if (f.external) {
+      f.ticks = (f.ticks || 0) + 1
+      if (openPrIssues.has(n)) { f.awaitingMerge = true; continue }
+      if (f.ticks > (args.externalTicks || 3) && !f.awaitingMerge) { inFlight.delete(n); log(`#${n}: external loop left no PR after ${f.ticks} ticks; slot freed, will relaunch`) }
+      continue
+    }
     if (!f.settled) continue
     const r = f.external ? { slice: f.slice, result: null } : await f.promise
     results.push(r); inFlight.delete(n)
