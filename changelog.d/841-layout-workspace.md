@@ -1,0 +1,1 @@
+- Layout workspace (View › Layout, ⇧⌘L; Settings › Show Layout workspace in Release builds): a Pages sidebar with Add Page (A0–A5, Letter, Tabloid, Legal, custom), rename and remove, a page inspector for size, orientation, margins and bleed in mm/in/pt (stored as points, each change one undo step), and the page drawn with its margin, bleed and ruler guides. (#841)

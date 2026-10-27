@@ -39,7 +39,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.page_list"],
             ffi: &["Engine.page_list"],
             cli: &["page list"],
-            native: &[],
+            native: &["LayoutPagesSidebar", "LayoutPageCanvas"],
         },
     },
     Capability {
@@ -114,7 +114,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.add_page"],
             ffi: &["Engine.page_add"],
             cli: &["page add"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.addPage", "LayoutAddPageMenu"],
         },
     },
     Capability {
@@ -146,7 +146,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.set_page"],
             ffi: &["Engine.page_set"],
             cli: &["page set"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.apply", "LayoutPageInspector"],
         },
     },
     Capability {
@@ -170,7 +170,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.remove_page"],
             ffi: &["Engine.page_remove"],
             cli: &[],
-            native: &[],
+            native: &["LayoutWorkspaceModel.removePage"],
         },
     },
 ];

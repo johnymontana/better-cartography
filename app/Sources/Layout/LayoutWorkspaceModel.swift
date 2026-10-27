@@ -1,0 +1,147 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Observation
+
+/// The Layout workspace's state (#841): the pages as the engine lists them,
+/// which one the inspector edits and the unit lengths are shown in. Every
+/// change goes to the engine (`Engine.page_add/page_set/page_remove`) as one
+/// undo step through `MapDocument.performEngineEdit`; this model keeps no
+/// page of its own, so undo, redo, revert and the agent are reflected the
+/// next time the document state refreshes.
+@MainActor @Observable
+final class LayoutWorkspaceModel {
+    let document: MapDocument
+    /// The page the inspector edits; the first page when `nil` or removed.
+    var selectedPageID: String?
+    /// How lengths are shown and typed; points are stored either way.
+    /// Presentation only: saved in the user's defaults, not the document.
+    var unit: LayoutLengthUnit {
+        didSet { if unit != oldValue { defaults.set(unit.rawValue, forKey: Self.unitKey) } }
+    }
+    /// The engine's words for the last refused edit; cleared by the next
+    /// accepted one.
+    private(set) var errorMessage: String?
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var cachedPages: [LayoutPageSummary] = []
+    @ObservationIgnored private var cachedListError: String?
+    @ObservationIgnored private var cachedGeneration: Int?
+    static let unitKey = "LayoutWorkspace.displayUnit"
+
+    init(document: MapDocument, defaults: UserDefaults = .standard) {
+        self.document = document
+        self.defaults = defaults
+        unit = defaults.string(forKey: Self.unitKey).flatMap(LayoutLengthUnit.init(rawValue:)) ?? .millimetres
+    }
+
+    /// The pages, in page order, read from the engine once per document
+    /// refresh (`DocumentState.refreshGeneration`, bumped by every edit, undo,
+    /// redo and revert), so views observing this follow them.
+    var pages: [LayoutPageSummary] {
+        let generation = document.state.refreshGeneration
+        if generation != cachedGeneration {
+            (cachedPages, cachedListError) = LayoutPageSummary.decodeList(document.engine.pageList())
+            cachedGeneration = generation
+        }
+        return cachedPages
+    }
+
+    /// Why the engine's page list could not be read, refreshed with `pages`;
+    /// `nil` when it was read (empty or not).
+    var pageListError: String? {
+        _ = pages
+        return cachedListError
+    }
+
+    var selectedPage: LayoutPageSummary? {
+        let pages = pages
+        return pages.first { $0.id == selectedPageID } ?? pages.first
+    }
+
+    func select(_ id: String?) { selectedPageID = id }
+
+    // MARK: Edits, one undo step each
+
+    /// Add a page of `preset` at the end and select it.
+    @discardableResult
+    func addPage(_ preset: LayoutPagePreset, landscape: Bool) -> LayoutPageSummary? {
+        addPage(LayoutPageSpec(sizePt: preset.sizePt(landscape: landscape)))
+    }
+
+    /// Add a page from `spec` at the end and select it; `nil` when the
+    /// engine refused it (`errorMessage` says why).
+    @discardableResult
+    func addPage(_ spec: LayoutPageSpec) -> LayoutPageSummary? {
+        var added: LayoutPageSummary?
+        let changed = document.performEngineEdit("Add Page", onError: { [weak self] in self?.fail($0) }) { engine in
+            let json = try engine.pageAdd(specJson: spec.jsonText)
+            // The page is added: the step is recorded even if its summary
+            // could not be read back.
+            added = try? JSONDecoder().decode(LayoutPageSummary.self, from: Data(json.utf8))
+            return true
+        }
+        guard changed else { return nil }
+        errorMessage = nil
+        if let added { selectedPageID = added.id }
+        return added
+    }
+
+    /// Send `patch` for the page `pageID` as one undo step named
+    /// `actionName`. `true` when the engine accepted it (changed or not);
+    /// `false` when it refused it, with `errorMessage` saying why.
+    @discardableResult
+    func apply(_ patch: LayoutPagePatch, to pageID: String, actionName: String) -> Bool {
+        guard !patch.isEmpty else { return true }
+        var refused = false
+        document.performEngineEdit(actionName, onError: { [weak self] error in
+            refused = true; self?.fail(error)
+        }) { engine in
+            try engine.pageSet(pageId: pageID, patchJson: patch.jsonText)
+        }
+        if !refused { errorMessage = nil }
+        return !refused
+    }
+
+    /// Remove the page and its artwork as one undo step; the page after it
+    /// (or before, for the last) is selected.
+    @discardableResult
+    func removePage(_ pageID: String) -> Bool {
+        let before = pages
+        guard let index = before.firstIndex(where: { $0.id == pageID }) else { return false }
+        let changed = document.performEngineEdit("Remove Page", onError: { [weak self] in self?.fail($0) }) { engine in
+            try engine.pageRemove(pageId: pageID)
+            return true
+        }
+        guard changed else { return false }
+        errorMessage = nil
+        let remaining = before.filter { $0.id != pageID }
+        selectedPageID = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
+        return true
+    }
+
+    /// The document session now (`DocumentLifecycleControl`'s incarnation);
+    /// fields compare it so a draft never reaches a reverted document.
+    func session() -> String? {
+        let control = document.engine.documentLifecycleControl()
+        return control.isClosed() ? nil : control.incarnationId()
+    }
+
+    // MARK: Typed values
+
+    /// A typed length for `page`, in points, or `nil` (and a message) when it
+    /// is not a number of the unit.
+    func length(_ text: String, title: String) -> Double? {
+        guard let points = unit.parse(text) else {
+            errorMessage = "“\(text)” is not a length for \(title): type a number of \(unit.spokenName), or add mm, in or pt."
+            return nil
+        }
+        return points
+    }
+
+    func clearError() { errorMessage = nil }
+
+    private func fail(_ error: Error) {
+        errorMessage = if case let EngineError.Failed(message) = error { message } else { error.localizedDescription }
+    }
+}

@@ -10080,7 +10080,10 @@
         "cli": [
           "page set"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.apply",
+          "LayoutPageInspector"
+        ]
       }
     },
     {
@@ -10185,7 +10188,10 @@
         "cli": [
           "page add"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.addPage",
+          "LayoutAddPageMenu"
+        ]
       }
     },
     {
@@ -10225,7 +10231,10 @@
         "cli": [
           "page list"
         ],
-        "native": []
+        "native": [
+          "LayoutPagesSidebar",
+          "LayoutPageCanvas"
+        ]
       }
     },
     {
@@ -10270,7 +10279,9 @@
           "Engine.page_remove"
         ],
         "cli": [],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.removePage"
+        ]
       }
     },
     {

@@ -1,0 +1,96 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+
+/// The Layout workspace switch (#841, board 18): View › Layout (⇧⌘L) and the
+/// sidebar's "Layers | Catalog | Layout" control, offered while
+/// `LayoutWorkspacePreference` allows it (D-7). Switching is presentation
+/// only: it never edits the document, is not saved in MapShellPreferences,
+/// and never hides an unfinished field.
+extension MapWindowController {
+    var isLayoutVisible: Bool { catalogWorkspace?.mapCenter?.workspace == .layout }
+    var isLayoutAvailable: Bool { catalogWorkspace?.sidebar?.layoutAvailable == true }
+
+    @IBAction func toggleLayout(_ sender: Any?) {
+        if isLayoutVisible { showMap() } else { showLayout() }
+    }
+
+    func showLayout() {
+        guard let layoutWorkspace, isLayoutAvailable, !isLayoutVisible else { return }
+        // The layout hides the layer list and the inspector tabs (or the
+        // catalog's plan): it never hides an unfinished field.
+        if layersContext?.hasPendingFields == true { refuse("Layers"); return }
+        if inspector?.hasPendingEdits == true { refuse("inspector"); return }
+        if isCatalogVisible { showMap() }
+        guard !isCatalogVisible else { return }
+        clearRefusal()
+        preparePanelFocusMove()
+        layoutWorkspace.activate()
+        catalogWorkspace?.sidebar?.show(.layout)
+        catalogWorkspace?.mapCenter?.show(.layout)
+        inspector?.setWorkspaceOverride(layoutWorkspace.inspector)
+        presentLayoutInspector()
+        composerPresentation.hide()
+    }
+
+    /// Back on the map from the layout; `false`, and the layout still shown,
+    /// while a page field holds an unfinished value.
+    @discardableResult func leaveLayout() -> Bool {
+        guard isLayoutVisible else { return true }
+        // The inspector's pending edits include the document's (the page
+        // fields register there).
+        if inspector?.hasPendingEdits == true { refuse("Layout"); return false }
+        clearRefusal()
+        preparePanelFocusMove()
+        layoutWorkspace?.deactivate()
+        catalogWorkspace?.sidebar?.show(.map)
+        catalogWorkspace?.mapCenter?.show(.map)
+        inspector?.setWorkspaceOverride(nil)
+        dismissLayoutInspector()
+        // A withdrawal refused while a field was unfinished takes effect now.
+        if layoutWorkspace?.withdrawalPending == true {
+            layoutWorkspace?.withdrawalPending = false
+            catalogWorkspace?.sidebar?.setLayoutAvailable(false)
+        }
+        return true
+    }
+
+    /// While the layout is shown, the inspector request it overrides.
+    var layoutInspectorRequest: Bool? { isLayoutVisible ? layoutWorkspace?.inspectorRequest : nil }
+
+    /// The page inspector is the inspector, so showing the layout reveals it:
+    /// docked when the window is wide enough, otherwise as the compact
+    /// overlay. Nothing is saved in MapShellPreferences.
+    func presentLayoutInspector() {
+        guard let layoutWorkspace else { return }
+        layoutWorkspace.inspectorRequest = true
+        layoutWorkspace.openedInspectorOverlay = false
+        if overlay == nil, window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
+           inspector?.hasPendingEdits != true {
+            setOverlay(.inspector); layoutWorkspace.openedInspectorOverlay = true
+        }
+        applyShellLayout()
+    }
+
+    func dismissLayoutInspector() {
+        guard let layoutWorkspace else { return }
+        layoutWorkspace.inspectorRequest = nil
+        if layoutWorkspace.openedInspectorOverlay, overlay == .inspector, inspector?.hasPendingEdits != true {
+            setOverlay(nil)
+        }
+        layoutWorkspace.openedInspectorOverlay = false
+        applyShellLayout()
+    }
+
+    /// Settings › Show Layout workspace changed: offer or withdraw the tab.
+    /// A window showing the layout leaves it first; with an unfinished field
+    /// it stays, and the tab goes when the user next leaves the layout
+    /// (unless the preference is turned back on before then).
+    func layoutPreferenceChanged(enabled: Bool) {
+        layoutWorkspace?.withdrawalPending = false
+        if !enabled, isLayoutVisible, !leaveLayout() {
+            layoutWorkspace?.withdrawalPending = true
+            return
+        }
+        catalogWorkspace?.sidebar?.setLayoutAvailable(enabled)
+    }
+}

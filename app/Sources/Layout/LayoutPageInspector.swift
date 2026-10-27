@@ -1,0 +1,111 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import SwiftUI
+
+/// The inspector while the Layout workspace is shown (board 18, callout 8;
+/// the Layout tab only: Preflight and Proof come with #380/#382): the
+/// selected page's size, orientation, margins and bleed, and the unit they
+/// are shown in. Each accepted control is one engine undo step
+/// (`page.setup.set`); nothing is computed or stored here.
+@MainActor
+struct LayoutPageInspector: View {
+    @Bindable var model: LayoutWorkspaceModel
+    /// Edit each margin on its own; otherwise one value sets all four.
+    @State private var separateMargins = false
+
+    var body: some View {
+        Form {
+            if let page = model.selectedPage {
+                pageSection(page)
+                marginsSection(page)
+                Section {
+                    LayoutLengthField(title: "Bleed", points: page.bleedPt, unit: model.unit,
+                                      commit: { model.apply(.bleed($0), to: page.id, actionName: "Change Bleed") },
+                                      session: model.session, invalid: { invalid($0, "Bleed") })
+                } footer: {
+                    Text("How far artwork may extend past the trim on every side.")
+                }
+                Section {
+                    Picker("Units", selection: $model.unit) {
+                        ForEach(LayoutLengthUnit.allCases) { Text($0.title).tag($0) }
+                    }
+                    LabeledContent("Stored as", value: "physical points")
+                }
+                if let message = model.errorMessage {
+                    Section {
+                        Label(message, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
+                            .accessibilityLabel("Refused: \(message)")
+                    }
+                }
+                Section {
+                    Text("Items on this page are added and edited in a later build.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            } else if let message = model.pageListError {
+                Section {
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                        .accessibilityLabel("Pages unavailable: \(message)")
+                }
+            } else {
+                Section {
+                    Text("Add a page to set its size, margins and bleed.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        // Another page gets new fields: a draft typed for one page is never
+        // handed to the next one's patch. Focus leaving a field (Return,
+        // Tab, a click in the page list) commits it first; a field torn
+        // down still holding its draft (Remove Page, Undo) abandons it.
+        .id(model.selectedPage?.id)
+        .onChange(of: model.selectedPage?.id, initial: true) { _, _ in
+            separateMargins = model.selectedPage.map { $0.uniformMargin == nil } ?? false
+        }
+    }
+
+    @ViewBuilder private func pageSection(_ page: LayoutPageSummary) -> some View {
+        Section("Page · \(page.name)") {
+            Picker("Size", selection: Binding<LayoutPagePreset?>(get: { page.preset }, set: { preset in
+                guard let preset else { return }
+                model.apply(.size(preset, keeping: page), to: page.id, actionName: "Change Page Size")
+            })) {
+                ForEach(LayoutPagePreset.allCases) { Text($0.name).tag(Optional($0)) }
+                if page.preset == nil { Text("Custom").tag(LayoutPagePreset?.none) }
+            }
+            Picker("Orientation", selection: Binding(get: { page.orientation }, set: { orientation in
+                guard let patch = LayoutPagePatch.orientation(orientation, of: page) else { return }
+                model.apply(patch, to: page.id, actionName: "Change Orientation")
+            })) {
+                ForEach(LayoutPageOrientation.allCases) { Text($0.rawValue).tag($0) }
+            }
+            LayoutLengthField(title: "Width", points: page.width, unit: model.unit,
+                              commit: { model.apply(.width($0, of: page), to: page.id, actionName: "Change Page Width") },
+                              session: model.session, invalid: { invalid($0, "Width") })
+            LayoutLengthField(title: "Height", points: page.height, unit: model.unit,
+                              commit: { model.apply(.height($0, of: page), to: page.id, actionName: "Change Page Height") },
+                              session: model.session, invalid: { invalid($0, "Height") })
+        }
+    }
+
+    @ViewBuilder private func marginsSection(_ page: LayoutPageSummary) -> some View {
+        Section("Margins") {
+            Toggle("Separate margins", isOn: $separateMargins)
+            if separateMargins {
+                ForEach(LayoutMarginSide.allCases) { side in
+                    LayoutLengthField(title: "\(side.title) margin", points: page.margin(side), unit: model.unit,
+                                      commit: { model.apply(.margin(side, $0, of: page), to: page.id,
+                                                            actionName: "Change \(side.title) Margin") },
+                                      session: model.session, invalid: { invalid($0, "\(side.title) margin") })
+                }
+            } else {
+                LayoutLengthField(title: "Margins", points: page.uniformMargin ?? page.margin(.top), unit: model.unit,
+                                  commit: { model.apply(.margins(all: $0), to: page.id, actionName: "Change Margins") },
+                                  session: model.session, invalid: { invalid($0, "Margins") })
+            }
+        }
+    }
+
+    private func invalid(_ text: String, _ title: String) { _ = model.length(text, title: title) }
+}

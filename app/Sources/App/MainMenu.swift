@@ -13,6 +13,7 @@ enum MainMenu {
         menu.addItem(mapMenu())
         menu.addItem(windowMenu())
         menu.addItem(helpMenu())
+        LayoutWorkspacePreference.updateMenu(menu)
         return menu
     }
 
@@ -96,6 +97,10 @@ enum MainMenu {
         sidebar.keyEquivalentModifierMask = [.command, .control]
         let catalog = m.addItem(withTitle: "Catalog", action: #selector(MapWindowController.toggleCatalog(_:)), keyEquivalent: "D")
         catalog.keyEquivalentModifierMask = [.command, .shift]
+        // #841: the Layout workspace, hidden unless Settings › Show Layout
+        // workspace (always on in Debug) offers it.
+        let layout = m.addItem(withTitle: "Layout", action: #selector(MapWindowController.toggleLayout(_:)), keyEquivalent: "L")
+        layout.keyEquivalentModifierMask = [.command, .shift]
         let table = m.addItem(withTitle: "Attribute Table",
                               action: #selector(MapWindowController.toggleAttributeTable(_:)), keyEquivalent: "t")
         table.keyEquivalentModifierMask = [.command, .option]
