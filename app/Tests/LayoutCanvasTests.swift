@@ -44,7 +44,9 @@ struct LayoutCanvasTests {
         #expect(scene.itemCount == 2 && scene.pathCount == 2)
         let bounds = try #require(scene.boundsPt)
         #expect(abs(bounds[0] - 20 * mm) < 1e-3 && abs(bounds[1] - 20 * mm) < 1e-3)
-        #expect(abs(bounds[2] - 190) < 1e-3 && abs(bounds[3] - 330) < 1e-3)
+        // The rectangle's right edge (70 mm, 198.4 pt) is right of the
+        // path's end (190 pt); the curve's control hull reaches y 330.
+        #expect(abs(bounds[2] - 70 * mm) < 1e-3 && abs(bounds[3] - 330) < 1e-3)
         #expect(scene.spokenItems == "2 items")
         // The page list counts the same nodes the canvas draws.
         #expect(model.selectedPage?.itemCount == 2)
@@ -73,12 +75,14 @@ struct LayoutCanvasTests {
         let added = try #require(model.selectedScene)
         #expect(added.itemCount == 1)
         let b = try #require(added.boundsPt), a4 = LayoutPagePreset.a4.sizePt(landscape: false)
-        #expect(abs((b[0] + b[2]) / 2 - a4[0] / 2) < 1e-6 && abs((b[1] + b[3]) / 2 - a4[1] / 2) < 1e-6)
+        // The display list holds f32 coordinates: centred to well under a
+        // device pixel, not to f64 precision.
+        #expect(abs((b[0] + b[2]) / 2 - a4[0] / 2) < 1e-3 && abs((b[1] + b[3]) / 2 - a4[1] / 2) < 1e-3)
 
         // An edit of something other than a page leaves the canvas alone.
         let afterAdd = document.state.pageGeneration
         let drawn = model.drawRequest
-        #expect(document.performEngineEdit("Change Projection") { try $0.setCrs(crs: "EPSG:8857") })
+        step { #expect(document.performEngineEdit("Change Projection") { try $0.setCrs(crs: "EPSG:8857") }) }
         #expect(document.state.pageGeneration == afterAdd && model.drawRequest == drawn)
 
         // Undo and redo are page changes too. Their receipts reach the
@@ -98,8 +102,8 @@ struct LayoutCanvasTests {
         // A change from outside the window (the CLI or the assistant writes
         // through the engine) arrives as a history receipt with the page facet.
         let before = document.state.pageGeneration
-        _ = try document.engine.artAddRect(pageId: id, specJson: try json(["at_pt": [0, 0], "size_pt": [10, 10], "fill": "#000000"]))
-        document.consumeNativeHistory()
+        let spec = try json(["at_pt": [0, 0], "size_pt": [10, 10], "fill": "#000000"])
+        try step { _ = try document.engine.artAddRect(pageId: id, specJson: spec); document.consumeNativeHistory() }
         #expect(document.state.pageGeneration != before)
         #expect(model.selectedScene?.itemCount == 2)
     }
