@@ -36,9 +36,9 @@ extension MapWindowController {
     /// while a page field holds an unfinished value.
     @discardableResult func leaveLayout() -> Bool {
         guard isLayoutVisible else { return true }
-        if inspector?.hasPendingEdits == true || layoutWorkspace?.model.document.pendingEdits.hasPendingEdits == true {
-            refuse("Layout"); return false
-        }
+        // The inspector's pending edits include the document's (the page
+        // fields register there).
+        if inspector?.hasPendingEdits == true { refuse("Layout"); return false }
         clearRefusal()
         preparePanelFocusMove()
         layoutWorkspace?.deactivate()

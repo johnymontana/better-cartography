@@ -107,6 +107,14 @@ struct LayoutWorkspaceTests {
             == "A2 landscape, 594 × 420 mm, margins 12 mm, bleed 3 mm")
     }
 
+    /// An unreadable page list is reported, never shown as "No Pages".
+    @Test func anUnreadablePageListIsAnErrorNotAnEmptyList() {
+        let empty = LayoutPageSummary.decodeList("[]")
+        #expect(empty.pages.isEmpty && empty.error == nil)
+        let unreadable = LayoutPageSummary.decodeList("{\"pages\": 1}")
+        #expect(unreadable.pages.isEmpty && unreadable.error?.contains("could not be read") == true)
+    }
+
     // MARK: Through the engine
 
     private func defaults(_ name: String) throws -> UserDefaults {

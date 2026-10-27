@@ -199,8 +199,14 @@ struct LayoutPageSummary: Codable, Equatable, Identifiable, Sendable {
         "\(sizeTitle) · \(itemCount) \(itemCount == 1 ? "item" : "items")"
     }
 
-    static func decodeList(_ json: String) -> [LayoutPageSummary] {
-        (try? JSONDecoder().decode([LayoutPageSummary].self, from: Data(json.utf8))) ?? []
+    /// The engine's page list, or why it could not be read: a list that
+    /// fails to decode is reported, never shown as "No Pages".
+    static func decodeList(_ json: String) -> (pages: [LayoutPageSummary], error: String?) {
+        do {
+            return (try JSONDecoder().decode([LayoutPageSummary].self, from: Data(json.utf8)), nil)
+        } catch {
+            return ([], "The document's pages could not be read (\(error.localizedDescription)). They are kept in the document; reopen it to try again.")
+        }
     }
 }
 

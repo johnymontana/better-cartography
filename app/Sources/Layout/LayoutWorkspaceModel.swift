@@ -25,6 +25,7 @@ final class LayoutWorkspaceModel {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var cachedPages: [LayoutPageSummary] = []
+    @ObservationIgnored private var cachedListError: String?
     @ObservationIgnored private var cachedGeneration: Int?
     static let unitKey = "LayoutWorkspace.displayUnit"
 
@@ -40,10 +41,17 @@ final class LayoutWorkspaceModel {
     var pages: [LayoutPageSummary] {
         let generation = document.state.refreshGeneration
         if generation != cachedGeneration {
-            cachedPages = LayoutPageSummary.decodeList(document.engine.pageList())
+            (cachedPages, cachedListError) = LayoutPageSummary.decodeList(document.engine.pageList())
             cachedGeneration = generation
         }
         return cachedPages
+    }
+
+    /// Why the engine's page list could not be read, refreshed with `pages`;
+    /// `nil` when it was read (empty or not).
+    var pageListError: String? {
+        _ = pages
+        return cachedListError
     }
 
     var selectedPage: LayoutPageSummary? {

@@ -66,12 +66,16 @@ struct LayoutPageCanvas: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 }
                 .accessibilityElement()
-                .accessibilityLabel("Page \(page.name)")
+                // The page's own name ("Page 1", "Poster"), never "Page Page 1".
+                .accessibilityLabel(page.name)
                 .accessibilityValue(Self.spokenSummary(page, unit: model.unit))
                 .accessibilityAddTraits(.isImage)
                 .overlay(alignment: .bottomTrailing) {
                     LayoutPageStrip(page: page, unit: model.unit).padding(16)
                 }
+            } else if let message = model.pageListError {
+                ContentUnavailableView("Pages Unavailable", systemImage: "exclamationmark.triangle",
+                                       description: Text(message))
             } else {
                 ContentUnavailableView {
                     Label("No Pages", systemImage: "doc.richtext")

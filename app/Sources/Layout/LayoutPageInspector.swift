@@ -41,6 +41,12 @@ struct LayoutPageInspector: View {
                     Text("Items on this page are added and edited in a later build.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
+            } else if let message = model.pageListError {
+                Section {
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                        .accessibilityLabel("Pages unavailable: \(message)")
+                }
             } else {
                 Section {
                     Text("Add a page to set its size, margins and bleed.")
