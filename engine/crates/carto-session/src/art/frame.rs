@@ -544,7 +544,8 @@ mod tests {
     /// #844's acceptance on the session, on the Natural Earth fixture: the
     /// page's display list is the same at 150 and 300 dpi (labels and
     /// strokes in points), its frames' maps are drawn, and an export leaves
-    /// `project.view` and `view.extent.get` byte-identical.
+    /// `project.view` and `view.extent.get` byte-identical; the Layout
+    /// canvas draws the frames' maps as the export does.
     #[test]
     fn frames_export_the_same_list_at_any_dpi_and_never_move_the_map_view() {
         let test = "frames_export_the_same_list_at_any_dpi_and_never_move_the_map_view";
@@ -583,6 +584,12 @@ mod tests {
             };
             assert!(!map.items.is_empty(), "the countries are drawn");
         }
+        // The Layout canvas (#843) compiles the page with the export's
+        // scene options, so it draws the frames' maps too: more paths than
+        // the two frames' fills and neatlines.
+        let scene = s.page_scene(&page).unwrap();
+        assert_eq!(scene.item_count, 2);
+        assert!(scene.path_count > 4, "{scene:?}");
         let dir = tempfile::tempdir().unwrap();
         for dpi in [150.0, 300.0] {
             let out = dir.path().join(format!("p{dpi}.png"));
