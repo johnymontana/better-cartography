@@ -35,7 +35,7 @@ const HINTS_SCHEMA = { type: 'object', properties: { hints: { type: 'string' }, 
 function statePrompt(numbers) {
   return `Report the merge state of these GitHub issues of ${REPO} and the free disk on this Mac. Do not modify anything.
 Issues: ${numbers.join(', ')}.
-For each: run 'gh issue view N --repo ${REPO} --json state,closedAt' and, if open, 'gh pr list --repo ${REPO} --search "Closes #N in:body" --state all --json number,state,mergedAt --limit 5' (also try --head issue-N-); an issue is MERGED when it is closed OR a PR that closes it has state MERGED. List every open PR that references one of these issues under inFlightPrs with its state (OPEN/MERGED/CLOSED).
+For each: run 'gh issue view N --repo ${REPO} --json state,closedAt' and, if open, 'gh pr list --repo ${REPO} --search "Closes #N in:body" --state all --json number,state,mergedAt,labels,mergeable --limit 5' (also try --head issue-N-); an issue is MERGED when it is closed OR a PR that closes it has state MERGED. List every open PR that references one of these issues under inFlightPrs with its state: 'OPEN' normally, 'CI_FAILED' when it carries the ci-failed label, 'CONFLICT' when gh reports mergeable CONFLICTING.
 Free disk: 'df -g / | tail -1 | awk "{print \\$4}"' (gigabytes). Return merged (the issue numbers that are merged), inFlightPrs, freeGb, and a one-line notes.`
 }
 
@@ -104,7 +104,19 @@ while (done.size < schedule.length) {
   //    An external slice (launched outside this scheduler) is released once its issue has an open PR
   //    (the queue finishes it) or after externalTicks ticks without one (its loop died): it is then
   //    relaunched here like any other ready slice, with fresh hints.
-  const openPrIssues = new Set((state ? state.inFlightPrs : []).filter(p => p.state === 'OPEN').map(p => p.issue))
+  const openPrIssues = new Set((state ? state.inFlightPrs : []).filter(p => ['OPEN', 'CI_FAILED', 'CONFLICT'].includes(p.state)).map(p => p.issue))
+  // A PR the queue refused (conflict with main, or a red CI run) gets one repair child: rebase
+  // onto main, rerun the gates, push, clear the label. Never a second implementation.
+  for (const p of (state ? state.inFlightPrs : [])) {
+    if (!['CI_FAILED', 'CONFLICT'].includes(p.state) || !byNumber.has(p.issue)) continue
+    const f = inFlight.get(p.issue)
+    if (f && f.repairing) continue
+    const slice = byNumber.get(p.issue)
+    log(`#${p.issue}: PR #${p.pr} is ${p.state}; launching a repair (rebase, gates, push, clear label)`)
+    const repair = agent(`Repair pull request #${p.pr} (issue #${p.issue} "${slice.title}") of ${REPO}, which the merge queue labelled ci-failed (${p.state === 'CONFLICT' ? 'it does not merge cleanly into main' : 'its CI run failed'}). Work in a temporary worktree: 'cd ${MAIN} && git fetch origin && git worktree add -B repair-${p.issue} ${WORKTREES}/repair-${p.issue} origin/$(gh pr view ${p.pr} --repo ${REPO} --json headRefName -q .headRefName) && cd ${WORKTREES}/repair-${p.issue}'. Never touch the main checkout except to read. 'git rebase origin/main', resolving conflicts by keeping both sides whole and regenerating schemas/*.json with 'cargo run -p carto-core --example schemas' and 'cargo run -p carto-session --example capabilities' (never hand-merge them). If CI failed, read the run: 'gh run list --repo ${REPO} --branch <branch> --limit 3 --json databaseId,conclusion' then 'gh run view <id> --repo ${REPO} --json jobs' and the ::error annotations ('gh api repos/${REPO}/check-runs/<jobId>/annotations'), and fix the cause with a test. Seed the cache first ('python3 scripts/worktree-cache.py seed "$PWD"'; cold is acceptable) and copy testdata/natural-earth from ${MAIN} if absent; 'df -h /' first and stop with 'blocked: disk' under ${DISK_FLOOR} GB. Gates from engine/: cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; cargo nextest run --workspace --retries 1; schemas and capabilities --check; and from the root 'make bindings && make app' (BUILD SUCCEEDED) and 'make app-test' if app/ or carto-ffi changed on either side. Then 'git push --force-with-lease origin HEAD:<branch>', post a PR comment naming the conflicts/cause and what you did, and 'gh pr edit ${p.pr} --repo ${REPO} --remove-label ci-failed' (leave approved). Finally 'cd ${MAIN} && git worktree remove --force ${WORKTREES}/repair-${p.issue}'. Return the new head SHA and the gate results, or 'blocked: <reason>'.`, { label: `repair:#${p.issue}`, phase: 'Slices', model: 'opus' })
+    if (f) { f.repairing = true; f.repair = repair } else inFlight.set(p.issue, { slice, promise: repair.then(r => ({ slice, result: { approved: true, pr: p.pr, repaired: String(r).slice(0, 200) } })), buildsApp: slice.buildsApp, settled: false, external: false, repairing: true })
+    repair.then(() => { const g = inFlight.get(p.issue); if (g) g.repairing = false })
+  }
   for (const [n, f] of [...inFlight]) {
     if (f.external) {
       f.ticks = (f.ticks || 0) + 1
