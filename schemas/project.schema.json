@@ -4562,6 +4562,52 @@
             "type",
             "subpaths"
           ]
+        },
+        {
+          "description": "Point text: `content` set in `font` at `anchor` on its first\nbaseline, `align` saying which end of each line is there ([`text`]).\nFilled with the node's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "font": {
+              "$ref": "#/$defs/FontSpec"
+            },
+            "align": {
+              "$ref": "#/$defs/TextAlign",
+              "default": "left"
+            },
+            "tracking_pt": {
+              "description": "Extra advance after each character, in points.",
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "anchor": {
+              "description": "`[x, y]` in the node's own space.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": [
+                0.0,
+                0.0
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "content",
+            "font"
+          ]
         }
       ]
     },
@@ -4677,6 +4723,47 @@
           "type": "string",
           "const": "evenodd"
         }
+      ]
+    },
+    "FontSpec": {
+      "description": "The requested face and size of a text node.",
+      "type": "object",
+      "properties": {
+        "family": {
+          "description": "The family as the system knows it (\"Georgia\", \"Avenir Next\"), as\nrequested: kept when it is not installed.",
+          "type": "string"
+        },
+        "size_pt": {
+          "description": "The em, in points: more than 0 and at most `MAX_ART_EXTENT_PT`.",
+          "type": "number",
+          "format": "double"
+        },
+        "weight": {
+          "description": "CSS weight, 1–1000: 400 regular, 700 bold; the nearest installed\nface is used.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 400
+        },
+        "italic": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "size_pt"
+      ]
+    },
+    "TextAlign": {
+      "description": "Which end of each line sits at the anchor.",
+      "type": "string",
+      "enum": [
+        "left",
+        "center",
+        "right"
       ]
     }
   }

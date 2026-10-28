@@ -3497,6 +3497,6 @@ pub use terrain_source::{SetTerrainSource, TerrainSourceChangeKind};
 // Pages and their artwork (#837): each command one exact, revertible step.
 mod art;
 pub use art::{
-    AddArt, AddPage, ArtPatch, DEFAULT_STROKE_WIDTH_PT, PagePatch, RemoveArt, RemovePage, SetArt,
-    SetArtLock, SetPage,
+    AddArt, AddPage, ArtPatch, DEFAULT_STROKE_WIDTH_PT, FontPatch, PagePatch, RemoveArt,
+    RemovePage, SetArt, SetArtLock, SetPage,
 };

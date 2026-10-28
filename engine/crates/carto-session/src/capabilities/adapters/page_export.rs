@@ -55,10 +55,14 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         (Some(px_w), Some(px_h)) => format!("{px_w} × {px_h} px at {} dpi, ", options.dpi),
         _ => String::new(),
     };
-    let summary = format!(
+    let mut summary = format!(
         "Exported the page to {} ({size}{w:.1} × {h:.1} mm); map Undo does not restore an overwritten file",
         path.display()
     );
+    // What was drawn other than as asked (#845), never silently.
+    for warning in &done.warnings {
+        summary.push_str(&format!("; warning: {warning}"));
+    }
     Ok(Reply::Outcome(Outcome::Success {
         revision: s.revision(),
         result: result_json(&done)?,

@@ -35,9 +35,10 @@
 //! [`Appearance`] are common to every kind. Its variants are dispatched in
 //! this file only, one `match` arm per variant in [`ArtKind::kind_name`],
 //! [`ArtKind::validate`], [`ArtKind::local_bounds`], [`ArtKind::to_items`]
-//! and [`ArtNode::page_bounds`], so a slice adding a kind (`Text`, `Frame`,
-//! `Group`) adds one arm to each. `Rect` (#837) and
-//! `Path` (#842) are the kinds so far. The enum is
+//! [`ArtKind::check_appearance`] and [`ArtNode::page_bounds`], so a slice
+//! adding a kind (`Frame`, `Group`) adds one arm to each. `Rect` (#837),
+//! `Path` (#842) and point `Text` (#845, [`text`]) are the kinds so far.
+//! The enum is
 //! internally tagged by `"type"` with no catch-all variant: a build that
 //! meets a kind it does not know fails to read the file and never rewrites
 //! it. Every artwork object also refuses fields it does not know, for the
@@ -56,11 +57,16 @@
 //! ([`ArtNode::page_bounds`]), so every transform entry and every page
 //! coordinate is finite as `f32` (#840; the translation bound alone did not
 //! bound `a..d`). A path's coordinates are bounded as a translation is
-//! ([`path`]). A refused value is reported with the [`ArtField`] it is in.
+//! ([`path`]). Text's anchor, size and tracking are bounded the same way
+//! and its content to [`MAX_TEXT_BYTES`] ([`text`]); its glyphs need the
+//! shaper, so its geometry here is its anchor (`carto_render::art_text`
+//! has the shaped box). A refused value is reported with the [`ArtField`]
+//! it is in.
 
 mod appearance;
 pub mod path;
 mod rect;
+pub mod text;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -71,6 +77,7 @@ use uuid::Uuid;
 
 pub use appearance::{Appearance, Paint, Stroke};
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
+pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign};
 
 use crate::project::Project;
 
@@ -306,6 +313,21 @@ pub enum ArtKind {
         #[serde(default)]
         fill_rule: FillRule,
     },
+    /// Point text: `content` set in `font` at `anchor` on its first
+    /// baseline, `align` saying which end of each line is there ([`text`]).
+    /// Filled with the node's fill; no stroke.
+    Text {
+        content: String,
+        font: FontSpec,
+        #[serde(default)]
+        align: TextAlign,
+        /// Extra advance after each character, in points.
+        #[serde(default)]
+        tracking_pt: f64,
+        /// `[x, y]` in the node's own space.
+        #[serde(default)]
+        anchor: [f64; 2],
+    },
 }
 
 /// The input a refused page or artwork value is in, named as the page and
@@ -329,12 +351,30 @@ pub enum ArtField {
     SvgD,
     /// A path's fill rule (#842).
     FillRule,
+    /// A text's content (#845).
+    Content,
+    /// A text's font as a whole (#845).
+    Font,
+    /// A text's font family, size and weight (#845).
+    FontFamily,
+    FontSizePt,
+    FontWeight,
+    /// A text's alignment and tracking (#845).
+    Align,
+    TrackingPt,
+    /// A text's anchor in its own space (#845).
+    Anchor,
+    /// A node's stroke, which a text refuses (#845).
+    Stroke,
 }
 
 impl ArtField {
     /// `"name"`, `"size_pt"`, `"margins_pt"`, `"bleed_pt"`, `"guides"`,
     /// `"items"`, `"transform"`, `"corner_pt"`, `"stroke_width_pt"`,
-    /// `"subpaths"`, `"svg_d"` or `"fill_rule"`.
+    /// `"subpaths"`, `"svg_d"`, `"fill_rule"`, `"content"`, `"font"`, `"align"`,
+    /// `"tracking_pt"`, `"anchor"` or `"stroke"`; a font's own fields are
+    /// the JSON pointer below `font`: `"font/family"`, `"font/size_pt"`,
+    /// `"font/weight"`.
     pub const fn name(self) -> &'static str {
         match self {
             ArtField::Name => "name",
@@ -349,6 +389,15 @@ impl ArtField {
             ArtField::Subpaths => "subpaths",
             ArtField::SvgD => "svg_d",
             ArtField::FillRule => "fill_rule",
+            ArtField::Content => "content",
+            ArtField::Font => "font",
+            ArtField::FontFamily => "font/family",
+            ArtField::FontSizePt => "font/size_pt",
+            ArtField::FontWeight => "font/weight",
+            ArtField::Align => "align",
+            ArtField::TrackingPt => "tracking_pt",
+            ArtField::Anchor => "anchor",
+            ArtField::Stroke => "stroke",
         }
     }
 }
@@ -555,6 +604,9 @@ impl ArtNode {
         }
         let context = |e: ArtError| ArtError::new(e.field, format!("artwork “{name}”: {e}"));
         self.appearance.validate().map_err(context)?;
+        self.kind
+            .check_appearance(&self.appearance)
+            .map_err(context)?;
         self.kind.validate().map_err(context)?;
         let reach = self
             .page_bounds()
@@ -578,32 +630,38 @@ impl ArtNode {
     /// `[min_x, min_y, max_x, max_y]` of the geometry on the page, through
     /// the node's transform: exact for every kind (a rectangle's mapped
     /// corners, a path's curve extremes after the transform), without the
-    /// stroke's width.
+    /// stroke's width. A text's is its anchor's page position: its glyphs
+    /// take the shaper (`carto_render::art_text`).
     pub fn page_bounds(&self) -> [f64; 4] {
         match &self.kind {
-            ArtKind::Rect { w, h, .. } => {
-                let corners = [[0.0, 0.0], [*w, 0.0], [0.0, *h], [*w, *h]]
-                    .map(|p| apply_transform(&self.transform, p));
-                corners.iter().fold(
-                    [
-                        f64::INFINITY,
-                        f64::INFINITY,
-                        f64::NEG_INFINITY,
-                        f64::NEG_INFINITY,
-                    ],
-                    |b, p| {
-                        [
-                            b[0].min(p[0]),
-                            b[1].min(p[1]),
-                            b[2].max(p[0]),
-                            b[3].max(p[1]),
-                        ]
-                    },
-                )
-            }
+            ArtKind::Rect { w, h, .. } => transformed_box(&self.transform, [0.0, 0.0, *w, *h]),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &self.transform),
+            ArtKind::Text { anchor, .. } => transformed_box(&self.transform, text::bounds(*anchor)),
         }
     }
+}
+
+/// `[min_x, min_y, max_x, max_y]` of box `b`'s four corners mapped through
+/// `t`: exact for an affine map.
+pub fn transformed_box(t: &[f64; 6], b: [f64; 4]) -> [f64; 4] {
+    let corners =
+        [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].map(|p| apply_transform(t, p));
+    corners.iter().fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |b, p| {
+            [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ]
+        },
+    )
 }
 
 impl ArtKind {
@@ -612,6 +670,7 @@ impl ArtKind {
         match self {
             ArtKind::Rect { .. } => "rect",
             ArtKind::Path { .. } => "path",
+            ArtKind::Text { .. } => "text",
         }
     }
 
@@ -620,6 +679,7 @@ impl ArtKind {
         match self {
             ArtKind::Rect { .. } => "rectangle",
             ArtKind::Path { .. } => "path",
+            ArtKind::Text { .. } => "text",
         }
     }
 
@@ -627,6 +687,22 @@ impl ArtKind {
         match self {
             ArtKind::Rect { w, h, corner } => rect::validate(*w, *h, *corner),
             ArtKind::Path { subpaths, .. } => path::validate_subpaths(subpaths),
+            ArtKind::Text {
+                content,
+                font,
+                tracking_pt,
+                anchor,
+                ..
+            } => text::validate(content, font, *tracking_pt, *anchor),
+        }
+    }
+
+    /// Whether the kind takes `appearance`: every kind but text takes any
+    /// valid fill and stroke; text refuses a stroke ([`text`]).
+    pub fn check_appearance(&self, appearance: &Appearance) -> Result<(), ArtError> {
+        match self {
+            ArtKind::Rect { .. } | ArtKind::Path { .. } => Ok(()),
+            ArtKind::Text { .. } => text::check_appearance(appearance),
         }
     }
 
@@ -634,6 +710,7 @@ impl ArtKind {
         match self {
             ArtKind::Rect { w, h, .. } => rect::bounds(*w, *h),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &IDENTITY),
+            ArtKind::Text { anchor, .. } => text::bounds(*anchor),
         }
     }
 
@@ -649,6 +726,13 @@ impl ArtKind {
                 subpaths,
                 fill_rule,
             } => path::to_items(subpaths, *fill_rule, appearance),
+            ArtKind::Text {
+                content,
+                font,
+                align,
+                tracking_pt,
+                anchor,
+            } => text::to_items(content, font, *align, *tracking_pt, *anchor, appearance),
         }
     }
 }

@@ -7,7 +7,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
     version: 1,
     domain: Domain::Export,
     kind: Kind::Job,
-    summary: "Export one page (its artwork, bottom first; hidden items left out) to PNG or SVG at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target.",
+    summary: "Export one page (its artwork, bottom first; hidden items left out) to PNG or SVG at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target. The result's warnings name what was drawn other than as asked, such as a text font that is not installed and was set in the fallback face.",
     arguments: &[
         arg(
             "page_id",

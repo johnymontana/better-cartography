@@ -396,3 +396,89 @@ fn bezier_paths_from_the_cli_show_nodes_handles_and_exact_bounds() {
     let text = carto(&["art", "get", p, &id]);
     assert_eq!(text[1], "svg-d M0 0 L10 0 L10 10 Z");
 }
+
+/// #845 through the real binary: the issue's title from `carto art add
+/// text`, read back with its layout, exported to an SVG with a real
+/// `<text>` and edited; an unknown family is a warning on the export, never
+/// silent. (Undo is the session's: `carto_session::art::text`'s tests.)
+#[test]
+fn point_text_from_the_cli_exports_as_text_and_survives_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("t.bcarto");
+    let p = path(&package);
+    carto(&["new", p]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    let content = "A\u{30A}lesund Ο\u{313}\u{301}λυμπος\n槍ヶ岳";
+    let added = json_of(&[
+        "art",
+        "add",
+        p,
+        "text",
+        "--page",
+        "1",
+        "--at",
+        "30mm,25mm",
+        "--text",
+        content,
+        "--font",
+        "Georgia",
+        "--size",
+        "48pt",
+        "--align",
+        "center",
+        "--json",
+    ]);
+    let id = added["node"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(added["node"]["kind"]["type"], "text");
+    assert_eq!(added["node"]["kind"]["content"], content);
+    assert_eq!(added["node"]["kind"]["font"]["family"], "Georgia");
+    assert!(close(&added["node"]["kind"]["font"]["size_pt"], 48.0));
+    assert_eq!(added["node"]["kind"]["align"], "center");
+    assert!(close(&added["node"]["transform"][4], 30.0 * 72.0 / 25.4));
+    // Reopened: the same bytes, two lines, and the face it is set in.
+    let got = json_of(&["art", "get", p, &id, "--json"]);
+    assert_eq!(
+        got["node"]["kind"]["content"].as_str().unwrap().as_bytes(),
+        content.as_bytes()
+    );
+    assert_eq!(got["layout"]["lines"].as_array().unwrap().len(), 2);
+    let lines = carto(&["art", "get", p, &id]);
+    assert!(
+        lines[0].contains("+1 lines font “Georgia” 48 pt center"),
+        "{lines:?}"
+    );
+    assert!(lines.iter().any(|l| l == "line 2 “槍ヶ岳”"), "{lines:?}");
+    // The SVG carries a real <text> element.
+    let svg = dir.path().join("t.svg");
+    carto(&["page", "export", p, "--page", "1", "--out", path(&svg)]);
+    let text = std::fs::read_to_string(&svg).unwrap();
+    assert!(text.contains("<text "), "{text}");
+    assert!(text.contains("槍ヶ岳"), "{text}");
+    // An edit to the font, saved and reopened.
+    let edited = carto(&[
+        "art",
+        "set",
+        p,
+        &id,
+        "--font",
+        "Aventa Next 4c1d",
+        "--font-size",
+        "24pt",
+    ]);
+    assert!(edited[0].starts_with("text edited"), "{edited:?}");
+    let got = json_of(&["art", "get", p, &id, "--json"]);
+    assert_eq!(got["node"]["kind"]["font"]["family"], "Aventa Next 4c1d");
+    assert_eq!(got["layout"]["substituted"], true);
+    assert_eq!(got["node"]["kind"]["content"], content);
+    // The export reports the substitution on stderr and still writes.
+    let png = dir.path().join("t.png");
+    let output = run(&["page", "export", p, "--page", "1", "--out", path(&png)]);
+    assert!(output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("warning: artwork “")
+            && stderr.contains("“Aventa Next 4c1d”, which is not installed"),
+        "{stderr}"
+    );
+    assert!(png.exists());
+}

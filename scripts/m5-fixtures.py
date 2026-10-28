@@ -107,6 +107,20 @@ UNKNOWN_KIND_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e60"
 PATHS_PAGE_ID = "0b5e1f0c-4a2d-4c6e-9f3a-5d1b2c3a4a06"
 S_CURVE_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e61"
 RING_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e62"
+TEXT_PAGE_ID = "0b5e1f0c-4a2d-4c6e-9f3a-5d1b2c3a4a07"
+TITLE_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e63"
+PLACES_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e64"
+# Point text (#845). The multilingual line's code points, as literals: Latin
+# with a decomposed A + combining ring (U+030A, not U+00C5), Greek with a
+# combining psili and oxia (U+0313 U+0301) on its capital, and Japanese
+# after an explicit line break. Never normalized.
+TITLE_TEXT = "Larkspur Range"
+PLACES_CODEPOINTS = [
+    0x41, 0x30A, 0x6C, 0x65, 0x73, 0x75, 0x6E, 0x64, 0x20, 0xB7, 0x20,
+    0x39F, 0x313, 0x301, 0x3BB, 0x3C5, 0x3BC, 0x3C0, 0x3BF, 0x3C2, 0x0A,
+    0x69CD, 0x30F6, 0x5CB3,
+]
+PLACES_TEXT = "".join(map(chr, PLACES_CODEPOINTS))
 NATURAL_EARTH_COUNTRIES = "ne_110m_admin_0_countries.geojson"
 NATURAL_EARTH_COUNTRIES_SHA256 = "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
 
@@ -248,6 +262,34 @@ def paths_a4():
     return dumps(page(PATHS_PAGE_ID, "Paths", A4_MM, items))
 
 
+def text_art(art_id, name, at_mm, content, family, size_pt, align, fill):
+    """An ArtNode (#845) of kind text, its anchor placed by its transform."""
+    return {
+        "id": art_id,
+        "name": name,
+        "visible": True,
+        "locked": False,
+        "transform": [1.0, 0.0, 0.0, 1.0, mm(at_mm[0]), mm(at_mm[1])],
+        "appearance": {"fill": {"type": "solid", "color": fill}, "stroke": None},
+        "kind": {"type": "text", "content": content,
+                 "font": {"family": family, "size_pt": size_pt, "weight": 400, "italic": False},
+                 "align": align, "tracking_pt": 0.0, "anchor": [0.0, 0.0]},
+    }
+
+
+def text_a4():
+    """An A4 page with point text (#845): the issue's title at (30, 25) mm in
+    Georgia 48 pt, and a two-line multilingual caption centred at (105, 120)
+    mm in Helvetica 18 pt."""
+    items = [
+        text_art(TITLE_ART_ID, "Title", (30, 25), TITLE_TEXT, "Georgia", 48.0, "left",
+                 "#1a2b3c"),
+        text_art(PLACES_ART_ID, "Places", (105, 120), PLACES_TEXT, "Helvetica", 18.0, "center",
+                 "#000000"),
+    ]
+    return dumps(page(TEXT_PAGE_ID, "Text", A4_MM, items))
+
+
 def blank_a4():
     return dumps(page(BLANK_A4_PAGE_ID, "A4", A4_MM))
 
@@ -329,6 +371,7 @@ def outputs():
         "pages/malformed-unknown-kind.json": malformed_unknown_kind(),
         "pages/malformed-truncated.json": malformed_truncated(),
         "pages/paths-a4.json": paths_a4(),
+        "pages/text-a4.json": text_a4(),
     }
     return dict(sorted(files.items()))
 
@@ -463,6 +506,40 @@ SPEC = {
                  "bounds_pt": [140.0, 440.0, 260.0, 560.0]},
             ],
             "tolerance": "geometry_analytic",
+        },
+    },
+    "page.text-a4": {
+        "path": "pages/text-a4.json",
+        "kind": "page",
+        "recipe": "text_a4(): an A4 page with two point-text items (#845): the title "
+                  "'Larkspur Range' in Georgia 48 pt anchored at (30, 25) mm, left-aligned, and a "
+                  "two-line caption centred at (105, 120) mm in Helvetica 18 pt mixing Latin with "
+                  "a decomposed A + U+030A, Greek with combining U+0313 U+0301 and Japanese",
+        "sha256": "a9f4951cead4925cf7b9dafbf921ad7d9b64f036b957f74bae886931e60c7645",
+        "inputs": [],
+        "expected": {
+            "outcome": "loads",
+            "size_mm": [210, 297],
+            "size_pt": [595.2755905511812, 841.8897637795277],
+            "margins_pt": [0.0, 0.0, 0.0, 0.0],
+            "bleed_pt": 0.0,
+            "item_count": 2,
+            # The content as code points, never normalized; the anchor on the
+            # page from the transform's translation, in points.
+            "items": [
+                {"name": "Title", "kind": "text", "family": "Georgia", "size_pt": 48.0,
+                 "align": "left", "lines": 1,
+                 "codepoints": [0x4C, 0x61, 0x72, 0x6B, 0x73, 0x70, 0x75, 0x72, 0x20, 0x52,
+                                0x61, 0x6E, 0x67, 0x65],
+                 "anchor_pt": [85.03937007874016, 70.86614173228347]},
+                {"name": "Places", "kind": "text", "family": "Helvetica", "size_pt": 18.0,
+                 "align": "center", "lines": 2,
+                 "codepoints": [0x41, 0x30A, 0x6C, 0x65, 0x73, 0x75, 0x6E, 0x64, 0x20, 0xB7, 0x20,
+                                0x39F, 0x313, 0x301, 0x3BB, 0x3C5, 0x3BC, 0x3C0, 0x3BF, 0x3C2,
+                                0x0A, 0x69CD, 0x30F6, 0x5CB3],
+                 "anchor_pt": [297.6377952755906, 340.15748031496065]},
+            ],
+            "tolerance": "text_position",
         },
     },
     "page.malformed-negative-size": {
@@ -719,6 +796,22 @@ def check_path_item(name, item, want):
     require(close(got, want["bounds_pt"]), name, f"bounds {got}")
 
 
+def check_text_item(name, item, want):
+    kind = item["kind"]
+    require(kind["type"] == want["kind"], name, "kind")
+    require([ord(c) for c in kind["content"]] == want["codepoints"], name,
+            "content code points (never normalized)")
+    require(kind["content"].count("\n") + 1 == want["lines"], name, "line count")
+    font = kind["font"]
+    require((font["family"], font["size_pt"]) == (want["family"], want["size_pt"]), name, "font")
+    require(kind["align"] == want["align"], name, "align")
+    a, b, c, d, e, f = item["transform"]
+    require((a, b, c, d) == (1.0, 0.0, 0.0, 1.0), name, "a translation-only transform")
+    require(kind["anchor"] == [0.0, 0.0], name, "the anchor at the node's origin")
+    require(close([e, f], want["anchor_pt"]), name, f"anchor {[e, f]}")
+    require(item["appearance"]["stroke"] is None, name, "text has no stroke")
+
+
 def check_page(name, data, expected):
     if expected["outcome"] == REFUSED and expected["defect"] == "invalid_json":
         try:
@@ -736,7 +829,8 @@ def check_page(name, data, expected):
         require(doc["bleed_pt"] == expected["bleed_pt"], name, "bleed")
         require(len(doc["items"]) == expected["item_count"], name, "item count")
         for item, want in zip(doc["items"], expected.get("items", [])):
-            check_path_item(f"{name} {want['name']}", item, want)
+            check = check_text_item if want["kind"] == "text" else check_path_item
+            check(f"{name} {want['name']}", item, want)
         return
     defect = expected["defect"]
     if defect == "non_positive_size":

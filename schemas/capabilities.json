@@ -1748,7 +1748,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Edit one artwork node: name, visibility, raw transform, fill and stroke (null removes them), stroke width, a rectangle's size and corner radius, and a path's fill rule (art.path.set_nodes replaces its nodes). Unchanged when nothing changes; refused while the node is locked.",
+      "summary": "Edit one artwork node: name, visibility, raw transform, fill and stroke (null removes them), stroke width, a rectangle's size and corner radius, and a path's fill rule (art.path.set_nodes replaces its nodes; art.text.set edits a text's content and font). A text takes a fill and no stroke. Unchanged when nothing changes; refused while the node is locked.",
       "arguments": [
         {
           "name": "art_id",
@@ -2213,6 +2213,243 @@
         "native": [
           "LayoutWorkspaceModel.addRectangle"
         ]
+      }
+    },
+    {
+      "id": "art.text.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Put point text on a page: its content (any UTF-8, kept byte for byte; \\n breaks a line), font family, size, weight and italic, page position of its anchor (the first line's baseline at the aligned end), and optionally name, alignment, tracking, fill colour and position among the page's items (on top when omitted). Shaped as map labels are; a family that is not installed is drawn in the fallback face and reported as a warning by page exports.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "at_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "[x, y] on the page of the anchor: the first line's baseline at its left end, centre or right end as align says."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The text: 1 to 65536 bytes of UTF-8, no control characters but tab, line feed and carriage return. Never normalized."
+        },
+        {
+          "name": "font",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/FontSpec",
+          "unit": "none",
+          "required": true,
+          "doc": "{family, size_pt, weight?, italic?}: the family as the system names it (kept when not installed), the em in points (more than 0, at most 57600), CSS weight 1–1000 (400 when omitted)."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Which end of each line sits at the anchor; left when a new text omits it, unchanged when an edit does."
+        },
+        {
+          "name": "tracking_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Extra advance after each character (negative tightens), within ±57600; 0 when a new text omits it."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The node's name; the content's first line (40 characters at most) when omitted."
+        },
+        {
+          "name": "fill",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "The glyphs' colour; black when omitted."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based position among the page's items, bottom first; on top when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#845",
+      "tests": [
+        "art_text_adapters_match_session_and_one_history_step",
+        "art_text_rows_refuse_bad_text_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_text"
+        ],
+        "ffi": [
+          "Engine.art_add_text"
+        ],
+        "cli": [
+          "art add text"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.text.get",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "One text node: its record (content, font, alignment, tracking, anchor, transform, fill, page and index) and its layout by the label shaper: the lines with their baselines, the glyphs' box in its own space and on the page, the family requested and the one it is set in, and whether that is a substitution.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The text's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/TextRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#845",
+      "tests": [
+        "art_text_adapters_match_session_and_one_history_step",
+        "art_text_rows_refuse_bad_text_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.text_get"
+        ],
+        "ffi": [
+          "Engine.art_text_get"
+        ],
+        "cli": [
+          "art get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.text.set",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Change a text's content (replacing all of it, byte for byte), font fields, alignment or tracking as one undo step. Unchanged when nothing changes; refused while the node is locked and for a node that is not text. Name, visibility, position and fill are art.node.set's.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The text's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The new text, as art.text.add takes it."
+        },
+        {
+          "name": "font",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/FontPatch",
+          "unit": "none",
+          "required": false,
+          "doc": "{family?, size_pt?, weight?, italic?}: the fields given replace the font's own."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Which end of each line sits at the anchor; left when a new text omits it, unchanged when an edit does."
+        },
+        {
+          "name": "tracking_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Extra advance after each character (negative tightens), within ±57600; 0 when a new text omits it."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#845",
+      "tests": [
+        "art_text_adapters_match_session_and_one_history_step",
+        "art_text_rows_refuse_bad_text_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_text"
+        ],
+        "ffi": [
+          "Engine.art_text_set"
+        ],
+        "cli": [
+          "art set"
+        ],
+        "native": []
       }
     },
     {
@@ -6327,7 +6564,7 @@
       "version": 1,
       "domain": "export",
       "kind": "job",
-      "summary": "Export one page (its artwork, bottom first; hidden items left out) to PNG or SVG at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target.",
+      "summary": "Export one page (its artwork, bottom first; hidden items left out) to PNG or SVG at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target. The result's warnings name what was drawn other than as asked, such as a text font that is not installed and was set in the fallback face.",
       "arguments": [
         {
           "name": "page_id",

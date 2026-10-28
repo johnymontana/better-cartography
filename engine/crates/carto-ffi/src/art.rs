@@ -4,7 +4,9 @@
 //! Swift decodes it with Codable types and composes no text of its own.
 //! The Layout workspace (#841) reads and edits pages through these.
 
-use carto_session::{ArtPatch, PagePatch, PageSpec, PathNodes, PathSpec, RectSpec, SessionError};
+use carto_session::{
+    ArtPatch, PagePatch, PageSpec, PathNodes, PathSpec, RectSpec, SessionError, TextPatch, TextSpec,
+};
 
 use crate::{Engine, EngineError};
 
@@ -95,6 +97,29 @@ impl Engine {
     ) -> Result<bool, EngineError> {
         let nodes = from_json!(nodes_json, PathNodes)?;
         self.with(|s| s.set_path_nodes(&art_id, nodes))
+    }
+
+    /// Put point text from a `TextSpec` JSON object (`at_pt`, `content`,
+    /// `font: {family, size_pt, weight?, italic?}`, `align?`, `tracking_pt?`,
+    /// `fill?`) on a page, as one undo step; its `ArtRecord` as JSON (#845).
+    pub fn art_add_text(&self, page_id: String, spec_json: String) -> Result<String, EngineError> {
+        let spec = from_json!(spec_json, TextSpec)?;
+        to_json!(self.with(|s| s.add_text(&page_id, spec))?)
+    }
+
+    /// One text's `TextRecord` as JSON: its record and its layout by the
+    /// label shaper (lines, glyph box, requested and resolved family) (#845).
+    pub fn art_text_get(&self, art_id: String) -> Result<String, EngineError> {
+        to_json!(self.with(|s| s.text_get(&art_id))?)
+    }
+
+    /// Change a text's content, font, alignment or tracking from a
+    /// `TextPatch` JSON object, as one undo step; `false` when nothing
+    /// changes. Refused for a locked node and a node that is not text
+    /// (#845).
+    pub fn art_text_set(&self, art_id: String, patch_json: String) -> Result<bool, EngineError> {
+        let patch = from_json!(patch_json, TextPatch)?;
+        self.with(|s| s.set_text(&art_id, patch))
     }
 
     /// Edit a node from an `ArtPatch` JSON object (`"fill": null` removes
@@ -258,6 +283,72 @@ mod tests {
         );
         assert!(engine.art_path_set_nodes(art.clone(), "{".into()).is_err());
         assert!(engine.art_add_path(page_id, json!({}).to_string()).is_err());
+        assert_eq!(engine.art_get(art).unwrap(), before);
+    }
+
+    #[test]
+    fn point_text_round_trips_engine_json_byte_for_byte_and_undoes_exactly() {
+        // Decomposed Å, Greek with combining marks, Japanese on a second line.
+        let content = "A\u{30A}lesund Ο\u{313}\u{301}λυμπος\n槍ヶ岳";
+        let engine = Engine::new();
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"size_pt": [595.0, 842.0]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let page_id = page["id"].as_str().unwrap().to_string();
+        let record: Value = serde_json::from_str(
+            &engine
+                .art_add_text(
+                    page_id.clone(),
+                    json!({"at_pt": [85.0, 71.0], "content": content,
+                        "font": {"family": "Georgia", "size_pt": 48.0}, "align": "center"})
+                    .to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let art = record["node"]["id"].as_str().unwrap().to_string();
+        assert_eq!(record["node"]["kind"]["type"], "text");
+        assert_eq!(
+            record["node"]["kind"]["content"]
+                .as_str()
+                .unwrap()
+                .as_bytes(),
+            content.as_bytes()
+        );
+        let text: Value = serde_json::from_str(&engine.art_text_get(art.clone()).unwrap()).unwrap();
+        assert_eq!(text["node"], record["node"]);
+        assert_eq!(text["layout"]["lines"].as_array().unwrap().len(), 2);
+        let before = engine.art_get(art.clone()).unwrap();
+        assert!(
+            engine
+                .art_text_set(
+                    art.clone(),
+                    json!({"content": "\u{C5}lesund", "font": {"size_pt": 24.0}}).to_string()
+                )
+                .unwrap()
+        );
+        assert_ne!(engine.art_get(art.clone()).unwrap(), before);
+        engine.undo().unwrap();
+        assert_eq!(
+            engine.art_get(art.clone()).unwrap(),
+            before,
+            "undo restores the bytes"
+        );
+        // Bad text and malformed JSON are errors, not panics or changes.
+        assert!(
+            engine
+                .art_text_set(art.clone(), json!({"content": ""}).to_string())
+                .is_err()
+        );
+        assert!(engine.art_text_set(art.clone(), "{".into()).is_err());
+        assert!(
+            engine
+                .art_add_text(page_id, json!({"content": "x"}).to_string())
+                .is_err()
+        );
         assert_eq!(engine.art_get(art).unwrap(), before);
     }
 }

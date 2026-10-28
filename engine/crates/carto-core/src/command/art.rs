@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
 use crate::art::{
     ArtError, ArtField, ArtId, ArtKind, ArtNode, FillRule, Guide, MAX_ITEMS_PER_PAGE, Page, PageId,
-    Paint, Stroke, Subpath, validate_pages,
+    Paint, Stroke, Subpath, TextAlign, validate_pages,
 };
 use crate::project::Project;
 use crate::style::Color;
@@ -115,13 +115,48 @@ pub struct ArtPatch {
     /// A path's fill rule (#842).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill_rule: Option<FillRule>,
+    /// A text's content, replacing all of it, byte for byte (#845).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    /// A text's font: the fields given replace the font's own (#845).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontPatch>,
+    /// A text's alignment (#845).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<TextAlign>,
+    /// A text's tracking, in points (#845).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracking_pt: Option<f64>,
+}
+
+/// A change to a text's font; absent fields are left as they are.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct FontPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    /// The em, in points.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_pt: Option<f64>,
+    /// CSS weight, 1–1000.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+}
+
+impl FontPatch {
+    pub fn is_empty(&self) -> bool {
+        *self == FontPatch::default()
+    }
 }
 
 impl ArtPatch {
     /// `node` with the patch applied, checked ([`ArtNode::validate`]). A
     /// stroke width without a stroke, and a field of another kind (a size
-    /// or corner for a path, subpaths or a fill rule for a rectangle), are
-    /// refused with that field.
+    /// or corner for a path, subpaths or a fill rule for a rectangle, text
+    /// fields for either, geometry for a text), are refused with that
+    /// field.
     pub fn apply_to(&self, node: &ArtNode) -> Result<ArtNode, ArtError> {
         let mut next = node.clone();
         if let Some(name) = &self.name {
@@ -170,6 +205,19 @@ impl ArtPatch {
                 ),
             ))
         };
+        let is_text = matches!(next.kind, ArtKind::Text { .. });
+        if !is_text {
+            for (given, field) in [
+                (self.content.is_some(), ArtField::Content),
+                (self.font.is_some(), ArtField::Font),
+                (self.align.is_some(), ArtField::Align),
+                (self.tracking_pt.is_some(), ArtField::TrackingPt),
+            ] {
+                if given {
+                    return not_for(field);
+                }
+            }
+        }
         match &mut next.kind {
             ArtKind::Rect { w, h, corner } => {
                 if self.subpaths.is_some() {
@@ -200,6 +248,47 @@ impl ArtPatch {
                 }
                 if let Some(rule) = self.fill_rule {
                     *fill_rule = rule;
+                }
+            }
+            ArtKind::Text {
+                content,
+                font,
+                align,
+                tracking_pt,
+                ..
+            } => {
+                for (given, field) in [
+                    (self.size_pt.is_some(), ArtField::SizePt),
+                    (self.corner_pt.is_some(), ArtField::CornerPt),
+                    (self.subpaths.is_some(), ArtField::Subpaths),
+                    (self.fill_rule.is_some(), ArtField::FillRule),
+                ] {
+                    if given {
+                        return not_for(field);
+                    }
+                }
+                if let Some(new) = &self.content {
+                    content.clone_from(new);
+                }
+                if let Some(patch) = &self.font {
+                    if let Some(family) = &patch.family {
+                        font.family.clone_from(family);
+                    }
+                    if let Some(size) = patch.size_pt {
+                        font.size_pt = size;
+                    }
+                    if let Some(weight) = patch.weight {
+                        font.weight = weight;
+                    }
+                    if let Some(italic) = patch.italic {
+                        font.italic = italic;
+                    }
+                }
+                if let Some(new) = self.align {
+                    *align = new;
+                }
+                if let Some(new) = self.tracking_pt {
+                    *tracking_pt = new;
                 }
             }
         }
@@ -780,6 +869,10 @@ mod tests {
             corner_pt: Some(1.5),
             subpaths: None,
             fill_rule: None,
+            content: None,
+            font: None,
+            align: None,
+            tracking_pt: None,
         };
         let mut edit = SetArt::new(a, patch.clone());
         edit.apply(&mut p.clone()).unwrap();

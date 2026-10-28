@@ -53,6 +53,11 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         // A path's nodes are art.path.set_nodes's (#842).
         subpaths: None,
         fill_rule: a.opt::<FillRule>("fill_rule")?,
+        // A text's own fields are art.text.set's (#845).
+        content: None,
+        font: None,
+        align: None,
+        tracking_pt: None,
     };
     Ok(Reply::value(s.set_art(&id, patch)?, "Artwork edited"))
 }

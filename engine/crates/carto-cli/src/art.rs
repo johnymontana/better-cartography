@@ -1,7 +1,8 @@
-//! `carto art add rect|path`, `list`, `get`, `set` and `remove` (#837,
-//! #842): artwork on a package's pages, through `Session::add_rect`,
-//! `add_path`, `art_list`, `art_get`, `path_get`, `set_art`,
-//! `set_path_nodes`, `set_art_locked` and `remove_art`. Positions and sizes
+//! `carto art add rect|path|text`, `list`, `get`, `set` and `remove`
+//! (#837, #842, #845): artwork on a package's pages, through
+//! `Session::add_rect`, `add_path`, `add_text`, `art_list`, `art_get`,
+//! `path_get`, `text_get`, `set_art`, `set_path_nodes`, `set_text`,
+//! `set_art_locked` and `remove_art`. Positions and sizes
 //! are page lengths (`20mm`, `1.5in`, `12pt`, a bare number of points), x
 //! right and y down from the trim box's top-left corner; `--json` prints the
 //! engine's JSON exactly (`ArtRecord`, or `PathRecord` for `art get` of a
@@ -14,13 +15,21 @@
 //! SVG export already speak, so no mini-syntax of our own is needed;
 //! `--subpaths` takes the engine's `Subpath` JSON instead, for exact node
 //! ids and modes.
+//!
+//! Point text (`art add text --text … --font … --size …`) is placed by its
+//! anchor, the first line's baseline at the end `--align` names; `\n` in
+//! `--text` is kept as typed, so a line break is a real newline in the
+//! argument (`$'Larkspur\nRange'` in a shell).
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use carto_core::art::{FillRule, Subpath};
+use carto_core::art::{FillRule, FontSpec, Subpath, TextAlign};
+use carto_core::command::FontPatch;
 use carto_core::{ArtKind, Color};
-use carto_session::{ArtPatch, ArtRecord, PathNodes, PathSpec, RectSpec, Session};
+use carto_session::{
+    ArtPatch, ArtRecord, PathNodes, PathSpec, RectSpec, Session, TextLayout, TextPatch, TextSpec,
+};
 use clap::{ArgGroup, Subcommand};
 
 use crate::page::{mm, parse_length, parse_length_pair, resolve_page};
@@ -37,9 +46,11 @@ pub(crate) enum ArtAction {
     /// The artwork of every page in page order, or of one page, bottom
     /// first, one line each:
     /// `<page>.<n> <id> <kind> “<name>” at <x>,<y> mm <geometry> fill <c>|none stroke <c> <w> mm|none [hidden] [locked]`,
-    /// the geometry being `size <w>×<h> mm` for a rectangle and
+    /// the geometry being `size <w>×<h> mm` for a rectangle,
     /// `nodes <n> open|closed[,…] bounds <x0>,<y0>–<x1>,<y1> mm` (exact, on
-    /// the page) for a path.
+    /// the page) for a path and
+    /// `text “<first line>”[ +<n> lines] font “<family>” <size> pt[ <weight>][ italic] <align>`
+    /// for text.
     List {
         package: PathBuf,
         /// A 1-based page number or a page id.
@@ -50,20 +61,28 @@ pub(crate) enum ArtAction {
         json: bool,
     },
     /// One artwork node: its `art list` line and, for a path, a second line
-    /// `svg-d <path data>` (absolute, in the path's own space, points).
+    /// `svg-d <path data>` (absolute, in the path's own space, points); for
+    /// text, a line `set in “<family>”` (with `instead of “<requested>” (not
+    /// installed)` when the font was substituted), a line
+    /// `bounds <x0>,<y0>–<x1>,<y1> mm` (the glyphs' box on the page, as the
+    /// label shaper sets them) and one `line <n> “<text>”` per line.
     Get {
         package: PathBuf,
         /// The node's id, as `art list` prints it.
         art_id: String,
         /// Print the node's JSON instead: a path's `PathRecord` (its
         /// `ArtRecord` with `svg_d`, `local_bounds_pt`, `node_count` and
-        /// `closed`), another kind's `ArtRecord`.
+        /// `closed`), a text's `TextRecord` (its `ArtRecord` with `layout`),
+        /// another kind's `ArtRecord`.
         #[arg(long)]
         json: bool,
     },
     /// Edit one artwork node, as one undo step per change. A locked node
     /// takes no edit but --unlock, which runs first; --svg-d replaces a
-    /// path's nodes after the other edits; --lock runs last.
+    /// path's nodes after the other edits, and the text options (--text,
+    /// --font, --font-size, --weight, --italic/--upright, --align,
+    /// --tracking)
+    /// change a text in one more step; --lock runs last.
     #[command(group(ArgGroup::new("visibility").args(["show", "hide"])))]
     #[command(group(ArgGroup::new("locking").args(["lock", "unlock"])))]
     Set {
@@ -96,6 +115,28 @@ pub(crate) enum ArtAction {
         stroke: Option<ColorOrNone>,
         #[arg(long, value_parser = parse_length)]
         stroke_width: Option<f64>,
+        /// A text's new content, replacing all of it.
+        #[arg(long, allow_hyphen_values = true)]
+        text: Option<String>,
+        /// A text's font family.
+        #[arg(long)]
+        font: Option<String>,
+        /// A text's font size (`48pt`, `12mm`, a bare number of points).
+        #[arg(long, value_parser = parse_length)]
+        font_size: Option<f64>,
+        /// A text's CSS weight, 1–1000.
+        #[arg(long)]
+        weight: Option<u16>,
+        #[arg(long, conflicts_with = "upright")]
+        italic: bool,
+        #[arg(long)]
+        upright: bool,
+        /// A text's alignment: `left`, `center` or `right`.
+        #[arg(long, value_parser = parse_align)]
+        align: Option<TextAlign>,
+        /// A text's tracking, extra advance after each character.
+        #[arg(long, value_parser = parse_length, allow_hyphen_values = true)]
+        tracking: Option<f64>,
         #[arg(long)]
         show: bool,
         #[arg(long)]
@@ -181,6 +222,48 @@ pub(crate) enum ArtAddKind {
         #[arg(long)]
         json: bool,
     },
+    /// Point text, and print its `art list` line. Shaped as map labels are;
+    /// a family that is not installed is kept and drawn in the fallback
+    /// face, which `art get` and `page export` report.
+    Text {
+        /// A 1-based page number or a page id.
+        #[arg(long)]
+        page: String,
+        /// The anchor, `x,y`: the first line's baseline at the end
+        /// `--align` names.
+        #[arg(long, value_parser = parse_length_pair, allow_hyphen_values = true)]
+        at: [f64; 2],
+        /// The content, any UTF-8, kept byte for byte; a newline breaks a
+        /// line.
+        #[arg(long, allow_hyphen_values = true)]
+        text: String,
+        /// The font family as the system names it ("Georgia").
+        #[arg(long)]
+        font: String,
+        /// The font size: `48pt`, `12mm`, a bare number of points.
+        #[arg(long, value_parser = parse_length)]
+        size: f64,
+        /// CSS weight, 1–1000; 400 when omitted.
+        #[arg(long)]
+        weight: Option<u16>,
+        #[arg(long)]
+        italic: bool,
+        /// `left` (when omitted), `center` or `right`.
+        #[arg(long, value_parser = parse_align)]
+        align: Option<TextAlign>,
+        /// Extra advance after each character; 0 when omitted.
+        #[arg(long, value_parser = parse_length, allow_hyphen_values = true)]
+        tracking: Option<f64>,
+        /// The content's first line when omitted.
+        #[arg(long)]
+        name: Option<String>,
+        /// The glyphs' colour; black when omitted.
+        #[arg(long, value_parser = parse_color)]
+        fill: Option<Color>,
+        /// Print the new node's `ArtRecord` JSON instead.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// A colour, or `none` to remove one.
@@ -203,6 +286,21 @@ fn parse_fill_rule(text: &str) -> Result<FillRule, String> {
     text.parse()
 }
 
+fn parse_align(text: &str) -> Result<TextAlign, String> {
+    text.parse()
+}
+
+/// Points to two decimals, without trailing zeros.
+fn pt(v: f64) -> String {
+    let text = format!("{v:.2}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" {
+        "0".into()
+    } else {
+        text.into()
+    }
+}
+
 fn art_line(r: &ArtRecord) -> String {
     let node = &r.node;
     let [_, _, _, _, x, y] = node.transform;
@@ -219,6 +317,34 @@ fn art_line(r: &ArtRecord) -> String {
                 "nodes {nodes} {} bounds {x0},{y0}–{x1},{y1} mm",
                 closed.join(",")
             )
+        }
+        ArtKind::Text {
+            content,
+            font,
+            align,
+            ..
+        } => {
+            let mut lines = content.lines();
+            let first = lines.next().unwrap_or("");
+            let more = lines.count();
+            let mut g = format!(
+                "text “{first}”{} font “{}” {} pt",
+                if more > 0 {
+                    format!(" +{more} lines")
+                } else {
+                    String::new()
+                },
+                font.family,
+                pt(font.size_pt)
+            );
+            if font.weight != carto_core::art::text::DEFAULT_FONT_WEIGHT {
+                g.push_str(&format!(" {}", font.weight));
+            }
+            if font.italic {
+                g.push_str(" italic");
+            }
+            g.push_str(&format!(" {align}"));
+            g
         }
     };
     let fill = node
@@ -245,6 +371,28 @@ fn art_line(r: &ArtRecord) -> String {
         line.push_str(" locked");
     }
     line
+}
+
+/// `art get`'s extra lines for text: the face it is set in, the glyphs'
+/// page box and each line.
+fn text_lines(layout: &TextLayout) -> Vec<String> {
+    let mut out = Vec::new();
+    out.push(match (&layout.resolved_family, layout.substituted) {
+        (Some(family), false) => format!("set in “{family}”"),
+        (Some(family), true) => format!(
+            "set in “{family}” instead of “{}” (not installed)",
+            layout.requested_family
+        ),
+        (None, _) => format!("no installed face sets “{}”", layout.requested_family),
+    });
+    if let Some(b) = layout.page_bounds_pt {
+        let [x0, y0, x1, y1] = b.map(mm);
+        out.push(format!("bounds {x0},{y0}–{x1},{y1} mm"));
+    }
+    for (i, line) in layout.lines.iter().enumerate() {
+        out.push(format!("line {} “{}”", i + 1, line.text));
+    }
+    out
 }
 
 fn record(s: &Session, id: &str) -> Result<ArtRecord> {
@@ -337,6 +485,52 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 println!("added {}", art_line(&added));
             }
         }
+        ArtAction::Add {
+            package,
+            kind:
+                ArtAddKind::Text {
+                    page,
+                    at,
+                    text,
+                    font,
+                    size,
+                    weight,
+                    italic,
+                    align,
+                    tracking,
+                    name,
+                    fill,
+                    json,
+                },
+        } => {
+            let mut s = open_cli_session(&package)?;
+            let page = resolve_page(&s, &page)?;
+            let added = s
+                .add_text(
+                    &page,
+                    TextSpec {
+                        name,
+                        at_pt: at,
+                        content: text,
+                        font: FontSpec {
+                            weight: weight.unwrap_or(carto_core::art::text::DEFAULT_FONT_WEIGHT),
+                            italic,
+                            ..FontSpec::new(font, size)
+                        },
+                        align,
+                        tracking_pt: tracking,
+                        fill,
+                        index: None,
+                    },
+                )
+                .context("adding the text")?;
+            save_cli_session(&mut s, &package, events)?;
+            if json {
+                println!("{}", serde_json::to_string(&added)?);
+            } else {
+                println!("added {}", art_line(&added));
+            }
+        }
         ArtAction::Get {
             package,
             art_id,
@@ -346,15 +540,25 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             let r = record(&s, &art_id)?;
             let path = match r.node.kind {
                 ArtKind::Path { .. } => Some(s.path_get(&art_id).context("reading the path")?),
-                ArtKind::Rect { .. } => None,
+                ArtKind::Rect { .. } | ArtKind::Text { .. } => None,
             };
-            match (json, path) {
-                (true, Some(path)) => println!("{}", serde_json::to_string(&path)?),
-                (true, None) => println!("{}", serde_json::to_string(&r)?),
-                (false, path) => {
+            let text = match r.node.kind {
+                ArtKind::Text { .. } => Some(s.text_get(&art_id).context("reading the text")?),
+                ArtKind::Rect { .. } | ArtKind::Path { .. } => None,
+            };
+            match (json, path, text) {
+                (true, Some(path), _) => println!("{}", serde_json::to_string(&path)?),
+                (true, None, Some(text)) => println!("{}", serde_json::to_string(&text)?),
+                (true, None, None) => println!("{}", serde_json::to_string(&r)?),
+                (false, path, text) => {
                     println!("{}", art_line(&r));
                     if let Some(path) = path {
                         println!("svg-d {}", path.svg_d);
+                    }
+                    if let Some(text) = text {
+                        for line in text_lines(&text.layout) {
+                            println!("{line}");
+                        }
                     }
                 }
             }
@@ -387,6 +591,14 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             fill,
             stroke,
             stroke_width,
+            text,
+            font,
+            font_size,
+            weight,
+            italic,
+            upright,
+            align,
+            tracking,
             show,
             hide,
             lock,
@@ -417,6 +629,11 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 subpaths: None,
                 // With new nodes the fill rule goes with them.
                 fill_rule: fill_rule.filter(|_| svg_d.is_none()),
+                // A text's own fields are one `set_text` step below.
+                content: None,
+                font: None,
+                align: None,
+                tracking_pt: None,
             };
             if patch != ArtPatch::default() && s.set_art(&art_id, patch).context("editing")? {
                 changes.push("edited");
@@ -432,6 +649,24 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 {
                     changes.push("nodes replaced");
                 }
+            }
+            let text_patch = TextPatch {
+                content: text,
+                font: Some(FontPatch {
+                    family: font,
+                    size_pt: font_size,
+                    weight,
+                    italic: (italic || upright).then_some(italic),
+                })
+                .filter(|f| !f.is_empty()),
+                align,
+                tracking_pt: tracking,
+            };
+            if text_patch != TextPatch::default()
+                && s.set_text(&art_id, text_patch)
+                    .context("editing the text")?
+            {
+                changes.push("text edited");
             }
             if lock && s.set_art_locked(&art_id, true).context("locking")? {
                 changes.push("locked");
@@ -468,6 +703,16 @@ mod tests {
                 .unwrap_err()
                 .contains("nonzero, evenodd")
         );
+    }
+
+    #[test]
+    fn alignments_read_in_any_case_and_points_print_short() {
+        assert_eq!(parse_align("Center"), Ok(TextAlign::Center));
+        assert_eq!(parse_align("right"), Ok(TextAlign::Right));
+        assert!(parse_align("justify").is_err());
+        assert_eq!(pt(48.0), "48");
+        assert_eq!(pt(10.5), "10.5");
+        assert_eq!(pt(-0.001), "0");
     }
 
     #[test]
