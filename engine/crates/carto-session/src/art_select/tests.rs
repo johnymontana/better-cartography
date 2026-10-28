@@ -943,7 +943,13 @@ fn text_aligns_and_turns_about_its_shaped_box_and_undoes_exactly() {
     assert_eq!(page_of(&s), original);
 }
 
-fn frame(s: &mut Session, page: &str, at: [f64; 2], size: [f64; 2]) -> String {
+fn frame(
+    s: &mut Session,
+    page: &str,
+    at: [f64; 2],
+    size: [f64; 2],
+    stroke: Option<Color>,
+) -> String {
     s.add_frame(
         page,
         crate::FrameSpec {
@@ -955,8 +961,8 @@ fn frame(s: &mut Session, page: &str, at: [f64; 2], size: [f64; 2]) -> String {
             rotation_deg: None,
             clip: None,
             fill: None,
-            stroke: Some(Color::BLACK),
-            stroke_width_pt: Some(1.0),
+            stroke_width_pt: stroke.map(|_| 1.0),
+            stroke,
             index: None,
         },
     )
@@ -966,16 +972,36 @@ fn frame(s: &mut Session, page: &str, at: [f64; 2], size: [f64; 2]) -> String {
     .to_string()
 }
 
+/// `id`'s box `[w, h]`, map scale and transform, read back.
+fn frame_state(s: &Session, id: &str) -> ([f64; 2], f64, [f64; 6]) {
+    let node = page_of(s)
+        .items
+        .into_iter()
+        .find(|n| n.id.to_string() == id)
+        .expect("the frame");
+    let ArtKind::Frame { w, h, view, .. } = node.kind else {
+        panic!("a frame")
+    };
+    ([w, h], view.scale_denominator, node.transform)
+}
+
 /// #844 with #846: a map frame is hit anywhere in its box, moves and aligns
-/// like any node, keeps its rigid transform when a scale keeps its stroke
-/// width (the scale goes into its box, its map keeps its own scale), and a
-/// turn or a plain scale of its transform is refused without a change: a
-/// rotation is `unavailable` until #895, a scale `range` (ADR 0015).
+/// like any node, and a scale resizes its box with its transform kept
+/// exactly a translation (ADR 0015), with or without a stroke and
+/// `keep_stroke_width`, uniform or not; its map keeps its own scale. A
+/// turn, a reflection and a set transform that scales are refused without
+/// a change: a rotation is `unavailable` until #895, the others `range`.
 #[test]
 fn a_map_frame_is_hit_moved_and_resized_but_not_turned_or_scaled() {
     let mut s = Session::new("Frame");
     let page = a4(&mut s);
-    let id = frame(&mut s, &page, [100.0, 100.0], [200.0, 100.0]);
+    let id = frame(
+        &mut s,
+        &page,
+        [100.0, 100.0],
+        [200.0, 100.0],
+        Some(Color::BLACK),
+    );
     assert_eq!(
         hit_ids(&s, &page, [200.0, 150.0], 0.0),
         [(id.clone(), HitPart::Fill)],
@@ -987,13 +1013,17 @@ fn a_map_frame_is_hit_moved_and_resized_but_not_turned_or_scaled() {
     );
     let original = page_of(&s);
     let revision = s.revision();
-    let request = |op| TransformRequest {
-        art_ids: vec![id.clone()],
-        origin_pt: (!matches!(op, TransformOp::Move { .. })).then_some([100.0, 100.0]),
+    let request = |id: &str, op| TransformRequest {
+        art_ids: vec![id.to_string()],
+        origin_pt: matches!(
+            op,
+            TransformOp::Scale { .. } | TransformOp::Rotate { .. } | TransformOp::Reflect { .. }
+        )
+        .then_some([100.0, 100.0]),
         op,
     };
     let refused = |s: &mut Session, op, code: &str| {
-        let Err(SessionError::Validation(problems)) = s.art_transform(request(op)) else {
+        let Err(SessionError::Validation(problems)) = s.art_transform(request(&id, op)) else {
             panic!("refused")
         };
         assert_eq!(problems[0].code, code, "{problems:?}");
@@ -1009,34 +1039,117 @@ fn a_map_frame_is_hit_moved_and_resized_but_not_turned_or_scaled() {
     assert!(message.contains("#895"), "{message}");
     refused(
         &mut s,
-        TransformOp::Scale {
-            sx: 2.0,
-            sy: 2.0,
-            keep_stroke_width: false,
+        TransformOp::Set {
+            transform: [2.0, 0.0, 0.0, 2.0, 100.0, 100.0],
+        },
+        "range",
+    );
+    for keep_stroke_width in [false, true] {
+        let message = refused(
+            &mut s,
+            TransformOp::Scale {
+                sx: -1.0,
+                sy: 1.0,
+                keep_stroke_width,
+            },
+            "range",
+        );
+        assert!(message.contains("reflected"), "{message}");
+    }
+    refused(
+        &mut s,
+        TransformOp::Reflect {
+            axis: ReflectAxis::Vertical,
         },
         "range",
     );
     let moved = s
-        .art_transform(request(TransformOp::Move {
-            dx_pt: 10.0,
-            dy_pt: -5.0,
-        }))
+        .art_transform(request(
+            &id,
+            TransformOp::Move {
+                dx_pt: 10.0,
+                dy_pt: -5.0,
+            },
+        ))
         .unwrap();
     assert_eq!(moved[0].node.transform, [1.0, 0.0, 0.0, 1.0, 110.0, 95.0]);
     s.undo().unwrap();
-    let scaled = s
-        .art_transform(request(TransformOp::Scale {
-            sx: 2.0,
-            sy: 0.5,
+    // Uniform and non-uniform, with and without keep_stroke_width, and
+    // factors whose reciprocal is not exact in f64 (0.47, 49, 0.09): the
+    // box takes the scale and the transform is exactly a translation.
+    for (sx, sy, keep_stroke_width) in [
+        (2.0, 0.5, true),
+        (2.0, 2.0, true),
+        (2.0, 2.0, false),
+        (0.47, 0.47, true),
+        (0.47, 1.0, true),
+        (49.0, 0.09, false),
+    ] {
+        s.art_transform(request(
+            &id,
+            TransformOp::Scale {
+                sx,
+                sy,
+                keep_stroke_width,
+            },
+        ))
+        .unwrap_or_else(|e| panic!("{sx}×{sy} keep {keep_stroke_width}: {e:?}"));
+        let (size, scale, transform) = frame_state(&s, &id);
+        assert_eq!(size, [200.0 * sx, 100.0 * sy], "{sx}×{sy}");
+        assert_eq!(scale, 25_000.0, "the map keeps its scale");
+        assert_eq!(transform, [1.0, 0.0, 0.0, 1.0, 100.0, 100.0], "{sx}×{sy}");
+        s.undo().unwrap();
+        assert_eq!(page_of(&s), original);
+    }
+    // About the centre of its box: the top-left corner moves.
+    s.art_transform(TransformRequest {
+        art_ids: vec![id.clone()],
+        op: TransformOp::Scale {
+            sx: 0.5,
+            sy: 2.0,
             keep_stroke_width: true,
-        }))
-        .unwrap();
-    let ArtKind::Frame { w, h, view, .. } = &scaled[0].node.kind else {
-        panic!("a frame")
-    };
-    assert_eq!([*w, *h], [400.0, 50.0]);
-    assert_eq!(view.scale_denominator, 25_000.0, "the map keeps its scale");
-    assert_eq!(scaled[0].node.transform, [1.0, 0.0, 0.0, 1.0, 100.0, 100.0]);
+        },
+        origin_pt: None,
+    })
+    .unwrap();
+    assert_eq!(
+        frame_state(&s, &id),
+        ([100.0, 200.0], 25_000.0, [1.0, 0.0, 0.0, 1.0, 150.0, 50.0])
+    );
     s.undo().unwrap();
     assert_eq!(page_of(&s), original);
+}
+
+/// A frame without a stroke (and so never through `keep_stroke`) resizes
+/// through `art.transform.apply` too.
+#[test]
+fn a_map_frame_without_a_stroke_is_resized() {
+    let mut s = Session::new("Frame");
+    let page = a4(&mut s);
+    let id = frame(&mut s, &page, [100.0, 100.0], [200.0, 100.0], None);
+    for keep_stroke_width in [false, true] {
+        let outcome = s.invoke(crate::InvokeRequest::new(
+            "art.transform.apply",
+            serde_json::json!({
+                "art_ids": [id],
+                "op": {"type": "scale", "sx": 0.47, "sy": 3.0,
+                       "keep_stroke_width": keep_stroke_width},
+                "origin_pt": [100.0, 100.0],
+            }),
+        ));
+        assert!(
+            matches!(outcome, crate::Outcome::Success { .. }),
+            "{}",
+            outcome.to_json()
+        );
+        assert_eq!(
+            frame_state(&s, &id),
+            (
+                [200.0 * 0.47, 300.0],
+                25_000.0,
+                [1.0, 0.0, 0.0, 1.0, 100.0, 100.0]
+            )
+        );
+        s.undo().unwrap();
+    }
 }
