@@ -13,7 +13,8 @@
 use std::path::{Path, PathBuf};
 
 use carto_core::art::{
-    Appearance, ArtKind, ArtNode, FrameView, PT_PER_MM, Page, PageId, PageSize, Paint, Stroke,
+    Appearance, ArtKind, ArtNode, FontSpec, FrameView, PT_PER_MM, Page, PageId, PageSize, Paint,
+    Stroke, TextAlign,
 };
 use carto_core::display_list::{DisplayList, Group, Item, TextItem};
 use carto_core::{Color, Crs, Layer, Project, VectorSource, VectorStyle};
@@ -404,6 +405,54 @@ fn clip_off_no_data_and_scene_warnings() {
             "{w}"
         );
     }
+}
+
+/// A page holding point text (#845) between two map frames compiles every
+/// node, and its warnings carry both kinds in page order: a frame's scene
+/// warning named after its frame, and the text's font substitution.
+#[test]
+fn text_and_frames_on_one_page_report_both_kinds_of_warning() {
+    let (mut project, page) = two_frame_page();
+    let mut title = ArtNode::new(
+        "Title",
+        ArtKind::Text {
+            content: "Larkspur Range".into(),
+            font: FontSpec::new("Aventa Next 4c1d", 24.0),
+            align: TextAlign::Left,
+            tracking_pt: 0.0,
+            anchor: [0.0, 0.0],
+        },
+    );
+    title.transform = [1.0, 0.0, 0.0, 1.0, 60.0, 400.0];
+    title.appearance = Appearance::fill(Paint::solid(Color::BLACK));
+    let title_id = title.id;
+    project.pages[0].items.insert(1, title);
+    let dl = compile_page(&project, None, page, &PageCompileOptions::default()).unwrap();
+    let names: Vec<_> = (dl.root.items.iter())
+        .map(|i| match i {
+            Item::Group(g) => g.name.as_deref().unwrap_or(""),
+            _ => "",
+        })
+        .collect();
+    assert_eq!(names, ["Detail", "Title", "Overview"]);
+    assert_eq!(dl.warnings.len(), 3, "{:?}", dl.warnings);
+    assert!(
+        dl.warnings[0].starts_with("map frame “Detail”: "),
+        "{:?}",
+        dl.warnings
+    );
+    assert!(
+        dl.warnings[1].contains(&title_id.to_string())
+            && dl.warnings[1]
+                .contains("asks for the font “Aventa Next 4c1d”, which is not installed"),
+        "{:?}",
+        dl.warnings
+    );
+    assert!(
+        dl.warnings[2].starts_with("map frame “Overview”: "),
+        "{:?}",
+        dl.warnings
+    );
 }
 
 /// The golden page: ADR 0015's frame at 1:25 000 and the same view at
