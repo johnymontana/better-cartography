@@ -15,6 +15,13 @@
 //! when complete, so Cancel or a failure leaves no file behind and an
 //! existing file untouched.
 //!
+//! Map frames (#844) build their scenes in
+//! [`Session::prepare_page_export`], under the engine lock and before the
+//! job is registered, with blocking tile fetches and raster reads. Nothing
+//! commits late, but Stop cannot interrupt that compilation: a slow tile
+//! source holds the export until its frames are built (a known gap; a map
+//! export checks its admission around each fetch).
+//!
 //! Sizes follow ADR 0015: an image is `round(size_pt × dpi / 72)` pixels a
 //! side (`ExportSize::Page` rounds the same way), and pixel = (page point +
 //! bleed when bleed is exported) × dpi / 72.

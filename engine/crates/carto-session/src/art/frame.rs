@@ -608,8 +608,9 @@ mod tests {
     }
 
     /// A frame in a project without layers exports its box alone and with
-    /// no warning; the page's warnings become the session's render
-    /// warnings (`carto_render::page::frame` covers a frame without data).
+    /// no warning; in a project whose layers have no database open it
+    /// warns, and the page's warnings become the session's render warnings
+    /// (`carto_render::page::frame` covers the frame's items without data).
     #[test]
     fn a_frame_without_layers_exports_its_box_and_records_the_warnings() {
         let (mut s, page) = session();
@@ -620,7 +621,27 @@ mod tests {
             panic!()
         };
         assert_eq!(frame.items.len(), 1, "the neatline; no fill was given");
-        assert_eq!(s.last_render_warnings(), job.display_list().warnings);
+        assert!(s.last_render_warnings().is_empty());
+        // A layer, but no database: the frame draws its box and warns.
+        s.project.layers.push(carto_core::Layer::vector(
+            "Countries",
+            carto_core::VectorSource::Table {
+                table: "countries".into(),
+                geometry_column: "geom".into(),
+                crs: carto_core::Crs::parse_auth_string("EPSG:4326"),
+                derived: None,
+            },
+            carto_core::VectorStyle::default_polygon(),
+        ));
+        let job = s.prepare_page_export(&page, &png(150.0)).unwrap();
+        let warnings = &job.display_list().warnings;
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("no map data open"), "{warnings:?}");
+        assert_eq!(&s.last_render_warnings(), warnings);
+        // A clean export clears them again.
+        s.project.layers.clear();
+        s.prepare_page_export(&page, &png(150.0)).unwrap();
+        assert!(s.last_render_warnings().is_empty());
     }
 
     #[test]
