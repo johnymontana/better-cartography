@@ -1,0 +1,603 @@
+//! The PDF writer (#848): one page of the display list as a vector PDF,
+//! through `pdf-writer` (owner decision D-4, MIT/Apache-2.0), not Skia's
+//! PDF backend. This is the one `display_list → PDF` path.
+//!
+//! The display list is in page points, y down, its origin the top-left
+//! corner of the exported box (ADR 0015, [`crate::page`]); the page's
+//! content stream opens with `1 0 0 -1 0 H cm` to flip it into PDF's y-up
+//! space, so every coordinate and [`Group::transform`] is written as the
+//! list has it. The output is PDF 1.7: object 1 the catalog, 2 the page
+//! tree, 3 the page, 4 its content stream, then form XObjects and
+//! ExtGStates in the order they are met, and the document information
+//! last. MediaBox and BleedBox are the exported box, TrimBox the trim box
+//! in it (inset by the bleed when bleed is exported). The page has a
+//! transparency group in DeviceRGB and no background: paper is white.
+//!
+//! What is drawn as the raster backend draws it (`raster::draw_group_with`):
+//! a group with an opacity below 1, a blend mode other than normal or a
+//! clip is isolated, so it is a form XObject with an isolated transparency
+//! group (`/I true`), placed under an ExtGState with its opacity (`/ca`,
+//! `/CA`) and blend mode (`/BM`); its transform and then its clip (`W n`)
+//! open the form. A PDF clip alone does not isolate, which is why a clipped
+//! group needs the form (`Group::clip`). Paths are `m`/`l`/`c` (a quadratic
+//! is raised to the cubic it equals) and `h`, filled by their fill rule;
+//! strokes always set `w`, `J`, `j` and Skia's miter limit `4 M`, and `d`
+//! for a dash Skia draws. Colours are untagged DeviceRGB (ICC and CMYK are
+//! #868), a colour's alpha an ExtGState `/ca` or `/CA`. A fill and stroke
+//! with any alpha are painted in two passes, because `B` would composite
+//! them as one object, and Skia composites them separately.
+//!
+//! What it cannot encode yet is refused before anything is written, naming
+//! the slice that adds it ([`unsupported`]): text (#857), images (#863),
+//! gradients and patterns (#875).
+//!
+//! The bytes depend only on the input: no creation date, no file
+//! identifier; the producer is "Better Cartography" and the title the
+//! page's name.
+
+use std::collections::BTreeMap;
+
+use carto_core::display_list::{
+    BlendMode, DisplayList, FillRule, Group, Item, LineCap, LineJoin, Paint, Path, PathCmd,
+    PathItem, Stroke,
+};
+use carto_core::style::Color;
+use pdf_writer::types::{BlendMode as PdfBlend, LineCapStyle, LineJoinStyle};
+use pdf_writer::writers::Resources;
+use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, TextStr};
+
+/// The page a display list is written on, all in the list's y-down page
+/// space whose origin is the exported box's top-left corner.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PdfPage {
+    /// `[width, height]` in points of the exported box
+    /// (`page::output_size`): the MediaBox.
+    pub size_pt: [f64; 2],
+    /// `[x0, y0, x1, y1]`: `[b, b, W + b, H + b]` with bleed `b`
+    /// exported, `[0, 0, W, H]` without.
+    pub trim_box: [f64; 4],
+    /// `[0, 0, size_pt]`.
+    pub bleed_box: [f64; 4],
+}
+
+impl PdfPage {
+    /// A page of `size_pt` with no bleed: every box is the whole page.
+    pub fn trimmed(size_pt: [f64; 2]) -> Self {
+        let all = [0.0, 0.0, size_pt[0], size_pt[1]];
+        PdfPage {
+            size_pt,
+            trim_box: all,
+            bleed_box: all,
+        }
+    }
+
+    /// A page whose trim box is `trim_pt` with `bleed_pt` around it on
+    /// every side, all of it exported.
+    pub fn with_bleed(trim_pt: [f64; 2], bleed_pt: f64) -> Self {
+        let size_pt = [trim_pt[0] + 2.0 * bleed_pt, trim_pt[1] + 2.0 * bleed_pt];
+        PdfPage {
+            size_pt,
+            trim_box: [
+                bleed_pt,
+                bleed_pt,
+                trim_pt[0] + bleed_pt,
+                trim_pt[1] + bleed_pt,
+            ],
+            bleed_box: [0.0, 0.0, size_pt[0], size_pt[1]],
+        }
+    }
+}
+
+/// How [`write_pdf_page`] writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PdfOptions {
+    /// The document's `/Title`; none when `None`.
+    pub title: Option<String>,
+    /// Deflate the content streams (`/FlateDecode`); `true` by default.
+    pub compress: bool,
+}
+
+impl Default for PdfOptions {
+    fn default() -> Self {
+        PdfOptions {
+            title: None,
+            compress: true,
+        }
+    }
+}
+
+/// What the writer cannot encode yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnsupportedKind {
+    Text,
+    Image,
+    Gradient,
+    Pattern,
+}
+
+/// An item [`write_pdf_page`] refuses, and the slice that adds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unsupported {
+    pub kind: UnsupportedKind,
+    /// `"#857"`, `"#863"` or `"#875"`.
+    pub slice: &'static str,
+}
+
+impl Unsupported {
+    fn of(kind: UnsupportedKind) -> Self {
+        let slice = match kind {
+            UnsupportedKind::Text => "#857",
+            UnsupportedKind::Image => "#863",
+            UnsupportedKind::Gradient | UnsupportedKind::Pattern => "#875",
+        };
+        Unsupported { kind, slice }
+    }
+
+    /// The refusal, naming the slice: "text in PDF arrives with #857".
+    pub fn message(&self) -> String {
+        let what = match self.kind {
+            UnsupportedKind::Text => "text in PDF arrives",
+            UnsupportedKind::Image => "images in PDF arrive",
+            UnsupportedKind::Gradient | UnsupportedKind::Pattern => {
+                "gradients and patterns in PDF arrive"
+            }
+        };
+        format!("{what} with {}", self.slice)
+    }
+}
+
+/// Why [`write_pdf_page`] wrote nothing.
+#[derive(Debug, thiserror::Error)]
+pub enum PdfError {
+    #[error("{}", .0.message())]
+    Unsupported(Unsupported),
+    #[error("a PDF page needs a finite, positive size, not {0:?}")]
+    Page([f64; 2]),
+}
+
+/// The first item of `dl`, depth first, that the writer cannot encode yet:
+/// text, an image, or a fill or a drawn stroke with a gradient or a pattern.
+pub fn unsupported(dl: &DisplayList) -> Option<Unsupported> {
+    group_unsupported(&dl.root)
+}
+
+fn group_unsupported(g: &Group) -> Option<Unsupported> {
+    g.items.iter().find_map(|item| match item {
+        Item::Group(child) => group_unsupported(child),
+        Item::Text(_) => Some(Unsupported::of(UnsupportedKind::Text)),
+        Item::Image(_) => Some(Unsupported::of(UnsupportedKind::Image)),
+        Item::Path(p) => (p.fill.iter())
+            .chain(drawn(p).map(|s| &s.paint))
+            .find_map(|paint| {
+                if paint.pattern.is_some() {
+                    Some(Unsupported::of(UnsupportedKind::Pattern))
+                } else if paint.gradient.is_some() {
+                    Some(Unsupported::of(UnsupportedKind::Gradient))
+                } else {
+                    None
+                }
+            }),
+    })
+}
+
+/// `dl` as a one-page PDF (see the module documentation). Refuses what
+/// [`unsupported`] finds and a page size that is not finite and positive.
+pub fn write_pdf_page(
+    dl: &DisplayList,
+    page: &PdfPage,
+    opts: &PdfOptions,
+) -> Result<Vec<u8>, PdfError> {
+    if let Some(u) = unsupported(dl) {
+        return Err(PdfError::Unsupported(u));
+    }
+    let [w, h] = page.size_pt;
+    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+        return Err(PdfError::Page(page.size_pt));
+    }
+    let mut writer = Writer {
+        pdf: Pdf::new(),
+        next: 5,
+        gstates: BTreeMap::new(),
+        compress: opts.compress,
+    };
+    let (catalog, pages, page_ref, contents) = (Ref::new(1), Ref::new(2), Ref::new(3), Ref::new(4));
+    writer.pdf.catalog(catalog).pages(pages);
+    writer.pdf.pages(pages).kids([page_ref]).count(1);
+
+    let hm = h as f32;
+    let mut content = Content::new();
+    content.transform([1.0, 0.0, 0.0, -1.0, 0.0, hm]);
+    let mut res = Res::default();
+    writer.write_group(&dl.root, &mut content, &mut res);
+    let bytes = writer.encode(&content.finish());
+
+    let pdf_rect = |[x0, y0, x1, y1]: [f64; 4]| {
+        Rect::new(x0 as f32, hm - y1 as f32, x1 as f32, hm - y0 as f32)
+    };
+    {
+        let mut p = writer.pdf.page(page_ref);
+        p.parent(pages)
+            .media_box(pdf_rect([0.0, 0.0, w, h]))
+            .bleed_box(pdf_rect(page.bleed_box))
+            .trim_box(pdf_rect(page.trim_box))
+            .contents(contents);
+        res.write(p.resources());
+        p.group()
+            .transparency()
+            .isolated(true)
+            .color_space()
+            .device_rgb();
+    }
+    let mut stream = writer.pdf.stream(contents, &bytes);
+    if opts.compress {
+        stream.filter(Filter::FlateDecode);
+    }
+    stream.finish();
+
+    let info = writer.alloc();
+    let mut doc = writer.pdf.document_info(info);
+    doc.producer(TextStr("Better Cartography"));
+    if let Some(title) = &opts.title {
+        doc.title(TextStr(title));
+    }
+    doc.finish();
+    Ok(writer.pdf.finish())
+}
+
+/// The half side of a form XObject's bounding box, in its parent's points:
+/// a validated node cannot reach beyond it (ADR 0015).
+const FORM_EXTENT: f32 = carto_core::art::MAX_ART_EXTENT_PT as f32;
+
+/// An ExtGState's entries: `/ca`, `/CA` (as `f32` bits) and `/BM`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct GsKey {
+    fill_alpha: Option<u32>,
+    stroke_alpha: Option<u32>,
+    blend: Option<u8>,
+}
+
+/// The resources one content stream uses, in the order it met them.
+#[derive(Default)]
+struct Res {
+    xobjects: Vec<Ref>,
+    gstates: Vec<Ref>,
+}
+
+impl Res {
+    fn gstate(&mut self, r: Ref) -> String {
+        if !self.gstates.contains(&r) {
+            self.gstates.push(r);
+        }
+        format!("GS{}", r.get())
+    }
+
+    fn xobject(&mut self, r: Ref) -> String {
+        if !self.xobjects.contains(&r) {
+            self.xobjects.push(r);
+        }
+        format!("Fx{}", r.get())
+    }
+
+    fn write(&self, mut res: Resources<'_>) {
+        if !self.xobjects.is_empty() {
+            let mut dict = res.x_objects();
+            for r in &self.xobjects {
+                let name = format!("Fx{}", r.get());
+                dict.pair(Name(name.as_bytes()), *r);
+            }
+        }
+        if !self.gstates.is_empty() {
+            let mut dict = res.ext_g_states();
+            for r in &self.gstates {
+                let name = format!("GS{}", r.get());
+                dict.pair(Name(name.as_bytes()), *r);
+            }
+        }
+    }
+}
+
+struct Writer {
+    pdf: Pdf,
+    next: i32,
+    /// Every ExtGState written, shared by every stream that uses it.
+    gstates: BTreeMap<GsKey, Ref>,
+    compress: bool,
+}
+
+impl Writer {
+    fn alloc(&mut self) -> Ref {
+        let r = Ref::new(self.next);
+        self.next += 1;
+        r
+    }
+
+    fn encode(&self, bytes: &[u8]) -> Vec<u8> {
+        if self.compress {
+            miniz_oxide::deflate::compress_to_vec_zlib(bytes, 6)
+        } else {
+            bytes.to_vec()
+        }
+    }
+
+    /// The ExtGState of `key`, written the first time it is used.
+    fn gstate(&mut self, key: GsKey) -> Ref {
+        if let Some(r) = self.gstates.get(&key) {
+            return *r;
+        }
+        let r = self.alloc();
+        let mut gs = self.pdf.ext_graphics(r);
+        if let Some(a) = key.fill_alpha {
+            gs.non_stroking_alpha(f32::from_bits(a));
+        }
+        if let Some(a) = key.stroke_alpha {
+            gs.stroking_alpha(f32::from_bits(a));
+        }
+        if let Some(b) = key.blend {
+            gs.blend_mode(pdf_blend(BlendMode::ALL[usize::from(b)]));
+        }
+        gs.finish();
+        self.gstates.insert(key, r);
+        r
+    }
+
+    fn write_items(&mut self, items: &[Item], content: &mut Content, res: &mut Res) {
+        for item in items {
+            match item {
+                Item::Group(g) => self.write_group(g, content, res),
+                Item::Path(p) => self.write_path(p, content, res),
+                // Refused before anything is written (`unsupported`).
+                Item::Text(_) | Item::Image(_) => {}
+            }
+        }
+    }
+
+    fn write_group(&mut self, g: &Group, content: &mut Content, res: &mut Res) {
+        // Nothing is inside an empty clip; `W n` needs a path.
+        if g.clip.as_ref().is_some_and(Path::is_empty) {
+            return;
+        }
+        // The rule `raster::draw_group_with` draws a layer by.
+        if !(g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some()) {
+            if g.is_transformed() {
+                content.save_state();
+                content.transform(g.transform);
+                self.write_items(&g.items, content, res);
+                content.restore_state();
+            } else {
+                self.write_items(&g.items, content, res);
+            }
+            return;
+        }
+        let form = self.alloc();
+        let alpha = g.opacity.clamp(0.0, 1.0).to_bits();
+        let gs = self.gstate(GsKey {
+            fill_alpha: Some(alpha),
+            stroke_alpha: Some(alpha),
+            blend: Some(blend_index(g.blend)),
+        });
+        let mut inner = Content::new();
+        let mut inner_res = Res::default();
+        if g.is_transformed() {
+            inner.transform(g.transform);
+        }
+        if let Some(clip) = &g.clip {
+            path_ops(&mut inner, clip);
+            match clip.fill_rule {
+                FillRule::NonZero => inner.clip_nonzero(),
+                FillRule::EvenOdd => inner.clip_even_odd(),
+            };
+            inner.end_path();
+        }
+        self.write_items(&g.items, &mut inner, &mut inner_res);
+        let bytes = self.encode(&inner.finish());
+        let mut xobject = self.pdf.form_xobject(form, &bytes);
+        xobject.bbox(Rect::new(
+            -FORM_EXTENT,
+            -FORM_EXTENT,
+            FORM_EXTENT,
+            FORM_EXTENT,
+        ));
+        if self.compress {
+            xobject.filter(Filter::FlateDecode);
+        }
+        xobject
+            .group()
+            .transparency()
+            .isolated(true)
+            .color_space()
+            .device_rgb();
+        inner_res.write(xobject.resources());
+        xobject.finish();
+        let gs = res.gstate(gs);
+        let fx = res.xobject(form);
+        content.save_state();
+        content.set_parameters(Name(gs.as_bytes()));
+        content.x_object(Name(fx.as_bytes()));
+        content.restore_state();
+    }
+
+    fn write_path(&mut self, item: &PathItem, content: &mut Content, res: &mut Res) {
+        let fill = item.fill.as_ref();
+        let stroke = drawn(item);
+        if item.path.is_empty() || (fill.is_none() && stroke.is_none()) {
+            return;
+        }
+        content.save_state();
+        if let Some(s) = stroke {
+            stroke_state(content, s);
+        }
+        let translucent = |p: &Paint| p.color.a < 255;
+        match (fill, stroke) {
+            // `B` composites the fill and stroke as one object, which only
+            // looks as Skia's two draws do when both are opaque.
+            (Some(f), Some(s)) if !translucent(f) && !translucent(&s.paint) => {
+                set_rgb(content, f.color, true);
+                set_rgb(content, s.paint.color, false);
+                path_ops(content, &item.path);
+                match item.path.fill_rule {
+                    FillRule::NonZero => content.fill_nonzero_and_stroke(),
+                    FillRule::EvenOdd => content.fill_even_odd_and_stroke(),
+                };
+            }
+            _ => {
+                if let Some(f) = fill {
+                    self.colour(f.color, true, content, res);
+                    path_ops(content, &item.path);
+                    match item.path.fill_rule {
+                        FillRule::NonZero => content.fill_nonzero(),
+                        FillRule::EvenOdd => content.fill_even_odd(),
+                    };
+                }
+                if let Some(s) = stroke {
+                    self.colour(s.paint.color, false, content, res);
+                    path_ops(content, &item.path);
+                    content.stroke();
+                }
+            }
+        }
+        content.restore_state();
+    }
+
+    /// Set the fill (`fill`) or stroke colour, its alpha through an
+    /// ExtGState.
+    fn colour(&mut self, c: Color, fill: bool, content: &mut Content, res: &mut Res) {
+        set_rgb(content, c, fill);
+        if c.a < 255 {
+            let alpha = Some((f32::from(c.a) / 255.0).to_bits());
+            let key = if fill {
+                GsKey {
+                    fill_alpha: alpha,
+                    stroke_alpha: None,
+                    blend: None,
+                }
+            } else {
+                GsKey {
+                    fill_alpha: None,
+                    stroke_alpha: alpha,
+                    blend: None,
+                }
+            };
+            let gs = self.gstate(key);
+            let name = res.gstate(gs);
+            content.set_parameters(Name(name.as_bytes()));
+        }
+    }
+}
+
+/// The item's stroke when it draws a line ([`Stroke::is_drawn`]).
+fn drawn(item: &PathItem) -> Option<&Stroke> {
+    item.stroke.as_ref().filter(|s| s.is_drawn())
+}
+
+fn set_rgb(content: &mut Content, c: Color, fill: bool) {
+    let [r, g, b] = [c.r, c.g, c.b].map(|v| f32::from(v) / 255.0);
+    if fill {
+        content.set_fill_rgb(r, g, b);
+    } else {
+        content.set_stroke_rgb(r, g, b);
+    }
+}
+
+fn stroke_state(content: &mut Content, s: &Stroke) {
+    content.set_line_width(s.width);
+    content.set_line_cap(match s.cap {
+        LineCap::Butt => LineCapStyle::ButtCap,
+        LineCap::Round => LineCapStyle::RoundCap,
+        LineCap::Square => LineCapStyle::ProjectingSquareCap,
+    });
+    content.set_line_join(match s.join {
+        LineJoin::Miter => LineJoinStyle::MiterJoin,
+        LineJoin::Round => LineJoinStyle::RoundJoin,
+        LineJoin::Bevel => LineJoinStyle::BevelJoin,
+    });
+    // `raster` never sets one, so Skia's default 4 applies; PDF's is 10.
+    content.set_miter_limit(4.0);
+    if let Some(dash) = &s.dash
+        && dash_is_drawn(dash)
+    {
+        content.set_dash_pattern(dash.iter().copied(), 0.0);
+    }
+}
+
+/// A dash Skia draws (`PathEffect::dash`) and SVG keeps: an even number of
+/// finite, non-negative lengths that add up to more than zero. Any other
+/// dash draws a solid line. The predicate of `svg::dash_is_drawn`.
+fn dash_is_drawn(dash: &[f32]) -> bool {
+    !dash.is_empty()
+        && dash.len().is_multiple_of(2)
+        && dash.iter().all(|v| v.is_finite() && *v >= 0.0)
+        && dash.iter().sum::<f32>() > 0.0
+}
+
+/// `path` as path construction operators. A segment with no current point
+/// (before any move, or after a close) starts a new subpath at the last
+/// move's point, as Skia does.
+fn path_ops(content: &mut Content, path: &Path) {
+    let mut start = [0.0f32; 2];
+    let mut current: Option<[f32; 2]> = None;
+    for cmd in &path.commands {
+        match *cmd {
+            PathCmd::MoveTo(p) => {
+                content.move_to(p[0], p[1]);
+                start = p;
+                current = Some(p);
+            }
+            PathCmd::Close => {
+                if current.take().is_some() {
+                    content.close_path();
+                }
+            }
+            PathCmd::LineTo(p) | PathCmd::QuadTo(_, p) | PathCmd::CubicTo(_, _, p) => {
+                let p0 = current.unwrap_or_else(|| {
+                    content.move_to(start[0], start[1]);
+                    start
+                });
+                match *cmd {
+                    PathCmd::LineTo(_) => {
+                        content.line_to(p[0], p[1]);
+                    }
+                    PathCmd::QuadTo(c, _) => {
+                        // The cubic a quadratic equals: c1 = p0 + 2/3 (c − p0),
+                        // c2 = p + 2/3 (c − p).
+                        let lerp = |a: [f32; 2]| {
+                            [
+                                a[0] + 2.0 / 3.0 * (c[0] - a[0]),
+                                a[1] + 2.0 / 3.0 * (c[1] - a[1]),
+                            ]
+                        };
+                        let (c1, c2) = (lerp(p0), lerp(p));
+                        content.cubic_to(c1[0], c1[1], c2[0], c2[1], p[0], p[1]);
+                    }
+                    PathCmd::CubicTo(c1, c2, _) => {
+                        content.cubic_to(c1[0], c1[1], c2[0], c2[1], p[0], p[1]);
+                    }
+                    PathCmd::MoveTo(_) | PathCmd::Close => unreachable!("matched above"),
+                }
+                current = Some(p);
+            }
+        }
+    }
+}
+
+fn blend_index(mode: BlendMode) -> u8 {
+    BlendMode::ALL
+        .iter()
+        .position(|m| *m == mode)
+        .expect("BlendMode::ALL has every mode") as u8
+}
+
+fn pdf_blend(mode: BlendMode) -> PdfBlend {
+    match mode {
+        BlendMode::Normal => PdfBlend::Normal,
+        BlendMode::Multiply => PdfBlend::Multiply,
+        BlendMode::Screen => PdfBlend::Screen,
+        BlendMode::Overlay => PdfBlend::Overlay,
+        BlendMode::Darken => PdfBlend::Darken,
+        BlendMode::Lighten => PdfBlend::Lighten,
+        BlendMode::SoftLight => PdfBlend::SoftLight,
+        BlendMode::HardLight => PdfBlend::HardLight,
+    }
+}
+
+#[cfg(test)]
+mod tests;

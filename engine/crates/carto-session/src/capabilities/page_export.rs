@@ -1,4 +1,5 @@
-//! Page export (#840): a page's artwork to PNG or SVG at its physical size.
+//! Page export (#840): a page's artwork to PNG, SVG or PDF (#848) at its
+//! physical size.
 
 use super::prelude::*;
 
@@ -7,7 +8,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
     version: 1,
     domain: Domain::Export,
     kind: Kind::Job,
-    summary: "Export one page (its artwork, bottom first; hidden items left out) to PNG or SVG at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target. The result's warnings name what was drawn other than as asked, such as a text font that is not installed and was set in the fallback face.",
+    summary: "Export one page (its artwork, bottom first; hidden items left out) to PNG, SVG or PDF at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI; a PDF is one page in points with MediaBox/BleedBox the exported box and TrimBox the trim box, DeviceRGB, transparency groups for opacity, blend and clips; text, images, gradients and patterns are refused naming #857, #863 and #875 (a validation problem at /format with code unsupported, nothing written). A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target. The result's warnings name what was drawn other than as asked, such as a text font that is not installed and was set in the fallback face.",
     arguments: &[
         arg(
             "page_id",
@@ -24,7 +25,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
         arg(
             "format",
             ValueType::Enum {
-                values: &["png", "svg"],
+                values: &["png", "svg", "pdf"],
             },
             Unit::None,
             "Output format.",
@@ -33,7 +34,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
             "dpi",
             ValueType::Number,
             Unit::Dpi,
-            "PNG resolution, more than 0 and at most 2400; 150 by default. An SVG has none and ignores it.",
+            "PNG resolution, more than 0 and at most 2400; 150 by default. An SVG or a PDF has none and ignores it.",
         ),
         opt(
             "include_bleed",
@@ -65,6 +66,8 @@ pub(super) const ROWS: &[Capability] = &[Capability {
         "the_rectangle_exports_at_its_physical_size_and_position_at_every_dpi",
         "the_svg_is_in_points_with_a_physical_size_and_ignores_the_dpi",
         "cancel_leaves_no_file_and_an_existing_file_untouched",
+        "the_pdf_matches_the_png_export_and_has_its_boxes",
+        "a_page_with_text_refuses_pdf_and_writes_nothing",
     ],
     bindings: Bindings {
         session: &["Session.prepare_page_export", "Session.export_page"],

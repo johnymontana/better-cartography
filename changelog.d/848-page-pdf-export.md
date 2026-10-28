@@ -1,0 +1,1 @@
+- A tester can export a page as a single-page vector PDF with `carto page export --out p.pdf` (or `export.page.run` with `format: "pdf"`): MediaBox/BleedBox/TrimBox, paths, strokes, fill rules, colours with alpha and isolated transparency groups; text, images, gradients and patterns are refused naming #857, #863 and #875 (#848).

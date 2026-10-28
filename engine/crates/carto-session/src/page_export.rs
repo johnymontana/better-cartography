@@ -1,11 +1,14 @@
-//! Page export (#840): a page's artwork to PNG or SVG at its physical size.
+//! Page export (#840): a page's artwork to PNG, SVG or PDF (#848) at its
+//! physical size.
 //!
 //! [`Session::prepare_page_export`] compiles the page into the display list
 //! (`carto_render::page::compile_page`) and returns a [`PageExportJob`] that
 //! holds nothing of the session, so the app can write it off the engine lock.
 //! The job draws through the existing backends only: the tiled CPU raster
 //! and [`PngWriter`] for PNG (pHYs carries the DPI), the SVG writer for SVG
-//! (`viewBox` in points, `width`/`height` in mm or pt). It is an
+//! (`viewBox` in points, `width`/`height` in mm or pt), the PDF writer for
+//! PDF (`page_export::pdf`; what it cannot encode yet is refused before
+//! the job starts). It is an
 //! `export.page.run` job in the session's registry and publishes through
 //! the shared staged export (`map_export::StagedExport`): the file is
 //! written privately beside its destination and renamed into place only
@@ -49,15 +52,18 @@ const STRIP_BYTES: u64 = 32 << 20;
 pub enum PageExportFormat {
     Png,
     Svg,
+    Pdf,
 }
 
 impl PageExportFormat {
-    /// The format a file name's extension names (`.png`, `.svg`, any case).
+    /// The format a file name's extension names (`.png`, `.svg`, `.pdf`,
+    /// any case).
     pub fn from_path(path: &Path) -> Option<PageExportFormat> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
             "png" => Some(PageExportFormat::Png),
             "svg" => Some(PageExportFormat::Svg),
+            "pdf" => Some(PageExportFormat::Pdf),
             _ => None,
         }
     }
@@ -66,6 +72,7 @@ impl PageExportFormat {
         match self {
             PageExportFormat::Png => "png",
             PageExportFormat::Svg => "svg",
+            PageExportFormat::Pdf => "pdf",
         }
     }
 }
@@ -75,8 +82,8 @@ impl PageExportFormat {
 pub struct PageExportOptions {
     pub format: PageExportFormat,
     /// PNG pixels per inch, more than 0 and at most [`MAX_PAGE_EXPORT_DPI`];
-    /// recorded in the PNG's pHYs chunk. An SVG has no resolution and
-    /// ignores it.
+    /// recorded in the PNG's pHYs chunk. An SVG or a PDF has no
+    /// resolution and ignores it.
     pub dpi: f64,
     /// Export the media box (trim plus bleed on every side) instead of the
     /// trim box.
@@ -127,6 +134,11 @@ pub struct PageExportJob {
     agent: Option<publication::AgentExportBinding>,
     dl: DisplayList,
     page_id: PageId,
+    /// The page's name: a PDF's title.
+    page_name: String,
+    /// The page's bleed on each side, in points: a PDF's trim box is inset
+    /// by it when bleed is exported.
+    bleed_pt: f64,
     size_pt: [f64; 2],
     options: PageExportOptions,
     /// PNG only: the image in pixels.
@@ -192,6 +204,7 @@ impl Session {
                 ));
             }
             PageExportFormat::Svg => None,
+            PageExportFormat::Pdf => None,
         };
         let compile = PageCompileOptions {
             include_bleed: options.include_bleed,
@@ -212,10 +225,15 @@ impl Session {
                     ),
                 ),
             })?;
+        if options.format == PageExportFormat::Pdf {
+            pdf::refuse_unsupported(&dl)?;
+        }
         Ok(PageExportJob {
             agent: self.agent_export_binding(),
             dl,
             page_id: id,
+            page_name: page.name.clone(),
+            bleed_pt: page.bleed_pt,
             size_pt,
             options: *options,
             pixels,
@@ -244,7 +262,7 @@ impl Session {
 }
 
 impl PageExportJob {
-    /// The image size in pixels; `None` for an SVG.
+    /// The image size in pixels; `None` for an SVG or a PDF.
     pub fn pixel_size(&self) -> Option<(u32, u32)> {
         self.pixels
     }
@@ -341,9 +359,13 @@ impl PageExportJob {
                 );
                 progress(p) && !stopped()
             };
-            match self.pixels {
-                Some(size) => self.write_png(staging.main(), size, &mut step)?,
-                None => self.write_svg(staging.main(), &mut step)?,
+            match (self.options.format, self.pixels) {
+                (PageExportFormat::Png, Some(size)) => {
+                    self.write_png(staging.main(), size, &mut step)?
+                }
+                (PageExportFormat::Png, None) => unreachable!("every PNG job has its pixel size"),
+                (PageExportFormat::Svg, _) => self.write_svg(staging.main(), &mut step)?,
+                (PageExportFormat::Pdf, _) => self.write_pdf(staging.main(), &mut step)?,
             }
             let done = staging.publish_issued(stopped, |outputs, recovery, issued| {
                 publication::issue_export(
@@ -462,5 +484,6 @@ impl PageExportJob {
     }
 }
 
+mod pdf;
 #[cfg(test)]
 mod tests;
