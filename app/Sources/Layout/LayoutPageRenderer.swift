@@ -104,12 +104,28 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
 }
 
 /// The Layout canvas's Metal view: transparent, drawn on demand (no render
-/// loop), forwarding trackpad scrolls and pinches to the pasteboard.
-final class LayoutPasteboardView: MTKView {
+/// loop), forwarding trackpad scrolls and pinches to the pasteboard, and
+/// the pointer and keys that select, move and resize page items (#849).
+/// Points are in view points from the top left, y down, like the page.
+final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     /// Scroll deltas in points (natural direction already applied).
     var onPan: ((CGFloat, CGFloat) -> Void)?
     /// Magnification delta and the anchor in points from the top left.
     var onMagnify: ((CGFloat, CGPoint) -> Void)?
+    /// A press, a drag and a release; the flag is Shift.
+    var onMouseDown: ((CGPoint, Bool) -> Void)?
+    var onMouseDragged: ((CGPoint, Bool) -> Void)?
+    var onMouseUp: (() -> Void)?
+    /// An arrow key's nudge in page points; `false` when nothing moved, so
+    /// the key goes on up the responder chain.
+    var onNudge: ((Double, Double) -> Bool)?
+    /// Delete and Backspace; `false` when nothing was selected.
+    var onDelete: (() -> Bool)?
+    /// ⌘A within the page.
+    var onSelectAll: (() -> Void)?
+    /// Escape: drops a drag, else the selection; `false` when there was
+    /// neither, so the window's own Escape handling runs.
+    var onCancel: (() -> Bool)?
 
     override init(frame frameRect: CGRect, device: (any MTLDevice)?) {
         super.init(frame: frameRect, device: device)
@@ -136,8 +152,71 @@ final class LayoutPasteboardView: MTKView {
 
     override func magnify(with event: NSEvent) {
         guard event.magnification != 0 else { return }
+        onMagnify?(event.magnification, viewPoint(event))
+    }
+
+    // MARK: Selection (#849)
+
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
+
+    private func viewPoint(_ event: NSEvent) -> CGPoint {
         let point = convert(event.locationInWindow, from: nil)
-        onMagnify?(event.magnification, CGPoint(x: point.x, y: bounds.height - point.y))
+        return CGPoint(x: point.x, y: bounds.height - point.y)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        onMouseDown?(viewPoint(event), event.modifierFlags.contains(.shift))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        onMouseDragged?(viewPoint(event), event.modifierFlags.contains(.shift))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        onMouseUp?()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option])
+        guard modifiers.isEmpty else { super.keyDown(with: event); return }
+        let step = event.modifierFlags.contains(.shift) ? LayoutWorkspaceModel.largeNudgePt : 1
+        let handled: Bool
+        switch event.keyCode {
+        case 123: handled = onNudge?(-step, 0) ?? false
+        case 124: handled = onNudge?(step, 0) ?? false
+        case 125: handled = onNudge?(0, step) ?? false // down the page: y grows
+        case 126: handled = onNudge?(0, -step) ?? false
+        case 51, 117: handled = onDelete?() ?? false
+        case 53: cancelOperation(nil); return
+        default: handled = false
+        }
+        if !handled { super.keyDown(with: event) }
+    }
+
+    /// Edit › Select All (⌘A) while the page has focus.
+    override func selectAll(_ sender: Any?) { onSelectAll?() }
+
+    /// Edit › Delete while the page has focus.
+    @objc func delete(_ sender: Any?) { _ = onDelete?() }
+
+    /// Whether Edit › Delete has something to delete; set by the canvas.
+    var hasSelection: (() -> Bool)?
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(delete(_:)): hasSelection?() ?? false
+        case #selector(selectAll(_:)): onSelectAll != nil
+        default: true
+        }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if onCancel?() == true { return }
+        // Nothing of the page's to cancel: the window's Escape (dismissing
+        // an overlay or a card) runs as it does elsewhere.
+        window?.windowController?.cancelOperation(sender)
     }
 }
 
@@ -156,6 +235,14 @@ struct LayoutPageArtworkView: NSViewRepresentable {
         renderer.requestDisplay = { [weak view] in view?.needsDisplay = true }
         view.onPan = { [weak model] dx, dy in model?.pan(dx: Double(dx), dy: Double(dy)) }
         view.onMagnify = { [weak model] delta, point in model?.magnify(by: Double(delta), at: point) }
+        view.onMouseDown = { [weak model] point, shift in model?.beginDrag(at: point, extend: shift) }
+        view.onMouseDragged = { [weak model] point, shift in model?.updateDrag(to: point, constrained: shift) }
+        view.onMouseUp = { [weak model] in model?.commitDrag() }
+        view.onNudge = { [weak model] dx, dy in model?.nudge(dx: dx, dy: dy) ?? false }
+        view.onDelete = { [weak model] in model?.deleteSelection() ?? false }
+        view.onSelectAll = { [weak model] in model?.selectAll() }
+        view.onCancel = { [weak model] in model?.cancelSelectionOrDrag() ?? false }
+        view.hasSelection = { [weak model] in model.map { !$0.selection.isEmpty } ?? false }
         renderer.request = request
         return view
     }

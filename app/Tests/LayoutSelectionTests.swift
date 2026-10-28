@@ -1,0 +1,372 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import Foundation
+import Testing
+
+/// Selecting, moving and resizing page items (#849): the engine's hit test
+/// targets, a gesture previews and commits one `art_transform` when the
+/// button comes up, Escape sends nothing, nudges and Delete are one undo
+/// step each, and the selection reaches the engine as host context.
+@MainActor @Suite(.serialized)
+struct LayoutSelectionTests {
+    private let mm = LayoutUnits.pointsPerMillimetre
+
+    private struct Fixture {
+        let document: MapDocument
+        let model: LayoutWorkspaceModel
+        let manager: UndoManager
+        let page: LayoutPageSummary
+        let geometry: LayoutPageGeometry
+    }
+
+    private func json(_ object: [String: Any]) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        return try #require(String(data: data, encoding: .utf8))
+    }
+
+    /// An A4 page at 100 % in a 900 × 1000 pt canvas; each edit its own
+    /// undo group, as each event is in the app.
+    private func fixture(_ name: String) throws -> Fixture {
+        let document = MapDocument()
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        let defaults = try #require(UserDefaults(suiteName: "849-\(name)-\(UUID().uuidString)"))
+        let model = LayoutWorkspaceModel(document: document, defaults: defaults)
+        model.canvasSize = CGSize(width: 900, height: 1000)
+        manager.beginUndoGrouping()
+        let page = try #require(model.addPage(.a4, landscape: false))
+        manager.endUndoGrouping()
+        model.pasteboard = LayoutPasteboard(zoom: 1)
+        let geometry = try #require(model.pageGeometry)
+        return Fixture(document: document, model: model, manager: manager, page: page, geometry: geometry)
+    }
+
+    /// Run `body` as one undo group, as one event is in the app.
+    private func step<T>(_ f: Fixture, _ body: () throws -> T) rethrows -> T {
+        f.manager.beginUndoGrouping()
+        defer { f.manager.endUndoGrouping() }
+        return try body()
+    }
+
+    /// A named rectangle at `at` (page points), `size` points large.
+    @discardableResult
+    private func rect(_ f: Fixture, _ name: String, at: [Double], size: [Double]) throws -> String {
+        let spec = try json(["name": name, "at_pt": at, "size_pt": size, "fill": "#8e8e93"])
+        var id: String?
+        step(f) {
+            #expect(f.document.performEngineEdit("Add Rectangle") { engine in
+                let record = try engine.artAddRect(pageId: f.page.id, specJson: spec)
+                id = (try JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any])
+                    .flatMap { $0["node"] as? [String: Any] }?["id"] as? String
+                return true
+            })
+        }
+        return try #require(id)
+    }
+
+    private func item(_ f: Fixture, _ id: String) throws -> LayoutArtItem {
+        try JSONDecoder().decode(LayoutArtItem.self, from: Data(try f.document.engine.artGet(artId: id).utf8))
+    }
+
+    private func view(_ f: Fixture, _ x: Double, _ y: Double) -> CGPoint {
+        f.geometry.viewPoint(CGPoint(x: x, y: y))
+    }
+
+    /// A pointer gesture from page point `from` to `to`, in steps.
+    private func drag(_ f: Fixture, from: CGPoint, to: CGPoint, shift: Bool = false, commit: Bool = true) {
+        // Shift is held from the press, as a person holds it.
+        f.model.beginDrag(at: f.geometry.viewPoint(from), extend: shift)
+        for t in [0.25, 0.5, 0.75, 1.0] {
+            let p = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
+            f.model.updateDrag(to: f.geometry.viewPoint(p), constrained: shift)
+        }
+        if commit { step(f) { _ = f.model.commitDrag() } }
+    }
+
+    // MARK: Selection
+
+    @Test func aClickSelectsTheTopmostItemAndShiftTogglesIt() throws {
+        let f = try fixture("click")
+        defer { f.document.close() }
+        let a = try rect(f, "Lower", at: [100, 100], size: [100, 60])
+        let b = try rect(f, "Upper", at: [150, 120], size: [100, 60])
+        let revision = f.document.engine.revision()
+
+        // The overlap hits the upper item (the engine's topmost-first order).
+        f.model.select(at: CGPoint(x: 160, y: 130), extend: false)
+        #expect(f.document.state.selectedArtIDs == [b])
+        f.model.select(at: CGPoint(x: 110, y: 110), extend: false)
+        #expect(f.document.state.selectedArtIDs == [a])
+        f.model.select(at: CGPoint(x: 240, y: 170), extend: true)
+        #expect(f.document.state.selectedArtIDs == [a, b])
+        // The union of the records' bounds: mixed-selection bounds.
+        #expect(f.model.selection.bounds == CGRect(x: 100, y: 100, width: 150, height: 80))
+        f.model.select(at: CGPoint(x: 110, y: 110), extend: true)
+        #expect(f.document.state.selectedArtIDs == [b])
+        // Shift over nothing keeps the selection; a plain click clears it.
+        f.model.select(at: CGPoint(x: 500, y: 700), extend: true)
+        #expect(f.document.state.selectedArtIDs == [b])
+        f.model.select(at: CGPoint(x: 500, y: 700), extend: false)
+        #expect(f.document.state.selectedArtIDs.isEmpty)
+        #expect(f.document.engine.revision() == revision, "selection edits nothing")
+
+        // Pressed and released without moving on an item of a multiple
+        // selection: just it is selected, and nothing is sent.
+        f.document.state.selectedArtIDs = [a, b]
+        drag(f, from: CGPoint(x: 110, y: 110), to: CGPoint(x: 110.5, y: 110))
+        #expect(f.document.state.selectedArtIDs == [a])
+        #expect(f.document.engine.revision() == revision)
+    }
+
+    @Test func theMarqueeTakesTheShownUnlockedItemsItMeets() throws {
+        let f = try fixture("marquee")
+        defer { f.document.close() }
+        let a = try rect(f, "A", at: [50, 50], size: [40, 40])
+        let b = try rect(f, "B", at: [150, 50], size: [40, 40])
+        let locked = try rect(f, "Locked", at: [100, 60], size: [20, 20])
+        _ = try rect(f, "Far", at: [400, 600], size: [40, 40])
+        step(f) { #expect(f.document.performEngineEdit("Lock") { try $0.artSetLocked(artId: locked, locked: true) }) }
+
+        // From the paper left of A to inside B: A, B (touched), not the
+        // locked one between them, nor the far one.
+        drag(f, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 155, y: 70))
+        #expect(Set(f.document.state.selectedArtIDs) == [a, b])
+        #expect(f.model.drag == nil)
+
+        let rects = [LayoutArtItem(id: "x", name: "Rule", boundsPt: [0, 10, 100, 10])]
+        #expect(LayoutPageSelection.marquee(CGRect(x: 40, y: 0, width: 5, height: 20), items: rects) == ["x"],
+                "a box with no height is met at its edge")
+    }
+
+    @Test func selectAllSkipsHiddenAndLockedItems() throws {
+        let f = try fixture("all")
+        defer { f.document.close() }
+        let shown = try rect(f, "Shown", at: [10, 10], size: [20, 20])
+        let hidden = try rect(f, "Hidden", at: [40, 10], size: [20, 20])
+        let locked = try rect(f, "Locked", at: [70, 10], size: [20, 20])
+        step(f) { #expect(f.document.performEngineEdit("Hide") { try $0.artSet(artId: hidden, patchJson: #"{"visible":false}"#) }) }
+        step(f) { #expect(f.document.performEngineEdit("Lock") { try $0.artSetLocked(artId: locked, locked: true) }) }
+        f.model.selectAll()
+        #expect(f.document.state.selectedArtIDs == [shown])
+        // ⌘A on the focused page view does the same, through the menu's
+        // `selectAll:` action and the responder chain.
+        f.model.deselectAll()
+        let view = LayoutPasteboardView(frame: CGRect(x: 0, y: 0, width: 10, height: 10), device: nil)
+        view.onSelectAll = { f.model.selectAll() }
+        #expect(NSApplication.shared.sendAction(#selector(NSResponder.selectAll(_:)), to: view, from: nil))
+        #expect(f.document.state.selectedArtIDs == [shown])
+    }
+
+    // MARK: Move and resize
+
+    @Test func aDragIsOneUndoStepSentOnlyWhenTheButtonComesUp() throws {
+        let f = try fixture("drag")
+        defer { f.document.close() }
+        let id = try rect(f, "Box", at: [100, 100], size: [50, 30])
+        let before = try item(f, id)
+        let revision = f.document.engine.revision()
+
+        // 10 mm across, in steps: nothing reaches the engine until mouse-up.
+        f.model.beginDrag(at: view(f, 120, 110), extend: false)
+        #expect(f.document.state.selectedArtIDs == [id], "pressing an item selects it")
+        for x in stride(from: 121.0, through: 120 + 10 * mm, by: 3) {
+            f.model.updateDrag(to: view(f, x, 110), constrained: false)
+            #expect(f.document.engine.revision() == revision)
+        }
+        f.model.updateDrag(to: view(f, 120 + 10 * mm, 110), constrained: false)
+        let preview = try #require(f.model.selectionDrawing(f.geometry).preview)
+        #expect(abs(Double(preview.minX) - Double(f.geometry.viewPoint(CGPoint(x: 100 + 10 * mm, y: 0)).x)) < 1e-6)
+        #expect(try item(f, id) == before, "the preview is the overlay's only")
+        step(f) { #expect(f.model.commitDrag()) }
+        #expect(f.document.engine.revision() == revision + 1, "one engine edit")
+        #expect(f.manager.undoActionName == "Move Artwork")
+        let moved = try item(f, id)
+        #expect(abs(moved.transform[4] - (before.transform[4] + 10 * mm)) < 1e-9)
+        #expect(moved.transform[5] == before.transform[5])
+
+        // One undo puts it back.
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        #expect(try item(f, id) == before)
+
+        // The same move as `carto art move <id> --by 10mm,0` sends gives
+        // the same transform.
+        let request = try json(["art_ids": [id], "op": ["type": "move", "dx_pt": 10 * mm, "dy_pt": 0]])
+        step(f) { #expect(f.document.performEngineEdit("Move") { _ = try $0.artTransform(requestJson: request); return true }) }
+        let again = try item(f, id).transform
+        #expect(zip(again, moved.transform).allSatisfy { abs($0 - $1) < 1e-9 }, "\(again) vs \(moved.transform)")
+    }
+
+    @Test func escapeMidDragSendsNothingAndLeavesNoUndoStep() throws {
+        let f = try fixture("escape")
+        defer { f.document.close() }
+        let id = try rect(f, "Box", at: [100, 100], size: [50, 30])
+        f.document.state.selectedArtIDs = [id]
+        let before = try f.document.engine.artGet(artId: id)
+        let revision = f.document.engine.revision()
+        let undoName = f.manager.undoActionName
+
+        // Mid-move.
+        drag(f, from: CGPoint(x: 110, y: 110), to: CGPoint(x: 200, y: 160), commit: false)
+        #expect(f.model.selectionDrawing(f.geometry).preview != nil)
+        #expect(f.model.cancelSelectionOrDrag())
+        #expect(f.model.drag == nil && f.model.selectionDrawing(f.geometry).preview == nil)
+        #expect(f.document.state.selectedArtIDs == [id], "Escape mid-drag keeps the selection")
+        // Mid-resize, on the bottom-right handle.
+        drag(f, from: CGPoint(x: 150, y: 130), to: CGPoint(x: 260, y: 200), shift: true, commit: false)
+        guard case .resize(.bottomRight) = f.model.drag?.kind else {
+            Issue.record("the handle press did not start a resize"); return
+        }
+        // Escape reaches the model from the focused view.
+        let view = LayoutPasteboardView(frame: CGRect(x: 0, y: 0, width: 10, height: 10), device: nil)
+        view.onCancel = { f.model.cancelSelectionOrDrag() }
+        view.cancelOperation(nil)
+        #expect(f.model.drag == nil)
+        // The button coming up after Escape sends nothing. (No undo group
+        // is open: an engine edit here would raise, as an undo registration
+        // outside a group does with `groupsByEvent` off.)
+        #expect(f.model.commitDrag())
+        #expect(try f.document.engine.artGet(artId: id) == before)
+        #expect(f.document.engine.revision() == revision)
+        #expect(f.manager.undoActionName == undoName)
+
+        // Escape when idle deselects.
+        view.cancelOperation(nil)
+        #expect(f.document.state.selectedArtIDs.isEmpty)
+    }
+
+    @Test func shiftDraggingAHandleKeepsTheAspectRatio() throws {
+        let f = try fixture("aspect")
+        defer { f.document.close() }
+        let id = try rect(f, "Box", at: [100, 100], size: [80, 30])
+        f.document.state.selectedArtIDs = [id]
+        let revision = f.document.engine.revision()
+        // The bottom-right handle, pulled further across than down.
+        drag(f, from: CGPoint(x: 180, y: 130), to: CGPoint(x: 260, y: 140), shift: true)
+        #expect(f.document.engine.revision() == revision + 1)
+        #expect(f.manager.undoActionName == "Resize Artwork")
+        let b = try item(f, id).boundsPt
+        let (w, h) = (b[2] - b[0], b[3] - b[1])
+        #expect(abs(w - 160) < 0.01 && abs(h - 60) < 0.01, "\(w) × \(h)")
+        #expect(abs(w / h - 80.0 / 30.0) * h < 0.01)
+        // The opposite handle stayed where it was.
+        #expect(abs(b[0] - 100) < 0.01 && abs(b[1] - 100) < 0.01)
+
+        // Without Shift an edge handle scales its own axis; pulled past
+        // the opposite edge, the factor is clamped, never 0 or negative.
+        f.manager.undo(); f.document.consumeNativeHistory()
+        drag(f, from: CGPoint(x: 180, y: 115), to: CGPoint(x: 20, y: 115))
+        let clamped = try item(f, id).boundsPt
+        #expect(abs(clamped[0] - 100) < 0.01 && clamped[2] - clamped[0] >= LayoutDrag.minimumSizePt - 1e-9)
+        #expect(abs((clamped[3] - clamped[1]) - 30) < 0.01, "the other axis is untouched")
+        let t = try item(f, id).transform
+        #expect(t[0] > 0 && t[3] > 0)
+    }
+
+    // MARK: Keyboard
+
+    @Test func nudgesAreOneStepEachAndTotalAsTheCLIMoves() throws {
+        let f = try fixture("nudge")
+        defer { f.document.close() }
+        let id = try rect(f, "Box", at: [100, 100], size: [50, 30])
+        let before = try item(f, id)
+        #expect(!f.model.nudge(dx: 1, dy: 0), "nothing selected")
+        f.document.state.selectedArtIDs = [id]
+        let revision = f.document.engine.revision()
+        // Ten Shift-→ from the focused view: 100 pt (`art move --by 100pt,0`).
+        let view = LayoutPasteboardView(frame: CGRect(x: 0, y: 0, width: 10, height: 10), device: nil)
+        view.onNudge = { dx, dy in f.model.nudge(dx: dx, dy: dy) }
+        let shiftRight = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0, windowNumber: 0,
+            context: nil, characters: "\u{F703}", charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124))
+        for _ in 0..<10 { step(f) { view.keyDown(with: shiftRight) } }
+        #expect(f.document.engine.revision() == revision + 10, "one step per nudge")
+        #expect(abs(try item(f, id).transform[4] - (before.transform[4] + 100)) < 1e-9)
+        // ↑ by 1 pt moves up the page (y down).
+        step(f) { #expect(f.model.nudge(dx: 0, dy: -1)) }
+        #expect(abs(try item(f, id).transform[5] - (before.transform[5] - 1)) < 1e-9)
+        f.manager.undo(); f.document.consumeNativeHistory()
+        #expect(abs(try item(f, id).transform[5] - before.transform[5]) < 1e-9)
+        #expect(abs(try item(f, id).transform[4] - (before.transform[4] + 100)) < 1e-9, "one undo is one nudge")
+    }
+
+    @Test func deleteRemovesTheSelectionAsOneStep() throws {
+        let f = try fixture("delete")
+        defer { f.document.close() }
+        let a = try rect(f, "A", at: [10, 10], size: [20, 20])
+        let b = try rect(f, "B", at: [40, 10], size: [20, 20])
+        let c = try rect(f, "C", at: [70, 10], size: [20, 20])
+        f.document.state.selectedArtIDs = [a, b]
+        let revision = f.document.engine.revision()
+        step(f) { #expect(f.model.deleteSelection()) }
+        #expect(f.document.engine.revision() == revision + 1)
+        #expect(f.manager.undoActionName == "Delete Artwork")
+        #expect(f.model.pageItems.map(\.id) == [c])
+        #expect(f.document.state.selectedArtIDs.isEmpty)
+        f.manager.undo(); f.document.consumeNativeHistory()
+        #expect(f.model.pageItems.map(\.id) == [a, b, c])
+        // A redo removes them again and the document prunes a selection
+        // that named them.
+        f.document.state.selectedArtIDs = [a, c]
+        f.manager.redo(); f.document.consumeNativeHistory()
+        #expect(f.document.state.selectedArtIDs == [c])
+    }
+
+    // MARK: Release availability (D-7)
+
+    @Test func releaseBuildsOfferTheLayoutUnlessTurnedOff() throws {
+        let defaults = try #require(UserDefaults(suiteName: "849-d7-\(UUID().uuidString)"))
+        #expect(LayoutWorkspacePreference.storedValue(defaults), "an absent key is on")
+        defaults.set(false, forKey: LayoutWorkspacePreference.key)
+        #expect(!LayoutWorkspacePreference.storedValue(defaults), "the Settings switch still turns it off")
+        defaults.set(true, forKey: LayoutWorkspacePreference.key)
+        #expect(LayoutWorkspacePreference.storedValue(defaults))
+    }
+
+    // MARK: Host context and accessibility
+
+    @Test func thePushedPayloadCarriesSelectedArtIDs() async throws {
+        let f = try fixture("context")
+        defer { f.document.close() }
+        let a = try rect(f, "Panel", at: [10, 10], size: [20, 20])
+        let state = f.document.state
+        state.selectedArtIDs = [a]
+        let engine = f.document.engine
+        let payload = HostContextSync.payload(state: state, engine: engine)
+        #expect(payload.selectedArtIDs == [a])
+        let object = try #require(JSONSerialization.jsonObject(with: Data(try payload.json().utf8)) as? [String: Any])
+        #expect(object["selected_art_ids"] as? [String] == [a])
+        #expect(payload.withoutSelection().selectedArtIDs.isEmpty)
+
+        let sync = HostContextSync(state: state, engine: engine)
+        #expect(try await sync.push(payload))
+        let stored = try #require(engine.hostContextJson())
+        #expect(try JSONDecoder().decode(HostContextPayload.self, from: Data(stored.utf8)) == payload)
+        let card = try #require(JSONSerialization.jsonObject(with: Data(engine.projectCardJson(maxChars: 4000).utf8)) as? [String: Any])
+        #expect((card["text"] as? String)?.contains("art: Panel (\(a))") == true)
+
+        // An empty selection is not written, and reads back as none.
+        state.selectedArtIDs = []
+        let none = HostContextSync.payload(state: state, engine: engine)
+        #expect(try await sync.push(none))
+        let back = try JSONDecoder().decode(HostContextPayload.self, from: Data(try #require(engine.hostContextJson()).utf8))
+        #expect(back.selectedArtIDs.isEmpty && back == none)
+    }
+
+    @Test func theSelectionIsSpokenInTheDisplayUnitAndPrunedOnPageSwitch() throws {
+        let f = try fixture("spoken")
+        defer { f.document.close() }
+        let a = try rect(f, "Title block", at: [20 * mm, 30 * mm], size: [50 * mm, 30 * mm])
+        f.document.state.selectedArtIDs = [a]
+        #expect(f.model.selection.spokenSummary(unit: .millimetres) == "Title block selected, x 20, y 30, 50 × 30 mm")
+        let handles = f.model.selectionDrawing(f.geometry).handles
+        #expect(handles.count == 8)
+        #expect(LayoutHandle.allCases.map(\.title).first == "top left")
+
+        // Another page: the selection was of the first one.
+        step(f) { _ = f.model.addPage(.a5, landscape: false) }
+        #expect(f.document.state.selectedArtIDs.isEmpty)
+        #expect(f.model.selection.isEmpty)
+    }
+}

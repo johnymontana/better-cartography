@@ -47,6 +47,9 @@ struct HostContextPayload: Codable, Equatable, Sendable {
     let selectedLayerIDs: [String]
     let selectedFeatureIDs: [FeatureRef]
     let selectedLabelIDs: [FeatureRef]
+    /// The page items selected on the Layout canvas (#849); the engine
+    /// reads an absent key as none.
+    let selectedArtIDs: [String]
     let viewExtent: Extent
     /// `[width, height]` in points.
     let canvasSize: [UInt32]
@@ -57,6 +60,7 @@ struct HostContextPayload: Codable, Equatable, Sendable {
         case selectedLayerIDs = "selected_layer_ids"
         case selectedFeatureIDs = "selected_feature_ids"
         case selectedLabelIDs = "selected_label_ids"
+        case selectedArtIDs = "selected_art_ids"
         case viewExtent = "view_extent"
         case canvasSize = "canvas_size"
     }
@@ -66,8 +70,33 @@ struct HostContextPayload: Codable, Equatable, Sendable {
     /// actual selection.
     func withoutSelection() -> HostContextPayload {
         HostContextPayload(documentID: documentID, revision: revision, selectedLayerIDs: [],
-                           selectedFeatureIDs: [], selectedLabelIDs: [],
+                           selectedFeatureIDs: [], selectedLabelIDs: [], selectedArtIDs: [],
                            viewExtent: viewExtent, canvasSize: canvasSize)
+    }
+
+    init(documentID: String, revision: UInt64, selectedLayerIDs: [String], selectedFeatureIDs: [FeatureRef],
+         selectedLabelIDs: [FeatureRef], selectedArtIDs: [String], viewExtent: Extent, canvasSize: [UInt32]) {
+        self.documentID = documentID
+        self.revision = revision
+        self.selectedLayerIDs = selectedLayerIDs
+        self.selectedFeatureIDs = selectedFeatureIDs
+        self.selectedLabelIDs = selectedLabelIDs
+        self.selectedArtIDs = selectedArtIDs
+        self.viewExtent = viewExtent
+        self.canvasSize = canvasSize
+    }
+
+    /// The engine writes `selected_art_ids` only when it is not empty.
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        documentID = try c.decode(String.self, forKey: .documentID)
+        revision = try c.decode(UInt64.self, forKey: .revision)
+        selectedLayerIDs = try c.decode([String].self, forKey: .selectedLayerIDs)
+        selectedFeatureIDs = try c.decode([FeatureRef].self, forKey: .selectedFeatureIDs)
+        selectedLabelIDs = try c.decode([FeatureRef].self, forKey: .selectedLabelIDs)
+        selectedArtIDs = try c.decodeIfPresent([String].self, forKey: .selectedArtIDs) ?? []
+        viewExtent = try c.decode(Extent.self, forKey: .viewExtent)
+        canvasSize = try c.decode([UInt32].self, forKey: .canvasSize)
     }
 
     func json() throws -> String {
@@ -133,6 +162,7 @@ final class HostContextSync {
             selectedLayerIDs: state.selectedLayerIDs.sorted(),
             selectedFeatureIDs: features,
             selectedLabelIDs: labels,
+            selectedArtIDs: state.selectedArtIDs,
             viewExtent: .init(minX: extent.minX, minY: extent.minY, maxX: extent.maxX, maxY: extent.maxY),
             canvasSize: [UInt32(clamping: Int(state.canvasSize.width.rounded())),
                          UInt32(clamping: Int(state.canvasSize.height.rounded()))])
