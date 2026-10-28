@@ -1,9 +1,9 @@
 //! `carto page add|list|set` (#837): the pages of a package, through
 //! `Session::add_page`, `page_list` and `set_page`; `carto page export`
-//! (#840) writes one to PNG or SVG through `Session::export_page`. Lengths are
-//! `<number>(mm|in|pt)`, a bare number meaning points; `--json` prints the
-//! engine's JSON exactly (`PageSummary`, as `Engine.page_*` and the `page.*`
-//! rows return it).
+//! (#840, #848) writes one to PNG, SVG or PDF through `Session::export_page`.
+//! Lengths are `<number>(mm|in|pt)`, a bare number meaning points; `--json`
+//! prints the engine's JSON exactly (`PageSummary`, as `Engine.page_*` and
+//! the `page.*` rows return it).
 
 use std::path::PathBuf;
 
@@ -70,12 +70,15 @@ pub(crate) enum PageAction {
         #[arg(long, value_parser = parse_length)]
         bleed: Option<f64>,
     },
-    /// Export a page's artwork to PNG or SVG (by `--out`'s extension) at its
-    /// physical size, as an `export.page.run` job: a PNG of
-    /// round(size × dpi / 72) pixels with the DPI in pHYs, or an SVG whose
-    /// viewBox is in points and whose width and height are in mm (or pt).
-    /// Prints `wrote <path> (<W>×<H> px at <dpi> dpi, <w>×<h> mm)`, or
-    /// `(<w>×<h> mm)` for an SVG, then `warning: <text>` on stderr for
+    /// Export a page's artwork to PNG, SVG or PDF (by `--out`'s extension)
+    /// at its physical size, as an `export.page.run` job: a PNG of
+    /// round(size × dpi / 72) pixels with the DPI in pHYs, an SVG whose
+    /// viewBox is in points and whose width and height are in mm (or pt),
+    /// or a one-page vector PDF in points with MediaBox, BleedBox and
+    /// TrimBox (text, images, gradients and patterns are refused, naming
+    /// the slice that adds them). Prints
+    /// `wrote <path> (<W>×<H> px at <dpi> dpi, <w>×<h> mm)`, or
+    /// `(<w>×<h> mm)` for an SVG or a PDF, then `warning: <text>` on stderr for
     /// each thing drawn other than as asked (a font that is not installed,
     /// set in the fallback face). Nothing is written when it fails.
     Export {
@@ -83,11 +86,11 @@ pub(crate) enum PageAction {
         /// A 1-based page number or a page id.
         #[arg(long)]
         page: String,
-        /// The file to write: `.png` or `.svg`.
+        /// The file to write: `.png`, `.svg` or `.pdf`.
         #[arg(long, short)]
         out: PathBuf,
         /// PNG resolution in dots per inch (150 by default; 150, 300 and
-        /// 600 are the usual ones). An SVG has none.
+        /// 600 are the usual ones). An SVG or a PDF has none.
         #[arg(long)]
         dpi: Option<f64>,
         /// Export the media box: the trim box grown by the page's bleed.
@@ -336,10 +339,10 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
             json,
         } => {
             let Some(format) = PageExportFormat::from_path(&out) else {
-                bail!("--out {} must end in .png or .svg", out.display());
+                bail!("--out {} must end in .png, .svg or .pdf", out.display());
             };
-            if format == PageExportFormat::Svg && dpi.is_some() {
-                bail!("--dpi applies to a PNG; an SVG has its physical size without one");
+            if format != PageExportFormat::Png && dpi.is_some() {
+                bail!("--dpi applies to a PNG; an SVG or a PDF has its physical size without one");
             }
             let s = open_cli_session(&package)?;
             crate::jobs::print_events(&s, events);

@@ -14,6 +14,7 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let format = match a.str("format")?.as_str() {
         "png" => PageExportFormat::Png,
         "svg" => PageExportFormat::Svg,
+        "pdf" => PageExportFormat::Pdf,
         _ => unreachable!("schema checked"),
     };
     let dpi = a.opt_f64("dpi")?;
@@ -27,7 +28,7 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
             "choose an absolute output file path".into(),
         ));
     }
-    if format == PageExportFormat::Png && unit.is_some() {
+    if format != PageExportFormat::Svg && unit.is_some() {
         return Err(a.refuse(
             "size_attribute_unit",
             "format",

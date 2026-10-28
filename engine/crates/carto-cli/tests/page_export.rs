@@ -2,7 +2,9 @@
 //! exported with `carto page export` at 72, 150 and 300 dpi is the same
 //! physical size (pHYs) and the rectangle is in the same place; the SVG is
 //! in mm with a viewBox in points; a page that does not exist fails and
-//! writes nothing.
+//! writes nothing. #848: the same page as a PDF passes `qpdf --check`, has
+//! its boxes and rasterizes as the PNG does; a page with text refuses PDF
+//! naming #857 and writes nothing.
 use std::path::Path;
 use std::process::Command;
 
@@ -139,8 +141,8 @@ fn a_page_exports_from_the_cli_at_its_physical_size() {
     for (args, words) in [
         (vec!["--page", "2", "-o", "x.png"], "there is no page 2"),
         (
-            vec!["--page", "1", "-o", "x.pdf"],
-            "must end in .png or .svg",
+            vec!["--page", "1", "-o", "x.gif"],
+            "must end in .png, .svg or .pdf",
         ),
         (
             vec!["--page", "1", "-o", "x.svg", "--dpi", "300"],
@@ -170,4 +172,149 @@ fn a_page_exports_from_the_cli_at_its_physical_size() {
         assert!(stderr.contains(words), "{full:?}: {stderr}");
     }
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), before);
+}
+
+/// Whether `tool --version`-style `arg` runs.
+fn has(tool: &str, arg: &str) -> bool {
+    Command::new(tool).arg(arg).output().is_ok()
+}
+
+#[test]
+fn a_page_exports_as_pdf_from_the_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("a.bcarto");
+    let p = path(&package);
+    carto(&["new", p]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    carto(&[
+        "art",
+        "add",
+        p,
+        "rect",
+        "--page",
+        "1",
+        "--at",
+        "20mm,20mm",
+        "--size",
+        "50mm,30mm",
+        "--fill",
+        "#c33",
+    ]);
+    let pdf = dir.path().join("p.pdf");
+    let lines = carto(&["page", "export", p, "--page", "1", "--out", path(&pdf)]);
+    assert_eq!(lines, [format!("wrote {} (210×297 mm)", pdf.display())]);
+    let bytes = std::fs::read(&pdf).unwrap();
+    assert!(bytes.starts_with(b"%PDF-1.7"));
+    let json = carto(&[
+        "page",
+        "export",
+        p,
+        "--page",
+        "1",
+        "-o",
+        path(&pdf),
+        "--json",
+    ]);
+    let done: serde_json::Value = serde_json::from_str(&json[0]).unwrap();
+    assert_eq!(done["format"], "pdf");
+    assert!(done["dpi"].is_null() && done["width_px"].is_null());
+
+    if has("qpdf", "--version") && has("pdfinfo", "-v") && has("pdftoppm", "-v") {
+        let check = Command::new("qpdf")
+            .arg("--check")
+            .arg(&pdf)
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "{}",
+            String::from_utf8_lossy(&check.stdout)
+        );
+        let info = Command::new("pdfinfo")
+            .arg("-box")
+            .arg(&pdf)
+            .output()
+            .unwrap();
+        let info = String::from_utf8(info.stdout).unwrap();
+        assert!(
+            info.lines()
+                .any(|l| l.split_whitespace().collect::<Vec<_>>()
+                    == ["MediaBox:", "0.00", "0.00", "595.28", "841.89"]),
+            "{info}"
+        );
+        // Poppler at the PNG's 150 dpi size, against the PNG export.
+        let png = dir.path().join("p.png");
+        carto(&[
+            "page",
+            "export",
+            p,
+            "--page",
+            "1",
+            "--out",
+            path(&png),
+            "--dpi",
+            "150",
+        ]);
+        let raster = dir.path().join("poppler");
+        let status = Command::new("pdftoppm")
+            .args([
+                "-png",
+                "-singlefile",
+                "-scale-to-x",
+                "1240",
+                "-scale-to-y",
+                "1754",
+            ])
+            .arg(&pdf)
+            .arg(&raster)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let reference = carto_testkit::golden::read_png(&png).unwrap();
+        let actual = carto_testkit::golden::read_png(&raster.with_extension("png")).unwrap();
+        assert_ne!(reference.rgba, actual.rgba, "two renderers, two rasters");
+        let score = carto_testkit::golden::dssim(&reference.rgba, &actual.rgba, 1240, 1754);
+        eprintln!("pdftoppm vs PNG at 150 dpi: DSSIM {score:e}");
+        assert!(score <= carto_testkit::golden::THRESHOLD, "DSSIM {score}");
+    } else {
+        eprintln!("skipped a_page_exports_as_pdf_from_the_cli: no poppler/qpdf");
+    }
+
+    // Text is refused, naming its slice, and nothing is written.
+    carto(&[
+        "art",
+        "add",
+        p,
+        "text",
+        "--page",
+        "1",
+        "--at",
+        "30mm,25mm",
+        "--text",
+        "Larkspur Range",
+        "--font",
+        "Georgia",
+        "--size",
+        "48pt",
+    ]);
+    let refused = dir.path().join("t.pdf");
+    let output = run(&["page", "export", p, "--page", "1", "--out", path(&refused)]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("text in PDF arrives with #857"), "{stderr}");
+    assert!(!refused.exists());
+    let output = run(&[
+        "page",
+        "export",
+        p,
+        "--page",
+        "1",
+        "--out",
+        path(&refused),
+        "--dpi",
+        "300",
+    ]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--dpi applies to a PNG"));
+    assert!(!refused.exists());
 }

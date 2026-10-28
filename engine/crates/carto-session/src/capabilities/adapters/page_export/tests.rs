@@ -55,7 +55,7 @@ fn successful(outcome: Outcome) -> Value {
 fn export_page_run_matches_session_and_reads_every_argument() {
     let (mut s, page) = session();
     let dir = tempfile::tempdir().unwrap();
-    for (format, unit) in [("png", None), ("svg", Some("pt"))] {
+    for (format, unit) in [("png", None), ("svg", Some("pt")), ("pdf", None)] {
         let invoked = dir.path().join(format!("invoked.{format}"));
         let mut args = json!({
             "page_id": page,
@@ -167,11 +167,55 @@ fn export_page_run_refuses_a_missing_page_and_bad_arguments() {
     assert_eq!(
         problem(call(
             &mut s,
-            json!({"page_id": page, "path": path.to_str().unwrap(), "format": "pdf"})
+            json!({"page_id": page, "path": path.to_str().unwrap(), "format": "gif"})
         ))
         .0,
         "/format"
     );
+    let pdf = dir.path().join("p.pdf");
+    assert_eq!(
+        problem(call(
+            &mut s,
+            json!({"page_id": page, "path": pdf.to_str().unwrap(), "format": "pdf",
+                   "size_attribute_unit": "pt"})
+        )),
+        ("/size_attribute_unit".into(), "format".into())
+    );
+    // A page with text: refused before any job, naming #857.
+    s.add_text(
+        &page,
+        crate::TextSpec {
+            name: Some("Title".into()),
+            at_pt: [30.0 * PT_PER_MM, 25.0 * PT_PER_MM],
+            content: "Larkspur Range".into(),
+            font: carto_core::art::FontSpec::new("Georgia", 48.0),
+            align: None,
+            tracking_pt: None,
+            fill: None,
+            index: None,
+        },
+    )
+    .unwrap();
+    let jobs = s.jobs().list().len();
+    match call(
+        &mut s,
+        json!({"page_id": page, "path": pdf.to_str().unwrap(), "format": "pdf"}),
+    ) {
+        Outcome::ValidationError { errors } => {
+            assert_eq!(
+                (errors[0].path.as_str(), errors[0].code.as_str()),
+                ("/format", "unsupported")
+            );
+            assert_eq!(errors[0].message, "text in PDF arrives with #857");
+        }
+        other => panic!("{}", other.to_json()),
+    }
+    assert_eq!(
+        s.jobs().list().len(),
+        jobs,
+        "a refused export registers no job"
+    );
+    assert!(!pdf.exists());
     assert!(!path.exists());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }

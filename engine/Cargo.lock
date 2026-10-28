@@ -679,8 +679,10 @@ dependencies = [
  "geo-types",
  "geojson",
  "jpeg-encoder",
+ "miniz_oxide 0.8.9",
  "objc2",
  "objc2-metal",
+ "pdf-writer",
  "png",
  "rayon",
  "resvg",
@@ -2443,6 +2445,18 @@ dependencies = [
  "redox_syscall",
  "smallvec",
  "windows-link",
+]
+
+[[package]]
+name = "pdf-writer"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5e456864a7a304047bff84977dc6fb162bd956475d40ba50b2dcecaada7f753"
+dependencies = [
+ "bitflags",
+ "itoa",
+ "memchr",
+ "ryu",
 ]
 
 [[package]]

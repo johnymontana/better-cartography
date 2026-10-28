@@ -28,6 +28,11 @@ skia-safe = { version = "0.153", features = ["metal", "ganesh", "textlayout"] }
 # native image/picture clones without duplicating RGBA bytes.
 skia-bindings = { version = "0.153", default-features = false }
 thiserror = { workspace = true }
+# The page PDF writer (`pdf`, #848; owner decision D-4): MIT/Apache-2.0,
+# not Skia's PDF backend. miniz_oxide (already in the lock) deflates its
+# content streams.
+pdf-writer = "0.15"
+miniz_oxide = "0.8"
 # Reads SVG assets into marker paths (`svg_symbol`); MPL-2.0. The features
 # resvg (a dev-dependency) builds it with: `<text>` becomes glyph outlines.
 usvg = { version = "0.48", default-features = false, features = ["text", "system-fonts"] }

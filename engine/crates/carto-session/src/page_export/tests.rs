@@ -429,7 +429,11 @@ fn a_missing_page_bad_dpi_and_px_svg_are_structured_errors_and_write_nothing() {
 fn cancel_leaves_no_file_and_an_existing_file_untouched() {
     let (s, page) = a4_with_rect(None);
     let dir = tempfile::tempdir().unwrap();
-    for format in [PageExportFormat::Png, PageExportFormat::Svg] {
+    for format in [
+        PageExportFormat::Png,
+        PageExportFormat::Svg,
+        PageExportFormat::Pdf,
+    ] {
         let fresh = dir.path().join(format!("fresh.{}", format.name()));
         let result = s.export_page(
             &page,
@@ -460,14 +464,14 @@ fn cancel_leaves_no_file_and_an_existing_file_untouched() {
         );
         assert_eq!(std::fs::read(&kept).unwrap(), b"older export");
     }
-    // Only the two kept files: no staging directory or partial file is left.
+    // Only the kept files: no staging directory or partial file is left.
     let names: Vec<_> = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
-    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(names.len(), 3, "{names:?}");
     let jobs = s.jobs().list();
-    assert_eq!(jobs.len(), 4);
+    assert_eq!(jobs.len(), 6);
     assert!(
         jobs.iter().all(|j| j.state == JobState::Cancelled
             && j.operation_id.as_deref() == Some("export.page.run"))
@@ -530,7 +534,11 @@ fn formats_come_from_the_extension() {
         PageExportFormat::from_path(Path::new("b.svg")),
         Some(PageExportFormat::Svg)
     );
-    assert_eq!(PageExportFormat::from_path(Path::new("b.pdf")), None);
+    assert_eq!(
+        PageExportFormat::from_path(Path::new("b.Pdf")),
+        Some(PageExportFormat::Pdf)
+    );
+    assert_eq!(PageExportFormat::from_path(Path::new("b.gif")), None);
     assert_eq!(PageExportFormat::from_path(Path::new("b")), None);
 }
 
@@ -709,4 +717,223 @@ fn multilingual_text_and_a_substituted_font_export_truthfully() {
         .filter_map(|n| n.text())
         .collect();
     assert_eq!(lines, ["A\u{30A}lesund Ο\u{313}\u{301}λυμπος", "槍ヶ岳"]);
+}
+
+/// Whether poppler (`pdftoppm`, `pdfinfo`) and `qpdf` are installed; a
+/// skip notice for `test` when they are not.
+fn pdf_tools(test: &str) -> bool {
+    let runs = |tool: &str, arg: &str| std::process::Command::new(tool).arg(arg).output().is_ok();
+    let found = runs("pdftoppm", "-v") && runs("pdfinfo", "-v") && runs("qpdf", "--version");
+    if !found {
+        eprintln!("skipped {test}: no poppler/qpdf");
+    }
+    found
+}
+
+/// `pdfinfo -box`'s line for `name` (`"MediaBox"`), its numbers single
+/// spaced: `"MediaBox: 0.00 0.00 595.28 841.89"`.
+fn pdf_box(pdf: &Path, name: &str) -> String {
+    let out = std::process::Command::new("pdfinfo")
+        .arg("-box")
+        .arg(pdf)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    let line = (text.lines())
+        .find(|l| l.starts_with(&format!("{name}:")))
+        .unwrap_or_else(|| panic!("no {name} in {text}"));
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn qpdf_check(pdf: &Path) {
+    let out = std::process::Command::new("qpdf")
+        .arg("--check")
+        .arg(pdf)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "qpdf --check {}: {}{}",
+        pdf.display(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// `pdf` rasterized by `pdftoppm` to exactly `width` × `height` pixels: at
+/// a resolution alone poppler rounds A4 at 150 dpi to 1241 pixels, the
+/// export's rule (`pixels`) to 1240.
+fn poppler_png(pdf: &Path, (width, height): (u32, u32)) -> carto_testkit::golden::Image {
+    // `pdftoppm -singlefile` writes `<root>.png`.
+    let stem = pdf.file_stem().unwrap().to_str().unwrap();
+    let out = pdf.with_file_name(format!("{stem}-poppler"));
+    let status = std::process::Command::new("pdftoppm")
+        .args(["-png", "-singlefile", "-scale-to-x"])
+        .arg(width.to_string())
+        .arg("-scale-to-y")
+        .arg(height.to_string())
+        .arg(pdf)
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let image = carto_testkit::golden::read_png(&pdf.with_file_name(format!("{stem}-poppler.png")))
+        .unwrap();
+    assert_eq!((image.width, image.height), (width, height));
+    image
+}
+
+/// The PDF of `page` against its PNG export at 150 dpi: poppler's raster
+/// within the golden DSSIM (0.02).
+fn assert_pdf_matches_png(s: &Session, page: &str, dir: &Path, name: &str) {
+    let png_path = dir.join(format!("{name}.png"));
+    let done = export(s, page, &png_path, &png(PageExportFormat::Png, 150.0));
+    let size = (done.width_px.unwrap(), done.height_px.unwrap());
+    let pdf_path = dir.join(format!("{name}.pdf"));
+    let pdf = export(s, page, &pdf_path, &png(PageExportFormat::Pdf, 150.0));
+    assert_eq!(pdf.format, PageExportFormat::Pdf);
+    assert_eq!((pdf.dpi, pdf.width_px, pdf.height_px), (None, None, None));
+    assert_eq!(pdf.size_pt, done.size_pt);
+    qpdf_check(&pdf_path);
+    let reference = carto_testkit::golden::read_png(&png_path).unwrap();
+    let actual = poppler_png(&pdf_path, size);
+    let score = carto_testkit::golden::dssim(&reference.rgba, &actual.rgba, size.0, size.1);
+    let bound = tolerance::Tolerance::RasterDssim.bound();
+    let differing = (reference.rgba.chunks_exact(4))
+        .zip(actual.rgba.chunks_exact(4))
+        .filter(|(a, b)| a != b)
+        .count();
+    eprintln!(
+        "{name}: pdftoppm vs PNG at 150 dpi, {differing} pixels differ, DSSIM {score:e} (bound \
+         {bound})"
+    );
+    assert!(
+        differing > 0,
+        "{name}: poppler drew exactly what Skia drew?"
+    );
+    assert!(score <= bound, "{name}: DSSIM {score} > {bound}");
+}
+
+#[test]
+fn the_pdf_matches_the_png_export_and_has_its_boxes() {
+    if !pdf_tools("the_pdf_matches_the_png_export_and_has_its_boxes") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (s, page) = a4_with_rect(Some(3.0 * PT_PER_MM));
+    assert_pdf_matches_png(&s, &page, dir.path(), "rect");
+    let trimmed = dir.path().join("rect.pdf");
+    assert_eq!(
+        pdf_box(&trimmed, "MediaBox"),
+        "MediaBox: 0.00 0.00 595.28 841.89"
+    );
+    assert_eq!(
+        pdf_box(&trimmed, "BleedBox"),
+        "BleedBox: 0.00 0.00 595.28 841.89"
+    );
+    assert_eq!(
+        pdf_box(&trimmed, "TrimBox"),
+        "TrimBox: 0.00 0.00 595.28 841.89"
+    );
+    let bytes = std::fs::read(&trimmed).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("/Title (Page 1)"));
+
+    // With 3 mm of bleed exported, the media box grows by it on every side
+    // and the trim box is the page inside it.
+    let bled = dir.path().join("bleed.pdf");
+    let done = export(
+        &s,
+        &page,
+        &bled,
+        &PageExportOptions {
+            include_bleed: true,
+            ..png(PageExportFormat::Pdf, 150.0)
+        },
+    );
+    assert!(done.include_bleed);
+    qpdf_check(&bled);
+    assert_eq!(
+        pdf_box(&bled, "MediaBox"),
+        "MediaBox: 0.00 0.00 612.28 858.90"
+    );
+    assert_eq!(
+        pdf_box(&bled, "BleedBox"),
+        "BleedBox: 0.00 0.00 612.28 858.90"
+    );
+    assert_eq!(
+        pdf_box(&bled, "TrimBox"),
+        "TrimBox: 8.50 8.50 603.78 850.39"
+    );
+    // Byte-identical when written again.
+    let again = dir.path().join("again.pdf");
+    export(
+        &s,
+        &page,
+        &again,
+        &PageExportOptions {
+            include_bleed: true,
+            ..png(PageExportFormat::Pdf, 150.0)
+        },
+    );
+    assert_eq!(
+        std::fs::read(&bled).unwrap(),
+        std::fs::read(&again).unwrap()
+    );
+
+    // #842's open and closed Bézier paths.
+    let (_, bytes) = carto_testkit::m5::read("page.paths-a4");
+    let paths: carto_core::art::Page = serde_json::from_slice(&bytes).unwrap();
+    let id = paths.id.to_string();
+    let mut s = Session::new("Paths");
+    s.project.pages.push(paths);
+    assert_pdf_matches_png(&s, &id, dir.path(), "paths");
+}
+
+#[test]
+fn a_page_with_text_refuses_pdf_and_writes_nothing() {
+    let (_, bytes) = carto_testkit::m5::read("page.text-a4");
+    let page: carto_core::art::Page = serde_json::from_slice(&bytes).unwrap();
+    let id = page.id.to_string();
+    let mut s = Session::new("Text");
+    s.project.pages.push(page);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.pdf");
+    let Err(SessionError::Validation(problems)) = s.export_page(
+        &id,
+        &path,
+        &png(PageExportFormat::Pdf, 150.0),
+        JobRequest::default(),
+        &mut |_| true,
+    ) else {
+        panic!("a page with text exported as PDF");
+    };
+    assert_eq!(
+        problems,
+        [ValidationProblem {
+            path: "/format".into(),
+            code: "unsupported".into(),
+            message: "text in PDF arrives with #857".into(),
+        }]
+    );
+    assert!(matches!(
+        s.prepare_page_export(&id, &png(PageExportFormat::Pdf, 150.0)),
+        Err(SessionError::Validation(_))
+    ));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert!(
+        s.jobs().list().is_empty(),
+        "a refused export registers no job"
+    );
+    // The same page still exports as SVG.
+    export(
+        &s,
+        &id,
+        &dir.path().join("t.svg"),
+        &png(PageExportFormat::Svg, 150.0),
+    );
 }

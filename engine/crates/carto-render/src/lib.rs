@@ -13,6 +13,7 @@ mod markers;
 pub mod metal;
 pub mod page;
 mod pattern;
+pub mod pdf;
 pub mod picture;
 pub mod raster;
 pub mod raster_layer;
@@ -72,6 +73,9 @@ pub enum RenderError {
     /// More SVG decimal places than [`SvgOptions::MAX_PRECISION`].
     #[error("SVG precision must be 0 to {max}, got {0}", max = SvgOptions::MAX_PRECISION)]
     SvgPrecision(usize),
+    /// The PDF writer refused the page (`pdf`, #848).
+    #[error(transparent)]
+    Pdf(#[from] pdf::PdfError),
 }
 
 #[cfg(test)]
