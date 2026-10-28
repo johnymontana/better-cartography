@@ -1791,7 +1791,10 @@
         "cli": [
           "art hit"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.select",
+          "LayoutPasteboardView.mouseDown"
+        ]
       }
     },
     {
@@ -2740,7 +2743,11 @@
           "art reflect",
           "art transform"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.commitDrag",
+          "LayoutWorkspaceModel.nudge",
+          "LayoutSelectionOverlay"
+        ]
       }
     },
     {
@@ -2837,7 +2844,9 @@
         "cli": [
           "art remove"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.deleteSelection"
+        ]
       }
     },
     {
@@ -8256,11 +8265,11 @@
       "version": 1,
       "domain": "host",
       "kind": "inspect",
-      "summary": "What the user has selected: the layers in the sidebar, the feature rows of the attribute table and the label the Labels tool holds. App state, not document state; #323 hands it to the agent as host context.",
+      "summary": "What the user has selected: the layers in the sidebar, the feature rows of the attribute table, the label the Labels tool holds and the page items selected on the Layout canvas. App state, not document state; #323 hands it to the agent as host context.",
       "arguments": [],
       "result": {
         "type": "object",
-        "shape": "selected_layer_ids (layer ids), selected_feature_ids ([layer_id, feature_id] pairs), selected_label_ids ([layer_id, feature_id] pairs), revision (the project revision the host read them at; null before any push) and stale (selected layers, features and labels whose layer a commit removed: kind, layer_id, feature_id, last_name, removed_at_revision)."
+        "shape": "selected_layer_ids (layer ids), selected_feature_ids ([layer_id, feature_id] pairs), selected_label_ids ([layer_id, feature_id] pairs), selected_art_ids (page artwork ids selected on the Layout canvas; a removed node leaves it), revision (the project revision the host read them at; null before any push) and stale (selected layers, features and labels whose layer a commit removed: kind, layer_id, feature_id, last_name, removed_at_revision)."
       },
       "availability": {
         "state": "implemented"
@@ -8290,7 +8299,8 @@
           "DocumentState",
           "NativeAttributeTable",
           "CanvasLabelEditor",
-          "HostContextSync"
+          "HostContextSync",
+          "LayoutPageSelection"
         ]
       }
     },

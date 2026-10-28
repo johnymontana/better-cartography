@@ -485,6 +485,7 @@ pub fn host_context_from_record(
         selected_layer_ids: record.selected_layer_ids.clone(),
         selected_feature_ids: record.selected_feature_ids.clone(),
         selected_label_ids: record.selected_label_ids.clone(),
+        selected_art_ids: Vec::new(),
         view_extent,
         canvas_size: (width, height),
     })

@@ -339,6 +339,7 @@ mod tests {
             selected_layer_ids: vec![layer.clone()],
             selected_feature_ids: vec![],
             selected_label_ids: vec![],
+            selected_art_ids: Vec::new(),
             view_extent: crate::Bbox::new(-1., -1., 2., 2.),
             canvas_size: (800, 600),
         })

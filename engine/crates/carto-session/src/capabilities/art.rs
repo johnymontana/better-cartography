@@ -302,7 +302,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.remove_art"],
             ffi: &["Engine.art_remove"],
             cli: &["art remove"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.deleteSelection"],
         },
     },
 ];
