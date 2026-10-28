@@ -31,7 +31,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Inspect,
-        summary: "The visible, unlocked artwork of a page at a page point, topmost first, each with the part it hit: its stroke within tolerance_pt of the stroke's band on the page, else its fill. Tested through each node's inverse transform; returns stable artwork ids.",
+        summary: "The visible, unlocked artwork of a page at a page point, topmost first, each with the part it hit: its stroke within tolerance_pt of the stroke's band on the page, else its fill (a text's fill is the box the label shaper sets its glyphs in). Tested through each node's inverse transform; returns stable artwork ids.",
         arguments: &[
             arg(
                 "page_id",
@@ -122,7 +122,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Align one page's nodes by an edge or centre line of their exact page bounds to the selection, the margins or the page, or distribute three or more evenly, moving each by a translation only, as one undo step; returns their records. Refused, with nothing changed, when any node is missing or locked.",
+        summary: "Align one page's nodes by an edge or centre line of their bounds_pt (exact page bounds; a text's shaped glyph box) to the selection, the margins or the page, or distribute three or more evenly, moving each by a translation only, as one undo step; returns their records. Refused, with nothing changed, when any node is missing or locked.",
         arguments: &[
             ART_IDS,
             arg(

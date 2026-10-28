@@ -237,7 +237,7 @@
       ]
     },
     "AlignRequest": {
-      "description": "Align or distribute one page's nodes by their exact page bounds\n(strokes excluded), moving each without turning or scaling it.",
+      "description": "Align or distribute one page's nodes by their records' `bounds_pt`\n(exact page bounds, strokes excluded; a text's shaped glyph box),\nmoving each without turning or scaling it.",
       "type": "object",
       "properties": {
         "art_ids": {

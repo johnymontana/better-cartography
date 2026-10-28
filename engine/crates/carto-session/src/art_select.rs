@@ -11,11 +11,12 @@
 //! follow ADR 0015 (`carto_core::art::transform`): an edit `X` about a page
 //! point `p` makes a node's transform `T(p) · X · T(−p) · M`; without an
 //! origin, `p` is the centre of the selection's bounds (the union of the
-//! nodes' exact page bounds, strokes excluded). Hit tests go through each
+//! nodes' records' `bounds_pt`: exact page bounds, strokes excluded, and a
+//! text's shaped glyph box). Hit tests go through each
 //! node's inverse transform and resolve stable [`ArtId`]s
 //! (`carto_core::art::hit`).
 
-use carto_core::art::hit::{ArtHit, hit_page};
+use carto_core::art::hit::{ArtHit, hit_page_shaped};
 use carto_core::art::transform::{
     self, Affine, ReflectAxis, about, compose, invert, reflection, rotation, scaling, translation,
 };
@@ -23,6 +24,7 @@ use carto_core::art::{ArtError, ArtField, ArtId, ArtKind, ArtNode, PageId, Subpa
 use carto_core::command::{ArtOrder, ArtPatch, ReorderArt, SetArt};
 use serde::{Deserialize, Serialize};
 
+use crate::art::{check_shaped_reach, shaped_local_bounds, shaped_page_bounds};
 use crate::{ArtRecord, Session, SessionError, ValidationProblem};
 
 /// The nodes a page point hits, topmost first.
@@ -142,8 +144,9 @@ pub enum AlignTo {
     Page,
 }
 
-/// Align or distribute one page's nodes by their exact page bounds
-/// (strokes excluded), moving each without turning or scaling it.
+/// Align or distribute one page's nodes by their records' `bounds_pt`
+/// (exact page bounds, strokes excluded; a text's shaped glyph box),
+/// moving each without turning or scaling it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AlignRequest {
@@ -326,6 +329,18 @@ fn keep_stroke(
             patch.subpaths = Some(baked);
             [0.0, 0.0]
         }
+        // A text takes no stroke, so this is not reached for one; refuse
+        // rather than bake a scale into glyphs.
+        ArtKind::Text { .. } => {
+            return Err(range(
+                "/op/keep_stroke_width",
+                format!(
+                    "text “{}” has no stroke, so a non-uniform scale cannot keep its stroke \
+                     width; scale it without keep_stroke_width",
+                    node.name
+                ),
+            ));
+        }
     };
     let back = compose(
         &scaling(1.0 / kx, 1.0 / ky),
@@ -334,6 +349,14 @@ fn keep_stroke(
     let s = about(origin, &scaling(sx, sy));
     patch.transform = Some(compose(&compose(&s, &node.transform), &back));
     Ok(patch)
+}
+
+/// Where a transform whose result reaches too far is reported.
+fn transform_path(op: &TransformOp) -> &'static str {
+    match op {
+        TransformOp::Set { .. } => "/op/transform",
+        _ => "/op",
+    }
 }
 
 /// Where a refused node value of a transform is reported.
@@ -369,7 +392,7 @@ impl Session {
         }
         let page = self.project.page(id).expect("checked above");
         Ok(ArtHits {
-            hits: hit_page(page, point_pt, tolerance_pt),
+            hits: hit_page_shaped(page, point_pt, tolerance_pt, shaped_local_bounds),
         })
     }
 
@@ -487,16 +510,18 @@ impl Session {
         }
         let (_, ids) = self.selection(&art_ids)?;
         let origin = origin_pt.unwrap_or_else(|| {
-            let [x0, y0, x1, y1] = union(ids.iter().map(|id| self.node(*id).page_bounds()));
+            let [x0, y0, x1, y1] = union(ids.iter().map(|id| shaped_page_bounds(self.node(*id))));
             [(x0 + x1) / 2.0, (y0 + y1) / 2.0]
         });
         let mut patches = Vec::with_capacity(ids.len());
         for id in &ids {
             let node = self.node(*id);
             let patch = transform_patch(node, &op, origin)?;
-            patch
+            let next = patch
                 .apply_to(node)
                 .map_err(|e| transform_refusal(&op, e))?;
+            // A text's glyphs, scaled or turned, stay within the extent bound.
+            check_shaped_reach(&next, transform_path(&op))?;
             patches.push((*id, patch));
         }
         self.commit_patches(op.label(), patches)
@@ -522,7 +547,10 @@ impl Session {
         let page = self.project.page(page_id).expect("the selection's page");
         let [w, h] = page.size_pt;
         let [top, right, bottom, left] = page.margins_pt;
-        let bounds: Vec<[f64; 4]> = ids.iter().map(|id| self.node(*id).page_bounds()).collect();
+        let bounds: Vec<[f64; 4]> = ids
+            .iter()
+            .map(|id| shaped_page_bounds(self.node(*id)))
+            .collect();
         let reference = match request.to {
             AlignTo::Selection => union(bounds.iter().copied()),
             AlignTo::Page => [0.0, 0.0, w, h],
@@ -569,9 +597,10 @@ impl Session {
                     transform: Some(transform::translate(&self.node(*id).transform, dx, dy)),
                     ..ArtPatch::default()
                 };
-                patch
+                let next = patch
                     .apply_to(self.node(*id))
                     .map_err(|e| range("/edge", e.message))?;
+                check_shaped_reach(&next, "/edge")?;
                 Ok((*id, patch))
             })
             .collect::<Result<Vec<_>, SessionError>>()?;

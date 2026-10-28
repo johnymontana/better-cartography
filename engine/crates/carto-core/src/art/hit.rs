@@ -15,6 +15,14 @@
 //!   number of the page-space outline). No fill paint means no fill hit,
 //!   and an open subpath is a line, never an area.
 //!
+//! - a **text**'s fill where the point is inside the box its glyphs are set
+//!   in, tested in the node's own space through the inverse transform. This
+//!   crate cannot shape text, so the caller passes that box (the label
+//!   shaper's `carto_render::art_text::layout(node).local_bounds_pt`) to
+//!   [`hit_node_shaped`] or [`hit_page_shaped`]; without one a text is not
+//!   hit. Text has no stroke (`text::check_appearance`), so it is only ever
+//!   a fill hit, and only when it has a fill paint.
+//!
 //! The stroke is drawn over the fill, so a point on both is a stroke hit.
 //! [`hit_page`] skips hidden and locked nodes and lists the rest topmost
 //! first (the page's last item first). The tolerance is in page points: a
@@ -27,7 +35,7 @@ use serde::{Deserialize, Serialize};
 
 use super::path::{Segment, Subpath, cubic_point};
 use super::transform::invert;
-use super::{ArtId, ArtKind, ArtNode, FillRule, Page, apply_transform};
+use super::{ArtId, ArtKind, ArtNode, FillRule, Page, apply_transform, transformed_box};
 
 /// How far a flattened curve may lie from the true curve, in page points.
 pub const FLATTEN_TOLERANCE_PT: f64 = 0.01;
@@ -51,8 +59,21 @@ pub struct ArtHit {
 
 /// What `node` draws at page point `p`, ignoring its visibility and lock:
 /// its stroke within `tolerance_pt`, else its fill, else nothing. Call it on
-/// a node that passed [`ArtNode::validate`].
+/// a node that passed [`ArtNode::validate`]. A text is never hit here; see
+/// [`hit_node_shaped`].
 pub fn hit_node(node: &ArtNode, p: [f64; 2], tolerance_pt: f64) -> Option<HitPart> {
+    hit_node_shaped(node, p, tolerance_pt, None)
+}
+
+/// [`hit_node`], with `text_box`, a text node's glyph box
+/// `[min_x, min_y, max_x, max_y]` in its own space (ignored for another
+/// kind). A text without a box is not hit.
+pub fn hit_node_shaped(
+    node: &ArtNode,
+    p: [f64; 2],
+    tolerance_pt: f64,
+    text_box: Option<[f64; 4]>,
+) -> Option<HitPart> {
     let t = &node.transform;
     let band = node
         .appearance
@@ -66,7 +87,11 @@ pub fn hit_node(node: &ArtNode, p: [f64; 2], tolerance_pt: f64) -> Option<HitPar
     let fill = node.appearance.fill_paint().is_some();
     // Nothing drawn reaches further than the bounds plus the band.
     let reach = band.unwrap_or(0.0);
-    let [x0, y0, x1, y1] = node.page_bounds();
+    let [x0, y0, x1, y1] = match &node.kind {
+        // A text's model bounds are only its anchor; its glyphs take the box.
+        ArtKind::Text { .. } => transformed_box(t, text_box?),
+        _ => node.page_bounds(),
+    };
     if p[0] < x0 - reach || p[0] > x1 + reach || p[1] < y0 - reach || p[1] > y1 + reach {
         return None;
     }
@@ -110,17 +135,41 @@ pub fn hit_node(node: &ArtNode, p: [f64; 2], tolerance_pt: f64) -> Option<HitPar
             }
             None
         }
+        ArtKind::Text { .. } => {
+            let [bx0, by0, bx1, by1] = text_box?;
+            if !fill {
+                return None;
+            }
+            let [x, y] = apply_transform(&invert(t)?, p);
+            ((bx0..=bx1).contains(&x) && (by0..=by1).contains(&y)).then_some(HitPart::Fill)
+        }
     }
 }
 
 /// The visible, unlocked nodes of `page` at page point `p`, topmost first.
+/// Texts are not hit here; see [`hit_page_shaped`].
 pub fn hit_page(page: &Page, p: [f64; 2], tolerance_pt: f64) -> Vec<ArtHit> {
+    hit_page_shaped(page, p, tolerance_pt, |_| None)
+}
+
+/// [`hit_page`], with `text_box` giving each text node's glyph box in its
+/// own space (see [`hit_node_shaped`]); it is called for text nodes only.
+pub fn hit_page_shaped(
+    page: &Page,
+    p: [f64; 2],
+    tolerance_pt: f64,
+    text_box: impl Fn(&ArtNode) -> Option<[f64; 4]>,
+) -> Vec<ArtHit> {
     page.items
         .iter()
         .rev()
         .filter(|node| node.visible && !node.locked)
         .filter_map(|node| {
-            hit_node(node, p, tolerance_pt).map(|part| ArtHit {
+            let shaped = match node.kind {
+                ArtKind::Text { .. } => text_box(node),
+                _ => None,
+            };
+            hit_node_shaped(node, p, tolerance_pt, shaped).map(|part| ArtHit {
                 art_id: node.id,
                 part,
             })
@@ -396,6 +445,59 @@ mod tests {
         );
         open.appearance = Appearance::fill(Paint::solid(Color::BLACK));
         assert_eq!(hit_node(&open, [50.0, 50.0], 0.0), None);
+    }
+
+    #[test]
+    fn text_is_a_fill_hit_inside_its_given_glyph_box_only() {
+        use crate::art::{FontSpec, TextAlign};
+        let mut n = ArtNode::new(
+            "Title",
+            ArtKind::Text {
+                content: "Larkspur".into(),
+                font: FontSpec::new("Georgia", 48.0),
+                align: TextAlign::Left,
+                tracking_pt: 0.0,
+                anchor: [0.0, 0.0],
+            },
+        );
+        n.appearance = Appearance::fill(Paint::solid(Color::BLACK));
+        n.transform = from_parts([100.0, 200.0], 30.0, 1.0, 1.0);
+        // A synthetic glyph box: 200 wide, 40 above the baseline, 10 below.
+        let glyphs = Some([0.0, -40.0, 200.0, 10.0]);
+        let at = |x: f64, y: f64| apply_transform(&n.transform, [x, y]);
+        let hit = |p, b| hit_node_shaped(&n, p, 0.0, b);
+        assert_eq!(hit(at(100.0, -15.0), glyphs), Some(HitPart::Fill));
+        assert_eq!(hit(at(199.0, 9.0), glyphs), Some(HitPart::Fill));
+        // Inside the rotated box's page bounds, outside the box itself.
+        assert_eq!(hit(at(201.0, 9.0), glyphs), None);
+        assert_eq!(hit(at(-1.0, -15.0), glyphs), None);
+        // Without the shaped box, or without a fill, text is not hit.
+        assert_eq!(hit(at(100.0, -15.0), None), None);
+        assert_eq!(hit_node(&n, at(100.0, -15.0), 0.0), None);
+        // The tolerance widens strokes only; text has none.
+        assert_eq!(hit_node_shaped(&n, at(-1.0, -15.0), 5.0, glyphs), None);
+        n.appearance = Appearance::none();
+        assert_eq!(hit_node_shaped(&n, at(100.0, -15.0), 0.0, glyphs), None);
+        // On a page: topmost first over a rectangle, skipped when locked.
+        n.appearance = Appearance::fill(Paint::solid(Color::BLACK));
+        let mut page = Page::new("Sheet", [600.0, 600.0]);
+        let mut under = filled_rect(600.0, 600.0);
+        under.transform = crate::art::IDENTITY;
+        page.items.push(under.clone());
+        page.items.push(n.clone());
+        let p = at(100.0, -15.0);
+        let boxes = |node: &ArtNode| {
+            assert!(matches!(node.kind, ArtKind::Text { .. }));
+            glyphs
+        };
+        let ids: Vec<ArtId> = hit_page_shaped(&page, p, 0.0, boxes)
+            .iter()
+            .map(|h| h.art_id)
+            .collect();
+        assert_eq!(ids, [n.id, under.id]);
+        assert_eq!(hit_page(&page, p, 0.0).len(), 1, "no box, no text hit");
+        page.items[1].locked = true;
+        assert_eq!(hit_page_shaped(&page, p, 0.0, boxes).len(), 1);
     }
 
     #[test]

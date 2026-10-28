@@ -225,3 +225,64 @@ fn invalid_input_leaves_project_json_byte_identical() {
         );
     }
 }
+
+#[test]
+fn a_rotated_title_is_hit_and_aligned_by_its_shaped_box() {
+    let (_dir, p, [a, _]) = package();
+    let added = json_of(&[
+        "art",
+        "add",
+        &p,
+        "text",
+        "--page",
+        "1",
+        "--at",
+        "60mm,150mm",
+        "--text",
+        "Larkspur Range",
+        "--font",
+        "Georgia",
+        "--size",
+        "48pt",
+        "--json",
+    ]);
+    let title = added["node"]["id"].as_str().unwrap().to_owned();
+    let got = json_of(&["art", "get", &p, &title, "--json"]);
+    if got["layout"]["substituted"] == true {
+        eprintln!("skipped: Georgia is not installed");
+        return;
+    }
+    carto(&["art", "rotate", &p, &title, "30"]);
+    let got = json_of(&["art", "get", &p, &title, "--json"]);
+    let shaped = bounds(&got);
+    // The record's box is the shaper's, on the page.
+    let layout = got["layout"]["page_bounds_pt"].as_array().unwrap();
+    let layout = [0, 1, 2, 3].map(|i| layout[i].as_f64().unwrap());
+    tolerance::bounds(layout, shaped, Geometry::Analytic).assert("bounds_pt");
+    // Its glyph box's centre hits it, as a fill.
+    let centre = format!(
+        "{},{}",
+        (shaped[0] + shaped[2]) / 2.0,
+        (shaped[1] + shaped[3]) / 2.0
+    );
+    let hits = json_of(&["art", "hit", &p, "--page", "1", "--at", &centre, "--json"]);
+    assert_eq!(hits["hits"][0]["art_id"], title.as_str());
+    assert_eq!(hits["hits"][0]["part"], "fill");
+    // Aligned left with a rectangle, by the shaped box, not the anchor.
+    let rect_left = bounds(&json_of(&["art", "get", &p, &a, "--json"]))[0];
+    carto(&[
+        "art",
+        "align",
+        &p,
+        &a,
+        &title,
+        "--left",
+        "--to",
+        "selection",
+    ]);
+    let left = rect_left.min(shaped[0]);
+    for id in [&a, &title] {
+        let b = bounds(&json_of(&["art", "get", &p, id, "--json"]));
+        tolerance::length(left, b[0], Geometry::Analytic).assert("min_x");
+    }
+}

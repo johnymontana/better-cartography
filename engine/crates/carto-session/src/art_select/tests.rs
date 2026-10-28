@@ -688,3 +688,192 @@ fn stacking_order_moves_ids_together_and_undoes_exactly() {
     s.undo().unwrap();
     assert_eq!(page_of(&s), original);
 }
+
+/// A 48 pt Georgia title at `at`; `None`, with a printed message, when
+/// Georgia is not installed (no fonts are committed, #845 D-3).
+fn georgia_title(s: &mut Session, page: &str, at: [f64; 2]) -> Option<String> {
+    let record = s
+        .add_text(
+            page,
+            crate::TextSpec {
+                name: None,
+                at_pt: at,
+                content: "Larkspur Range".into(),
+                font: carto_core::art::FontSpec::new("Georgia", 48.0),
+                align: None,
+                tracking_pt: None,
+                fill: None,
+                index: None,
+            },
+        )
+        .unwrap();
+    let id = record.node.id.to_string();
+    if s.text_get(&id).unwrap().layout.substituted {
+        eprintln!("skipped: Georgia is not installed");
+        return None;
+    }
+    Some(id)
+}
+
+#[test]
+fn a_rotated_filled_georgia_title_is_hit_in_its_shaped_box_at_four_zooms() {
+    let mut s = Session::new("Text hits");
+    let page = a4(&mut s);
+    let Some(id) = georgia_title(&mut s, &page, [100.0, 200.0]) else {
+        return;
+    };
+    s.art_transform(rotate(&[&id], 30.0, None)).unwrap();
+    let text = s.text_get(&id).unwrap();
+    let t = text.record.node.transform;
+    let [x0, y0, x1, y1] = text.layout.local_bounds_pt.unwrap();
+    let at = |x: f64, y: f64| apply_transform(&t, [x, y]);
+    let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    for zoom in ZOOMS {
+        let tol = 4.0 / zoom;
+        assert_eq!(
+            hit_ids(&s, &page, at(mx, my), tol),
+            [(id.clone(), HitPart::Fill)],
+            "zoom {zoom}: the box's centre"
+        );
+        assert_eq!(
+            hit_ids(&s, &page, at(x1 - 0.05, y1 - 0.05), tol),
+            [(id.clone(), HitPart::Fill)],
+            "zoom {zoom}: just inside the far corner"
+        );
+        // Text has no stroke, so the tolerance does not reach past its box.
+        assert!(
+            hit_ids(&s, &page, at(x1 + 0.05, my), tol).is_empty(),
+            "zoom {zoom}: just past the end"
+        );
+        assert!(
+            hit_ids(&s, &page, at(mx, y0 - 0.05), tol).is_empty(),
+            "zoom {zoom}: just above the ascent"
+        );
+    }
+    // The record's box is the hit box, through the transform.
+    let page_box = text.record.bounds_pt;
+    for (got, want) in page_box
+        .iter()
+        .zip(carto_core::art::transformed_box(&t, [x0, y0, x1, y1]))
+    {
+        tolerance::length(want, *got, Geometry::Analytic).assert("bounds_pt");
+    }
+    // No fill, no hit; a rectangle under it is listed after it.
+    let under = rect(&mut s, &page, [0.0, 0.0], [590.0, 840.0]);
+    s.art_order(std::slice::from_ref(&under), ArtOrder::Back).unwrap();
+    assert_eq!(
+        hit_ids(&s, &page, at(mx, my), 1.0),
+        [(id.clone(), HitPart::Fill), (under.clone(), HitPart::Fill)]
+    );
+    s.set_art(
+        &id,
+        ArtPatch {
+            fill: Some(None),
+            ..ArtPatch::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        hit_ids(&s, &page, at(mx, my), 1.0),
+        [(under, HitPart::Fill)]
+    );
+}
+
+#[test]
+fn text_aligns_and_turns_about_its_shaped_box_and_undoes_exactly() {
+    let mut s = Session::new("Text align");
+    let page = a4(&mut s);
+    let Some(title) = georgia_title(&mut s, &page, [150.0, 120.0]) else {
+        return;
+    };
+    let r = rect(&mut s, &page, [60.0, 300.0], [80.0, 40.0]);
+    let original = page_of(&s);
+    let shaped = s.art_get(&title).unwrap().bounds_pt;
+    // The anchor is the baseline's start, not the box: the box is wider and
+    // reaches above it, so aligning by the anchor would differ.
+    assert!(shaped[2] - shaped[0] > 100.0 && shaped[1] < 120.0 - 20.0);
+    // Left to the selection: the title's shaped left edge meets the box's.
+    let records = s
+        .art_align(AlignRequest {
+            art_ids: vec![title.clone(), r.clone()],
+            edge: AlignEdge::Left,
+            to: AlignTo::Selection,
+            distribute: false,
+        })
+        .unwrap();
+    for record in &records {
+        tolerance::length(60.0, record.bounds_pt[0], Geometry::Analytic).assert("min_x");
+    }
+    // Right to the page: the shaped right edge meets the page's.
+    let [w, _] = PageSize::A4.size_pt(false);
+    let records = s
+        .art_align(AlignRequest {
+            art_ids: vec![title.clone()],
+            edge: AlignEdge::Right,
+            to: AlignTo::Page,
+            distribute: false,
+        })
+        .unwrap();
+    tolerance::length(w, records[0].bounds_pt[2], Geometry::Analytic).assert("max_x");
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert_eq!(page_of(&s), original);
+    // A rotation without an origin turns about the shaped box's centre,
+    // which stays where it was; undo and redo are exact.
+    let centre = |b: [f64; 4]| [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+    let before = s.text_get(&title).unwrap();
+    let [lx0, ly0, lx1, ly1] = before.layout.local_bounds_pt.unwrap();
+    let local_centre = [(lx0 + lx1) / 2.0, (ly0 + ly1) / 2.0];
+    let pivot = centre(shaped);
+    let turned = s
+        .art_transform(rotate(&[&title], 30.0, None))
+        .unwrap()
+        .remove(0);
+    let moved = apply_transform(&turned.node.transform, local_centre);
+    tolerance::length(pivot[0], moved[0], Geometry::Analytic).assert("pivot x");
+    tolerance::length(pivot[1], moved[1], Geometry::Analytic).assert("pivot y");
+    let rotated = page_of(&s);
+    s.undo().unwrap();
+    assert_eq!(page_of(&s), original);
+    assert_eq!(s.art_get(&title).unwrap().bounds_pt, shaped);
+    s.redo().unwrap();
+    assert_eq!(page_of(&s), rotated);
+    s.undo().unwrap();
+    // A scale about the anchor that keeps the node's own model in bounds
+    // (its geometry is the anchor) but pushes the glyphs past the extent
+    // bound is refused with nothing changed, as `art.node.set` refuses it
+    // (#845).
+    let revision = s.revision();
+    let Err(SessionError::Validation(p)) = s.art_transform(TransformRequest {
+        art_ids: vec![title.clone()],
+        op: TransformOp::Scale {
+            sx: 1000.0,
+            sy: 1000.0,
+            keep_stroke_width: false,
+        },
+        origin_pt: Some([150.0, 120.0]),
+    }) else {
+        panic!("a far-reaching scale of text accepted");
+    };
+    assert_eq!(p[0].path, "/op");
+    assert!(p[0].message.contains("once set"), "{}", p[0].message);
+    assert_eq!(s.revision(), revision);
+    assert_eq!(page_of(&s), original);
+    // keep_stroke_width on text, which has no stroke, is a plain scale.
+    let scaled = s
+        .art_transform(TransformRequest {
+            art_ids: vec![title.clone()],
+            op: TransformOp::Scale {
+                sx: 2.0,
+                sy: 1.0,
+                keep_stroke_width: true,
+            },
+            origin_pt: Some([0.0, 0.0]),
+        })
+        .unwrap()
+        .remove(0);
+    assert_eq!(scaled.node.kind, before.record.node.kind);
+    assert_eq!(scaled.node.transform[0], 2.0);
+    s.undo().unwrap();
+    assert_eq!(page_of(&s), original);
+}

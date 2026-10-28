@@ -110,15 +110,39 @@ pub struct ArtRecord {
 
 impl ArtRecord {
     fn new(page_id: PageId, page_index: usize, index: usize, node: &ArtNode) -> ArtRecord {
-        let shaped = carto_render::art_text::layout(node).and_then(|l| l.page_bounds_pt);
         ArtRecord {
             page_id,
             page_index,
             index,
-            bounds_pt: shaped.unwrap_or_else(|| node.page_bounds()),
+            bounds_pt: shaped_page_bounds(node),
             node: node.clone(),
         }
     }
+}
+
+/// `[min_x, min_y, max_x, max_y]` of a node on the page, as its record's
+/// `bounds_pt` reports it: its exact geometry ([`ArtNode::page_bounds`]),
+/// or for a text the box the label shaper sets its glyphs in (its anchor
+/// when nothing is drawn). Records, alignment and the default transform
+/// origin (#846) all use this one box.
+pub(crate) fn shaped_page_bounds(node: &ArtNode) -> [f64; 4] {
+    carto_render::art_text::layout(node)
+        .and_then(|l| l.page_bounds_pt)
+        .unwrap_or_else(|| node.page_bounds())
+}
+
+/// A text node's glyph box in its own space, by the label shaper; `None`
+/// for another kind or a text that draws nothing. What a hit test of text
+/// tests through the inverse transform (#846).
+pub(crate) fn shaped_local_bounds(node: &ArtNode) -> Option<[f64; 4]> {
+    carto_render::art_text::layout(node).and_then(|l| l.local_bounds_pt)
+}
+
+/// Refuse a text whose shaped glyphs would reach past the extent bound
+/// once `node` is committed (`text::check_shaped_reach`), reported at `at`;
+/// nothing for another kind.
+pub(crate) fn check_shaped_reach(node: &ArtNode, at: &str) -> Result<(), SessionError> {
+    text::check_shaped_reach(node, at)
 }
 
 /// A solid colour, or `null` for none: `art.node.set`'s `fill` and
