@@ -1606,6 +1606,9 @@ pub struct Session {
     /// The warnings of the scene drawn last; see
     /// [`last_render_warnings`](Self::last_render_warnings).
     last_warnings: RefCell<Vec<String>>,
+    /// The Layout canvas's last compiled page (#844), reused while nothing
+    /// it was built from changed (`page_canvas`).
+    page_canvas: RefCell<Option<page_canvas::CompiledPage>>,
     /// The labels of the last canvas frame; see
     /// [`placed_labels`](Self::placed_labels).
     canvas_labels: CanvasLabels,
@@ -1709,6 +1712,7 @@ impl Session {
             scene: SceneCache::new(),
             assets: Assets::new(),
             last_warnings: RefCell::default(),
+            page_canvas: RefCell::default(),
             canvas_labels: CanvasLabels::default(),
             data: DataLink::default(),
             preparing_data_link: None,

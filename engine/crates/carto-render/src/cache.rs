@@ -483,6 +483,13 @@ impl SceneCache {
         self.tiles.wait_for(layer, timeout, done)
     }
 
+    /// Changes whenever the background tile loader stores or fails a
+    /// tile: a cache of anything drawn from the tile tables (the Layout
+    /// canvas's page, #844) is out of date when it moves.
+    pub fn tile_version(&self) -> u64 {
+        self.tiles.version()
+    }
+
     /// How many scenes have been built; for tests and diagnostics.
     pub fn builds(&self) -> u64 {
         self.builds.scenes.load(Ordering::Relaxed)

@@ -197,6 +197,12 @@ pub struct SceneOptions {
     pub assets: Assets,
     /// Package root for disk caches; unsaved maps have no tile disk cache.
     pub package_dir: Option<std::path::PathBuf>,
+    /// Never wait on the network (the Layout canvas's map frames, #844,
+    /// built on the caller's thread): a vector tile layer draws the tiles
+    /// already cached and fetches none, and a raster read over the network
+    /// (a URL, XYZ, remote PMTiles, WMS/WMTS) is left out; each says so in
+    /// a warning. Off by default: exports and `build_scene` fetch.
+    pub offline: bool,
 }
 
 impl Default for SceneOptions {
@@ -206,6 +212,7 @@ impl Default for SceneOptions {
             labels: true,
             assets: Assets::new(),
             package_dir: None,
+            offline: false,
         }
     }
 }
@@ -240,8 +247,19 @@ pub fn build_scene_with(
     vp.validate()?;
     let mut fragments = HashMap::new();
     for layer in drawn_layers(project, vp) {
-        fragments.insert(
-            layer.id,
+        let fragment = if options.offline {
+            build_fragment_with(
+                db,
+                project,
+                layer,
+                vp,
+                options.vertex_budget,
+                &options.assets,
+                options.package_dir.as_deref(),
+                None,
+                TileMode::Cached,
+            )?
+        } else {
             build_fragment(
                 db,
                 project,
@@ -250,8 +268,9 @@ pub fn build_scene_with(
                 options.vertex_budget,
                 &options.assets,
                 options.package_dir.as_deref(),
-            )?,
-        );
+            )?
+        };
+        fragments.insert(layer.id, fragment);
     }
     Ok(assemble(project, vp, options.labels, &mut |layer| {
         fragments.remove(&layer.id)
@@ -365,6 +384,42 @@ pub(crate) enum TileMode<'a> {
     /// Asked of the canvas's tile loader, which fetches them in the
     /// background; the layer draws what is cached and is `pending` meanwhile.
     Scheduled(&'a crate::tile_loader::TileLoader),
+    /// [`SceneOptions::offline`]: only what is cached is drawn, nothing is
+    /// fetched, and a warning counts the tiles left out.
+    Cached,
+}
+
+/// [`TileMode::Cached`]: how many of `tiles` the cache does not hold, with
+/// a warning when any; nothing is fetched.
+fn count_uncached_tiles(
+    db: &Database,
+    name: &str,
+    table: &str,
+    tiles: &[carto_data::tiles::TileCoord],
+    warnings: &mut Vec<String>,
+) -> Result<(), RenderError> {
+    db.tile_table(table)?;
+    let cached = db.cached_tiles(table, tiles)?;
+    let missing = tiles.iter().filter(|t| !cached.contains_key(t)).count();
+    if missing > 0 {
+        warnings.push(format!(
+            "layer “{name}”: {missing} of {} vector tiles are not cached and were not fetched \
+             here; an export fetches them",
+            tiles.len()
+        ));
+    }
+    Ok(())
+}
+
+/// Whether reading `source` goes over the network: a URL, an XYZ template,
+/// a remote PMTiles archive or a WMS/WMTS link.
+fn raster_is_remote(source: &carto_core::RasterSource) -> bool {
+    let url = |s: &str| s.starts_with("http://") || s.starts_with("https://");
+    match source {
+        carto_core::RasterSource::File { path, .. } => url(&path.to_string_lossy()),
+        carto_core::RasterSource::Pmtiles { path_or_url, .. } => url(path_or_url),
+        carto_core::RasterSource::Xyz { .. } | carto_core::RasterSource::OgcService { .. } => true,
+    }
 }
 
 fn prepare_vector_tile_cache(
@@ -793,6 +848,19 @@ fn build_fragment_with(
     tile_mode: TileMode<'_>,
 ) -> Result<Fragment, RenderError> {
     vp.validate()?;
+    if let LayerKind::Raster { source, .. } = &layer.kind
+        && matches!(tile_mode, TileMode::Cached)
+        && raster_is_remote(source)
+    {
+        return Ok(Fragment {
+            warnings: vec![format!(
+                "layer “{}”: its raster is read over the network and is not drawn here; an \
+                 export draws it",
+                layer.name
+            )],
+            ..Fragment::default()
+        });
+    }
     if let LayerKind::Raster { .. } = layer.kind {
         return Ok(crate::raster_layer::build_raster_fragment(
             project,
@@ -867,6 +935,9 @@ fn build_fragment_with(
                     &mut warnings,
                     admission,
                 )?,
+                (None, TileMode::Cached) => {
+                    count_uncached_tiles(db, &layer.name, table, &tiles, &mut warnings)?
+                }
                 (None, TileMode::Scheduled(loader)) => {
                     pending = schedule_vector_tiles(
                         db,

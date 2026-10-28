@@ -320,3 +320,117 @@ fn a_text_only_page_draws_one_group_and_no_paths() {
     assert_eq!((scene.item_count, scene.path_count), (1, 0));
     assert_eq!(scene.bounds_pt, None);
 }
+
+/// #844: the canvas builds a map frame offline and keeps the compiled page.
+/// A frame over an XYZ basemap and a vector tile layer on a loopback
+/// server makes no request when the canvas draws or summarizes it (the
+/// layers warn instead); the page export fetches them. The second summary
+/// of an unchanged page reuses the compiled list, and an edit rebuilds it.
+#[test]
+fn the_canvas_draws_map_frames_offline_and_reuses_the_compiled_page() {
+    use carto_data::tiles::test_tiles;
+    use carto_testkit::tiles::TileServer;
+    let server = TileServer::start(|path| {
+        if path.ends_with(".pbf") {
+            Some(("application/x-protobuf", test_tiles::mvt()))
+        } else {
+            let (z, x, y) = carto_testkit::tiles::coordinates(path)?;
+            Some(("image/png", carto_testkit::tiles::png(z, x, y, 256)))
+        }
+    });
+    let mut s = Session::new("Canvas frames");
+    s.set_crs("EPSG:3857").unwrap();
+    s.add_tile_layer(crate::TileLayerSpec {
+        name: "Basemap".into(),
+        url: server.url("/{z}/{x}/{y}.png"),
+        min_zoom: 0,
+        max_zoom: 4,
+        tile_size: 256,
+        subdomains: vec![],
+        attribution: None,
+    })
+    .unwrap();
+    s.add_vector_tile_layer(crate::VectorTileSpec {
+        name: "Water".into(),
+        url: carto_core::TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf")),
+        source_layer: "water".into(),
+        min_zoom: 0,
+        max_zoom: 4,
+        attribution: None,
+    })
+    .unwrap();
+    let page = s
+        .add_page(PageSpec {
+            name: None,
+            size_pt: PageSize::A4.size_pt(false),
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    s.add_frame(
+        &page,
+        crate::FrameSpec {
+            name: Some("World".into()),
+            at_pt: [20.0, 20.0],
+            size_pt: [400.0, 400.0],
+            center: [0.0, 0.0],
+            scale_denominator: 200_000_000.0,
+            rotation_deg: None,
+            clip: None,
+            fill: None,
+            stroke: Some(Color::rgb(0, 0, 0)),
+            stroke_width_pt: None,
+            index: None,
+        },
+    )
+    .unwrap();
+    let first = s.compile_canvas_page(&page).unwrap().1;
+    assert!(server.requests().is_empty(), "{:?}", server.requests());
+    let warnings = first.warnings.join("\n");
+    assert!(
+        warnings.contains("“Basemap”: its raster is read over the network"),
+        "{warnings}"
+    );
+    assert!(
+        warnings.contains("“Water”") && warnings.contains("not cached"),
+        "{warnings}"
+    );
+    let again = s.compile_canvas_page(&page).unwrap().1;
+    assert!(Arc::ptr_eq(&first, &again), "an unchanged page is reused");
+    s.page_scene(&page).unwrap();
+    assert!(server.requests().is_empty());
+    let job = s
+        .prepare_page_export(&page, &PageExportOptions::default())
+        .unwrap();
+    assert!(!server.requests().is_empty(), "the export fetches");
+    assert!(
+        !job.display_list()
+            .warnings
+            .iter()
+            .any(|w| w.contains("not cached") || w.contains("over the network")),
+        "{:?}",
+        job.display_list().warnings
+    );
+    // The export cached the vector tiles; the canvas draws them once its
+    // page is rebuilt, which a page edit forces.
+    let frame = s.art_list(None).unwrap()[0].node.id.to_string();
+    s.art_transform(crate::TransformRequest {
+        art_ids: vec![frame],
+        op: crate::TransformOp::Move {
+            dx_pt: 1.0,
+            dy_pt: 0.0,
+        },
+        origin_pt: None,
+    })
+    .unwrap();
+    let edited = s.compile_canvas_page(&page).unwrap().1;
+    assert!(!Arc::ptr_eq(&first, &edited), "an edit rebuilds the page");
+    assert!(
+        !edited.warnings.iter().any(|w| w.contains("not cached")),
+        "{:?}",
+        edited.warnings
+    );
+}

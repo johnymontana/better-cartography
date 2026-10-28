@@ -1,20 +1,32 @@
 //! The Layout canvas's page (#843): a page's artwork drawn into the app's
 //! Metal view through the display list the export draws
 //! (`carto_render::page::compile_page`, #840), by the shared Skia Metal
-//! renderer the map canvas uses. The page scene is static: no scene cache,
-//! render thread or tile loader. Each frame compiles the page (a handful of
-//! nodes) and draws it under one uniform zoom and offset, so the canvas
-//! shows exactly what a PNG export of the page holds, only scaled.
+//! renderer the map canvas uses, under one uniform zoom and offset, so the
+//! canvas shows what a PNG export of the page holds, only scaled.
+//!
+//! The page is compiled on the caller's thread, under the engine lock. A
+//! page of artwork alone is a handful of nodes; a map frame (#844) builds
+//! its map's scene, so the canvas builds it as the map canvas bounds its
+//! own: at most [`VERTEX_BUDGET`] coordinates a layer, and offline
+//! (`SceneOptions::offline`): vector tiles draw only what is cached and a
+//! raster read over the network is left out, each with a warning, so a
+//! frame never waits on the network here. An export builds frames whole.
+//! The compiled list is kept and reused while the page, the project, the
+//! data, the assets, the package location and the map canvas's stored
+//! tiles are what it was compiled from, so a resize or a second query ([`Session::page_scene`]) does not
+//! rebuild a frame's map.
 //!
 //! [`Session::page_scene`] reports what that display list holds (how many
 //! nodes paint, how many paths, their bounds) without a GPU, for the app's
 //! tests and diagnostics.
 
+use std::sync::Arc;
+
 use carto_core::art::PageId;
 use carto_core::display_list::{DisplayList, Group, Item, PathCmd};
-use carto_render::ViewTransform;
 use carto_render::metal::{MetalTarget, with_shared_renderer};
 use carto_render::page::{PageCompileError, PageCompileOptions, compile_page_with};
+use carto_render::{SceneOptions, VERTEX_BUDGET, ViewTransform};
 use serde::Serialize;
 
 use crate::{Session, SessionError, ValidationProblem};
@@ -39,6 +51,25 @@ pub struct PageScene {
     pub bounds_pt: Option<[f64; 4]>,
 }
 
+/// What the Layout canvas's page was compiled from.
+#[derive(Debug, PartialEq)]
+struct CompiledPageKey {
+    page: PageId,
+    project: carto_core::Project,
+    data_revision: u64,
+    database: Option<u64>,
+    /// The map canvas's tile loader stores tiles a frame then draws.
+    tile_version: u64,
+    scene: SceneOptions,
+}
+
+/// The Layout canvas's last compiled page and what it was compiled from.
+#[derive(Debug)]
+pub(crate) struct CompiledPage {
+    key: CompiledPageKey,
+    dl: Arc<DisplayList>,
+}
+
 /// The largest zoom of [`Session::render_page_into_texture`], in texture
 /// pixels per page point: 64 is 6400 % on a 1× display.
 pub const MAX_PAGE_CANVAS_ZOOM: f64 = 128.0;
@@ -55,17 +86,38 @@ impl Session {
     /// The page's display list as the canvas draws it: the trim box at the
     /// origin, as [`prepare_page_export`](Self::prepare_page_export)
     /// compiles it without bleed.
-    fn compile_canvas_page(&self, page_id: &str) -> Result<(PageId, DisplayList), SessionError> {
+    fn compile_canvas_page(
+        &self,
+        page_id: &str,
+    ) -> Result<(PageId, Arc<DisplayList>), SessionError> {
         let id = self.existing_page(page_id)?;
-        // Map frames (#844) build their scenes as the page export does (the
-        // package's assets and caches), so the canvas shows a frame exactly
-        // as its PNG holds it.
+        // Map frames (#844) build their scenes with the package's assets and
+        // caches, as the page export does, but bounded and offline (see the
+        // module documentation).
+        let scene = SceneOptions {
+            vertex_budget: VERTEX_BUDGET,
+            offline: true,
+            ..self.export_scene_options()
+        };
+        let key = CompiledPageKey {
+            page: id,
+            project: self.project.clone(),
+            data_revision: self.data_revision,
+            database: self.db.as_ref().map(carto_data::Database::id),
+            tile_version: self.scene.tile_version(),
+            scene,
+        };
+        if let Some(compiled) = self.page_canvas.borrow().as_ref()
+            && compiled.key == key
+        {
+            return Ok((id, Arc::clone(&compiled.dl)));
+        }
         let dl = compile_page_with(
             &self.project,
             self.db.as_ref(),
             id,
             &PageCompileOptions::default(),
-            &self.export_scene_options(),
+            &key.scene,
         )
         .map_err(|e| match e {
             PageCompileError::PageNotFound(id) => SessionError::PageNotFound(id.to_string()),
@@ -83,6 +135,11 @@ impl Session {
             ),
             e @ PageCompileError::Map { .. } => SessionError::Other(e.to_string()),
         })?;
+        let dl = Arc::new(dl);
+        self.page_canvas.replace(Some(CompiledPage {
+            key,
+            dl: Arc::clone(&dl),
+        }));
         Ok((id, dl))
     }
 
