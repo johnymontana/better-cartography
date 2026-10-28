@@ -2,10 +2,11 @@
 import AppKit
 import SwiftUI
 
-/// Whether the Layout workspace is offered (owner decision D-7, #841): a
-/// preview in Release builds, off until the tester turns on Settings › Show
-/// Layout workspace; always on in Debug builds. Presentation only: pages in
-/// a document are kept, saved and undone either way.
+/// Whether the Layout workspace is offered (owner decision D-7, #841): off
+/// in Release builds until page items could be selected, moved and resized
+/// (#849); since then on unless the tester turns off Settings › Show Layout
+/// workspace. Always on in Debug builds. Presentation only: pages in a
+/// document are kept, saved and undone either way.
 enum LayoutWorkspacePreference {
     static let key = "ShowLayoutWorkspace"
     /// Posted on the main thread when the setting changes; map windows add
@@ -22,7 +23,13 @@ enum LayoutWorkspacePreference {
     }
 
     static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
-        isAlwaysOn || defaults.bool(forKey: key)
+        isAlwaysOn || storedValue(defaults)
+    }
+
+    /// The Settings switch as Release builds read it: an absent key is on
+    /// (#849); only an explicit `false` hides the workspace.
+    static func storedValue(_ defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: key) as? Bool ?? true
     }
 
     @MainActor static func set(_ enabled: Bool, defaults: UserDefaults = .standard) {
@@ -60,7 +67,7 @@ struct LayoutWorkspaceSettingsSection: View {
             .accessibilityIdentifier("ShowLayoutWorkspace")
             Text(LayoutWorkspacePreference.isAlwaysOn
                  ? "Development builds always show the Layout workspace (View › Layout, ⇧⌘L)."
-                 : "A preview: pages, margins and bleed (View › Layout, ⇧⌘L). Artwork on pages comes in a later build.")
+                 : "Pages, margins and bleed, and rectangles you can select, move and resize (View › Layout, ⇧⌘L).")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
