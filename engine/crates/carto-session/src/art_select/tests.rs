@@ -296,6 +296,70 @@ fn hits_on_a_rotated_rect_at_four_zooms_skip_hidden_and_locked_nodes() {
     ));
 }
 
+#[test]
+fn an_unevenly_scaled_stroke_is_hit_where_it_draws_at_four_zooms() {
+    // 100 × 40 with a 2 pt stroke, scaled 4 × 1 about its top-left without
+    // keeping the stroke width: the renderers draw it 8 pt wide on the left
+    // and right edges and 2 pt on the top and bottom.
+    let mut s = Session::new("Uneven");
+    let page = a4(&mut s);
+    let id = s
+        .add_rect(
+            &page,
+            RectSpec {
+                name: None,
+                at_pt: [100.0, 100.0],
+                size_pt: [100.0, 40.0],
+                corner_pt: None,
+                fill: None,
+                stroke: Some(Color::BLACK),
+                stroke_width_pt: Some(2.0),
+                index: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    s.art_transform(TransformRequest {
+        art_ids: vec![id.clone()],
+        op: TransformOp::Scale {
+            sx: 4.0,
+            sy: 1.0,
+            keep_stroke_width: false,
+        },
+        origin_pt: Some([100.0, 100.0]),
+    })
+    .unwrap();
+    let stroke = [(id.clone(), HitPart::Stroke)];
+    // The review's two points, with no tolerance.
+    assert_eq!(hit_ids(&s, &page, [97.0, 120.0], 0.0), stroke);
+    assert!(hit_ids(&s, &page, [200.0, 98.1], 0.0).is_empty());
+    for zoom in ZOOMS {
+        let tol = 4.0 / zoom;
+        // Half the drawn width plus the tolerance on each side, in points.
+        let (side, top) = (4.0 + tol, 1.0 + tol);
+        for (p, hit, what) in [
+            ([100.0 - side + 0.02, 120.0], true, "left, inside"),
+            ([100.0 - side - 0.02, 120.0], false, "left, outside"),
+            ([500.0 + side - 0.02, 120.0], true, "right, inside"),
+            ([500.0 + side + 0.02, 120.0], false, "right, outside"),
+            ([300.0, 100.0 - top + 0.02], true, "top, inside"),
+            ([300.0, 100.0 - top - 0.02], false, "top, outside"),
+            ([300.0, 140.0 + top - 0.02], true, "bottom, inside"),
+            ([300.0, 140.0 + top + 0.02], false, "bottom, outside"),
+            ([300.0, 120.0], false, "unfilled middle"),
+        ] {
+            let got = hit_ids(&s, &page, p, tol);
+            if hit {
+                assert_eq!(got, stroke, "zoom {zoom}: {what}");
+            } else {
+                assert!(got.is_empty(), "zoom {zoom}: {what}: {got:?}");
+            }
+        }
+    }
+}
+
 /// The smallest distance from `p` to the cubic, by dense sampling.
 fn sampled_distance(curve: [[f64; 2]; 4], p: [f64; 2]) -> f64 {
     (0..=200_000)
@@ -760,7 +824,8 @@ fn a_rotated_filled_georgia_title_is_hit_in_its_shaped_box_at_four_zooms() {
     }
     // No fill, no hit; a rectangle under it is listed after it.
     let under = rect(&mut s, &page, [0.0, 0.0], [590.0, 840.0]);
-    s.art_order(std::slice::from_ref(&under), ArtOrder::Back).unwrap();
+    s.art_order(std::slice::from_ref(&under), ArtOrder::Back)
+        .unwrap();
     assert_eq!(
         hit_ids(&s, &page, at(mx, my), 1.0),
         [(id.clone(), HitPart::Fill), (under.clone(), HitPart::Fill)]

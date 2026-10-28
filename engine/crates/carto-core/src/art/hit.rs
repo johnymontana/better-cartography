@@ -3,12 +3,25 @@
 //!
 //! A node is hit where it draws ([`ArtKind::to_items`]):
 //!
-//! - its **stroke** where the point is within half the stroke's width on
-//!   the page, `width · sqrt(|det|) / 2`, plus `tolerance_pt`, of its
-//!   outline: a rectangle's exact edges (its rounded corners as the cubics
-//!   it draws), a path's segments, curves flattened to at most
-//!   [`FLATTEN_TOLERANCE_PT`] in page space. A stroke of width 0 is not
-//!   drawn and not hit;
+//! - its **stroke** where the point is on the stroke as it draws, or within
+//!   `tolerance_pt` of it. The renderers draw the stroke through the node's
+//!   whole transform, so a node scaled by different factors along its axes
+//!   (or sheared) has a stroke wider on some sides than on others. The
+//!   outline is a rectangle's exact edges (its rounded corners as the
+//!   cubics it draws) or a path's segments, curves flattened to at most
+//!   [`FLATTEN_TOLERANCE_PT`] in page space. A point is a stroke hit when
+//!   either holds:
+//!   - in the node's own space, through the inverse transform, it is within
+//!     `width / 2 + tolerance_pt / σ_max` of the outline;
+//!   - on the page it is within `σ_min · width / 2 + tolerance_pt` of the
+//!     page-space outline,
+//!
+//!   where `σ_min ≤ σ_max` are the singular values of the transform's
+//!   linear part. Both tests only accept points within `tolerance_pt` of
+//!   the drawn stroke, and every drawn point passes the first. Along the
+//!   transform's axes (an axis-aligned scale, or any uniform scale and
+//!   rotation) the reach is exact: half the drawn width plus the tolerance
+//!   on every side. A stroke of width 0 is not drawn and not hit;
 //! - otherwise its **fill** where the point is inside: a rectangle's
 //!   rounded box, tested in the node's own space through the inverse
 //!   transform; a path's closed subpaths by its fill rule (the winding
@@ -80,13 +93,10 @@ pub fn hit_node_shaped(
         .stroke()
         .map(|s| s.width_pt())
         .filter(|w| *w > 0.0)
-        .map(|w| {
-            let [a, b, c, d, _, _] = *t;
-            w * (a * d - b * c).abs().sqrt() / 2.0 + tolerance_pt
-        });
+        .map(|w| StrokeBand::new(t, w, tolerance_pt));
     let fill = node.appearance.fill_paint().is_some();
-    // Nothing drawn reaches further than the bounds plus the band.
-    let reach = band.unwrap_or(0.0);
+    // Nothing hit lies further than the bounds plus the widest reach.
+    let reach = band.as_ref().map_or(0.0, |b| b.reach);
     let [x0, y0, x1, y1] = match &node.kind {
         // A text's model bounds are only its anchor; its glyphs take the box.
         ArtKind::Text { .. } => transformed_box(t, text_box?),
@@ -101,14 +111,10 @@ pub fn hit_node_shaped(
                 return None;
             }
             let r = corner.min(w.min(*h) / 2.0);
-            if let Some(band) = band {
-                let outline = rect_outline(*w, *h, r);
-                if outline
-                    .iter()
-                    .any(|s| segment_within(&map_segment(t, s), p, band))
-                {
-                    return Some(HitPart::Stroke);
-                }
+            if let Some(band) = &band
+                && band.hits(t, p, rect_outline(*w, *h, r))
+            {
+                return Some(HitPart::Stroke);
             }
             if fill {
                 let local = apply_transform(&invert(t)?, p);
@@ -122,11 +128,8 @@ pub fn hit_node_shaped(
             subpaths,
             fill_rule,
         } => {
-            if let Some(band) = band
-                && subpaths
-                    .iter()
-                    .flat_map(Subpath::segments)
-                    .any(|s| segment_within(&map_segment(t, &s), p, band))
+            if let Some(band) = &band
+                && band.hits(t, p, subpaths.iter().flat_map(Subpath::segments))
             {
                 return Some(HitPart::Stroke);
             }
@@ -175,6 +178,53 @@ pub fn hit_page_shaped(
             })
         })
         .collect()
+}
+
+/// How far from a node's outline a point hits its stroke, in the node's own
+/// space and on the page (see the module docs).
+struct StrokeBand {
+    /// `width / 2 + tolerance / σ_max`, in the node's own space.
+    local: f64,
+    /// `σ_min · width / 2 + tolerance`, on the page.
+    page: f64,
+    /// `σ_max · width / 2 + tolerance`: no hit lies further than this from
+    /// the page-space outline.
+    reach: f64,
+    /// [`FLATTEN_TOLERANCE_PT`] in the node's own space: `/ σ_max`.
+    local_flatten: f64,
+}
+
+impl StrokeBand {
+    fn new(t: &[f64; 6], width: f64, tolerance_pt: f64) -> Self {
+        let (min, max) = singular_values(t);
+        Self {
+            local: width / 2.0 + tolerance_pt / max,
+            page: min * width / 2.0 + tolerance_pt,
+            reach: max * width / 2.0 + tolerance_pt,
+            local_flatten: FLATTEN_TOLERANCE_PT / max,
+        }
+    }
+
+    /// Whether page point `p` is on the stroke of the local-space `outline`
+    /// drawn through `t`.
+    fn hits(&self, t: &[f64; 6], p: [f64; 2], outline: impl IntoIterator<Item = Segment>) -> bool {
+        let q = invert(t).map(|inv| apply_transform(&inv, p));
+        outline.into_iter().any(|s| {
+            q.is_some_and(|q| segment_within(&s, q, self.local, self.local_flatten))
+                || segment_within(&map_segment(t, &s), p, self.page, FLATTEN_TOLERANCE_PT)
+        })
+    }
+}
+
+/// `(σ_min, σ_max)`, the singular values of `t`'s linear part: how much it
+/// shortens and lengthens a vector at most.
+fn singular_values(t: &[f64; 6]) -> (f64, f64) {
+    // L = [[a, c], [b, d]] is a rotation-scale part plus a reflection-scale
+    // part: σ = q ± r, without the cancellation of the eigenvalues of LᵀL.
+    let [a, b, c, d, _, _] = *t;
+    let q = ((a + d) / 2.0).hypot((b - c) / 2.0);
+    let r = ((a - d) / 2.0).hypot((b + c) / 2.0);
+    ((q - r).abs(), q + r)
 }
 
 /// A rectangle's outline in its own space, as it draws: four edges and, with
@@ -249,10 +299,10 @@ fn hull_bounds(s: &Segment) -> [f64; 4] {
     )
 }
 
-/// The line pieces of a page-space segment, curves flattened to at most
-/// [`FLATTEN_TOLERANCE_PT`]: `n` pieces of a cubic whose second differences
-/// are at most `L` long lie within `3·L / (4·n²)` of it.
-fn pieces(s: &Segment, mut each: impl FnMut([f64; 2], [f64; 2]) -> bool) -> bool {
+/// The line pieces of a segment, curves flattened to at most `flatten` (in
+/// the segment's units): `n` pieces of a cubic whose second differences are
+/// at most `L` long lie within `3·L / (4·n²)` of it.
+fn pieces(s: &Segment, flatten: f64, mut each: impl FnMut([f64; 2], [f64; 2]) -> bool) -> bool {
     match *s {
         Segment::Line(a, b) => each(a, b),
         Segment::Cubic(p0, p1, p2, p3) => {
@@ -260,7 +310,7 @@ fn pieces(s: &Segment, mut each: impl FnMut([f64; 2], [f64; 2]) -> bool) -> bool
                 (a[0] - 2.0 * b[0] + c[0]).hypot(a[1] - 2.0 * b[1] + c[1])
             };
             let l = dd(p0, p1, p2).max(dd(p1, p2, p3));
-            let n = (0.75 * l / FLATTEN_TOLERANCE_PT).sqrt().ceil();
+            let n = (0.75 * l / flatten).sqrt().ceil();
             let n = if n.is_finite() {
                 (n as usize).clamp(1, MAX_PIECES)
             } else {
@@ -295,13 +345,14 @@ fn distance_to_line(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     (p[0] - (a[0] + t * dx)).hypot(p[1] - (a[1] + t * dy))
 }
 
-/// Whether page point `p` is within `band` of the page-space segment `s`.
-fn segment_within(s: &Segment, p: [f64; 2], band: f64) -> bool {
+/// Whether point `p` is within `band` of segment `s` (both in one space),
+/// curves flattened to at most `flatten`.
+fn segment_within(s: &Segment, p: [f64; 2], band: f64, flatten: f64) -> bool {
     let [x0, y0, x1, y1] = hull_bounds(s);
     if p[0] < x0 - band || p[0] > x1 + band || p[1] < y0 - band || p[1] > y1 + band {
         return false;
     }
-    pieces(s, |a, b| distance_to_line(p, a, b) <= band)
+    pieces(s, flatten, |a, b| distance_to_line(p, a, b) <= band)
 }
 
 /// The winding number contribution of edge `a → b` around `p` (a ray to
@@ -330,7 +381,7 @@ fn path_contains(subpaths: &[Subpath], rule: FillRule, t: &[f64; 6], p: [f64; 2]
             if p[1] < y0 || p[1] > y1 || x1 < p[0] {
                 continue;
             }
-            pieces(&s, |a, b| {
+            pieces(&s, FLATTEN_TOLERANCE_PT, |a, b| {
                 wn += winding(a, b, p);
                 false
             });
@@ -412,6 +463,67 @@ mod tests {
             hit_node(&n, [d - 3.5 / 2f64.sqrt(), d - 3.5 / 2f64.sqrt()], 0.0),
             None
         );
+    }
+
+    #[test]
+    fn an_unevenly_scaled_stroke_is_hit_where_it_draws() {
+        // 100 × 40 with a 2 pt stroke, scaled 4 × 1 about (100, 100): the
+        // stroke is 8 pt wide on the left and right edges, 2 pt on the top
+        // and bottom.
+        let mut n = ArtNode::new(
+            "Wide",
+            ArtKind::Rect {
+                w: 100.0,
+                h: 40.0,
+                corner: 0.0,
+            },
+        );
+        n.appearance = Appearance::none().with_stroke(Some(Stroke::solid(Color::BLACK, 2.0)));
+        n.transform = [4.0, 0.0, 0.0, 1.0, 100.0, 100.0];
+        // Inside the drawn stroke, 3 pt left of the left edge.
+        assert_eq!(hit_node(&n, [97.0, 120.0], 0.0), Some(HitPart::Stroke));
+        assert_eq!(hit_node(&n, [96.1, 120.0], 0.0), Some(HitPart::Stroke));
+        assert_eq!(hit_node(&n, [95.9, 120.0], 0.0), None);
+        // Outside it, 1.9 pt above the top edge.
+        assert_eq!(hit_node(&n, [200.0, 98.1], 0.0), None);
+        assert_eq!(hit_node(&n, [200.0, 99.1], 0.0), Some(HitPart::Stroke));
+        // The tolerance adds the same page distance on every side.
+        for tol in [0.25, 1.0, 4.0, 16.0] {
+            assert_eq!(
+                hit_node(&n, [100.0 - 4.0 - tol + 0.01, 120.0], tol),
+                Some(HitPart::Stroke)
+            );
+            assert_eq!(hit_node(&n, [100.0 - 4.0 - tol - 0.01, 120.0], tol), None);
+            assert_eq!(
+                hit_node(&n, [300.0, 100.0 - 1.0 - tol + 0.01], tol),
+                Some(HitPart::Stroke)
+            );
+            assert_eq!(hit_node(&n, [300.0, 100.0 - 1.0 - tol - 0.01], tol), None);
+        }
+        // Sheared, every drawn point is still hit and nothing far from it.
+        n.transform = [2.0, 0.0, 1.5, 0.5, 100.0, 100.0];
+        let at = |x: f64, y: f64| apply_transform(&n.transform, [x, y]);
+        assert_eq!(hit_node(&n, at(-0.99, 20.0), 0.0), Some(HitPart::Stroke));
+        assert_eq!(hit_node(&n, at(50.0, -0.99), 0.0), Some(HitPart::Stroke));
+        assert_eq!(hit_node(&n, at(-1.01, 20.0), 0.0), None);
+        assert_eq!(hit_node(&n, at(50.0, -1.01), 0.0), None);
+    }
+
+    #[test]
+    fn singular_values_bound_how_a_transform_stretches() {
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        let (min, max) = singular_values(&[4.0, 0.0, 0.0, 1.0, 9.0, 9.0]);
+        assert!(close(min, 1.0) && close(max, 4.0), "{min} {max}");
+        let (min, max) = singular_values(&from_parts([5.0, 5.0], 30.0, 3.0, 3.0));
+        assert!(close(min, 3.0) && close(max, 3.0), "{min} {max}");
+        let (min, max) = singular_values(&from_parts([0.0, 0.0], 30.0, 2.0, 0.5));
+        assert!(close(min, 0.5) && close(max, 2.0), "{min} {max}");
+        // A reflection does not change them; a unit shear keeps the area
+        // (σ_min · σ_max = |det| = 1) and stretches by the golden ratio.
+        let (min, max) = singular_values(&[-4.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert!(close(min, 1.0) && close(max, 4.0), "{min} {max}");
+        let (min, max) = singular_values(&[1.0, 0.0, 1.0, 1.0, 0.0, 0.0]);
+        assert!(close(min * max, 1.0) && close(max, (1.0 + 5f64.sqrt()) / 2.0));
     }
 
     #[test]

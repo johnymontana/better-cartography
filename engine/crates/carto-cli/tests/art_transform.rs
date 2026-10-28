@@ -172,7 +172,25 @@ fn hit_order_move_scale_reflect_and_transform_from_the_cli() {
         "--json",
     ]);
     assert_eq!(scaled[0]["node"]["appearance"]["stroke"]["width_pt"], 0.5);
-    carto(&["art", "reflect", &p, &a, "--axis", "vertical"]);
+    let mm = 72.0 / 25.4;
+    let s = bounds(&scaled[0]);
+    tolerance::bounds(
+        [-5.0 * mm, 5.0 * mm, 95.0 * mm, 65.0 * mm],
+        s,
+        Geometry::Analytic,
+    )
+    .assert("scaled 200% about its centre");
+    // Reflected left to right about x = 100 mm: x ↦ 200 mm − x.
+    let reflected = json_of(&[
+        "art", "reflect", &p, &a, "--axis", "vertical", "--origin", "100mm,0", "--json",
+    ]);
+    tolerance::bounds(
+        [200.0 * mm - s[2], s[1], 200.0 * mm - s[0], s[3]],
+        bounds(&reflected[0]),
+        Geometry::Analytic,
+    )
+    .assert("reflected");
+    assert!(reflected[0]["node"]["transform"][0].as_f64().unwrap() < 0.0);
     let set = json_of(&[
         "art",
         "transform",
@@ -182,7 +200,64 @@ fn hit_order_move_scale_reflect_and_transform_from_the_cli() {
         "1,0,0,1,10mm,10mm",
         "--json",
     ]);
-    assert_eq!(set[0]["node"]["transform"][0], 1.0);
+    let t: Vec<f64> = set[0]["node"]["transform"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    tolerance::length(1.0, t[0], Geometry::Analytic).assert("a");
+    tolerance::length(1.0, t[3], Geometry::Analytic).assert("d");
+    tolerance::length(10.0 * mm, t[4], Geometry::Analytic).assert("e = 28.3465 pt");
+    tolerance::length(10.0 * mm, t[5], Geometry::Analytic).assert("f = 28.3465 pt");
+    assert_eq!([t[1], t[2]], [0.0, 0.0]);
+    tolerance::bounds(
+        [10.0 * mm, 10.0 * mm, 60.0 * mm, 40.0 * mm],
+        bounds(&set[0]),
+        Geometry::Analytic,
+    )
+    .assert("set");
+}
+
+#[test]
+fn an_unevenly_scaled_stroke_is_hit_where_it_draws_from_the_cli() {
+    // A 100 × 40 pt rectangle with a 2 pt stroke, scaled 4 × 1 about
+    // (100, 100) without keeping the stroke width: 8 pt wide on the left
+    // and right, 2 pt on the top and bottom.
+    let (_dir, p, _) = package();
+    let added = json_of(&[
+        "art",
+        "add",
+        &p,
+        "rect",
+        "--page",
+        "1",
+        "--at",
+        "100,100",
+        "--size",
+        "100,40",
+        "--stroke",
+        "#000",
+        "--stroke-width",
+        "2",
+        "--json",
+    ]);
+    let id = added["node"]["id"].as_str().unwrap().to_owned();
+    carto(&[
+        "art", "scale", &p, &id, "--factor", "4,1", "--origin", "100,100",
+    ]);
+    let hit = |at: &str| {
+        let v = json_of(&["art", "hit", &p, "--page", "1", "--at", at, "--json"]);
+        v["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|h| h["art_id"] == id.as_str())
+            .map(|h| h["part"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hit("97,120"), ["stroke"], "inside the 8 pt side");
+    assert!(hit("200,98.1").is_empty(), "outside the 2 pt top");
 }
 
 #[test]
