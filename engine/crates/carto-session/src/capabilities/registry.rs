@@ -402,6 +402,9 @@ fn schema_file(file: &str) -> Option<Value> {
         "art.schema.json" => {
             return serde_json::from_str(&crate::art::schema_file_contents()).ok();
         }
+        "art-select.schema.json" => {
+            return serde_json::from_str(&crate::art_select::schema_file_contents()).ok();
+        }
         _ => return None,
     };
     serde_json::to_value(generated).ok()

@@ -1,0 +1,1 @@
+- Page artwork can be hit-tested, moved, scaled, rotated, reflected, given a numeric transform, aligned, distributed and restacked from the CLI (`carto art hit|move|scale|rotate|reflect|transform|align|order`), the FFI and the `art.hit.query`, `art.transform.apply`, `art.align.apply` and `art.order.set` rows, each edit one undo step in ADR 0015's order (#846).

@@ -3500,3 +3500,7 @@ pub use art::{
     AddArt, AddPage, ArtPatch, DEFAULT_STROKE_WIDTH_PT, FontPatch, PagePatch, RemoveArt,
     RemovePage, SetArt, SetArtLock, SetPage,
 };
+
+// Stacking order of a page's artwork (#846).
+mod art_order;
+pub use art_order::{ArtOrder, ReorderArt};

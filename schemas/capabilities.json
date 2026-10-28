@@ -1645,6 +1645,156 @@
       }
     },
     {
+      "id": "art.align.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Align one page's nodes by an edge or centre line of their bounds_pt (exact page bounds; a text's shaped glyph box) to the selection, the margins or the page, or distribute three or more evenly, moving each by a translation only, as one undo step; returns their records. Refused, with nothing changed, when any node is missing or locked.",
+      "arguments": [
+        {
+          "name": "art_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The nodes' ids (UUIDs), as art.tree.list reports them, all on one page; a repeated id counts once."
+        },
+        {
+          "name": "edge",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "top",
+            "middle",
+            "bottom"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Which edge or centre line lines up (center: the vertical centre line, middle: the horizontal one)."
+        },
+        {
+          "name": "to",
+          "type": "enum",
+          "values": [
+            "selection",
+            "margins",
+            "page"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "What to align to: the union of the nodes' bounds (when omitted), the trim box inside the margins, or the trim box."
+        },
+        {
+          "name": "distribute",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Space the nodes' edge coordinates evenly instead (at least three nodes): between the outermost two for the selection, across the margins or page otherwise."
+        }
+      ],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ArtRecord"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#846",
+      "tests": [
+        "art_select_adapters_match_session_and_one_history_step",
+        "art_select_rows_refuse_bad_input_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_align"
+        ],
+        "ffi": [
+          "Engine.art_align"
+        ],
+        "cli": [
+          "art align"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.hit.query",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "The visible, unlocked artwork of a page at a page point, topmost first, each with the part it hit: its stroke within tolerance_pt of the stroke's band on the page, else its fill (a text's fill is the box the label shaper sets its glyphs in). Tested through each node's inverse transform; returns stable artwork ids.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "point_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "[x, y] on the page, from the trim box's top-left corner, y down."
+        },
+        {
+          "name": "tolerance_pt",
+          "type": "number",
+          "unit": "points",
+          "required": true,
+          "doc": "How far outside a stroke's band still hits, in page points (at zoom z, a screen tolerance divided by z); finite, not negative."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-select.schema.json#/$defs/ArtHits"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#846",
+      "tests": [
+        "art_select_adapters_match_session_and_one_history_step",
+        "art_select_rows_refuse_bad_input_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_hit"
+        ],
+        "ffi": [
+          "Engine.art_hit"
+        ],
+        "cli": [
+          "art hit"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.lock.set",
       "version": 1,
       "domain": "art",
@@ -1860,6 +2010,72 @@
         ],
         "cli": [
           "art set"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.order.set",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Bring one page's nodes to the front, send them to the back, or move them one step forward or backward in the stacking order, keeping their order relative to each other, as one undo step; returns their records with their new indices. Refused, with nothing changed, when any node is missing or locked.",
+      "arguments": [
+        {
+          "name": "art_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The nodes' ids (UUIDs), as art.tree.list reports them, all on one page; a repeated id counts once."
+        },
+        {
+          "name": "order",
+          "type": "enum",
+          "values": [
+            "front",
+            "back",
+            "forward",
+            "backward"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Where the nodes go: front (on top), back (at the bottom), forward or backward (one step)."
+        }
+      ],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ArtRecord"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#846",
+      "tests": [
+        "art_select_adapters_match_session_and_one_history_step",
+        "art_select_rows_refuse_bad_input_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_order"
+        ],
+        "ffi": [
+          "Engine.art_order"
+        ],
+        "cli": [
+          "art order"
         ],
         "native": []
       }
@@ -2448,6 +2664,81 @@
         ],
         "cli": [
           "art set"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.transform.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Move, scale, rotate, reflect or set the transform of one page's nodes about one origin (the centre of their bounds when omitted), as one undo step, composed as ADR 0015 orders it; returns their records. A scale can keep stroke widths on the page. Refused, with nothing changed, when any node is missing or locked or a result would be singular or out of range.",
+      "arguments": [
+        {
+          "name": "art_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The nodes' ids (UUIDs), as art.tree.list reports them, all on one page; a repeated id counts once."
+        },
+        {
+          "name": "op",
+          "type": "json",
+          "schema": "art-select.schema.json#/$defs/TransformOp",
+          "unit": "none",
+          "required": true,
+          "doc": "The transform, tagged by type, lengths in page points and angles in degrees: {type: move, dx_pt, dy_pt}, {type: scale, sx, sy, keep_stroke_width?}, {type: rotate, angle_deg} (clockwise), {type: reflect, axis: horizontal|vertical} or {type: set, transform: [a, b, c, d, e, f]}."
+        },
+        {
+          "name": "origin_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": false,
+          "doc": "[x, y] on the page that a scale, rotation or reflection keeps in place; the centre of the nodes' bounds when omitted. A move or a set takes none."
+        }
+      ],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ArtRecord"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#846",
+      "tests": [
+        "art_select_adapters_match_session_and_one_history_step",
+        "art_select_rows_refuse_bad_input_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_transform"
+        ],
+        "ffi": [
+          "Engine.art_transform"
+        ],
+        "cli": [
+          "art move",
+          "art scale",
+          "art rotate",
+          "art reflect",
+          "art transform"
         ],
         "native": []
       }
