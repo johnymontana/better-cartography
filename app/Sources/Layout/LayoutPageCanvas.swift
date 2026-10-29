@@ -73,16 +73,25 @@ struct LayoutPageCanvas: View {
                             Self.drawGuides(&context, page: page, geometry: geometry)
                         }
                         .allowsHitTesting(false)
+                        // The selection's bounds, handles and live outline (#849).
+                        LayoutSelectionOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
+                            .map(model.selectionDrawing) ?? LayoutSelectionDrawing())
+                            .allowsHitTesting(false)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .accessibilityElement()
                     // The page's own name ("Page 1", "Poster"), never "Page Page 1".
                     .accessibilityLabel(page.name)
                     .accessibilityValue(Self.spokenSummary(page, unit: model.unit)
-                        + (model.selectedScene.map { ", \($0.spokenItems)" } ?? ""))
+                        + (model.selectedScene.map { ", \($0.spokenItems)" } ?? "")
+                        + (model.selection.isEmpty ? "" : "; " + model.selection.spokenSummary(unit: model.unit)))
                     .accessibilityAddTraits(.isImage)
-                    .onAppear { model.canvasSize = proxy.size }
+                    .accessibilityAction(named: "Select All Items") { model.selectAll() }
+                    .accessibilityAction(named: "Delete Selected Items") { model.deleteSelection() }
+                    .onAppear { model.canvasSize = proxy.size; model.pruneSelection() }
                     .onChange(of: proxy.size) { _, size in model.canvasSize = size }
+                    .onChange(of: model.document.state.pageGeneration) { _, _ in model.pruneSelection() }
+                    .onChange(of: page.id) { _, _ in model.cancelDrag(); model.pruneSelection() }
                     .overlay(alignment: .bottomTrailing) {
                         HStack(spacing: 8) {
                             LayoutZoomControl(model: model, page: page, size: proxy.size)

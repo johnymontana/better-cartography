@@ -346,4 +346,53 @@ mod tests {
         // The context is not document state: no revision moved.
         assert_eq!(engine.revision(), 2);
     }
+
+    /// #849: the Layout canvas pushes its selected artwork as
+    /// `selected_art_ids`; the engine keeps it, prints it on the card and
+    /// drops an id when its node is removed.
+    #[test]
+    fn host_context_carries_selected_art_ids_through_the_ffi() {
+        let engine = Engine::new();
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"size_pt": [595.0, 842.0]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let page_id = page["id"].as_str().unwrap().to_string();
+        let add = |name: &str| -> String {
+            let r: Value = serde_json::from_str(
+                &engine
+                    .art_add_rect(
+                        page_id.clone(),
+                        json!({"name": name, "at_pt": [10.0, 10.0], "size_pt": [20.0, 20.0]})
+                            .to_string(),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            r["node"]["id"].as_str().unwrap().to_string()
+        };
+        let (a, b) = (add("Box A"), add("Box B"));
+        let context = json!({
+            "document_id": engine.document_id(), "revision": engine.revision(),
+            "selected_layer_ids": [], "selected_feature_ids": [], "selected_label_ids": [],
+            "selected_art_ids": [a, b],
+            "view_extent": {"min_x": 0.0, "min_y": 0.0, "max_x": 1.0, "max_y": 1.0},
+            "canvas_size": [640, 480],
+        });
+        engine.set_host_context(context.to_string()).unwrap();
+        let back: Value = serde_json::from_str(&engine.host_context_json().unwrap()).unwrap();
+        assert_eq!(back, context);
+        let card: Value = serde_json::from_str(&engine.project_card_json(2175)).unwrap();
+        let text = card["text"].as_str().unwrap();
+        assert!(
+            text.contains(&format!("art: Box A ({a}), Box B ({b})")),
+            "{text}"
+        );
+
+        assert_eq!(engine.art_remove(vec![a.clone()]).unwrap(), 1);
+        let back: Value = serde_json::from_str(&engine.host_context_json().unwrap()).unwrap();
+        assert_eq!(back["selected_art_ids"], json!([b]));
+    }
 }

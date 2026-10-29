@@ -112,6 +112,13 @@
             "maxItems": 2
           }
         },
+        "selected_art_ids": {
+          "description": "The page artwork selected on the Layout canvas (#849), as art ids.\nAbsent is none, and none is not written, so a context without\nartwork reads and prints as before; ids whose node no longer exists\nare dropped.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "view_extent": {
           "description": "The visible extent, in map CRS units.",
           "$ref": "#/$defs/Bbox"

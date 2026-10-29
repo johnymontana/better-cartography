@@ -34,6 +34,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use carto_core::art::ArtId;
 use carto_core::{Bbox, LayerId, Project};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -82,6 +83,12 @@ pub struct HostContext {
     pub selected_feature_ids: Vec<(String, i64)>,
     /// `[layer_id, feature_id]` pairs: the label the Labels tool holds.
     pub selected_label_ids: Vec<(String, i64)>,
+    /// The page artwork selected on the Layout canvas (#849), as art ids.
+    /// Absent is none, and none is not written, so a context without
+    /// artwork reads and prints as before; ids whose node no longer exists
+    /// are dropped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selected_art_ids: Vec<String>,
     /// The visible extent, in map CRS units.
     pub view_extent: Bbox,
     /// `[width, height]` of the canvas, in points.
@@ -534,6 +541,13 @@ fn layer_exists(project: &Project, id: &str) -> bool {
         .is_some()
 }
 
+fn art_exists(project: &Project, id: &str) -> bool {
+    id.parse::<ArtId>()
+        .ok()
+        .and_then(|id| project.art(id))
+        .is_some()
+}
+
 fn layer_name(project: &Project, id: &str) -> Option<String> {
     id.parse::<LayerId>()
         .ok()
@@ -630,6 +644,9 @@ impl ContextState {
                     keep
                 });
             }
+            // Page artwork has no stale list: a removed node simply leaves
+            // the selection, as it leaves the Layout canvas's.
+            h.selected_art_ids.retain(|id| art_exists(project, id));
         }
         for r in removed {
             self.push_stale(r);
@@ -987,6 +1004,31 @@ impl Session {
                 };
                 sel.push(format!("features: {}", pairs(&h.selected_feature_ids)));
                 sel.push(format!("labels: {}", pairs(&h.selected_label_ids)));
+                let art: Vec<String> = h
+                    .selected_art_ids
+                    .iter()
+                    .map(|id| {
+                        let name = id
+                            .parse::<ArtId>()
+                            .ok()
+                            .and_then(|a| self.project.art(a))
+                            .map(|n| n.name.as_str())
+                            .unwrap_or("");
+                        if name.is_empty() {
+                            format!("({id})")
+                        } else {
+                            format!("{name} ({id})")
+                        }
+                    })
+                    .collect();
+                sel.push(format!(
+                    "art: {}",
+                    if art.is_empty() {
+                        "none".into()
+                    } else {
+                        art.join(", ")
+                    }
+                ));
             }
         }
         for s in &snap.selection.stale {
@@ -1964,5 +2006,117 @@ impl Session {
             .collect();
         let revision = self.project.revision;
         self.context.mark_removed(&self.project, revision);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::{Bbox, HostContext, PageSpec, RectSpec, Session};
+
+    /// A session with one page and two named rectangles; their ids.
+    fn page_with_two_rects() -> (Session, Vec<String>) {
+        let mut s = Session::new("Art selection");
+        let page = s
+            .add_page(PageSpec {
+                name: None,
+                size_pt: [595.0, 842.0],
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap();
+        let ids = ["Frame", "Panel"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let spec: RectSpec = serde_json::from_value(json!({
+                    "name": name, "at_pt": [50.0 + 100.0 * i as f64, 50.0],
+                    "size_pt": [80.0, 40.0], "fill": "#808080",
+                }))
+                .unwrap();
+                s.add_rect(&page.id.to_string(), spec)
+                    .unwrap()
+                    .node
+                    .id
+                    .to_string()
+            })
+            .collect();
+        s.take_change_events();
+        (s, ids)
+    }
+
+    fn context(s: &Session, art: &[String]) -> HostContext {
+        HostContext {
+            document_id: s.document_id().to_string(),
+            revision: s.revision(),
+            selected_layer_ids: Vec::new(),
+            selected_feature_ids: Vec::new(),
+            selected_label_ids: Vec::new(),
+            selected_art_ids: art.to_vec(),
+            view_extent: Bbox::new(0.0, 0.0, 1.0, 1.0),
+            canvas_size: (800, 600),
+        }
+    }
+
+    /// #849: the Layout canvas's selection round-trips as `selected_art_ids`,
+    /// and a context without the key (an older host, an eval turn) reads as
+    /// no artwork selected.
+    #[test]
+    fn host_context_round_trips_selected_art_ids() {
+        let (mut s, ids) = page_with_two_rects();
+        let ctx = context(&s, &ids);
+        let text = serde_json::to_string(&ctx).unwrap();
+        assert!(text.contains("\"selected_art_ids\""), "{text}");
+        let none = serde_json::to_string(&context(&s, &[])).unwrap();
+        assert!(!none.contains("selected_art_ids"), "{none}");
+        assert_eq!(serde_json::from_str::<HostContext>(&text).unwrap(), ctx);
+        s.set_host_context(ctx.clone()).unwrap();
+        assert_eq!(s.host_context(), Some(&ctx));
+
+        let mut older = serde_json::to_value(&ctx).unwrap();
+        older.as_object_mut().unwrap().remove("selected_art_ids");
+        let read: HostContext = serde_json::from_value(older).unwrap();
+        assert!(read.selected_art_ids.is_empty());
+        // Unknown keys are still refused.
+        let mut extra = serde_json::to_value(&ctx).unwrap();
+        extra["selected_art"] = json!([]);
+        assert!(serde_json::from_value::<HostContext>(extra).is_err());
+    }
+
+    /// A removed node leaves the selection when the change is drained, and
+    /// an id that names no node is dropped on push.
+    #[test]
+    fn removed_art_leaves_the_host_selection() {
+        let (mut s, ids) = page_with_two_rects();
+        let mut pushed = ids.clone();
+        pushed.push(carto_core::art::ArtId::new().to_string());
+        pushed.push("not-an-id".into());
+        s.set_host_context(context(&s, &pushed)).unwrap();
+        assert_eq!(s.host_context().unwrap().selected_art_ids, ids);
+
+        s.remove_art(&[ids[0].as_str()]).unwrap();
+        s.take_change_events();
+        assert_eq!(
+            s.host_context().unwrap().selected_art_ids,
+            vec![ids[1].clone()]
+        );
+        // No stale entry: page artwork is not a layer reference.
+        assert!(s.stale_selection().is_empty());
+    }
+
+    /// The card names the selected artwork beside the labels line.
+    #[test]
+    fn card_lists_selected_art() {
+        let (mut s, ids) = page_with_two_rects();
+        s.set_host_context(context(&s, &[])).unwrap();
+        let text = s.project_card(crate::DEFAULT_CARD_CHARS).text;
+        assert!(text.contains("labels: none\nart: none"), "{text}");
+
+        s.set_host_context(context(&s, &ids)).unwrap();
+        let text = s.project_card(crate::DEFAULT_CARD_CHARS).text;
+        let line = format!("art: Frame ({}), Panel ({})", ids[0], ids[1]);
+        assert!(text.contains(&line), "{line:?} missing:\n{text}");
     }
 }

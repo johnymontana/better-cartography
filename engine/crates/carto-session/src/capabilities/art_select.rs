@@ -68,7 +68,10 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.art_hit"],
             ffi: &["Engine.art_hit"],
             cli: &["art hit"],
-            native: &[],
+            native: &[
+                "LayoutWorkspaceModel.select",
+                "LayoutPasteboardView.mouseDown",
+            ],
         },
     },
     Capability {
@@ -114,7 +117,11 @@ pub(super) const ROWS: &[Capability] = &[
                 "art reflect",
                 "art transform",
             ],
-            native: &[],
+            native: &[
+                "LayoutWorkspaceModel.commitDrag",
+                "LayoutWorkspaceModel.nudge",
+                "LayoutSelectionOverlay",
+            ],
         },
     },
     Capability {

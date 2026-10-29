@@ -16,6 +16,7 @@ fn selection(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> 
             "selected_layer_ids": h.selected_layer_ids,
             "selected_feature_ids": h.selected_feature_ids,
             "selected_label_ids": h.selected_label_ids,
+            "selected_art_ids": h.selected_art_ids,
             "revision": h.revision,
             "stale": stale,
         }),
@@ -23,17 +24,19 @@ fn selection(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> 
             "selected_layer_ids": [],
             "selected_feature_ids": [],
             "selected_label_ids": [],
+            "selected_art_ids": [],
             "revision": null,
             "stale": stale,
         }),
     };
     let summary = format!(
-        "{} layer(s), {} feature(s), {} label(s) selected",
+        "{} layer(s), {} feature(s), {} label(s), {} page item(s) selected",
         result["selected_layer_ids"].as_array().map_or(0, Vec::len),
         result["selected_feature_ids"]
             .as_array()
             .map_or(0, Vec::len),
         result["selected_label_ids"].as_array().map_or(0, Vec::len),
+        result["selected_art_ids"].as_array().map_or(0, Vec::len),
     );
     Ok(Reply::value(result, summary))
 }
@@ -147,6 +150,7 @@ pub(crate) mod tests {
             selected_layer_ids: layers.iter().map(|l| l.to_string()).collect(),
             selected_feature_ids: features.iter().map(|(l, f)| (l.to_string(), *f)).collect(),
             selected_label_ids: labels.iter().map(|(l, f)| (l.to_string(), *f)).collect(),
+            selected_art_ids: Vec::new(),
             view_extent: Bbox::new(-1.0, -1.0, 2.0, 2.0),
             canvas_size: (800, 600),
         }
@@ -171,7 +175,7 @@ pub(crate) mod tests {
         // Before any push: empty lists, no revision.
         let empty = json!({
             "selected_layer_ids": [], "selected_feature_ids": [], "selected_label_ids": [],
-            "revision": null, "stale": [],
+            "selected_art_ids": [], "revision": null, "stale": [],
         });
         assert_inspect_matches(&mut s, "host.selection.get", json!({}), empty);
         assert_inspect_matches(&mut s, "host.context.get", json!({}), Value::Null);
@@ -198,6 +202,7 @@ pub(crate) mod tests {
             "selected_layer_ids": [layer],
             "selected_feature_ids": [[layer, 1]],
             "selected_label_ids": [[layer, 1]],
+            "selected_art_ids": [],
             "revision": 1,
             "stale": [],
         });

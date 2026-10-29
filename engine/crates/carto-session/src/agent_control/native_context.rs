@@ -65,6 +65,7 @@ mod tests {
             selected_layer_ids: Vec::new(),
             selected_feature_ids: Vec::new(),
             selected_label_ids: Vec::new(),
+            selected_art_ids: Vec::new(),
             view_extent: session.view_extent(),
             canvas_size: (width, 480),
         }

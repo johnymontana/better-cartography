@@ -31,6 +31,17 @@ final class DocumentState {
     private(set) var pageGeneration = 0
 
     func pagesChanged() { pageGeneration &+= 1 }
+
+    /// Drop selected page items whose node no longer exists (#849): an
+    /// undo, a revert, the CLI or the assistant removed it. Reads the
+    /// engine only while something is selected.
+    func pruneSelectedArt(_ engine: Engine) {
+        guard !selectedArtIDs.isEmpty,
+              let json = try? engine.artList(pageId: nil) else { return }
+        let present = Set(LayoutArtItem.decodeList(json).map(\.id))
+        let kept = selectedArtIDs.filter { present.contains($0) }
+        if kept != selectedArtIDs { selectedArtIDs = kept }
+    }
     /// The canvas size in points, which the map scale depends on; the canvas
     /// sets it on layout (`setCanvasSize`).
     private(set) var canvasSize = CGSize(width: 900, height: 600)
@@ -51,6 +62,10 @@ final class DocumentState {
     var selectedFeatureIDs: Set<Int64> = []
     /// The label the Labels tool holds, if any.
     var selectedLabel: SelectedLabel?
+    /// The page items selected on the Layout canvas (#849), as art ids, in
+    /// the order they were selected. Pushed to the engine as host context
+    /// (`selected_art_ids`); the Layout canvas prunes ids whose node is gone.
+    var selectedArtIDs: [String] = []
 
     /// The one selected layer, which the inspectors edit; `nil` when none or
     /// several are selected.

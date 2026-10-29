@@ -203,6 +203,11 @@ struct AgentCanvasOverlay: View {
         } else if count > 1 { parts.append("\(count) layers") }
         if !state.selectedFeatureIDs.isEmpty { parts.append("\(state.selectedFeatureIDs.count) features") }
         if state.selectedLabel != nil { parts.append("1 label") }
+        switch state.selectedArtIDs.count {
+        case 0: break
+        case 1: parts.append("1 page item")
+        case let n: parts.append("\(n) page items")
+        }
         return parts.isEmpty ? nil : CartoComposerContext(title: String(parts.joined(separator: " · ").prefix(160)), systemImage: "paperclip")
     }
 }

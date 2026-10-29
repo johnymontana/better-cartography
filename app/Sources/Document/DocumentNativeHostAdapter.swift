@@ -263,7 +263,7 @@ final class DocumentNativeHostAdapter {
                 let featureIDs = request.arguments["feature_ids"]?.arrayValue.map { Set($0.compactMap { value -> Int64? in if case .integer(let id)=value { return id };return nil }) } ?? document.state.selectedFeatureIDs
                 let featureLayer = request.arguments["feature_ids"] != nil ? layers.sorted().first : document.state.selectedFeatureLayerID.flatMap { layers.contains($0) ? $0 : nil }
                 let existing = HostContextSync.payload(state:document.state,engine:document.engine)
-                let payload = HostContextPayload(documentID:request.documentID,revision:request.revision,selectedLayerIDs:layers.sorted(),selectedFeatureIDs:featureLayer.map { layer in featureIDs.sorted().map { .init(layerID:layer,featureID:$0) } } ?? [],selectedLabelIDs:existing.selectedLabelIDs,viewExtent:existing.viewExtent,canvasSize:existing.canvasSize)
+                let payload = HostContextPayload(documentID:request.documentID,revision:request.revision,selectedLayerIDs:layers.sorted(),selectedFeatureIDs:featureLayer.map { layer in featureIDs.sorted().map { .init(layerID:layer,featureID:$0) } } ?? [],selectedLabelIDs:existing.selectedLabelIDs,selectedArtIDs:existing.selectedArtIDs,viewExtent:existing.viewExtent,canvasSize:existing.canvasSize)
                 guard let issuance, issuance.beginEffect() else { return .cancelled }
                 let text = try await issuance.setHostContext(json:payload.json())
                 guard case .success = Outcome.decode(text) else { return .engineOutcome(text) }

@@ -31,6 +31,15 @@ final class LayoutWorkspaceModel {
     /// zoom steps and Fit Page are about its centre.
     @ObservationIgnored var canvasSize = CGSize(width: 900, height: 600)
     @ObservationIgnored var cachedScene: (key: String, scene: LayoutPageScene?)?
+    /// The selected page's artwork records, read once per page change
+    /// (#849, `LayoutWorkspaceModel+Selection`).
+    @ObservationIgnored var cachedItems: (key: String, items: [LayoutArtItem])?
+    /// The pointer gesture on the page, if one is running (#849): drawn by
+    /// the selection overlay, sent to the engine only when it ends.
+    var drag: LayoutDrag?
+    /// The item a press landed on inside a multiple selection: a click that
+    /// does not move selects just it when the button comes up.
+    @ObservationIgnored var pressedItemID: String?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var cachedPages: [LayoutPageSummary] = []
@@ -69,7 +78,12 @@ final class LayoutWorkspaceModel {
     }
 
     func select(_ id: String?) {
-        if id != selectedPage?.id { pasteboard = .fit }
+        if id != selectedPage?.id {
+            pasteboard = .fit
+            // The page item selection is of one page (#849).
+            drag = nil
+            if !document.state.selectedArtIDs.isEmpty { document.state.selectedArtIDs = [] }
+        }
         selectedPageID = id
     }
 
