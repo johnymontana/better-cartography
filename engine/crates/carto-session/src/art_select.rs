@@ -20,7 +20,7 @@ use carto_core::art::hit::{ArtHit, hit_page_shaped};
 use carto_core::art::transform::{
     self, Affine, ReflectAxis, about, compose, invert, reflection, rotation, scaling, translation,
 };
-use carto_core::art::{ArtError, ArtField, ArtId, ArtKind, ArtNode, PageId, Subpath};
+use carto_core::art::{ArtError, ArtField, ArtId, ArtKind, ArtNode, IDENTITY, PageId, Subpath};
 use carto_core::command::{ArtOrder, ArtPatch, ReorderArt, SetArt};
 use serde::{Deserialize, Serialize};
 
@@ -46,7 +46,9 @@ pub enum TransformOp {
     /// uniform scale divides the stroke width, a non-uniform one bakes the
     /// scale into the geometry of a node whose axes are along the page's
     /// (a rectangle's size, a path's nodes); a rotated or sheared node
-    /// refuses it.
+    /// refuses it. A map frame's box is resized instead (its transform
+    /// stays a translation, ADR 0015), with or without `keep_stroke_width`,
+    /// and a negative factor is refused for it.
     Scale {
         sx: f64,
         sy: f64,
@@ -238,6 +240,11 @@ fn transform_patch(
         TransformOp::Rotate { angle_deg } => edit(&rotation(*angle_deg)),
         TransformOp::Reflect { axis } => edit(&reflection(*axis)),
         TransformOp::Set { transform } => *transform,
+        // A map frame's transform stays a translation (ADR 0015): a scale
+        // resizes its box, whatever its stroke and `keep_stroke_width`.
+        TransformOp::Scale { sx, sy, .. } if is_rigid_frame(node) => {
+            return frame_resize(node, *sx, *sy, origin);
+        }
         TransformOp::Scale {
             sx,
             sy,
@@ -259,6 +266,50 @@ fn transform_patch(
     };
     Ok(ArtPatch {
         transform: Some(transform),
+        ..ArtPatch::default()
+    })
+}
+
+/// Whether `node` is a map frame whose transform is a translation, as
+/// every valid frame's is (ADR 0015).
+fn is_rigid_frame(node: &ArtNode) -> bool {
+    matches!(node.kind, ArtKind::Frame { .. }) && linear(&node.transform) == linear(&IDENTITY)
+}
+
+/// A scale by `sx`, `sy` about `origin` of a map frame (#844): the box
+/// becomes `|sx|·w` × `|sy|·h`, its top-left corner `origin + S·(t −
+/// origin)`, and its transform stays exactly a translation, so its map
+/// keeps its own scale and its stroke its width. A negative factor would
+/// reflect the map and is refused.
+fn frame_resize(
+    node: &ArtNode,
+    sx: f64,
+    sy: f64,
+    origin: [f64; 2],
+) -> Result<ArtPatch, SessionError> {
+    let ArtKind::Frame { w, h, .. } = node.kind else {
+        return Err(range("/op", "not a map frame"));
+    };
+    for (path, v) in [("/op/sx", sx), ("/op/sy", sy)] {
+        if v < 0.0 {
+            return Err(range(
+                path,
+                format!(
+                    "map frame “{}” cannot be reflected (ADR 0015); scale it by a positive \
+                     factor",
+                    node.name
+                ),
+            ));
+        }
+    }
+    let [.., e, f] = node.transform;
+    let at = [
+        origin[0] + sx * (e - origin[0]),
+        origin[1] + sy * (f - origin[1]),
+    ];
+    Ok(ArtPatch {
+        transform: Some([1.0, 0.0, 0.0, 1.0, at[0], at[1]]),
+        size_pt: Some([w * sx, h * sy]),
         ..ArtPatch::default()
     })
 }
@@ -304,7 +355,10 @@ fn keep_stroke(
     // The baked geometry is K·p + shift; its transform takes it back:
     // T(p) · S · T(−p) · M · K⁻¹ · T(−shift), whose linear part is M's.
     let shift = match &node.kind {
-        ArtKind::Rect { w, h, .. } => {
+        // A valid map frame is resized by `frame_resize` instead; one whose
+        // transform is not a translation is baked as a rectangle and then
+        // refused by its validation.
+        ArtKind::Rect { w, h, .. } | ArtKind::Frame { w, h, .. } => {
             let (w, h) = (w * kx.abs(), h * ky.abs());
             patch.size_pt = Some([w, h]);
             [
@@ -359,14 +413,19 @@ fn transform_path(op: &TransformOp) -> &'static str {
     }
 }
 
-/// Where a refused node value of a transform is reported.
+/// Where a refused node value of a transform is reported. A value that asks
+/// for what is not implemented yet (a turned map frame, #895) is
+/// `unavailable`, as `art.frame.set` reports it.
 fn transform_refusal(op: &TransformOp, error: ArtError) -> SessionError {
     let path = match (op, error.field) {
         (TransformOp::Set { .. }, ArtField::Transform) => "/op/transform",
         (_, ArtField::StrokeWidthPt) => "/op/keep_stroke_width",
         _ => "/op",
     };
-    range(path, error.message)
+    match error.unavailable_until {
+        Some(_) => problem(path, "unavailable", error.message),
+        None => range(path, error.message),
+    }
 }
 
 impl Session {

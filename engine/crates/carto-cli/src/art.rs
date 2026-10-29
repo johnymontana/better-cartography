@@ -1,8 +1,8 @@
-//! `carto art add rect|path|text`, `list`, `get`, `set` and `remove`
-//! (#837, #842, #845): artwork on a package's pages, through
-//! `Session::add_rect`, `add_path`, `add_text`, `art_list`, `art_get`,
-//! `path_get`, `text_get`, `set_art`, `set_path_nodes`, `set_text`,
-//! `set_art_locked` and `remove_art`. Positions and sizes
+//! `carto art add rect|path|text|frame`, `list`, `get`, `set` and `remove`
+//! (#837, #842, #845, #844; frames in `crate::art_frame`): artwork on a
+//! package's pages, through `Session::add_rect`, `add_path`, `add_text`,
+//! `art_list`, `art_get`, `path_get`, `text_get`, `set_art`,
+//! `set_path_nodes`, `set_text`, `set_art_locked` and `remove_art`. Positions and sizes
 //! are page lengths (`20mm`, `1.5in`, `12pt`, a bare number of points), x
 //! right and y down from the trim box's top-left corner; `--json` prints the
 //! engine's JSON exactly (`ArtRecord`, or `PathRecord` for `art get` of a
@@ -50,7 +50,9 @@ pub(crate) enum ArtAction {
     /// `nodes <n> open|closed[,…] bounds <x0>,<y0>–<x1>,<y1> mm` (exact, on
     /// the page) for a path and
     /// `text “<first line>”[ +<n> lines] font “<family>” <size> pt[ <weight>][ italic] <align>`
-    /// for text.
+    /// for text and
+    /// `size <w>×<h> mm centre <x>,<y> scale 1:<n>[ unclipped]` for a map
+    /// frame.
     List {
         package: PathBuf,
         /// A 1-based page number or a page id.
@@ -65,7 +67,8 @@ pub(crate) enum ArtAction {
     /// text, a line `set in “<family>”` (with `instead of “<requested>” (not
     /// installed)` when the font was substituted), a line
     /// `bounds <x0>,<y0>–<x1>,<y1> mm` (the glyphs' box on the page, as the
-    /// label shaper sets them) and one `line <n> “<text>”` per line.
+    /// label shaper sets them) and one `line <n> “<text>”` per line; for a
+    /// map frame, `map <crs> extent <x0>,<y0>–<x1>,<y1>` (what it shows).
     Get {
         package: PathBuf,
         /// The node's id, as `art list` prints it.
@@ -73,16 +76,17 @@ pub(crate) enum ArtAction {
         /// Print the node's JSON instead: a path's `PathRecord` (its
         /// `ArtRecord` with `svg_d`, `local_bounds_pt`, `node_count` and
         /// `closed`), a text's `TextRecord` (its `ArtRecord` with `layout`),
-        /// another kind's `ArtRecord`.
+        /// a map frame's `FrameRecord` (its `ArtRecord` with `crs`, `extent`
+        /// and `units_per_point`), another kind's `ArtRecord`.
         #[arg(long)]
         json: bool,
     },
     /// Edit one artwork node, as one undo step per change. A locked node
     /// takes no edit but --unlock, which runs first; --svg-d replaces a
-    /// path's nodes after the other edits, and the text options (--text,
+    /// path's nodes after the other edits, the text options (--text,
     /// --font, --font-size, --weight, --italic/--upright, --align,
-    /// --tracking)
-    /// change a text in one more step; --lock runs last.
+    /// --tracking) change a text in one more step, and --center, --scale
+    /// and --clip change a map frame's view in one more; --lock runs last.
     #[command(group(ArgGroup::new("visibility").args(["show", "hide"])))]
     #[command(group(ArgGroup::new("locking").args(["lock", "unlock"])))]
     Set {
@@ -137,6 +141,8 @@ pub(crate) enum ArtAction {
         /// A text's tracking, extra advance after each character.
         #[arg(long, value_parser = parse_length, allow_hyphen_values = true)]
         tracking: Option<f64>,
+        #[command(flatten)]
+        frame: crate::art_frame::SetFrame,
         #[arg(long)]
         show: bool,
         #[arg(long)]
@@ -267,6 +273,10 @@ pub(crate) enum ArtAddKind {
         #[arg(long)]
         json: bool,
     },
+    /// A map frame showing the project's layers at its own centre and
+    /// fixed scale, in the project CRS, and print its `art list` line. The
+    /// map window's view is unchanged.
+    Frame(crate::art_frame::AddFrame),
 }
 
 /// A colour, or `none` to remove one.
@@ -349,6 +359,7 @@ fn art_line(r: &ArtRecord) -> String {
             g.push_str(&format!(" {align}"));
             g
         }
+        ArtKind::Frame { w, h, view, clip } => crate::art_frame::geometry(*w, *h, view, *clip),
     };
     let fill = node
         .appearance
@@ -535,6 +546,21 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 println!("added {}", art_line(&added));
             }
         }
+        ArtAction::Add {
+            package,
+            kind: ArtAddKind::Frame(add),
+        } => {
+            let json = add.json;
+            let mut s = open_cli_session(&package)?;
+            let page = resolve_page(&s, &add.page)?;
+            let added = crate::art_frame::add(&mut s, &page, add)?;
+            save_cli_session(&mut s, &package, events)?;
+            if json {
+                println!("{}", serde_json::to_string(&added)?);
+            } else {
+                println!("added {}", art_line(&added));
+            }
+        }
         ArtAction::Get {
             package,
             art_id,
@@ -542,13 +568,23 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         } => {
             let s = open_cli_session(&package)?;
             let r = record(&s, &art_id)?;
+            if let ArtKind::Frame { .. } = r.node.kind {
+                let frame = s.frame_get(&art_id).context("reading the map frame")?;
+                if json {
+                    println!("{}", serde_json::to_string(&frame)?);
+                } else {
+                    println!("{}", art_line(&r));
+                    println!("{}", crate::art_frame::map_line(&frame));
+                }
+                return Ok(());
+            }
             let path = match r.node.kind {
                 ArtKind::Path { .. } => Some(s.path_get(&art_id).context("reading the path")?),
-                ArtKind::Rect { .. } | ArtKind::Text { .. } => None,
+                ArtKind::Rect { .. } | ArtKind::Text { .. } | ArtKind::Frame { .. } => None,
             };
             let text = match r.node.kind {
                 ArtKind::Text { .. } => Some(s.text_get(&art_id).context("reading the text")?),
-                ArtKind::Rect { .. } | ArtKind::Path { .. } => None,
+                ArtKind::Rect { .. } | ArtKind::Path { .. } | ArtKind::Frame { .. } => None,
             };
             match (json, path, text) {
                 (true, Some(path), _) => println!("{}", serde_json::to_string(&path)?),
@@ -603,6 +639,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             upright,
             align,
             tracking,
+            frame,
             show,
             hide,
             lock,
@@ -633,11 +670,9 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 subpaths: None,
                 // With new nodes the fill rule goes with them.
                 fill_rule: fill_rule.filter(|_| svg_d.is_none()),
-                // A text's own fields are one `set_text` step below.
-                content: None,
-                font: None,
-                align: None,
-                tracking_pt: None,
+                // A text's own fields are one `set_text` step below, a
+                // frame's view art_frame::set's.
+                ..ArtPatch::default()
             };
             if patch != ArtPatch::default() && s.set_art(&art_id, patch).context("editing")? {
                 changes.push("edited");
@@ -671,6 +706,9 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                     .context("editing the text")?
             {
                 changes.push("text edited");
+            }
+            if crate::art_frame::set(&mut s, &art_id, frame)? {
+                changes.push("view changed");
             }
             if lock && s.set_art_locked(&art_id, true).context("locking")? {
                 changes.push("locked");

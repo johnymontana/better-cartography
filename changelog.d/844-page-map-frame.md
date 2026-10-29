@@ -1,0 +1,1 @@
+- Pages hold map frames: `carto art add frame --center … --scale …` (and `art.frame.add/get/set`, `Engine.art_add_frame`) shows the project's layers at a frame's own centre and fixed scale, clipped to its box under a neatline, with labels and strokes the same physical size at any export DPI and the map view untouched; rotation waits for #895 (#844).

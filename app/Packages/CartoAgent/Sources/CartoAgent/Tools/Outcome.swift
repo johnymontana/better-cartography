@@ -6,7 +6,10 @@ import Foundation
 public struct ValidationProblem: Decodable, Sendable, Equatable {
     public let path: String
     /// `unknown_field`, `missing_required`, `type`, `range`, `enum`, `format`, `nonfinite`,
-    /// `invalid_json`, `unknown_operation`, `missing_target`, `not_dispatchable`, `engine`.
+    /// `invalid_json`, `unknown_operation`, `missing_target`, `not_dispatchable`, `engine`,
+    /// or `unavailable` for a well-formed value that asks for what is not implemented yet
+    /// (a turned map frame, #895), its message naming the owning issue. That is a problem
+    /// code, not the `unavailable` outcome.
     public let code: String
     public let message: String
 

@@ -80,7 +80,8 @@ pub(crate) enum PageAction {
     /// `wrote <path> (<W>×<H> px at <dpi> dpi, <w>×<h> mm)`, or
     /// `(<w>×<h> mm)` for an SVG or a PDF, then `warning: <text>` on stderr for
     /// each thing drawn other than as asked (a font that is not installed,
-    /// set in the fallback face). Nothing is written when it fails.
+    /// set in the fallback face; a map frame layer not drawn as asked).
+    /// Nothing is written when it fails.
     Export {
         package: PathBuf,
         /// A 1-based page number or a page id.
@@ -367,6 +368,8 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
                 Started::New(done) => done,
                 Started::Existing(record) => return crate::jobs::existing_export(&record),
             };
+            // Fonts set in the fallback face (#845) and map frame layers
+            // not drawn as asked (#844).
             for warning in &done.warnings {
                 eprintln!("warning: {warning}");
             }

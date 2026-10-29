@@ -425,6 +425,10 @@ helpers (fake primitives, per-row conformance tests that a row must list before 
   `unknown_field`, `missing_required`, `type`, `range`, `enum`, `format`, `nonfinite`,
   `invalid_json`, `unknown_operation` (at `/operation_id`), `missing_target` (a layer id
   the engine did not find, at the argument that held it), `not_dispatchable`, `engine`.
+  Since #844 (2026-10-28) a `validation_error` problem may also have the code
+  `unavailable`: a well-formed value of an implemented row that asks for what is not
+  implemented yet (a turned map frame), its message naming the owning issue (#895). It is
+  a problem code, not the `unavailable` outcome, which stays a row's availability.
   A missing or unknown field's path is `/<field>`. The example's message is jsonschema's:
   `"1.5 is greater than the maximum of 1"`.
 - A twelfth outcome `{"outcome": "failed", "message": "…"}` reports an engine error that

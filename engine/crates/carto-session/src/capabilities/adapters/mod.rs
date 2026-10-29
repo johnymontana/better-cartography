@@ -10,6 +10,9 @@ pub(crate) use render::{RenderInput, complete_render_output, prepare_render_inpu
 
 mod agent;
 mod art;
+mod art_frame;
+#[cfg(test)]
+mod art_frame_tests;
 mod art_path;
 #[cfg(test)]
 mod art_path_tests;
@@ -87,6 +90,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page::HANDLERS,
     art::HANDLERS,
     art_path::HANDLERS,
+    art_frame::HANDLERS,
     page_export::HANDLERS,
     art_select::HANDLERS,
     art_text::HANDLERS,
