@@ -434,3 +434,80 @@ fn the_canvas_draws_map_frames_offline_and_reuses_the_compiled_page() {
         edited.warnings
     );
 }
+
+/// #850: a frame CRS edit rebuilds the canvas's compiled page (the key
+/// holds the project, so the frame's CRS) and leaves the other frame's
+/// group exactly as it was; undo gives back the first list's frame. Skips
+/// without the Natural Earth fixture.
+#[test]
+fn a_frame_crs_edit_rebuilds_the_canvas_page_and_leaves_the_other_frame() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/natural-earth/ne_110m_admin_0_countries.geojson");
+    if !file.exists() || carto_data::Database::open_in_memory().is_err() {
+        eprintln!(
+            "skipped a_frame_crs_edit_rebuilds_the_canvas_page_and_leaves_the_other_frame: \
+             run `make fixtures`"
+        );
+        return;
+    }
+    let mut s = Session::new("Canvas CRS");
+    s.set_crs("EPSG:3857").unwrap();
+    s.import_vector(&file, Some("countries")).unwrap();
+    let page = s
+        .add_page(PageSpec {
+            name: None,
+            size_pt: PageSize::A4.size_pt(false),
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    let mut ids = Vec::new();
+    for (y, scale) in [(40.0, 10_000_000.0), (400.0, 40_000_000.0)] {
+        let record = s
+            .add_frame(
+                &page,
+                crate::FrameSpec {
+                    name: None,
+                    at_pt: [40.0, y],
+                    size_pt: [300.0, 300.0],
+                    center: [1_224_514.399, 5_942_074.072],
+                    scale_denominator: scale,
+                    rotation_deg: None,
+                    clip: None,
+                    fill: None,
+                    stroke: Some(Color::rgb(0, 0, 0)),
+                    stroke_width_pt: None,
+                    index: None,
+                },
+            )
+            .unwrap();
+        ids.push(record.node.id.to_string());
+    }
+    let first = s.compile_canvas_page(&page).unwrap().1;
+    let crs = crate::FramePatch {
+        crs: Some(Some("EPSG:3035".into())),
+        ..crate::FramePatch::default()
+    };
+    assert!(s.set_frame(&ids[0], crs).unwrap());
+    let second = s.compile_canvas_page(&page).unwrap().1;
+    assert!(
+        !Arc::ptr_eq(&first, &second),
+        "a CRS edit rebuilds the page"
+    );
+    assert_ne!(
+        first.root.items[0], second.root.items[0],
+        "the edited frame"
+    );
+    assert_eq!(first.root.items[1], second.root.items[1], "the other frame");
+    assert_eq!(s.frame_get(&ids[0]).unwrap().crs, "EPSG:3035");
+    assert_eq!(s.frame_get(&ids[1]).unwrap().crs, "EPSG:3857");
+    s.undo().unwrap();
+    let third = s.compile_canvas_page(&page).unwrap().1;
+    assert_eq!(
+        third.root.items, first.root.items,
+        "undo draws the first list"
+    );
+}

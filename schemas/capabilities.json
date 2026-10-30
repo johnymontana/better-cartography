@@ -1736,7 +1736,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Put a map frame on a page: a box that shows the project's layers in the project CRS at its own centre and fixed scale, clipped to the box, its fill under the map and its stroke (the neatline) over it. Labels and strokes keep their point sizes at any export DPI. The project's map view is unchanged. A non-zero rotation is unavailable until #895.",
+      "summary": "Put a map frame on a page: a box that shows the project's layers in the project CRS (art.frame.set gives it a CRS of its own or a fit-to-extent scale) at its own centre and fixed scale, clipped to the box, its fill under the map and its stroke (the neatline) over it. Labels and strokes keep their point sizes at any export DPI. The project's map view is unchanged. A non-zero rotation is unavailable until #895.",
       "arguments": [
         {
           "name": "page_id",
@@ -1773,7 +1773,7 @@
           },
           "unit": "map_units",
           "required": true,
-          "doc": "[x, y] in the project CRS of the map point at the frame's centre."
+          "doc": "[x, y] in the frame CRS (the project CRS until the frame has its own) of the map point at the frame's centre."
         },
         {
           "name": "scale_denominator",
@@ -1848,7 +1848,8 @@
       "owner": "#844",
       "tests": [
         "art_frame_adapters_match_session_and_one_history_step",
-        "art_frame_rows_refuse_rotation_and_bad_values_without_a_change"
+        "art_frame_rows_refuse_rotation_and_bad_values_without_a_change",
+        "art_frame_set_takes_a_crs_and_fit_extent_and_null_clears_them"
       ],
       "bindings": {
         "session": [
@@ -1868,7 +1869,7 @@
       "version": 1,
       "domain": "art",
       "kind": "inspect",
-      "summary": "One map frame: its record (box, view centre, scale, rotation, clip, transform, appearance, page and index, page bounds), the CRS its map is drawn in, the extent of the map it shows and the CRS units one point of its box spans.",
+      "summary": "One map frame: its record (box, view, rotation, clip, transform, appearance, page and index, page bounds), the CRS its map is drawn in (its own, or the project's), its scale policy (fixed or fit_extent) with the centre and scale it resolves to and the extent it fits, the extent of the map it shows and the CRS units one point of its box spans.",
       "arguments": [
         {
           "name": "art_id",
@@ -1894,7 +1895,8 @@
       "owner": "#844",
       "tests": [
         "art_frame_adapters_match_session_and_one_history_step",
-        "art_frame_rows_refuse_rotation_and_bad_values_without_a_change"
+        "art_frame_rows_refuse_rotation_and_bad_values_without_a_change",
+        "art_frame_set_takes_a_crs_and_fit_extent_and_null_clears_them"
       ],
       "bindings": {
         "session": [
@@ -1914,7 +1916,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Change a map frame's centre, scale, rotation (0 only, until #895) or clip as one undo step; its size, position, fill and neatline are art.node.set's. The project's map view and other frames are unchanged. Unchanged when nothing changes; refused while the node is locked and for a node that is not a frame.",
+      "summary": "Change a map frame's centre, scale, CRS, scale policy, rotation (0 only, until #895) or clip as one undo step; its size, position, fill and neatline are art.node.set's. fit_extent fits an extent in the box (its aspect wins: the extent widens, never crops, and a resize refits it) and is not given with center or scale_denominator; scale_denominator returns to a fixed scale. A new CRS without a centre or fit extent keeps the same place in view, reprojected. An unknown CRS, a degenerate or non-finite extent, or a fit outside 1:1 to 1:1e10 is refused with nothing changed. The project's map view and other frames are unchanged. Unchanged when nothing changes; refused while the node is locked and for a node that is not a frame.",
       "arguments": [
         {
           "name": "art_id",
@@ -1931,7 +1933,7 @@
           },
           "unit": "map_units",
           "required": false,
-          "doc": "[x, y] in the project CRS of the map point at the frame's centre."
+          "doc": "[x, y] in the frame CRS (the project CRS until the frame has its own) of the map point at the frame's centre."
         },
         {
           "name": "scale_denominator",
@@ -1953,6 +1955,22 @@
           "unit": "none",
           "required": false,
           "doc": "Clip the map to the frame's box."
+        },
+        {
+          "name": "crs",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/CrsOrNone",
+          "unit": "none",
+          "required": false,
+          "doc": "The frame's own CRS (EPSG:3035, ESRI:54030, a PROJ string or WKT), or null for the project CRS. Checked as crs.set checks the project's; without center or fit_extent the view's place is reprojected into it."
+        },
+        {
+          "name": "fit_extent",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ExtentOrNone",
+          "unit": "map_units",
+          "required": false,
+          "doc": "[min_x, min_y, max_x, max_y] in the frame CRS to fit in the box (min < max on both axes), or null for a fixed scale again at the stored scale_denominator. Not given with center or scale_denominator."
         }
       ],
       "result": {
@@ -1971,7 +1989,8 @@
       "owner": "#844",
       "tests": [
         "art_frame_adapters_match_session_and_one_history_step",
-        "art_frame_rows_refuse_rotation_and_bad_values_without_a_change"
+        "art_frame_rows_refuse_rotation_and_bad_values_without_a_change",
+        "art_frame_set_takes_a_crs_and_fit_extent_and_null_clears_them"
       ],
       "bindings": {
         "session": [

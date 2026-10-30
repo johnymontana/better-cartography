@@ -11870,9 +11870,9 @@ pub use tile_table::{
 // Pages and their artwork (#837).
 mod art;
 pub use art::{
-    ArtRecord, DEFAULT_TEXT_FILL, FramePatch, FrameRecord, FrameSpec, PageSize, PageSpec,
-    PageSummary, PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout, TextLine,
-    TextPatch, TextRecord, TextSpec,
+    ArtRecord, DEFAULT_TEXT_FILL, FramePatch, FrameRecord, FrameScalePolicy, FrameSpec, PageSize,
+    PageSpec, PageSummary, PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout,
+    TextLine, TextPatch, TextRecord, TextSpec,
 };
 mod page_export;
 pub use carto_core::command::{ArtPatch, FontPatch, PagePatch};

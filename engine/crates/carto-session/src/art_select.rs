@@ -581,6 +581,9 @@ impl Session {
                 .map_err(|e| transform_refusal(&op, e))?;
             // A text's glyphs, scaled or turned, stay within the extent bound.
             check_shaped_reach(&next, transform_path(&op))?;
+            // A fitted map frame's resize keeps its scale in range (#850).
+            self.check_frame_scale(&next)
+                .map_err(|e| transform_refusal(&op, e))?;
             patches.push((*id, patch));
         }
         self.commit_patches(op.label(), patches)

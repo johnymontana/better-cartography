@@ -29,7 +29,7 @@ pub use text::{
 
 // Map frames (#844).
 mod frame;
-pub use frame::{FramePatch, FrameRecord, FrameSpec};
+pub use frame::{FramePatch, FrameRecord, FrameScalePolicy, FrameSpec};
 
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
@@ -167,6 +167,43 @@ impl schemars::JsonSchema for ColorOrNone {
     }
 }
 
+/// A CRS definition, or `null` for the project CRS: `art.frame.set`'s `crs`
+/// (#850).
+struct CrsOrNone;
+
+impl schemars::JsonSchema for CrsOrNone {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "CrsOrNone".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "A CRS definition (EPSG:3035, ESRI:54030, a PROJ string or WKT), or null for the project CRS.",
+            "type": ["string", "null"],
+        })
+    }
+}
+
+/// `[min_x, min_y, max_x, max_y]`, or `null` for none: `art.frame.set`'s
+/// `fit_extent` (#850).
+struct ExtentOrNone;
+
+impl schemars::JsonSchema for ExtentOrNone {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ExtentOrNone".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "[min_x, min_y, max_x, max_y], or null for none.",
+            "type": ["array", "null"],
+            "items": {"type": "number"},
+            "minItems": 4,
+            "maxItems": 4,
+        })
+    }
+}
+
 /// The `$defs` of `schemas/art.schema.json`.
 #[derive(schemars::JsonSchema)]
 #[allow(dead_code)]
@@ -189,6 +226,8 @@ struct ArtSchemas {
     frame_spec: FrameSpec,
     frame_patch: FramePatch,
     frame_record: FrameRecord,
+    crs_or_none: CrsOrNone,
+    extent_or_none: ExtentOrNone,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -197,8 +236,9 @@ struct ArtSchemas {
 /// `PagePatch`, `RectSpec`, `ArtPatch`, `ArtRecord`, `ColorOrNone`,
 /// `PathSpec`, `PathNodes`, `PathRecord`, `export.page.run`'s
 /// `PageExport` (#840), the Layout canvas's `PageScene` (#843), and
-/// `TextSpec`, `TextPatch` and `TextRecord` (#845), and `FrameSpec`,
-/// `FramePatch` and `FrameRecord` (#844).
+/// `TextSpec`, `TextPatch` and `TextRecord` (#845), `FrameSpec`,
+/// `FramePatch` and `FrameRecord` (#844), and `art.frame.set`'s `CrsOrNone`
+/// and `ExtentOrNone` (#850).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -494,6 +534,12 @@ impl Session {
         }
         // A text's glyphs, through a new transform or font, stay in bounds.
         text::check_shaped_reach(&next, "/transform")?;
+        // A map frame's own CRS is one PROJ and DuckDB can use, and a
+        // fitted frame's scale stays in range at its new size (#850).
+        if let Some(Some(crs)) = &patch.crs {
+            self.check_frame_crs(crs)?;
+        }
+        self.check_frame_scale(&next).map_err(|e| refused("", e))?;
         self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
         Ok(true)
     }

@@ -13,6 +13,7 @@ use crate::art::{
     ArtError, ArtField, ArtId, ArtKind, ArtNode, FillRule, Guide, MAX_ITEMS_PER_PAGE, Page, PageId,
     Paint, Stroke, Subpath, TextAlign, validate_pages,
 };
+use crate::geo::Crs;
 use crate::project::Project;
 use crate::style::Color;
 
@@ -139,6 +140,25 @@ pub struct ArtPatch {
     /// Whether a map frame clips its map to its box (#844).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
+    /// A map frame's own CRS, or `null` for the project CRS (#850). The
+    /// view's centre and fit extent are not reprojected here: a caller that
+    /// keeps the same place in view gives them in the new CRS alongside.
+    #[serde(
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub crs: Option<Option<Crs>>,
+    /// `[min_x, min_y, max_x, max_y]` in the frame CRS for a map frame to
+    /// fit, which sets its `center` to the extent's centre too, or `null`
+    /// to go back to its stored fixed scale at that centre (#850). Not
+    /// given with `center` or `scale_denominator`. A `scale_denominator`
+    /// ends a fit too, at the fit's centre unless `center` is given; a
+    /// `center` alone is refused while the frame fits.
+    #[serde(
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fit_extent: Option<Option<[f64; 4]>>,
 }
 
 /// A change to a text's font; absent fields are left as they are.
@@ -236,6 +256,8 @@ impl ArtPatch {
             (self.scale_denominator.is_some(), ArtField::ScaleDenominator),
             (self.rotation_deg.is_some(), ArtField::RotationDeg),
             (self.clip.is_some(), ArtField::Clip),
+            (self.crs.is_some(), ArtField::Crs),
+            (self.fit_extent.is_some(), ArtField::FitExtent),
         ]
         .into_iter()
         .find_map(|(given, field)| given.then_some(field));
@@ -331,14 +353,53 @@ impl ArtPatch {
                 if self.fill_rule.is_some() {
                     return not_for(ArtField::FillRule);
                 }
+                // #850: a fit replaces the fixed centre and scale, so it is
+                // not given with them.
+                if matches!(self.fit_extent, Some(Some(_)))
+                    && (self.center.is_some() || self.scale_denominator.is_some())
+                {
+                    return Err(ArtError::new(
+                        ArtField::FitExtent,
+                        format!(
+                            "map frame “{}”: give a fit extent or a centre and scale, not both",
+                            node.name
+                        ),
+                    ));
+                }
                 if let Some([new_w, new_h]) = self.size_pt {
                     (*w, *h) = (new_w, new_h);
+                }
+                if let Some(crs) = &self.crs {
+                    view.crs.clone_from(crs);
+                }
+                // A scale is a fixed scale: it ends a fit, as `null` does,
+                // centred where the fit was unless a centre is given.
+                if (self.scale_denominator.is_some() || self.fit_extent == Some(None))
+                    && let Some([x0, y0, x1, y1]) = view.fit_extent.take()
+                {
+                    view.center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+                }
+                if let Some(scale) = self.scale_denominator {
+                    view.scale_denominator = scale;
+                }
+                // A fit sets the centre too, so `center` is always the
+                // centre the frame shows.
+                if let Some(Some(fit @ [x0, y0, x1, y1])) = self.fit_extent {
+                    view.fit_extent = Some(fit);
+                    view.center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
                 }
                 if let Some(center) = self.center {
                     view.center = center;
                 }
-                if let Some(scale) = self.scale_denominator {
-                    view.scale_denominator = scale;
+                if self.center.is_some() && view.fit_extent.is_some() {
+                    return Err(ArtError::new(
+                        ArtField::Center,
+                        format!(
+                            "map frame “{}” fits an extent, which sets its centre; give a \
+                             scale_denominator with the centre to go back to a fixed scale",
+                            node.name
+                        ),
+                    ));
                 }
                 if let Some(rotation) = self.rotation_deg {
                     view.rotation_deg = rotation;
@@ -933,6 +994,8 @@ mod tests {
             scale_denominator: None,
             rotation_deg: None,
             clip: None,
+            crs: None,
+            fit_extent: None,
         };
         let mut edit = SetArt::new(a, patch.clone());
         edit.apply(&mut p.clone()).unwrap();
@@ -1161,11 +1224,7 @@ mod tests {
             ArtKind::Frame {
                 w: 288.0,
                 h: 216.0,
-                view: FrameView {
-                    center: [10.0, 20.0],
-                    scale_denominator: 25_000.0,
-                    rotation_deg: 0.0,
-                },
+                view: FrameView::fixed([10.0, 20.0], 25_000.0),
                 clip: true,
             },
         );
@@ -1192,11 +1251,7 @@ mod tests {
             ArtKind::Frame {
                 w: 300.0,
                 h: 200.0,
-                view: FrameView {
-                    center: [11.0, 21.0],
-                    scale_denominator: 50_000.0,
-                    rotation_deg: 0.0,
-                },
+                view: FrameView::fixed([11.0, 21.0], 50_000.0),
                 clip: false,
             }
         );
@@ -1249,5 +1304,135 @@ mod tests {
         .unwrap_err()
         .field;
         assert_eq!(field, ArtField::ScaleDenominator);
+    }
+
+    /// #850: a frame CRS and a fit extent set, clear and undo exactly; a
+    /// scale ends a fit at its centre; a fit with a centre or scale, and a
+    /// centre alone while fitting, are refused; other kinds refuse both.
+    #[test]
+    fn frame_crs_and_fit_patches_apply_revert_and_refuse_mixed_policies() {
+        use crate::art::{FrameScale, FrameView};
+        let (mut p, one, _, rect_id, _) = sample();
+        let frame = ArtNode::new(
+            "Map",
+            ArtKind::Frame {
+                w: 200.0,
+                h: 100.0,
+                view: FrameView::fixed([10.0, 20.0], 25_000.0),
+                clip: true,
+            },
+        );
+        let id = frame.id;
+        round_trip(
+            &mut p,
+            Box::new(AddArt {
+                page: one,
+                node: frame,
+                index: None,
+            }),
+        );
+        let view = |p: &Project| match &p.art(id).unwrap().kind {
+            ArtKind::Frame { view, .. } => view.clone(),
+            other => panic!("{other:?}"),
+        };
+        let fit = ArtPatch {
+            crs: Some(Some(Crs::Epsg { code: 3035 })),
+            fit_extent: Some(Some([0.0, 0.0, 4000.0, 1000.0])),
+            ..ArtPatch::default()
+        };
+        let after = round_trip(&mut p, Box::new(SetArt::new(id, fit)));
+        let v = view(&after);
+        assert_eq!(v.crs, Some(Crs::Epsg { code: 3035 }));
+        assert_eq!(
+            v.scale_policy(),
+            FrameScale::FitExtent(crate::geo::Bbox::new(0.0, 0.0, 4000.0, 1000.0))
+        );
+        // The fit sets the centre; the stored scale stays for later.
+        assert_eq!((v.center, v.scale_denominator), ([2000.0, 500.0], 25_000.0));
+        let fitted = after.clone();
+        p = after;
+        // A scale goes back to Fixed, centred where the fit was; null
+        // clears the CRS.
+        let back = ArtPatch {
+            scale_denominator: Some(50_000.0),
+            crs: Some(None),
+            ..ArtPatch::default()
+        };
+        let fixed = round_trip(&mut p, Box::new(SetArt::new(id, back)));
+        let v = view(&fixed);
+        assert_eq!(v.scale_policy(), FrameScale::Fixed(50_000.0));
+        assert_eq!((v.center, v.crs), ([2000.0, 500.0], None));
+        // `fit_extent: null` goes back to the stored scale at the fit's
+        // centre.
+        let cleared = ArtPatch {
+            fit_extent: Some(None),
+            ..ArtPatch::default()
+        }
+        .apply_to(fitted.art(id).unwrap())
+        .unwrap();
+        let ArtKind::Frame { view: v, .. } = cleared.kind else {
+            panic!()
+        };
+        assert_eq!(
+            v,
+            FrameView {
+                crs: Some(Crs::Epsg { code: 3035 }),
+                ..FrameView::fixed([2000.0, 500.0], 25_000.0)
+            }
+        );
+        let refused = |patch: ArtPatch| patch.apply_to(fitted.art(id).unwrap()).unwrap_err().field;
+        for patch in [
+            ArtPatch {
+                fit_extent: Some(Some([0.0, 0.0, 1.0, 1.0])),
+                center: Some([0.0, 0.0]),
+                ..ArtPatch::default()
+            },
+            ArtPatch {
+                fit_extent: Some(Some([0.0, 0.0, 1.0, 1.0])),
+                scale_denominator: Some(1e4),
+                ..ArtPatch::default()
+            },
+            ArtPatch {
+                fit_extent: Some(Some([1.0, 0.0, 1.0, 1.0])),
+                ..ArtPatch::default()
+            },
+        ] {
+            assert_eq!(refused(patch), ArtField::FitExtent);
+        }
+        assert_eq!(
+            refused(ArtPatch {
+                center: Some([0.0, 0.0]),
+                ..ArtPatch::default()
+            }),
+            ArtField::Center,
+            "a centre alone while the frame fits"
+        );
+        for (patch, field) in [
+            (
+                ArtPatch {
+                    crs: Some(None),
+                    ..ArtPatch::default()
+                },
+                ArtField::Crs,
+            ),
+            (
+                ArtPatch {
+                    fit_extent: Some(None),
+                    ..ArtPatch::default()
+                },
+                ArtField::FitExtent,
+            ),
+        ] {
+            let error = patch.apply_to(p.art(rect_id).unwrap()).unwrap_err();
+            assert_eq!(error.field, field);
+            assert!(error.message.contains("rectangle"), "{error}");
+        }
+        // The JSON: null is an explicit clear, absence no change.
+        let json: ArtPatch =
+            serde_json::from_str(r#"{"crs": null, "fit_extent": [0, 0, 1, 2]}"#).unwrap();
+        assert_eq!(json.crs, Some(None));
+        assert_eq!(json.fit_extent, Some(Some([0.0, 0.0, 1.0, 2.0])));
+        let none: ArtPatch = serde_json::from_str("{}").unwrap();
+        assert_eq!((none.crs, none.fit_extent), (None, None));
     }
 }

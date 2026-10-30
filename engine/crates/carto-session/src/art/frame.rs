@@ -1,24 +1,49 @@
 //! Map frames on pages (#844): add a frame that shows the project's layers
-//! at its own centre and fixed scale, read it back with the map extent it
-//! shows, and change its view. Each edit is one undo step through `AddArt`
-//! or `SetArt`; the CLI (`carto art add frame`, `carto art get`), the FFI
+//! at its own centre and scale, read it back with the map extent it shows,
+//! and change its view. Each edit is one undo step through `AddArt` or
+//! `SetArt`; the CLI (`carto art add frame`, `carto art get`), the FFI
 //! (`Engine.art_add_frame`, `Engine.art_frame_get`, `Engine.art_frame_set`)
 //! and the `art.frame.*` rows call these.
 //!
-//! A frame's map is in the project CRS (a CRS of its own is #850's) and is
-//! placed by ADR 0015's frame view equation (`carto_core::art::frame`). A
-//! frame never reads or writes the project's map view: two frames on a page
-//! and the map window are independent. Turning a frame, by its view's
-//! rotation or by a transform that turns its box, is #895's and refused as
-//! `unavailable`, naming it.
+//! A frame's map is in the frame CRS: its own `view.crs` (#850), or the
+//! project CRS when it has none. Its scale policy is a fixed scale or an
+//! extent fitted to the box (#850, `carto_core::art::frame::resolve`), and
+//! it is placed by ADR 0015's frame view equation. A frame never reads or
+//! writes the project's map view: two frames on a page and the map window
+//! are independent. Turning a frame, by its view's rotation or by a
+//! transform that turns its box, is #895's and refused as `unavailable`,
+//! naming it.
+//!
+//! A new frame CRS is checked as [`Session::set_crs`] checks the project's
+//! (GDAL, then DuckDB's `ST_Transform`), and refused at `/crs` with nothing
+//! changed. Changing it without a new centre or fit extent keeps the same
+//! place in view: the session reprojects the stored centre, or the fit
+//! extent (as the bounding box of its densified ring), and puts the results
+//! in the one `SetArt` step, so the command stays pure and its undo exact.
 
-use carto_core::art::{ArtKind, ArtNode, FrameView, IDENTITY, Paint, Stroke, frame as core_frame};
+use carto_core::art::{
+    ArtError, ArtField, ArtKind, ArtNode, FrameScale, FrameView, IDENTITY, Paint, Stroke,
+    frame as core_frame,
+};
 use carto_core::command::{AddArt, ArtPatch, DEFAULT_STROKE_WIDTH_PT, SetArt};
-use carto_core::{Appearance, Color};
-use serde::{Deserialize, Serialize};
+use carto_core::{Appearance, Color, Crs};
+use carto_data::{DataError, Database};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{ArtRecord, invalid, refused};
 use crate::{Session, SessionError, ValidationProblem};
+
+/// Segments per side of a fit extent's ring when it is reprojected.
+const RING_SEGMENTS: usize = 16;
+
+/// `Some(None)` for an explicit JSON `null`, `None` for an absent field.
+fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
 
 /// A new map frame: where its top-left corner goes on the page, its size,
 /// the map point at its centre and its scale, and optionally its name,
@@ -62,9 +87,17 @@ pub struct FrameSpec {
 
 /// A change to a frame's view; absent fields are unchanged. Its size,
 /// position, fill and neatline are `art.node.set`'s.
+///
+/// `fit_extent` makes the frame fit that extent (#850) and is not given
+/// with `center` or `scale_denominator`; a `scale_denominator` makes it a
+/// fixed scale again, at the fit's centre unless `center` says, and
+/// `"fit_extent": null` does too at the stored scale. A new `crs` without a
+/// new `center` or `fit_extent` keeps the same place in view (see the
+/// module documentation); `"crs": null` goes back to the project CRS.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FramePatch {
+    /// `[x, y]` in the frame CRS (after this patch's `crs`).
     #[serde(default)]
     pub center: Option<[f64; 2]>,
     #[serde(default)]
@@ -74,6 +107,31 @@ pub struct FramePatch {
     pub rotation_deg: Option<f64>,
     #[serde(default)]
     pub clip: Option<bool>,
+    /// The frame's own CRS (`EPSG:3035`, a PROJ string or WKT), or `null`
+    /// for the project CRS (#850).
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub crs: Option<Option<String>>,
+    /// `[min_x, min_y, max_x, max_y]` in the frame CRS to fit in the box,
+    /// or `null` for a fixed scale again (#850).
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fit_extent: Option<Option<[f64; 4]>>,
+}
+
+/// How a frame's scale is set (#850): `fixed` (its `scale_denominator`)
+/// or `fit_extent` (the scale that fits its extent in the box).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameScalePolicy {
+    Fixed,
+    FitExtent,
 }
 
 /// A map frame as `art.frame.get` reports it: its record (with the page
@@ -82,12 +140,23 @@ pub struct FramePatch {
 pub struct FrameRecord {
     #[serde(flatten)]
     pub record: ArtRecord,
-    /// The CRS the map is drawn in: the project's (#850 adds a frame CRS).
+    /// The CRS the map is drawn in: the frame's own (#850), or the
+    /// project's when it has none.
     pub crs: String,
     /// `[min_x, min_y, max_x, max_y]` in `crs` of the map the box shows.
     pub extent: [f64; 4],
     /// CRS units one point of the box spans (ADR 0015's `m`).
     pub units_per_point: f64,
+    /// The frame's scale policy (#850).
+    pub scale_policy: FrameScalePolicy,
+    /// `[x, y]` in `crs` at the box's centre, as resolved: the view's own
+    /// under a fixed scale, the fit extent's centre under a fit (#850).
+    pub center: [f64; 2],
+    /// The N of 1 : N the box shows, as resolved (#850).
+    pub scale_denominator: f64,
+    /// The extent the frame fits, under `fit_extent` (#850).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_extent: Option<[f64; 4]>,
 }
 
 fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
@@ -96,6 +165,37 @@ fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
         code: code.into(),
         message: message.into(),
     }])
+}
+
+/// The frame CRS of `view` in a project drawn in `project_crs`.
+fn frame_crs<'a>(view: &'a FrameView, project_crs: &'a Crs) -> &'a Crs {
+    view.crs.as_ref().unwrap_or(project_crs)
+}
+
+/// `[min_x, min_y, max_x, max_y]` of the ring of `extent`, densified to
+/// [`RING_SEGMENTS`] a side, mapped from `from` to `to`; `None` when a
+/// point does not map.
+fn reproject_extent(extent: [f64; 4], from: &str, to: &str) -> Option<[f64; 4]> {
+    let [x0, y0, x1, y1] = extent;
+    let n = RING_SEGMENTS as f64;
+    let mut ring = Vec::with_capacity(4 * RING_SEGMENTS);
+    for i in 0..RING_SEGMENTS {
+        let t = i as f64 / n;
+        let (x, y) = (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+        ring.extend([[x, y0], [x1, y], [x1 - (x - x0), y1], [x0, y1 - (y - y0)]]);
+    }
+    let mapped = carto_data::transform_points(&ring, from, to);
+    let mut b = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for p in mapped {
+        let [x, y] = p?;
+        b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+    }
+    Some(b)
 }
 
 impl Session {
@@ -137,9 +237,8 @@ impl Session {
                 w,
                 h,
                 view: FrameView {
-                    center: spec.center,
-                    scale_denominator: spec.scale_denominator,
                     rotation_deg: spec.rotation_deg.unwrap_or(0.0),
+                    ..FrameView::fixed(spec.center, spec.scale_denominator)
                 },
                 clip: spec.clip.unwrap_or(true),
             },
@@ -161,8 +260,9 @@ impl Session {
         })
     }
 
-    /// One map frame with the extent of the map it shows. A node of
-    /// another kind is refused at `/art_id`.
+    /// One map frame with the extent of the map it shows, in its frame
+    /// CRS, and its resolved centre and scale. A node of another kind is
+    /// refused at `/art_id`.
     pub fn frame_get(&self, art_id: &str) -> Result<FrameRecord, SessionError> {
         let record = self.art_get(art_id)?;
         let ArtKind::Frame { w, h, view, .. } = &record.node.kind else {
@@ -176,37 +276,150 @@ impl Session {
                 ),
             ));
         };
-        let crs = self.project.crs.to_auth_string();
+        let crs = frame_crs(view, &self.project.crs).to_auth_string();
         let degrees = carto_data::geographic_degrees_per_unit(&crs);
+        let (center, scale_denominator) = core_frame::resolve(view, *w, *h, degrees);
+        let scale_policy = match view.scale_policy() {
+            FrameScale::Fixed(_) => FrameScalePolicy::Fixed,
+            FrameScale::FitExtent(_) => FrameScalePolicy::FitExtent,
+        };
         Ok(FrameRecord {
             extent: core_frame::extent(view, *w, *h, degrees),
-            units_per_point: core_frame::units_per_point(view.scale_denominator, degrees),
+            units_per_point: core_frame::resolved_units_per_point(view, *w, *h, degrees),
+            scale_policy,
+            center,
+            scale_denominator,
+            fit_extent: view.fit_extent,
             crs,
             record,
         })
     }
 
-    /// Change a frame's centre, scale, rotation (0 only, until #895) or
-    /// clip as one undo step; `false`, and no step, when nothing changes.
-    /// Refused for a locked node and for a node that is not a frame; a
-    /// refused value changes nothing.
+    /// Refuse a frame CRS GDAL cannot read or DuckDB's `ST_Transform`
+    /// cannot project into, at `/crs`, as [`set_crs`](Self::set_crs)
+    /// checks the project's (in a scratch database when none is open).
+    pub(crate) fn check_frame_crs(&self, crs: &Crs) -> Result<(), SessionError> {
+        let target = crs.to_auth_string();
+        let checked = carto_data::validate_crs(&target).and_then(|()| match &self.db {
+            Some(db) => db.check_crs(&target),
+            None => Database::open_in_memory()?.check_crs(&target),
+        });
+        match checked {
+            Ok(()) => Ok(()),
+            Err(e @ DataError::InvalidCrs { .. }) => Err(invalid("/crs", e.to_string())),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Change a frame's centre, scale, scale policy, CRS, rotation (0 only,
+    /// until #895) or clip as one undo step ([`FramePatch`]); `false`, and
+    /// no step, when nothing changes. Refused for a locked node and for a
+    /// node that is not a frame; a refused value (an unknown CRS, one the
+    /// view cannot be reprojected into, a degenerate or non-finite extent,
+    /// a fit that resolves outside 1:1 to 1:1e10) changes nothing.
     pub fn set_frame(&mut self, art_id: &str, patch: FramePatch) -> Result<bool, SessionError> {
         let record = self.frame_get(art_id)?;
         let id = record.record.node.id;
         self.check_art_unlocked(id)?;
-        let patch = ArtPatch {
+        let node = &record.record.node;
+        let ArtKind::Frame { view, .. } = &node.kind else {
+            unreachable!("frame_get returned a frame");
+        };
+        let crs = match &patch.crs {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(definition)) => {
+                let crs = Crs::parse_auth_string(definition);
+                self.check_frame_crs(&crs)?;
+                Some(Some(crs))
+            }
+        };
+        let mut patch = ArtPatch {
             center: patch.center,
             scale_denominator: patch.scale_denominator,
             rotation_deg: patch.rotation_deg,
             clip: patch.clip,
+            crs,
+            fit_extent: patch.fit_extent,
             ..ArtPatch::default()
         };
-        let node = &record.record.node;
-        let next = patch.apply_to(node).map_err(|e| refused("", e))?;
+        let reprojected = self.keep_place_across_crs(view, &mut patch)?;
+        // A view reprojected out of range is the CRS's refusal: the caller
+        // gave neither the centre nor the extent.
+        let refuse = |e: ArtError| match e.field {
+            ArtField::Center | ArtField::FitExtent if reprojected => invalid(
+                "/crs",
+                format!(
+                    "the frame's view, reprojected into the new CRS, {}",
+                    e.message
+                ),
+            ),
+            _ => refused("", e),
+        };
+        let next = patch.apply_to(node).map_err(refuse)?;
         if next == *node {
             return Ok(false);
         }
+        self.check_frame_scale(&next).map_err(refuse)?;
         self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
+        Ok(true)
+    }
+
+    /// Refuse a fitted frame whose fit resolves, in its box and frame CRS,
+    /// outside 1:1 to 1:1e10 ([`core_frame::validate_resolved`]), at its
+    /// `fit_extent`: what a set, a resize or a CRS change could do to a
+    /// valid fit. Nothing for another kind or a fixed scale.
+    pub(crate) fn check_frame_scale(&self, node: &ArtNode) -> Result<(), ArtError> {
+        let ArtKind::Frame { w, h, view, .. } = &node.kind else {
+            return Ok(());
+        };
+        let crs = frame_crs(view, &self.project.crs).to_auth_string();
+        let degrees = carto_data::geographic_degrees_per_unit(&crs);
+        core_frame::validate_resolved(view, *w, *h, degrees)
+    }
+
+    /// When `patch` changes the frame CRS of `view` without a new centre or
+    /// fit extent, put the stored ones, reprojected into the new CRS, in
+    /// it: the fit extent while the frame keeps fitting, otherwise the
+    /// centre (the fit's centre when the patch ends the fit). `true` when
+    /// it did. A point that does not map is a `range` refusal at `/crs`.
+    fn keep_place_across_crs(
+        &self,
+        view: &FrameView,
+        patch: &mut ArtPatch,
+    ) -> Result<bool, SessionError> {
+        let Some(new) = &patch.crs else {
+            return Ok(false);
+        };
+        let from = frame_crs(view, &self.project.crs).to_auth_string();
+        let to = new.as_ref().unwrap_or(&self.project.crs).to_auth_string();
+        if from == to || patch.center.is_some() || matches!(patch.fit_extent, Some(Some(_))) {
+            return Ok(false);
+        }
+        let unmapped = || {
+            invalid(
+                "/crs",
+                format!(
+                    "the frame's view in {from} has no place in {to}; give a centre or a fit \
+                     extent in {to} with the CRS"
+                ),
+            )
+        };
+        let ends_fit = patch.scale_denominator.is_some() || patch.fit_extent == Some(None);
+        match view.fit_extent {
+            Some(fit) if !ends_fit => {
+                let mapped = reproject_extent(fit, &from, &to).ok_or_else(unmapped)?;
+                patch.fit_extent = Some(Some(mapped));
+            }
+            fit => {
+                let centre = match fit {
+                    Some([x0, y0, x1, y1]) => [(x0 + x1) / 2.0, (y0 + y1) / 2.0],
+                    None => view.center,
+                };
+                let mapped = carto_data::transform_points(&[centre], &from, &to)[0];
+                patch.center = Some(mapped.ok_or_else(unmapped)?);
+            }
+        }
         Ok(true)
     }
 }
@@ -336,6 +549,7 @@ mod tests {
             scale_denominator: Some(10_000.0),
             clip: Some(false),
             rotation_deg: Some(0.0),
+            ..FramePatch::default()
         };
         assert!(s.set_frame(&near_id, patch.clone()).unwrap());
         assert_eq!(s.undo_label(), Some("Edit “Map 1”"));
@@ -642,6 +856,323 @@ mod tests {
         s.project.layers.clear();
         s.prepare_page_export(&page, &png(150.0)).unwrap();
         assert!(s.last_render_warnings().is_empty());
+    }
+
+    fn frame_view(s: &Session, id: &str) -> (f64, f64, FrameView) {
+        match s.art_get(id).unwrap().node.kind {
+            ArtKind::Frame { w, h, view, .. } => (w, h, view),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// #850: a frame CRS and a fit extent are one undo step each; undo
+    /// restores the previous policy exactly; the record reports the policy,
+    /// the resolved centre and scale and the frame CRS; a scale goes back
+    /// to Fixed at the fit's centre.
+    #[test]
+    fn a_frame_takes_its_own_crs_and_a_fit_and_undo_restores_the_policy() {
+        let (mut s, page) = session();
+        let id = s
+            .add_frame(&page, adr_frame(25_000.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let fixed = content(&s);
+        let fit = [646_000.0, 5_204_000.0, 658_000.0, 5_210_000.0];
+        let changed = s
+            .set_frame(
+                &id,
+                FramePatch {
+                    fit_extent: Some(Some(fit)),
+                    ..FramePatch::default()
+                },
+            )
+            .unwrap();
+        assert!(changed);
+        assert_eq!(s.undo_label(), Some("Edit “Map 1”"));
+        let got = s.frame_get(&id).unwrap();
+        assert_eq!(got.scale_policy, FrameScalePolicy::FitExtent);
+        assert_eq!(got.fit_extent, Some(fit));
+        assert_eq!(got.center, [652_000.0, 5_207_000.0]);
+        // 12 km in 288 pt and 6 km in 216 pt: x is the tighter axis.
+        let m = 12_000.0 / 288.0;
+        assert!((got.units_per_point - m).abs() < 1e-9);
+        assert!((got.scale_denominator - m * 72.0 / 0.0254).abs() < 1e-6);
+        assert_eq!(got.extent[0], fit[0]);
+        assert!(
+            got.extent[1] < fit[1] && got.extent[3] > fit[3],
+            "widened in y"
+        );
+        let fitted = content(&s);
+        // A CRS of its own, the fit reprojected into it as a ring's bounds.
+        assert!(
+            s.set_frame(
+                &id,
+                FramePatch {
+                    crs: Some(Some("EPSG:3035".into())),
+                    ..FramePatch::default()
+                },
+            )
+            .unwrap()
+        );
+        let got = s.frame_get(&id).unwrap();
+        assert_eq!(got.crs, "EPSG:3035");
+        let mapped = got.fit_extent.unwrap();
+        let ll =
+            |p: [f64; 2]| carto_data::transform_points(&[p], "EPSG:32632", "EPSG:3035")[0].unwrap();
+        for corner in [[fit[0], fit[1]], [fit[2], fit[3]]] {
+            let [x, y] = ll(corner);
+            assert!(
+                x >= mapped[0] - 1e-6 && x <= mapped[2] + 1e-6,
+                "{x} in {mapped:?}"
+            );
+            assert!(y >= mapped[1] - 1e-6 && y <= mapped[3] + 1e-6, "{y}");
+        }
+        assert_eq!(s.crs(), "EPSG:32632", "the project CRS is unchanged");
+        // Back to a fixed scale, at the fit's centre.
+        assert!(
+            s.set_frame(
+                &id,
+                FramePatch {
+                    scale_denominator: Some(50_000.0),
+                    ..FramePatch::default()
+                },
+            )
+            .unwrap()
+        );
+        let got = s.frame_get(&id).unwrap();
+        assert_eq!(got.scale_policy, FrameScalePolicy::Fixed);
+        assert_eq!(got.scale_denominator, 50_000.0);
+        assert_eq!(
+            got.center,
+            [(mapped[0] + mapped[2]) / 2.0, (mapped[1] + mapped[3]) / 2.0]
+        );
+        // Undo walks back through each policy exactly.
+        s.undo().unwrap();
+        assert_eq!(
+            s.frame_get(&id).unwrap().scale_policy,
+            FrameScalePolicy::FitExtent
+        );
+        s.undo().unwrap();
+        assert_eq!(content(&s), fitted);
+        s.undo().unwrap();
+        assert_eq!(content(&s), fixed);
+        assert_eq!(
+            s.frame_get(&id).unwrap().scale_policy,
+            FrameScalePolicy::Fixed
+        );
+    }
+
+    /// #850: an unknown CRS, one DuckDB cannot project into, a degenerate,
+    /// non-finite or mixed fit, a fit outside 1:1 to 1:1e10 and a view that
+    /// cannot be reprojected are refused at their argument with no history
+    /// step and a byte-identical project; undo then still restores the
+    /// previous policy.
+    #[test]
+    fn an_invalid_crs_or_extent_fails_atomically() {
+        let (mut s, page) = session();
+        let id = s
+            .add_frame(&page, adr_frame(25_000.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let fit = [646_000.0, 5_204_000.0, 658_000.0, 5_210_000.0];
+        s.set_frame(
+            &id,
+            FramePatch {
+                fit_extent: Some(Some(fit)),
+                ..FramePatch::default()
+            },
+        )
+        .unwrap();
+        let before = s.project_json().unwrap();
+        let revision = s.revision();
+        let label = s.undo_label().map(str::to_string);
+        let crs = |c: &str| FramePatch {
+            crs: Some(Some(c.into())),
+            ..FramePatch::default()
+        };
+        let extent = |e: [f64; 4]| FramePatch {
+            fit_extent: Some(Some(e)),
+            ..FramePatch::default()
+        };
+        for (patch, path) in [
+            (crs("EPSG:999999"), "/crs"),
+            (crs("not a crs"), "/crs"),
+            (crs(""), "/crs"),
+            (crs("/etc/passwd"), "/crs"),
+            (extent([1.0, 0.0, 1.0, 5.0]), "/fit_extent"),
+            (extent([0.0, 5.0, 1.0, 5.0]), "/fit_extent"),
+            (extent([0.0, f64::NAN, 1.0, 5.0]), "/fit_extent"),
+            (extent([0.0, 0.0, f64::INFINITY, 5.0]), "/fit_extent"),
+            (extent([-1e12, -1e12, 1e12, 1e12]), "/fit_extent"),
+            (
+                FramePatch {
+                    fit_extent: Some(Some(fit)),
+                    center: Some([0.0, 0.0]),
+                    ..FramePatch::default()
+                },
+                "/fit_extent",
+            ),
+            (
+                FramePatch {
+                    center: Some([0.0, 0.0]),
+                    ..FramePatch::default()
+                },
+                "/center",
+            ),
+        ] {
+            let p = refusal(s.set_frame(&id, patch.clone()));
+            assert_eq!(
+                (p.path.as_str(), p.code.as_str()),
+                (path, "range"),
+                "{patch:?}: {}",
+                p.message
+            );
+            assert_eq!(s.project_json().unwrap(), before, "{patch:?}");
+            assert_eq!(s.revision(), revision);
+            assert_eq!(s.undo_label().map(str::to_string), label);
+        }
+        // A view that has no place in the new CRS: a centre far outside the
+        // UTM zone's valid area does not map into the polar stereographic
+        // one (PROJ answers infinity).
+        let (mut s2, page2) = session();
+        let far = s2
+            .add_frame(
+                &page2,
+                FrameSpec {
+                    center: [1e9, 1e9],
+                    ..adr_frame(25_000.0)
+                },
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let before2 = s2.project_json().unwrap();
+        let p = refusal(s2.set_frame(&far, crs("EPSG:3413")));
+        assert_eq!(
+            (p.path.as_str(), p.code.as_str()),
+            ("/crs", "range"),
+            "{}",
+            p.message
+        );
+        assert_eq!(s2.project_json().unwrap(), before2);
+        // Undo restores the previous policy (a fixed scale) exactly.
+        s.undo().unwrap();
+        assert_eq!(
+            s.frame_get(&id).unwrap().scale_policy,
+            FrameScalePolicy::Fixed
+        );
+        assert_eq!(
+            frame_view(&s, &id).2,
+            FrameView::fixed(adr_frame(1.0).center, 25_000.0)
+        );
+    }
+
+    /// #850: `set_art` (the FFI's `Engine.art_set` takes a raw `ArtPatch`)
+    /// checks a frame CRS as `set_frame` does, and stores it as given
+    /// without reprojecting the view.
+    #[test]
+    fn set_art_checks_a_frame_crs_too() {
+        let (mut s, page) = session();
+        let id = s
+            .add_frame(&page, adr_frame(25_000.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let before = s.project_json().unwrap();
+        let p = refusal(s.set_art(
+            &id,
+            ArtPatch {
+                crs: Some(Some(Crs::Epsg { code: 999_999 })),
+                ..ArtPatch::default()
+            },
+        ));
+        assert_eq!((p.path.as_str(), p.code.as_str()), ("/crs", "range"));
+        assert_eq!(s.project_json().unwrap(), before);
+        assert!(
+            s.set_art(
+                &id,
+                ArtPatch {
+                    crs: Some(Some(Crs::Epsg { code: 3035 })),
+                    ..ArtPatch::default()
+                },
+            )
+            .unwrap()
+        );
+        let (_, _, view) = frame_view(&s, &id);
+        assert_eq!(view.crs, Some(Crs::Epsg { code: 3035 }));
+        assert_eq!(view.center, adr_frame(1.0).center, "not reprojected");
+    }
+
+    /// #850 with #846: a resize refits a fitted frame (its scale follows
+    /// the box, the extent stays inside) and keeps a fixed frame's scale; a
+    /// resize that would take a fit past 1:1 is refused at the op.
+    #[test]
+    fn a_resize_refits_a_fit_and_keeps_a_fixed_scale() {
+        let (mut s, page) = session();
+        let fixed = s
+            .add_frame(&page, adr_frame(25_000.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let mut spec = adr_frame(25_000.0);
+        spec.at_pt = [56.0, 400.0];
+        let fitted = s.add_frame(&page, spec).unwrap().node.id.to_string();
+        let fit = [646_000.0, 5_204_000.0, 658_000.0, 5_210_000.0];
+        s.set_frame(
+            &fitted,
+            FramePatch {
+                fit_extent: Some(Some(fit)),
+                ..FramePatch::default()
+            },
+        )
+        .unwrap();
+        let scale_of = |s: &Session, id: &str| s.frame_get(id).unwrap().scale_denominator;
+        let (fixed_s, fit_s) = (scale_of(&s, &fixed), scale_of(&s, &fitted));
+        s.art_transform(crate::TransformRequest {
+            art_ids: vec![fixed.clone(), fitted.clone()],
+            op: crate::TransformOp::Scale {
+                sx: 2.0,
+                sy: 2.0,
+                keep_stroke_width: false,
+            },
+            origin_pt: None,
+        })
+        .unwrap();
+        assert_eq!(scale_of(&s, &fixed), fixed_s, "Fixed keeps S");
+        let refit = scale_of(&s, &fitted);
+        assert!((fit_s / refit - 2.0).abs() < 1e-9, "{fit_s} → {refit}");
+        let got = s.frame_get(&fitted).unwrap();
+        assert!(got.extent[0] <= fit[0] && got.extent[2] >= fit[2]);
+        assert!(got.extent[1] <= fit[1] && got.extent[3] >= fit[3]);
+        // A 1 m fit is 1:4.9 in the 576 pt box; in a 10 000 pt one it would
+        // need a scale under 1:1.
+        let tiny = [652_000.0, 5_207_000.0, 652_001.0, 5_207_001.0];
+        s.set_frame(
+            &fitted,
+            FramePatch {
+                fit_extent: Some(Some(tiny)),
+                ..FramePatch::default()
+            },
+        )
+        .map(|_| ())
+        .unwrap_or_else(|e| panic!("{e}"));
+        let before = s.project_json().unwrap();
+        let p = refusal(s.set_art(
+            &fitted,
+            ArtPatch {
+                size_pt: Some([10_000.0, 10_000.0]),
+                ..ArtPatch::default()
+            },
+        ));
+        assert_eq!((p.path.as_str(), p.code.as_str()), ("/fit_extent", "range"));
+        assert_eq!(s.project_json().unwrap(), before);
     }
 
     #[test]

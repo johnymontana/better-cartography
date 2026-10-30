@@ -1,4 +1,4 @@
-//! `art.frame.*` (#844): each handler adapts its arguments to one `Session`
+//! `art.frame.*` (#844, #850): each handler adapts its arguments to one `Session`
 //! map-frame method.
 
 use carto_core::Color;
@@ -40,6 +40,9 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         scale_denominator: a.opt_f64("scale_denominator")?,
         rotation_deg: a.opt_f64("rotation_deg")?,
         clip: a.opt_bool("clip")?,
+        // Absent: unchanged; null: the project CRS, or a fixed scale again.
+        crs: a.opt::<Option<String>>("crs")?,
+        fit_extent: a.opt::<Option<[f64; 4]>>("fit_extent")?,
     };
     Ok(Reply::value(s.set_frame(&id, patch)?, "Map frame edited"))
 }
