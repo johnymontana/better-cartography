@@ -502,7 +502,9 @@ impl Session {
             .into_iter()
             .filter(|(id, patch)| {
                 let node = self.node(*id);
-                patch.apply_to(node).is_ok_and(|next| next != *node)
+                patch
+                    .apply_to(node, &self.project.swatches)
+                    .is_ok_and(|next| next != *node)
             })
             .collect();
         if !changed.is_empty() {
@@ -577,7 +579,7 @@ impl Session {
             let node = self.node(*id);
             let patch = transform_patch(node, &op, origin)?;
             let next = patch
-                .apply_to(node)
+                .apply_to(node, &self.project.swatches)
                 .map_err(|e| transform_refusal(&op, e))?;
             // A text's glyphs, scaled or turned, stay within the extent bound.
             check_shaped_reach(&next, transform_path(&op))?;
@@ -660,7 +662,7 @@ impl Session {
                     ..ArtPatch::default()
                 };
                 let next = patch
-                    .apply_to(self.node(*id))
+                    .apply_to(self.node(*id), &self.project.swatches)
                     .map_err(|e| range("/edge", e.message))?;
                 check_shaped_reach(&next, "/edge")?;
                 Ok((*id, patch))

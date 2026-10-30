@@ -1,8 +1,8 @@
 //! `art.text.*` (#845): each handler adapts its arguments to one `Session`
 //! text method.
 
-use carto_core::Color;
 use carto_core::art::{FontSpec, TextAlign};
+use carto_core::color::PaintRef;
 use carto_core::command::FontPatch;
 
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
@@ -17,7 +17,7 @@ fn add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         align: a.opt::<TextAlign>("align")?,
         tracking_pt: a.opt_f64("tracking_pt")?,
         name: a.opt_str("name")?,
-        fill: a.opt::<Color>("fill")?,
+        fill: a.opt::<PaintRef>("fill")?,
         index: a.opt::<usize>("index")?,
     };
     let record = s.add_text(&page, spec)?;

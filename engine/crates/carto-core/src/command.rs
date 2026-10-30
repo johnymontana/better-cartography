@@ -3504,3 +3504,7 @@ pub use art::{
 // Stacking order of a page's artwork (#846).
 mod art_order;
 pub use art_order::{ArtOrder, ReorderArt};
+
+// Document swatches and the paints linked to them (#854).
+mod color;
+pub use color::{AddSwatch, PaintSlot, RemoveSwatch, SetSwatch, SwatchPatch};

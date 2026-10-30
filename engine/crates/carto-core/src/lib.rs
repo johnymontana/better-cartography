@@ -7,6 +7,7 @@
 
 pub mod art;
 pub mod assets;
+pub mod color;
 pub mod command;
 pub mod derived_terrain;
 pub mod display_list;

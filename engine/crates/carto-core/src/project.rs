@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::art::{Page, validate_pages};
+use crate::color::{Swatch, validate_links, validate_swatches};
 use crate::display_list::BlendMode;
 use crate::geo::{Bbox, Crs};
 use crate::style::{RasterStyle, VectorStyle};
@@ -114,6 +115,11 @@ pub struct Project {
     /// The project's pages, in page order (schema 6, #837): each with its
     /// own artwork. Empty for a map without pages.
     pub pages: Vec<Page>,
+    /// The document's colour swatches (#854): named sRGB, CMYK and spot
+    /// colours artwork paints are applied from. Omitted from the file when
+    /// empty, so a document without swatches is written as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub swatches: Vec<Swatch>,
 }
 
 // A single version gate covers package loading, native document JSON, session
@@ -136,6 +142,8 @@ struct ProjectWire {
     terrain_presets: BTreeMap<String, TerrainPreset>,
     #[serde(default)]
     pages: Vec<Page>,
+    #[serde(default)]
+    swatches: Vec<Swatch>,
 }
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -276,6 +284,7 @@ impl<'de> Deserialize<'de> for Project {
             layers: wire.layers,
             terrain_presets: wire.terrain_presets,
             pages: wire.pages,
+            swatches: wire.swatches,
         };
         project
             .validate_terrain_storage()
@@ -300,6 +309,8 @@ impl Serialize for Project {
             layers: &'a [Layer],
             terrain_presets: &'a BTreeMap<String, TerrainPreset>,
             pages: &'a [Page],
+            #[serde(skip_serializing_if = "<[Swatch]>::is_empty")]
+            swatches: &'a [Swatch],
         }
         Wire {
             schema_version: self.schema_version,
@@ -312,6 +323,7 @@ impl Serialize for Project {
             layers: &self.layers,
             terrain_presets: &self.terrain_presets,
             pages: &self.pages,
+            swatches: &self.swatches,
         }
         .serialize(serializer)
     }
@@ -354,6 +366,8 @@ impl Project {
             })?;
         }
         validate_pages(&self.pages)?;
+        validate_swatches(&self.swatches)?;
+        validate_links(&self.pages, &self.swatches)?;
         Ok(())
     }
 
@@ -369,6 +383,7 @@ impl Project {
             layers: Vec::new(),
             terrain_presets: BTreeMap::new(),
             pages: Vec::new(),
+            swatches: Vec::new(),
         }
     }
 

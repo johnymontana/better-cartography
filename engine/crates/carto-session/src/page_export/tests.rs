@@ -35,7 +35,7 @@ fn a4_with_rect(bleed_pt: Option<f64>) -> (Session, String) {
             at_pt: [20.0 * PT_PER_MM, 20.0 * PT_PER_MM],
             size_pt: [50.0 * PT_PER_MM, 30.0 * PT_PER_MM],
             corner_pt: None,
-            fill: Some(RED),
+            fill: Some(RED.into()),
             stroke: None,
             stroke_width_pt: None,
             index: None,
@@ -567,7 +567,7 @@ fn a4_with_title(family: &str) -> (Session, String, String) {
                 font: carto_core::art::FontSpec::new(family, 48.0),
                 align: None,
                 tracking_pt: None,
-                fill: Some(Color::rgb(0x1a, 0x2b, 0x3c)),
+                fill: Some(Color::rgb(0x1a, 0x2b, 0x3c).into()),
                 index: None,
             },
         )

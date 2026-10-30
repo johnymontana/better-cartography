@@ -29,11 +29,12 @@
 //! in the one `SetArt` step, so the command stays pure and its undo exact.
 
 use carto_core::art::{
-    ArtError, ArtField, ArtKind, ArtNode, FrameScale, FrameView, IDENTITY, Paint, Stroke,
+    ArtError, ArtField, ArtKind, ArtNode, FrameScale, FrameView, IDENTITY, Stroke,
     frame as core_frame,
 };
+use carto_core::color::PaintRef;
 use carto_core::command::{AddArt, ArtPatch, DEFAULT_STROKE_WIDTH_PT, SetArt};
-use carto_core::{Appearance, Color, Crs};
+use carto_core::{Appearance, Crs};
 use carto_data::{DataError, Database};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -87,10 +88,10 @@ pub struct FrameSpec {
     pub clip: Option<bool>,
     /// Drawn under the map; none when absent.
     #[serde(default)]
-    pub fill: Option<Color>,
+    pub fill: Option<PaintRef>,
     /// The neatline, drawn over the map and not clipped; none when absent.
     #[serde(default)]
-    pub stroke: Option<Color>,
+    pub stroke: Option<PaintRef>,
     /// The neatline's width; 1 pt when a stroke colour is given without it.
     #[serde(default)]
     pub stroke_width_pt: Option<f64>,
@@ -327,10 +328,16 @@ impl Session {
         (transform[4], transform[5]) = (x, y);
         node.transform = transform;
         node.appearance = Appearance::none()
-            .with_fill(spec.fill.map(Paint::solid))
-            .with_stroke(spec.stroke.map(|c| {
-                Stroke::solid(c, spec.stroke_width_pt.unwrap_or(DEFAULT_STROKE_WIDTH_PT))
-            }));
+            .with_fill(self.resolve_paint(spec.fill.as_ref(), ArtField::Fill)?)
+            .with_stroke(
+                self.resolve_paint(spec.stroke.as_ref(), ArtField::Stroke)?
+                    .map(|paint| {
+                        Stroke::new(
+                            paint,
+                            spec.stroke_width_pt.unwrap_or(DEFAULT_STROKE_WIDTH_PT),
+                        )
+                    }),
+            );
         node.validate().map_err(|e| refused("/frame", e))?;
         Ok(AddArt {
             page,
@@ -435,7 +442,9 @@ impl Session {
             ),
             _ => refused("", e),
         };
-        let next = patch.apply_to(node).map_err(refuse)?;
+        let next = patch
+            .apply_to(node, &self.project.swatches)
+            .map_err(refuse)?;
         if next == *node {
             return Ok(false);
         }
@@ -507,6 +516,7 @@ impl Session {
 mod tests {
     use super::*;
     use crate::{PageSize, PageSpec};
+    use carto_core::Color;
     use carto_core::art::PT_PER_MM;
     use carto_core::command::ChangeFacet;
 
@@ -522,7 +532,7 @@ mod tests {
             rotation_deg: None,
             clip: None,
             fill: None,
-            stroke: Some(Color::BLACK),
+            stroke: Some(Color::BLACK.into()),
             stroke_width_pt: Some(0.5),
             index: None,
         }
@@ -819,7 +829,7 @@ mod tests {
             let spec = FrameSpec {
                 at_pt: Some(at_mm.map(|v| v * PT_PER_MM)),
                 center: Some([1_224_514.399, 5_942_074.072]),
-                fill: Some(Color::WHITE),
+                fill: Some(Color::WHITE.into()),
                 ..adr_frame(scale)
             };
             s.add_frame(&page, spec).unwrap();

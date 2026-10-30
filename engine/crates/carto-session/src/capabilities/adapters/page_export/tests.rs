@@ -34,7 +34,7 @@ fn session() -> (Session, String) {
             at_pt: [20.0 * PT_PER_MM, 20.0 * PT_PER_MM],
             size_pt: [50.0 * PT_PER_MM, 30.0 * PT_PER_MM],
             corner_pt: None,
-            fill: Some(Color::rgb(0xcc, 0x33, 0x33)),
+            fill: Some(Color::rgb(0xcc, 0x33, 0x33).into()),
             stroke: None,
             stroke_width_pt: None,
             index: None,

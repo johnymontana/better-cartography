@@ -21,7 +21,7 @@ public struct DiscoverCapabilitiesTool: Tool, Sendable {
     public let name = ControlToolName.discover
     public let description = """
         List the map tools this app has, optionally of one domain (document, layer, view, projection, data, \
-        table, asset, tile, catalog, style, label, terrain, render, export, job, page, art, capability, host, model, agent), one \
+        table, asset, tile, catalog, style, label, terrain, render, export, job, page, art, color, capability, host, model, agent), one \
         availability state (implemented, pending-adapter, host-only, unavailable) or matching words. Each line \
         is a tool name, what it does and whether it can run now. Use inspect only for available tools' arguments.
         Discovery and inspection share a three-call request limit. Report an unavailable operation directly;

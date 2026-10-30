@@ -47,6 +47,7 @@ mod catalog;
 mod catalog_compare;
 mod catalog_proposal;
 mod changeset;
+mod color;
 #[cfg(test)]
 pub(crate) mod conformance;
 mod context;
@@ -145,6 +146,8 @@ pub enum Domain {
     Page,
     /// Artwork on pages (#837).
     Art,
+    /// Tagged colour and document swatches (#854).
+    Color,
 }
 
 impl Domain {
@@ -172,6 +175,7 @@ impl Domain {
             Domain::Catalog => "catalog",
             Domain::Page => "page",
             Domain::Art => "art",
+            Domain::Color => "color",
         }
     }
 }
@@ -565,6 +569,7 @@ pub fn manifest() -> &'static [Capability] {
             page_export::ROWS,
             art_select::ROWS,
             art_text::ROWS,
+            color::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));
