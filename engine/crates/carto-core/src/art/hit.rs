@@ -638,11 +638,7 @@ mod tests {
             ArtKind::Frame {
                 w: 200.0,
                 h: 100.0,
-                view: crate::art::FrameView {
-                    center: [0.0, 0.0],
-                    scale_denominator: 25_000.0,
-                    rotation_deg: 0.0,
-                },
+                view: crate::art::FrameView::fixed([0.0, 0.0], 25_000.0),
                 clip: true,
             },
         );

@@ -176,3 +176,123 @@ fn a_frame_exports_at_150_and_300_dpi_and_the_map_view_is_unchanged() {
     assert!(set[0].contains("scale 1:50000 unclipped"), "{set:?}");
     assert_eq!(result(extent_get()), before_add);
 }
+
+/// #850's CLI path on the Natural Earth fixture: an A2 page with a main
+/// frame given EPSG:32632 and a fit extent and a locator given EPSG:3857;
+/// `art get` prints the policy and resolved scale, `art list` shows `fit`;
+/// an unknown CRS is refused with the package unchanged; `--scale` goes
+/// back to a fixed scale and `--project-crs` to the project CRS. Both pages
+/// export at 150 and 300 dpi. Skips, saying `make fixtures`, without it.
+#[test]
+fn art_set_gives_a_frame_its_own_crs_and_fit_extent() {
+    if !countries().exists() {
+        eprintln!("skipped art_set_gives_a_frame_its_own_crs_and_fit_extent: run `make fixtures`");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("crs.bcarto");
+    let p = path(&package);
+    carto(&["new", p, "--crs", "EPSG:8857"]);
+    carto(&["add", p, path(&countries())]);
+    carto(&["page", "add", p, "--size", "A2"]);
+    let add = |at: &str, size: &str, center: &str, scale: &str| {
+        let added = carto(&[
+            "art", "add", p, "frame", "--page", "1", "--at", at, "--size", size, "--center",
+            center, "--scale", scale, "--fill", "#ffffff", "--stroke", "#000000",
+        ]);
+        added[0].split(' ').nth(2).unwrap().to_string()
+    };
+    let main = add("30mm,30mm", "360mm,400mm", "0,0", "1000000");
+    let locator = add("30mm,460mm", "120mm,90mm", "0,0", "50000000");
+    let set = carto(&[
+        "art",
+        "set",
+        p,
+        &main,
+        "--crs",
+        "EPSG:32632",
+        "--fit-extent",
+        "300000,4900000,900000,5500000",
+    ]);
+    assert!(set[0].starts_with("view changed "), "{set:?}");
+    assert!(
+        set[0].contains("fit 300000,4900000–900000,5500000 crs EPSG:32632"),
+        "{set:?}"
+    );
+    let set = carto(&[
+        "art",
+        "set",
+        p,
+        &locator,
+        "--crs",
+        "EPSG:3857",
+        "--center",
+        "1113194.908,6446275.841",
+    ]);
+    assert!(set[0].contains("crs EPSG:3857"), "{set:?}");
+    let got = carto(&["art", "get", p, &main]);
+    assert!(
+        got[1].starts_with("map EPSG:32632 extent 300000,"),
+        "{got:?}"
+    );
+    assert!(got[2].starts_with("scale fit 1:"), "{got:?}");
+    assert!(got[2].ends_with(" centre 600000,5200000"), "{got:?}");
+    let json: serde_json::Value =
+        serde_json::from_str(&carto(&["art", "get", p, &main, "--json"])[0]).unwrap();
+    assert_eq!(json["scale_policy"], "fit_extent");
+    assert_eq!(json["crs"], "EPSG:32632");
+    let got = carto(&["art", "get", p, &locator]);
+    assert!(got[1].starts_with("map EPSG:3857 extent "), "{got:?}");
+    assert_eq!(got[2], "scale fixed 1:50000000");
+
+    // An unknown CRS fails and changes nothing in the package.
+    let saved = std::fs::read(package.join("project.json")).unwrap();
+    let refused = run(&["art", "set", p, &main, "--crs", "EPSG:999999"]);
+    assert!(!refused.status.success());
+    let err = String::from_utf8_lossy(&refused.stderr);
+    assert!(err.contains("EPSG:999999"), "{err}");
+    assert_eq!(std::fs::read(package.join("project.json")).unwrap(), saved);
+
+    for dpi in [150u32, 300] {
+        let out = dir.path().join(format!("a2-{dpi}.png"));
+        carto(&[
+            "page",
+            "export",
+            p,
+            "--page",
+            "1",
+            "--out",
+            path(&out),
+            "--dpi",
+            &dpi.to_string(),
+        ]);
+        let (w, h, _, rgb) = decode(&out);
+        let side = |mm: f64| (mm / 25.4 * f64::from(dpi)).round() as u32;
+        assert_eq!((w, h), (side(420.0), side(594.0)));
+        // Mid-frame lies in the Alps for the main frame (country fill).
+        let x = (210.0 / 25.4 * f64::from(dpi)) as usize;
+        let y = (230.0 / 25.4 * f64::from(dpi)) as usize;
+        let i = (y * w as usize + x) * 3;
+        assert_ne!(
+            &rgb[i..i + 3],
+            &[0xff; 3],
+            "{dpi} dpi: the main map is drawn"
+        );
+    }
+
+    // Back to a fixed scale and the project CRS.
+    let set = carto(&[
+        "art",
+        "set",
+        p,
+        &main,
+        "--scale",
+        "2000000",
+        "--project-crs",
+    ]);
+    assert!(set[0].contains("scale 1:2000000"), "{set:?}");
+    assert!(!set[0].contains("crs "), "{set:?}");
+    let got = carto(&["art", "get", p, &main]);
+    assert!(got[1].starts_with("map EPSG:8857 "), "{got:?}");
+    assert_eq!(got[2], "scale fixed 1:2000000");
+}

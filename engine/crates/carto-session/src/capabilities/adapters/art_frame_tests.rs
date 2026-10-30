@@ -1,8 +1,9 @@
-//! Conformance for the `art.frame.*` adapters (#844): each row's path
+//! Conformance for the `art.frame.*` adapters (#844, #850): each row's path
 //! through `invoke` does what the direct `Session` call does, as one undo
 //! step, reads every argument it declares, refuses a turned frame as
-//! `unavailable` naming #895 and bad values at the argument that holds
-//! them without a change, and never moves the project's map view.
+//! `unavailable` naming #895 and bad values (an unknown CRS, a degenerate
+//! fit extent) at the argument that holds them without a change, and never
+//! moves the project's map view.
 use serde_json::{Value, json};
 
 use carto_core::art::PageSize;
@@ -189,7 +190,8 @@ fn art_frame_adapters_match_session_and_one_history_step() {
     // Changing the view, one step; the same again is unchanged.
     let (mut s, _, art) = session();
     let args = json!({"art_id": art, "center": [652_000.0, 5_207_000.0],
-        "scale_denominator": 10_000.0, "rotation_deg": 0.0, "clip": false});
+        "scale_denominator": 10_000.0, "rotation_deg": 0.0, "clip": false, "crs": null,
+        "fit_extent": null});
     assert_edit_matches(
         &mut s,
         "art.frame.set",
@@ -204,6 +206,8 @@ fn art_frame_adapters_match_session_and_one_history_step() {
                         scale_denominator: Some(10_000.0),
                         rotation_deg: Some(0.0),
                         clip: Some(false),
+                        crs: Some(None),
+                        fit_extent: Some(None),
                     }
                 )
                 .unwrap()
@@ -365,4 +369,98 @@ fn art_frame_rows_refuse_rotation_and_bad_values_without_a_change() {
             scope: "art.frame.set".into(),
         }
     );
+}
+
+/// #850: `art.frame.set` gives a frame its own CRS and a fit extent as the
+/// direct call does, one undo step; `null` clears each; `art.frame.get`
+/// reports the policy, the resolved centre and scale and the frame CRS; an
+/// unknown CRS and a degenerate, non-finite or mixed fit are refused at
+/// their argument with nothing changed.
+#[test]
+fn art_frame_set_takes_a_crs_and_fit_extent_and_null_clears_them() {
+    let (mut s, _, art) = session();
+    let fit = [640_000.0, 5_200_000.0, 660_000.0, 5_215_000.0];
+    let args = json!({"art_id": art, "crs": "EPSG:32632", "fit_extent": fit});
+    assert_edit_matches(
+        &mut s,
+        "art.frame.set",
+        args,
+        |s| {
+            let art = s.art_list(None).unwrap()[0].node.id.to_string();
+            let fit = [640_000.0, 5_200_000.0, 660_000.0, 5_215_000.0];
+            assert!(
+                s.set_frame(
+                    &art,
+                    FramePatch {
+                        crs: Some(Some("EPSG:32632".into())),
+                        fit_extent: Some(Some(fit)),
+                        ..FramePatch::default()
+                    }
+                )
+                .unwrap()
+            );
+        },
+        state,
+    );
+    let got = successful(invoke_approved(
+        &mut s,
+        InvokeRequest::new("art.frame.get", json!({"art_id": art})),
+    ));
+    assert_eq!(got["scale_policy"], "fit_extent");
+    assert_eq!(got["crs"], "EPSG:32632");
+    assert_eq!(got["fit_extent"], json!(fit));
+    assert_eq!(got["center"], json!([650_000.0, 5_207_500.0]));
+    // 20 km across 288 pt is the tighter axis: 1 pt = 69.444 m.
+    let m = 20_000.0 / 288.0;
+    let scale = got["scale_denominator"].as_f64().unwrap();
+    assert!((scale - m * 72.0 / 0.0254).abs() < 1e-3, "{scale}");
+    assert_eq!(got["node"]["kind"]["view"]["crs"]["code"], 32632);
+
+    // null goes back to the project CRS and a fixed scale.
+    let revision = s.revision();
+    successful(invoke_approved(
+        &mut s,
+        InvokeRequest::new(
+            "art.frame.set",
+            json!({"art_id": art, "crs": null, "fit_extent": null}),
+        ),
+    ));
+    assert_eq!(s.revision(), revision + 1);
+    let got = result_json(&s.frame_get(&art).unwrap()).unwrap();
+    assert_eq!(got["scale_policy"], "fixed");
+    assert_eq!(got["scale_denominator"], 25_000.0);
+    assert_eq!(got["center"], json!([650_000.0, 5_207_500.0]));
+    assert!(got.get("fit_extent").is_none());
+    assert!(got["node"]["kind"]["view"].get("crs").is_none());
+
+    let before = state(&s);
+    let revision = s.revision();
+    for (args, path) in [
+        (json!({"art_id": art, "crs": "EPSG:999999"}), "/crs"),
+        (json!({"art_id": art, "crs": "+proj=nonsense"}), "/crs"),
+        (
+            json!({"art_id": art, "fit_extent": [1, 0, 1, 10]}),
+            "/fit_extent",
+        ),
+        (
+            json!({"art_id": art, "fit_extent": [0, 0, 1e13, 10]}),
+            "/fit_extent",
+        ),
+        (
+            json!({"art_id": art, "fit_extent": [0, 0, 10, 10], "scale_denominator": 5000}),
+            "/fit_extent",
+        ),
+        (
+            json!({"art_id": art, "fit_extent": [0, 0, 1]}),
+            "/fit_extent",
+        ),
+    ] {
+        let outcome = invoke_approved(&mut s, InvokeRequest::new("art.frame.set", args.clone()));
+        let Outcome::ValidationError { errors } = &outcome else {
+            panic!("{args}: {}", outcome.to_json());
+        };
+        assert_eq!(errors[0].path, path, "{args}: {}", errors[0].message);
+    }
+    assert_eq!(state(&s), before, "nothing changed");
+    assert_eq!(s.revision(), revision);
 }

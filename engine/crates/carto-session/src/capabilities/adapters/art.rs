@@ -63,6 +63,9 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         scale_denominator: None,
         rotation_deg: None,
         clip: None,
+        // A frame's CRS and fit extent too (#850).
+        crs: None,
+        fit_extent: None,
     };
     Ok(Reply::value(s.set_art(&id, patch)?, "Artwork edited"))
 }

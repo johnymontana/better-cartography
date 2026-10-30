@@ -57,6 +57,12 @@
     },
     "frame_record": {
       "$ref": "#/$defs/FrameRecord"
+    },
+    "crs_or_none": {
+      "$ref": "#/$defs/CrsOrNone"
+    },
+    "extent_or_none": {
+      "$ref": "#/$defs/ExtentOrNone"
     }
   },
   "required": [
@@ -77,7 +83,9 @@
     "text_record",
     "frame_spec",
     "frame_patch",
-    "frame_record"
+    "frame_record",
+    "crs_or_none",
+    "extent_or_none"
   ],
   "$defs": {
     "PageSpec": {
@@ -561,6 +569,30 @@
             "boolean",
             "null"
           ]
+        },
+        "crs": {
+          "description": "A map frame's own CRS, or `null` for the project CRS (#850). The\nview's centre and fit extent are not reprojected here: a caller that\nkeeps the same place in view gives them in the new CRS alongside.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Crs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fit_extent": {
+          "description": "`[min_x, min_y, max_x, max_y]` in the frame CRS for a map frame to\nfit, which sets its `center` to the extent's centre too, or `null`\nto go back to its stored fixed scale at that centre (#850). Not\ngiven with `center` or `scale_denominator`. A `scale_denominator`\nends a fit too, at the fit's centre unless `center` is given; a\n`center` alone is refused while the frame fits.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
         }
       },
       "additionalProperties": false
@@ -723,6 +755,45 @@
         "left",
         "center",
         "right"
+      ]
+    },
+    "Crs": {
+      "description": "Coordinate reference system: an EPSG code, or a PROJ string / WKT definition.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "epsg"
+            }
+          },
+          "required": [
+            "kind",
+            "code"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "definition": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "proj"
+            }
+          },
+          "required": [
+            "kind",
+            "definition"
+          ]
+        }
       ]
     },
     "ArtRecord": {
@@ -1056,7 +1127,7 @@
       ]
     },
     "FrameView": {
-      "description": "What a frame shows: the frame-CRS point at the centre of its box, the\nnominal scale (ADR 0015: in CRS units, not true ground scale) and the\nmap's rotation inside the box, which must be 0 until #895.",
+      "description": "What a frame shows: the frame-CRS point at the centre of its box, the\nnominal scale (ADR 0015: in CRS units, not true ground scale), the map's\nrotation inside the box, which must be 0 until #895, and optionally the\nframe's own CRS and an extent to fit (#850).\n\nWhile `fit_extent` is set the frame fits it ([`FrameScale::FitExtent`]):\nthe box shows the extent's centre (which an edit through `ArtPatch` also\nstores in `center`) at the scale that fits it, and `scale_denominator`\nis kept for when the frame returns to a fixed scale. [`resolve`] gives\nthe centre and scale the frame shows either way.",
       "type": "object",
       "properties": {
         "center": {
@@ -1079,6 +1150,30 @@
           "type": "number",
           "format": "double",
           "default": 0.0
+        },
+        "crs": {
+          "description": "The frame's own CRS (#850); the project CRS when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Crs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fit_extent": {
+          "description": "`[min_x, min_y, max_x, max_y]` in the frame CRS to fit in the box\n(#850): the frame's scale policy is then a fit, not `scale_denominator`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
         }
       },
       "additionalProperties": false,
@@ -1824,10 +1919,11 @@
       ]
     },
     "FramePatch": {
-      "description": "A change to a frame's view; absent fields are unchanged. Its size,\nposition, fill and neatline are `art.node.set`'s.",
+      "description": "A change to a frame's view; absent fields are unchanged. Its size,\nposition, fill and neatline are `art.node.set`'s.\n\n`fit_extent` makes the frame fit that extent (#850) and is not given\nwith `center` or `scale_denominator`; a `scale_denominator` makes it a\nfixed scale again, at the fit's centre unless `center` says, and\n`\"fit_extent\": null` does too at the stored scale. A new `crs` without a\nnew `center` or `fit_extent` keeps the same place in view (see the\nmodule documentation); `\"crs\": null` goes back to the project CRS.",
       "type": "object",
       "properties": {
         "center": {
+          "description": "`[x, y]` in the frame CRS (after this patch's `crs`).",
           "type": [
             "array",
             "null"
@@ -1863,6 +1959,26 @@
             "null"
           ],
           "default": null
+        },
+        "crs": {
+          "description": "The frame's own CRS (`EPSG:3035`, a PROJ string or WKT), or `null`\nfor the project CRS (#850).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fit_extent": {
+          "description": "`[min_x, min_y, max_x, max_y]` in the frame CRS to fit in the box,\nor `null` for a fixed scale again (#850).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
         }
       },
       "additionalProperties": false
@@ -1900,7 +2016,7 @@
           "maxItems": 4
         },
         "crs": {
-          "description": "The CRS the map is drawn in: the project's (#850 adds a frame CRS).",
+          "description": "The CRS the map is drawn in: the frame's own (#850), or the\nproject's when it has none.",
           "type": "string"
         },
         "extent": {
@@ -1917,6 +2033,38 @@
           "description": "CRS units one point of the box spans (ADR 0015's `m`).",
           "type": "number",
           "format": "double"
+        },
+        "scale_policy": {
+          "description": "The frame's scale policy (#850).",
+          "$ref": "#/$defs/FrameScalePolicy"
+        },
+        "center": {
+          "description": "`[x, y]` in `crs` at the box's centre, as resolved: the view's own\nunder a fixed scale, the fit extent's centre under a fit (#850).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "scale_denominator": {
+          "description": "The N of 1 : N the box shows, as resolved (#850).",
+          "type": "number",
+          "format": "double"
+        },
+        "fit_extent": {
+          "description": "The extent the frame fits, under `fit_extent` (#850).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
         }
       },
       "required": [
@@ -1927,8 +2075,38 @@
         "bounds_pt",
         "crs",
         "extent",
-        "units_per_point"
+        "units_per_point",
+        "scale_policy",
+        "center",
+        "scale_denominator"
       ]
+    },
+    "FrameScalePolicy": {
+      "description": "How a frame's scale is set (#850): `fixed` (its `scale_denominator`)\nor `fit_extent` (the scale that fits its extent in the box).",
+      "type": "string",
+      "enum": [
+        "fixed",
+        "fit_extent"
+      ]
+    },
+    "CrsOrNone": {
+      "description": "A CRS definition (EPSG:3035, ESRI:54030, a PROJ string or WKT), or null for the project CRS.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ExtentOrNone": {
+      "description": "[min_x, min_y, max_x, max_y], or null for none.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "number"
+      },
+      "minItems": 4,
+      "maxItems": 4
     }
   }
 }

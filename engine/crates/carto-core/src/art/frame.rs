@@ -2,14 +2,21 @@
 //! the project's layers at its own centre and scale, without touching the
 //! project's map view.
 //!
-//! A frame's map is in the frame CRS, which is the project CRS until #850
-//! adds a CRS of its own, and is placed in the box by ADR 0015's frame view
-//! equation: a frame-CRS point (X, Y) is at frame-local
+//! A frame's map is in the frame CRS: `view.crs` when the frame has one of
+//! its own (#850), the project CRS otherwise. It is placed in the box by ADR
+//! 0015's frame view equation: a frame-CRS point (X, Y) is at frame-local
 //! `[u, v] = [w/2, h/2] + [(X − Cx)/m, −(Y − Cy)/m]`, where `m` is
 //! [`units_per_point`] (`S × 0.0254 / 72` CRS units per point, for a
 //! geographic CRS divided by `degrees_per_unit × 111 320`). The scene is
 //! built for that box at its physical size (`carto_render::page`), so its
 //! strokes, symbols and labels keep their point sizes at any output DPI.
+//!
+//! The centre C and scale S come from the frame's scale policy (#850,
+//! [`FrameView::scale_policy`], resolved by [`resolve`]): a fixed scale is
+//! the view's own `center` and `scale_denominator`; a fit to `fit_extent`
+//! centres the extent and takes `m = max(extent w / w, extent h / h)`, so
+//! the box's aspect wins and the extent widens on one axis, never cropped.
+//! A resize therefore refits a fitted frame and keeps a fixed frame's scale.
 //!
 //! Turning a frame is #895's: a non-zero `view.rotation_deg`, and a frame
 //! node whose transform turns, scales or reflects its box (ADR 0015 makes a
@@ -20,6 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT};
 use crate::display_list::Item;
+use crate::geo::{Bbox, Crs};
 
 /// The issue that owns frame rotation, which every refusal of a turned
 /// frame names.
@@ -39,9 +47,16 @@ const METRES_PER_POINT: f64 = 0.0254 / 72.0;
 const METRES_PER_DEGREE: f64 = 111_320.0;
 
 /// What a frame shows: the frame-CRS point at the centre of its box, the
-/// nominal scale (ADR 0015: in CRS units, not true ground scale) and the
-/// map's rotation inside the box, which must be 0 until #895.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+/// nominal scale (ADR 0015: in CRS units, not true ground scale), the map's
+/// rotation inside the box, which must be 0 until #895, and optionally the
+/// frame's own CRS and an extent to fit (#850).
+///
+/// While `fit_extent` is set the frame fits it ([`FrameScale::FitExtent`]):
+/// the box shows the extent's centre (which an edit through `ArtPatch` also
+/// stores in `center`) at the scale that fits it, and `scale_denominator`
+/// is kept for when the frame returns to a fixed scale. [`resolve`] gives
+/// the centre and scale the frame shows either way.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FrameView {
     /// `[x, y]` in the frame CRS (x easting or longitude), its units.
@@ -51,6 +66,44 @@ pub struct FrameView {
     /// Degrees clockwise; only 0 until #895.
     #[serde(default)]
     pub rotation_deg: f64,
+    /// The frame's own CRS (#850); the project CRS when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crs: Option<Crs>,
+    /// `[min_x, min_y, max_x, max_y]` in the frame CRS to fit in the box
+    /// (#850): the frame's scale policy is then a fit, not `scale_denominator`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_extent: Option<[f64; 4]>,
+}
+
+/// A frame's scale policy (#850): a fixed scale denominator, or an extent
+/// in the frame CRS fitted to the box (its aspect wins: the extent widens,
+/// never crops).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FrameScale {
+    Fixed(f64),
+    FitExtent(Bbox),
+}
+
+impl FrameView {
+    /// A fixed-scale view in the project CRS, unrotated: what #844 made.
+    pub fn fixed(center: [f64; 2], scale_denominator: f64) -> FrameView {
+        FrameView {
+            center,
+            scale_denominator,
+            rotation_deg: 0.0,
+            crs: None,
+            fit_extent: None,
+        }
+    }
+
+    /// [`FrameScale::FitExtent`] while `fit_extent` is set, otherwise
+    /// [`FrameScale::Fixed`] at `scale_denominator`.
+    pub fn scale_policy(&self) -> FrameScale {
+        match self.fit_extent {
+            Some([x0, y0, x1, y1]) => FrameScale::FitExtent(Bbox::new(x0, y0, x1, y1)),
+            None => FrameScale::Fixed(self.scale_denominator),
+        }
+    }
 }
 
 /// The frame-CRS units one point of the frame's box spans at
@@ -65,13 +118,54 @@ pub fn units_per_point(scale_denominator: f64, degrees_per_unit: Option<f64>) ->
     }
 }
 
+/// The centre and `m` (frame-CRS units per point) a `w` × `h` point box
+/// shows `view` at: the view's own under a fixed scale; under a fit the
+/// extent's centre and `max(extent w / w, extent h / h)`.
+fn centre_and_m(
+    view: &FrameView,
+    w: f64,
+    h: f64,
+    degrees_per_unit: Option<f64>,
+) -> ([f64; 2], f64) {
+    match view.scale_policy() {
+        FrameScale::Fixed(s) => (view.center, units_per_point(s, degrees_per_unit)),
+        FrameScale::FitExtent(b) => (b.center(), (b.width() / w).max(b.height() / h)),
+    }
+}
+
+/// The centre `[x, y]` in the frame CRS and the scale denominator S a `w` ×
+/// `h` point box shows `view` at, by its [scale policy](FrameView::scale_policy):
+/// deterministic, and the one place a fit is resolved ([`extent`] and
+/// `carto_render::page::frame::frame_viewport` go through it).
+pub fn resolve(view: &FrameView, w: f64, h: f64, degrees_per_unit: Option<f64>) -> ([f64; 2], f64) {
+    match view.scale_policy() {
+        FrameScale::Fixed(s) => (view.center, s),
+        FrameScale::FitExtent(_) => {
+            let (centre, m) = centre_and_m(view, w, h, degrees_per_unit);
+            (centre, m / units_per_point(1.0, degrees_per_unit))
+        }
+    }
+}
+
 /// `[min_x, min_y, max_x, max_y]` in the frame CRS of what a `w` × `h` point
-/// box shows of `view` (unrotated): `w × m` by `h × m` about the centre.
+/// box shows of `view` (unrotated): `w × m` by `h × m` about the
+/// [resolved](resolve) centre. A fitted extent lies inside it, touching it
+/// on at least one axis.
 pub fn extent(view: &FrameView, w: f64, h: f64, degrees_per_unit: Option<f64>) -> [f64; 4] {
-    let m = units_per_point(view.scale_denominator, degrees_per_unit);
-    let [cx, cy] = view.center;
+    let ([cx, cy], m) = centre_and_m(view, w, h, degrees_per_unit);
     let (hw, hh) = (w / 2.0 * m, h / 2.0 * m);
     [cx - hw, cy - hh, cx + hw, cy + hh]
+}
+
+/// The frame-CRS units per point of what `view` shows in a `w` × `h` box:
+/// [`units_per_point`] of its [resolved](resolve) scale.
+pub fn resolved_units_per_point(
+    view: &FrameView,
+    w: f64,
+    h: f64,
+    degrees_per_unit: Option<f64>,
+) -> f64 {
+    centre_and_m(view, w, h, degrees_per_unit).1
 }
 
 /// The structured refusal of a turned frame, at `field`.
@@ -88,8 +182,12 @@ fn rotation_unavailable(field: ArtField, what: &str) -> ArtError {
 
 /// The box `w` × `h` more than 0 and at most [`MAX_ART_EXTENT_PT`]; the
 /// view's centre finite and within ±[`MAX_FRAME_CENTER`]; its scale
-/// denominator [`MIN_FRAME_SCALE`] to [`MAX_FRAME_SCALE`]; its rotation 0
-/// (anything else is unavailable until #895).
+/// denominator [`MIN_FRAME_SCALE`] to [`MAX_FRAME_SCALE`]; a fit extent
+/// finite, within ±[`MAX_FRAME_CENTER`], with min < max on both axes and a
+/// finite `m` in the box; a CRS definition not empty; its rotation 0
+/// (anything else is unavailable until #895). This is structure only: the
+/// CRS itself, and the scale a fit resolves to (which needs the CRS's unit),
+/// are checked by `carto_session`, which knows PROJ.
 pub(super) fn validate(w: f64, h: f64, view: &FrameView) -> Result<(), ArtError> {
     let side = |v: f64| v.is_finite() && v > 0.0 && v <= MAX_ART_EXTENT_PT;
     if !(side(w) && side(h)) {
@@ -100,6 +198,31 @@ pub(super) fn validate(w: f64, h: f64, view: &FrameView) -> Result<(), ArtError>
                  {MAX_ART_EXTENT_PT} pt, not {w}×{h}"
             ),
         ));
+    }
+    // A fit sets the centre, so its own refusal comes first.
+    if let Some(e @ [x0, y0, x1, y1]) = view.fit_extent {
+        let ok = e
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= MAX_FRAME_CENTER)
+            && x0 < x1
+            && y0 < y1;
+        if !ok {
+            return Err(ArtError::new(
+                ArtField::FitExtent,
+                format!(
+                    "a map frame's fit extent must be finite, within ±{MAX_FRAME_CENTER} map \
+                     units and have min < max on both axes, not {x0}, {y0}, {x1}, {y1}"
+                ),
+            ));
+        }
+        let m = (x1 - x0) / w;
+        let m = m.max((y1 - y0) / h);
+        if !(m.is_finite() && m > 0.0) {
+            return Err(ArtError::new(
+                ArtField::FitExtent,
+                format!("a map frame cannot fit {x0}, {y0}, {x1}, {y1} in a {w}×{h} pt box"),
+            ));
+        }
     }
     let [cx, cy] = view.center;
     if !(cx.is_finite() && cy.is_finite())
@@ -124,6 +247,14 @@ pub(super) fn validate(w: f64, h: f64, view: &FrameView) -> Result<(), ArtError>
             ),
         ));
     }
+    if let Some(Crs::Proj { definition }) = &view.crs
+        && definition.trim().is_empty()
+    {
+        return Err(ArtError::new(
+            ArtField::Crs,
+            "a map frame's CRS must not be empty",
+        ));
+    }
     if !view.rotation_deg.is_finite() {
         return Err(ArtError::new(
             ArtField::RotationDeg,
@@ -140,6 +271,33 @@ pub(super) fn validate(w: f64, h: f64, view: &FrameView) -> Result<(), ArtError>
         ));
     }
     Ok(())
+}
+
+/// The scale `view` [resolves](resolve) to in a `w` × `h` box, given its
+/// frame CRS's `degrees_per_unit`, [`MIN_FRAME_SCALE`] to
+/// [`MAX_FRAME_SCALE`]: what a fit needs beyond [`validate`]'s structure,
+/// since its scale depends on the CRS's unit. A fixed scale passes here
+/// exactly when it passes `validate`.
+pub fn validate_resolved(
+    view: &FrameView,
+    w: f64,
+    h: f64,
+    degrees_per_unit: Option<f64>,
+) -> Result<(), ArtError> {
+    let FrameScale::FitExtent(_) = view.scale_policy() else {
+        return Ok(());
+    };
+    let (_, s) = resolve(view, w, h, degrees_per_unit);
+    if s.is_finite() && (MIN_FRAME_SCALE..=MAX_FRAME_SCALE).contains(&s) {
+        return Ok(());
+    }
+    Err(ArtError::new(
+        ArtField::FitExtent,
+        format!(
+            "fitting this extent in a {w}×{h} pt box needs a scale of 1:{s}; a map frame's \
+             scale denominator must be {MIN_FRAME_SCALE} to {MAX_FRAME_SCALE}"
+        ),
+    ))
 }
 
 /// A frame's transform is a translation only: ADR 0015 makes it rigid (a
@@ -194,11 +352,7 @@ mod tests {
     use crate::style::Color;
 
     fn view(scale: f64) -> FrameView {
-        FrameView {
-            center: [652_049.037, 5_207_105.327],
-            scale_denominator: scale,
-            rotation_deg: 0.0,
-        }
+        FrameView::fixed([652_049.037, 5_207_105.327], scale)
     }
 
     fn frame(w: f64, h: f64, view: FrameView) -> ArtNode {
@@ -250,13 +404,89 @@ mod tests {
         };
         assert!(clip);
         assert_eq!(view.rotation_deg, 0.0);
+        // #850: a frame CRS and a fit extent are additive fields, absent
+        // (and so byte-identical JSON) when unset; an unknown field is
+        // still refused.
         let mut extra = json.clone();
-        extra["view"]["crs"] = "EPSG:3035".into();
-        assert!(serde_json::from_value::<ArtKind>(extra).is_err(), "#850's");
+        extra["view"]["crs"] = serde_json::json!({"kind": "epsg", "code": 3035});
+        extra["view"]["fit_extent"] = serde_json::json!([0, 0, 10, 20]);
+        let ArtKind::Frame { view: own, .. } = serde_json::from_value::<ArtKind>(extra).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(own.crs, Some(Crs::Epsg { code: 3035 }));
+        assert_eq!(
+            own.scale_policy(),
+            FrameScale::FitExtent(Bbox::new(0.0, 0.0, 10.0, 20.0))
+        );
+        let mut unknown = json.clone();
+        unknown["view"]["scale"] = 1.into();
+        assert!(serde_json::from_value::<ArtKind>(unknown).is_err());
         node.validate().unwrap();
         assert_eq!(node.local_bounds(), [0.0, 0.0, 288.0, 216.0]);
         assert_eq!(node.kind.kind_name(), "frame");
         assert_eq!(node.kind.noun(), "map frame");
+    }
+
+    /// #850: a fit centres the extent and takes the larger of its two
+    /// units-per-point, so the box's aspect wins and the extent widens on
+    /// one axis, never cropped; a fixed scale is the view's own. A resize
+    /// refits a fitted frame and keeps a fixed frame's scale.
+    #[test]
+    fn a_fit_centres_the_extent_and_widens_it_to_the_box_aspect() {
+        let fit = FrameView {
+            fit_extent: Some([1000.0, 2000.0, 5000.0, 4000.0]),
+            ..view(25_000.0)
+        };
+        assert_eq!(
+            fit.scale_policy(),
+            FrameScale::FitExtent(Bbox::new(1000.0, 2000.0, 5000.0, 4000.0))
+        );
+        assert_eq!(view(25_000.0).scale_policy(), FrameScale::Fixed(25_000.0));
+        // 4000 × 2000 units in a 200 × 200 pt box: x is the tighter axis,
+        // m = 20, and y widens to 4000 about the centre.
+        let (centre, s) = resolve(&fit, 200.0, 200.0, None);
+        assert_eq!(centre, [3000.0, 3000.0]);
+        assert!((s - 20.0 / units_per_point(1.0, None)).abs() < 1e-6, "{s}");
+        assert_eq!(
+            extent(&fit, 200.0, 200.0, None),
+            [1000.0, 1000.0, 5000.0, 5000.0]
+        );
+        assert!((resolved_units_per_point(&fit, 200.0, 200.0, None) - 20.0).abs() < 1e-12);
+        // A wide box: y is the tighter axis, m = 2000 / 50 = 40, x widens.
+        let [x0, y0, x1, y1] = extent(&fit, 400.0, 50.0, None);
+        assert_eq!([y0, y1], [2000.0, 4000.0]);
+        assert_eq!([x0, x1], [3000.0 - 8000.0, 3000.0 + 8000.0]);
+        // The extent always lies inside what the box shows.
+        for (w, h) in [(10.0, 500.0), (500.0, 10.0), (288.0, 216.0)] {
+            let [a, b, c, d] = extent(&fit, w, h, None);
+            assert!(a <= 1000.0 && b <= 2000.0 && c >= 5000.0 && d >= 4000.0);
+            assert!((a - 1000.0).abs() < 1e-9 || (b - 2000.0).abs() < 1e-9);
+        }
+        // A resize under Fixed keeps S and m; under a fit S follows the box.
+        let fixed = view(25_000.0);
+        assert_eq!(resolve(&fixed, 100.0, 100.0, None).1, 25_000.0);
+        assert_eq!(resolve(&fixed, 400.0, 100.0, None).1, 25_000.0);
+        let (_, small) = resolve(&fit, 100.0, 100.0, None);
+        let (_, large) = resolve(&fit, 400.0, 400.0, None);
+        assert!((small / large - 4.0).abs() < 1e-9, "{small} {large}");
+        // Geographic: S counts the degree at the equator, as for Fixed.
+        let deg = FrameView {
+            fit_extent: Some([10.0, 46.0, 12.0, 48.0]),
+            ..view(1.0)
+        };
+        let (_, s) = resolve(&deg, 288.0, 288.0, Some(1.0));
+        let m = 2.0 / 288.0;
+        assert!((units_per_point(s, Some(1.0)) - m).abs() < 1e-12);
+        validate_resolved(&deg, 288.0, 288.0, Some(1.0)).unwrap();
+        // A fit that resolves past 1:1e10 is refused at fit_extent.
+        let huge = FrameView {
+            fit_extent: Some([-1e12, -1e12, 1e12, 1e12]),
+            ..view(1.0)
+        };
+        let e = validate_resolved(&huge, 1.0, 1.0, None).unwrap_err();
+        assert_eq!(e.field, ArtField::FitExtent);
+        validate_resolved(&view(25_000.0), 1.0, 1.0, None).unwrap();
     }
 
     #[test]
@@ -320,6 +550,68 @@ mod tests {
                 ),
                 ArtField::RotationDeg,
                 "finite",
+            ),
+            (
+                frame(
+                    10.0,
+                    10.0,
+                    FrameView {
+                        fit_extent: Some([0.0, 0.0, 0.0, 10.0]),
+                        ..view(1e4)
+                    },
+                ),
+                ArtField::FitExtent,
+                "min < max",
+            ),
+            (
+                frame(
+                    10.0,
+                    10.0,
+                    FrameView {
+                        fit_extent: Some([5.0, 0.0, 1.0, 10.0]),
+                        ..view(1e4)
+                    },
+                ),
+                ArtField::FitExtent,
+                "min < max",
+            ),
+            (
+                frame(
+                    10.0,
+                    10.0,
+                    FrameView {
+                        fit_extent: Some([0.0, f64::NAN, 1.0, 10.0]),
+                        ..view(1e4)
+                    },
+                ),
+                ArtField::FitExtent,
+                "finite",
+            ),
+            (
+                frame(
+                    10.0,
+                    10.0,
+                    FrameView {
+                        fit_extent: Some([0.0, 0.0, 1e13, 10.0]),
+                        ..view(1e4)
+                    },
+                ),
+                ArtField::FitExtent,
+                "finite",
+            ),
+            (
+                frame(
+                    10.0,
+                    10.0,
+                    FrameView {
+                        crs: Some(Crs::Proj {
+                            definition: " ".into(),
+                        }),
+                        ..view(1e4)
+                    },
+                ),
+                ArtField::Crs,
+                "empty",
             ),
         ] {
             let error = refused(node);

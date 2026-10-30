@@ -91,11 +91,7 @@ fn frame(name: &str, at_mm: [f64; 2], scale: f64) -> ArtNode {
         ArtKind::Frame {
             w: 288.0,
             h: 216.0,
-            view: FrameView {
-                center: CENTER,
-                scale_denominator: scale,
-                rotation_deg: 0.0,
-            },
+            view: FrameView::fixed(CENTER, scale),
             clip: true,
         },
     );
@@ -467,4 +463,321 @@ fn a4_page_with_two_map_frames_at_150_dpi() {
     let (rgba, width, height) = raster(&dl, project.page(page).unwrap(), 150.0);
     assert_eq!((width, height), (1240, 1754));
     golden::assert_png(&golden_dir(), "page-a4-frame-150dpi", &rgba, width, height);
+}
+
+// #850: frames with their own CRS and a fit-to-extent scale policy.
+
+/// A point exactly at ADR 0015's anchor, 11° E 47° N, whose marker is where
+/// each frame's view equation puts it.
+const ANCHOR: &str = r#"{"type":"FeatureCollection","features":[
+  {"type":"Feature","properties":{"name":"Anchor"},"geometry":{"type":"Point","coordinates":[11.0,47.0]}}
+]}"#;
+
+/// The synthetic layers plus the anchor point, or `None` when DuckDB's
+/// spatial extension cannot be loaded.
+fn database_with_anchor(test: &str) -> Option<Database> {
+    let db = database(test)?;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("anchor.geojson");
+    std::fs::write(&path, ANCHOR).unwrap();
+    db.import_vector(&path, "anchor").unwrap();
+    Some(db)
+}
+
+/// `[x, y]` of `lon, lat` in `crs`.
+fn project_point(lon: f64, lat: f64, crs: &str) -> [f64; 2] {
+    carto_data::transform_points(&[[lon, lat]], "EPSG:4326", crs)[0]
+        .unwrap_or_else(|| panic!("{lon}, {lat} maps to {crs}"))
+}
+
+/// The main frame's fit extent in EPSG:32632: 12 × 8 km about the anchor.
+const MAIN_FIT: [f64; 4] = [
+    CENTER[0] - 6_000.0,
+    CENTER[1] - 4_000.0,
+    CENTER[0] + 6_000.0,
+    CENTER[1] + 4_000.0,
+];
+
+fn frame_node(name: &str, at_mm: [f64; 2], size_mm: [f64; 2], view: FrameView) -> ArtNode {
+    let mut node = ArtNode::new(
+        name,
+        ArtKind::Frame {
+            w: size_mm[0] * PT_PER_MM,
+            h: size_mm[1] * PT_PER_MM,
+            view,
+            clip: true,
+        },
+    );
+    node.transform = [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        at_mm[0] * PT_PER_MM,
+        at_mm[1] * PT_PER_MM,
+    ];
+    node.appearance = Appearance::fill(Paint::solid(Color::rgb(0xf7, 0xf4, 0xec)))
+        .with_stroke(Some(Stroke::solid(Color::BLACK, 0.75)));
+    node
+}
+
+/// An A2 page in a WGS 84 project: the main frame (360 × 400 mm) in
+/// EPSG:32632 fitting [`MAIN_FIT`], and below it a 120 × 90 mm locator in
+/// EPSG:3857 at a fixed 1:50 000 000 about 10° E 50° N. Neither frame is in
+/// the project CRS.
+fn a2_two_crs_page() -> (Project, PageId) {
+    let mut project = Project::new("Two CRS");
+    project.crs = Crs::WGS84;
+    project.layers = vec![
+        layer("lake", VectorStyle::from_json(LAKE_STYLE).unwrap()),
+        layer("road", VectorStyle::default_line()),
+        layer("anchor", VectorStyle::default_point()),
+    ];
+    let mut page = Page::new("A2", PageSize::A2.size_pt(false));
+    let main = FrameView {
+        crs: Some(Crs::Epsg { code: 32632 }),
+        fit_extent: Some(MAIN_FIT),
+        ..FrameView::fixed(CENTER, 25_000.0)
+    };
+    page.items
+        .push(frame_node("Main", [30.0, 30.0], [360.0, 400.0], main));
+    let locator = FrameView {
+        crs: Some(Crs::WEB_MERCATOR),
+        ..FrameView::fixed(project_point(10.0, 50.0, "EPSG:3857"), 50_000_000.0)
+    };
+    page.items
+        .push(frame_node("Locator", [30.0, 460.0], [120.0, 90.0], locator));
+    let id = page.id;
+    project.pages.push(page);
+    (project, id)
+}
+
+fn find_group<'a>(g: &'a Group, name: &str) -> Option<&'a Group> {
+    if g.name.as_deref() == Some(name) {
+        return Some(g);
+    }
+    g.items.iter().find_map(|i| match i {
+        Item::Group(child) => find_group(child, name),
+        _ => None,
+    })
+}
+
+/// The centre, frame-local, of the anchor's marker in a frame's group.
+fn anchor_marker(frame: &Group) -> [f64; 2] {
+    let Item::Group(map) = &frame.items[1] else {
+        panic!("{:?}", frame.items)
+    };
+    let layer = find_group(map, "anchor").expect("the anchor layer is drawn");
+    let path = layer
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Path(p) if p.fill.is_some() => Some(p),
+            Item::Group(g) => g.items.iter().find_map(|i| match i {
+                Item::Path(p) if p.fill.is_some() => Some(p),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("the anchor's marker");
+    let [x0, y0, x1, y1] = path.path.bounds().unwrap().map(f64::from);
+    [(x0 + x1) / 2.0, (y0 + y1) / 2.0]
+}
+
+/// The frame-local point of frame-CRS `p` in a `w` × `h` box showing centre
+/// `c` at `m` units per point (ADR 0015).
+fn frame_local(p: [f64; 2], c: [f64; 2], m: f64, w: f64, h: f64) -> [f64; 2] {
+    [w / 2.0 + (p[0] - c[0]) / m, h / 2.0 - (p[1] - c[1]) / m]
+}
+
+fn assert_near(got: [f64; 2], want: [f64; 2], what: &str) {
+    assert!(
+        (got[0] - want[0]).abs() < 0.01 && (got[1] - want[1]).abs() < 0.01,
+        "{what}: at {got:?}, expected {want:?}"
+    );
+}
+
+/// The RGBA of `box_pt` (page points, grown by 2 pt) cut from a raster.
+fn crop(rgba: &[u8], width: u32, dpi: f64, box_pt: [f64; 4]) -> Vec<u8> {
+    let s = dpi / 72.0;
+    let [x0, y0, x1, y1] = [
+        box_pt[0] - 2.0,
+        box_pt[1] - 2.0,
+        box_pt[2] + 2.0,
+        box_pt[3] + 2.0,
+    ]
+    .map(|v| (v * s).round() as usize);
+    let mut out = Vec::new();
+    for y in y0..y1 {
+        let row = (y * width as usize + x0) * 4;
+        out.extend_from_slice(&rgba[row..row + (x1 - x0) * 4]);
+    }
+    out
+}
+
+/// #850's acceptance on the renderer: on an A2 page the main frame in
+/// EPSG:32632 fitting an extent and the locator in EPSG:3857 at a fixed
+/// scale each put 11° E 47° N where their own frame view equation says,
+/// independently computed here; each frame's map equals the scene the map
+/// view builds in that CRS for that viewport (the same query windows and
+/// clamps, no page-specific ones); and changing the main frame's CRS or fit
+/// leaves the locator's group equal and its pixels byte-identical.
+#[test]
+fn frames_in_their_own_crs_and_fit_place_the_anchor_and_stay_independent() {
+    let test = "frames_in_their_own_crs_and_fit_place_the_anchor_and_stay_independent";
+    let Some(db) = database_with_anchor(test) else {
+        return;
+    };
+    let (mut project, page) = a2_two_crs_page();
+    let dl = compile_page(&project, Some(&db), page, &PageCompileOptions::default()).unwrap();
+    assert!(dl.warnings.is_empty(), "{:?}", dl.warnings);
+    let groups = frames(&dl);
+    assert_eq!(groups.len(), 2);
+    let (mw, mh) = (360.0 * PT_PER_MM, 400.0 * PT_PER_MM);
+    let (lw, lh) = (120.0 * PT_PER_MM, 90.0 * PT_PER_MM);
+
+    // Main: the fit centres the extent and the box's aspect wins.
+    let [x0, y0, x1, y1] = MAIN_FIT;
+    let m = ((x1 - x0) / mw).max((y1 - y0) / mh);
+    let c = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+    let anchor_utm = project_point(11.0, 47.0, "EPSG:32632");
+    assert!((anchor_utm[0] - CENTER[0]).abs() < 1e-3 && (anchor_utm[1] - CENTER[1]).abs() < 1e-3);
+    assert_near(
+        anchor_marker(groups[0]),
+        frame_local(anchor_utm, c, m, mw, mh),
+        "main (EPSG:32632, fit)",
+    );
+    // Locator: Web Mercator at 1:50 000 000 about 10° E 50° N.
+    let lm = 50_000_000.0 * 0.0254 / 72.0;
+    let lc = project_point(10.0, 50.0, "EPSG:3857");
+    let anchor_merc = project_point(11.0, 47.0, "EPSG:3857");
+    assert_near(
+        anchor_marker(groups[1]),
+        frame_local(anchor_merc, lc, lm, lw, lh),
+        "locator (EPSG:3857, fixed)",
+    );
+
+    // Each frame's map is the map view's scene in its CRS: the same query
+    // windows and clamps. The locator's is world-scale Web Mercator, its
+    // window into WGS 84 clamped to the world as the map view clamps it.
+    for (g, node) in groups.iter().zip(&project.pages[0].items) {
+        let ArtKind::Frame { w, h, view, .. } = &node.kind else {
+            panic!()
+        };
+        let crs = view.crs.clone().unwrap();
+        let mut in_crs = project.clone();
+        in_crs.crs = crs.clone();
+        let degrees = carto_data::geographic_degrees_per_unit(&crs.to_auth_string());
+        let vp = carto_render::page::frame::frame_viewport(view, *w, *h, degrees);
+        let mut map = carto_render::build_scene(&db, &in_crs, &vp).unwrap().root;
+        map.clip = match &g.items[1] {
+            Item::Group(drawn) => drawn.clip.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(Item::Group(map), g.items[1], "{}", node.name);
+    }
+    let locator_vp = {
+        let ArtKind::Frame { w, h, view, .. } = &project.pages[0].items[1].kind else {
+            panic!()
+        };
+        carto_render::page::frame::frame_viewport(view, *w, *h, None)
+    };
+    let window = carto_data::layer_window(
+        carto_render::query_rect(&locator_vp.extent),
+        "EPSG:4326",
+        "EPSG:3857",
+    )
+    .expect("a Web Mercator window maps into WGS 84");
+    assert!(
+        window.min_x >= -180.0 && window.max_x <= 180.0 && window.min_y >= -90.0,
+        "{window:?}"
+    );
+
+    // An off-zone EPSG:32632 fit, 2000 km wide about the zone's centre,
+    // reaches far past the zone's valid area: its layers read the windows
+    // the map view would (`layer_window` falls back to the whole table
+    // where the samples do not round-trip) and nothing page-specific
+    // clamps them, so the frame's map is the map view's scene again.
+    {
+        let mut wide = project.clone();
+        let ArtKind::Frame { w, h, view, .. } = &mut wide.pages[0].items[0].kind else {
+            panic!()
+        };
+        view.fit_extent = Some([-500_000.0, 4_200_000.0, 1_500_000.0, 6_200_000.0]);
+        let (w, h, view) = (*w, *h, view.clone());
+        let dl = compile_page(&wide, Some(&db), page, &PageCompileOptions::default()).unwrap();
+        let mut in_crs = wide.clone();
+        in_crs.crs = Crs::Epsg { code: 32632 };
+        let vp = carto_render::page::frame::frame_viewport(&view, w, h, None);
+        let mut map = carto_render::build_scene(&db, &in_crs, &vp).unwrap().root;
+        let Item::Group(drawn) = &frames(&dl)[0].items[1] else {
+            panic!()
+        };
+        map.clip = drawn.clip.clone();
+        assert_eq!(&map, drawn, "off-zone EPSG:32632");
+        assert!(
+            !drawn.items.is_empty(),
+            "the off-zone frame draws its layers"
+        );
+        assert_eq!(frames(&dl)[1], groups[1], "the locator is unchanged");
+    }
+
+    // Changing the main frame's CRS (to EPSG:3035, its fit reprojected) or
+    // only its fit leaves the locator exactly as it was, in the list and in
+    // the pixels.
+    let dpi = 72.0;
+    let a2 = project.page(page).unwrap().clone();
+    let (before_rgba, width, _) = raster(&dl, &a2, dpi);
+    let locator_box = project.pages[0].items[1].page_bounds();
+    let locator_pixels = crop(&before_rgba, width, dpi, locator_box);
+    let laea = |p: [f64; 2]| {
+        let ll = carto_data::transform_points(&[p], "EPSG:32632", "EPSG:4326")[0].unwrap();
+        project_point(ll[0], ll[1], "EPSG:3035")
+    };
+    let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(laea);
+    let fit_3035 = [
+        corners.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
+        corners.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min),
+        corners
+            .iter()
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max),
+        corners
+            .iter()
+            .map(|p| p[1])
+            .fold(f64::NEG_INFINITY, f64::max),
+    ];
+    for (crs, fit) in [
+        (Crs::Epsg { code: 3035 }, fit_3035),
+        (
+            Crs::Epsg { code: 32632 },
+            [x0 - 2_000.0, y0, x1 + 2_000.0, y1],
+        ),
+    ] {
+        let ArtKind::Frame { view, .. } = &mut project.pages[0].items[0].kind else {
+            panic!()
+        };
+        view.crs = Some(crs.clone());
+        view.fit_extent = Some(fit);
+        let after =
+            compile_page(&project, Some(&db), page, &PageCompileOptions::default()).unwrap();
+        let a = frames(&after);
+        assert_ne!(a[0], groups[0], "{crs:?}: the main frame changed");
+        assert_eq!(a[1], groups[1], "{crs:?}: the locator did not");
+        // The anchor is where the new CRS and fit put it.
+        let auth = crs.to_auth_string();
+        let m = ((fit[2] - fit[0]) / mw).max((fit[3] - fit[1]) / mh);
+        let c = [(fit[0] + fit[2]) / 2.0, (fit[1] + fit[3]) / 2.0];
+        assert_near(
+            anchor_marker(a[0]),
+            frame_local(project_point(11.0, 47.0, &auth), c, m, mw, mh),
+            &auth,
+        );
+        let (rgba, w, _) = raster(&after, &a2, dpi);
+        assert!(
+            crop(&rgba, w, dpi, locator_box) == locator_pixels,
+            "{crs:?}: the locator's pixels changed"
+        );
+        assert_ne!(rgba, before_rgba, "{crs:?}: the page changed");
+    }
 }

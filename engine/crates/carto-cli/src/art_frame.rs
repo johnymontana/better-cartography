@@ -1,14 +1,16 @@
 //! `carto art add frame` and the frame options of `art get` and `art set`
-//! (#844): map frames on a package's pages, through `Session::add_frame`,
-//! `frame_get` and `set_frame`. A frame's position and size are page
-//! lengths, as for every artwork; its centre is two numbers in the
-//! project CRS's units (`652049.037,5207105.327`) and its scale the N of
-//! 1 : N. A frame's map is turned by #895, so there is no rotation option.
+//! (#844, #850): map frames on a package's pages, through
+//! `Session::add_frame`, `frame_get` and `set_frame`. A frame's position
+//! and size are page lengths, as for every artwork; its centre is two
+//! numbers in the frame CRS's units (`652049.037,5207105.327`), its scale
+//! the N of 1 : N, and a fit extent four (`x0,y0,x1,y1`). A frame's CRS is
+//! the project's until `art set --crs` gives it one of its own. A frame's
+//! map is turned by #895, so there is no rotation option.
 
 use anyhow::{Context, Result};
 use carto_core::Color;
 use carto_core::art::FrameView;
-use carto_session::{ArtRecord, FramePatch, FrameRecord, FrameSpec, Session};
+use carto_session::{ArtRecord, FramePatch, FrameRecord, FrameScalePolicy, FrameSpec, Session};
 use clap::Args;
 
 use crate::page::{mm, parse_length, parse_length_pair};
@@ -55,19 +57,42 @@ pub(crate) struct AddFrame {
 /// other edits.
 #[derive(Args, Debug, Default)]
 pub(crate) struct SetFrame {
-    /// A map frame's centre, `x,y` in the project CRS's units.
+    /// A map frame's centre, `x,y` in the frame CRS's units.
     #[arg(long, value_parser = parse_point, allow_hyphen_values = true)]
     pub center: Option<[f64; 2]>,
-    /// A map frame's scale, the N of 1 : N.
-    #[arg(long)]
+    /// A map frame's fixed scale, the N of 1 : N; ends a fit.
+    #[arg(long, conflicts_with = "fit_extent")]
     pub scale: Option<f64>,
     /// Whether a map frame clips its map to its box: `true` or `false`.
     #[arg(long)]
     pub clip: Option<bool>,
+    /// A map frame's own CRS (`EPSG:3035`, a PROJ string or WKT). Without
+    /// --center or --fit-extent the frame keeps the same place in view.
+    #[arg(long, conflicts_with = "project_crs")]
+    pub crs: Option<String>,
+    /// Draw a map frame in the project CRS again.
+    #[arg(long)]
+    pub project_crs: bool,
+    /// Fit `x0,y0,x1,y1` (frame-CRS units) in a map frame's box: its
+    /// aspect wins, so the extent widens and is never cropped. --scale
+    /// returns to a fixed scale.
+    #[arg(long, value_parser = parse_extent, allow_hyphen_values = true, conflicts_with = "center")]
+    pub fit_extent: Option<[f64; 4]>,
 }
 
 fn parse_color(text: &str) -> Result<Color, String> {
     Color::from_hex(text).map_err(|e| e.to_string())
+}
+
+/// `x0,y0,x1,y1`, four finite numbers.
+fn parse_extent(text: &str) -> Result<[f64; 4], String> {
+    let bad = || format!("{text:?} is not four numbers x0,y0,x1,y1 separated by commas");
+    let numbers: Vec<f64> = text
+        .split(',')
+        .map(|s| s.trim().parse::<f64>().ok().filter(|v| v.is_finite()))
+        .collect::<Option<_>>()
+        .ok_or_else(bad)?;
+    numbers.try_into().map_err(|_| bad())
 }
 
 /// `x,y`, two finite numbers.
@@ -97,18 +122,29 @@ fn num(v: f64, places: usize) -> String {
     }
 }
 
-/// `art list`'s geometry for a frame:
-/// `size <w>×<h> mm centre <x>,<y> scale 1:<n>[ unclipped]`.
+/// `art list`'s geometry for a frame: `size <w>×<h> mm` then `centre
+/// <x>,<y> scale 1:<n>` for a fixed scale or `fit <x0>,<y0>–<x1>,<y1>` for
+/// a fit (#850), then `crs <crs>` when it has its own and `unclipped`.
 pub(crate) fn geometry(w: f64, h: f64, view: &FrameView, clip: bool) -> String {
-    let [x, y] = view.center;
-    let mut g = format!(
-        "size {}×{} mm centre {},{} scale 1:{}",
-        mm(w),
-        mm(h),
-        num(x, 3),
-        num(y, 3),
-        num(view.scale_denominator, 3)
-    );
+    let mut g = format!("size {}×{} mm ", mm(w), mm(h));
+    match view.fit_extent {
+        Some(e) => {
+            let [x0, y0, x1, y1] = e.map(|v| num(v, 3));
+            g.push_str(&format!("fit {x0},{y0}–{x1},{y1}"));
+        }
+        None => {
+            let [x, y] = view.center;
+            g.push_str(&format!(
+                "centre {},{} scale 1:{}",
+                num(x, 3),
+                num(y, 3),
+                num(view.scale_denominator, 3)
+            ));
+        }
+    }
+    if let Some(crs) = &view.crs {
+        g.push_str(&format!(" crs {}", crs.to_auth_string()));
+    }
     if !clip {
         g.push_str(" unclipped");
     }
@@ -120,6 +156,20 @@ pub(crate) fn geometry(w: f64, h: f64, view: &FrameView, clip: bool) -> String {
 pub(crate) fn map_line(frame: &FrameRecord) -> String {
     let [x0, y0, x1, y1] = frame.extent.map(|v| num(v, 3));
     format!("map {} extent {x0},{y0}–{x1},{y1}", frame.crs)
+}
+
+/// `art get`'s third line for a frame (#850): its scale policy and the
+/// scale it resolves to, `scale fixed 1:<n>` or `scale fit 1:<n> centre
+/// <x>,<y>`.
+pub(crate) fn scale_line(frame: &FrameRecord) -> String {
+    let scale = num(frame.scale_denominator, 3);
+    match frame.scale_policy {
+        FrameScalePolicy::Fixed => format!("scale fixed 1:{scale}"),
+        FrameScalePolicy::FitExtent => {
+            let [x, y] = frame.center.map(|v| num(v, 3));
+            format!("scale fit 1:{scale} centre {x},{y}")
+        }
+    }
 }
 
 /// Add the frame `add` describes on page `page` (an id).
@@ -147,11 +197,18 @@ pub(crate) fn add(s: &mut Session, page: &str, add: AddFrame) -> Result<ArtRecor
 /// No options, no call: a node of another kind is refused only when a
 /// frame option is given.
 pub(crate) fn set(s: &mut Session, art_id: &str, set: SetFrame) -> Result<bool> {
+    let crs = match (set.crs, set.project_crs) {
+        (Some(crs), _) => Some(Some(crs)),
+        (None, true) => Some(None),
+        (None, false) => None,
+    };
     let patch = FramePatch {
         center: set.center,
         scale_denominator: set.scale,
         rotation_deg: None,
         clip: set.clip,
+        crs,
+        fit_extent: set.fit_extent.map(Some),
     };
     if patch == FramePatch::default() {
         return Ok(false);
@@ -177,15 +234,28 @@ mod tests {
     }
 
     #[test]
+    fn extents_read_four_finite_numbers() {
+        assert_eq!(parse_extent("-1, 2,3.5,4"), Ok([-1.0, 2.0, 3.5, 4.0]));
+        for bad in ["1,2,3", "1,2,3,4,5", "a,b,c,d", "1,2,NaN,4", ""] {
+            assert!(parse_extent(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn geometry_names_the_view() {
-        let view = FrameView {
-            center: [652_049.037, 5_207_105.327],
-            scale_denominator: 25_000.0,
-            rotation_deg: 0.0,
-        };
+        let view = FrameView::fixed([652_049.037, 5_207_105.327], 25_000.0);
         assert_eq!(
             geometry(288.0, 216.0, &view, true),
             "size 101.6×76.2 mm centre 652049.037,5207105.327 scale 1:25000"
+        );
+        let fitted = FrameView {
+            crs: Some(carto_core::Crs::Epsg { code: 3035 }),
+            fit_extent: Some([1.0, 2.0, 3.0, 4.5]),
+            ..view.clone()
+        };
+        assert_eq!(
+            geometry(288.0, 216.0, &fitted, false),
+            "size 101.6×76.2 mm fit 1,2–3,4.5 crs EPSG:3035 unclipped"
         );
         assert!(geometry(10.0, 10.0, &view, false).ends_with(" unclipped"));
         assert_eq!(num(-0.0001, 3), "0");

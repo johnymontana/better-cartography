@@ -4799,7 +4799,7 @@
       ]
     },
     "FrameView": {
-      "description": "What a frame shows: the frame-CRS point at the centre of its box, the\nnominal scale (ADR 0015: in CRS units, not true ground scale) and the\nmap's rotation inside the box, which must be 0 until #895.",
+      "description": "What a frame shows: the frame-CRS point at the centre of its box, the\nnominal scale (ADR 0015: in CRS units, not true ground scale), the map's\nrotation inside the box, which must be 0 until #895, and optionally the\nframe's own CRS and an extent to fit (#850).\n\nWhile `fit_extent` is set the frame fits it ([`FrameScale::FitExtent`]):\nthe box shows the extent's centre (which an edit through `ArtPatch` also\nstores in `center`) at the scale that fits it, and `scale_denominator`\nis kept for when the frame returns to a fixed scale. [`resolve`] gives\nthe centre and scale the frame shows either way.",
       "type": "object",
       "properties": {
         "center": {
@@ -4822,6 +4822,30 @@
           "type": "number",
           "format": "double",
           "default": 0.0
+        },
+        "crs": {
+          "description": "The frame's own CRS (#850); the project CRS when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Crs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fit_extent": {
+          "description": "`[min_x, min_y, max_x, max_y]` in the frame CRS to fit in the box\n(#850): the frame's scale policy is then a fit, not `scale_denominator`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
         }
       },
       "additionalProperties": false,

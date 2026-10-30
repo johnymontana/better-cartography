@@ -79,7 +79,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use appearance::{Appearance, Paint, Stroke};
-pub use frame::{FRAME_ROTATION_ISSUE, FrameView};
+pub use frame::{FRAME_ROTATION_ISSUE, FrameScale, FrameView};
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign};
 
@@ -393,6 +393,10 @@ pub enum ArtField {
     RotationDeg,
     /// Whether a map frame clips its map (#844).
     Clip,
+    /// A map frame's own CRS (#850).
+    Crs,
+    /// A map frame's extent to fit (#850).
+    FitExtent,
 }
 
 impl ArtField {
@@ -400,7 +404,8 @@ impl ArtField {
     /// `"items"`, `"transform"`, `"corner_pt"`, `"stroke_width_pt"`,
     /// `"subpaths"`, `"svg_d"`, `"fill_rule"`, `"content"`, `"font"`, `"align"`,
     /// `"tracking_pt"`, `"anchor"`, `"stroke"`, `"center"`,
-    /// `"scale_denominator"`, `"rotation_deg"` or `"clip"`; a font's own
+    /// `"scale_denominator"`, `"rotation_deg"`, `"clip"`, `"crs"` or
+    /// `"fit_extent"`; a font's own
     /// fields are the JSON pointer below `font`: `"font/family"`,
     /// `"font/size_pt"`, `"font/weight"`.
     pub const fn name(self) -> &'static str {
@@ -430,6 +435,8 @@ impl ArtField {
             ArtField::ScaleDenominator => "scale_denominator",
             ArtField::RotationDeg => "rotation_deg",
             ArtField::Clip => "clip",
+            ArtField::Crs => "crs",
+            ArtField::FitExtent => "fit_extent",
         }
     }
 }

@@ -21,17 +21,21 @@ impl Engine {
         serde_json::to_string(&record).map_err(failed)
     }
 
-    /// One map frame's `FrameRecord` as JSON: its record, CRS, the extent
-    /// its map shows and the CRS units per point.
+    /// One map frame's `FrameRecord` as JSON: its record, frame CRS (its
+    /// own or the project's), the extent its map shows, the CRS units per
+    /// point, its scale policy (`fixed` or `fit_extent`) with the resolved
+    /// `center` and `scale_denominator`, and the `fit_extent` (#850).
     pub fn art_frame_get(&self, art_id: String) -> Result<String, EngineError> {
         let frame = self.with(|s| s.frame_get(&art_id))?;
         serde_json::to_string(&frame).map_err(failed)
     }
 
     /// Change a frame's view from a `FramePatch` JSON object (`center`,
-    /// `scale_denominator`, `rotation_deg`, `clip`), as one undo step;
-    /// `false` when nothing changes. Refused for a locked node and a node
-    /// that is not a frame.
+    /// `scale_denominator`, `rotation_deg`, `clip`, and #850's `crs` and
+    /// `fit_extent`, `null` clearing either), as one undo step; `false`
+    /// when nothing changes. Refused for a locked node, a node that is not
+    /// a frame, and an unknown CRS or degenerate extent, with nothing
+    /// changed.
     pub fn art_frame_set(&self, art_id: String, patch_json: String) -> Result<bool, EngineError> {
         let patch: FramePatch = serde_json::from_str(&patch_json).map_err(failed)?;
         self.with(|s| s.set_frame(&art_id, patch))

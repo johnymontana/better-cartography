@@ -2,6 +2,15 @@
 //! box at the frame's own centre and scale, through the scene builder the
 //! map view and every map export use.
 //!
+//! The scene is built in the frame CRS (#850): `view.crs` when the frame has
+//! one, the project CRS otherwise. Layers are reprojected into it as the map
+//! view reprojects them into the project CRS, with the same query windows
+//! (`carto_data::layer_window`) and clamps; the project is cloned with the
+//! frame CRS only when it differs. The scene cache keys on that CRS, so a
+//! CRS edit rebuilds only its frame. The centre and scale come from the
+//! frame's scale policy through `carto_core::art::frame::resolve`: a fixed
+//! scale, or an extent fitted to the box.
+//!
 //! A frame's scene is built for a [`Viewport`] in points, one viewport
 //! pixel a point, so strokes, markers and labels keep their point sizes at
 //! any output resolution: the page's display list does not depend on the
@@ -19,6 +28,8 @@
 //! the neatline, over the map. The scene's warnings join the page's, named
 //! after the frame. The project's map view (`project.view`) is never read:
 //! each frame shows only what its own view says.
+
+use std::borrow::Cow;
 
 use carto_core::Project;
 use carto_core::art::{ArtNode, FrameView, frame};
@@ -42,9 +53,11 @@ pub(super) struct FrameNode<'a> {
 /// The viewport, in points, a frame's scene is built for: `ceil(w)` ×
 /// `ceil(h)` points (a side within 1e-6 of a whole point is that point),
 /// its extent's top-left corner the box's and `m` CRS units a point, so
-/// the box is the viewport's `(0, 0)–(w, h)`.
+/// the box is the viewport's `(0, 0)–(w, h)`. The centre and `m` are the
+/// view's [resolved](frame::resolve) ones: its own under a fixed scale, the
+/// fit's under a fit extent.
 pub fn frame_viewport(view: &FrameView, w: f64, h: f64, degrees_per_unit: Option<f64>) -> Viewport {
-    let m = frame::units_per_point(view.scale_denominator, degrees_per_unit);
+    let m = frame::resolved_units_per_point(view, w, h, degrees_per_unit);
     let whole = |v: f64| (v - 1e-6).ceil().max(1.0);
     let (vw, vh) = (whole(w), whole(h));
     let [x0, _, _, y1] = frame::extent(view, w, h, degrees_per_unit);
@@ -52,6 +65,20 @@ pub fn frame_viewport(view: &FrameView, w: f64, h: f64, degrees_per_unit: Option
         extent: Bbox::new(x0, y1 - vh * m, x0 + vw * m, y1),
         width_px: vw as u32,
         height_px: vh as u32,
+    }
+}
+
+/// `project` with the frame's CRS as its map CRS (#850): borrowed when the
+/// frame has none or it is the project's, otherwise a clone, as
+/// `carto_session`'s projection preview makes one.
+pub fn in_frame_crs<'a>(project: &'a Project, view: &FrameView) -> Cow<'a, Project> {
+    match &view.crs {
+        Some(crs) if *crs != project.crs => {
+            let mut framed = project.clone();
+            framed.crs = crs.clone();
+            Cow::Owned(framed)
+        }
+        _ => Cow::Borrowed(project),
     }
 }
 
@@ -87,9 +114,10 @@ pub(super) fn frame_group(
     let mut items = frame::background_items(w, h, &node.appearance);
     match db {
         Some(db) => {
+            let project = in_frame_crs(project, view);
             let degrees = carto_data::geographic_degrees_per_unit(&project.crs.to_auth_string());
             let vp = frame_viewport(view, w, h, degrees);
-            let dl = build_scene_with(db, project, &vp, scene.clone()).map_err(|e| {
+            let dl = build_scene_with(db, &project, &vp, scene.clone()).map_err(|e| {
                 PageCompileError::Map {
                     id: node.id,
                     name: node.name.clone(),
@@ -127,11 +155,7 @@ mod tests {
     use super::*;
 
     fn view(scale: f64) -> FrameView {
-        FrameView {
-            center: [652_049.037, 5_207_105.327],
-            scale_denominator: scale,
-            rotation_deg: 0.0,
-        }
+        FrameView::fixed([652_049.037, 5_207_105.327], scale)
     }
 
     /// ADR0015-E2/E3: the viewport of E2's 288 × 216 pt frame puts the
@@ -168,6 +192,48 @@ mod tests {
         // A side within rounding error of a whole point stays that point.
         let vp = frame_viewport(&view(25_000.0), 288.000_000_1, 216.0, None);
         assert_eq!(vp.width_px, 288);
+    }
+
+    /// #850: a fitted frame's viewport shows the extent centred, the box's
+    /// aspect winning; a fractional box grows from its corner at the fit's
+    /// `m`. The frame CRS replaces the project's only when it differs.
+    #[test]
+    fn a_fitted_frame_viewport_widens_the_extent_to_the_box() {
+        let v = FrameView {
+            fit_extent: Some([600_000.0, 5_100_000.0, 700_000.0, 5_300_000.0]),
+            ..view(1.0)
+        };
+        let vp = frame_viewport(&v, 200.0, 200.0, None);
+        assert_eq!((vp.width_px, vp.height_px), (200, 200));
+        assert_eq!(
+            [
+                vp.extent.min_x,
+                vp.extent.min_y,
+                vp.extent.max_x,
+                vp.extent.max_y
+            ],
+            [550_000.0, 5_100_000.0, 750_000.0, 5_300_000.0]
+        );
+        let (_, s) = frame::resolve(&v, 200.0, 200.0, None);
+        assert!((vp.scale_denominator(None) - s).abs() < 1e-6 * s);
+        let vp = frame_viewport(&v, 200.5, 100.0, None);
+        assert_eq!((vp.width_px, vp.height_px), (201, 100));
+        assert_eq!(vp.extent.max_y, 5_300_000.0);
+        let mut project = Project::new("P");
+        project.crs = carto_core::Crs::Epsg { code: 32632 };
+        assert!(matches!(in_frame_crs(&project, &v), Cow::Borrowed(_)));
+        let same = FrameView {
+            crs: Some(carto_core::Crs::Epsg { code: 32632 }),
+            ..v.clone()
+        };
+        assert!(matches!(in_frame_crs(&project, &same), Cow::Borrowed(_)));
+        let other = FrameView {
+            crs: Some(carto_core::Crs::WEB_MERCATOR),
+            ..v
+        };
+        let framed = in_frame_crs(&project, &other);
+        assert_eq!(framed.crs, carto_core::Crs::WEB_MERCATOR);
+        assert_eq!(project.crs, carto_core::Crs::Epsg { code: 32632 });
     }
 
     #[test]

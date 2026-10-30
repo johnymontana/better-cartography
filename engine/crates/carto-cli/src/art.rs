@@ -68,7 +68,8 @@ pub(crate) enum ArtAction {
     /// installed)` when the font was substituted), a line
     /// `bounds <x0>,<y0>–<x1>,<y1> mm` (the glyphs' box on the page, as the
     /// label shaper sets them) and one `line <n> “<text>”` per line; for a
-    /// map frame, `map <crs> extent <x0>,<y0>–<x1>,<y1>` (what it shows).
+    /// map frame, `map <crs> extent <x0>,<y0>–<x1>,<y1>` (what it shows)
+    /// and `scale fixed 1:<n>` or `scale fit 1:<n> centre <x>,<y>` (#850).
     Get {
         package: PathBuf,
         /// The node's id, as `art list` prints it.
@@ -76,8 +77,9 @@ pub(crate) enum ArtAction {
         /// Print the node's JSON instead: a path's `PathRecord` (its
         /// `ArtRecord` with `svg_d`, `local_bounds_pt`, `node_count` and
         /// `closed`), a text's `TextRecord` (its `ArtRecord` with `layout`),
-        /// a map frame's `FrameRecord` (its `ArtRecord` with `crs`, `extent`
-        /// and `units_per_point`), another kind's `ArtRecord`.
+        /// a map frame's `FrameRecord` (its `ArtRecord` with `crs`, `extent`,
+        /// `units_per_point`, `scale_policy`, `center`, `scale_denominator`
+        /// and `fit_extent`), another kind's `ArtRecord`.
         #[arg(long)]
         json: bool,
     },
@@ -85,8 +87,9 @@ pub(crate) enum ArtAction {
     /// takes no edit but --unlock, which runs first; --svg-d replaces a
     /// path's nodes after the other edits, the text options (--text,
     /// --font, --font-size, --weight, --italic/--upright, --align,
-    /// --tracking) change a text in one more step, and --center, --scale
-    /// and --clip change a map frame's view in one more; --lock runs last.
+    /// --tracking) change a text in one more step, and --center, --scale,
+    /// --clip, --crs, --project-crs and --fit-extent change a map frame's
+    /// view in one more; --lock runs last.
     #[command(group(ArgGroup::new("visibility").args(["show", "hide"])))]
     #[command(group(ArgGroup::new("locking").args(["lock", "unlock"])))]
     Set {
@@ -142,7 +145,7 @@ pub(crate) enum ArtAction {
         #[arg(long, value_parser = parse_length, allow_hyphen_values = true)]
         tracking: Option<f64>,
         #[command(flatten)]
-        frame: crate::art_frame::SetFrame,
+        frame: Box<crate::art_frame::SetFrame>,
         #[arg(long)]
         show: bool,
         #[arg(long)]
@@ -575,6 +578,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 } else {
                     println!("{}", art_line(&r));
                     println!("{}", crate::art_frame::map_line(&frame));
+                    println!("{}", crate::art_frame::scale_line(&frame));
                 }
                 return Ok(());
             }
@@ -707,7 +711,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             {
                 changes.push("text edited");
             }
-            if crate::art_frame::set(&mut s, &art_id, frame)? {
+            if crate::art_frame::set(&mut s, &art_id, *frame)? {
                 changes.push("view changed");
             }
             if lock && s.set_art_locked(&art_id, true).context("locking")? {
