@@ -114,4 +114,7 @@ slices a slice transitively unblocks), then by round. A control file
 (`controlFile`, default `.claude/plans/m5-control.json`, `{"totalSlots": 8, "appSlots": 4,
 "paused": false}`) is read every tick, so the slot counts can be raised or lowered and launches
 paused without restarting the workflow; the `totalSlots`/`appSlots` arguments are the initial
-values. Implementers measure free disk with `df -h .` from their worktree, not `df -h /`.
+values, and removing the file keeps the last values read rather than restoring them. A missing
+load or memory probe never holds launches or loses a tick. At most `maxLaunchesPerTick`
+(default 2) slices start per tick, so the load average can catch up after the slot count is
+raised. Implementers measure free disk with `df -h .` from their worktree, not `df -h /`.

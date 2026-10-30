@@ -10,6 +10,7 @@ export const meta = {
 // args: { repoDir, repo, today, triage, schedule: [{number,id,title,round,lane,buildsApp,deps,parents,pointers,done}],
 //         appSlots (default 2), totalSlots (default 3), maxRound (optional), pollMinutes (default 8),
 //         fablePlan: [numbers], diskFloorGb (default 30), loadCeiling (default 24), memFloorPct (default 12),
+//         maxLaunchesPerTick (default 2: the load average lags, so a raised slot count fills over several ticks),
 //         controlFile (default <repoDir>/.claude/plans/m5-control.json: {totalSlots, appSlots, paused},
 //         read every tick so the slot counts can change without a restart) }
 const MAIN = args.repoDir
@@ -22,6 +23,7 @@ const FABLE_PLAN = args.fablePlan || []
 const DISK_FLOOR = args.diskFloorGb || 30
 const LOAD_CEILING = args.loadCeiling || 24      // 5-minute load average; 16 cores
 const MEM_FLOOR = args.memFloorPct || 12         // free memory, percent
+const MAX_LAUNCHES = args.maxLaunchesPerTick || 2
 const CONTROL = args.controlFile || `${MAIN}/.claude/plans/m5-control.json`
 const WORKTREES = `${MAIN}/.claude/worktrees`   // may be a symlink to a larger volume
 const ROUND_SCRIPT = `${MAIN}/scripts/roadmap/m4-round.js`
@@ -37,7 +39,7 @@ const STATE_SCHEMA = {
     control: { type: 'object', properties: { totalSlots: { type: 'integer' }, appSlots: { type: 'integer' }, paused: { type: 'boolean' } } },
     notes: { type: 'string' },
   },
-  required: ['merged', 'inFlightPrs', 'freeGb', 'load5', 'memFreePct'],
+  required: ['merged', 'inFlightPrs', 'freeGb'],
 }
 const HINTS_SCHEMA = { type: 'object', properties: { hints: { type: 'string' }, slug: { type: 'string' } }, required: ['hints', 'slug'] }
 
@@ -154,24 +156,26 @@ while (done.size < schedule.length) {
   }
   const free = slots()
   const freeGb = state ? state.freeGb : 0
-  const load5 = state ? state.load5 : 0
-  const memFree = state ? state.memFreePct : 100
+  // load5 and memFreePct are optional in the schema so a failed probe cannot lose the tick's
+  // merge data; a missing value is treated as unknown and does not hold launches.
+  const load5 = state && typeof state.load5 === 'number' ? state.load5 : null
+  const memFree = state && typeof state.memFreePct === 'number' ? state.memFreePct : null
   const hold = !state ? 'no state this tick'
     : paused ? 'paused by the control file'
     : freeGb < DISK_FLOOR ? `disk ${freeGb} GB is under the ${DISK_FLOOR} GB floor`
-    : load5 > LOAD_CEILING ? `load5 ${load5} is above the ${LOAD_CEILING} ceiling`
-    : memFree < MEM_FLOOR ? `free memory ${memFree}% is under the ${MEM_FLOOR}% floor`
+    : load5 !== null && load5 > LOAD_CEILING ? `load5 ${load5} is above the ${LOAD_CEILING} ceiling`
+    : memFree !== null && memFree < MEM_FLOOR ? `free memory ${memFree}% is under the ${MEM_FLOOR}% floor`
     : null
   if (hold) log(`${hold}; launching nothing this tick (in flight: ${inFlight.size}/${totalSlots})`)
   else {
     const candidates = schedule.filter(ready).sort((a, b) => blocks(b.number) - blocks(a.number) || a.round - b.round || a.number - b.number)
-    let total = free.total, app = free.app
+    let total = Math.min(free.total, MAX_LAUNCHES), app = free.app
     for (const s of candidates) {
       if (total <= 0) break
       if (s.buildsApp && app <= 0) continue
       await launch(s); total--; if (s.buildsApp) app--
     }
-    log(`tick ${tick}: in flight ${inFlight.size}/${totalSlots} (app ${[...inFlight.values()].filter(f => f.buildsApp).length}/${appSlots}); disk ${freeGb} GB, load5 ${load5}, mem free ${memFree}%; ready ${schedule.filter(ready).length}`)
+    log(`tick ${tick}: in flight ${inFlight.size}/${totalSlots} (app ${[...inFlight.values()].filter(f => f.buildsApp).length}/${appSlots}); disk ${freeGb} GB, load5 ${load5 ?? '?'}, mem free ${memFree ?? '?'}%; ready ${schedule.filter(ready).length}`)
   }
   if (done.size >= schedule.length) break
   if (inFlight.size === 0 && schedule.filter(ready).length === 0 && !paused) {
