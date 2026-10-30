@@ -4,8 +4,9 @@ import SwiftUI
 /// The inspector of one selected map frame (#847; board 19, callout 3, the
 /// "Main Map · 1:25 000 / Map frame" header and its Contents section): the
 /// frame's box in the workspace's unit, its centre in CRS units, its scale
-/// 1 : N, the scale policy (Fixed, read-only), the CRS (the project's,
-/// read-only until #850), Clip to frame, and Rotation shown as unavailable
+/// 1 : N, the scale policy and the frame's CRS (read-only here: #850 sets
+/// them through `art.frame.set`, the CLI and the assistant), Clip to frame,
+/// and Rotation shown as unavailable
 /// (#171; frame rotation is #895). Each accepted value is one engine undo
 /// step (`art.node.set` for the box, `art.frame.set` for the view); the
 /// project's map view is never touched. Board 19's Source picker, Scale
@@ -57,8 +58,10 @@ struct LayoutFrameInspector: View {
                 .accessibilityIdentifier("FrameRotation")
             }
             Section {
-                LabeledContent("Scale policy", value: "Fixed scale")
-                    .help("Fit to extent comes with #850.")
+                LabeledContent("Scale policy", value: frame.scalePolicyTitle)
+                    .help(frame.scalePolicy == "fit_extent"
+                          ? "The frame fits an extent; typing a scale makes it a fixed scale again."
+                          : "The frame keeps this scale whatever its size.")
                 LabeledContent("Scale") {
                     HStack(spacing: 4) {
                         Text("1 :").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -73,7 +76,7 @@ struct LayoutFrameInspector: View {
                 coordinate("Centre X", axis: 0)
                 coordinate("Centre Y", axis: 1)
                 LabeledContent("CRS", value: frame.crs)
-                    .help("The project's CRS. A frame CRS of its own comes with #850.")
+                    .help("The CRS the frame's map is drawn in. It is not chosen in this inspector yet.")
                 Toggle("Clip to frame", isOn: Binding(get: { frame.clip }, set: { on in
                     model.setFrame(frame.id, .clip(on), actionName: "Toggle Frame Clip")
                 }))

@@ -213,6 +213,30 @@ struct LayoutFrameInspectorTests {
         #expect(document.engine.revision() == revision + 1)
     }
 
+    /// A frame #850 fitted to an extent (through the engine, as the CLI or
+    /// the assistant would) shows its policy and resolved scale; typing a
+    /// centre makes it a fixed scale at that scale, one step.
+    @Test func aFittedFrameShowsItsPolicyAndACentreFixesItsScale() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = LayoutWorkspaceModel(document: document, defaults: try defaults("fit"))
+        _ = try #require(model.addPage(.a4, landscape: false))
+        let id = try #require(model.addMapFrame())
+        #expect(model.frameRecord(id)?.scalePolicyTitle == "Fixed scale")
+        #expect(document.performEngineEdit("Fit") {
+            try $0.artFrameSet(artId: id, patchJson: #"{"fit_extent":[-1000000,-1000000,1000000,1000000]}"#)
+        })
+        let fitted = try #require(model.frameRecord(id))
+        #expect(fitted.scalePolicy == "fit_extent" && fitted.scalePolicyTitle == "Fit to extent")
+        #expect(fitted.center == [0, 0])
+        let revision = document.engine.revision()
+        #expect(model.commitFrameCenter(id, axis: 0, text: "5000"))
+        #expect(document.engine.revision() == revision + 1)
+        let fixed = try #require(model.frameRecord(id))
+        #expect(fixed.scalePolicy == "fixed" && fixed.center == [5000, 0])
+        #expect(fixed.scaleDenominator == fitted.scaleDenominator)
+    }
+
     @Test func aLockedFrameRefusesEditsWithTheEnginesWords() throws {
         let document = MapDocument()
         defer { document.close() }

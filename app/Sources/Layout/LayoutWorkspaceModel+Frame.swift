@@ -98,7 +98,11 @@ extension LayoutWorkspaceModel {
         }
         var center = frame.center
         center[axis] = v
-        return setFrame(artID, .center(center), actionName: "Change Frame Centre")
+        // A fitted frame (#850) takes a centre only with a scale: it becomes
+        // a fixed scale at the scale it shows now.
+        var patch = LayoutFramePatch.center(center)
+        if frame.scalePolicy == "fit_extent" { patch.scaleDenominator = frame.scaleDenominator }
+        return setFrame(artID, patch, actionName: "Change Frame Centre")
     }
 
     private func engineEdit(_ actionName: String, _ edit: (Engine) throws -> Bool) -> Bool {
@@ -112,9 +116,10 @@ extension LayoutWorkspaceModel {
 }
 
 /// A map frame as `Engine.art_frame_get` reports it (`FrameRecord`,
-/// `schemas/art.schema.json`): its box on the page, its view (centre in CRS
-/// units and the N of 1 : N), clip and rotation, and the CRS its map is
-/// drawn in (the project's, until #850).
+/// `schemas/art.schema.json`): its box on the page, its view as resolved
+/// (centre in CRS units and the N of 1 : N the box shows, #850), its scale
+/// policy, clip and rotation, and the CRS its map is drawn in (the frame's
+/// own, #850, or the project's).
 struct LayoutFrameRecord: Decodable, Equatable, Sendable {
     let id: String
     let name: String
@@ -124,8 +129,13 @@ struct LayoutFrameRecord: Decodable, Equatable, Sendable {
     let transform: [Double]
     let width: Double
     let height: Double
+    /// The centre the box shows, resolved (#850): a fit's centre under
+    /// `fitExtent`.
     let center: [Double]
+    /// The N of 1 : N the box shows, resolved (#850).
     let scaleDenominator: Double
+    /// `fixed` or `fit_extent` (#850); a fitted frame's scale follows its box.
+    let scalePolicy: String
     let rotationDeg: Double
     let clip: Bool
     let crs: String
@@ -135,7 +145,9 @@ struct LayoutFrameRecord: Decodable, Equatable, Sendable {
     var x: Double { transform.count == 6 ? transform[4] : 0 }
     var y: Double { transform.count == 6 ? transform[5] : 0 }
 
-    private enum CodingKeys: String, CodingKey { case node, crs, extent }
+    private enum CodingKeys: String, CodingKey {
+        case node, crs, extent, center, scaleDenominator = "scale_denominator", scalePolicy = "scale_policy"
+    }
     private enum NodeKeys: String, CodingKey { case id, name, locked, transform, kind }
     private enum KindKeys: String, CodingKey { case w, h, view, clip }
     private enum ViewKeys: String, CodingKey {
@@ -154,12 +166,20 @@ struct LayoutFrameRecord: Decodable, Equatable, Sendable {
         width = try kind.decode(Double.self, forKey: .w)
         height = try kind.decode(Double.self, forKey: .h)
         clip = try kind.decodeIfPresent(Bool.self, forKey: .clip) ?? true
-        center = try view.decode([Double].self, forKey: .center)
-        scaleDenominator = try view.decode(Double.self, forKey: .scaleDenominator)
+        // The resolved values when the engine reports them (#850), else the
+        // view's own.
+        center = try record.decodeIfPresent([Double].self, forKey: .center)
+            ?? view.decode([Double].self, forKey: .center)
+        scaleDenominator = try record.decodeIfPresent(Double.self, forKey: .scaleDenominator)
+            ?? view.decode(Double.self, forKey: .scaleDenominator)
+        scalePolicy = try record.decodeIfPresent(String.self, forKey: .scalePolicy) ?? "fixed"
         rotationDeg = try view.decodeIfPresent(Double.self, forKey: .rotationDeg) ?? 0
         crs = try record.decode(String.self, forKey: .crs)
         extent = try record.decode([Double].self, forKey: .extent)
     }
+
+    /// "Fixed scale" or "Fit to extent", as board 19's picker names them.
+    var scalePolicyTitle: String { scalePolicy == "fit_extent" ? "Fit to extent" : "Fixed scale" }
 
     static func decode(_ json: String) -> LayoutFrameRecord? {
         try? JSONDecoder().decode(LayoutFrameRecord.self, from: Data(json.utf8))
