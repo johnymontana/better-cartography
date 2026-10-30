@@ -75,8 +75,9 @@ pub(crate) enum PageAction {
     /// round(size × dpi / 72) pixels with the DPI in pHYs, an SVG whose
     /// viewBox is in points and whose width and height are in mm (or pt),
     /// or a one-page vector PDF in points with MediaBox, BleedBox and
-    /// TrimBox (text, images, gradients and patterns are refused, naming
-    /// the slice that adds them). Prints
+    /// TrimBox whose text is in embedded subset fonts and can be copied
+    /// (a font that forbids embedding, images, gradients and patterns are
+    /// refused, naming the font or the slice that adds them). Prints
     /// `wrote <path> (<W>×<H> px at <dpi> dpi, <w>×<h> mm)`, or
     /// `(<w>×<h> mm)` for an SVG or a PDF, then `warning: <text>` on stderr for
     /// each thing drawn other than as asked (a font that is not installed,

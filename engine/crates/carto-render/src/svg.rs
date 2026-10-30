@@ -1412,7 +1412,7 @@ fn css_blend(mode: BlendMode) -> Option<&'static str> {
 /// A Skia path (glyph outlines) as a display-list path. SVG has no conics,
 /// so a conic becomes quadratic curves, four per conic, well within a
 /// thousandth of a unit at text sizes.
-fn display_path(sk: &SkPath) -> Path {
+pub(crate) fn display_path(sk: &SkPath) -> Path {
     /// A conic becomes `2^CONIC_POW2` quads.
     const CONIC_POW2: usize = 2;
     let pt = |p: &Point| [p.x, p.y];

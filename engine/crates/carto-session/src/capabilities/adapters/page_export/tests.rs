@@ -181,22 +181,33 @@ fn export_page_run_refuses_a_missing_page_and_bad_arguments() {
         )),
         ("/size_attribute_unit".into(), "format".into())
     );
-    // A page with text: refused before any job, naming #857.
-    s.add_text(
-        &page,
-        crate::TextSpec {
-            name: Some("Title".into()),
-            at_pt: [30.0 * PT_PER_MM, 25.0 * PT_PER_MM],
-            content: "Larkspur Range".into(),
-            font: carto_core::art::FontSpec::new("Georgia", 48.0),
-            align: None,
-            tracking_pt: None,
-            fill: None,
-            index: None,
-            frame: None,
-        },
-    )
-    .unwrap();
+    // Text is written (#857); a font whose licence forbids embedding is
+    // refused before any job, naming it and #862.
+    let restricted = s
+        .add_text(
+            &page,
+            crate::TextSpec {
+                name: Some("Title".into()),
+                at_pt: [30.0 * PT_PER_MM, 25.0 * PT_PER_MM],
+                content: "Larkspur Range".into(),
+                font: carto_core::art::FontSpec::new("Ayuthaya", 48.0),
+                align: None,
+                tracking_pt: None,
+                fill: None,
+                index: None,
+                frame: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    if s.text_get(&restricted).unwrap().layout.substituted {
+        eprintln!(
+            "skipped the font refusal in export_page_run_refuses_a_missing_page_and_bad_arguments: Ayuthaya is not installed"
+        );
+        return;
+    }
     let jobs = s.jobs().list().len();
     match call(
         &mut s,
@@ -205,9 +216,14 @@ fn export_page_run_refuses_a_missing_page_and_bad_arguments() {
         Outcome::ValidationError { errors } => {
             assert_eq!(
                 (errors[0].path.as_str(), errors[0].code.as_str()),
-                ("/format", "unsupported")
+                ("/format", "font_not_embeddable")
             );
-            assert_eq!(errors[0].message, "text in PDF arrives with #857");
+            assert!(
+                errors[0].message.contains("“Ayuthaya” cannot be embedded")
+                    && errors[0].message.ends_with("outlining arrives with #862"),
+                "{}",
+                errors[0].message
+            );
         }
         other => panic!("{}", other.to_json()),
     }

@@ -27,9 +27,19 @@
 //! with any alpha are painted in two passes, because `B` would composite
 //! them as one object, and Skia composites them separately.
 //!
+//! Text (#857) is set from the shaped glyph runs the raster backend draws
+//! (`text::pdf_runs`), never shaped again: each glyph under its own text
+//! matrix, in a Type0 font with Identity-H encoding whose CIDs are the
+//! glyphs of an embedded subset, and a ToUnicode CMap from each glyph's
+//! cluster, so the text can be searched, selected and copied
+//! ([`text`](self::text) has the details). A halo is the glyph outlines
+//! stroked, not text, so the text is extracted once.
+//!
 //! What it cannot encode yet is refused before anything is written, naming
-//! the slice that adds it ([`unsupported`]): text (#857), images (#863),
-//! gradients and patterns (#875).
+//! the slice that adds it ([`unsupported`]): images (#863), gradients and
+//! patterns (#875); and a font whose licence forbids embedding, or whose
+//! glyphs are colour images, is refused naming the font ([`check`],
+//! [`FontRefusal`]; outlining arrives with #862).
 //!
 //! The bytes depend only on the input: no creation date, no file
 //! identifier; the producer is "Better Cartography" and the title the
@@ -45,6 +55,11 @@ use carto_core::style::Color;
 use pdf_writer::types::{BlendMode as PdfBlend, LineCapStyle, LineJoinStyle};
 use pdf_writer::writers::Resources;
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, TextStr};
+
+mod glyf;
+mod text;
+
+pub use text::{FontRefusal, FontRefusalReason};
 
 /// The page a display list is written on, all in the list's y-down page
 /// space whose origin is the exported box's top-left corner.
@@ -109,7 +124,6 @@ impl Default for PdfOptions {
 /// What the writer cannot encode yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnsupportedKind {
-    Text,
     Image,
     Gradient,
     Pattern,
@@ -119,24 +133,22 @@ pub enum UnsupportedKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unsupported {
     pub kind: UnsupportedKind,
-    /// `"#857"`, `"#863"` or `"#875"`.
+    /// `"#863"` or `"#875"`.
     pub slice: &'static str,
 }
 
 impl Unsupported {
     fn of(kind: UnsupportedKind) -> Self {
         let slice = match kind {
-            UnsupportedKind::Text => "#857",
             UnsupportedKind::Image => "#863",
             UnsupportedKind::Gradient | UnsupportedKind::Pattern => "#875",
         };
         Unsupported { kind, slice }
     }
 
-    /// The refusal, naming the slice: "text in PDF arrives with #857".
+    /// The refusal, naming the slice: "images in PDF arrive with #863".
     pub fn message(&self) -> String {
         let what = match self.kind {
-            UnsupportedKind::Text => "text in PDF arrives",
             UnsupportedKind::Image => "images in PDF arrive",
             UnsupportedKind::Gradient | UnsupportedKind::Pattern => {
                 "gradients and patterns in PDF arrive"
@@ -151,12 +163,16 @@ impl Unsupported {
 pub enum PdfError {
     #[error("{}", .0.message())]
     Unsupported(Unsupported),
+    /// A font the PDF cannot embed (#857).
+    #[error("{}", .0.message())]
+    Font(FontRefusal),
     #[error("a PDF page needs a finite, positive size, not {0:?}")]
     Page([f64; 2]),
 }
 
 /// The first item of `dl`, depth first, that the writer cannot encode yet:
-/// text, an image, or a fill or a drawn stroke with a gradient or a pattern.
+/// an image, or a fill, a drawn stroke or text with a gradient or a
+/// pattern.
 pub fn unsupported(dl: &DisplayList) -> Option<Unsupported> {
     group_unsupported(&dl.root)
 }
@@ -164,32 +180,46 @@ pub fn unsupported(dl: &DisplayList) -> Option<Unsupported> {
 fn group_unsupported(g: &Group) -> Option<Unsupported> {
     g.items.iter().find_map(|item| match item {
         Item::Group(child) => group_unsupported(child),
-        Item::Text(_) => Some(Unsupported::of(UnsupportedKind::Text)),
+        Item::Text(t) => paint_unsupported(&t.paint),
         Item::Image(_) => Some(Unsupported::of(UnsupportedKind::Image)),
         Item::Path(p) => (p.fill.iter())
             .chain(drawn(p).map(|s| &s.paint))
-            .find_map(|paint| {
-                if paint.pattern.is_some() {
-                    Some(Unsupported::of(UnsupportedKind::Pattern))
-                } else if paint.gradient.is_some() {
-                    Some(Unsupported::of(UnsupportedKind::Gradient))
-                } else {
-                    None
-                }
-            }),
+            .find_map(paint_unsupported),
     })
 }
 
+fn paint_unsupported(paint: &Paint) -> Option<Unsupported> {
+    if paint.pattern.is_some() {
+        Some(Unsupported::of(UnsupportedKind::Pattern))
+    } else if paint.gradient.is_some() {
+        Some(Unsupported::of(UnsupportedKind::Gradient))
+    } else {
+        None
+    }
+}
+
+/// Whether [`write_pdf_page`] can write `dl`: what [`unsupported`] finds,
+/// then the first font its text is set in that cannot be embedded
+/// ([`FontRefusal`]). Shapes the text, as writing does; the page size is
+/// not checked.
+pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
+    if let Some(u) = unsupported(dl) {
+        return Err(PdfError::Unsupported(u));
+    }
+    match text::font_refusal(&dl.root) {
+        Some(refusal) => Err(PdfError::Font(refusal)),
+        None => Ok(()),
+    }
+}
+
 /// `dl` as a one-page PDF (see the module documentation). Refuses what
-/// [`unsupported`] finds and a page size that is not finite and positive.
+/// [`check`] finds and a page size that is not finite and positive.
 pub fn write_pdf_page(
     dl: &DisplayList,
     page: &PdfPage,
     opts: &PdfOptions,
 ) -> Result<Vec<u8>, PdfError> {
-    if let Some(u) = unsupported(dl) {
-        return Err(PdfError::Unsupported(u));
-    }
+    check(dl)?;
     let [w, h] = page.size_pt;
     if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
         return Err(PdfError::Page(page.size_pt));
@@ -198,6 +228,7 @@ pub fn write_pdf_page(
         pdf: Pdf::new(),
         next: 5,
         gstates: BTreeMap::new(),
+        fonts: text::Fonts::default(),
         compress: opts.compress,
     };
     let (catalog, pages, page_ref, contents) = (Ref::new(1), Ref::new(2), Ref::new(3), Ref::new(4));
@@ -233,6 +264,7 @@ pub fn write_pdf_page(
         stream.filter(Filter::FlateDecode);
     }
     stream.finish();
+    writer.write_fonts();
 
     let info = writer.alloc();
     let mut doc = writer.pdf.document_info(info);
@@ -261,9 +293,17 @@ struct GsKey {
 struct Res {
     xobjects: Vec<Ref>,
     gstates: Vec<Ref>,
+    fonts: Vec<Ref>,
 }
 
 impl Res {
+    fn font(&mut self, r: Ref) -> String {
+        if !self.fonts.contains(&r) {
+            self.fonts.push(r);
+        }
+        format!("F{}", r.get())
+    }
+
     fn gstate(&mut self, r: Ref) -> String {
         if !self.gstates.contains(&r) {
             self.gstates.push(r);
@@ -293,6 +333,13 @@ impl Res {
                 dict.pair(Name(name.as_bytes()), *r);
             }
         }
+        if !self.fonts.is_empty() {
+            let mut dict = res.fonts();
+            for r in &self.fonts {
+                let name = format!("F{}", r.get());
+                dict.pair(Name(name.as_bytes()), *r);
+            }
+        }
     }
 }
 
@@ -301,6 +348,8 @@ struct Writer {
     next: i32,
     /// Every ExtGState written, shared by every stream that uses it.
     gstates: BTreeMap<GsKey, Ref>,
+    /// Every font text is set in, in the order met; written last.
+    fonts: text::Fonts,
     compress: bool,
 }
 
@@ -345,8 +394,9 @@ impl Writer {
             match item {
                 Item::Group(g) => self.write_group(g, content, res),
                 Item::Path(p) => self.write_path(p, content, res),
+                Item::Text(t) => self.write_text(t, content, res),
                 // Refused before anything is written (`unsupported`).
-                Item::Text(_) | Item::Image(_) => {}
+                Item::Image(_) => {}
             }
         }
     }
