@@ -46,10 +46,10 @@ fn successful(outcome: Outcome) -> Value {
 fn spec() -> FrameSpec {
     FrameSpec {
         name: Some("Map".into()),
-        at_pt: [56.0, 56.0],
-        size_pt: [288.0, 216.0],
-        center: CENTER,
-        scale_denominator: 25_000.0,
+        at_pt: Some([56.0, 56.0]),
+        size_pt: Some([288.0, 216.0]),
+        center: Some(CENTER),
+        scale_denominator: Some(25_000.0),
         rotation_deg: None,
         clip: None,
         fill: None,
@@ -128,9 +128,9 @@ fn art_frame_adapters_match_session_and_one_history_step() {
             &page,
             FrameSpec {
                 name: Some("Overview".into()),
-                at_pt: [40.0, 300.0],
-                size_pt: [200.0, 150.0],
-                scale_denominator: 250_000.0,
+                at_pt: Some([40.0, 300.0]),
+                size_pt: Some([200.0, 150.0]),
+                scale_denominator: Some(250_000.0),
                 rotation_deg: Some(0.0),
                 clip: Some(false),
                 fill: Some(Color::WHITE),
@@ -224,6 +224,51 @@ fn art_frame_adapters_match_session_and_one_history_step() {
     assert_eq!(s.revision(), revision);
 }
 
+/// #847: `art.frame.add` with only a page takes the margin box, the map
+/// view's centre and a round scale fitting the view, as `add_frame` does;
+/// the map view is byte-identical after.
+#[test]
+fn art_frame_add_without_a_box_or_view_takes_the_defaults() {
+    let (mut s, page, _) = session();
+    s.set_view_extent(carto_core::Bbox::new(
+        640_000.0,
+        5_200_000.0,
+        660_000.0,
+        5_212_000.0,
+    ))
+    .unwrap();
+    let before_view = s.view_extent();
+    fn add(s: &mut Session) {
+        let page = s.page_list()[0].id.to_string();
+        s.add_frame(
+            &page,
+            FrameSpec {
+                name: None,
+                at_pt: None,
+                size_pt: None,
+                center: None,
+                scale_denominator: None,
+                rotation_deg: None,
+                clip: None,
+                fill: None,
+                stroke: None,
+                stroke_width_pt: None,
+                index: None,
+            },
+        )
+        .unwrap();
+    }
+    let args = json!({"page_id": page});
+    assert_edit_matches(&mut s, "art.frame.add", args.clone(), add, state_renumbered);
+    let added = s.art_list(None).unwrap().last().unwrap().clone();
+    let carto_core::art::ArtKind::Frame { view: v, .. } = added.node.kind else {
+        panic!()
+    };
+    assert_eq!(v.center, [650_000.0, 5_206_000.0]);
+    assert_eq!(v.scale_denominator, 100_000.0);
+    assert_eq!(s.view_extent(), before_view, "the map view");
+}
+
 #[test]
 fn art_frame_rows_refuse_rotation_and_bad_values_without_a_change() {
     let (mut s, page, art) = session();
@@ -309,9 +354,9 @@ fn art_frame_rows_refuse_rotation_and_bad_values_without_a_change() {
         ),
         (
             "art.frame.add",
-            json!({"page_id": page, "at_pt": [0, 0], "size_pt": [1, 1], "center": CENTER}),
+            add(json!({"scale_denominator": "big"})),
             "/scale_denominator",
-            "missing_required",
+            "type",
         ),
         (
             "art.frame.add",

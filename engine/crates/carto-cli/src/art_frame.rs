@@ -4,8 +4,12 @@
 //! and size are page lengths, as for every artwork; its centre is two
 //! numbers in the frame CRS's units (`652049.037,5207105.327`), its scale
 //! the N of 1 : N, and a fit extent four (`x0,y0,x1,y1`). A frame's CRS is
-//! the project's until `art set --crs` gives it one of its own. A frame's
-//! map is turned by #895, so there is no rotation option.
+//! the project's until `art set --crs` gives it one of its own. Each of
+//! `--at`, `--size`, `--center` and `--scale` may be omitted (#847): the
+//! frame then fills the page's margin box and shows the map view's centre
+//! at a round scale that fits the view's extent, read once
+//! (`Session::add_frame`). A frame's map is turned by #895, so there is no
+//! rotation option.
 
 use anyhow::{Context, Result};
 use carto_core::Color;
@@ -21,18 +25,20 @@ pub(crate) struct AddFrame {
     /// A 1-based page number or a page id.
     #[arg(long)]
     pub page: String,
-    /// The top-left corner, `x,y`.
+    /// The top-left corner, `x,y`; the page's margin box's when omitted.
     #[arg(long, value_parser = parse_length_pair, allow_hyphen_values = true)]
-    pub at: [f64; 2],
-    /// The box, `w,h`.
+    pub at: Option<[f64; 2]>,
+    /// The box, `w,h`; the page's margin box when omitted.
     #[arg(long, value_parser = parse_length_pair)]
-    pub size: [f64; 2],
-    /// The map point at the box's centre, `x,y` in the project CRS's units.
+    pub size: Option<[f64; 2]>,
+    /// The map point at the box's centre, `x,y` in the project CRS's units;
+    /// the map view's centre when omitted.
     #[arg(long, value_parser = parse_point, allow_hyphen_values = true)]
-    pub center: [f64; 2],
-    /// The scale's N of 1 : N (`25000`).
+    pub center: Option<[f64; 2]>,
+    /// The scale's N of 1 : N (`25000`); when omitted, the smallest round
+    /// scale at which the map view's extent fits the box.
     #[arg(long)]
-    pub scale: f64,
+    pub scale: Option<f64>,
     /// Draw the whole map scene instead of clipping it to the box.
     #[arg(long)]
     pub no_clip: bool,

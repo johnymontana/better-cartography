@@ -296,3 +296,31 @@ fn art_set_gives_a_frame_its_own_crs_and_fit_extent() {
     assert!(got[1].starts_with("map EPSG:8857 "), "{got:?}");
     assert_eq!(got[2], "scale fixed 1:2000000");
 }
+
+/// #847: `carto art add frame` without --at, --size, --center or --scale
+/// fills the page's margin box and shows the map view's centre at a round
+/// scale fitting the view; `view.extent.get` is unchanged. Needs no
+/// fixture: a project without layers keeps its default view.
+#[test]
+fn a_frame_is_added_without_a_box_or_view_from_the_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("d.bcarto");
+    let p = path(&package);
+    carto(&["new", p, "--crs", "EPSG:3857"]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    // The result, byte for byte; the revision moves, as the add is an edit.
+    let extent_get = || {
+        let lines = carto(&["capability", "invoke", p, "view.extent.get"]);
+        serde_json::from_str::<serde_json::Value>(&lines[0]).unwrap()["result"].to_string()
+    };
+    let before = extent_get();
+    let added = carto(&["art", "add", p, "frame", "--page", "1", "--json"]);
+    let record: serde_json::Value = serde_json::from_str(&added[0]).unwrap();
+    let view = &record["node"]["kind"]["view"];
+    // The default view is the whole Web Mercator square, 40 075 km a
+    // side, on a 595.28 pt wide A4 box: 1 : 190.8 M nominal, so 1 : 200 M.
+    assert_eq!(view["center"], serde_json::json!([0.0, 0.0]));
+    assert_eq!(view["scale_denominator"], 200_000_000.0);
+    assert_eq!(record["bounds_pt"][0], 0.0);
+    assert_eq!(extent_get(), before, "view.extent.get, byte for byte");
+}

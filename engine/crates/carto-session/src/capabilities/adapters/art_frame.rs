@@ -9,10 +9,10 @@ use crate::{FramePatch, FrameSpec, Session, SessionError};
 fn add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let page = a.str("page_id")?;
     let spec = FrameSpec {
-        at_pt: a.get("at_pt")?,
-        size_pt: a.get("size_pt")?,
-        center: a.get("center")?,
-        scale_denominator: a.get("scale_denominator")?,
+        at_pt: a.opt::<[f64; 2]>("at_pt")?,
+        size_pt: a.opt::<[f64; 2]>("size_pt")?,
+        center: a.opt::<[f64; 2]>("center")?,
+        scale_denominator: a.opt_f64("scale_denominator")?,
         rotation_deg: a.opt_f64("rotation_deg")?,
         clip: a.opt_bool("clip")?,
         name: a.opt_str("name")?,
