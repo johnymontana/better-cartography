@@ -24,7 +24,10 @@ use carto_core::art::{ArtError, ArtField, ArtId, ArtKind, ArtNode, IDENTITY, Pag
 use carto_core::command::{ArtOrder, ArtPatch, ReorderArt, SetArt};
 use serde::{Deserialize, Serialize};
 
-use crate::art::{check_shaped_reach, shaped_local_bounds, shaped_page_bounds};
+use crate::art::{
+    check_shaped_reach, path_text_motion_only, path_text_motion_refusal, shaped_local_bounds,
+    shaped_page_bounds,
+};
 use crate::{ArtRecord, Session, SessionError, ValidationProblem};
 
 /// The nodes a page point hits, topmost first.
@@ -494,19 +497,35 @@ impl Session {
 
     /// Apply `patches` to their nodes as one undo step labelled `label`,
     /// leaving out those that change nothing; their records, in order.
+    ///
+    /// A text set along a path follows its path (#851), so a move or turn
+    /// of it alone would be a step that changes nothing on the page: such
+    /// patches are left out too, and refused at `/art_ids` when they are
+    /// all there is to change (move the path, or change the offset).
     fn commit_patches(
         &mut self,
         label: &str,
         patches: Vec<(ArtId, ArtPatch)>,
     ) -> Result<Vec<ArtRecord>, SessionError> {
         let ids: Vec<ArtId> = patches.iter().map(|(id, _)| *id).collect();
+        let mut path_text = None;
         let changed: Vec<(ArtId, ArtPatch)> = patches
             .into_iter()
             .filter(|(id, patch)| {
                 let node = self.node(*id);
-                patch.apply_to(node).is_ok_and(|next| next != *node)
+                let Ok(next) = patch.apply_to(node) else {
+                    return false;
+                };
+                if path_text_motion_only(node, &next) {
+                    path_text.get_or_insert(*id);
+                    return false;
+                }
+                next != *node
             })
             .collect();
+        if let (Some(id), true) = (path_text, changed.is_empty()) {
+            return Err(path_text_motion_refusal(self.node(id), "/art_ids"));
+        }
         if !changed.is_empty() {
             self.history.transaction(&mut self.project, label, |h, p| {
                 for (id, patch) in changed {

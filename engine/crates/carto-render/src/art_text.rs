@@ -126,6 +126,11 @@ pub struct TextLayout {
     pub visible_glyph_count: usize,
     /// The glyphs drawn, run by run, where the canvas, PNG and SVG draw
     /// them (#851): what the frozen `text_position` tolerance compares.
+    /// Not serialized: one object per glyph would put an ordinary
+    /// paragraph's `art.text.get` and `art.text_layout.get` results past
+    /// the agent's 8192-byte result limit; the export agreement tests read
+    /// it from the struct.
+    #[serde(skip)]
     pub glyph_runs: Vec<GlyphRun>,
     /// `[min_x, min_y, max_x, max_y]` in the node's own space, in points:
     /// the glyphs' box for point and path text, the box itself for area

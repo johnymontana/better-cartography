@@ -159,6 +159,8 @@ pub(crate) fn check_shaped_reach(
     text::check_shaped_reach(node, items, at)
 }
 
+pub(crate) use text::{path_text_motion_only, path_text_motion_refusal};
+
 /// A solid colour, or `null` for none: `art.node.set`'s `fill` and
 /// `stroke`. The colour forms are the registry's (`#rrggbb`, `#rrggbbaa`).
 struct ColorOrNone;
@@ -549,9 +551,13 @@ impl Session {
         if next == *node {
             return Ok(false);
         }
-        // A path text's path is on its page (#851), and a text's glyphs,
-        // through a new transform or font, stay in bounds.
+        // A path text's path is on its page (#851), a move of a path text
+        // shows (it follows its path), and a text's glyphs, through a new
+        // transform or font, stay in bounds.
         text::check_patch_frame(&patch, self.page_items_of(id))?;
+        if text::path_text_motion_only(node, &next) {
+            return Err(text::path_text_motion_refusal(node, "/transform"));
+        }
         text::check_shaped_reach(&next, self.page_items_of(id), "/transform")?;
         // A map frame's own CRS is one PROJ and DuckDB can use, and a
         // fitted frame's scale stays in range at its new size (#850).

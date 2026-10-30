@@ -109,7 +109,8 @@ pub(crate) enum ArtAction {
         #[arg(long)]
         name: Option<String>,
         /// The top-left corner, `x,y`: moves the node (its transform's
-        /// translation).
+        /// translation). Refused for text set along a path, which follows
+        /// its path: move the path, or give --offset.
         #[arg(long, value_parser = parse_length_pair, allow_hyphen_values = true)]
         at: Option<[f64; 2]>,
         /// A rectangle's `w,h`.

@@ -1888,13 +1888,6 @@
           "format": "uint",
           "minimum": 0
         },
-        "glyph_runs": {
-          "description": "The glyphs drawn, run by run, where the canvas, PNG and SVG draw\nthem (#851): what the frozen `text_position` tolerance compares.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/GlyphRun"
-          }
-        },
         "local_bounds_pt": {
           "description": "`[min_x, min_y, max_x, max_y]` in the node's own space, in points:\nthe glyphs' box for point and path text, the box itself for area\ntext; `None` when nothing is drawn (and for area text never).",
           "type": [
@@ -1944,8 +1937,7 @@
         "line_count",
         "visible_line_count",
         "glyph_count",
-        "visible_glyph_count",
-        "glyph_runs"
+        "visible_glyph_count"
       ]
     },
     "LayoutFrame": {
@@ -1974,64 +1966,6 @@
       "required": [
         "text",
         "baseline_y_pt"
-      ]
-    },
-    "GlyphRun": {
-      "description": "Glyphs drawn in one face, in drawing order.",
-      "type": "object",
-      "properties": {
-        "family": {
-          "description": "The family of the face the glyphs are in (a fallback face's for\ncharacters the requested one lacks).",
-          "type": "string"
-        },
-        "size_pt": {
-          "type": "number",
-          "format": "double"
-        },
-        "glyphs": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/PlacedGlyph"
-          }
-        }
-      },
-      "required": [
-        "family",
-        "size_pt",
-        "glyphs"
-      ]
-    },
-    "PlacedGlyph": {
-      "description": "One glyph as drawn, on the page.",
-      "type": "object",
-      "properties": {
-        "glyph_id": {
-          "description": "The glyph's id in its run's face.",
-          "type": "integer",
-          "format": "uint16",
-          "minimum": 0,
-          "maximum": 65535
-        },
-        "origin_pt": {
-          "description": "Its origin (on its baseline, at its start) on the page, in points.",
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "angle_deg": {
-          "description": "The angle of its baseline on the page, in degrees, clockwise (y\ndown): 0 for straight text in an unturned node.",
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "required": [
-        "glyph_id",
-        "origin_pt",
-        "angle_deg"
       ]
     },
     "FrameSpec": {

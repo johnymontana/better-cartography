@@ -18,6 +18,7 @@
 //! a path on the same page when the frame is set; removing the path later
 //! keeps the text, which is then reported overset.
 
+use carto_core::art::transform::{compose, invert};
 use carto_core::art::{
     ArtKind, ArtNode, FontSpec, IDENTITY, MAX_ART_EXTENT_PT, PageId, Paint, TextFrame,
 };
@@ -312,6 +313,48 @@ impl Session {
         self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
         Ok(true)
     }
+}
+
+/// Whether `after` is `before`, a text set along a path, moved or turned
+/// rigidly: its transform changes by a rotation and translation of its own
+/// space (`inv(before) · after`), which leaves it exactly where it was on
+/// the page. A path text is drawn along its path through the inverse of its
+/// own transform (`carto_render::art_text`), so its translation is never
+/// seen and a rigid change of its own space lays the same glyphs out at the
+/// same page points; only a scale, shear or reflection shows. `false` for
+/// another frame or kind, and when the transform is unchanged.
+pub(crate) fn path_text_motion_only(before: &ArtNode, after: &ArtNode) -> bool {
+    let on_path = |n: &ArtNode| {
+        matches!(
+            &n.kind,
+            ArtKind::Text {
+                frame: TextFrame::OnPath { .. },
+                ..
+            }
+        )
+    };
+    if !on_path(before) || !on_path(after) || before.transform == after.transform {
+        return false;
+    }
+    let Some(inverse) = invert(&before.transform) else {
+        return false;
+    };
+    let [a, b, c, d, ..] = compose(&inverse, &after.transform);
+    const EPS: f64 = 1e-9;
+    (a - d).abs() < EPS && (b + c).abs() < EPS && (a * a + b * b - 1.0).abs() < EPS
+}
+
+/// The refusal of a change [`path_text_motion_only`] finds, at `at`.
+pub(crate) fn path_text_motion_refusal(node: &ArtNode, at: &str) -> SessionError {
+    invalid(
+        at,
+        format!(
+            "text “{}” is set along a path and follows it: moving or turning it changes \
+             nothing on the page; move or turn the path, or change the text's offset along it \
+             (art.text.set_frame, carto art set --offset)",
+            node.name
+        ),
+    )
 }
 
 /// `art.node.set`'s and `Session::set_art`'s check of a patch's text frame
@@ -1061,5 +1104,106 @@ mod tests {
             s.set_text_frame(&art, TextFrame::Point),
             Err(SessionError::Locked(_))
         ));
+    }
+
+    /// #851 review: a path text follows its path, so moving, turning or
+    /// aligning it alone would be an undo step that changes nothing on the
+    /// page. Each is refused with nothing changed; in a selection with
+    /// other nodes it is left where it is and the others move. A scale
+    /// still shows and is still one step.
+    #[test]
+    fn moving_a_path_text_alone_is_refused_and_a_selection_moves_the_rest() {
+        use crate::{AlignEdge, AlignRequest, AlignTo, TransformOp, TransformRequest};
+        let (mut s, page) = session();
+        let path = arc(&mut s, &page);
+        let art = s
+            .add_text(
+                &page,
+                TextSpec {
+                    frame: Some(TextFrame::OnPath {
+                        path: path.parse().unwrap(),
+                        offset: 40.0,
+                    }),
+                    ..spec("Larkspur")
+                },
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let before = content(&s);
+        let revision = s.revision();
+        let refused_at = |e: SessionError| match e {
+            SessionError::Validation(p) => p[0].path.clone(),
+            other => panic!("{other:?}"),
+        };
+        let mut moved = s.art_get(&art).unwrap().node.transform;
+        moved[4] += 300.0;
+        moved[5] += 300.0;
+        assert_eq!(
+            refused_at(
+                s.set_art(
+                    &art,
+                    ArtPatch {
+                        transform: Some(moved),
+                        ..ArtPatch::default()
+                    }
+                )
+                .unwrap_err()
+            ),
+            "/transform"
+        );
+        let request = |op| TransformRequest {
+            art_ids: vec![art.clone()],
+            op,
+            origin_pt: None,
+        };
+        for op in [
+            TransformOp::Move {
+                dx_pt: 10.0,
+                dy_pt: 0.0,
+            },
+            TransformOp::Rotate { angle_deg: 30.0 },
+        ] {
+            assert_eq!(
+                refused_at(s.art_transform(request(op)).unwrap_err()),
+                "/art_ids"
+            );
+        }
+        let align = |ids: Vec<String>| AlignRequest {
+            art_ids: ids,
+            edge: AlignEdge::Left,
+            to: AlignTo::Page,
+            distribute: false,
+        };
+        assert_eq!(
+            refused_at(s.art_align(align(vec![art.clone()])).unwrap_err()),
+            "/art_ids"
+        );
+        assert_eq!(content(&s), before, "nothing changed");
+        assert_eq!(s.revision(), revision);
+
+        // With the path in the selection, the path moves (and the text with
+        // it) as one step; the text node's own transform is left alone.
+        let text_transform = s.art_get(&art).unwrap().node.transform;
+        let bounds = s.text_layout(&art).unwrap().page_bounds_pt.unwrap();
+        s.art_align(align(vec![art.clone(), path.clone()])).unwrap();
+        assert_eq!(s.revision(), revision + 1);
+        assert_eq!(s.art_get(&art).unwrap().node.transform, text_transform);
+        let after = s.text_layout(&art).unwrap().page_bounds_pt.unwrap();
+        assert!(after[0] < bounds[0] - 1.0, "{bounds:?} → {after:?}");
+        s.undo().unwrap();
+        assert_eq!(content(&s), before);
+
+        // A scale changes the glyphs on the page and is one step.
+        s.art_transform(request(TransformOp::Scale {
+            sx: 0.5,
+            sy: 0.5,
+            keep_stroke_width: false,
+        }))
+        .unwrap();
+        assert_eq!(s.revision(), revision + 3);
+        let scaled = s.text_layout(&art).unwrap().page_bounds_pt.unwrap();
+        assert!(scaled[3] - scaled[1] < bounds[3] - bounds[1], "{scaled:?}");
     }
 }

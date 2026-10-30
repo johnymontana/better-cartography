@@ -471,6 +471,62 @@ fn art_text_frame_rows_match_session_and_one_history_step() {
     );
 }
 
+/// The agent delivers a result of at most 8192 bytes
+/// (`ResultDelivery.resultLimit`); `art` rows are in its output phase.
+const AGENT_RESULT_LIMIT: usize = 8192;
+
+/// #851 review: a paragraph's layout is read whole by the agent. The
+/// per-glyph runs stay on the struct (the export agreement tests use them)
+/// and out of the result, so `art.text.get` and `art.text_layout.get` on a
+/// wrapped paragraph of several hundred characters stay under the limit.
+#[test]
+fn a_paragraph_layout_fits_the_agent_result_limit() {
+    let (mut s, page, _) = session();
+    let paragraph = "The Larkspur Range rises east of the valley in a chain of granite \
+        summits, the highest of them snow-covered into July. Trails climb from the \
+        river through aspen and pine to the passes, where the view opens over the \
+        lakes below. Hikers should carry water and expect storms in the afternoon.\n\
+        The range was surveyed in 1872 and named for the flowers in its meadows.";
+    assert!(paragraph.chars().count() > 350);
+    let art = s
+        .add_text(
+            &page,
+            TextSpec {
+                font: FontSpec::new("Helvetica", 11.0),
+                frame: Some(TextFrame::Area {
+                    w: 240.0,
+                    h: 400.0,
+                    inset: 4.0,
+                    valign: VAlign::Top,
+                }),
+                ..spec(paragraph)
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    assert!(!s.text_layout(&art).unwrap().glyph_runs.is_empty());
+    for operation in ["art.text_layout.get", "art.text.get"] {
+        let result = successful(invoke_approved(
+            &mut s,
+            InvokeRequest::new(operation, json!({"art_id": art})),
+        ));
+        let layout = if operation == "art.text.get" {
+            &result["layout"]
+        } else {
+            &result
+        };
+        assert!(layout["line_count"].as_u64().unwrap() > 5, "{result}");
+        assert!(layout.get("glyph_runs").is_none(), "{operation}: {result}");
+        let bytes = serde_json::to_string(&result).unwrap().len();
+        assert!(
+            bytes <= AGENT_RESULT_LIMIT,
+            "{operation}: {bytes} bytes, past the agent's {AGENT_RESULT_LIMIT}"
+        );
+    }
+}
+
 #[test]
 fn art_text_frame_rows_refuse_bad_frames_without_a_change() {
     let (mut s, page, art) = session();
