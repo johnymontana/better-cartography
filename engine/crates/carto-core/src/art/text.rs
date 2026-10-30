@@ -33,11 +33,28 @@
 //!
 //! # Area and path text
 //!
-//! Area and path text (#851) add a `frame` to this kind (`point` when
-//! absent, so a file with point text reads unchanged) and keep `content`,
-//! `font`, `align`, `tracking_pt` and `anchor` as they are. Overset is a
-//! layout result of a box or a path; point text cannot be overset, so the
-//! kind stores no overset state.
+//! Area and path text (#851) add a `frame` ([`TextFrame`]) to this kind,
+//! `point` when absent, so a file with point text reads and writes
+//! unchanged; `content`, `font`, `align` and `tracking_pt` keep their
+//! meaning.
+//!
+//! - **Area** text wraps in a `w` × `h` box whose top-left corner is the
+//!   anchor, inside an `inset` on every side; `valign` puts the visible
+//!   lines at the top, centre or bottom of the box, and `align` each line
+//!   at the inset's left, the box's centre or the inset's right. A line that
+//!   does not fit in the box's height is overset: it is not drawn, and it
+//!   stays in `content`. Its model bounds are the box.
+//! - **Path** text sets its first baseline along the path artwork `path`
+//!   (a [`Path`](super::ArtKind::Path) on the same page), the anchor of the
+//!   text `offset` points along it. `align` says which end of the text is
+//!   there, as SVG's `text-anchor` with `startOffset` does, so no second
+//!   alignment is stored; the anchor is not used. A glyph whose middle falls
+//!   off the path is overset. The path keeps its own transform; the text
+//!   follows it wherever it is drawn. When the path is removed the text is
+//!   kept and reported overset, never dropped silently.
+//!
+//! Overset is a layout result (`carto_render::art_text`); the kind stores
+//! no overset state.
 //!
 //! # JSON
 //!
@@ -48,14 +65,18 @@
 //! ```
 //!
 //! `align`, `tracking_pt` and `anchor` are `left`, `0` and `[0, 0]` when
-//! absent, a font's `weight` and `italic` 400 and `false`.
+//! absent, a font's `weight` and `italic` 400 and `false`. Area and path
+//! text add `"frame": {"type": "area", "w": 240.0, "h": 120.0, "inset": 6.0,
+//! "valign": "top"}` or `"frame": {"type": "on_path", "path": "<art id>",
+//! "offset": 12.0}`; `inset`, `valign` and `offset` are `0`, `top` and `0`
+//! when absent.
 
 use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT, MAX_NAME_BYTES};
+use super::{Appearance, ArtError, ArtField, ArtId, MAX_ART_EXTENT_PT, MAX_NAME_BYTES};
 use crate::display_list::{self, Item, TextItem};
 use crate::style::Color;
 
@@ -152,6 +173,145 @@ impl FromStr for TextAlign {
     }
 }
 
+/// Where the lines of an area text sit in its box.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum VAlign {
+    #[default]
+    Top,
+    Center,
+    Bottom,
+}
+
+impl VAlign {
+    pub const ALL: [VAlign; 3] = [VAlign::Top, VAlign::Center, VAlign::Bottom];
+
+    /// `"top"`, `"center"` or `"bottom"`, as serialized.
+    pub const fn name(self) -> &'static str {
+        match self {
+            VAlign::Top => "top",
+            VAlign::Center => "center",
+            VAlign::Bottom => "bottom",
+        }
+    }
+}
+
+impl fmt::Display for VAlign {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for VAlign {
+    type Err = String;
+    /// A name in any case; `centre` and `middle` are `center`.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.trim().to_ascii_lowercase();
+        let s = if matches!(s.as_str(), "centre" | "middle") {
+            "center"
+        } else {
+            s.as_str()
+        };
+        VAlign::ALL
+            .into_iter()
+            .find(|a| a.name() == s)
+            .ok_or_else(|| format!("unknown vertical alignment {s:?}; one of top, center, bottom"))
+    }
+}
+
+/// How a text is set (#851): at a point, wrapped in a box, or along a path
+/// (see the module documentation).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TextFrame {
+    /// Point text: lines break only at explicit line breaks.
+    #[default]
+    Point,
+    /// Area text: wrapped in a `w` × `h` box whose top-left corner is the
+    /// anchor, in points of the node's own space.
+    Area {
+        w: f64,
+        h: f64,
+        /// The space between the box's edges and its lines, on every side.
+        #[serde(default)]
+        inset: f64,
+        #[serde(default)]
+        valign: VAlign,
+    },
+    /// Path text: along the path artwork `path` on the same page, its
+    /// anchor `offset` points from the path's start.
+    OnPath {
+        path: ArtId,
+        #[serde(default)]
+        offset: f64,
+    },
+}
+
+impl TextFrame {
+    /// Whether this is point text, the frame a file omits.
+    pub fn is_point(&self) -> bool {
+        matches!(self, TextFrame::Point)
+    }
+
+    /// `"point"`, `"area"` or `"on_path"`, as serialized.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            TextFrame::Point => "point",
+            TextFrame::Area { .. } => "area",
+            TextFrame::OnPath { .. } => "on_path",
+        }
+    }
+}
+
+/// A box of `w` × `h` more than 0 and at most `MAX_ART_EXTENT_PT`, an inset
+/// at least 0 that leaves room inside it, an offset finite and within
+/// ±`MAX_ART_EXTENT_PT`.
+pub(super) fn validate_frame(frame: &TextFrame) -> Result<(), ArtError> {
+    let fail = |field, message: String| Err(ArtError::new(field, message));
+    match *frame {
+        TextFrame::Point => Ok(()),
+        TextFrame::Area { w, h, inset, .. } => {
+            for (v, field, what) in [
+                (w, ArtField::TextFrameW, "width"),
+                (h, ArtField::TextFrameH, "height"),
+            ] {
+                if !(v.is_finite() && v > 0.0 && v <= MAX_ART_EXTENT_PT) {
+                    return fail(
+                        field,
+                        format!(
+                            "a text box's {what} must be more than 0 and at most \
+                             {MAX_ART_EXTENT_PT} pt, not {v}"
+                        ),
+                    );
+                }
+            }
+            if !(inset.is_finite() && inset >= 0.0 && 2.0 * inset < w.min(h)) {
+                return fail(
+                    ArtField::TextFrameInset,
+                    format!(
+                        "a text box's inset must be at least 0 and less than half its width \
+                         and height ({w} × {h} pt), not {inset}"
+                    ),
+                );
+            }
+            Ok(())
+        }
+        TextFrame::OnPath { offset, .. } => {
+            if !(offset.is_finite() && offset.abs() <= MAX_ART_EXTENT_PT) {
+                return fail(
+                    ArtField::TextFrameOffset,
+                    format!(
+                        "a path text's offset must be within ±{MAX_ART_EXTENT_PT} pt, not {offset}"
+                    ),
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
 /// Whether `c` may be in text content: anything but a control character
 /// other than tab, line feed and carriage return.
 fn allowed(c: char) -> bool {
@@ -236,11 +396,15 @@ pub(super) fn validate(
     Ok(())
 }
 
-/// The anchor as a box. Where the glyphs go takes the shaper, which lives
-/// in `carto_render` (`carto_render::art_text::layout`); a session's
-/// `ArtRecord` reports that shaped box.
-pub(super) fn bounds(anchor: [f64; 2]) -> [f64; 4] {
-    [anchor[0], anchor[1], anchor[0], anchor[1]]
+/// An area text's box from its anchor; otherwise the anchor as a box.
+/// Where the glyphs go takes the shaper, which lives in `carto_render`
+/// (`carto_render::art_text::layout`); a session's `ArtRecord` reports that
+/// shaped box.
+pub(super) fn bounds(anchor: [f64; 2], frame: &TextFrame) -> [f64; 4] {
+    match *frame {
+        TextFrame::Area { w, h, .. } => [anchor[0], anchor[1], anchor[0] + w, anchor[1] + h],
+        TextFrame::Point | TextFrame::OnPath { .. } => [anchor[0], anchor[1], anchor[0], anchor[1]],
+    }
 }
 
 /// A text node's appearance: a fill colours the glyphs; a stroke is refused
@@ -283,16 +447,22 @@ pub fn text_item(
     }
 }
 
-/// The text as one [`text_item`] filled with the appearance's fill; nothing
-/// when there is no fill.
+/// Point text as one [`text_item`] filled with the appearance's fill;
+/// nothing when there is no fill. Area and path text need the shaper to
+/// break their lines and the page to find their path, so the page compiler
+/// draws them through `carto_render::art_text` and this gives nothing.
 pub(super) fn to_items(
     content: &str,
     font: &FontSpec,
     align: TextAlign,
     tracking_pt: f64,
     anchor: [f64; 2],
+    frame: &TextFrame,
     appearance: &Appearance,
 ) -> Vec<Item> {
+    if !frame.is_point() {
+        return Vec::new();
+    }
     match appearance.fill_paint() {
         Some(fill) => vec![Item::Text(text_item(
             content,
@@ -322,6 +492,7 @@ mod tests {
             align: TextAlign::Left,
             tracking_pt: 0.0,
             anchor: [0.0, 0.0],
+            frame: TextFrame::Point,
         }
     }
 
@@ -348,14 +519,22 @@ mod tests {
                 align: TextAlign::Left,
                 tracking_pt: 0.0,
                 anchor: [0.0, 0.0],
+                frame: TextFrame::Point,
             }
         );
-        // A field this build does not know (#851's frame, say) is refused,
-        // not dropped.
-        let future: Result<ArtKind, _> = serde_json::from_str(
+        // A field this build does not know is refused, not dropped; a frame
+        // is an object (#851), so a bare string is refused too.
+        for refused in [
             r#"{"type":"text","content":"A","font":{"family":"G","size_pt":9},"frame":"area"}"#,
-        );
-        assert!(future.is_err());
+            r#"{"type":"text","content":"A","font":{"family":"G","size_pt":9},"wrap":true}"#,
+            r#"{"type":"text","content":"A","font":{"family":"G","size_pt":9},
+                "frame":{"type":"area","w":9,"h":9,"leading":2}}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<ArtKind>(refused).is_err(),
+                "{refused}"
+            );
+        }
         assert_eq!("Centre".parse::<TextAlign>(), Ok(TextAlign::Center));
         assert!("justify".parse::<TextAlign>().unwrap_err().contains("left"));
     }
@@ -443,6 +622,7 @@ mod tests {
             TextAlign::Right,
             1.5,
             [4.0, 50.0],
+            &TextFrame::Point,
             &look,
         );
         let [Item::Text(t)] = items.as_slice() else {
@@ -462,6 +642,7 @@ mod tests {
             TextAlign::Left,
             0.0,
             [0.0; 2],
+            &TextFrame::Point,
             &Appearance::none(),
         );
         assert!(none.is_empty());
@@ -476,5 +657,129 @@ mod tests {
         assert_eq!(node.local_bounds(), [0.0, 0.0, 0.0, 0.0]);
         assert_eq!(node.page_bounds(), [85.0, 71.0, 85.0, 71.0]);
         assert_eq!(node.kind.noun(), "text");
+    }
+
+    fn framed(frame: TextFrame) -> ArtKind {
+        let ArtKind::Text {
+            content,
+            font,
+            align,
+            tracking_pt,
+            anchor,
+            ..
+        } = title()
+        else {
+            unreachable!()
+        };
+        ArtKind::Text {
+            content,
+            font,
+            align,
+            tracking_pt,
+            anchor,
+            frame,
+        }
+    }
+
+    #[test]
+    fn frames_round_trip_as_tagged_objects_and_point_text_omits_its_frame() {
+        // Point text writes no frame, so #845's files are byte-identical.
+        let point = serde_json::to_string(&title()).unwrap();
+        assert!(!point.contains("frame"), "{point}");
+        let area = framed(TextFrame::Area {
+            w: 240.0,
+            h: 120.0,
+            inset: 6.0,
+            valign: VAlign::Bottom,
+        });
+        let json = serde_json::to_value(&area).unwrap();
+        assert_eq!(
+            json["frame"],
+            serde_json::json!({"type": "area", "w": 240.0, "h": 120.0, "inset": 6.0,
+                "valign": "bottom"})
+        );
+        assert_eq!(serde_json::from_value::<ArtKind>(json).unwrap(), area);
+        let path = ArtId::new();
+        let on_path = framed(TextFrame::OnPath { path, offset: 12.0 });
+        let json = serde_json::to_value(&on_path).unwrap();
+        assert_eq!(
+            json["frame"],
+            serde_json::json!({"type": "on_path", "path": path.to_string(), "offset": 12.0})
+        );
+        assert_eq!(serde_json::from_value::<ArtKind>(json).unwrap(), on_path);
+        // Inset, valign and offset default; an explicit point frame reads as
+        // point text and is written without it.
+        let short: TextFrame = serde_json::from_str(r#"{"type":"area","w":9,"h":8}"#).unwrap();
+        assert_eq!(
+            short,
+            TextFrame::Area {
+                w: 9.0,
+                h: 8.0,
+                inset: 0.0,
+                valign: VAlign::Top
+            }
+        );
+        let explicit: ArtKind = serde_json::from_str(
+            r#"{"type":"text","content":"A","font":{"family":"G","size_pt":9},
+                "frame":{"type":"point"}}"#,
+        )
+        .unwrap();
+        assert!(!serde_json::to_string(&explicit).unwrap().contains("frame"));
+        assert_eq!("Middle".parse::<VAlign>(), Ok(VAlign::Center));
+        assert!("baseline".parse::<VAlign>().unwrap_err().contains("bottom"));
+    }
+
+    #[test]
+    fn a_box_is_bounded_and_its_inset_leaves_room_and_offsets_are_finite() {
+        let area = |w: f64, h: f64, inset: f64| {
+            framed(TextFrame::Area {
+                w,
+                h,
+                inset,
+                valign: VAlign::Top,
+            })
+            .validate()
+        };
+        area(240.0, 120.0, 6.0).unwrap();
+        area(MAX_ART_EXTENT_PT, 1.0, 0.0).unwrap();
+        for (kind, field) in [
+            (area(0.0, 120.0, 0.0), ArtField::TextFrameW),
+            (area(f64::NAN, 120.0, 0.0), ArtField::TextFrameW),
+            (area(240.0, -1.0, 0.0), ArtField::TextFrameH),
+            (
+                area(240.0, MAX_ART_EXTENT_PT * 2.0, 0.0),
+                ArtField::TextFrameH,
+            ),
+            (area(240.0, 120.0, -1.0), ArtField::TextFrameInset),
+            (area(240.0, 120.0, 60.0), ArtField::TextFrameInset),
+            (
+                framed(TextFrame::OnPath {
+                    path: ArtId::new(),
+                    offset: f64::INFINITY,
+                })
+                .validate(),
+                ArtField::TextFrameOffset,
+            ),
+        ] {
+            assert_eq!(kind.unwrap_err().field, field);
+        }
+        assert_eq!(ArtField::TextFrameInset.name(), "frame/inset");
+        // The box is the area text's model bounds, from its anchor.
+        let mut node = ArtNode::new(
+            "Box",
+            framed(TextFrame::Area {
+                w: 240.0,
+                h: 120.0,
+                inset: 6.0,
+                valign: VAlign::Top,
+            }),
+        );
+        node.transform = [1.0, 0.0, 0.0, 1.0, 85.0, 71.0];
+        assert_eq!(node.local_bounds(), [0.0, 0.0, 240.0, 120.0]);
+        assert_eq!(node.page_bounds(), [85.0, 71.0, 325.0, 191.0]);
+        // Area and path text take the shaper and the page to draw: the
+        // page compiler draws them, not `to_items`.
+        node.appearance = Appearance::fill(Paint::solid(Color::BLACK));
+        assert!(node.kind.to_items(&node.appearance).is_empty());
     }
 }

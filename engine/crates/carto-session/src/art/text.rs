@@ -9,15 +9,25 @@
 //! The model is `carto_core::art::text`'s; the layout is the label
 //! shaper's (`carto_render::art_text`). Content is stored exactly as given,
 //! byte for byte.
+//!
+//! Area and path text (#851): a text's `frame` wraps it in a box or sets it
+//! along a path artwork on its page (`TextSpec::frame`, `set_text_frame`,
+//! the `art.text.set_frame` row, `carto art set --box/--on-path`), and
+//! `text_layout` (the `art.text_layout.get` row, `carto art get --layout`)
+//! reports its lines and whether it is overset. A path text's path must be
+//! a path on the same page when the frame is set; removing the path later
+//! keeps the text, which is then reported overset.
 
-use carto_core::art::{ArtKind, ArtNode, FontSpec, IDENTITY, MAX_ART_EXTENT_PT, Paint};
+use carto_core::art::{
+    ArtKind, ArtNode, FontSpec, IDENTITY, MAX_ART_EXTENT_PT, PageId, Paint, TextFrame,
+};
 use carto_core::command::{AddArt, ArtPatch, FontPatch, SetArt};
 use carto_core::{Appearance, Color};
 use carto_render::art_text;
 use serde::{Deserialize, Serialize};
 
-pub use carto_core::art::TextAlign;
-pub use carto_render::art_text::{TextLayout, TextLine};
+pub use carto_core::art::{TextAlign, VAlign};
+pub use carto_render::art_text::{LayoutFrame, TextLayout, TextLine};
 
 use super::{ArtRecord, invalid, refused};
 use crate::{Session, SessionError, ValidationProblem};
@@ -54,6 +64,10 @@ pub struct TextSpec {
     /// when absent.
     #[serde(default)]
     pub index: Option<usize>,
+    /// Area or path text (#851): a box whose top-left corner is `at_pt`,
+    /// or a path artwork on the same page; point text when absent.
+    #[serde(default)]
+    pub frame: Option<TextFrame>,
 }
 
 /// A change to a text's own fields; absent fields are left as they are.
@@ -110,10 +124,15 @@ fn name_from(content: &str, ordinal: usize) -> String {
 
 /// Refuse a text whose shaped glyphs reach past ±`MAX_ART_EXTENT_PT` on the
 /// page, the bound every other kind's geometry keeps (ADR 0015): its model
-/// bounds are only its anchor, the glyphs taking the shaper. Nothing for a
-/// node of another kind.
-pub(super) fn check_shaped_reach(node: &ArtNode, at: &str) -> Result<(), SessionError> {
-    let Some(bounds) = art_text::layout(node).and_then(|l| l.page_bounds_pt) else {
+/// bounds are only its anchor, the glyphs taking the shaper. `items` are its
+/// page's (a path text's path is there). Nothing for a node of another
+/// kind.
+pub(super) fn check_shaped_reach(
+    node: &ArtNode,
+    items: &[ArtNode],
+    at: &str,
+) -> Result<(), SessionError> {
+    let Some(bounds) = art_text::layout(node, items).and_then(|l| l.page_bounds_pt) else {
         return Ok(());
     };
     let reach = bounds.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
@@ -130,8 +149,41 @@ pub(super) fn check_shaped_reach(node: &ArtNode, at: &str) -> Result<(), Session
     ))
 }
 
+/// Refuse a path text whose path is not a path artwork on its page
+/// (`items`), at `/frame/path`; nothing for another frame.
+fn check_frame_target(frame: &TextFrame, items: &[ArtNode]) -> Result<(), SessionError> {
+    let TextFrame::OnPath { path, .. } = frame else {
+        return Ok(());
+    };
+    match items.iter().find(|n| n.id == *path) {
+        Some(ArtNode {
+            kind: ArtKind::Path { .. },
+            ..
+        }) => Ok(()),
+        Some(other) => Err(problem(
+            "/frame/path",
+            "type",
+            format!(
+                "artwork “{}” is a {}, not a path; text can only be set along a path",
+                other.name,
+                other.kind.noun()
+            ),
+        )),
+        None => Err(problem(
+            "/frame/path",
+            "missing_target",
+            format!("no path {path} is on the text's page"),
+        )),
+    }
+}
+
 impl Session {
-    /// Put a point text on a page as one undo step and return its record.
+    /// The artwork of page `id` (empty when there is no such page).
+    fn items_of_page(&self, id: PageId) -> &[ArtNode] {
+        self.project.page(id).map_or(&[], |p| p.items.as_slice())
+    }
+
+    /// Put text on a page as one undo step and return its record.
     pub fn add_text(&mut self, page_id: &str, spec: TextSpec) -> Result<ArtRecord, SessionError> {
         let command = self.prepare_add_text(page_id, spec)?;
         let id = command.node.id;
@@ -163,6 +215,7 @@ impl Session {
                 align: spec.align.unwrap_or_default(),
                 tracking_pt: spec.tracking_pt.unwrap_or(0.0),
                 anchor: [0.0, 0.0],
+                frame: spec.frame.unwrap_or_default(),
             },
         );
         let [x, y] = spec.at_pt;
@@ -171,7 +224,10 @@ impl Session {
         node.transform = transform;
         node.appearance = Appearance::fill(Paint::solid(spec.fill.unwrap_or(DEFAULT_TEXT_FILL)));
         node.validate().map_err(|e| refused("/text", e))?;
-        check_shaped_reach(&node, "/at_pt")?;
+        if let ArtKind::Text { frame, .. } = &node.kind {
+            check_frame_target(frame, self.items_of_page(page))?;
+        }
+        check_shaped_reach(&node, self.items_of_page(page), "/at_pt")?;
         Ok(AddArt {
             page,
             node,
@@ -183,7 +239,8 @@ impl Session {
     /// `/art_id`.
     pub fn text_get(&self, art_id: &str) -> Result<TextRecord, SessionError> {
         let record = self.art_get(art_id)?;
-        let Some(layout) = art_text::layout(&record.node) else {
+        let items = self.items_of_page(record.page_id);
+        let Some(layout) = art_text::layout(&record.node, items) else {
             return Err(problem(
                 "/art_id",
                 "type",
@@ -217,9 +274,52 @@ impl Session {
         if next == *node {
             return Ok(false);
         }
-        check_shaped_reach(&next, "/font/size_pt")?;
+        check_shaped_reach(&next, self.page_items_of(id), "/font/size_pt")?;
         self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
         Ok(true)
+    }
+
+    /// One text's layout (#851): its lines, how many there are and how many
+    /// are drawn, and whether it is overset. A node of another kind is
+    /// refused at `/art_id`.
+    pub fn text_layout(&self, art_id: &str) -> Result<TextLayout, SessionError> {
+        Ok(self.text_get(art_id)?.layout)
+    }
+
+    /// Set a text's frame (#851) as one undo step: point text, a box whose
+    /// top-left corner is the text's anchor, or a path artwork on the same
+    /// page. `false`, and no step, when the frame is unchanged. Refused for
+    /// a locked node, a node that is not text, an invalid box or offset, and
+    /// a path that is not a path on the text's page; nothing changes then.
+    pub fn set_text_frame(&mut self, art_id: &str, frame: TextFrame) -> Result<bool, SessionError> {
+        let record = self.text_get(art_id)?;
+        let id = record.record.node.id;
+        self.check_art_unlocked(id)?;
+        let patch = ArtPatch {
+            frame: Some(frame),
+            ..ArtPatch::default()
+        };
+        let node = &record.record.node;
+        let next = patch.apply_to(node).map_err(|e| refused("", e))?;
+        if next == *node {
+            return Ok(false);
+        }
+        let items = self.page_items_of(id);
+        if let Some(frame) = &patch.frame {
+            check_frame_target(frame, items)?;
+        }
+        check_shaped_reach(&next, items, "/frame")?;
+        self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
+        Ok(true)
+    }
+}
+
+/// `art.node.set`'s and `Session::set_art`'s check of a patch's text frame
+/// (#851): a path text's path is a path on the node's page.
+pub(super) fn check_patch_frame(patch: &ArtPatch, items: &[ArtNode]) -> Result<(), SessionError> {
+    match &patch.frame {
+        Some(frame) => check_frame_target(frame, items),
+        None => Ok(()),
     }
 }
 
@@ -227,6 +327,7 @@ impl Session {
 mod tests {
     use super::*;
     use crate::{PageSize, PageSpec, RectSpec};
+    use carto_core::art::VAlign;
     use carto_core::art::{MAX_TEXT_BYTES, PT_PER_MM};
     use carto_core::command::ChangeFacet;
 
@@ -261,6 +362,7 @@ mod tests {
             tracking_pt: None,
             fill: None,
             index: None,
+            frame: None,
         }
     }
 
@@ -301,6 +403,7 @@ mod tests {
                 align: TextAlign::Left,
                 tracking_pt: 0.0,
                 anchor: [0.0, 0.0],
+                frame: TextFrame::Point,
             }
         );
         let text = s.text_get(&node.id.to_string()).unwrap();
@@ -622,6 +725,340 @@ mod tests {
                     ..TextPatch::default()
                 }
             ),
+            Err(SessionError::Locked(_))
+        ));
+    }
+
+    const OVERSET: &str = "This box is one line high, so most of this sentence does not fit: \
+        it is overset, kept in full and not drawn.";
+
+    fn boxed(content: &str, w: f64, h: f64) -> TextSpec {
+        TextSpec {
+            font: FontSpec::new("Helvetica", 12.0),
+            at_pt: [72.0, 300.0],
+            frame: Some(TextFrame::Area {
+                w,
+                h,
+                inset: 4.0,
+                valign: VAlign::Top,
+            }),
+            ..spec(content)
+        }
+    }
+
+    fn arc(s: &mut Session, page: &str) -> String {
+        s.add_path(
+            page,
+            crate::PathSpec {
+                name: Some("Arc".into()),
+                subpaths: None,
+                svg_d: Some("M0 120 C150 0 270 0 420 120".into()),
+                at_pt: Some([85.0, 120.0]),
+                fill_rule: None,
+                fill: None,
+                stroke: Some(Color::rgb(0x88, 0x88, 0x88)),
+                stroke_width_pt: None,
+                index: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string()
+    }
+
+    #[test]
+    fn an_overset_box_is_reported_and_enlarging_it_clears_that_in_one_undo_step() {
+        let (mut s, page) = session();
+        let art = s
+            .add_text(&page, boxed(OVERSET, 180.0, 24.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let layout = s.text_layout(&art).unwrap();
+        assert_eq!(layout.frame, LayoutFrame::Area);
+        assert!(layout.overset, "{layout:?}");
+        assert!(layout.visible_line_count < layout.line_count);
+        // The record's bounds are the box.
+        assert_eq!(
+            s.art_get(&art).unwrap().bounds_pt,
+            [72.0, 300.0, 252.0, 324.0]
+        );
+        let before = content(&s);
+        let revision = s.revision();
+        s.take_change_events();
+        let bigger = TextFrame::Area {
+            w: 180.0,
+            h: 200.0,
+            inset: 4.0,
+            valign: VAlign::Top,
+        };
+        assert!(s.set_text_frame(&art, bigger.clone()).unwrap());
+        assert_eq!(s.revision(), revision + 1);
+        assert_eq!(
+            s.undo_label(),
+            Some("Edit “This box is one line high, so most of th”")
+        );
+        assert_eq!(s.take_change_events().len(), 1);
+        let layout = s.text_layout(&art).unwrap();
+        assert!(!layout.overset, "{layout:?}");
+        assert_eq!(layout.visible_line_count, layout.line_count);
+        // The same frame again records nothing.
+        assert!(!s.set_text_frame(&art, bigger).unwrap());
+        assert_eq!(s.revision(), revision + 1);
+        s.undo().unwrap();
+        assert_eq!(content(&s), before);
+        assert!(s.text_layout(&art).unwrap().overset);
+        s.redo().unwrap();
+        assert!(!s.text_layout(&art).unwrap().overset);
+        // Back to point text, and through art.node.set's patch too.
+        assert!(s.set_text_frame(&art, TextFrame::Point).unwrap());
+        assert_eq!(s.text_layout(&art).unwrap().frame, LayoutFrame::Point);
+        s.undo().unwrap();
+        assert!(
+            s.set_art(
+                &art,
+                ArtPatch {
+                    frame: Some(TextFrame::Point),
+                    ..ArtPatch::default()
+                }
+            )
+            .unwrap()
+        );
+        s.undo().unwrap();
+        assert_eq!(s.text_layout(&art).unwrap().frame, LayoutFrame::Area);
+    }
+
+    #[test]
+    fn hidden_overset_text_survives_save_reopen_undo_and_redo_byte_for_byte() {
+        let (mut s, page) = session();
+        let path = arc(&mut s, &page);
+        let content_bytes = format!("{OVERSET}\n{MULTILINGUAL}");
+        let boxed_art = s
+            .add_text(&page, boxed(&content_bytes, 180.0, 24.0))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let curved = s
+            .add_text(
+                &page,
+                TextSpec {
+                    at_pt: [0.0, 0.0],
+                    align: Some(TextAlign::Center),
+                    frame: Some(TextFrame::OnPath {
+                        path: path.parse().unwrap(),
+                        offset: 220.0,
+                    }),
+                    ..spec("Larkspur Range")
+                },
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        assert!(s.text_layout(&boxed_art).unwrap().overset);
+        let curved_layout = s.text_layout(&curved).unwrap();
+        assert_eq!(curved_layout.frame, LayoutFrame::OnPath);
+        assert!(!curved_layout.overset, "{curved_layout:?}");
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("f.bcarto");
+        s.save_package(&package).unwrap();
+        let mut reopened = Session::open_package(&package).unwrap();
+        assert_eq!(content(&reopened), content(&s));
+        assert_eq!(
+            stored(&reopened, &boxed_art).as_bytes(),
+            content_bytes.as_bytes()
+        );
+        assert_eq!(
+            reopened.text_layout(&curved).unwrap(),
+            curved_layout,
+            "the reopened path text is laid out the same"
+        );
+        // Undo and redo of a frame change keep the hidden text too.
+        assert!(
+            reopened
+                .set_text_frame(
+                    &boxed_art,
+                    TextFrame::Area {
+                        w: 180.0,
+                        h: 300.0,
+                        inset: 4.0,
+                        valign: VAlign::Bottom
+                    }
+                )
+                .unwrap()
+        );
+        assert_eq!(
+            stored(&reopened, &boxed_art).as_bytes(),
+            content_bytes.as_bytes()
+        );
+        reopened.undo().unwrap();
+        assert_eq!(content(&reopened), content(&s));
+        reopened.redo().unwrap();
+        assert_eq!(
+            stored(&reopened, &boxed_art).as_bytes(),
+            content_bytes.as_bytes()
+        );
+    }
+
+    #[test]
+    fn path_text_needs_a_path_on_its_page_and_outlives_it() {
+        let (mut s, page) = session();
+        let path = arc(&mut s, &page);
+        let rect = s
+            .add_rect(
+                &page,
+                RectSpec {
+                    name: None,
+                    at_pt: [0.0, 0.0],
+                    size_pt: [10.0, 10.0],
+                    corner_pt: None,
+                    fill: None,
+                    stroke: None,
+                    stroke_width_pt: None,
+                    index: None,
+                },
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let other_page = s
+            .add_page(PageSpec {
+                name: None,
+                size_pt: PageSize::A4.size_pt(false),
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap()
+            .id
+            .to_string();
+        let elsewhere = arc(&mut s, &other_page);
+        let art = s
+            .add_text(&page, spec("Larkspur Range"))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let before = content(&s);
+        let revision = s.revision();
+        let on = |id: &str| TextFrame::OnPath {
+            path: id.parse().unwrap(),
+            offset: 0.0,
+        };
+        let problem = |e: SessionError| match e {
+            SessionError::Validation(p) => (p[0].path.clone(), p[0].code.clone()),
+            other => panic!("{other:?}"),
+        };
+        for (target, code) in [
+            (rect.as_str(), "type"),
+            (elsewhere.as_str(), "missing_target"),
+            ("00000000-0000-0000-0000-000000000000", "missing_target"),
+        ] {
+            assert_eq!(
+                problem(s.set_text_frame(&art, on(target)).unwrap_err()),
+                ("/frame/path".to_string(), code.to_string())
+            );
+            assert_eq!(
+                problem(
+                    s.set_art(
+                        &art,
+                        ArtPatch {
+                            frame: Some(on(target)),
+                            ..ArtPatch::default()
+                        }
+                    )
+                    .unwrap_err()
+                ),
+                ("/frame/path".to_string(), code.to_string())
+            );
+            assert_eq!(
+                problem(
+                    s.add_text(
+                        &page,
+                        TextSpec {
+                            frame: Some(on(target)),
+                            ..spec("x")
+                        }
+                    )
+                    .unwrap_err()
+                ),
+                ("/frame/path".to_string(), code.to_string())
+            );
+        }
+        // Bad boxes and frames on another kind name their field.
+        let bad_box = TextFrame::Area {
+            w: 0.0,
+            h: 10.0,
+            inset: 0.0,
+            valign: VAlign::Top,
+        };
+        assert_eq!(
+            problem(s.set_text_frame(&art, bad_box).unwrap_err()).0,
+            "/frame/w"
+        );
+        assert_eq!(
+            problem(s.set_text_frame(&rect, TextFrame::Point).unwrap_err()).0,
+            "/art_id"
+        );
+        assert_eq!(
+            problem(
+                s.set_art(
+                    &rect,
+                    ArtPatch {
+                        frame: Some(TextFrame::Point),
+                        ..ArtPatch::default()
+                    }
+                )
+                .unwrap_err()
+            ),
+            ("/frame".to_string(), "range".to_string())
+        );
+        assert_eq!(content(&s), before, "nothing changed");
+        assert_eq!(s.revision(), revision);
+
+        // Set along the arc; removing the arc keeps the text, overset, and
+        // a page export says why; undo brings the arc and the curve back.
+        assert!(s.set_text_frame(&art, on(&path)).unwrap());
+        assert!(!s.text_layout(&art).unwrap().overset);
+        s.remove_art(&[path.as_str()]).unwrap();
+        let orphan = s.text_layout(&art).unwrap();
+        assert!(orphan.overset && orphan.lines.is_empty(), "{orphan:?}");
+        assert_eq!(stored(&s, &art), "Larkspur Range");
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("o.svg");
+        let done = match s
+            .export_page(
+                &page,
+                &out,
+                &crate::PageExportOptions {
+                    format: crate::PageExportFormat::Svg,
+                    ..crate::PageExportOptions::default()
+                },
+                crate::JobRequest::default(),
+                &mut |_| true,
+            )
+            .unwrap()
+        {
+            crate::Started::New(export) => export,
+            crate::Started::Existing(r) => panic!("{r:?}"),
+        };
+        assert!(
+            done.warnings
+                .iter()
+                .any(|w| w.contains("which is not on its page") && w.contains("kept")),
+            "{:?}",
+            done.warnings
+        );
+        s.undo().unwrap();
+        assert!(!s.text_layout(&art).unwrap().overset);
+        // A locked text refuses a frame.
+        s.set_art_locked(&art, true).unwrap();
+        assert!(matches!(
+            s.set_text_frame(&art, TextFrame::Point),
             Err(SessionError::Locked(_))
         ));
     }

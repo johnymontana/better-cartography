@@ -24,7 +24,8 @@ pub use path::{PathNodes, PathRecord, PathSpec};
 // Point text (#845).
 mod text;
 pub use text::{
-    DEFAULT_TEXT_FILL, TextAlign, TextLayout, TextLine, TextPatch, TextRecord, TextSpec,
+    DEFAULT_TEXT_FILL, LayoutFrame, TextAlign, TextLayout, TextLine, TextPatch, TextRecord,
+    TextSpec, VAlign,
 };
 
 // Map frames (#844).
@@ -113,12 +114,14 @@ pub struct ArtRecord {
 }
 
 impl ArtRecord {
-    fn new(page_id: PageId, page_index: usize, index: usize, node: &ArtNode) -> ArtRecord {
+    /// The record of `page`'s item `index`.
+    fn new(page: &Page, page_index: usize, index: usize) -> ArtRecord {
+        let node = &page.items[index];
         ArtRecord {
-            page_id,
+            page_id: page.id,
             page_index,
             index,
-            bounds_pt: shaped_page_bounds(node),
+            bounds_pt: shaped_page_bounds(node, &page.items),
             node: node.clone(),
         }
     }
@@ -128,25 +131,32 @@ impl ArtRecord {
 /// `bounds_pt` reports it: its exact geometry ([`ArtNode::page_bounds`]),
 /// or for a text the box the label shaper sets its glyphs in (its anchor
 /// when nothing is drawn). Records, alignment and the default transform
-/// origin (#846) all use this one box.
-pub(crate) fn shaped_page_bounds(node: &ArtNode) -> [f64; 4] {
-    carto_render::art_text::layout(node)
+/// origin (#846) all use this one box. `items` are the node's page's, where
+/// a path text finds its path (#851); an area text's box is its box.
+pub(crate) fn shaped_page_bounds(node: &ArtNode, items: &[ArtNode]) -> [f64; 4] {
+    carto_render::art_text::layout(node, items)
         .and_then(|l| l.page_bounds_pt)
         .unwrap_or_else(|| node.page_bounds())
 }
 
-/// A text node's glyph box in its own space, by the label shaper; `None`
-/// for another kind or a text that draws nothing. What a hit test of text
-/// tests through the inverse transform (#846).
-pub(crate) fn shaped_local_bounds(node: &ArtNode) -> Option<[f64; 4]> {
-    carto_render::art_text::layout(node).and_then(|l| l.local_bounds_pt)
+/// A text node's glyph box (an area text's box) in its own space, by the
+/// label shaper, among its page's `items`; `None` for another kind or a
+/// text that draws nothing. What a hit test of text tests through the
+/// inverse transform (#846).
+pub(crate) fn shaped_local_bounds(node: &ArtNode, items: &[ArtNode]) -> Option<[f64; 4]> {
+    carto_render::art_text::layout(node, items).and_then(|l| l.local_bounds_pt)
 }
 
 /// Refuse a text whose shaped glyphs would reach past the extent bound
-/// once `node` is committed (`text::check_shaped_reach`), reported at `at`;
-/// nothing for another kind.
-pub(crate) fn check_shaped_reach(node: &ArtNode, at: &str) -> Result<(), SessionError> {
-    text::check_shaped_reach(node, at)
+/// once `node` is committed among its page's `items`
+/// (`text::check_shaped_reach`), reported at `at`; nothing for another
+/// kind.
+pub(crate) fn check_shaped_reach(
+    node: &ArtNode,
+    items: &[ArtNode],
+    at: &str,
+) -> Result<(), SessionError> {
+    text::check_shaped_reach(node, items, at)
 }
 
 /// A solid colour, or `null` for none: `art.node.set`'s `fill` and
@@ -228,6 +238,8 @@ struct ArtSchemas {
     frame_record: FrameRecord,
     crs_or_none: CrsOrNone,
     extent_or_none: ExtentOrNone,
+    text_frame: carto_core::art::TextFrame,
+    text_layout: TextLayout,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -237,8 +249,8 @@ struct ArtSchemas {
 /// `PathSpec`, `PathNodes`, `PathRecord`, `export.page.run`'s
 /// `PageExport` (#840), the Layout canvas's `PageScene` (#843), and
 /// `TextSpec`, `TextPatch` and `TextRecord` (#845), `FrameSpec`,
-/// `FramePatch` and `FrameRecord` (#844), and `art.frame.set`'s `CrsOrNone`
-/// and `ExtentOrNone` (#850).
+/// `FramePatch` and `FrameRecord` (#844), `art.frame.set`'s `CrsOrNone`
+/// and `ExtentOrNone` (#850), and `TextFrame` and `TextLayout` (#851).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -346,11 +358,19 @@ impl Session {
             .page_index(page_id)
             .ok_or_else(|| SessionError::PageNotFound(page_id.to_string()))?;
         Ok(ArtRecord::new(
-            page_id,
+            &self.project.pages[page_index],
             page_index,
             index,
-            &self.project.pages[page_index].items[index],
         ))
+    }
+
+    /// The items of the page `id` is on (empty when it is on none): where a
+    /// path text finds its path (#851).
+    pub(crate) fn page_items_of(&self, id: ArtId) -> &[ArtNode] {
+        self.project
+            .locate_art(id)
+            .and_then(|(page, _)| self.project.page(page))
+            .map_or(&[], |p| p.items.as_slice())
     }
 
     /// Refuse to change a locked node.
@@ -443,10 +463,7 @@ impl Session {
             .enumerate()
             .filter(|(_, page)| only.is_none_or(|id| page.id == id))
             .flat_map(|(page_index, page)| {
-                page.items
-                    .iter()
-                    .enumerate()
-                    .map(move |(index, node)| ArtRecord::new(page.id, page_index, index, node))
+                (0..page.items.len()).map(move |index| ArtRecord::new(page, page_index, index))
             })
             .collect())
     }
@@ -532,8 +549,10 @@ impl Session {
         if next == *node {
             return Ok(false);
         }
-        // A text's glyphs, through a new transform or font, stay in bounds.
-        text::check_shaped_reach(&next, "/transform")?;
+        // A path text's path is on its page (#851), and a text's glyphs,
+        // through a new transform or font, stay in bounds.
+        text::check_patch_frame(&patch, self.page_items_of(id))?;
+        text::check_shaped_reach(&next, self.page_items_of(id), "/transform")?;
         // A map frame's own CRS is one PROJ and DuckDB can use, and a
         // fitted frame's scale stays in range at its new size (#850).
         if let Some(Some(crs)) = &patch.crs {

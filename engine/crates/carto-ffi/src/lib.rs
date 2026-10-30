@@ -3608,6 +3608,8 @@ mod catalog_proposal;
 mod art;
 // Map frames on pages, as JSON text (#844).
 mod art_frame;
+// Area and path text (#851).
+mod art_text_frame;
 mod page_export;
 
 // The Layout canvas draws a page through the Metal renderer (#843).

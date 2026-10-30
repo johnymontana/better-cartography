@@ -16,6 +16,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
 mod art;
 mod art_frame;
+mod art_text;
 mod art_transform;
 mod capability;
 mod catalog;

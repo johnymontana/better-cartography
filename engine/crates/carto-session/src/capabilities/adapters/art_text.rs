@@ -1,8 +1,8 @@
-//! `art.text.*` (#845): each handler adapts its arguments to one `Session`
-//! text method.
+//! `art.text.*` (#845) and `art.text_layout.get` (#851): each handler
+//! adapts its arguments to one `Session` text method.
 
 use carto_core::Color;
-use carto_core::art::{FontSpec, TextAlign};
+use carto_core::art::{FontSpec, TextAlign, TextFrame};
 use carto_core::command::FontPatch;
 
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
@@ -19,6 +19,7 @@ fn add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         name: a.opt_str("name")?,
         fill: a.opt::<Color>("fill")?,
         index: a.opt::<usize>("index")?,
+        frame: a.opt::<TextFrame>("frame")?,
     };
     let record = s.add_text(&page, spec)?;
     let summary = format!("Added text “{}”", record.node.name);
@@ -56,8 +57,29 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(s.set_text(&id, patch)?, "Text edited"))
 }
 
+fn set_frame(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("art_id")?;
+    let frame = a.get::<TextFrame>("frame")?;
+    let summary = format!("Text frame set to {}", frame.name());
+    Ok(Reply::value(s.set_text_frame(&id, frame)?, summary))
+}
+
+fn layout(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("art_id")?;
+    let layout = s.text_layout(&id)?;
+    let summary = format!(
+        "{} of {} line(s) drawn{}",
+        layout.visible_line_count,
+        layout.line_count,
+        if layout.overset { ", overset" } else { "" }
+    );
+    Ok(Reply::value(result_json(&layout)?, summary))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("art.text.add", add),
     ("art.text.get", get),
     ("art.text.set", set),
+    ("art.text.set_frame", set_frame),
+    ("art.text_layout.get", layout),
 ];

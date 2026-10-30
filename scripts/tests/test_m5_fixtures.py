@@ -60,6 +60,7 @@ class M5Fixtures(unittest.TestCase):
             "page.malformed-unknown-kind",
             "page.paths-a4",
             "page.text-a4",
+            "page.text-frames-a4",
             "recipe.two-frame-a2",
         ])
 

@@ -20,8 +20,13 @@
 //! The list's [`DisplayList::warnings`] name what was drawn differently from
 //! what was asked, in page order: text whose font is not installed and is
 //! set in the fallback face instead (#845,
-//! [`crate::art_text::substitution_warning`]), and a map frame's scene
-//! warnings, named after their frame.
+//! [`crate::art_text::substitution_warning`]), area or path text that is
+//! overset (#851, [`crate::art_text::overset_warning`]), and a map frame's
+//! scene warnings, named after their frame.
+//!
+//! Area and path text (#851) are one group too, holding the one text item
+//! [`crate::art_text::text_item_on_page`] sets: an area text's visible
+//! lines, a path text along its path artwork.
 
 use std::fmt;
 
@@ -151,11 +156,26 @@ pub fn compile_page_with(
                 };
                 Some(frame::frame_group(&f, project, db, scene, &mut warnings)?)
             }
+            // Area and path text (#851) need the shaper to break their
+            // lines and the page to find their path, so they are set by
+            // `art_text`; what does not fit is reported, never dropped
+            // silently.
+            ArtKind::Text { frame, .. } if !frame.is_point() => {
+                validate(node)?;
+                warnings.extend(crate::art_text::substitution_warning(node, &page.items));
+                warnings.extend(crate::art_text::overset_warning(node, &page.items));
+                crate::art_text::text_item_on_page(node, &page.items).map(|t| Group {
+                    name: Some(node.name.clone()),
+                    transform: node.transform.map(|v| v as f32),
+                    items: vec![Item::Text(t)],
+                    ..Group::default()
+                })
+            }
             _ => {
                 let group = node_group(node)?;
                 // Point text (#845): a substituted font is reported, never
                 // silent.
-                warnings.extend(crate::art_text::substitution_warning(node));
+                warnings.extend(crate::art_text::substitution_warning(node, &page.items));
                 group
             }
         };

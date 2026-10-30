@@ -193,6 +193,7 @@ fn export_page_run_refuses_a_missing_page_and_bad_arguments() {
             tracking_pt: None,
             fill: None,
             index: None,
+            frame: None,
         },
     )
     .unwrap();

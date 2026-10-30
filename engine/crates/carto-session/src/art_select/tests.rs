@@ -768,6 +768,7 @@ fn georgia_title(s: &mut Session, page: &str, at: [f64; 2]) -> Option<String> {
                 tracking_pt: None,
                 fill: None,
                 index: None,
+                frame: None,
             },
         )
         .unwrap();

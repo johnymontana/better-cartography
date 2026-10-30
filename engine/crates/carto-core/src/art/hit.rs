@@ -587,6 +587,7 @@ mod tests {
                 align: TextAlign::Left,
                 tracking_pt: 0.0,
                 anchor: [0.0, 0.0],
+                frame: crate::art::TextFrame::Point,
             },
         );
         n.appearance = Appearance::fill(Paint::solid(Color::BLACK));

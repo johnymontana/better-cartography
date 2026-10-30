@@ -1,7 +1,9 @@
-//! Point text on pages (#845): add a title, read it with its layout by the
-//! label shaper, and edit its content, font, alignment and tracking.
-//! Positions and sizes are page points, y down from the trim box's top-left
-//! corner; content is any UTF-8, kept byte for byte.
+//! Text on pages (#845): add a title, read it with its layout by the label
+//! shaper, and edit its content, font, alignment and tracking. Area and
+//! path text (#851): wrap it in a box or set it along a path, and read its
+//! layout with its overset state. Positions and sizes are page points, y
+//! down from the trim box's top-left corner; content is any UTF-8, kept
+//! byte for byte.
 
 use super::prelude::*;
 
@@ -25,6 +27,13 @@ const TESTS: &[&str] = &[
     "art_text_adapters_match_session_and_one_history_step",
     "art_text_rows_refuse_bad_text_without_a_change",
 ];
+
+const FRAME_TESTS: &[&str] = &[
+    "art_text_frame_rows_match_session_and_one_history_step",
+    "art_text_frame_rows_refuse_bad_frames_without_a_change",
+];
+
+const FRAME_SUMMARY: &str = "{type: point} | {type: area, w, h, inset?, valign?} | {type: on_path, path, offset?}: point text; a box w × h pt whose top-left corner is the text's anchor, lines wrapped inside inset pt (0 when omitted) and set at the top, center or bottom (valign, top when omitted); or the path artwork path (an id on the same page) from offset pt along it (0 when omitted), the text's align saying which end is there.";
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
@@ -81,6 +90,14 @@ pub(super) const ROWS: &[Capability] = &[
                 ValueType::Integer,
                 Unit::None,
                 "Zero-based position among the page's items, bottom first; on top when omitted.",
+            ),
+            opt(
+                "frame",
+                ValueType::Json {
+                    schema: "art.schema.json#/$defs/TextFrame",
+                },
+                Unit::None,
+                "Area or path text (#851), as art.text.set_frame takes it; point text when omitted.",
             ),
         ],
         result: ValueType::Json {
@@ -171,6 +188,72 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.set_text"],
             ffi: &["Engine.art_text_set"],
             cli: &["art set"],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "art.text.set_frame",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Action,
+        summary: "Set how a text is set, as one undo step: at a point; wrapped in a box whose top-left corner is its anchor, with an inset and vertical alignment; or along a path artwork on the same page from an offset. Text that does not fit the box or the path is overset: kept in full and not drawn, reported by art.text_layout.get and as a page export warning. Unchanged when the frame is the same; refused while the node is locked, for a node that is not text, and for a path that is not a path on the text's page.",
+        arguments: &[
+            arg(
+                "art_id",
+                ValueType::String,
+                Unit::None,
+                "The text's id (a UUID), as art.tree.list reports it.",
+            ),
+            arg(
+                "frame",
+                ValueType::Json {
+                    schema: "art.schema.json#/$defs/TextFrame",
+                },
+                Unit::None,
+                FRAME_SUMMARY,
+            ),
+        ],
+        result: ValueType::Boolean,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Unlocked],
+        cancellable: false,
+        undoable: true,
+        owner: "#851",
+        tests: FRAME_TESTS,
+        bindings: Bindings {
+            session: &["Session.set_text_frame"],
+            ffi: &["Engine.art_text_set_frame"],
+            cli: &["art set"],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "art.text_layout.get",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Inspect,
+        summary: "One text's layout by the label shaper: point, area or path text; whether it is overset (some of it not drawn because its box or path does not hold it, or its path is gone; the text is kept in full); the lines drawn with their baselines; how many lines and glyphs there are and how many are drawn; the box in its own space and on the page; the family requested and the one it is set in.",
+        arguments: &[arg(
+            "art_id",
+            ValueType::String,
+            Unit::None,
+            "The text's id (a UUID), as art.tree.list reports it.",
+        )],
+        result: ValueType::Json {
+            schema: "art.schema.json#/$defs/TextLayout",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#851",
+        tests: FRAME_TESTS,
+        bindings: Bindings {
+            session: &["Session.text_layout"],
+            ffi: &["Engine.art_text_layout_get"],
+            cli: &["art get"],
             native: &[],
         },
     },

@@ -451,7 +451,9 @@ impl Session {
         }
         let page = self.project.page(id).expect("checked above");
         Ok(ArtHits {
-            hits: hit_page_shaped(page, point_pt, tolerance_pt, shaped_local_bounds),
+            hits: hit_page_shaped(page, point_pt, tolerance_pt, |n| {
+                shaped_local_bounds(n, &page.items)
+            }),
         })
     }
 
@@ -569,7 +571,10 @@ impl Session {
         }
         let (_, ids) = self.selection(&art_ids)?;
         let origin = origin_pt.unwrap_or_else(|| {
-            let [x0, y0, x1, y1] = union(ids.iter().map(|id| shaped_page_bounds(self.node(*id))));
+            let [x0, y0, x1, y1] = union(
+                ids.iter()
+                    .map(|id| shaped_page_bounds(self.node(*id), self.page_items_of(*id))),
+            );
             [(x0 + x1) / 2.0, (y0 + y1) / 2.0]
         });
         let mut patches = Vec::with_capacity(ids.len());
@@ -580,7 +585,7 @@ impl Session {
                 .apply_to(node)
                 .map_err(|e| transform_refusal(&op, e))?;
             // A text's glyphs, scaled or turned, stay within the extent bound.
-            check_shaped_reach(&next, transform_path(&op))?;
+            check_shaped_reach(&next, self.page_items_of(*id), transform_path(&op))?;
             // A fitted map frame's resize keeps its scale in range (#850).
             self.check_frame_scale(&next)
                 .map_err(|e| transform_refusal(&op, e))?;
@@ -611,7 +616,7 @@ impl Session {
         let [top, right, bottom, left] = page.margins_pt;
         let bounds: Vec<[f64; 4]> = ids
             .iter()
-            .map(|id| shaped_page_bounds(self.node(*id)))
+            .map(|id| shaped_page_bounds(self.node(*id), self.page_items_of(*id)))
             .collect();
         let reference = match request.to {
             AlignTo::Selection => union(bounds.iter().copied()),
@@ -662,7 +667,7 @@ impl Session {
                 let next = patch
                     .apply_to(self.node(*id))
                     .map_err(|e| range("/edge", e.message))?;
-                check_shaped_reach(&next, "/edge")?;
+                check_shaped_reach(&next, self.page_items_of(*id), "/edge")?;
                 Ok((*id, patch))
             })
             .collect::<Result<Vec<_>, SessionError>>()?;

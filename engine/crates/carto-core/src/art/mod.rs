@@ -81,7 +81,7 @@ use uuid::Uuid;
 pub use appearance::{Appearance, Paint, Stroke};
 pub use frame::{FRAME_ROTATION_ISSUE, FrameScale, FrameView};
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
-pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign};
+pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign, TextFrame, VAlign};
 
 use crate::project::Project;
 
@@ -317,9 +317,10 @@ pub enum ArtKind {
         #[serde(default)]
         fill_rule: FillRule,
     },
-    /// Point text: `content` set in `font` at `anchor` on its first
-    /// baseline, `align` saying which end of each line is there ([`text`]).
-    /// Filled with the node's fill; no stroke.
+    /// Text: `content` set in `font` at `anchor` on its first baseline,
+    /// `align` saying which end of each line is there ([`text`]); or, by its
+    /// `frame` (#851), wrapped in a box whose corner is the anchor or set
+    /// along a path. Filled with the node's fill; no stroke.
     Text {
         content: String,
         font: FontSpec,
@@ -331,6 +332,9 @@ pub enum ArtKind {
         /// `[x, y]` in the node's own space.
         #[serde(default)]
         anchor: [f64; 2],
+        /// Point, area or path text (#851); point when absent.
+        #[serde(default, skip_serializing_if = "TextFrame::is_point")]
+        frame: TextFrame,
     },
     /// A map frame ([`frame`], #844): a `w` × `h` box spanning `(0, 0)–(w,
     /// h)` in the node's space that shows the project's layers as `view`
@@ -397,6 +401,15 @@ pub enum ArtField {
     Crs,
     /// A map frame's extent to fit (#850).
     FitExtent,
+    /// A text's frame as a whole (#851).
+    TextFrame,
+    /// An area text's box width, height and inset (#851).
+    TextFrameW,
+    TextFrameH,
+    TextFrameInset,
+    /// A path text's path and offset (#851).
+    TextFramePath,
+    TextFrameOffset,
 }
 
 impl ArtField {
@@ -404,10 +417,11 @@ impl ArtField {
     /// `"items"`, `"transform"`, `"corner_pt"`, `"stroke_width_pt"`,
     /// `"subpaths"`, `"svg_d"`, `"fill_rule"`, `"content"`, `"font"`, `"align"`,
     /// `"tracking_pt"`, `"anchor"`, `"stroke"`, `"center"`,
-    /// `"scale_denominator"`, `"rotation_deg"`, `"clip"`, `"crs"` or
-    /// `"fit_extent"`; a font's own
-    /// fields are the JSON pointer below `font`: `"font/family"`,
-    /// `"font/size_pt"`, `"font/weight"`.
+    /// `"scale_denominator"`, `"rotation_deg"`, `"clip"`, `"crs"`,
+    /// `"fit_extent"` or `"frame"`; a font's own fields are the JSON pointer
+    /// below `font`: `"font/family"`, `"font/size_pt"`, `"font/weight"`, a
+    /// text frame's below `frame`: `"frame/w"`, `"frame/h"`,
+    /// `"frame/inset"`, `"frame/path"`, `"frame/offset"`.
     pub const fn name(self) -> &'static str {
         match self {
             ArtField::Name => "name",
@@ -437,6 +451,12 @@ impl ArtField {
             ArtField::Clip => "clip",
             ArtField::Crs => "crs",
             ArtField::FitExtent => "fit_extent",
+            ArtField::TextFrame => "frame",
+            ArtField::TextFrameW => "frame/w",
+            ArtField::TextFrameH => "frame/h",
+            ArtField::TextFrameInset => "frame/inset",
+            ArtField::TextFramePath => "frame/path",
+            ArtField::TextFrameOffset => "frame/offset",
         }
     }
 }
@@ -693,15 +713,17 @@ impl ArtNode {
     /// `[min_x, min_y, max_x, max_y]` of the geometry on the page, through
     /// the node's transform: exact for every kind (a rectangle's mapped
     /// corners, a path's curve extremes after the transform), without the
-    /// stroke's width. A text's is its anchor's page position: its glyphs
-    /// take the shaper (`carto_render::art_text`).
+    /// stroke's width. A text's is its anchor's page position, an area
+    /// text's its box: its glyphs take the shaper (`carto_render::art_text`).
     pub fn page_bounds(&self) -> [f64; 4] {
         match &self.kind {
             ArtKind::Rect { w, h, .. } | ArtKind::Frame { w, h, .. } => {
                 transformed_box(&self.transform, [0.0, 0.0, *w, *h])
             }
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &self.transform),
-            ArtKind::Text { anchor, .. } => transformed_box(&self.transform, text::bounds(*anchor)),
+            ArtKind::Text { anchor, frame, .. } => {
+                transformed_box(&self.transform, text::bounds(*anchor, frame))
+            }
         }
     }
 }
@@ -759,8 +781,10 @@ impl ArtKind {
                 font,
                 tracking_pt,
                 anchor,
+                frame,
                 ..
-            } => text::validate(content, font, *tracking_pt, *anchor),
+            } => text::validate(content, font, *tracking_pt, *anchor)
+                .and_then(|()| text::validate_frame(frame)),
             ArtKind::Frame { w, h, view, .. } => frame::validate(*w, *h, view),
         }
     }
@@ -778,7 +802,7 @@ impl ArtKind {
         match self {
             ArtKind::Rect { w, h, .. } => rect::bounds(*w, *h),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &IDENTITY),
-            ArtKind::Text { anchor, .. } => text::bounds(*anchor),
+            ArtKind::Text { anchor, frame, .. } => text::bounds(*anchor, frame),
             ArtKind::Frame { w, h, .. } => rect::bounds(*w, *h),
         }
     }
@@ -803,7 +827,16 @@ impl ArtKind {
                 align,
                 tracking_pt,
                 anchor,
-            } => text::to_items(content, font, *align, *tracking_pt, *anchor, appearance),
+                frame,
+            } => text::to_items(
+                content,
+                font,
+                *align,
+                *tracking_pt,
+                *anchor,
+                frame,
+                appearance,
+            ),
             ArtKind::Frame { w, h, .. } => frame::to_items(*w, *h, appearance),
         }
     }

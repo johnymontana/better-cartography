@@ -360,6 +360,157 @@
       "recipe": "text_a4(): an A4 page with two point-text items (#845): the title 'Larkspur Range' in Georgia 48 pt anchored at (30, 25) mm, left-aligned, and a two-line caption centred at (105, 120) mm in Helvetica 18 pt mixing Latin with a decomposed A + U+030A, Greek with combining U+0313 U+0301 and Japanese",
       "sha256": "a9f4951cead4925cf7b9dafbf921ad7d9b64f036b957f74bae886931e60c7645"
     },
+    "page.text-frames-a4": {
+      "bytes": 5217,
+      "expected": {
+        "bleed_pt": 0.0,
+        "item_count": 5,
+        "items": [
+          {
+            "bounds_pt": [
+              85.0,
+              150.0,
+              505.0,
+              240.0
+            ],
+            "closed": [
+              false
+            ],
+            "kind": "path",
+            "name": "Arc",
+            "node_count": 2
+          },
+          {
+            "align": "center",
+            "anchor_pt": [
+              0.0,
+              0.0
+            ],
+            "codepoints": [
+              76,
+              97,
+              114,
+              107,
+              115,
+              112,
+              117,
+              114,
+              32,
+              82,
+              97,
+              110,
+              103,
+              101
+            ],
+            "family": "Georgia",
+            "frame": "on_path",
+            "kind": "text",
+            "lines": 1,
+            "name": "Curved title",
+            "offset": 220.0,
+            "on_path": "Arc",
+            "overset": false,
+            "size_pt": 36.0
+          },
+          {
+            "align": "left",
+            "anchor_pt": [
+              85.0,
+              300.0
+            ],
+            "box_pt": [
+              220.0,
+              200.0
+            ],
+            "family": "Helvetica",
+            "frame": "area",
+            "inset": 6.0,
+            "kind": "text",
+            "lines": 3,
+            "name": "Wrapped",
+            "overset": false,
+            "size_pt": 12.0,
+            "valign": "top"
+          },
+          {
+            "align": "left",
+            "anchor_pt": [
+              330.0,
+              300.0
+            ],
+            "box_pt": [
+              180.0,
+              24.0
+            ],
+            "family": "Helvetica",
+            "frame": "area",
+            "inset": 4.0,
+            "kind": "text",
+            "lines": 1,
+            "name": "Overset",
+            "overset": true,
+            "size_pt": 12.0,
+            "valign": "top"
+          },
+          {
+            "align": "right",
+            "anchor_pt": [
+              330.0,
+              360.0
+            ],
+            "box_pt": [
+              180.0,
+              40.0
+            ],
+            "codepoints": [
+              1512,
+              1499,
+              1505,
+              32,
+              1491,
+              1500,
+              1508,
+              1497,
+              1504,
+              1497,
+              1493,
+              1501
+            ],
+            "family": "Arial Hebrew",
+            "frame": "area",
+            "inset": 4.0,
+            "kind": "text",
+            "lines": 1,
+            "name": "Hebrew",
+            "overset": false,
+            "size_pt": 18.0,
+            "valign": "center"
+          }
+        ],
+        "margins_pt": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "outcome": "loads",
+        "size_mm": [
+          210,
+          297
+        ],
+        "size_pt": [
+          595.2755905511812,
+          841.8897637795277
+        ],
+        "tolerance": "text_position"
+      },
+      "inputs": [],
+      "kind": "page",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "pages/text-frames-a4.json",
+      "recipe": "text_frames_a4(): an A4 page with area and path text (#851): an open cubic arc path at (85, 120) pt; the title 'Larkspur Range' in Georgia 36 pt set centred 220 pt along it; a two-paragraph Helvetica 12 pt box 220 x 200 pt (inset 6) that wraps; a one-line-high 180 x 24 pt box whose sentence is overset; and a right-to-left Hebrew line, right-aligned and vertically centred in a 180 x 40 pt box",
+      "sha256": "d25438c8b39c2aa8a495f51e1729321696e6e7049f253eb9ea820326215c795f"
+    },
     "recipe.two-frame-a2": {
       "bytes": 2035,
       "expected": {

@@ -4,7 +4,7 @@
 //! argument that holds it without a change.
 use serde_json::{Value, json};
 
-use carto_core::art::{FontSpec, PageSize, TextAlign};
+use carto_core::art::{FontSpec, PageSize, TextAlign, TextFrame, VAlign};
 use carto_core::command::FontPatch;
 
 use crate::capabilities::conformance::{
@@ -53,6 +53,7 @@ fn spec(content: &str) -> TextSpec {
         tracking_pt: None,
         fill: None,
         index: None,
+        frame: None,
     }
 }
 
@@ -119,7 +120,8 @@ fn art_text_adapters_match_session_and_one_history_step() {
     let args = json!({"page_id": page, "at_pt": [100.0, 200.0], "content": MULTILINGUAL,
         "font": {"family": "Helvetica", "size_pt": 24.0, "weight": 700, "italic": true},
         "align": "center", "tracking_pt": 1.5, "name": "Places", "fill": "#336699",
-        "index": 0});
+        "index": 0, "frame": {"type": "area", "w": 300.0, "h": 120.0, "inset": 4.0,
+            "valign": "center"}});
     fn add(s: &mut Session) {
         let page = s.page_list()[0].id.to_string();
         s.add_text(
@@ -137,6 +139,12 @@ fn art_text_adapters_match_session_and_one_history_step() {
                 tracking_pt: Some(1.5),
                 fill: Some(Color::rgb(0x33, 0x66, 0x99)),
                 index: Some(0),
+                frame: Some(TextFrame::Area {
+                    w: 300.0,
+                    h: 120.0,
+                    inset: 4.0,
+                    valign: VAlign::Center,
+                }),
             },
         )
         .unwrap();
@@ -363,6 +371,216 @@ fn art_text_rows_refuse_bad_text_without_a_change() {
             diagnostic: None,
             reason_code: "prerequisite.unlocked".into(),
             scope: "art.text.set".into(),
+        }
+    );
+}
+
+/// #851: an arc path under the session's title, as (path id).
+fn arc(s: &mut Session, page: &str) -> String {
+    let id = s
+        .add_path(
+            page,
+            crate::PathSpec {
+                name: Some("Arc".into()),
+                subpaths: None,
+                svg_d: Some("M0 120 C150 0 270 0 420 120".into()),
+                at_pt: Some([85.0, 120.0]),
+                fill_rule: None,
+                fill: None,
+                stroke: Some(Color::rgb(0x88, 0x88, 0x88)),
+                stroke_width_pt: None,
+                index: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    s.take_change_events();
+    id
+}
+
+#[test]
+fn art_text_frame_rows_match_session_and_one_history_step() {
+    // A box too small for the title, then a path: each one step, matching
+    // the direct call, undone in one.
+    let (mut s, page, _) = session();
+    let path = arc(&mut s, &page);
+    let boxed = json!({"type": "area", "w": 120.0, "h": 20.0, "inset": 2.0, "valign": "top"});
+    let args = json!({"art_id": s.art_list(None).unwrap()[0].node.id.to_string(),
+        "frame": boxed});
+    assert_edit_matches(
+        &mut s,
+        "art.text.set_frame",
+        args.clone(),
+        |s| {
+            let art = s.art_list(None).unwrap()[0].node.id.to_string();
+            let frame = TextFrame::Area {
+                w: 120.0,
+                h: 20.0,
+                inset: 2.0,
+                valign: VAlign::Top,
+            };
+            assert!(s.set_text_frame(&art, frame).unwrap());
+        },
+        state,
+    );
+    let art = args["art_id"].as_str().unwrap().to_string();
+    // The layout row reports the overset box, as text_layout does.
+    let direct = result_json(&s.text_layout(&art).unwrap()).unwrap();
+    assert_eq!(direct["frame"], "area");
+    assert_eq!(direct["overset"], true, "{direct}");
+    s.take_change_events();
+    assert_inspect_matches(
+        &mut s,
+        "art.text_layout.get",
+        json!({"art_id": art}),
+        direct,
+    );
+    assert_reads_every_argument(&mut s, "art.text_layout.get", json!({"art_id": art}));
+    // The same frame again is unchanged; every argument is read.
+    let revision = s.revision();
+    assert_eq!(
+        invoke_approved(
+            &mut s,
+            InvokeRequest::new("art.text.set_frame", args.clone())
+        ),
+        Outcome::Unchanged { revision }
+    );
+    assert_reads_every_argument(&mut s, "art.text.set_frame", args);
+    assert_eq!(s.revision(), revision);
+    // A bigger box clears overset; along the path, the title fits.
+    for frame in [
+        json!({"type": "area", "w": 500.0, "h": 200.0}),
+        // The left-aligned 48 pt title starts 40 pt along the 470 pt arc.
+        json!({"type": "on_path", "path": path, "offset": 40.0}),
+    ] {
+        successful(invoke_approved(
+            &mut s,
+            InvokeRequest::new("art.text.set_frame", json!({"art_id": art, "frame": frame})),
+        ));
+        let layout = successful(invoke_approved(
+            &mut s,
+            InvokeRequest::new("art.text_layout.get", json!({"art_id": art})),
+        ));
+        assert_eq!(layout["overset"], false, "{frame}: {layout}");
+    }
+    assert_eq!(
+        s.text_layout(&art).unwrap().frame,
+        crate::LayoutFrame::OnPath
+    );
+}
+
+#[test]
+fn art_text_frame_rows_refuse_bad_frames_without_a_change() {
+    let (mut s, page, art) = session();
+    let rect = s
+        .add_rect(
+            &page,
+            crate::RectSpec {
+                name: None,
+                at_pt: [0.0, 0.0],
+                size_pt: [10.0, 10.0],
+                corner_pt: None,
+                fill: None,
+                stroke: None,
+                stroke_width_pt: None,
+                index: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let missing = "00000000-0000-0000-0000-000000000000";
+    let before = state(&s);
+    let revision = s.revision();
+    let frame = |f: Value| json!({"art_id": art, "frame": f});
+    for (operation, args, path, code) in [
+        (
+            "art.text.set_frame",
+            frame(json!({"type": "area", "w": 0.0, "h": 10.0})),
+            "/frame/w",
+            "range",
+        ),
+        (
+            "art.text.set_frame",
+            frame(json!({"type": "area", "w": 10.0, "h": 10.0, "inset": 5.0})),
+            "/frame/inset",
+            "range",
+        ),
+        (
+            "art.text.set_frame",
+            frame(json!({"type": "on_path", "path": missing})),
+            "/frame/path",
+            "missing_target",
+        ),
+        (
+            "art.text.set_frame",
+            frame(json!({"type": "on_path", "path": rect})),
+            "/frame/path",
+            "type",
+        ),
+        (
+            "art.text.set_frame",
+            frame(json!({"type": "on_path", "path": rect, "offset": 1e300})),
+            "/frame/offset",
+            "range",
+        ),
+        ("art.text.set_frame", frame(json!("area")), "/frame", "type"),
+        (
+            "art.text.set_frame",
+            json!({"art_id": rect, "frame": {"type": "point"}}),
+            "/art_id",
+            "type",
+        ),
+        (
+            "art.text.add",
+            json!({"page_id": page, "at_pt": [10.0, 10.0], "content": "T",
+                "font": {"family": "Georgia", "size_pt": 9.0},
+                "frame": {"type": "on_path", "path": missing}}),
+            "/frame/path",
+            "missing_target",
+        ),
+        (
+            "art.text_layout.get",
+            json!({"art_id": rect}),
+            "/art_id",
+            "type",
+        ),
+        (
+            "art.text_layout.get",
+            json!({"art_id": missing}),
+            "/art_id",
+            "missing_target",
+        ),
+    ] {
+        let outcome = invoke_approved(&mut s, InvokeRequest::new(operation, args.clone()));
+        let Outcome::ValidationError { errors } = &outcome else {
+            panic!("{operation} {args}: {}", outcome.to_json());
+        };
+        assert_eq!(
+            (errors[0].path.as_str(), errors[0].code.as_str()),
+            (path, code),
+            "{operation} {args}: {}",
+            errors[0].message
+        );
+    }
+    assert_eq!(state(&s), before, "nothing changed");
+    assert_eq!(s.revision(), revision);
+    s.set_art_locked(&art, true).unwrap();
+    assert_eq!(
+        invoke_approved(
+            &mut s,
+            InvokeRequest::new(
+                "art.text.set_frame",
+                json!({"art_id": art, "frame": {"type": "point"}})
+            )
+        ),
+        Outcome::Denied {
+            diagnostic: None,
+            reason_code: "prerequisite.unlocked".into(),
+            scope: "art.text.set_frame".into(),
         }
     );
 }

@@ -63,6 +63,12 @@
     },
     "extent_or_none": {
       "$ref": "#/$defs/ExtentOrNone"
+    },
+    "text_frame": {
+      "$ref": "#/$defs/TextFrame"
+    },
+    "text_layout": {
+      "$ref": "#/$defs/TextLayout"
     }
   },
   "required": [
@@ -85,7 +91,9 @@
     "frame_patch",
     "frame_record",
     "crs_or_none",
-    "extent_or_none"
+    "extent_or_none",
+    "text_frame",
+    "text_layout"
   ],
   "$defs": {
     "PageSpec": {
@@ -593,6 +601,17 @@
           },
           "minItems": 4,
           "maxItems": 4
+        },
+        "frame": {
+          "description": "A text's frame, replacing it: point, area or on a path (#851).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextFrame"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -796,6 +815,96 @@
         }
       ]
     },
+    "TextFrame": {
+      "description": "How a text is set (#851): at a point, wrapped in a box, or along a path\n(see the module documentation).",
+      "oneOf": [
+        {
+          "description": "Point text: lines break only at explicit line breaks.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "point"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Area text: wrapped in a `w` × `h` box whose top-left corner is the\nanchor, in points of the node's own space.",
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "inset": {
+              "description": "The space between the box's edges and its lines, on every side.",
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "valign": {
+              "$ref": "#/$defs/VAlign",
+              "default": "top"
+            },
+            "type": {
+              "type": "string",
+              "const": "area"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h"
+          ]
+        },
+        {
+          "description": "Path text: along the path artwork `path` on the same page, its\nanchor `offset` points from the path's start.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "offset": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "type": {
+              "type": "string",
+              "const": "on_path"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "path"
+          ]
+        }
+      ]
+    },
+    "VAlign": {
+      "description": "Where the lines of an area text sit in its box.",
+      "type": "string",
+      "enum": [
+        "top",
+        "center",
+        "bottom"
+      ]
+    },
+    "ArtId": {
+      "description": "An artwork node's stable identity, unique across every page.",
+      "type": "string",
+      "format": "uuid"
+    },
     "ArtRecord": {
       "description": "One artwork node and where it is, as `art.tree.list` and `art.node.get`\nreport it.",
       "type": "object",
@@ -882,11 +991,6 @@
         "appearance",
         "kind"
       ]
-    },
-    "ArtId": {
-      "description": "An artwork node's stable identity, unique across every page.",
-      "type": "string",
-      "format": "uuid"
     },
     "Appearance": {
       "description": "A node's fill and stroke; either may be absent.",
@@ -1015,7 +1119,7 @@
           ]
         },
         {
-          "description": "Point text: `content` set in `font` at `anchor` on its first\nbaseline, `align` saying which end of each line is there ([`text`]).\nFilled with the node's fill; no stroke.",
+          "description": "Text: `content` set in `font` at `anchor` on its first baseline,\n`align` saying which end of each line is there ([`text`]); or, by its\n`frame` (#851), wrapped in a box whose corner is the anchor or set\nalong a path. Filled with the node's fill; no stroke.",
           "type": "object",
           "properties": {
             "content": {
@@ -1047,6 +1151,10 @@
                 0.0,
                 0.0
               ]
+            },
+            "frame": {
+              "description": "Point, area or path text (#851); point when absent.",
+              "$ref": "#/$defs/TextFrame"
             },
             "type": {
               "type": "string",
@@ -1611,6 +1719,18 @@
           "format": "uint",
           "minimum": 0,
           "default": null
+        },
+        "frame": {
+          "description": "Area or path text (#851): a box whose top-left corner is `at_pt`,\nor a path artwork on the same page; point text when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextFrame"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -1730,15 +1850,53 @@
           "description": "Whether the text is set in another family than the one requested.",
           "type": "boolean"
         },
+        "frame": {
+          "description": "Point, area or path text (#851).",
+          "$ref": "#/$defs/LayoutFrame"
+        },
+        "overset": {
+          "description": "Whether some of the text is not drawn because its box or path does\nnot hold it, or its path is not on the page (#851). The text is kept\nin full either way. Point text is never overset.",
+          "type": "boolean"
+        },
         "lines": {
-          "description": "The lines, top to bottom; a blank line is an empty string.",
+          "description": "The lines that are drawn, top to bottom; a blank line is an empty\nstring. Overset lines of area text are left out.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/TextLine"
           }
         },
+        "line_count": {
+          "description": "How many lines the content is set in: with an area text's wrapping,\noverset lines included.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "visible_line_count": {
+          "description": "How many of them are drawn: all for point text, those in the box for\narea text, those with a glyph on the path for path text.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "glyph_count": {
+          "description": "How many glyphs the content is shaped into, and how many are drawn.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "visible_glyph_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "glyph_runs": {
+          "description": "The glyphs drawn, run by run, where the canvas, PNG and SVG draw\nthem (#851): what the frozen `text_position` tolerance compares.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GlyphRun"
+          }
+        },
         "local_bounds_pt": {
-          "description": "`[min_x, min_y, max_x, max_y]` of the glyphs' box in the node's own\nspace, in points; `None` when nothing is drawn.",
+          "description": "`[min_x, min_y, max_x, max_y]` in the node's own space, in points:\nthe glyphs' box for point and path text, the box itself for area\ntext; `None` when nothing is drawn (and for area text never).",
           "type": [
             "array",
             "null"
@@ -1780,7 +1938,23 @@
       "required": [
         "requested_family",
         "substituted",
-        "lines"
+        "frame",
+        "overset",
+        "lines",
+        "line_count",
+        "visible_line_count",
+        "glyph_count",
+        "visible_glyph_count",
+        "glyph_runs"
+      ]
+    },
+    "LayoutFrame": {
+      "description": "How a laid-out text is set: `point`, `area` or `on_path`, its\n`TextFrame`'s type.",
+      "type": "string",
+      "enum": [
+        "point",
+        "area",
+        "on_path"
       ]
     },
     "TextLine": {
@@ -1792,7 +1966,7 @@
           "type": "string"
         },
         "baseline_y_pt": {
-          "description": "The line's baseline in the node's own space, y down: the anchor's y\nfor the first line.",
+          "description": "The line's baseline, y down: in the node's own space for point and\narea text (the anchor's y for point text's first line); for path\ntext, how far below the path it is set.",
           "type": "number",
           "format": "double"
         }
@@ -1800,6 +1974,64 @@
       "required": [
         "text",
         "baseline_y_pt"
+      ]
+    },
+    "GlyphRun": {
+      "description": "Glyphs drawn in one face, in drawing order.",
+      "type": "object",
+      "properties": {
+        "family": {
+          "description": "The family of the face the glyphs are in (a fallback face's for\ncharacters the requested one lacks).",
+          "type": "string"
+        },
+        "size_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "glyphs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlacedGlyph"
+          }
+        }
+      },
+      "required": [
+        "family",
+        "size_pt",
+        "glyphs"
+      ]
+    },
+    "PlacedGlyph": {
+      "description": "One glyph as drawn, on the page.",
+      "type": "object",
+      "properties": {
+        "glyph_id": {
+          "description": "The glyph's id in its run's face.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "origin_pt": {
+          "description": "Its origin (on its baseline, at its start) on the page, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "angle_deg": {
+          "description": "The angle of its baseline on the page, in degrees, clockwise (y\ndown): 0 for straight text in an unturned node.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "glyph_id",
+        "origin_pt",
+        "angle_deg"
       ]
     },
     "FrameSpec": {
