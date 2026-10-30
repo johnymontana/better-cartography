@@ -240,7 +240,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.set_art"],
             ffi: &["Engine.art_set"],
             cli: &["art set"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.setFrameBox"],
         },
     },
     Capability {

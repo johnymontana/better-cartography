@@ -42,6 +42,10 @@ const TESTS: &[&str] = &[
     "art_frame_adapters_match_session_and_one_history_step",
     "art_frame_rows_refuse_rotation_and_bad_values_without_a_change",
     "art_frame_set_takes_a_crs_and_fit_extent_and_null_clears_them",
+    "art_frame_add_without_a_box_or_view_takes_the_defaults",
+    "a_frame_without_a_view_takes_the_map_view_once_in_a_projected_crs",
+    "a_frame_without_a_view_fits_a_geographic_view_and_explicit_values_win",
+    "a_frame_is_added_without_a_box_or_view_from_the_cli",
 ];
 
 pub(super) const ROWS: &[Capability] = &[
@@ -50,7 +54,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Put a map frame on a page: a box that shows the project's layers in the project CRS (art.frame.set gives it a CRS of its own or a fit-to-extent scale) at its own centre and fixed scale, clipped to the box, its fill under the map and its stroke (the neatline) over it. Labels and strokes keep their point sizes at any export DPI. The project's map view is unchanged. A non-zero rotation is unavailable until #895.",
+        summary: "Put a map frame on a page: a box that shows the project's layers in the project CRS (art.frame.set gives it a CRS of its own or a fit-to-extent scale) at its own centre and fixed scale, clipped to the box, its fill under the map and its stroke (the neatline) over it. Labels and strokes keep their point sizes at any export DPI. Without a box it fills the page's margin box; without a centre or scale it shows the map view's centre at a round scale that fits the view's extent (#847). The project's map view is unchanged. A non-zero rotation is unavailable until #895.",
         arguments: &[
             arg(
                 "page_id",
@@ -58,24 +62,32 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::None,
                 "The page's id (a UUID), as page.tree.list reports it.",
             ),
-            arg(
+            opt(
                 "at_pt",
                 ValueType::Array {
                     of: &ValueType::Number,
                 },
                 Unit::Points,
-                "[x, y] of the frame's top-left corner from the trim box's top-left, y down.",
+                "[x, y] of the frame's top-left corner from the trim box's top-left, y down; the page's margin box's top-left when omitted.",
             ),
-            arg(
+            opt(
                 "size_pt",
                 ValueType::Array {
                     of: &ValueType::Number,
                 },
                 Unit::Points,
-                "[width, height] of the frame's box, each more than 0 and at most 57600.",
+                "[width, height] of the frame's box, each more than 0 and at most 57600; the page's margin box when omitted.",
             ),
-            CENTER,
-            SCALE,
+            Parameter {
+                required: false,
+                doc: "[x, y] in the project CRS of the map point at the frame's centre; the map view's centre when omitted (read once, at creation; the view is never changed).",
+                ..CENTER
+            },
+            Parameter {
+                required: false,
+                doc: "The N of the frame's fixed scale 1 : N, 1 to 1e10; nominal, in CRS units (ADR 0015). When omitted, the smallest round scale (1, 2, 2.5 or 5 × 10^n) at which the map view's whole extent fits the box.",
+                ..SCALE
+            },
             ROTATION,
             CLIP,
             opt(
@@ -123,7 +135,10 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.add_frame"],
             ffi: &["Engine.art_add_frame"],
             cli: &["art add frame"],
-            native: &[],
+            native: &[
+                "LayoutWorkspaceModel.addMapFrame",
+                "MapWindowController.addMapFrame",
+            ],
         },
     },
     Capability {
@@ -152,7 +167,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.frame_get"],
             ffi: &["Engine.art_frame_get"],
             cli: &["art get"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.frameRecord", "LayoutFrameInspector"],
         },
     },
     Capability {
@@ -210,7 +225,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.set_frame"],
             ffi: &["Engine.art_frame_set"],
             cli: &["art set"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.setFrame", "LayoutFrameInspector"],
         },
     },
 ];

@@ -47,6 +47,8 @@ enum LayoutWorkspacePreference {
         let enabled = isEnabled(defaults)
         for item in menu.items {
             if item.action == #selector(MapWindowController.toggleLayout(_:)) { item.isHidden = !enabled }
+            // #847: the Layout menu goes with the workspace.
+            if item.submenu?.title == "Layout" { item.isHidden = !enabled }
             updateMenu(item.submenu, defaults: defaults)
         }
     }

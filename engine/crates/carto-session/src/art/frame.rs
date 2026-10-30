@@ -8,11 +8,18 @@
 //! A frame's map is in the frame CRS: its own `view.crs` (#850), or the
 //! project CRS when it has none. Its scale policy is a fixed scale or an
 //! extent fitted to the box (#850, `carto_core::art::frame::resolve`), and
-//! it is placed by ADR 0015's frame view equation. A frame never reads or
-//! writes the project's map view: two frames on a page and the map window
-//! are independent. Turning a frame, by its view's rotation or by a
-//! transform that turns its box, is #895's and refused as `unavailable`,
-//! naming it.
+//! it is placed by ADR 0015's frame view equation. A frame never writes the
+//! project's map view, and after it is added never reads it: two frames on
+//! a page and the map window are independent. Turning a frame, by its
+//! view's rotation or by a transform that turns its box, is #895's and
+//! refused as `unavailable`, naming it.
+//!
+//! A new frame without a box or a view (#847) takes defaults, once, at
+//! creation: the page's margin box, and the project's map view's centre at
+//! the smallest round scale (1, 2, 2.5 or 5 × 10ⁿ) at which the whole view
+//! extent fits that box. This is the one read of `project.view` by a frame,
+//! a deviation from #844's "never reads": the view is read, never written,
+//! and the frame keeps its own centre and scale from then on.
 //!
 //! A new frame CRS is checked as [`Session::set_crs`] checks the project's
 //! (GDAL, then DuckDB's `ST_Transform`), and refused at `/crs` with nothing
@@ -46,9 +53,10 @@ where
 }
 
 /// A new map frame: where its top-left corner goes on the page, its size,
-/// the map point at its centre and its scale, and optionally its name,
-/// rotation (0 only, until #895), clip, fill, stroke (its neatline) and
-/// position among the page's items.
+/// the map point at its centre and its scale, each with a default (#847,
+/// see the module documentation), and optionally its name, rotation (0
+/// only, until #895), clip, fill, stroke (its neatline) and position among
+/// the page's items.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FrameSpec {
@@ -56,14 +64,21 @@ pub struct FrameSpec {
     #[serde(default)]
     pub name: Option<String>,
     /// `[x, y]` of the top-left corner from the trim box's top-left, y
-    /// down, in points.
-    pub at_pt: [f64; 2],
-    /// `[w, h]` of the frame's box, in points.
-    pub size_pt: [f64; 2],
-    /// `[x, y]` in the project CRS of the map point at the box's centre.
-    pub center: [f64; 2],
-    /// The N of 1 : N, nominal (in CRS units, ADR 0015).
-    pub scale_denominator: f64,
+    /// down, in points; the margin box's top-left when absent.
+    #[serde(default)]
+    pub at_pt: Option<[f64; 2]>,
+    /// `[w, h]` of the frame's box, in points; the margin box's size when
+    /// absent.
+    #[serde(default)]
+    pub size_pt: Option<[f64; 2]>,
+    /// `[x, y]` in the project CRS of the map point at the box's centre;
+    /// the map view's centre when absent.
+    #[serde(default)]
+    pub center: Option<[f64; 2]>,
+    /// The N of 1 : N, nominal (in CRS units, ADR 0015); when absent, the
+    /// smallest round scale at which the map view's extent fits the box.
+    #[serde(default)]
+    pub scale_denominator: Option<f64>,
     /// Degrees; only 0 until #895, which any other value names.
     #[serde(default)]
     pub rotation_deg: Option<f64>,
@@ -159,6 +174,40 @@ pub struct FrameRecord {
     pub fit_extent: Option<[f64; 4]>,
 }
 
+/// The smallest "round" scale denominator, 1, 2, 2.5 or 5 × 10ⁿ, that is
+/// at least `s`, within [`core_frame::MIN_FRAME_SCALE`] to
+/// [`core_frame::MAX_FRAME_SCALE`].
+fn round_scale_up(s: f64) -> f64 {
+    let (min, max) = (core_frame::MIN_FRAME_SCALE, core_frame::MAX_FRAME_SCALE);
+    if !s.is_finite() || s >= max {
+        return max;
+    }
+    if s <= min {
+        return min;
+    }
+    let mut decade = 10f64.powi(s.log10().floor() as i32);
+    loop {
+        for step in [1.0, 2.0, 2.5, 5.0] {
+            let candidate = step * decade;
+            // A hair of tolerance so an exact round scale stays itself.
+            if candidate >= s * (1.0 - 1e-12) {
+                return candidate.min(max);
+            }
+        }
+        decade *= 10.0;
+    }
+}
+
+/// The scale at which a `w` × `h` point box shows all of `extent` (`[width,
+/// height]` in CRS units), rounded up by [`round_scale_up`]; a geographic
+/// CRS counts `degrees_per_unit` as ADR 0015's frame view equation does.
+fn fitting_scale(extent: [f64; 2], w: f64, h: f64, degrees_per_unit: Option<f64>) -> f64 {
+    // units_per_point is linear in the scale: the units per point at 1:1.
+    let per_unit_scale = core_frame::units_per_point(1.0, degrees_per_unit);
+    let needed = (extent[0] / w).max(extent[1] / h) / per_unit_scale;
+    round_scale_up(needed)
+}
+
 fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
     SessionError::Validation(vec![ValidationProblem {
         path: path.into(),
@@ -211,6 +260,36 @@ impl Session {
     /// [`add_frame`](Self::add_frame)'s checks and command.
     fn prepare_add_frame(&self, page_id: &str, spec: FrameSpec) -> Result<AddArt, SessionError> {
         let page = self.existing_page(page_id)?;
+        // The margin box; page validation keeps it non-empty, and the trim
+        // box stands in should that ever not hold.
+        let (margin_at, margin_size) = {
+            let p = self
+                .project
+                .page(page)
+                .ok_or_else(|| SessionError::PageNotFound(page_id.to_string()))?;
+            let [top, right, bottom, left] = p.margins_pt;
+            let [pw, ph] = p.size_pt;
+            let (w, h) = (pw - left - right, ph - top - bottom);
+            if w > 0.0 && h > 0.0 {
+                ([left, top], [w, h])
+            } else {
+                ([0.0, 0.0], [pw, ph])
+            }
+        };
+        let at_pt = spec.at_pt.unwrap_or(margin_at);
+        let size_pt = spec.size_pt.unwrap_or(margin_size);
+        // Read once, at creation (#847); the frame keeps its own view after.
+        let view = self.project.view.extent;
+        let center = spec.center.unwrap_or_else(|| view.center());
+        let scale_denominator = match spec.scale_denominator {
+            Some(s) => s,
+            None => {
+                let crs = self.project.crs.to_auth_string();
+                let degrees = carto_data::geographic_degrees_per_unit(&crs);
+                let [w, h] = size_pt;
+                fitting_scale([view.width(), view.height()], w, h, degrees)
+            }
+        };
         let name = match spec.name.as_deref().map(str::trim) {
             Some(name) => name.to_string(),
             None => {
@@ -230,7 +309,7 @@ impl Session {
                 "a stroke width needs a stroke colour",
             ));
         }
-        let [w, h] = spec.size_pt;
+        let [w, h] = size_pt;
         let mut node = ArtNode::new(
             name,
             ArtKind::Frame {
@@ -238,12 +317,12 @@ impl Session {
                 h,
                 view: FrameView {
                     rotation_deg: spec.rotation_deg.unwrap_or(0.0),
-                    ..FrameView::fixed(spec.center, spec.scale_denominator)
+                    ..FrameView::fixed(center, scale_denominator)
                 },
                 clip: spec.clip.unwrap_or(true),
             },
         );
-        let [x, y] = spec.at_pt;
+        let [x, y] = at_pt;
         let mut transform = IDENTITY;
         (transform[4], transform[5]) = (x, y);
         node.transform = transform;
@@ -436,10 +515,10 @@ mod tests {
     pub(crate) fn adr_frame(scale: f64) -> FrameSpec {
         FrameSpec {
             name: None,
-            at_pt: [20.0 * PT_PER_MM, 20.0 * PT_PER_MM],
-            size_pt: [288.0, 216.0],
-            center: [652_049.037, 5_207_105.327],
-            scale_denominator: scale,
+            at_pt: Some([20.0 * PT_PER_MM, 20.0 * PT_PER_MM]),
+            size_pt: Some([288.0, 216.0]),
+            center: Some([652_049.037, 5_207_105.327]),
+            scale_denominator: Some(scale),
             rotation_deg: None,
             clip: None,
             fill: None,
@@ -539,7 +618,7 @@ mod tests {
         let view = s.view_extent();
         let near = s.add_frame(&page, adr_frame(25_000.0)).unwrap();
         let mut far_spec = adr_frame(250_000.0);
-        far_spec.at_pt = [20.0 * PT_PER_MM, 120.0 * PT_PER_MM];
+        far_spec.at_pt = Some([20.0 * PT_PER_MM, 120.0 * PT_PER_MM]);
         let far = s.add_frame(&page, far_spec).unwrap();
         assert_eq!(far.node.name, "Map 2");
         let (near_id, far_id) = (near.node.id.to_string(), far.node.id.to_string());
@@ -621,28 +700,28 @@ mod tests {
         for (spec, path) in [
             (
                 FrameSpec {
-                    scale_denominator: 0.0,
+                    scale_denominator: Some(0.0),
                     ..adr_frame(1.0)
                 },
                 "/scale_denominator",
             ),
             (
                 FrameSpec {
-                    size_pt: [0.0, 10.0],
+                    size_pt: Some([0.0, 10.0]),
                     ..adr_frame(1e4)
                 },
                 "/size_pt",
             ),
             (
                 FrameSpec {
-                    center: [f64::NAN, 0.0],
+                    center: Some([f64::NAN, 0.0]),
                     ..adr_frame(1e4)
                 },
                 "/center",
             ),
             (
                 FrameSpec {
-                    at_pt: [1e9, 0.0],
+                    at_pt: Some([1e9, 0.0]),
                     ..adr_frame(1e4)
                 },
                 "/at_pt",
@@ -738,8 +817,8 @@ mod tests {
             .to_string();
         for (at_mm, scale) in [([20.0, 20.0], 10_000_000.0), ([20.0, 120.0], 40_000_000.0)] {
             let spec = FrameSpec {
-                at_pt: at_mm.map(|v| v * PT_PER_MM),
-                center: [1_224_514.399, 5_942_074.072],
+                at_pt: Some(at_mm.map(|v| v * PT_PER_MM)),
+                center: Some([1_224_514.399, 5_942_074.072]),
                 fill: Some(Color::WHITE),
                 ..adr_frame(scale)
             };
@@ -1043,7 +1122,7 @@ mod tests {
             .add_frame(
                 &page2,
                 FrameSpec {
-                    center: [1e9, 1e9],
+                    center: Some([1e9, 1e9]),
                     ..adr_frame(25_000.0)
                 },
             )
@@ -1068,7 +1147,7 @@ mod tests {
         );
         assert_eq!(
             frame_view(&s, &id).2,
-            FrameView::fixed(adr_frame(1.0).center, 25_000.0)
+            FrameView::fixed(adr_frame(1.0).center.unwrap(), 25_000.0)
         );
     }
 
@@ -1106,7 +1185,11 @@ mod tests {
         );
         let (_, _, view) = frame_view(&s, &id);
         assert_eq!(view.crs, Some(Crs::Epsg { code: 3035 }));
-        assert_eq!(view.center, adr_frame(1.0).center, "not reprojected");
+        assert_eq!(
+            view.center,
+            adr_frame(1.0).center.unwrap(),
+            "not reprojected"
+        );
     }
 
     /// #850 with #846: a resize refits a fitted frame (its scale follows
@@ -1122,7 +1205,7 @@ mod tests {
             .id
             .to_string();
         let mut spec = adr_frame(25_000.0);
-        spec.at_pt = [56.0, 400.0];
+        spec.at_pt = Some([56.0, 400.0]);
         let fitted = s.add_frame(&page, spec).unwrap().node.id.to_string();
         let fit = [646_000.0, 5_204_000.0, 658_000.0, 5_210_000.0];
         s.set_frame(
@@ -1173,6 +1256,196 @@ mod tests {
         ));
         assert_eq!((p.path.as_str(), p.code.as_str()), ("/fit_extent", "range"));
         assert_eq!(s.project_json().unwrap(), before);
+    }
+
+    /// A spec with no box and no view (#847's Layout ▸ Add Map Frame).
+    fn defaults_only() -> FrameSpec {
+        FrameSpec {
+            name: None,
+            at_pt: None,
+            size_pt: None,
+            center: None,
+            scale_denominator: None,
+            rotation_deg: None,
+            clip: None,
+            fill: None,
+            stroke: None,
+            stroke_width_pt: None,
+            index: None,
+        }
+    }
+
+    fn project_view(s: &Session) -> String {
+        let project: serde_json::Value = serde_json::from_str(&s.project_json().unwrap()).unwrap();
+        project["view"].to_string()
+    }
+
+    fn new_frame_view(s: &Session, id: &str) -> (FrameView, f64, f64) {
+        let ArtKind::Frame { view, w, h, .. } = s.art_get(id).unwrap().node.kind else {
+            panic!()
+        };
+        (view, w, h)
+    }
+
+    #[test]
+    fn round_scales_are_one_two_two_and_a_half_or_five_times_a_power_of_ten() {
+        for (s, round) in [
+            (0.3, 1.0),
+            (1.0, 1.0),
+            (1.1, 2.0),
+            (2.1, 2.5),
+            (3.0, 5.0),
+            (6.0, 10.0),
+            (24_000.0, 25_000.0),
+            (25_000.0, 25_000.0),
+            (25_000.1, 50_000.0),
+            (180_000.0, 200_000.0),
+            (7.3e8, 1e9),
+            (1e11, 1e10),
+            (f64::INFINITY, 1e10),
+        ] {
+            assert_eq!(round_scale_up(s), round, "{s}");
+        }
+    }
+
+    /// #847: a frame without a box fills the page's margin box; without a
+    /// centre or scale it shows the map view's centre at the smallest round
+    /// scale that fits the whole view extent in the box. `project.view` is
+    /// read, never written: it is byte-identical after the add and its
+    /// undo, and a later frame edit does not follow or move it.
+    #[test]
+    fn a_frame_without_a_view_takes_the_map_view_once_in_a_projected_crs() {
+        let (mut s, _) = session();
+        let page = s
+            .add_page(PageSpec {
+                name: None,
+                size_pt: PageSize::A4.size_pt(false),
+                margins_pt: Some([36.0, 30.0, 40.0, 20.0]),
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap()
+            .id
+            .to_string();
+        // 20 × 12 km around the ADR's centre.
+        let [cx, cy] = [652_049.037, 5_207_105.327];
+        s.set_view_extent(carto_core::Bbox::new(
+            cx - 10_000.0,
+            cy - 6_000.0,
+            cx + 10_000.0,
+            cy + 6_000.0,
+        ))
+        .unwrap();
+        let view = project_view(&s);
+        let record = s.add_frame(&page, defaults_only()).unwrap();
+        assert_eq!(project_view(&s), view, "project.view, byte for byte");
+        let id = record.node.id.to_string();
+        let (v, w, h) = new_frame_view(&s, &id);
+        let [pw, ph] = PageSize::A4.size_pt(false);
+        assert_eq!((w, h), (pw - 50.0, ph - 76.0), "the margin box");
+        assert_eq!(record.bounds_pt, [20.0, 36.0, pw - 30.0, ph - 40.0]);
+        assert_eq!(v.center, [cx, cy]);
+        // 20 km over 545.28 pt is 36.68 m/pt, 1 : 104 000 nominal: the
+        // next round scale is 1 : 200 000.
+        assert_eq!(v.scale_denominator, 200_000.0);
+        let shown = s.frame_get(&id).unwrap().extent;
+        assert!(shown[0] <= cx - 10_000.0 && shown[2] >= cx + 10_000.0);
+        assert!(shown[1] <= cy - 6_000.0 && shown[3] >= cy + 6_000.0);
+        // The next round scale down (1 : 100 000) would not fit it.
+        let tighter = core_frame::units_per_point(100_000.0, None) * w;
+        assert!(tighter < 20_000.0);
+        // Later edits are the frame's own: the map view is not followed.
+        assert!(
+            s.set_frame(
+                &id,
+                FramePatch {
+                    scale_denominator: Some(25_000.0),
+                    ..FramePatch::default()
+                }
+            )
+            .unwrap()
+        );
+        s.set_view_extent(carto_core::Bbox::new(0.0, 0.0, 1000.0, 1000.0))
+            .unwrap();
+        assert_eq!(new_frame_view(&s, &id).0.center, [cx, cy]);
+        s.undo().unwrap();
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert!(s.art_list(None).unwrap().is_empty());
+        assert_eq!(project_view(&s), view);
+    }
+
+    /// The same in EPSG:4326, whose units are degrees: the fit counts the
+    /// degrees per point of ADR 0015's equation; and an explicit centre or
+    /// scale is still honoured on its own.
+    #[test]
+    fn a_frame_without_a_view_fits_a_geographic_view_and_explicit_values_win() {
+        let mut s = Session::new("Frames");
+        s.set_crs("EPSG:4326").unwrap();
+        let page = s
+            .add_page(PageSpec {
+                name: None,
+                size_pt: PageSize::A4.size_pt(true),
+                margins_pt: Some([28.0; 4]),
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap()
+            .id
+            .to_string();
+        s.set_view_extent(carto_core::Bbox::new(5.0, 45.0, 17.0, 49.0))
+            .unwrap();
+        let view = project_view(&s);
+        let id = s
+            .add_frame(&page, defaults_only())
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let (v, w, h) = new_frame_view(&s, &id);
+        assert_eq!(v.center, [11.0, 47.0]);
+        let degrees = carto_data::geographic_degrees_per_unit("EPSG:4326");
+        assert_eq!(degrees, Some(1.0));
+        let fits = |scale: f64| {
+            let m = core_frame::units_per_point(scale, degrees);
+            w * m >= 12.0 - 1e-9 && h * m >= 4.0 - 1e-9
+        };
+        // 12° over 785.89 pt: 1 : 4.8 M nominal, so 1 : 5 M.
+        assert_eq!(v.scale_denominator, 5_000_000.0);
+        assert!(fits(5_000_000.0) && !fits(2_500_000.0));
+        let got = s.frame_get(&id).unwrap();
+        assert_eq!(got.crs, "EPSG:4326");
+        assert!(got.extent[0] <= 5.0 && got.extent[2] >= 17.0, "{got:?}");
+        assert_eq!(project_view(&s), view);
+
+        // An explicit centre keeps the fitted scale; an explicit scale the
+        // view's centre; both, the spec's.
+        let at = |spec: FrameSpec, s: &mut Session| {
+            let id = s.add_frame(&page, spec).unwrap().node.id.to_string();
+            new_frame_view(s, &id).0
+        };
+        let v = at(
+            FrameSpec {
+                center: Some([10.0, 46.0]),
+                ..defaults_only()
+            },
+            &mut s,
+        );
+        assert_eq!((v.center, v.scale_denominator), ([10.0, 46.0], 5_000_000.0));
+        let v = at(
+            FrameSpec {
+                scale_denominator: Some(25_000.0),
+                ..defaults_only()
+            },
+            &mut s,
+        );
+        assert_eq!((v.center, v.scale_denominator), ([11.0, 47.0], 25_000.0));
+        let v = at(adr_frame(25_000.0), &mut s);
+        assert_eq!(
+            (v.center, v.scale_denominator),
+            ([652_049.037, 5_207_105.327], 25_000.0)
+        );
+        assert_eq!(project_view(&s), view);
     }
 
     #[test]

@@ -1803,7 +1803,7 @@
       ]
     },
     "FrameSpec": {
-      "description": "A new map frame: where its top-left corner goes on the page, its size,\nthe map point at its centre and its scale, and optionally its name,\nrotation (0 only, until #895), clip, fill, stroke (its neatline) and\nposition among the page's items.",
+      "description": "A new map frame: where its top-left corner goes on the page, its size,\nthe map point at its centre and its scale, each with a default (#847,\nsee the module documentation), and optionally its name, rotation (0\nonly, until #895), clip, fill, stroke (its neatline) and position among\nthe page's items.",
       "type": "object",
       "properties": {
         "name": {
@@ -1815,39 +1815,55 @@
           "default": null
         },
         "at_pt": {
-          "description": "`[x, y]` of the top-left corner from the trim box's top-left, y\ndown, in points.",
-          "type": "array",
+          "description": "`[x, y]` of the top-left corner from the trim box's top-left, y\ndown, in points; the margin box's top-left when absent.",
+          "type": [
+            "array",
+            "null"
+          ],
           "items": {
             "type": "number",
             "format": "double"
           },
           "minItems": 2,
-          "maxItems": 2
+          "maxItems": 2,
+          "default": null
         },
         "size_pt": {
-          "description": "`[w, h]` of the frame's box, in points.",
-          "type": "array",
+          "description": "`[w, h]` of the frame's box, in points; the margin box's size when\nabsent.",
+          "type": [
+            "array",
+            "null"
+          ],
           "items": {
             "type": "number",
             "format": "double"
           },
           "minItems": 2,
-          "maxItems": 2
+          "maxItems": 2,
+          "default": null
         },
         "center": {
-          "description": "`[x, y]` in the project CRS of the map point at the box's centre.",
-          "type": "array",
+          "description": "`[x, y]` in the project CRS of the map point at the box's centre;\nthe map view's centre when absent.",
+          "type": [
+            "array",
+            "null"
+          ],
           "items": {
             "type": "number",
             "format": "double"
           },
           "minItems": 2,
-          "maxItems": 2
+          "maxItems": 2,
+          "default": null
         },
         "scale_denominator": {
-          "description": "The N of 1 : N, nominal (in CRS units, ADR 0015).",
-          "type": "number",
-          "format": "double"
+          "description": "The N of 1 : N, nominal (in CRS units, ADR 0015); when absent, the\nsmallest round scale at which the map view's extent fits the box.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
         },
         "rotation_deg": {
           "description": "Degrees; only 0 until #895, which any other value names.",
@@ -1910,13 +1926,7 @@
           "default": null
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "at_pt",
-        "size_pt",
-        "center",
-        "scale_denominator"
-      ]
+      "additionalProperties": false
     },
     "FramePatch": {
       "description": "A change to a frame's view; absent fields are unchanged. Its size,\nposition, fill and neatline are `art.node.set`'s.\n\n`fit_extent` makes the frame fit that extent (#850) and is not given\nwith `center` or `scale_denominator`; a `scale_denominator` makes it a\nfixed scale again, at the fit's centre unless `center` says, and\n`\"fit_extent\": null` does too at the stored scale. A new `crs` without a\nnew `center` or `fit_extent` keeps the same place in view (see the\nmodule documentation); `\"crs\": null` goes back to the project CRS.",

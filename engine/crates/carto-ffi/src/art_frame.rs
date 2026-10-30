@@ -13,8 +13,10 @@ fn failed(e: serde_json::Error) -> EngineError {
 #[uniffi::export]
 impl Engine {
     /// Put a map frame from a `FrameSpec` JSON object on a page, as one
-    /// undo step; its `ArtRecord` as JSON. The map view is unchanged; a
-    /// non-zero rotation is refused, naming #895.
+    /// undo step; its `ArtRecord` as JSON. `{}` takes the defaults (#847):
+    /// the page's margin box, the map view's centre and a round scale that
+    /// fits the view. The map view is unchanged; a non-zero rotation is
+    /// refused, naming #895.
     pub fn art_add_frame(&self, page_id: String, spec_json: String) -> Result<String, EngineError> {
         let spec: FrameSpec = serde_json::from_str(&spec_json).map_err(failed)?;
         let record = self.with(|s| s.add_frame(&page_id, spec))?;
@@ -96,9 +98,19 @@ mod tests {
         );
         assert!(
             engine
-                .art_add_frame(page_id, json!({}).to_string())
+                .art_add_frame(page_id.clone(), json!({"zoom": 2}).to_string())
                 .is_err()
         );
         assert_eq!(engine.art_get(art).unwrap(), before);
+        // An empty spec takes the defaults (#847) and leaves the view.
+        let view = engine.view_extent();
+        let defaulted: Value = serde_json::from_str(
+            &engine
+                .art_add_frame(page_id, json!({}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(defaulted["node"]["kind"]["type"], "frame");
+        assert_eq!(engine.view_extent(), view);
     }
 }

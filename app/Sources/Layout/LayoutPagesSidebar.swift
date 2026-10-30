@@ -18,6 +18,8 @@ struct LayoutPagesSidebar: View {
                         row(page).tag(page.id)
                     }
                 }
+                // #847: the selected page's items; a row selects its item.
+                if model.selectedPage != nil { LayoutItemsSection(model: model) }
             }
             .listStyle(.sidebar)
             .accessibilityLabel("Pages")
@@ -42,6 +44,11 @@ struct LayoutPagesSidebar: View {
                     .help("Remove the selected page and its artwork")
                     .accessibilityLabel("Remove Page")
                 Spacer()
+                // #847: Layout ▸ Add Map Frame.
+                Button { model.addMapFrame() } label: { Label("Map Frame", systemImage: "map") }
+                    .disabled(model.selectedPage == nil)
+                    .help("Add a map frame of the current map view to the page's margin box")
+                    .accessibilityLabel("Add Map Frame")
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             LayoutFooter()

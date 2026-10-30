@@ -30,6 +30,10 @@ struct LayoutPageInspector: View {
                     }
                     LabeledContent("Stored as", value: "physical points")
                 }
+                // #847: one selected map frame shows its box and contents.
+                if let item = model.selectedFrameItem, let frame = model.frameRecord(item.id) {
+                    LayoutFrameInspector(model: model, frame: frame)
+                }
                 if let message = model.errorMessage {
                     Section {
                         Label(message, systemImage: "exclamationmark.triangle")
@@ -37,9 +41,13 @@ struct LayoutPageInspector: View {
                             .accessibilityLabel("Refused: \(message)")
                     }
                 }
-                Section {
-                    Text("Items on this page are added and edited in a later build.")
-                        .font(.callout).foregroundStyle(.secondary)
+                if model.selectedFrameItem == nil {
+                    Section {
+                        Text(model.selection.isEmpty
+                             ? "Select a map frame on the page or in Items on This Page to set its centre and scale."
+                             : "Move and resize the selection on the page; a map frame's centre and scale are set here when it is selected alone.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                 }
             } else if let message = model.pageListError {
                 Section {

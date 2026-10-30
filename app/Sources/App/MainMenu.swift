@@ -11,6 +11,7 @@ enum MainMenu {
         menu.addItem(editMenu())
         menu.addItem(viewMenu())
         menu.addItem(mapMenu())
+        menu.addItem(layoutMenu())
         menu.addItem(windowMenu())
         menu.addItem(helpMenu())
         LayoutWorkspacePreference.updateMenu(menu)
@@ -145,6 +146,15 @@ enum MainMenu {
         m.addItem(withTitle: "Stop Assistant", action: #selector(MapWindowController.stopAssistant(_:)), keyEquivalent: ".")
         m.addItem(withTitle: "Conversation History…", action: #selector(MapDocument.manageConversationHistory(_:)), keyEquivalent: "")
         return item("Map", m)
+    }
+
+    /// Layout (#847): page artwork commands, hidden with View › Layout
+    /// (`LayoutWorkspacePreference.updateMenu`) and enabled on a page.
+    @MainActor
+    private static func layoutMenu() -> NSMenuItem {
+        let m = NSMenu(title: "Layout")
+        m.addItem(withTitle: "Add Map Frame", action: #selector(MapWindowController.addMapFrame(_:)), keyEquivalent: "")
+        return item("Layout", m)
     }
 
     @MainActor
