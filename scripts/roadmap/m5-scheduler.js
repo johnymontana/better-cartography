@@ -9,7 +9,9 @@ export const meta = {
 
 // args: { repoDir, repo, today, triage, schedule: [{number,id,title,round,lane,buildsApp,deps,parents,pointers,done}],
 //         appSlots (default 2), totalSlots (default 3), maxRound (optional), pollMinutes (default 8),
-//         fablePlan: [numbers], diskFloorGb (default 30) }
+//         fablePlan: [numbers], diskFloorGb (default 30), loadCeiling (default 24), memFloorPct (default 12),
+//         controlFile (default <repoDir>/.claude/plans/m5-control.json: {totalSlots, appSlots, paused},
+//         read every tick so the slot counts can change without a restart) }
 const MAIN = args.repoDir
 const REPO = args.repo
 const APP_SLOTS = args.appSlots || 2
@@ -18,6 +20,10 @@ const MAX_ROUND = args.maxRound || 999
 const POLL_MIN = args.pollMinutes || 8
 const FABLE_PLAN = args.fablePlan || []
 const DISK_FLOOR = args.diskFloorGb || 30
+const LOAD_CEILING = args.loadCeiling || 24      // 5-minute load average; 16 cores
+const MEM_FLOOR = args.memFloorPct || 12         // free memory, percent
+const CONTROL = args.controlFile || `${MAIN}/.claude/plans/m5-control.json`
+const WORKTREES = `${MAIN}/.claude/worktrees`   // may be a symlink to a larger volume
 const ROUND_SCRIPT = `${MAIN}/scripts/roadmap/m4-round.js`
 
 const STATE_SCHEMA = {
@@ -26,9 +32,12 @@ const STATE_SCHEMA = {
     merged: { type: 'array', items: { type: 'integer' } },
     inFlightPrs: { type: 'array', items: { type: 'object', properties: { issue: { type: 'integer' }, pr: { type: 'integer' }, state: { type: 'string' } }, required: ['issue', 'pr', 'state'] } },
     freeGb: { type: 'number' },
+    load5: { type: 'number' },
+    memFreePct: { type: 'number' },
+    control: { type: 'object', properties: { totalSlots: { type: 'integer' }, appSlots: { type: 'integer' }, paused: { type: 'boolean' } } },
     notes: { type: 'string' },
   },
-  required: ['merged', 'inFlightPrs', 'freeGb'],
+  required: ['merged', 'inFlightPrs', 'freeGb', 'load5', 'memFreePct'],
 }
 const HINTS_SCHEMA = { type: 'object', properties: { hints: { type: 'string' }, slug: { type: 'string' } }, required: ['hints', 'slug'] }
 
@@ -36,7 +45,7 @@ function statePrompt(numbers) {
   return `Report the merge state of these GitHub issues of ${REPO} and the free disk on this Mac. Do not modify anything.
 Issues: ${numbers.join(', ')}.
 For each: run 'gh issue view N --repo ${REPO} --json state,closedAt' and, if open, 'gh pr list --repo ${REPO} --search "Closes #N in:body" --state all --json number,state,mergedAt,labels,mergeable --limit 5' (also try --head issue-N-); an issue is MERGED when it is closed OR a PR that closes it has state MERGED. List every open PR that references one of these issues under inFlightPrs with its state: 'OPEN' normally, 'CI_FAILED' when it carries the ci-failed label, 'CONFLICT' when gh reports mergeable CONFLICTING.
-Free disk: 'df -g / | tail -1 | awk "{print \\$4}"' (gigabytes). Return merged (the issue numbers that are merged), inFlightPrs, freeGb, and a one-line notes.`
+Free disk on the volume that holds the worktrees: 'df -g ${WORKTREES} | tail -1 | awk "{print \\$4}"' (gigabytes). Load: 'sysctl -n vm.loadavg' (the second number is load5). Free memory: 'memory_pressure -Q | grep -o "[0-9]*%" | tr -d %' (memFreePct). Control file: 'cat ${CONTROL}' if it exists (JSON with totalSlots, appSlots, paused; return it as control, or omit control when the file is absent or invalid). Return merged (the issue numbers that are merged), inFlightPrs, freeGb, load5, memFreePct, control and a one-line notes.`
 }
 
 function hintsPrompt(slice, mergedDeps) {
@@ -71,9 +80,15 @@ for (const n of (args.inFlightNow || [])) {
 }
 
 function ready(s) { return !done.has(s.number) && !inFlight.has(s.number) && s.deps.every(d => done.has(d) || !byNumber.has(d) && d < 837) }
+// How many open slices a slice transitively unblocks: the most blocking ready slice launches first,
+// so the wide middle of the graph opens as early as possible. Round order breaks ties.
+const dependents = new Map()
+for (const s of schedule) for (const d of s.deps) { if (!dependents.has(d)) dependents.set(d, []); dependents.get(d).push(s.number) }
+function blocks(n, seen = new Set()) { for (const c of dependents.get(n) || []) if (!seen.has(c)) { seen.add(c); blocks(c, seen) } return seen.size }
+let totalSlots = TOTAL_SLOTS, appSlots = APP_SLOTS, paused = false
 function slots() {
   const app = [...inFlight.values()].filter(f => f.buildsApp).length
-  return { total: TOTAL_SLOTS - inFlight.size, app: APP_SLOTS - app }
+  return { total: totalSlots - inFlight.size, app: appSlots - app }
 }
 
 async function launch(slice) {
@@ -113,7 +128,7 @@ while (done.size < schedule.length) {
     if (f && f.repairing) continue
     const slice = byNumber.get(p.issue)
     log(`#${p.issue}: PR #${p.pr} is ${p.state}; launching a repair (rebase, gates, push, clear label)`)
-    const repair = agent(`Repair pull request #${p.pr} (issue #${p.issue} "${slice.title}") of ${REPO}, which the merge queue labelled ci-failed (${p.state === 'CONFLICT' ? 'it does not merge cleanly into main' : 'its CI run failed'}). Work in a temporary worktree: 'cd ${MAIN} && git fetch origin && git worktree add -B repair-${p.issue} ${WORKTREES}/repair-${p.issue} origin/$(gh pr view ${p.pr} --repo ${REPO} --json headRefName -q .headRefName) && cd ${WORKTREES}/repair-${p.issue}'. Never touch the main checkout except to read. 'git rebase origin/main', resolving conflicts by keeping both sides whole and regenerating schemas/*.json with 'cargo run -p carto-core --example schemas' and 'cargo run -p carto-session --example capabilities' (never hand-merge them). If CI failed, read the run: 'gh run list --repo ${REPO} --branch <branch> --limit 3 --json databaseId,conclusion' then 'gh run view <id> --repo ${REPO} --json jobs' and the ::error annotations ('gh api repos/${REPO}/check-runs/<jobId>/annotations'), and fix the cause with a test. Seed the cache first ('python3 scripts/worktree-cache.py seed "$PWD"'; cold is acceptable) and copy testdata/natural-earth from ${MAIN} if absent; 'df -h /' first and stop with 'blocked: disk' under ${DISK_FLOOR} GB. Gates from engine/: cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; cargo nextest run --workspace --retries 1; schemas and capabilities --check; and from the root 'make bindings && make app' (BUILD SUCCEEDED) and 'make app-test' if app/ or carto-ffi changed on either side. Then 'git push --force-with-lease origin HEAD:<branch>', post a PR comment naming the conflicts/cause and what you did, and 'gh pr edit ${p.pr} --repo ${REPO} --remove-label ci-failed' (leave approved). Finally 'cd ${MAIN} && git worktree remove --force ${WORKTREES}/repair-${p.issue}'. Return the new head SHA and the gate results, or 'blocked: <reason>'.`, { label: `repair:#${p.issue}`, phase: 'Slices', model: 'opus' })
+    const repair = agent(`Repair pull request #${p.pr} (issue #${p.issue} "${slice.title}") of ${REPO}, which the merge queue labelled ci-failed (${p.state === 'CONFLICT' ? 'it does not merge cleanly into main' : 'its CI run failed'}). Work in a temporary worktree: 'cd ${MAIN} && git fetch origin && git worktree add -B repair-${p.issue} ${WORKTREES}/repair-${p.issue} origin/$(gh pr view ${p.pr} --repo ${REPO} --json headRefName -q .headRefName) && cd ${WORKTREES}/repair-${p.issue}'. Never touch the main checkout except to read. 'git rebase origin/main', resolving conflicts by keeping both sides whole and regenerating schemas/*.json with 'cargo run -p carto-core --example schemas' and 'cargo run -p carto-session --example capabilities' (never hand-merge them). If CI failed, read the run: 'gh run list --repo ${REPO} --branch <branch> --limit 3 --json databaseId,conclusion' then 'gh run view <id> --repo ${REPO} --json jobs' and the ::error annotations ('gh api repos/${REPO}/check-runs/<jobId>/annotations'), and fix the cause with a test. Seed the cache first ('python3 scripts/worktree-cache.py seed "$PWD"'; cold is acceptable) and copy testdata/natural-earth from ${MAIN} if absent; 'df -h .' first (the worktrees volume) and stop with 'blocked: disk' under ${DISK_FLOOR} GB. Gates from engine/: cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; cargo nextest run --workspace --retries 1; schemas and capabilities --check; and from the root 'make bindings && make app' (BUILD SUCCEEDED) and 'make app-test' if app/ or carto-ffi changed on either side. Then 'git push --force-with-lease origin HEAD:<branch>', post a PR comment naming the conflicts/cause and what you did, and 'gh pr edit ${p.pr} --repo ${REPO} --remove-label ci-failed' (leave approved). Finally 'cd ${MAIN} && git worktree remove --force ${WORKTREES}/repair-${p.issue}'. Return the new head SHA and the gate results, or 'blocked: <reason>'.`, { label: `repair:#${p.issue}`, phase: 'Slices', model: 'opus' })
     if (f) { f.repairing = true; f.repair = repair } else inFlight.set(p.issue, { slice, promise: repair.then(r => ({ slice, result: { approved: true, pr: p.pr, repaired: String(r).slice(0, 200) } })), buildsApp: slice.buildsApp, settled: false, external: false, repairing: true })
     repair.then(() => { const g = inFlight.get(p.issue); if (g) g.repairing = false })
   }
@@ -129,21 +144,37 @@ while (done.size < schedule.length) {
     results.push(r); inFlight.delete(n)
     log(`#${n} finished its loop (${r.error ? 'error: ' + r.error.slice(0, 120) : (r.result && r.result.approved ? 'approved, awaiting merge' : 'not approved or external')}); slot freed`)
   }
-  // 3. launch ready slices into free slots, in round order, respecting the disk floor
+  // 3. launch ready slices into free slots, most blocking first, respecting the disk, load and
+  //    memory floors and the control file (slot counts and pause can change between ticks).
+  if (state && state.control) {
+    const c = state.control
+    if (Number.isInteger(c.totalSlots) && c.totalSlots > 0 && c.totalSlots !== totalSlots) { log(`control: totalSlots ${totalSlots} -> ${c.totalSlots}`); totalSlots = c.totalSlots }
+    if (Number.isInteger(c.appSlots) && c.appSlots > 0 && c.appSlots !== appSlots) { log(`control: appSlots ${appSlots} -> ${c.appSlots}`); appSlots = c.appSlots }
+    if (typeof c.paused === 'boolean' && c.paused !== paused) { log(`control: paused ${paused} -> ${c.paused}`); paused = c.paused }
+  }
   const free = slots()
   const freeGb = state ? state.freeGb : 0
-  if (freeGb < DISK_FLOOR) log(`disk ${freeGb} GB is under the ${DISK_FLOOR} GB floor; launching nothing this tick`)
+  const load5 = state ? state.load5 : 0
+  const memFree = state ? state.memFreePct : 100
+  const hold = !state ? 'no state this tick'
+    : paused ? 'paused by the control file'
+    : freeGb < DISK_FLOOR ? `disk ${freeGb} GB is under the ${DISK_FLOOR} GB floor`
+    : load5 > LOAD_CEILING ? `load5 ${load5} is above the ${LOAD_CEILING} ceiling`
+    : memFree < MEM_FLOOR ? `free memory ${memFree}% is under the ${MEM_FLOOR}% floor`
+    : null
+  if (hold) log(`${hold}; launching nothing this tick (in flight: ${inFlight.size}/${totalSlots})`)
   else {
-    const candidates = schedule.filter(ready).sort((a, b) => a.round - b.round || a.number - b.number)
+    const candidates = schedule.filter(ready).sort((a, b) => blocks(b.number) - blocks(a.number) || a.round - b.round || a.number - b.number)
     let total = free.total, app = free.app
     for (const s of candidates) {
       if (total <= 0) break
       if (s.buildsApp && app <= 0) continue
       await launch(s); total--; if (s.buildsApp) app--
     }
+    log(`tick ${tick}: in flight ${inFlight.size}/${totalSlots} (app ${[...inFlight.values()].filter(f => f.buildsApp).length}/${appSlots}); disk ${freeGb} GB, load5 ${load5}, mem free ${memFree}%; ready ${schedule.filter(ready).length}`)
   }
   if (done.size >= schedule.length) break
-  if (inFlight.size === 0 && schedule.filter(ready).length === 0) {
+  if (inFlight.size === 0 && schedule.filter(ready).length === 0 && !paused) {
     const blocked = schedule.filter(s => !done.has(s.number)).map(s => `#${s.number} waits for ${s.deps.filter(d => !done.has(d)).map(d => '#' + d).join(',')}`)
     log(`nothing in flight and nothing ready; waiting on merges or human steps: ${blocked.slice(0, 6).join('; ')}`)
   }
