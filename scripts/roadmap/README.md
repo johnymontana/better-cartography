@@ -103,3 +103,18 @@ table (number, round, lane, deps) generated from the slicing plan; `done` is ref
 from GitHub every tick. Pass `inFlightNow` for slices whose loops are already running
 outside the scheduler, and `maxRound` to stop early. Measured in round 2: serial rounds
 land about 0.46 slices/hour; pipelining is expected to land about 0.85.
+
+Since 2026-10-30 the worktrees and the build-cache snapshot live on an external 2 TB volume
+(`.claude/worktrees` and `.claude/cache` are symlinks to `/Volumes/Samsung2T/better-cartography/`),
+so disk no longer bounds parallelism; CPU and memory do. Each tick the scheduler measures free
+space on the worktrees volume (`diskFloorGb`, default 30), the 5-minute load average
+(`loadCeiling`, default 24 on 16 cores) and free memory (`memFloorPct`, default 12) and launches
+nothing while any is out of bounds. Ready slices launch most-blocking first (the number of open
+slices a slice transitively unblocks), then by round. A control file
+(`controlFile`, default `.claude/plans/m5-control.json`, `{"totalSlots": 8, "appSlots": 4,
+"paused": false}`) is read every tick, so the slot counts can be raised or lowered and launches
+paused without restarting the workflow; the `totalSlots`/`appSlots` arguments are the initial
+values, and removing the file keeps the last values read rather than restoring them. A missing
+load or memory probe never holds launches or loses a tick. At most `maxLaunchesPerTick`
+(default 2) slices start per tick, so the load average can catch up after the slot count is
+raised. Implementers measure free disk with `df -h .` from their worktree, not `df -h /`.
