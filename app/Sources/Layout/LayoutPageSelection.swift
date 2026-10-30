@@ -18,6 +18,9 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
     let transform: [Double]
     /// `[min_x, min_y, max_x, max_y]`.
     let boundsPt: [Double]
+    /// The node's kind (`node.kind.type`), for the Items on This Page list
+    /// and the frame inspector (#847).
+    var kind: LayoutArtKind = .other
 
     /// What a click, the marquee and Select All may take: shown and not
     /// locked (the engine's hit test skips the same nodes).
@@ -29,12 +32,13 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey { case index, node, boundsPt = "bounds_pt" }
-    private enum NodeKeys: String, CodingKey { case id, name, visible, locked, transform }
+    private enum NodeKeys: String, CodingKey { case id, name, visible, locked, transform, kind }
+    private enum KindKeys: String, CodingKey { case type }
 
     init(id: String, name: String, visible: Bool = true, locked: Bool = false, index: Int = 0,
-         transform: [Double] = [1, 0, 0, 1, 0, 0], boundsPt: [Double]) {
+         transform: [Double] = [1, 0, 0, 1, 0, 0], boundsPt: [Double], kind: LayoutArtKind = .other) {
         self.id = id; self.name = name; self.visible = visible; self.locked = locked
-        self.index = index; self.transform = transform; self.boundsPt = boundsPt
+        self.index = index; self.transform = transform; self.boundsPt = boundsPt; self.kind = kind
     }
 
     init(from decoder: any Decoder) throws {
@@ -47,6 +51,8 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
         transform = try node.decode([Double].self, forKey: .transform)
         index = try record.decode(Int.self, forKey: .index)
         boundsPt = try record.decode([Double].self, forKey: .boundsPt)
+        let type = try? node.nestedContainer(keyedBy: KindKeys.self, forKey: .kind).decode(String.self, forKey: .type)
+        kind = type.flatMap(LayoutArtKind.init(rawValue:)) ?? .other
     }
 
     /// The engine's JSON array of records; empty when it cannot be read.
@@ -288,5 +294,34 @@ struct LayoutDrag: Equatable, Sendable {
         guard case .marquee = kind, isActive else { return nil }
         return CGRect(x: min(start.x, current.x), y: min(start.y, current.y),
                       width: abs(current.x - start.x), height: abs(current.y - start.y))
+    }
+}
+
+/// An artwork node's kind as the engine names it (`ArtKind`'s `type`), with
+/// the symbol the Items on This Page list shows (#847, board 19).
+enum LayoutArtKind: String, Sendable {
+    case rect, path, text, frame
+    /// A kind this build does not know yet (a later engine's).
+    case other
+
+    var symbol: String {
+        switch self {
+        case .rect: "rectangle"
+        case .path: "scribble"
+        case .text: "textformat"
+        case .frame: "map"
+        case .other: "square.dashed"
+        }
+    }
+
+    /// "map frame", for VoiceOver.
+    var noun: String {
+        switch self {
+        case .rect: "rectangle"
+        case .path: "path"
+        case .text: "text"
+        case .frame: "map frame"
+        case .other: "item"
+        }
     }
 }

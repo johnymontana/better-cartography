@@ -541,6 +541,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(stopAssistant(_:)) { return inspector?.document.chatModel.canStop == true }
         if item.action == #selector(applyAssistantProposal(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.canApply == true }
         if item.action == #selector(toggleAssistantComparison(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.hasComparison == true && inspector?.document.proposalModel.isBusy == false }
+        if item.action == #selector(addMapFrame(_:)) { return canAddMapFrame }
         let tabs: [Selector: MapInspectorTab] = [#selector(showStyle(_:)): .style, #selector(showData(_:)): .data,
             #selector(showHistory(_:)): .history, #selector(showAssistant(_:)): .assistant]
         if let tab = item.action.flatMap({ tabs[$0] }) { item.state = inspector?.selectedTab == tab ? .on : .off }

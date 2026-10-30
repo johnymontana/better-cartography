@@ -1,0 +1,268 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+
+/// Map frames on the Layout page (#847, board 19): Add Map Frame, the frame
+/// the inspector shows, and its edits. Every value comes from the engine:
+/// a new frame's box, centre and page-fitting scale are `Session::add_frame`'s
+/// defaults (`Engine.art_add_frame` with no box or view), the inspector reads
+/// `Engine.art_frame_get`, the view goes through `Engine.art_frame_set`
+/// (`art.frame.set`) and the box through `Engine.art_set` (`art.node.set`).
+/// Each accepted edit is one undo step; an unchanged value is none. The
+/// project's map view is never read or written here.
+extension LayoutWorkspaceModel {
+    /// Layout ▸ Add Map Frame and the sidebar's Map Frame button: a frame on
+    /// the selected page's margin box showing the map view's centre at the
+    /// smallest round scale that fits the view (the engine computes both),
+    /// as one undo step; the new frame is selected. `nil` without a page or
+    /// when the engine refused it (`errorMessage` says why).
+    @discardableResult
+    func addMapFrame() -> String? {
+        guard let page = selectedPage else { return nil }
+        var added: String?
+        let changed = document.performEngineEdit("Add Map Frame", onError: { [weak self] in self?.fail($0) }) { engine in
+            let json = try engine.artAddFrame(pageId: page.id, specJson: "{}")
+            added = (try? JSONDecoder().decode(LayoutArtItem.self, from: Data(json.utf8)))?.id
+            return true
+        }
+        guard changed else { return nil }
+        clearError()
+        if let added { selectItems([added]) }
+        return added
+    }
+
+    /// The Items on This Page list: select these items, as a click on the
+    /// page does (the document's selection, pushed to the engine as host
+    /// context).
+    func selectItems(_ ids: [String]) {
+        if ids != document.state.selectedArtIDs { document.state.selectedArtIDs = ids }
+    }
+
+    /// The one selected item when it is a map frame; `nil` otherwise.
+    var selectedFrameItem: LayoutArtItem? {
+        let items = selection.items
+        guard items.count == 1, let item = items.first, item.kind == .frame else { return nil }
+        return item
+    }
+
+    /// `Engine.art_frame_get` for `artID`, read again on each page change.
+    func frameRecord(_ artID: String) -> LayoutFrameRecord? {
+        let key = "\(artID)#\(document.state.pageGeneration)"
+        if let cached = cachedFrame, cached.key == key { return cached.record }
+        let record = (try? document.engine.artFrameGet(artId: artID)).flatMap(LayoutFrameRecord.decode)
+        cachedFrame = (key, record)
+        return record
+    }
+
+    /// Change the frame's view (`art.frame.set`) as one undo step named
+    /// `actionName`. `true` when the engine accepted it, changed or not
+    /// (unchanged is no step); `false` when it refused it, with
+    /// `errorMessage` saying why.
+    @discardableResult
+    func setFrame(_ artID: String, _ patch: LayoutFramePatch, actionName: String) -> Bool {
+        guard let json = patch.jsonText else { return true }
+        return engineEdit(actionName) { try $0.artFrameSet(artId: artID, patchJson: json) }
+    }
+
+    /// Move or resize the frame's box (`art.node.set`'s `transform` and
+    /// `size_pt`; a frame's transform is a translation only), as one undo
+    /// step named `actionName`; `true` when accepted, changed or not.
+    @discardableResult
+    func setFrameBox(_ artID: String, _ patch: LayoutFrameBoxPatch, actionName: String) -> Bool {
+        guard let json = patch.jsonText else { return true }
+        return engineEdit(actionName) { try $0.artSet(artId: artID, patchJson: json) }
+    }
+
+    // MARK: Typed values (the inspector's fields)
+
+    /// The Scale field: "25000", "25 000", "25,000" or "1:25 000" sets the
+    /// frame's scale to 1 : 25 000 ("Change Frame Scale"). `false` when it
+    /// is not a number (`errorMessage` says so) or the engine refused it.
+    @discardableResult
+    func commitFrameScale(_ artID: String, text: String) -> Bool {
+        guard let n = LayoutFrameRecord.parseScale(text) else {
+            refuse("“\(text)” is not a scale: type the N of 1 : N, like 25000 or 25 000.")
+            return false
+        }
+        return setFrame(artID, .scale(n), actionName: "Change Frame Scale")
+    }
+
+    /// The Centre X or Y field (CRS units): the other coordinate is kept
+    /// ("Change Frame Centre").
+    @discardableResult
+    func commitFrameCenter(_ artID: String, axis: Int, text: String) -> Bool {
+        guard let frame = frameRecord(artID), frame.center.count == 2, (0...1).contains(axis) else { return false }
+        guard let v = LayoutFrameRecord.parseCoordinate(text) else {
+            refuse("“\(text)” is not a map coordinate: type a number in \(frame.crs) units.")
+            return false
+        }
+        var center = frame.center
+        center[axis] = v
+        return setFrame(artID, .center(center), actionName: "Change Frame Centre")
+    }
+
+    private func engineEdit(_ actionName: String, _ edit: (Engine) throws -> Bool) -> Bool {
+        var refused = false
+        document.performEngineEdit(actionName, onError: { [weak self] error in
+            refused = true; self?.fail(error)
+        }, edit)
+        if !refused { clearError() }
+        return !refused
+    }
+}
+
+/// A map frame as `Engine.art_frame_get` reports it (`FrameRecord`,
+/// `schemas/art.schema.json`): its box on the page, its view (centre in CRS
+/// units and the N of 1 : N), clip and rotation, and the CRS its map is
+/// drawn in (the project's, until #850).
+struct LayoutFrameRecord: Decodable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let locked: Bool
+    /// `[a, b, c, d, e, f]`; a frame's is a translation: `e`, `f` are its
+    /// top-left corner on the page.
+    let transform: [Double]
+    let width: Double
+    let height: Double
+    let center: [Double]
+    let scaleDenominator: Double
+    let rotationDeg: Double
+    let clip: Bool
+    let crs: String
+    /// `[min_x, min_y, max_x, max_y]` in `crs` of the map the box shows.
+    let extent: [Double]
+
+    var x: Double { transform.count == 6 ? transform[4] : 0 }
+    var y: Double { transform.count == 6 ? transform[5] : 0 }
+
+    private enum CodingKeys: String, CodingKey { case node, crs, extent }
+    private enum NodeKeys: String, CodingKey { case id, name, locked, transform, kind }
+    private enum KindKeys: String, CodingKey { case w, h, view, clip }
+    private enum ViewKeys: String, CodingKey {
+        case center, scaleDenominator = "scale_denominator", rotationDeg = "rotation_deg"
+    }
+
+    init(from decoder: any Decoder) throws {
+        let record = try decoder.container(keyedBy: CodingKeys.self)
+        let node = try record.nestedContainer(keyedBy: NodeKeys.self, forKey: .node)
+        let kind = try node.nestedContainer(keyedBy: KindKeys.self, forKey: .kind)
+        let view = try kind.nestedContainer(keyedBy: ViewKeys.self, forKey: .view)
+        id = try node.decode(String.self, forKey: .id)
+        name = try node.decode(String.self, forKey: .name)
+        locked = try node.decode(Bool.self, forKey: .locked)
+        transform = try node.decode([Double].self, forKey: .transform)
+        width = try kind.decode(Double.self, forKey: .w)
+        height = try kind.decode(Double.self, forKey: .h)
+        clip = try kind.decodeIfPresent(Bool.self, forKey: .clip) ?? true
+        center = try view.decode([Double].self, forKey: .center)
+        scaleDenominator = try view.decode(Double.self, forKey: .scaleDenominator)
+        rotationDeg = try view.decodeIfPresent(Double.self, forKey: .rotationDeg) ?? 0
+        crs = try record.decode(String.self, forKey: .crs)
+        extent = try record.decode([Double].self, forKey: .extent)
+    }
+
+    static func decode(_ json: String) -> LayoutFrameRecord? {
+        try? JSONDecoder().decode(LayoutFrameRecord.self, from: Data(json.utf8))
+    }
+
+    /// "1 : 25 000", grouped by thin spaces as board 19's list shows it.
+    static func scaleText(_ denominator: Double) -> String {
+        "1 : " + formatDenominator(denominator)
+    }
+
+    /// `25000` as "25 000" (digits grouped in threes by spaces); a
+    /// fractional N keeps up to three decimals.
+    static func formatDenominator(_ n: Double) -> String {
+        let text = formatCoordinate(n, places: 3)
+        let parts = text.split(separator: ".", maxSplits: 1)
+        var whole = String(parts.first ?? "0")
+        let negative = whole.hasPrefix("-")
+        if negative { whole.removeFirst() }
+        var grouped = ""
+        for (i, c) in whole.enumerated() {
+            if i > 0, (whole.count - i) % 3 == 0 { grouped.append(" ") }
+            grouped.append(c)
+        }
+        if negative { grouped = "-" + grouped }
+        return parts.count == 2 ? grouped + "." + parts[1] : grouped
+    }
+
+    /// A typed scale: "25000", "25 000", "25,000", "1:25000" or
+    /// "1 : 25 000"; `nil` when it is not a positive finite number.
+    static func parseScale(_ text: String) -> Double? {
+        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let colon = t.firstIndex(of: ":") {
+            let lead = t[..<colon].trimmingCharacters(in: .whitespaces)
+            guard lead == "1" else { return nil }
+            t = String(t[t.index(after: colon)...])
+        }
+        let digits = t.filter { !" ,\u{00A0}\u{202F}_'".contains($0) }
+        guard !digits.isEmpty, digits.allSatisfy({ $0.isNumber || $0 == "." }),
+              let n = Double(digits), n.isFinite, n > 0 else { return nil }
+        return n
+    }
+
+    /// A typed CRS coordinate: a finite number, "." decimals; spaces and
+    /// thin spaces between digit groups are ignored.
+    static func parseCoordinate(_ text: String) -> Double? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .filter { !" \u{00A0}\u{202F}".contains($0) }
+        guard let v = Double(t), v.isFinite else { return nil }
+        return v
+    }
+
+    /// A CRS coordinate to `places` decimals of its unit (six: a
+    /// millionth of a degree is 0.1 m), without trailing zeros.
+    static func formatCoordinate(_ v: Double, places: Int = 6) -> String {
+        var text = String(format: "%.\(places)f", v)
+        if text.contains(".") {
+            while text.hasSuffix("0") { text.removeLast() }
+            if text.hasSuffix(".") { text.removeLast() }
+        }
+        return text == "-0" ? "0" : text
+    }
+}
+
+/// A change to a frame's view (`FramePatch`): absent fields are unchanged.
+struct LayoutFramePatch: Equatable, Sendable {
+    var center: [Double]?
+    var scaleDenominator: Double?
+    var clip: Bool?
+
+    static func scale(_ n: Double) -> LayoutFramePatch { LayoutFramePatch(scaleDenominator: n) }
+    static func center(_ c: [Double]) -> LayoutFramePatch { LayoutFramePatch(center: c) }
+    static func clip(_ on: Bool) -> LayoutFramePatch { LayoutFramePatch(clip: on) }
+
+    /// The `FramePatch` JSON, or `nil` when it changes nothing.
+    var jsonText: String? {
+        var object: [String: Any] = [:]
+        if let center { object["center"] = center }
+        if let scaleDenominator { object["scale_denominator"] = scaleDenominator }
+        if let clip { object["clip"] = clip }
+        guard !object.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+}
+
+/// A change to a frame's box through `art.node.set` (`ArtPatch`): its
+/// top-left corner as a translation (`transform` `[1, 0, 0, 1, x, y]`) or
+/// its `size_pt`. Never a scale: a frame's transform is rigid (ADR 0015).
+struct LayoutFrameBoxPatch: Equatable, Sendable {
+    var origin: [Double]?
+    var size: [Double]?
+
+    static func x(_ x: Double, of f: LayoutFrameRecord) -> LayoutFrameBoxPatch { .init(origin: [x, f.y]) }
+    static func y(_ y: Double, of f: LayoutFrameRecord) -> LayoutFrameBoxPatch { .init(origin: [f.x, y]) }
+    static func width(_ w: Double, of f: LayoutFrameRecord) -> LayoutFrameBoxPatch { .init(size: [w, f.height]) }
+    static func height(_ h: Double, of f: LayoutFrameRecord) -> LayoutFrameBoxPatch { .init(size: [f.width, h]) }
+
+    var jsonText: String? {
+        var object: [String: Any] = [:]
+        if let origin, origin.count == 2 { object["transform"] = [1, 0, 0, 1, origin[0], origin[1]] }
+        if let size, size.count == 2 { object["size_pt"] = size }
+        guard !object.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+}

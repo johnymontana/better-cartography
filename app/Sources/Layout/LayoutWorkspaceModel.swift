@@ -34,6 +34,9 @@ final class LayoutWorkspaceModel {
     /// The selected page's artwork records, read once per page change
     /// (#849, `LayoutWorkspaceModel+Selection`).
     @ObservationIgnored var cachedItems: (key: String, items: [LayoutArtItem])?
+    /// The selected frame's `FrameRecord`, read once per page change
+    /// (#847, `LayoutWorkspaceModel+Frame`).
+    @ObservationIgnored var cachedFrame: (key: String, record: LayoutFrameRecord?)?
     /// The pointer gesture on the page, if one is running (#849): drawn by
     /// the selection overlay, sent to the engine only when it ends.
     var drag: LayoutDrag?
@@ -166,6 +169,10 @@ final class LayoutWorkspaceModel {
     }
 
     func clearError() { errorMessage = nil }
+
+    /// Show `message` as the refusal of a typed value the engine never saw
+    /// (#847: a scale or centre that is not a number).
+    func refuse(_ message: String) { errorMessage = message }
 
     func fail(_ error: Error) {
         errorMessage = if case let EngineError.Failed(message) = error { message } else { error.localizedDescription }

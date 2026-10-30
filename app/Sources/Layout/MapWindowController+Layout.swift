@@ -94,3 +94,15 @@ extension MapWindowController {
         catalogWorkspace?.sidebar?.setLayoutAvailable(enabled)
     }
 }
+
+/// Layout ▸ Add Map Frame (#847): a frame of the current map view on the
+/// selected page, through `LayoutWorkspaceModel.addMapFrame`.
+extension MapWindowController {
+    /// Enabled while the Layout workspace shows a page.
+    var canAddMapFrame: Bool { isLayoutVisible && layoutWorkspace?.model.selectedPage != nil }
+
+    @IBAction func addMapFrame(_ sender: Any?) {
+        guard canAddMapFrame else { NSSound.beep(); return }
+        layoutWorkspace?.model.addMapFrame()
+    }
+}
