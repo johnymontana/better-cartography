@@ -8,10 +8,11 @@
 //! The model and its conventions (absolute handles, cubic segments between
 //! consecutive nodes, y down) are `carto_core::art::path`'s.
 
+use carto_core::Appearance;
 use carto_core::art::path::{self as core_path, parse_svg_d, to_svg_d};
-use carto_core::art::{ArtError, ArtKind, ArtNode, FillRule, IDENTITY, Paint, Stroke, Subpath};
+use carto_core::art::{ArtError, ArtField, ArtKind, ArtNode, FillRule, IDENTITY, Stroke, Subpath};
+use carto_core::color::PaintRef;
 use carto_core::command::{AddArt, ArtPatch, DEFAULT_STROKE_WIDTH_PT, SetArt};
-use carto_core::{Appearance, Color};
 use serde::{Deserialize, Serialize};
 
 use super::{ArtRecord, invalid, refused};
@@ -44,9 +45,9 @@ pub struct PathSpec {
     #[serde(default)]
     pub fill_rule: Option<FillRule>,
     #[serde(default)]
-    pub fill: Option<Color>,
+    pub fill: Option<PaintRef>,
     #[serde(default)]
-    pub stroke: Option<Color>,
+    pub stroke: Option<PaintRef>,
     /// The stroke's width; 1 pt when a stroke colour is given without it.
     #[serde(default)]
     pub stroke_width_pt: Option<f64>,
@@ -166,10 +167,16 @@ impl Session {
         (transform[4], transform[5]) = (x, y);
         node.transform = transform;
         node.appearance = Appearance::none()
-            .with_fill(spec.fill.map(Paint::solid))
-            .with_stroke(spec.stroke.map(|c| {
-                Stroke::solid(c, spec.stroke_width_pt.unwrap_or(DEFAULT_STROKE_WIDTH_PT))
-            }));
+            .with_fill(self.resolve_paint(spec.fill.as_ref(), ArtField::Fill)?)
+            .with_stroke(
+                self.resolve_paint(spec.stroke.as_ref(), ArtField::Stroke)?
+                    .map(|paint| {
+                        Stroke::new(
+                            paint,
+                            spec.stroke_width_pt.unwrap_or(DEFAULT_STROKE_WIDTH_PT),
+                        )
+                    }),
+            );
         node.validate().map_err(|e| refused("/path", e))?;
         Ok(AddArt {
             page,
@@ -217,7 +224,9 @@ impl Session {
             ..ArtPatch::default()
         };
         let node = &record.record.node;
-        let next = patch.apply_to(node).map_err(|e| refused("", e))?;
+        let next = patch
+            .apply_to(node, &self.project.swatches)
+            .map_err(|e| refused("", e))?;
         if next == *node {
             return Ok(false);
         }
@@ -230,6 +239,7 @@ impl Session {
 mod tests {
     use super::*;
     use crate::{PageSize, PageSpec};
+    use carto_core::Color;
     use carto_core::art::{NodeMode, PathNode};
     use carto_core::command::ChangeFacet;
     use carto_testkit::tolerance::{self, Geometry};
@@ -261,7 +271,7 @@ mod tests {
             at_pt: None,
             fill_rule: None,
             fill: None,
-            stroke: Some(Color::BLACK),
+            stroke: Some(Color::BLACK.into()),
             stroke_width_pt: None,
             index: None,
         }
@@ -340,8 +350,8 @@ mod tests {
                     svg_d: None,
                     at_pt: Some([100.0, 200.0]),
                     fill_rule: Some(FillRule::Evenodd),
-                    fill: Some(Color::rgb(0x33, 0x66, 0x99)),
-                    stroke: Some(Color::BLACK),
+                    fill: Some(Color::rgb(0x33, 0x66, 0x99).into()),
+                    stroke: Some(Color::BLACK.into()),
                     stroke_width_pt: Some(0.5),
                     index: Some(0),
                 },

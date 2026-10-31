@@ -25,6 +25,7 @@ mod catalog_compare;
 mod catalog_propose;
 mod catalog_recipe;
 mod changeset;
+mod color;
 mod eval;
 mod jobs;
 mod label_tidy;
@@ -326,6 +327,12 @@ enum Command {
     Art {
         #[command(subcommand)]
         action: art::ArtAction,
+    },
+    /// Tagged colour (#854): `carto color swatch add|list|set|remove`, the
+    /// document's sRGB, CMYK and spot-ink swatches.
+    Color {
+        #[command(subcommand)]
+        action: color::ColorAction,
     },
 }
 
@@ -2315,6 +2322,7 @@ fn main() -> Result<()> {
         Command::Catalog { action } => catalog::run(action, events)?,
         Command::Page { action } => page::run(action, events)?,
         Command::Art { action } => art::run(action, events)?,
+        Command::Color { action } => color::run(action, events)?,
     }
     Ok(())
 }

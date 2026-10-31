@@ -20,8 +20,9 @@
 
 use carto_core::art::transform::{compose, invert};
 use carto_core::art::{
-    ArtKind, ArtNode, FontSpec, IDENTITY, MAX_ART_EXTENT_PT, PageId, Paint, TextFrame,
+    ArtField, ArtKind, ArtNode, FontSpec, IDENTITY, MAX_ART_EXTENT_PT, PageId, Paint, TextFrame,
 };
+use carto_core::color::PaintRef;
 use carto_core::command::{AddArt, ArtPatch, FontPatch, SetArt};
 use carto_core::{Appearance, Color};
 use carto_render::art_text;
@@ -60,7 +61,7 @@ pub struct TextSpec {
     pub tracking_pt: Option<f64>,
     /// The glyphs' colour; black when absent.
     #[serde(default)]
-    pub fill: Option<Color>,
+    pub fill: Option<PaintRef>,
     /// Zero-based position among the page's items (bottom first); on top
     /// when absent.
     #[serde(default)]
@@ -223,7 +224,10 @@ impl Session {
         let mut transform = IDENTITY;
         (transform[4], transform[5]) = (x, y);
         node.transform = transform;
-        node.appearance = Appearance::fill(Paint::solid(spec.fill.unwrap_or(DEFAULT_TEXT_FILL)));
+        node.appearance = Appearance::fill(
+            self.resolve_paint(spec.fill.as_ref(), ArtField::Fill)?
+                .unwrap_or_else(|| Paint::solid(DEFAULT_TEXT_FILL)),
+        );
         node.validate().map_err(|e| refused("/text", e))?;
         if let ArtKind::Text { frame, .. } = &node.kind {
             check_frame_target(frame, self.items_of_page(page))?;
@@ -271,7 +275,9 @@ impl Session {
             ..ArtPatch::default()
         };
         let node = &record.record.node;
-        let next = patch.apply_to(node).map_err(|e| refused("", e))?;
+        let next = patch
+            .apply_to(node, &self.project.swatches)
+            .map_err(|e| refused("", e))?;
         if next == *node {
             return Ok(false);
         }
@@ -301,7 +307,9 @@ impl Session {
             ..ArtPatch::default()
         };
         let node = &record.record.node;
-        let next = patch.apply_to(node).map_err(|e| refused("", e))?;
+        let next = patch
+            .apply_to(node, &self.project.swatches)
+            .map_err(|e| refused("", e))?;
         if next == *node {
             return Ok(false);
         }
@@ -581,7 +589,7 @@ mod tests {
                 &art,
                 ArtPatch {
                     content: Some("Larkspur".into()),
-                    fill: Some(Some(Color::rgb(0x33, 0x66, 0x99))),
+                    fill: Some(Some(Color::rgb(0x33, 0x66, 0x99).into())),
                     ..ArtPatch::default()
                 }
             )
@@ -738,7 +746,7 @@ mod tests {
                 &mut s,
                 &art,
                 ArtPatch {
-                    stroke: Some(Some(Color::BLACK)),
+                    stroke: Some(Some(Color::BLACK.into())),
                     ..ArtPatch::default()
                 }
             ),
@@ -799,7 +807,7 @@ mod tests {
                 at_pt: Some([85.0, 120.0]),
                 fill_rule: None,
                 fill: None,
-                stroke: Some(Color::rgb(0x88, 0x88, 0x88)),
+                stroke: Some(Color::rgb(0x88, 0x88, 0x88).into()),
                 stroke_width_pt: None,
                 index: None,
             },

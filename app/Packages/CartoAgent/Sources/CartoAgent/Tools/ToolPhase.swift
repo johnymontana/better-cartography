@@ -19,7 +19,7 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
         case .documentData: ["document", "layer", "view", "projection", "data", "table", "asset", "tile", "catalog"]
         case .styleLabels: ["style", "label"]
         case .terrain: ["terrain"]
-        case .output: ["render", "export", "job", "page", "art"]
+        case .output: ["render", "export", "job", "page", "art", "color"]
         case .control: ["capability", "host", "model", "agent"]
         }
     }

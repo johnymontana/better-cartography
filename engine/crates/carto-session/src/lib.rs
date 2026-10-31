@@ -299,6 +299,9 @@ pub enum SessionError {
     /// diagnostic.
     #[error(transparent)]
     Acquisition(#[from] acquisition::AcquisitionFailure),
+    /// No swatch of the document has the id (#854).
+    #[error("swatch not found: {0}")]
+    SwatchNotFound(String),
 }
 
 fn validation_messages(problems: &[ValidationProblem]) -> String {
@@ -11888,3 +11891,7 @@ pub use page_canvas::{MAX_PAGE_CANVAS_ZOOM, PageScene};
 // Hit-test, transform, align and order page artwork (#846).
 mod art_select;
 pub use art_select::{AlignEdge, AlignRequest, AlignTo, ArtHits, TransformOp, TransformRequest};
+// Tagged colour and document swatches (#854).
+mod color;
+pub use carto_core::command::SwatchPatch;
+pub use color::SwatchSpec;

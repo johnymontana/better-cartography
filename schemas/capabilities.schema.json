@@ -267,6 +267,11 @@
           "description": "Artwork on pages (#837).",
           "type": "string",
           "const": "art"
+        },
+        {
+          "description": "Tagged colour and document swatches (#854).",
+          "type": "string",
+          "const": "color"
         }
       ]
     },

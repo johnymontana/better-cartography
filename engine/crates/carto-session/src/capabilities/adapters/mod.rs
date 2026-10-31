@@ -28,6 +28,9 @@ mod catalog;
 mod catalog_compare;
 mod catalog_proposal;
 mod changeset;
+mod color;
+#[cfg(test)]
+mod color_tests;
 mod data;
 mod document;
 mod elevation;
@@ -94,4 +97,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page_export::HANDLERS,
     art_select::HANDLERS,
     art_text::HANDLERS,
+    color::HANDLERS,
 ];

@@ -137,7 +137,7 @@ fn art_text_adapters_match_session_and_one_history_step() {
                 },
                 align: Some(TextAlign::Center),
                 tracking_pt: Some(1.5),
-                fill: Some(Color::rgb(0x33, 0x66, 0x99)),
+                fill: Some(Color::rgb(0x33, 0x66, 0x99).into()),
                 index: Some(0),
                 frame: Some(TextFrame::Area {
                     w: 300.0,
@@ -387,7 +387,7 @@ fn arc(s: &mut Session, page: &str) -> String {
                 at_pt: Some([85.0, 120.0]),
                 fill_rule: None,
                 fill: None,
-                stroke: Some(Color::rgb(0x88, 0x88, 0x88)),
+                stroke: Some(Color::rgb(0x88, 0x88, 0x88).into()),
                 stroke_width_pt: None,
                 index: None,
             },

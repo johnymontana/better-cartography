@@ -64,6 +64,21 @@
     "extent_or_none": {
       "$ref": "#/$defs/ExtentOrNone"
     },
+    "paint_ref": {
+      "$ref": "#/$defs/PaintRef"
+    },
+    "color_value": {
+      "$ref": "#/$defs/ColorValue"
+    },
+    "swatch": {
+      "$ref": "#/$defs/Swatch"
+    },
+    "swatch_spec": {
+      "$ref": "#/$defs/SwatchSpec"
+    },
+    "swatch_patch": {
+      "$ref": "#/$defs/SwatchPatch"
+    },
     "text_frame": {
       "$ref": "#/$defs/TextFrame"
     },
@@ -92,6 +107,11 @@
     "frame_record",
     "crs_or_none",
     "extent_or_none",
+    "paint_ref",
+    "color_value",
+    "swatch",
+    "swatch_spec",
+    "swatch_patch",
     "text_frame",
     "text_layout"
   ],
@@ -353,9 +373,10 @@
           "default": null
         },
         "fill": {
+          "description": "A colour (a hex, or a CMYK or spot object) or a document swatch\n(#854); none when absent.",
           "anyOf": [
             {
-              "$ref": "#/$defs/Color"
+              "$ref": "#/$defs/PaintRef"
             },
             {
               "type": "null"
@@ -364,9 +385,10 @@
           "default": null
         },
         "stroke": {
+          "description": "Given like `fill`; none when absent.",
           "anyOf": [
             {
-              "$ref": "#/$defs/Color"
+              "$ref": "#/$defs/PaintRef"
             },
             {
               "type": "null"
@@ -400,10 +422,214 @@
         "size_pt"
       ]
     },
-    "Color": {
-      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
-      "type": "string",
-      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
+    "PaintRef": {
+      "description": "A fill or stroke: a #rrggbb(aa) hex (sRGB), a colour object whose \"model\" is rgb, cmyk or spot, or {\"swatch\": id} to take a document swatch's value (linked when the swatch is global).",
+      "anyOf": [
+        {
+          "description": "sRGB without a profile: #rrggbb or #rrggbbaa.",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+        },
+        {
+          "description": "sRGB with a profile reference.",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "const": "rgb"
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            },
+            "profile": {
+              "description": "An ICC profile reference, resolved by #860.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "color"
+          ]
+        },
+        {
+          "description": "CMYK, each ink 0 to 100 percent, kept exactly.",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "const": "cmyk"
+            },
+            "c": {
+              "description": "Cyan, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "m": {
+              "description": "Magenta, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "y": {
+              "description": "Yellow, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "k": {
+              "description": "Black, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "profile": {
+              "description": "An ICC profile reference, resolved by #860.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "c",
+            "m",
+            "y",
+            "k"
+          ]
+        },
+        {
+          "description": "A named spot ink at a tint, shown as its alternate until #868 separates it.",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "const": "spot"
+            },
+            "name": {
+              "description": "The ink's name, unique per document among swatches (\"Reflex Blue\").",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "tint": {
+              "description": "The tint, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "alternate": {
+              "description": "The sRGB or CMYK colour the ink is shown as.",
+              "anyOf": [
+                {
+                  "description": "sRGB without a profile: #rrggbb or #rrggbbaa.",
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                },
+                {
+                  "description": "sRGB with a profile reference.",
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string",
+                      "const": "rgb"
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                    },
+                    "profile": {
+                      "description": "An ICC profile reference, resolved by #860.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "model",
+                    "color"
+                  ]
+                },
+                {
+                  "description": "CMYK, each ink 0 to 100 percent, kept exactly.",
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string",
+                      "const": "cmyk"
+                    },
+                    "c": {
+                      "description": "Cyan, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "m": {
+                      "description": "Magenta, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "y": {
+                      "description": "Yellow, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "k": {
+                      "description": "Black, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "profile": {
+                      "description": "An ICC profile reference, resolved by #860.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "model",
+                    "c",
+                    "m",
+                    "y",
+                    "k"
+                  ]
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "name",
+            "tint",
+            "alternate"
+          ]
+        },
+        {
+          "description": "A document swatch, by the id color.swatch.list reports.",
+          "type": "object",
+          "properties": {
+            "swatch": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "swatch"
+          ]
+        }
+      ]
     },
     "ArtPatch": {
       "description": "A change to one artwork node; absent fields are left as they are.\n`\"fill\": null` and `\"stroke\": null` remove the fill or stroke.",
@@ -435,10 +661,10 @@
           "maxItems": 6
         },
         "fill": {
-          "description": "A solid fill colour, or `null` for no fill.",
+          "description": "A solid fill: a colour (a hex, or a CMYK or spot object) or a\ndocument swatch (#854); `null` for no fill.",
           "anyOf": [
             {
-              "$ref": "#/$defs/Color"
+              "$ref": "#/$defs/PaintRef"
             },
             {
               "type": "null"
@@ -446,10 +672,10 @@
           ]
         },
         "stroke": {
-          "description": "A solid stroke colour, or `null` for no stroke. A new stroke is\n[`DEFAULT_STROKE_WIDTH_PT`] wide unless `stroke_width_pt` says.",
+          "description": "A solid stroke, given like `fill`, or `null` for no stroke. A new\nstroke is [`DEFAULT_STROKE_WIDTH_PT`] wide unless `stroke_width_pt`\nsays.",
           "anyOf": [
             {
-              "$ref": "#/$defs/Color"
+              "$ref": "#/$defs/PaintRef"
             },
             {
               "type": "null"
@@ -1028,7 +1254,18 @@
           "type": "object",
           "properties": {
             "color": {
-              "$ref": "#/$defs/Color"
+              "$ref": "#/$defs/ColorValue"
+            },
+            "swatch": {
+              "description": "The global swatch this paint follows (#854); absent when none.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SwatchId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "type": {
               "type": "string",
@@ -1042,6 +1279,206 @@
           ]
         }
       ]
+    },
+    "ColorValue": {
+      "description": "A tagged colour: a bare #rrggbb(aa) hex is sRGB; otherwise an object whose \"model\" is rgb (with a profile), cmyk or spot.",
+      "anyOf": [
+        {
+          "description": "sRGB without a profile: #rrggbb or #rrggbbaa.",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+        },
+        {
+          "description": "sRGB with a profile reference.",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "const": "rgb"
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            },
+            "profile": {
+              "description": "An ICC profile reference, resolved by #860.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "color"
+          ]
+        },
+        {
+          "description": "CMYK, each ink 0 to 100 percent, kept exactly.",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "const": "cmyk"
+            },
+            "c": {
+              "description": "Cyan, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "m": {
+              "description": "Magenta, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "y": {
+              "description": "Yellow, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "k": {
+              "description": "Black, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "profile": {
+              "description": "An ICC profile reference, resolved by #860.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "c",
+            "m",
+            "y",
+            "k"
+          ]
+        },
+        {
+          "description": "A named spot ink at a tint, shown as its alternate until #868 separates it.",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "const": "spot"
+            },
+            "name": {
+              "description": "The ink's name, unique per document among swatches (\"Reflex Blue\").",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "tint": {
+              "description": "The tint, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "alternate": {
+              "description": "The sRGB or CMYK colour the ink is shown as.",
+              "anyOf": [
+                {
+                  "description": "sRGB without a profile: #rrggbb or #rrggbbaa.",
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                },
+                {
+                  "description": "sRGB with a profile reference.",
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string",
+                      "const": "rgb"
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                    },
+                    "profile": {
+                      "description": "An ICC profile reference, resolved by #860.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "model",
+                    "color"
+                  ]
+                },
+                {
+                  "description": "CMYK, each ink 0 to 100 percent, kept exactly.",
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string",
+                      "const": "cmyk"
+                    },
+                    "c": {
+                      "description": "Cyan, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "m": {
+                      "description": "Magenta, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "y": {
+                      "description": "Yellow, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "k": {
+                      "description": "Black, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "profile": {
+                      "description": "An ICC profile reference, resolved by #860.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "model",
+                    "c",
+                    "m",
+                    "y",
+                    "k"
+                  ]
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "name",
+            "tint",
+            "alternate"
+          ]
+        }
+      ]
+    },
+    "SwatchId": {
+      "description": "A document swatch's stable identity.",
+      "type": "string",
+      "format": "uuid"
     },
     "Stroke": {
       "description": "An outline: its paint and its width in points.",
@@ -1291,12 +1728,15 @@
       ]
     },
     "ColorOrNone": {
-      "description": "A solid sRGB colour, #rrggbb or #rrggbbaa, or null for none.",
-      "type": [
-        "string",
-        "null"
-      ],
-      "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+      "description": "A paint (a #rrggbb(aa) hex, a CMYK or spot colour object, or {\"swatch\": id}), or null for none.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PaintRef"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "PathSpec": {
       "description": "A new path: its nodes as `subpaths` or as SVG path data `svg_d` (exactly\none of them), and optionally where its local origin goes on the page,\nits name, fill rule, fill, stroke and position among the page's items.",
@@ -1358,7 +1798,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Color"
+              "$ref": "#/$defs/PaintRef"
             },
             {
               "type": "null"
@@ -1369,7 +1809,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Color"
+              "$ref": "#/$defs/PaintRef"
             },
             {
               "type": "null"
@@ -1702,7 +2142,7 @@
           "description": "The glyphs' colour; black when absent.",
           "anyOf": [
             {
-              "$ref": "#/$defs/Color"
+              "$ref": "#/$defs/PaintRef"
             },
             {
               "type": "null"
@@ -2052,7 +2492,7 @@
           "description": "Drawn under the map; none when absent.",
           "anyOf": [
             {
-              "$ref": "#/$defs/Color"
+              "$ref": "#/$defs/PaintRef"
             },
             {
               "type": "null"
@@ -2064,7 +2504,7 @@
           "description": "The neatline, drawn over the map and not clipped; none when absent.",
           "anyOf": [
             {
-              "$ref": "#/$defs/Color"
+              "$ref": "#/$defs/PaintRef"
             },
             {
               "type": "null"
@@ -2283,6 +2723,83 @@
       },
       "minItems": 4,
       "maxItems": 4
+    },
+    "Swatch": {
+      "description": "A named colour of the document. A paint applied from a `global` swatch\nstays linked to it: editing the swatch rewrites the paint. A spot\nswatch is always global.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/SwatchId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/ColorValue"
+        },
+        "global": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "value",
+        "global"
+      ]
+    },
+    "SwatchSpec": {
+      "description": "A new swatch: its name, its colour and whether paints applied from it\nstay linked to it (`global`, the default; a spot swatch is always\nglobal).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/ColorValue"
+        },
+        "global": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value"
+      ]
+    },
+    "SwatchPatch": {
+      "description": "A change to a swatch; absent fields are left as they are.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "The new colour; every paint linked to the swatch takes it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "global": {
+          "description": "Whether paints applied from the swatch stay linked to it. Making a\nswatch local unlinks its paints, which keep their value; a spot\nswatch is always global.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

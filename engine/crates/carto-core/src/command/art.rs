@@ -13,9 +13,9 @@ use crate::art::{
     ArtError, ArtField, ArtId, ArtKind, ArtNode, FillRule, Guide, MAX_ITEMS_PER_PAGE, Page, PageId,
     Paint, Stroke, Subpath, TextAlign, TextFrame, validate_pages,
 };
+use crate::color::{PaintRef, Swatch};
 use crate::geo::Crs;
 use crate::project::Project;
-use crate::style::Color;
 
 /// The width a stroke gets when a colour is given without one.
 pub const DEFAULT_STROKE_WIDTH_PT: f64 = 1.0;
@@ -89,19 +89,21 @@ pub struct ArtPatch {
     /// The raw `[a, b, c, d, e, f]` transform, child to parent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<[f64; 6]>,
-    /// A solid fill colour, or `null` for no fill.
+    /// A solid fill: a colour (a hex, or a CMYK or spot object) or a
+    /// document swatch (#854); `null` for no fill.
     #[serde(
         deserialize_with = "double_option::deserialize",
         skip_serializing_if = "Option::is_none"
     )]
-    pub fill: Option<Option<Color>>,
-    /// A solid stroke colour, or `null` for no stroke. A new stroke is
-    /// [`DEFAULT_STROKE_WIDTH_PT`] wide unless `stroke_width_pt` says.
+    pub fill: Option<Option<PaintRef>>,
+    /// A solid stroke, given like `fill`, or `null` for no stroke. A new
+    /// stroke is [`DEFAULT_STROKE_WIDTH_PT`] wide unless `stroke_width_pt`
+    /// says.
     #[serde(
         deserialize_with = "double_option::deserialize",
         skip_serializing_if = "Option::is_none"
     )]
-    pub stroke: Option<Option<Color>>,
+    pub stroke: Option<Option<PaintRef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke_width_pt: Option<f64>,
     /// A rectangle's `[w, h]`, in points.
@@ -192,8 +194,11 @@ impl ArtPatch {
     /// or corner for a path, subpaths or a fill rule for a rectangle, text
     /// fields for any kind but text, geometry for a text, a frame's view or
     /// clip for any kind but a frame, a corner, subpaths or a fill rule for
-    /// a frame), are refused with that field.
-    pub fn apply_to(&self, node: &ArtNode) -> Result<ArtNode, ArtError> {
+    /// a frame), are refused with that field. A fill or stroke given by
+    /// swatch takes the swatch's value from `swatches` ([`Paint::resolve`]),
+    /// linked when the swatch is global; an unknown swatch or an invalid
+    /// colour is refused at the fill or stroke.
+    pub fn apply_to(&self, node: &ArtNode, swatches: &[Swatch]) -> Result<ArtNode, ArtError> {
         let mut next = node.clone();
         if let Some(name) = &self.name {
             next.name = name.clone();
@@ -205,16 +210,26 @@ impl ArtPatch {
             next.transform = transform;
         }
         let mut appearance = next.appearance.clone();
-        if let Some(fill) = self.fill {
-            appearance = appearance.with_fill(fill.map(Paint::solid));
+        if let Some(fill) = &self.fill {
+            let paint = fill
+                .as_ref()
+                .map(|r| Paint::resolve(r, swatches))
+                .transpose()
+                .map_err(|e| ArtError::new(ArtField::Fill, format!("fill: {e}")))?;
+            appearance = appearance.with_fill(paint);
         }
         let mut stroke = appearance.stroke().cloned();
-        if let Some(color) = self.stroke {
-            stroke = color.map(|c| {
+        if let Some(given) = &self.stroke {
+            let paint = given
+                .as_ref()
+                .map(|r| Paint::resolve(r, swatches))
+                .transpose()
+                .map_err(|e| ArtError::new(ArtField::Stroke, format!("stroke: {e}")))?;
+            stroke = paint.map(|paint| {
                 let width = stroke
                     .as_ref()
                     .map_or(DEFAULT_STROKE_WIDTH_PT, Stroke::width_pt);
-                Stroke::solid(c, width)
+                Stroke::new(paint, width)
             });
         }
         if let Some(width) = self.stroke_width_pt {
@@ -227,7 +242,8 @@ impl ArtPatch {
                     ),
                 ));
             };
-            stroke = Some(Stroke::solid(current.paint().color(), width));
+            // The paint stays as it is, tagged colour and swatch link too.
+            stroke = Some(Stroke::new(current.paint().clone(), width));
         }
         next.appearance = appearance.with_stroke(stroke);
         let not_for = |field: ArtField| {
@@ -669,13 +685,17 @@ impl Command for SetArt {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
-        let node = project
-            .art_mut(self.id)
-            .ok_or_else(|| art_not_found(self.id))?;
+        let node = project.art(self.id).ok_or_else(|| art_not_found(self.id))?;
         if node.locked {
             return Err(locked(node));
         }
-        let next = self.patch.apply_to(node).map_err(other)?;
+        let next = self
+            .patch
+            .apply_to(node, &project.swatches)
+            .map_err(other)?;
+        let node = project
+            .art_mut(self.id)
+            .ok_or_else(|| art_not_found(self.id))?;
         self.previous = Some(std::mem::replace(node, next));
         Ok(())
     }
@@ -804,6 +824,7 @@ mod tests {
     use super::*;
     use crate::art::{Appearance, GuideAxis};
     use crate::command::History;
+    use crate::style::Color;
 
     /// `p` with its revision zeroed, to compare content across commits.
     fn content(p: &Project) -> Project {
@@ -988,7 +1009,7 @@ mod tests {
             visible: Some(false),
             transform: Some([1.0, 0.0, 0.0, 1.0, 5.0, 6.0]),
             fill: Some(None),
-            stroke: Some(Some(Color::BLACK)),
+            stroke: Some(Some(Color::BLACK.into())),
             stroke_width_pt: Some(2.0),
             size_pt: Some([7.0, 8.0]),
             corner_pt: Some(1.5),
@@ -1071,7 +1092,10 @@ mod tests {
         let patch: ArtPatch =
             serde_json::from_str(r##"{"fill": null, "stroke": "#c33"}"##).unwrap();
         assert_eq!(patch.fill, Some(None));
-        assert_eq!(patch.stroke, Some(Some(Color::rgb(0xcc, 0x33, 0x33))));
+        assert_eq!(
+            patch.stroke,
+            Some(Some(Color::rgb(0xcc, 0x33, 0x33).into()))
+        );
         assert_eq!(patch.name, None);
         let empty: ArtPatch = serde_json::from_str("{}").unwrap();
         assert_eq!(empty, ArtPatch::default());
@@ -1089,17 +1113,17 @@ mod tests {
         };
         assert!(
             width
-                .apply_to(p.art(a).unwrap())
+                .apply_to(p.art(a).unwrap(), &[])
                 .unwrap_err()
                 .message
                 .contains("no stroke")
         );
         // A new stroke is 1 pt unless the patch says.
         let stroke = ArtPatch {
-            stroke: Some(Some(Color::WHITE)),
+            stroke: Some(Some(Color::WHITE.into())),
             ..ArtPatch::default()
         };
-        let node = stroke.apply_to(p.art(a).unwrap()).unwrap();
+        let node = stroke.apply_to(p.art(a).unwrap(), &[]).unwrap();
         assert_eq!(
             node.appearance.stroke().unwrap().width_pt(),
             DEFAULT_STROKE_WIDTH_PT
@@ -1164,7 +1188,7 @@ mod tests {
         let refused = |p: &mut Project, target: ArtId, patch: ArtPatch, field: ArtField| {
             let snapshot = p.clone();
             let node = p.art(target).unwrap().clone();
-            assert_eq!(patch.apply_to(&node).unwrap_err().field, field);
+            assert_eq!(patch.apply_to(&node, &[]).unwrap_err().field, field);
             assert!(SetArt::new(target, patch).apply(p).is_err());
             assert_eq!(*p, snapshot, "nothing changed");
         };
@@ -1309,7 +1333,7 @@ mod tests {
             scale_denominator: Some(0.0),
             ..ArtPatch::default()
         }
-        .apply_to(before.art(id).unwrap())
+        .apply_to(before.art(id).unwrap(), &[])
         .unwrap_err()
         .field;
         assert_eq!(field, ArtField::ScaleDenominator);
@@ -1377,7 +1401,7 @@ mod tests {
             fit_extent: Some(None),
             ..ArtPatch::default()
         }
-        .apply_to(fitted.art(id).unwrap())
+        .apply_to(fitted.art(id).unwrap(), &[])
         .unwrap();
         let ArtKind::Frame { view: v, .. } = cleared.kind else {
             panic!()
@@ -1389,7 +1413,12 @@ mod tests {
                 ..FrameView::fixed([2000.0, 500.0], 25_000.0)
             }
         );
-        let refused = |patch: ArtPatch| patch.apply_to(fitted.art(id).unwrap()).unwrap_err().field;
+        let refused = |patch: ArtPatch| {
+            patch
+                .apply_to(fitted.art(id).unwrap(), &[])
+                .unwrap_err()
+                .field
+        };
         for patch in [
             ArtPatch {
                 fit_extent: Some(Some([0.0, 0.0, 1.0, 1.0])),
@@ -1432,7 +1461,7 @@ mod tests {
                 ArtField::FitExtent,
             ),
         ] {
-            let error = patch.apply_to(p.art(rect_id).unwrap()).unwrap_err();
+            let error = patch.apply_to(p.art(rect_id).unwrap(), &[]).unwrap_err();
             assert_eq!(error.field, field);
             assert!(error.message.contains("rectangle"), "{error}");
         }

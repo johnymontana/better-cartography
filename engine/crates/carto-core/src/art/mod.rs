@@ -401,6 +401,8 @@ pub enum ArtField {
     Crs,
     /// A map frame's extent to fit (#850).
     FitExtent,
+    /// A node's fill colour (#854).
+    Fill,
     /// A text's frame as a whole (#851).
     TextFrame,
     /// An area text's box width, height and inset (#851).
@@ -451,6 +453,7 @@ impl ArtField {
             ArtField::Clip => "clip",
             ArtField::Crs => "crs",
             ArtField::FitExtent => "fit_extent",
+            ArtField::Fill => "fill",
             ArtField::TextFrame => "frame",
             ArtField::TextFrameW => "frame/w",
             ArtField::TextFrameH => "frame/h",

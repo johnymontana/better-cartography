@@ -399,6 +399,11 @@ pub(crate) fn outcome_of_error(row: &Capability, arguments: &Value, e: SessionEr
             "missing_target",
             format!("no artwork has the id {id}"),
         ),
+        SessionError::SwatchNotFound(id) => Outcome::problem(
+            &path_of_id(arguments, &id),
+            "missing_target",
+            format!("no swatch has the id {id}"),
+        ),
         SessionError::Constraint(diagnostic) => Outcome::Denied {
             reason_code: "policy.constraint".into(),
             scope: row.id.into(),

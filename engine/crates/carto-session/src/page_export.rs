@@ -238,6 +238,7 @@ impl Session {
             },
         )?;
         if options.format == PageExportFormat::Pdf {
+            pdf::refuse_tagged(page)?;
             pdf::refuse_unsupported(&dl)?;
         }
         self.last_warnings.replace(dl.warnings.clone());

@@ -4,14 +4,15 @@
 //! `carto art`), the FFI (`Engine.page_*`, `Engine.art_*`) and the `page.*`
 //! and `art.*` capability rows all call these methods.
 
+use carto_core::Appearance;
 use carto_core::art::{
     ArtError, ArtField, ArtId, ArtKind, ArtNode, Guide, IDENTITY, Page, PageId, Paint, Stroke,
 };
+use carto_core::color::PaintRef;
 use carto_core::command::{
     AddArt, AddPage, ArtPatch, Command, DEFAULT_STROKE_WIDTH_PT, PagePatch, RemoveArt, RemovePage,
     SetArt, SetArtLock, SetPage,
 };
-use carto_core::{Appearance, Color};
 use serde::{Deserialize, Serialize};
 
 pub use carto_core::art::PageSize;
@@ -82,10 +83,13 @@ pub struct RectSpec {
     pub size_pt: [f64; 2],
     #[serde(default)]
     pub corner_pt: Option<f64>,
+    /// A colour (a hex, or a CMYK or spot object) or a document swatch
+    /// (#854); none when absent.
     #[serde(default)]
-    pub fill: Option<Color>,
+    pub fill: Option<PaintRef>,
+    /// Given like `fill`; none when absent.
     #[serde(default)]
-    pub stroke: Option<Color>,
+    pub stroke: Option<PaintRef>,
     /// The stroke's width; 1 pt when a stroke colour is given without it.
     #[serde(default)]
     pub stroke_width_pt: Option<f64>,
@@ -161,8 +165,8 @@ pub(crate) fn check_shaped_reach(
 
 pub(crate) use text::{path_text_motion_only, path_text_motion_refusal};
 
-/// A solid colour, or `null` for none: `art.node.set`'s `fill` and
-/// `stroke`. The colour forms are the registry's (`#rrggbb`, `#rrggbbaa`).
+/// A paint ([`PaintRef`]: a hex, a CMYK or spot object, or a swatch), or
+/// `null` for none: `art.node.set`'s `fill` and `stroke` (#854).
 struct ColorOrNone;
 
 impl schemars::JsonSchema for ColorOrNone {
@@ -170,11 +174,11 @@ impl schemars::JsonSchema for ColorOrNone {
         "ColorOrNone".into()
     }
 
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let paint = generator.subschema_for::<PaintRef>();
         schemars::json_schema!({
-            "description": "A solid sRGB colour, #rrggbb or #rrggbbaa, or null for none.",
-            "type": ["string", "null"],
-            "pattern": crate::capabilities::registry::COLOR_PATTERN,
+            "description": "A paint (a #rrggbb(aa) hex, a CMYK or spot colour object, or {\"swatch\": id}), or null for none.",
+            "anyOf": [paint, {"type": "null"}],
         })
     }
 }
@@ -240,6 +244,11 @@ struct ArtSchemas {
     frame_record: FrameRecord,
     crs_or_none: CrsOrNone,
     extent_or_none: ExtentOrNone,
+    paint_ref: PaintRef,
+    color_value: carto_core::color::ColorValue,
+    swatch: carto_core::color::Swatch,
+    swatch_spec: crate::SwatchSpec,
+    swatch_patch: crate::SwatchPatch,
     text_frame: carto_core::art::TextFrame,
     text_layout: TextLayout,
 }
@@ -252,7 +261,9 @@ struct ArtSchemas {
 /// `PageExport` (#840), the Layout canvas's `PageScene` (#843), and
 /// `TextSpec`, `TextPatch` and `TextRecord` (#845), `FrameSpec`,
 /// `FramePatch` and `FrameRecord` (#844), `art.frame.set`'s `CrsOrNone`
-/// and `ExtentOrNone` (#850), and `TextFrame` and `TextLayout` (#851).
+/// and `ExtentOrNone` (#850), the tagged colour shapes `PaintRef`,
+/// `ColorValue`, `Swatch`, `SwatchSpec` and `SwatchPatch` (#854), and
+/// `TextFrame` and `TextLayout` (#851).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -384,6 +395,22 @@ impl Session {
             ))),
             _ => Ok(()),
         }
+    }
+
+    /// The paint `r` gives against the document's swatches
+    /// ([`Paint::resolve`]); an unknown swatch, an invalid colour or a
+    /// second definition of a spot ink is refused at `/fill` or `/stroke`
+    /// (`field`).
+    pub(crate) fn resolve_paint(
+        &self,
+        r: Option<&PaintRef>,
+        field: ArtField,
+    ) -> Result<Option<Paint>, SessionError> {
+        r.map(|r| {
+            Paint::resolve(r, &self.project.swatches)
+                .map_err(|e| refused("", ArtError::new(field, format!("{}: {e}", field.name()))))
+        })
+        .transpose()
     }
 
     fn execute_art_command(&mut self, command: Box<dyn Command>) -> Result<(), SessionError> {
@@ -524,10 +551,16 @@ impl Session {
         (transform[4], transform[5]) = (x, y);
         node.transform = transform;
         node.appearance = Appearance::none()
-            .with_fill(spec.fill.map(Paint::solid))
-            .with_stroke(spec.stroke.map(|c| {
-                Stroke::solid(c, spec.stroke_width_pt.unwrap_or(DEFAULT_STROKE_WIDTH_PT))
-            }));
+            .with_fill(self.resolve_paint(spec.fill.as_ref(), ArtField::Fill)?)
+            .with_stroke(
+                self.resolve_paint(spec.stroke.as_ref(), ArtField::Stroke)?
+                    .map(|paint| {
+                        Stroke::new(
+                            paint,
+                            spec.stroke_width_pt.unwrap_or(DEFAULT_STROKE_WIDTH_PT),
+                        )
+                    }),
+            );
         node.validate().map_err(|e| refused("/rect", e))?;
         Ok(AddArt {
             page,
@@ -547,7 +580,9 @@ impl Session {
             ..patch
         };
         let node = self.project.art(id).expect("checked above");
-        let next = patch.apply_to(node).map_err(|e| refused("", e))?;
+        let next = patch
+            .apply_to(node, &self.project.swatches)
+            .map_err(|e| refused("", e))?;
         if next == *node {
             return Ok(false);
         }
@@ -610,6 +645,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use carto_core::Color;
     use carto_core::art::PT_PER_MM;
     use carto_core::command::ChangeFacet;
 
@@ -629,7 +665,7 @@ mod tests {
             at_pt: [x_mm * PT_PER_MM, y_mm * PT_PER_MM],
             size_pt: [50.0 * PT_PER_MM, 30.0 * PT_PER_MM],
             corner_pt: None,
-            fill: Some(Color::rgb(0xcc, 0x33, 0x33)),
+            fill: Some(Color::rgb(0xcc, 0x33, 0x33).into()),
             stroke: None,
             stroke_width_pt: None,
             index: None,
@@ -889,7 +925,7 @@ mod tests {
                 &page,
                 RectSpec {
                     index: Some(0),
-                    stroke: Some(Color::BLACK),
+                    stroke: Some(Color::BLACK.into()),
                     ..rect_at(0.0, 0.0)
                 },
             )
@@ -988,7 +1024,7 @@ mod tests {
         assert_eq!(rect_add(&mut s, &|r| r.at_pt = [0.0, 1e300]), "/at_pt");
         assert_eq!(
             rect_add(&mut s, &|r| {
-                r.stroke = Some(Color::BLACK);
+                r.stroke = Some(Color::BLACK.into());
                 r.stroke_width_pt = Some(1e300);
             }),
             "/stroke_width_pt"

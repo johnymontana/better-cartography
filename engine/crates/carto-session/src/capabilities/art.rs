@@ -12,6 +12,11 @@ const ART: Parameter = arg(
     "The artwork node's id (a UUID), as art.tree.list reports it.",
 );
 
+/// A fill or stroke: a colour value or a document swatch (#854).
+const PAINT: ValueType = ValueType::Json {
+    schema: "art.schema.json#/$defs/PaintRef",
+};
+
 const RECORD: ValueType = ValueType::Json {
     schema: "art.schema.json#/$defs/ArtRecord",
 };
@@ -117,15 +122,15 @@ pub(super) const ROWS: &[Capability] = &[
             ),
             opt(
                 "fill",
-                ValueType::Color,
+                PAINT,
                 Unit::None,
-                "Solid fill colour; no fill when omitted.",
+                "Solid fill: a #rrggbb(aa) hex (sRGB), a CMYK or spot colour object, or {\"swatch\": id} of color.swatch.list; no fill when omitted.",
             ),
             opt(
                 "stroke",
-                ValueType::Color,
+                PAINT,
                 Unit::None,
-                "Solid stroke colour; no stroke when omitted.",
+                "Solid stroke, given as fill is; no stroke when omitted.",
             ),
             opt(
                 "stroke_width_pt",
@@ -189,7 +194,7 @@ pub(super) const ROWS: &[Capability] = &[
                     schema: "art.schema.json#/$defs/ColorOrNone",
                 },
                 Unit::None,
-                "Solid fill colour (#rrggbb or #rrggbbaa), or null for no fill.",
+                "Solid fill: a #rrggbb(aa) hex (sRGB), a CMYK or spot colour object, or {\"swatch\": id} of color.swatch.list (linked when the swatch is global); null for no fill.",
             ),
             opt(
                 "stroke",
@@ -197,7 +202,7 @@ pub(super) const ROWS: &[Capability] = &[
                     schema: "art.schema.json#/$defs/ColorOrNone",
                 },
                 Unit::None,
-                "Solid stroke colour, or null for no stroke; a new stroke is 1 pt wide unless stroke_width_pt says.",
+                "Solid stroke, given as fill is, or null for no stroke; a new stroke is 1 pt wide unless stroke_width_pt says; a width change keeps the stroke's colour and swatch link.",
             ),
             opt(
                 "stroke_width_pt",

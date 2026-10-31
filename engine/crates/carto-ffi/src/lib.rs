@@ -3617,3 +3617,6 @@ mod page_canvas;
 
 // Hit-test, transform, align and order page artwork, as JSON text (#846).
 mod art_select;
+
+// Document swatches: tagged sRGB, CMYK and spot colours, as JSON text (#854).
+mod color;
