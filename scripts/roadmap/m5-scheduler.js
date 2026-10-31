@@ -11,6 +11,7 @@ export const meta = {
 //         appSlots (default 2), totalSlots (default 3), maxRound (optional), pollMinutes (default 8),
 //         fablePlan: [numbers], diskFloorGb (default 30), loadCeiling (default 24), memFloorPct (default 12),
 //         maxLaunchesPerTick (default 2: the load average lags, so a raised slot count fills over several ticks),
+//         maxRepairs (default 2, per pull request), maxConcurrentRepairs (default 1, over the slot count),
 //         controlFile (default <repoDir>/.claude/plans/m5-control.json: {totalSlots, appSlots, paused},
 //         read every tick so the slot counts can change without a restart) }
 const MAIN = args.repoDir
@@ -95,18 +96,24 @@ let totalSlots = TOTAL_SLOTS, appSlots = APP_SLOTS, paused = false
 // them. Only running loops are raced in the tick's wait: a parked entry's promise is resolved.
 function active() { return [...inFlight.values()].filter(f => !f.awaitingMerge) }
 function building() { return [...inFlight.values()].filter(f => !f.awaitingMerge || f.repairing) }
+// Implementer slots: repairs are bounded separately (MAX_CONCURRENT_REPAIRS) and do not consume them.
 function slots() {
-  const b = building()
-  return { total: totalSlots - b.length, app: appSlots - b.filter(f => f.buildsApp).length }
+  const a = active()
+  return { total: totalSlots - a.length, app: appSlots - a.filter(f => f.buildsApp).length }
 }
 const MAX_REPAIRS = args.maxRepairs || 2   // per pull request; then it needs a human
+// Repairs unblock merges, the serial stage of the pipeline, so they never wait for an
+// implementer slot or for the load ceiling (eight implementers keep load above it for hours);
+// they are bounded instead: at most this many repairs build at once, over the slot count.
+const MAX_CONCURRENT_REPAIRS = args.maxConcurrentRepairs || 1
+function repairing() { return [...inFlight.values()].filter(f => f.repairing).length }
 
 async function launch(slice) {
   const mergedDeps = slice.deps.filter(d => byNumber.has(d)).map(d => ({ number: d, title: byNumber.get(d).title, pr: byNumber.get(d).pr }))
   const inFlightTitles = [...inFlight.values()].map(f => `#${f.slice.number} ${f.slice.title} (lane ${f.slice.lane})`)
   const h = await agent(hintsPrompt(slice, mergedDeps), { label: `hints:#${slice.number}`, phase: 'Schedule', model: 'opus', schema: HINTS_SCHEMA })
   if (!h) { log(`#${slice.number}: no hints produced; skipping this tick`); return }
-  log(`launch #${slice.number} ${slice.title} (round ${slice.round}, lane ${slice.lane}); building: ${building().length + 1}/${totalSlots}`)
+  log(`launch #${slice.number} ${slice.title} (round ${slice.round}, lane ${slice.lane}); active: ${active().length + 1}/${totalSlots}`)
   const entry = { slice, promise: null, buildsApp: slice.buildsApp, settled: false, external: false }
   entry.promise = workflow({ scriptPath: ROUND_SCRIPT }, roundArgs(slice, h.hints, h.slug, inFlightTitles))
     .then(r => ({ slice, result: Array.isArray(r) ? r[0] : r }))
@@ -162,8 +169,11 @@ while (done.size < schedule.length) {
     if (p.state === 'CONFLICT' && p.approved !== true) { log(`#${p.issue}: PR #${p.pr} conflicts with main but is not approved; its review round will rebase it`); continue }
     const attempts = (f && f.repairs) || 0
     if (attempts >= MAX_REPAIRS) { if (!(f && f.gaveUp)) { log(`#${p.issue}: PR #${p.pr} is still ${p.state} after ${attempts} repairs; needs a human`); if (f) f.gaveUp = true } continue }
-    if (hold) { log(`#${p.issue}: PR #${p.pr} is ${p.state}; repair waits (${hold})`); continue }
-    if (slots().total <= 0 || slots().app <= 0) { log(`#${p.issue}: PR #${p.pr} is ${p.state}; repair waits for a free slot`); continue }
+    const repairHold = !state ? 'no state this tick' : paused ? 'paused by the control file'
+      : freeGb < DISK_FLOOR ? `disk ${freeGb} GB is under the ${DISK_FLOOR} GB floor`
+      : memFree !== null && memFree < MEM_FLOOR ? `free memory ${memFree}% is under the ${MEM_FLOOR}% floor` : null
+    if (repairHold) { log(`#${p.issue}: PR #${p.pr} is ${p.state}; repair waits (${repairHold})`); continue }
+    if (repairing() >= MAX_CONCURRENT_REPAIRS) { log(`#${p.issue}: PR #${p.pr} is ${p.state}; repair waits for the running repair`); continue }
     const slice = byNumber.get(p.issue)
     log(`#${p.issue}: PR #${p.pr} is ${p.state}; launching repair ${attempts + 1} of ${MAX_REPAIRS} (rebase, gates, push, clear label)`)
     const repair = agent(`Repair pull request #${p.pr} (issue #${p.issue} "${slice.title}") of ${REPO}, which the merge queue labelled ci-failed (${p.state === 'CONFLICT' ? 'it does not merge cleanly into main' : 'its CI run failed'}). Work in a temporary worktree: 'cd ${MAIN} && git fetch origin && git worktree add -B repair-${p.issue} ${WORKTREES}/repair-${p.issue} origin/$(gh pr view ${p.pr} --repo ${REPO} --json headRefName -q .headRefName) && cd ${WORKTREES}/repair-${p.issue}'. Never touch the main checkout except to read. 'git rebase origin/main', resolving conflicts by keeping both sides whole and regenerating schemas/*.json with 'cargo run -p carto-core --example schemas' and 'cargo run -p carto-session --example capabilities' (never hand-merge them). If CI failed, read the run: 'gh run list --repo ${REPO} --branch <branch> --limit 3 --json databaseId,conclusion' then 'gh run view <id> --repo ${REPO} --json jobs' and the ::error annotations ('gh api repos/${REPO}/check-runs/<jobId>/annotations'), and fix the cause with a test. Seed the cache first ('python3 scripts/worktree-cache.py seed "$PWD"'; cold is acceptable) and copy testdata/natural-earth from ${MAIN} if absent; 'df -h .' first (the worktrees volume) and stop with 'blocked: disk' under ${DISK_FLOOR} GB. Gates from engine/: cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; cargo nextest run --workspace --retries 1; schemas and capabilities --check; and from the root 'make bindings && make app' (BUILD SUCCEEDED) and 'make app-test' if app/ or carto-ffi changed on either side. Then 'git push --force-with-lease origin HEAD:<branch>', post a PR comment naming the conflicts/cause and what you did, and 'gh pr edit ${p.pr} --repo ${REPO} --remove-label ci-failed' (leave approved). Finally 'cd ${MAIN} && git worktree remove --force ${WORKTREES}/repair-${p.issue}'. Return the new head SHA and the gate results, or 'blocked: <reason>'.`, { label: `repair:#${p.issue}`, phase: 'Slices', model: 'opus' })
@@ -205,7 +215,7 @@ while (done.size < schedule.length) {
   // 3. launch ready slices into free slots, most blocking first, respecting the disk, load and
   //    memory floors and the control file (slot counts and pause can change between ticks).
   const free = slots()
-  if (hold) log(`${hold}; launching nothing this tick (building: ${building().length}/${totalSlots}, parked: ${inFlight.size - active().length})`)
+  if (hold) log(`${hold}; launching nothing this tick (active: ${active().length}/${totalSlots}, repairing: ${repairing()}, parked: ${inFlight.size - active().length - repairing()})`)
   else {
     const candidates = schedule.filter(ready).sort((a, b) => blocks(b.number) - blocks(a.number) || a.round - b.round || a.number - b.number)
     let total = Math.min(free.total, MAX_LAUNCHES), app = free.app
@@ -214,7 +224,7 @@ while (done.size < schedule.length) {
       if (s.buildsApp && app <= 0) continue
       await launch(s); total--; if (s.buildsApp) app--
     }
-    log(`tick ${tick}: building ${building().length}/${totalSlots} (app ${building().filter(f => f.buildsApp).length}/${appSlots}), parked ${inFlight.size - active().length}; disk ${freeGb} GB, load5 ${load5 ?? '?'}, mem free ${memFree ?? '?'}%; ready ${schedule.filter(ready).length}`)
+    log(`tick ${tick}: active ${active().length}/${totalSlots} (app ${active().filter(f => f.buildsApp).length}/${appSlots}), repairing ${repairing()}, parked ${inFlight.size - active().length - repairing()}; disk ${freeGb} GB, load5 ${load5 ?? '?'}, mem free ${memFree ?? '?'}%; ready ${schedule.filter(ready).length}`)
   }
   if (done.size >= schedule.length) break
   if (active().length === 0 && schedule.filter(ready).length === 0 && !paused) {
