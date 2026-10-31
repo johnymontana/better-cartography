@@ -913,6 +913,9 @@ fn pending_rows_are_reported_by_owner() {
 /// its own `domain.object`.
 const INSPECTED_BY: &[(&str, &str)] = &[
     ("art.align.apply", "art.tree.list"),
+    // A group's clip is its record's `node.kind.clip` (#879).
+    ("art.clip.add", "art.node.get"),
+    ("art.clip.remove", "art.node.get"),
     ("art.frame_locator.add", "art.tree.list"),
     ("art.lock.set", "art.node.get"),
     ("art.order.set", "art.tree.list"),

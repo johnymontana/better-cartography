@@ -61,9 +61,11 @@ pub(crate) enum ArtAction {
     /// `text “<first line>”[ +<n> lines] font “<family>” <size> pt[ <weight>][ italic] <align>`
     /// for text and
     /// `size <w>×<h> mm centre <x>,<y> scale 1:<n>[ unclipped]` for a map
-    /// frame and `children <n> bounds <x0>,<y0>–<x1>,<y1> mm` for a group
-    /// (#855), whose children follow it, each line ending `in <group id>`
-    /// and numbered among the group's children.
+    /// frame and `children <n> bounds <x0>,<y0>–<x1>,<y1> mm[ clip <id>]`
+    /// for a group (#855; `clip` names the child a clipping group is
+    /// clipped by and the bounds are the clip's, #879), whose children
+    /// follow it, each line ending `in <group id>` and numbered among the
+    /// group's children.
     List {
         package: PathBuf,
         /// A 1-based page number or a page id.
@@ -200,6 +202,11 @@ pub(crate) enum ArtAction {
     /// show a layer or its labels in that frame only, as one undo step
     /// (#859).
     Override(crate::art_frame_override::OverrideFrame),
+    /// Clip a group by one of its children, or release the clip (#879).
+    Clip {
+        #[command(subcommand)]
+        action: crate::art_clip::ClipAction,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -366,7 +373,7 @@ fn pt(v: f64) -> String {
     }
 }
 
-fn art_line(r: &ArtRecord) -> String {
+pub(crate) fn art_line(r: &ArtRecord) -> String {
     let node = &r.node;
     let [_, _, _, _, x, y] = node.transform;
     let geometry = match &node.kind {
@@ -414,7 +421,10 @@ fn art_line(r: &ArtRecord) -> String {
             g
         }
         ArtKind::Frame { w, h, view, clip } => crate::art_frame::geometry(*w, *h, view, *clip),
-        ArtKind::Group { children } => crate::art_group::geometry(children.len(), &r.bounds_pt),
+        ArtKind::Group { children, clip } => {
+            crate::art_group::geometry(children.len(), &r.bounds_pt)
+                + &crate::art_clip::geometry(*clip)
+        }
     };
     let fill = node
         .appearance
@@ -501,6 +511,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 println!("added {}", art_line(&added));
             }
         }
+        ArtAction::Clip { action } => return crate::art_clip::run(action, events),
         ArtAction::Add {
             package,
             kind:

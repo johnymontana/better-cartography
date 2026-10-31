@@ -3627,3 +3627,6 @@ mod color;
 mod art_appearance;
 // Group, ungroup and move page artwork into and out of groups (#855).
 mod art_group;
+
+// Clipping groups of page artwork, as JSON text (#879).
+mod art_clip;

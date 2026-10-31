@@ -13,6 +13,10 @@ mod art;
 mod art_appearance;
 #[cfg(test)]
 mod art_appearance_tests;
+// Clipping groups of page artwork (#879).
+mod art_clip;
+#[cfg(test)]
+mod art_clip_tests;
 mod art_frame;
 mod art_frame_override;
 #[cfg(test)]
@@ -111,4 +115,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_appearance::HANDLERS,
     art_group::HANDLERS,
     art_frame_override::HANDLERS,
+    art_clip::HANDLERS,
 ];
