@@ -913,6 +913,7 @@ fn pending_rows_are_reported_by_owner() {
 /// its own `domain.object`.
 const INSPECTED_BY: &[(&str, &str)] = &[
     ("art.align.apply", "art.tree.list"),
+    ("art.frame_locator.add", "art.tree.list"),
     ("art.lock.set", "art.node.get"),
     ("art.order.set", "art.tree.list"),
     ("art.rect.add", "art.tree.list"),

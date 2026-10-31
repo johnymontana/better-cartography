@@ -545,6 +545,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(groupLayoutItems(_:)) { return isLayoutVisible && layoutWorkspace?.model.canGroup == true }
         if item.action == #selector(ungroupLayoutItems(_:)) { return isLayoutVisible && layoutWorkspace?.model.canUngroup == true }
         if item.action == #selector(goToPlace(_:)) { return !isLayoutVisible }
+        if item.action == #selector(addLocatorFrame(_:)) { return canAddLocatorFrame }
         let tabs: [Selector: MapInspectorTab] = [#selector(showStyle(_:)): .style, #selector(showData(_:)): .data,
             #selector(showHistory(_:)): .history, #selector(showAssistant(_:)): .assistant]
         if let tab = item.action.flatMap({ tabs[$0] }) { item.state = inspector?.selectedTab == tab ? .on : .off }

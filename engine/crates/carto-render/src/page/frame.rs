@@ -5,9 +5,14 @@
 //! The scene is built in the frame CRS (#850): `view.crs` when the frame has
 //! one, the project CRS otherwise. Layers are reprojected into it as the map
 //! view reprojects them into the project CRS, with the same query windows
-//! (`carto_data::layer_window`) and clamps; the project is cloned with the
-//! frame CRS only when it differs. The scene cache keys on that CRS, so a
-//! CRS edit rebuilds only its frame. The centre and scale come from the
+//! (`carto_data::layer_window`) and clamps. The scene cache keys on that
+//! CRS, so a CRS edit rebuilds only its frame. The frame's overrides (#859,
+//! `carto_core::art::frame_overrides`) hide layers or their labels in it
+//! only. [`frame_project`] clones the project, with the frame CRS and the
+//! overrides applied, only when the frame has either; every other frame
+//! borrows it, so its scene is the one it always was. An override whose
+//! layer is gone is skipped with a warning named after the frame. The
+//! centre and scale come from the
 //! frame's scale policy through `carto_core::art::frame::resolve`: a fixed
 //! scale, or an extent fitted to the box.
 //!
@@ -31,10 +36,11 @@
 
 use std::borrow::Cow;
 
-use carto_core::Project;
+use carto_core::art::frame_overrides::apply_overrides;
 use carto_core::art::{ArtNode, FrameView, frame};
 use carto_core::display_list::{Group, Item, Path};
 use carto_core::geo::Bbox;
+use carto_core::{LayerId, Project};
 use carto_data::Database;
 
 use super::PageCompileError;
@@ -68,18 +74,26 @@ pub fn frame_viewport(view: &FrameView, w: f64, h: f64, degrees_per_unit: Option
     }
 }
 
-/// `project` with the frame's CRS as its map CRS (#850): borrowed when the
-/// frame has none or it is the project's, otherwise a clone, as
-/// `carto_session`'s projection preview makes one.
-pub fn in_frame_crs<'a>(project: &'a Project, view: &FrameView) -> Cow<'a, Project> {
-    match &view.crs {
-        Some(crs) if *crs != project.crs => {
-            let mut framed = project.clone();
-            framed.crs = crs.clone();
-            Cow::Owned(framed)
-        }
-        _ => Cow::Borrowed(project),
+/// `project` as the frame draws it: with the frame's CRS as its map CRS
+/// (#850) and the frame's layer overrides applied (#859). Borrowed when the
+/// frame has no CRS of its own (or the project's) and no overrides,
+/// otherwise a clone, as `carto_session`'s projection preview makes one.
+/// The second value lists the overrides whose layer is not in the project,
+/// which are skipped.
+pub fn frame_project<'a>(
+    project: &'a Project,
+    view: &FrameView,
+) -> (Cow<'a, Project>, Vec<LayerId>) {
+    let crs = view.crs.as_ref().filter(|crs| **crs != project.crs);
+    if crs.is_none() && view.overrides.is_empty() {
+        return (Cow::Borrowed(project), Vec::new());
     }
+    let mut framed = project.clone();
+    if let Some(crs) = crs {
+        framed.crs = crs.clone();
+    }
+    let missing = apply_overrides(&mut framed, &view.overrides);
+    (Cow::Owned(framed), missing)
 }
 
 /// `(0, 0)–(w, h)`, the frame's clip.
@@ -114,7 +128,14 @@ pub(super) fn frame_group(
     let mut items = frame::background_items(w, h, &node.appearance);
     match db {
         Some(db) => {
-            let project = in_frame_crs(project, view);
+            let (project, missing) = frame_project(project, view);
+            warnings.extend(missing.into_iter().map(|id| {
+                format!(
+                    "map frame “{}”: an override names layer {id}, which is not in the \
+                     project; it was skipped",
+                    node.name
+                )
+            }));
             let degrees = carto_data::geographic_degrees_per_unit(&project.crs.to_auth_string());
             let vp = frame_viewport(view, w, h, degrees);
             let dl = build_scene_with(db, &project, &vp, scene.clone()).map_err(|e| {
@@ -221,19 +242,40 @@ mod tests {
         assert_eq!(vp.extent.max_y, 5_300_000.0);
         let mut project = Project::new("P");
         project.crs = carto_core::Crs::Epsg { code: 32632 };
-        assert!(matches!(in_frame_crs(&project, &v), Cow::Borrowed(_)));
+        assert!(matches!(frame_project(&project, &v).0, Cow::Borrowed(_)));
         let same = FrameView {
             crs: Some(carto_core::Crs::Epsg { code: 32632 }),
             ..v.clone()
         };
-        assert!(matches!(in_frame_crs(&project, &same), Cow::Borrowed(_)));
+        assert!(matches!(frame_project(&project, &same).0, Cow::Borrowed(_)));
         let other = FrameView {
             crs: Some(carto_core::Crs::WEB_MERCATOR),
-            ..v
+            ..v.clone()
         };
-        let framed = in_frame_crs(&project, &other);
+        let (framed, missing) = frame_project(&project, &other);
         assert_eq!(framed.crs, carto_core::Crs::WEB_MERCATOR);
+        assert!(missing.is_empty());
         assert_eq!(project.crs, carto_core::Crs::Epsg { code: 32632 });
+        // #859: an override clones and applies; one whose layer is gone is
+        // reported, not an error.
+        let layer = carto_core::Layer::group("g", vec![]);
+        let (kept, gone) = (layer.id, LayerId::new());
+        project.layers.push(layer);
+        let hide = carto_core::art::FrameLayerOverride {
+            visible: Some(false),
+            labels: None,
+        };
+        let mut overridden = v;
+        overridden.overrides.insert(kept, hide);
+        overridden.overrides.insert(gone, hide);
+        let (framed, missing) = frame_project(&project, &overridden);
+        assert!(matches!(framed, Cow::Owned(_)));
+        assert!(!framed.layer(kept).unwrap().visible);
+        assert!(
+            project.layer(kept).unwrap().visible,
+            "the project is untouched"
+        );
+        assert_eq!(missing, [gone]);
     }
 
     #[test]

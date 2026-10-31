@@ -32,6 +32,9 @@ pub use text::{
 // Map frames (#844).
 mod frame;
 pub use frame::{FramePatch, FrameRecord, FrameScalePolicy, FrameSpec};
+// Frame overrides and the locator frame (#859).
+mod frame_overrides;
+pub use frame_overrides::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
 
 // Appearance stacks of fill and stroke slots (#866).
 mod appearance;
@@ -319,6 +322,8 @@ struct ArtSchemas {
     slot_spec: SlotSpec,
     slot_patch: SlotPatch,
     dash_or_none: DashOrNone,
+    frame_overrides: FrameOverrides,
+    frame_layer_override: carto_core::art::FrameLayerOverride,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`

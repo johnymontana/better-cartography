@@ -196,6 +196,10 @@ pub(crate) enum ArtAction {
     /// `group`, `ungroup` and `reparent` (#855).
     #[command(flatten)]
     Group(crate::art_group::GroupAction),
+    /// List how each layer shows in a map frame, or with --layer hide or
+    /// show a layer or its labels in that frame only, as one undo step
+    /// (#859).
+    Override(crate::art_frame_override::OverrideFrame),
 }
 
 #[derive(Subcommand, Debug)]
@@ -315,6 +319,10 @@ pub(crate) enum ArtAddKind {
     /// fixed scale, in the project CRS, and print its `art list` line. The
     /// map window's view is unchanged.
     Frame(crate::art_frame::AddFrame),
+    /// A locator frame for the page's main map frame (#859): top right of
+    /// the margin box, ten times its scale, labels off and point and line
+    /// layers hidden in it; one undo step. Prints its `art list` line.
+    Locator(crate::art_frame_override::AddLocator),
 }
 
 /// A paint, or `none` to remove one.
@@ -478,6 +486,21 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             return crate::art_appearance::run(action, events);
         }
         ArtAction::Group(action) => return crate::art_group::run(action, events),
+        ArtAction::Override(o) => return crate::art_frame_override::run(o, events),
+        ArtAction::Add {
+            package,
+            kind: ArtAddKind::Locator(add),
+        } => {
+            let mut s = open_cli_session(&package)?;
+            let page = resolve_page(&s, &add.page)?;
+            let added = crate::art_frame_override::add_locator(&mut s, &page, &add)?;
+            save_cli_session(&mut s, &package, events)?;
+            if add.json {
+                println!("{}", serde_json::to_string(&added)?);
+            } else {
+                println!("added {}", art_line(&added));
+            }
+        }
         ArtAction::Add {
             package,
             kind:
@@ -659,6 +682,10 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                     println!("{}", art_line(&r));
                     println!("{}", crate::art_frame::map_line(&frame));
                     println!("{}", crate::art_frame::scale_line(&frame));
+                    let overrides = s.frame_overrides(&art_id)?;
+                    if let Some(line) = crate::art_frame_override::summary_line(&overrides) {
+                        println!("{line}");
+                    }
                 }
                 return Ok(());
             }

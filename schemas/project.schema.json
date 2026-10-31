@@ -5304,6 +5304,13 @@
           },
           "minItems": 4,
           "maxItems": 4
+        },
+        "overrides": {
+          "description": "Per-layer differences from the shared layers in this frame only\n(#859): hidden layers and suppressed labels, keyed by layer id.\nNot written when empty.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FrameLayerOverride"
+          }
         }
       },
       "additionalProperties": false,
@@ -5311,6 +5318,27 @@
         "center",
         "scale_denominator"
       ]
+    },
+    "FrameLayerOverride": {
+      "description": "How one layer differs in one frame from the shared layers; absent\nfields follow the shared layer.",
+      "type": "object",
+      "properties": {
+        "visible": {
+          "description": "Show (`true`) or hide (`false`) the layer in this frame whatever its\nshared visibility; a hidden group hides the layers inside it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "labels": {
+          "description": "`false` places none of the layer's labels in this frame (and none of\nthe labels of the layers inside a group); `true` keeps the style's\nlabels, which wins over a group's `false`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "Swatch": {
       "description": "A named colour of the document. A paint applied from a `global` swatch\nstays linked to it: editing the swatch rewrites the paint. A spot\nswatch is always global.",

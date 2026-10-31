@@ -41,6 +41,7 @@ mod art;
 mod art_appearance;
 mod art_frame;
 // Groups of page artwork (#855).
+mod art_frame_override;
 mod art_group;
 mod art_path;
 mod art_select;
@@ -575,6 +576,7 @@ pub fn manifest() -> &'static [Capability] {
             color::ROWS,
             art_appearance::ROWS,
             art_group::ROWS,
+            art_frame_override::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));
