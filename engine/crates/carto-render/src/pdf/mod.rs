@@ -1,4 +1,4 @@
-//! The PDF writer (#848): one page of the display list as a vector PDF,
+//! The PDF writer (#848): pages of the display list as a vector PDF,
 //! through `pdf-writer` (owner decision D-4, MIT/Apache-2.0), not Skia's
 //! PDF backend. This is the one `display_list → PDF` path.
 //!
@@ -7,11 +7,16 @@
 //! content stream opens with `1 0 0 -1 0 H cm` to flip it into PDF's y-up
 //! space, so every coordinate and [`Group::transform`] is written as the
 //! list has it. The output is PDF 1.7: object 1 the catalog, 2 the page
-//! tree, 3 the page, 4 its content stream, then form XObjects and
-//! ExtGStates in the order they are met, and the document information
-//! last. MediaBox and BleedBox are the exported box, TrimBox the trim box
-//! in it (inset by the bleed when bleed is exported). The page has a
+//! tree, then each page and its content stream (3 and 4 for the first, 5
+//! and 6 for the second, …), the optional content groups ([`ocg`]), then
+//! form XObjects, image XObjects and ExtGStates in the order they are met,
+//! page by page, the fonts and the document information last
+//! ([`write_pdf_document`]; [`write_pdf_page`] is its one-page document).
+//! Each page has its own MediaBox and BleedBox, the exported box, and
+//! TrimBox, the trim box in it (inset by the bleed when bleed is
+//! exported), so pages of different sizes share a file. A page has a
 //! transparency group in DeviceRGB and no background: paper is white.
+//! Fonts and ExtGStates are shared by every page that uses them.
 //!
 //! What is drawn as the raster backend draws it (`raster::draw_group_with`):
 //! a group with an opacity below 1, a blend mode other than normal or a
@@ -35,18 +40,23 @@
 //! ([`text`](self::text) has the details). A halo is the glyph outlines
 //! stroked, not text, so the text is extracted once.
 //!
+//! Images (#863) are image XObjects at their own pixel size, their alpha a
+//! soft mask ([`images`](self::images)). The map frames a page's caller
+//! names get one optional content group per layer ([`ocg`]), so a PDF
+//! reader's Layers panel can hide each frame's layers.
+//!
 //! What it cannot encode yet is refused before anything is written, naming
-//! the slice that adds it ([`unsupported`]): images (#863), gradients and
-//! patterns (#875); and a font whose licence forbids embedding, or whose
+//! the slice that adds it ([`unsupported`]): gradients and patterns
+//! (#875); and a font whose licence forbids embedding, or whose
 //! glyphs are colour images (emoji), is refused naming the font
 //! ([`check`], [`FontRefusal`]; outlining a restricted font arrives with
 //! #862, and no slice plans colour glyphs yet).
 //!
 //! The bytes depend only on the input: no creation date, no file
 //! identifier; the producer is "Better Cartography" and the title the
-//! page's name.
+//! caller's ([`PdfOptions::title`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use carto_core::display_list::{
     BlendMode, DisplayList, FillRule, Group, Item, LineCap, LineJoin, Paint, Path, PathCmd,
@@ -58,8 +68,11 @@ use pdf_writer::writers::Resources;
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, TextStr};
 
 mod glyf;
+mod images;
+mod ocg;
 mod text;
 
+pub use ocg::{PdfFrame, PdfPageLayers, optional_content_names};
 pub use text::{FontRefusal, FontRefusalReason};
 
 /// The page a display list is written on, all in the list's y-down page
@@ -104,7 +117,7 @@ impl PdfPage {
     }
 }
 
-/// How [`write_pdf_page`] writes.
+/// How [`write_pdf_document`] writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PdfOptions {
     /// The document's `/Title`; none when `None`.
@@ -125,32 +138,30 @@ impl Default for PdfOptions {
 /// What the writer cannot encode yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnsupportedKind {
-    Image,
     Gradient,
     Pattern,
 }
 
-/// An item [`write_pdf_page`] refuses, and the slice that adds it.
+/// An item [`write_pdf_document`] refuses, and the slice that adds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unsupported {
     pub kind: UnsupportedKind,
-    /// `"#863"` or `"#875"`.
+    /// `"#875"`.
     pub slice: &'static str,
 }
 
 impl Unsupported {
     fn of(kind: UnsupportedKind) -> Self {
         let slice = match kind {
-            UnsupportedKind::Image => "#863",
             UnsupportedKind::Gradient | UnsupportedKind::Pattern => "#875",
         };
         Unsupported { kind, slice }
     }
 
-    /// The refusal, naming the slice: "images in PDF arrive with #863".
+    /// The refusal, naming the slice: "gradients and patterns in PDF
+    /// arrive with #875".
     pub fn message(&self) -> String {
         let what = match self.kind {
-            UnsupportedKind::Image => "images in PDF arrive",
             UnsupportedKind::Gradient | UnsupportedKind::Pattern => {
                 "gradients and patterns in PDF arrive"
             }
@@ -159,7 +170,7 @@ impl Unsupported {
     }
 }
 
-/// Why [`write_pdf_page`] wrote nothing.
+/// Why [`write_pdf_document`] wrote nothing.
 #[derive(Debug, thiserror::Error)]
 pub enum PdfError {
     #[error("{}", .0.message())]
@@ -169,11 +180,12 @@ pub enum PdfError {
     Font(FontRefusal),
     #[error("a PDF page needs a finite, positive size, not {0:?}")]
     Page([f64; 2]),
+    #[error("a PDF needs at least one page")]
+    NoPages,
 }
 
 /// The first item of `dl`, depth first, that the writer cannot encode yet:
-/// an image, or a fill, a drawn stroke or text with a gradient or a
-/// pattern.
+/// a fill, a drawn stroke or text with a gradient or a pattern.
 pub fn unsupported(dl: &DisplayList) -> Option<Unsupported> {
     group_unsupported(&dl.root)
 }
@@ -182,7 +194,7 @@ fn group_unsupported(g: &Group) -> Option<Unsupported> {
     g.items.iter().find_map(|item| match item {
         Item::Group(child) => group_unsupported(child),
         Item::Text(t) => paint_unsupported(&t.paint),
-        Item::Image(_) => Some(Unsupported::of(UnsupportedKind::Image)),
+        Item::Image(_) => None,
         Item::Path(p) => (p.fill.iter())
             .chain(drawn(p).map(|s| &s.paint))
             .find_map(paint_unsupported),
@@ -199,7 +211,7 @@ fn paint_unsupported(paint: &Paint) -> Option<Unsupported> {
     }
 }
 
-/// Whether [`write_pdf_page`] can write `dl`: what [`unsupported`] finds,
+/// Whether [`write_pdf_document`] can write `dl`: what [`unsupported`] finds,
 /// then the first font its text is set in that cannot be embedded
 /// ([`FontRefusal`]). Shapes the text, as writing does; the page size is
 /// not checked.
@@ -213,58 +225,70 @@ pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
     }
 }
 
-/// `dl` as a one-page PDF (see the module documentation). Refuses what
-/// [`check`] finds and a page size that is not finite and positive.
+/// `dl` as a one-page PDF without optional content: the one-page
+/// [`write_pdf_document`].
 pub fn write_pdf_page(
     dl: &DisplayList,
     page: &PdfPage,
     opts: &PdfOptions,
 ) -> Result<Vec<u8>, PdfError> {
-    check(dl)?;
-    let [w, h] = page.size_pt;
-    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
-        return Err(PdfError::Page(page.size_pt));
+    write_pdf_document(&[(dl, *page, PdfPageLayers::default())], opts)
+}
+
+/// `pages` as one PDF, a page each, in order (see the module
+/// documentation): each display list on its page, with an optional
+/// content group per layer of the map frames its [`PdfPageLayers`] names.
+/// Refuses what [`check`] finds on any page, a page size that is not
+/// finite and positive, and no pages; nothing is written then.
+pub fn write_pdf_document(
+    pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
+    opts: &PdfOptions,
+) -> Result<Vec<u8>, PdfError> {
+    if pages.is_empty() {
+        return Err(PdfError::NoPages);
     }
+    for (dl, page, _) in pages {
+        check(dl)?;
+        let [w, h] = page.size_pt;
+        if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+            return Err(PdfError::Page(page.size_pt));
+        }
+    }
+    let count = i32::try_from(pages.len()).map_err(|_| PdfError::NoPages)?;
     let mut writer = Writer {
         pdf: Pdf::new(),
-        next: 5,
+        next: 3 + 2 * count,
         gstates: BTreeMap::new(),
         fonts: text::Fonts::default(),
         compress: opts.compress,
+        images: BTreeMap::new(),
+        ocgs: Vec::new(),
+        wraps: HashMap::new(),
     };
-    let (catalog, pages, page_ref, contents) = (Ref::new(1), Ref::new(2), Ref::new(3), Ref::new(4));
-    writer.pdf.catalog(catalog).pages(pages);
-    writer.pdf.pages(pages).kids([page_ref]).count(1);
-
-    let hm = h as f32;
-    let mut content = Content::new();
-    content.transform([1.0, 0.0, 0.0, -1.0, 0.0, hm]);
-    let mut res = Res::default();
-    writer.write_group(&dl.root, &mut content, &mut res);
-    let bytes = writer.encode(&content.finish());
-
-    let pdf_rect = |[x0, y0, x1, y1]: [f64; 4]| {
-        Rect::new(x0 as f32, hm - y1 as f32, x1 as f32, hm - y0 as f32)
-    };
+    let (catalog, tree) = (Ref::new(1), Ref::new(2));
+    let page_refs: Vec<(Ref, Ref)> = (0..count)
+        .map(|i| (Ref::new(3 + 2 * i), Ref::new(4 + 2 * i)))
+        .collect();
+    let plan = ocg::Plan::new(pages);
+    writer.ocgs = plan.names.iter().map(|_| writer.alloc()).collect();
     {
-        let mut p = writer.pdf.page(page_ref);
-        p.parent(pages)
-            .media_box(pdf_rect([0.0, 0.0, w, h]))
-            .bleed_box(pdf_rect(page.bleed_box))
-            .trim_box(pdf_rect(page.trim_box))
-            .contents(contents);
-        res.write(p.resources());
-        p.group()
-            .transparency()
-            .isolated(true)
-            .color_space()
-            .device_rgb();
+        let mut c = writer.pdf.catalog(catalog);
+        c.pages(tree);
+        plan.write_properties(&mut c, &writer.ocgs);
     }
-    let mut stream = writer.pdf.stream(contents, &bytes);
-    if opts.compress {
-        stream.filter(Filter::FlateDecode);
+    writer
+        .pdf
+        .pages(tree)
+        .kids(page_refs.iter().map(|(p, _)| *p))
+        .count(count);
+    plan.write_groups(&mut writer.pdf, &writer.ocgs);
+
+    for (((dl, page, _), (page_ref, contents)), wraps) in
+        pages.iter().zip(&page_refs).zip(plan.wraps)
+    {
+        writer.wraps = wraps;
+        writer.write_page(dl, page, tree, *page_ref, *contents);
     }
-    stream.finish();
     writer.write_fonts();
 
     let info = writer.alloc();
@@ -275,6 +299,49 @@ pub fn write_pdf_page(
     }
     doc.finish();
     Ok(writer.pdf.finish())
+}
+
+impl Writer {
+    /// One page: its content stream, then the page object.
+    fn write_page(
+        &mut self,
+        dl: &DisplayList,
+        page: &PdfPage,
+        tree: Ref,
+        page_ref: Ref,
+        contents: Ref,
+    ) {
+        let [w, h] = page.size_pt;
+        let hm = h as f32;
+        let mut content = Content::new();
+        content.transform([1.0, 0.0, 0.0, -1.0, 0.0, hm]);
+        let mut res = Res::default();
+        self.write_group(&dl.root, &mut content, &mut res);
+        let bytes = self.encode(&content.finish());
+
+        let pdf_rect = |[x0, y0, x1, y1]: [f64; 4]| {
+            Rect::new(x0 as f32, hm - y1 as f32, x1 as f32, hm - y0 as f32)
+        };
+        {
+            let mut p = self.pdf.page(page_ref);
+            p.parent(tree)
+                .media_box(pdf_rect([0.0, 0.0, w, h]))
+                .bleed_box(pdf_rect(page.bleed_box))
+                .trim_box(pdf_rect(page.trim_box))
+                .contents(contents);
+            res.write(p.resources());
+            p.group()
+                .transparency()
+                .isolated(true)
+                .color_space()
+                .device_rgb();
+        }
+        let mut stream = self.pdf.stream(contents, &bytes);
+        if self.compress {
+            stream.filter(Filter::FlateDecode);
+        }
+        stream.finish();
+    }
 }
 
 /// The half side of a form XObject's bounding box, in its parent's points:
@@ -295,6 +362,11 @@ struct Res {
     xobjects: Vec<Ref>,
     gstates: Vec<Ref>,
     fonts: Vec<Ref>,
+    /// Image XObjects (#863), `/Im<n>`.
+    images: Vec<Ref>,
+    /// Optional content groups (#863) by their place in the document's,
+    /// `/oc<place + 1>`.
+    properties: Vec<(usize, Ref)>,
 }
 
 impl Res {
@@ -319,11 +391,36 @@ impl Res {
         format!("Fx{}", r.get())
     }
 
+    fn image(&mut self, r: Ref) -> String {
+        if !self.images.contains(&r) {
+            self.images.push(r);
+        }
+        format!("Im{}", r.get())
+    }
+
+    fn property(&mut self, ocg: usize, r: Ref) -> String {
+        if !self.properties.contains(&(ocg, r)) {
+            self.properties.push((ocg, r));
+        }
+        format!("oc{}", ocg + 1)
+    }
+
     fn write(&self, mut res: Resources<'_>) {
-        if !self.xobjects.is_empty() {
+        if !self.xobjects.is_empty() || !self.images.is_empty() {
             let mut dict = res.x_objects();
             for r in &self.xobjects {
                 let name = format!("Fx{}", r.get());
+                dict.pair(Name(name.as_bytes()), *r);
+            }
+            for r in &self.images {
+                let name = format!("Im{}", r.get());
+                dict.pair(Name(name.as_bytes()), *r);
+            }
+        }
+        if !self.properties.is_empty() {
+            let mut dict = res.insert(Name(b"Properties")).dict();
+            for (ocg, r) in &self.properties {
+                let name = format!("oc{}", ocg + 1);
                 dict.pair(Name(name.as_bytes()), *r);
             }
         }
@@ -352,6 +449,13 @@ struct Writer {
     /// Every font text is set in, in the order met; written last.
     fonts: text::Fonts,
     compress: bool,
+    /// Every image XObject written, shared by every item showing it.
+    images: BTreeMap<images::ImageKey, Ref>,
+    /// The document's optional content groups, in order.
+    ocgs: Vec<Ref>,
+    /// The current page's groups wrapped in optional content
+    /// ([`ocg::Plan::wraps`]).
+    wraps: HashMap<*const Group, Vec<usize>>,
 }
 
 impl Writer {
@@ -393,11 +497,16 @@ impl Writer {
     fn write_items(&mut self, items: &[Item], content: &mut Content, res: &mut Res) {
         for item in items {
             match item {
-                Item::Group(g) => self.write_group(g, content, res),
+                Item::Group(g) => {
+                    let opened = self.begin_optional(g, content, res);
+                    self.write_group(g, content, res);
+                    for _ in 0..opened {
+                        content.end_marked_content();
+                    }
+                }
                 Item::Path(p) => self.write_path(p, content, res),
                 Item::Text(t) => self.write_text(t, content, res),
-                // Refused before anything is written (`unsupported`).
-                Item::Image(_) => {}
+                Item::Image(i) => self.write_image(i, content, res),
             }
         }
     }
@@ -650,5 +759,7 @@ fn pdf_blend(mode: BlendMode) -> PdfBlend {
     }
 }
 
+#[cfg(test)]
+mod document_tests;
 #[cfg(test)]
 mod tests;

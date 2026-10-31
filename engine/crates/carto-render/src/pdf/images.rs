@@ -1,0 +1,102 @@
+//! Images (#863): an [`ImageItem`] as an image XObject at its own pixel
+//! size, never resampled for the PDF.
+//!
+//! The pixels are written as they are: DeviceRGB, 8 bits a component,
+//! Flate-compressed, with `/Interpolate true`, as the raster backend draws
+//! an image with bilinear filtering (`raster::draw_image`). The item's
+//! RGBA is unpremultiplied, so its colour is the image and its alpha a
+//! soft mask (`/SMask`, DeviceGray, 8 bits, Flate), written only when some
+//! pixel is not opaque. The image is placed in its destination rectangle
+//! by `[w 0 0 −h x y+h] cm`: the image's first row at the rectangle's top
+//! edge, in the list's y-down space.
+//!
+//! An image is written once however many items show it: items with the
+//! same pixels (their [`ImagePixels::cache_identity`]) and size share one
+//! XObject. An item whose pixels do not form an image (an empty image, or
+//! fewer bytes than its size needs) or whose destination is empty draws
+//! nothing, as in the raster backend.
+//!
+//! [`ImagePixels::cache_identity`]: carto_core::display_list::ImagePixels::cache_identity
+
+use carto_core::display_list::ImageItem;
+use pdf_writer::{Content, Filter, Finish, Name, Ref};
+
+use super::{Res, Writer};
+
+/// What an image XObject is shared by: the pixels' identity and the size.
+pub(super) type ImageKey = (u64, u32, u32);
+
+impl Writer {
+    pub(super) fn write_image(&mut self, item: &ImageItem, content: &mut Content, res: &mut Res) {
+        let [x, y, w, h] = item.dest;
+        if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)
+        {
+            return;
+        }
+        let Some(image) = self.image(item) else {
+            return;
+        };
+        let name = res.image(image);
+        content.save_state();
+        content.transform([w, 0.0, 0.0, -h, x, y + h]);
+        content.x_object(Name(name.as_bytes()));
+        content.restore_state();
+    }
+
+    /// The image XObject of `item`, written the first time it is met.
+    fn image(&mut self, item: &ImageItem) -> Option<Ref> {
+        let key = (item.rgba.cache_identity(), item.width, item.height);
+        if let Some(r) = self.images.get(&key) {
+            return Some(*r);
+        }
+        let width = i32::try_from(item.width).ok().filter(|v| *v > 0)?;
+        let height = i32::try_from(item.height).ok().filter(|v| *v > 0)?;
+        let count = (item.width as usize).checked_mul(item.height as usize)?;
+        let pixels = item.rgba.get(..count.checked_mul(4)?)?;
+        let mut rgb = Vec::with_capacity(count * 3);
+        let mut alpha = Vec::with_capacity(count);
+        for p in pixels.chunks_exact(4) {
+            rgb.extend_from_slice(&p[..3]);
+            alpha.push(p[3]);
+        }
+        let image = self.alloc();
+        let mask = alpha.iter().any(|a| *a < 255).then(|| self.alloc());
+        let data = deflate(&rgb);
+        drop(rgb);
+        let mut xobject = self.pdf.image_xobject(image, &data);
+        xobject
+            .width(width)
+            .height(height)
+            .bits_per_component(8)
+            .interpolate(true);
+        xobject.filter(Filter::FlateDecode);
+        xobject.color_space().device_rgb();
+        if let Some(mask) = mask {
+            xobject.s_mask(mask);
+        }
+        xobject.finish();
+        if let Some(mask) = mask {
+            let data = deflate(&alpha);
+            let mut smask = self.pdf.image_xobject(mask, &data);
+            smask
+                .width(width)
+                .height(height)
+                .bits_per_component(8)
+                .interpolate(true);
+            smask.filter(Filter::FlateDecode);
+            smask.color_space().device_gray();
+            smask.finish();
+        }
+        self.images.insert(key, image);
+        Some(image)
+    }
+}
+
+/// Image samples always compress: an image is far larger than the content
+/// streams that `PdfOptions::compress` keeps readable.
+fn deflate(bytes: &[u8]) -> Vec<u8> {
+    miniz_oxide::deflate::compress_to_vec_zlib(bytes, 6)
+}
+
+#[cfg(test)]
+mod tests;

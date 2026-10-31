@@ -563,6 +563,64 @@
       "path": "recipes/two-frame-a2.json",
       "recipe": "two_frame_a2(): open a blank Equal Earth project, import the fetched Natural Earth countries, add an A2 portrait page with 15 mm margins and 3 mm bleed, then a 390 x 450 mm main map at 1:15,000,000 and a 120 x 90 mm locator at 1:300,000,000",
       "sha256": "07fdb7ba1feb26015a379039e31b72ae38006d690aa6d7bf360996543b2d502a"
+    },
+    "recipe.two-page-a2-a4": {
+      "bytes": 3779,
+      "expected": {
+        "outcome": "exports",
+        "pages": [
+          {
+            "frames": [
+              "Main map",
+              "Locator"
+            ],
+            "name": "Poster",
+            "size": "A2",
+            "size_pt": [
+              1190.5511811023623,
+              1683.7795275590554
+            ]
+          },
+          {
+            "frames": [
+              "Relief map"
+            ],
+            "name": "Relief",
+            "size": "A4",
+            "size_pt": [
+              595.2755905511812,
+              841.8897637795277
+            ]
+          }
+        ],
+        "pdf_layers": [
+          "Main map / Countries",
+          "Main map / Relief",
+          "Locator / Countries",
+          "Locator / Relief",
+          "Relief map / Countries",
+          "Relief map / Relief"
+        ],
+        "qualified_after": "#844",
+        "tolerance": "raster_dssim"
+      },
+      "inputs": [
+        {
+          "fetched_by": "testdata/fetch.sh",
+          "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+          "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+        },
+        {
+          "fetched_by": "committed (scripts/catalog-fixtures.py)",
+          "path": "testdata/catalog-fixtures/raster/dem-3857-ft.tif",
+          "sha256": "2aec49c6936979d649f8811949a25bbe57ac725810922ead74d5bf445e8e14aa"
+        }
+      ],
+      "kind": "recipe",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "recipes/two-page-a2-a4.json",
+      "recipe": "two_page_a2_a4(): two-frame-a2's Equal Earth poster with the Natural Earth countries, plus a terrain layer from the committed 8 x 8 DEM of the catalog fixture pack and an A4 page with 15 mm margins holding a 180 x 180 mm relief frame at 1:50,000 centred on the DEM; both pages exported as one PDF (#863)",
+      "sha256": "6aa8a6b7b0e32135f17c4c1ef99a6b5b899e953f7e34fe10b8bbcccfb6b9f40c"
     }
   },
   "generator": "scripts/m5-fixtures.py",

@@ -1,0 +1,158 @@
+{
+  "description": "The A2 poster of two-frame-a2 and an A4 page with a relief frame over a small committed DEM, exported as one PDF with a layer per frame layer.",
+  "inputs": {
+    "countries": {
+      "fetched_by": "testdata/fetch.sh",
+      "licence": "public domain (Natural Earth)",
+      "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+      "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+    },
+    "dem": {
+      "fetched_by": "committed (scripts/catalog-fixtures.py)",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "testdata/catalog-fixtures/raster/dem-3857-ft.tif",
+      "sha256": "2aec49c6936979d649f8811949a25bbe57ac725810922ead74d5bf445e8e14aa"
+    }
+  },
+  "placeholders": {
+    "$input:<name>": "the absolute path of an input",
+    "$output:pdf": "the absolute path of the PDF to write",
+    "$page:<n>": "the id of the recipe's n-th page (1-based)"
+  },
+  "recipe": "two-page-a2-a4",
+  "steps": [
+    {
+      "args": {
+        "crs": "EPSG:8857",
+        "name": "Two pages"
+      },
+      "op": "document.project.open_blank"
+    },
+    {
+      "args": {
+        "name": "Countries",
+        "path": "$input:countries"
+      },
+      "op": "data.vector.import"
+    },
+    {
+      "args": {
+        "copy_into_map": true,
+        "map_scale_denominator": 50000,
+        "name": "Relief",
+        "processing_crs": "EPSG:3857",
+        "resolution": 250.0,
+        "sources": [
+          {
+            "band": 1,
+            "location": {
+              "path": "$input:dem",
+              "type": "linked_file"
+            },
+            "vertical_unit": "international_feet"
+          }
+        ]
+      },
+      "op": "terrain.layer.import"
+    },
+    {
+      "args": {
+        "bleed_pt": 8.503937007874017,
+        "margins_pt": [
+          42.51968503937008,
+          42.51968503937008,
+          42.51968503937008,
+          42.51968503937008
+        ],
+        "name": "Poster",
+        "size": "A2"
+      },
+      "op": "page.tree.add"
+    },
+    {
+      "args": {
+        "at_pt": [
+          42.51968503937008,
+          42.51968503937008
+        ],
+        "center_lonlat": [
+          10.0,
+          50.0
+        ],
+        "name": "Main map",
+        "page_id": "$page:1",
+        "scale_denominator": 15000000,
+        "size_pt": [
+          1105.5118110236222,
+          1275.5905511811025
+        ]
+      },
+      "op": "art.frame.create"
+    },
+    {
+      "args": {
+        "at_pt": [
+          42.51968503937008,
+          1360.6299212598426
+        ],
+        "center_lonlat": [
+          0.0,
+          0.0
+        ],
+        "name": "Locator",
+        "page_id": "$page:1",
+        "scale_denominator": 300000000,
+        "size_pt": [
+          340.15748031496065,
+          255.1181102362205
+        ]
+      },
+      "op": "art.frame.create"
+    },
+    {
+      "args": {
+        "bleed_pt": 0.0,
+        "margins_pt": [
+          42.51968503937008,
+          42.51968503937008,
+          42.51968503937008,
+          42.51968503937008
+        ],
+        "name": "Relief",
+        "size": "A4"
+      },
+      "op": "page.tree.add"
+    },
+    {
+      "args": {
+        "at_pt": [
+          42.51968503937008,
+          42.51968503937008
+        ],
+        "center_lonlat": [
+          10.007232265091469,
+          50.01572742723426
+        ],
+        "name": "Relief map",
+        "page_id": "$page:2",
+        "scale_denominator": 50000,
+        "size_pt": [
+          510.236220472441,
+          510.236220472441
+        ]
+      },
+      "op": "art.frame.create"
+    },
+    {
+      "args": {
+        "include_bleed": false,
+        "page_ids": [
+          "$page:1",
+          "$page:2"
+        ],
+        "path": "$output:pdf"
+      },
+      "op": "export.pages.run"
+    }
+  ]
+}

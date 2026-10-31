@@ -105,6 +105,9 @@
     },
     "frame_layer_override": {
       "$ref": "#/$defs/FrameLayerOverride"
+    },
+    "pages_export": {
+      "$ref": "#/$defs/PagesExport"
     }
   },
   "required": [
@@ -141,7 +144,8 @@
     "slot_patch",
     "dash_or_none",
     "frame_overrides",
-    "frame_layer_override"
+    "frame_layer_override",
+    "pages_export"
   ],
   "$defs": {
     "PageSpec": {
@@ -3438,6 +3442,93 @@
         "frame_visible",
         "frame_labels",
         "overridden"
+      ]
+    },
+    "PagesExport": {
+      "description": "What an `export.pages.run` job wrote.",
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "format": {
+          "description": "Always `pdf`.",
+          "$ref": "#/$defs/PageExportFormat"
+        },
+        "file": {
+          "type": "string"
+        },
+        "include_bleed": {
+          "type": "boolean"
+        },
+        "pages": {
+          "description": "The pages, in the file's order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportedPage"
+          }
+        },
+        "warnings": {
+          "description": "What was drawn other than as asked, each naming its page.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "job_id",
+        "format",
+        "file",
+        "include_bleed",
+        "pages",
+        "warnings"
+      ]
+    },
+    "ExportedPage": {
+      "description": "A page of a [`PagesExport`].",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size_pt": {
+          "description": "`[width, height]` of what was exported (trim or media box), in\npoints: the page's MediaBox.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "size_mm": {
+          "description": "The same in millimetres.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "layers": {
+          "description": "The page's optional content groups, `\"<frame> / <layer>\"`, in\norder: what a PDF reader's Layers panel lists for it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "page_id",
+        "name",
+        "size_pt",
+        "size_mm",
+        "layers"
       ]
     }
   }

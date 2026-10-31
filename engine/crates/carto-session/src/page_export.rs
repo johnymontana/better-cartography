@@ -25,6 +25,12 @@
 //! Sizes follow ADR 0015: an image is `round(size_pt × dpi / 72)` pixels a
 //! side (`ExportSize::Page` rounds the same way), and pixel = (page point +
 //! bleed when bleed is exported) × dpi / 72.
+//!
+//! A map frame's terrain layers (#863) are rendered into the compiled page
+//! once, for every format ([`terrain`]), so a page's PNG and its PDF draw
+//! the same terrain image. Several pages go into one PDF through
+//! [`Session::prepare_pages_export`] ([`pages`]), an `export.pages.run`
+//! job.
 
 use std::path::{Path, PathBuf};
 
@@ -150,6 +156,9 @@ pub struct PageExportJob {
     options: PageExportOptions,
     /// PNG only: the image in pixels.
     pixels: Option<(u32, u32)>,
+    /// PDF only: the page's map frames, whose layers become optional
+    /// content (#863).
+    pdf_layers: carto_render::pdf::PdfPageLayers,
 }
 
 fn refuse(path: &str, message: impl Into<String>) -> SessionError {
@@ -213,14 +222,40 @@ impl Session {
             PageExportFormat::Svg => None,
             PageExportFormat::Pdf => None,
         };
-        let compile = PageCompileOptions {
-            include_bleed: options.include_bleed,
-        };
+        let dl = self.compile_page_for_export(id, options.include_bleed)?;
+        let mut pdf_layers = carto_render::pdf::PdfPageLayers::default();
+        if options.format == PageExportFormat::Pdf {
+            pdf::refuse_tagged(page)?;
+            pdf::refuse_unsupported(&dl)?;
+            pdf_layers = pdf::page_layers(page);
+        }
+        self.last_warnings.replace(dl.warnings.clone());
+        Ok(PageExportJob {
+            agent: self.agent_export_binding(),
+            dl,
+            page_id: id,
+            page_name: page.name.clone(),
+            bleed_pt: page.bleed_pt,
+            size_pt,
+            options: *options,
+            pixels,
+            pdf_layers,
+        })
+    }
+
+    /// Page `id` compiled for export: the display list every format draws,
+    /// its map frames' terrain rendered in (#863).
+    fn compile_page_for_export(
+        &self,
+        id: PageId,
+        include_bleed: bool,
+    ) -> Result<DisplayList, SessionError> {
+        let compile = PageCompileOptions { include_bleed };
         // Map frames (#844) build their scenes as a map export does: every
         // feature, labels, the package's assets.
         let scene = self.export_scene_options();
-        let dl = compile_page_with(&self.project, self.db.as_ref(), id, &compile, &scene).map_err(
-            |e| match e {
+        let mut dl = compile_page_with(&self.project, self.db.as_ref(), id, &compile, &scene)
+            .map_err(|e| match e {
                 PageCompileError::PageNotFound(id) => SessionError::PageNotFound(id.to_string()),
                 PageCompileError::Art {
                     id: art,
@@ -235,23 +270,10 @@ impl Session {
                     ),
                 ),
                 e @ PageCompileError::Map { .. } => SessionError::Other(e.to_string()),
-            },
-        )?;
-        if options.format == PageExportFormat::Pdf {
-            pdf::refuse_tagged(page)?;
-            pdf::refuse_unsupported(&dl)?;
-        }
-        self.last_warnings.replace(dl.warnings.clone());
-        Ok(PageExportJob {
-            agent: self.agent_export_binding(),
-            dl,
-            page_id: id,
-            page_name: page.name.clone(),
-            bleed_pt: page.bleed_pt,
-            size_pt,
-            options: *options,
-            pixels,
-        })
+            })?;
+        let page = self.project.page(id).expect("compiled above");
+        self.hydrate_page_terrain(page, &mut dl)?;
+        Ok(dl)
     }
 
     /// [`prepare_page_export`](Self::prepare_page_export) and
@@ -315,88 +337,21 @@ impl PageExportJob {
         listener: &mut dyn FnMut(ExportProgress) -> bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Started<PageExport>, SessionError> {
-        if let Some(agent) = &self.agent {
-            agent.validate_registry(jobs)?;
-        }
-        let spec = JobSpec::export_to("export.page.run", path, request);
-        let ticket = match &self.agent {
-            Some(agent) => agent.register(jobs, spec)?,
-            None => jobs.register(spec)?,
-        };
-        match ticket {
-            JobTicket::New(handle) => {
-                handle.start_unless_cancelled(cancelled)?;
-                let (result, published) = self.run_staged(path, listener, &handle);
-                publication::finish_legacy_export(handle, result, published).map(Started::New)
-            }
-            JobTicket::Existing(record) => Ok(Started::Existing(record)),
-        }
-    }
-
-    /// Write the file privately, then publish it as `handle`'s output.
-    /// `false` from `progress`, a cancel of the job or a stopped agent run
-    /// before publication discards the private file:
-    /// [`SessionError::Cancelled`], nothing at `path`.
-    fn run_staged(
-        &self,
-        path: &Path,
-        progress: &mut dyn FnMut(ExportProgress) -> bool,
-        handle: &JobHandle,
-    ) -> (
-        Result<PageExport, SessionError>,
-        Option<map_export::ExportPublication>,
-    ) {
-        let stopped = || {
-            handle.cancel_requested()
-                || self
-                    .agent
-                    .as_ref()
-                    .is_some_and(publication::AgentExportBinding::stopped)
-        };
-        let mut published = None;
-        let result = (|| {
-            if stopped() {
-                return Err(SessionError::Cancelled);
-            }
-            let control = carto_terrain::TerrainReadControl::new(128 << 20)?;
-            let staging = map_export::StagedExport::new(path, &control).map_err(|error| {
-                SessionError::Write {
-                    path: path.to_path_buf(),
-                    error,
-                }
-            })?;
-            let mut step = |p: ExportProgress| {
-                handle.progress(
-                    "page",
-                    u64::from(p.done_rows),
-                    Some(u64::from(p.total_rows)),
-                );
-                progress(p) && !stopped()
-            };
-            match (self.options.format, self.pixels) {
-                (PageExportFormat::Png, Some(size)) => {
-                    self.write_png(staging.main(), size, &mut step)?
-                }
+        run_export_job(
+            self.agent.as_ref(),
+            jobs,
+            JobSpec::export_to("export.page.run", path, request),
+            path,
+            listener,
+            cancelled,
+            &mut |file, step| match (self.options.format, self.pixels) {
+                (PageExportFormat::Png, Some(size)) => self.write_png(file, size, step),
                 (PageExportFormat::Png, None) => unreachable!("every PNG job has its pixel size"),
-                (PageExportFormat::Svg, _) => self.write_svg(staging.main(), &mut step)?,
-                (PageExportFormat::Pdf, _) => self.write_pdf(staging.main(), &mut step)?,
-            }
-            let done = staging.publish_issued(stopped, |outputs, recovery, issued| {
-                publication::issue_export(
-                    self.agent.as_ref(),
-                    Some(handle),
-                    outputs,
-                    recovery,
-                    issued,
-                )
-            });
-            let result =
-                publication::export_publication_result(&done, self.agent.as_ref(), Some(handle))
-                    .map(|()| self.export(handle, path));
-            published = Some(done);
-            result
-        })();
-        (result, published)
+                (PageExportFormat::Svg, _) => self.write_svg(file, step),
+                (PageExportFormat::Pdf, _) => self.write_pdf(file, step),
+            },
+            &|handle| self.export(handle, path),
+        )
     }
 
     fn export(&self, handle: &JobHandle, path: &Path) -> PageExport {
@@ -498,6 +453,81 @@ impl PageExportJob {
     }
 }
 
+/// Writes an export's file privately at the path given, reporting each
+/// step to the progress callback, which says whether to go on.
+type WriteFile<'a> =
+    dyn FnMut(&Path, &mut dyn FnMut(ExportProgress) -> bool) -> Result<(), SessionError> + 'a;
+
+/// Register `spec` in `jobs` (through the agent run's binding, when there
+/// is one) and run it: `write` writes the file privately beside `path`,
+/// which is then published as the job's output and `done` says what was
+/// written. `false` from `listener`, a cancel of the job or a stopped agent
+/// run before publication discards the private file:
+/// [`SessionError::Cancelled`], nothing at `path`. A retried idempotency
+/// key returns the existing job and writes nothing.
+#[allow(clippy::too_many_arguments)]
+fn run_export_job<T>(
+    agent: Option<&publication::AgentExportBinding>,
+    jobs: &JobRegistry,
+    spec: JobSpec,
+    path: &Path,
+    listener: &mut dyn FnMut(ExportProgress) -> bool,
+    cancelled: &dyn Fn() -> bool,
+    write: &mut WriteFile<'_>,
+    done: &dyn Fn(&JobHandle) -> T,
+) -> Result<Started<T>, SessionError> {
+    if let Some(agent) = agent {
+        agent.validate_registry(jobs)?;
+    }
+    let ticket = match agent {
+        Some(agent) => agent.register(jobs, spec)?,
+        None => jobs.register(spec)?,
+    };
+    let handle = match ticket {
+        JobTicket::New(handle) => handle,
+        JobTicket::Existing(record) => return Ok(Started::Existing(record)),
+    };
+    handle.start_unless_cancelled(cancelled)?;
+    let stopped =
+        || handle.cancel_requested() || agent.is_some_and(publication::AgentExportBinding::stopped);
+    let mut published = None;
+    let result = (|| {
+        if stopped() {
+            return Err(SessionError::Cancelled);
+        }
+        let control = carto_terrain::TerrainReadControl::new(128 << 20)?;
+        let staging =
+            map_export::StagedExport::new(path, &control).map_err(|error| SessionError::Write {
+                path: path.to_path_buf(),
+                error,
+            })?;
+        let mut step = |p: ExportProgress| {
+            handle.progress(
+                "page",
+                u64::from(p.done_rows),
+                Some(u64::from(p.total_rows)),
+            );
+            listener(p) && !stopped()
+        };
+        write(staging.main(), &mut step)?;
+        let publication = staging.publish_issued(stopped, |outputs, recovery, issued| {
+            publication::issue_export(agent, Some(&handle), outputs, recovery, issued)
+        });
+        let result = publication::export_publication_result(&publication, agent, Some(&handle))
+            .map(|()| done(&handle));
+        published = Some(publication);
+        result
+    })();
+    publication::finish_legacy_export(handle, result, published).map(Started::New)
+}
+
+mod pages;
+#[cfg(test)]
+mod pages_tests;
 mod pdf;
+mod terrain;
 #[cfg(test)]
 mod tests;
+
+pub use pages::{ExportedPage, PagesExport, PagesExportJob, PagesExportOptions};
+pub use terrain::PAGE_TERRAIN_DPI;

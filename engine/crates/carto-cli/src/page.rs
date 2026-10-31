@@ -1,6 +1,8 @@
 //! `carto page add|list|set` (#837): the pages of a package, through
 //! `Session::add_page`, `page_list` and `set_page`; `carto page export`
-//! (#840, #848) writes one to PNG, SVG or PDF through `Session::export_page`.
+//! (#840, #848) writes one to PNG, SVG or PDF through `Session::export_page`,
+//! and several into one PDF with `--pages` (#863) through
+//! `Session::export_pages`.
 //! Lengths are `<number>(mm|in|pt)`, a bare number meaning points; `--json`
 //! prints the engine's JSON exactly (`PageSummary`, as `Engine.page_*` and
 //! the `page.*` rows return it).
@@ -10,8 +12,8 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use carto_core::art::{PT_PER_IN, PT_PER_MM, PageSize};
 use carto_session::{
-    JobRequest, PageExportFormat, PageExportOptions, PagePatch, PageSpec, PageSummary, Session,
-    Started, SvgUnit,
+    JobRequest, PageExportFormat, PageExportOptions, PagePatch, PageSpec, PageSummary, PagesExport,
+    PagesExportOptions, Session, Started, SvgUnit,
 };
 use clap::{Subcommand, ValueEnum};
 
@@ -75,19 +77,28 @@ pub(crate) enum PageAction {
     /// round(size × dpi / 72) pixels with the DPI in pHYs, an SVG whose
     /// viewBox is in points and whose width and height are in mm (or pt),
     /// or a one-page vector PDF in points with MediaBox, BleedBox and
-    /// TrimBox whose text is in embedded subset fonts and can be copied
-    /// (a font that forbids embedding, images, gradients and patterns are
-    /// refused, naming the font or the slice that adds them). Prints
-    /// `wrote <path> (<W>×<H> px at <dpi> dpi, <w>×<h> mm)`, or
+    /// TrimBox whose text is in embedded subset fonts and can be copied,
+    /// images at their own pixel size and one optional content layer per
+    /// map frame layer (a font that forbids embedding, gradients and
+    /// patterns are refused, naming the font or the slice that adds them).
+    /// Prints `wrote <path> (<W>×<H> px at <dpi> dpi, <w>×<h> mm)`, or
     /// `(<w>×<h> mm)` for an SVG or a PDF, then `warning: <text>` on stderr for
     /// each thing drawn other than as asked (a font that is not installed,
     /// set in the fallback face; a map frame layer not drawn as asked).
+    /// With `--pages`, several pages go into one PDF, an `export.pages.run`
+    /// job, each page its own size: it prints `wrote <path> (<n> pages)`
+    /// and a line `page <n> <name> <w>×<h> mm <k> layers` for each page.
     /// Nothing is written when it fails.
     Export {
         package: PathBuf,
         /// A 1-based page number or a page id.
+        #[arg(long, conflicts_with = "pages", required_unless_present = "pages")]
+        page: Option<String>,
+        /// Several pages into one PDF: `all`, or 1-based page numbers and
+        /// ranges, or page ids, separated by commas (`1-2`, `3,1`), in the
+        /// file's order. `--out` must be a `.pdf`.
         #[arg(long)]
-        page: String,
+        pages: Option<String>,
         /// The file to write: `.png`, `.svg` or `.pdf`.
         #[arg(long, short)]
         out: PathBuf,
@@ -216,6 +227,70 @@ pub(crate) fn resolve_page(s: &Session, page: &str) -> Result<String> {
     }
 }
 
+/// `--pages`: `None` for `all`, otherwise the ids of the pages named by
+/// 1-based numbers, ranges (`1-3`, either way round) and ids, separated by
+/// commas, in that order.
+pub(crate) fn resolve_pages(s: &Session, pages: &str) -> Result<Option<Vec<String>>> {
+    if pages.trim().eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
+    let mut ids = Vec::new();
+    for part in pages.split(',').map(str::trim) {
+        if part.is_empty() {
+            bail!("--pages {pages:?} has an empty item; use e.g. 1-2, 3,1 or all");
+        }
+        let numbers = part.split_once('-').and_then(|(a, b)| {
+            Some((
+                a.trim().parse::<usize>().ok()?,
+                b.trim().parse::<usize>().ok()?,
+            ))
+        });
+        match numbers {
+            Some((a, b)) => {
+                let range: Vec<usize> = if a <= b {
+                    (a..=b).collect()
+                } else {
+                    (b..=a).rev().collect()
+                };
+                for n in range {
+                    ids.push(resolve_page(s, &n.to_string())?);
+                }
+            }
+            None => ids.push(resolve_page(s, part)?),
+        }
+    }
+    Ok(Some(ids))
+}
+
+/// What `page export --pages` prints: the `PagesExport` JSON, or
+/// `wrote <path> (<n> pages)` and a line a page.
+fn print_pages_export(done: &PagesExport, json: bool) -> Result<()> {
+    for warning in &done.warnings {
+        eprintln!("warning: {warning}");
+    }
+    if json {
+        println!("{}", serde_json::to_string(done)?);
+        return Ok(());
+    }
+    println!(
+        "wrote {} ({} page{})",
+        done.file.display(),
+        done.pages.len(),
+        if done.pages.len() == 1 { "" } else { "s" }
+    );
+    for (i, page) in done.pages.iter().enumerate() {
+        println!(
+            "page {} {} {}×{} mm {} layers",
+            i + 1,
+            page.name,
+            mm(page.size_pt[0]),
+            mm(page.size_pt[1]),
+            page.layers.len()
+        );
+    }
+    Ok(())
+}
+
 /// Millimetres from points, to 0.01 mm, without trailing zeros.
 pub(crate) fn mm(pt: f64) -> String {
     let text = format!("{:.2}", pt / PT_PER_MM);
@@ -333,6 +408,7 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
         PageAction::Export {
             package,
             page,
+            pages,
             out,
             dpi,
             bleed,
@@ -346,6 +422,40 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
             if format != PageExportFormat::Png && dpi.is_some() {
                 bail!("--dpi applies to a PNG; an SVG or a PDF has its physical size without one");
             }
+            if let Some(pages) = pages {
+                if format != PageExportFormat::Pdf {
+                    bail!(
+                        "--pages exports several pages into one PDF: --out {} must end in .pdf; \
+                         export a PNG or an SVG one page at a time with --page",
+                        out.display()
+                    );
+                }
+                let s = open_cli_session(&package)?;
+                crate::jobs::print_events(&s, events);
+                let ids = resolve_pages(&s, &pages)?;
+                let request = JobRequest {
+                    idempotency_key,
+                    label: None,
+                };
+                let done = match s
+                    .export_pages(
+                        ids.as_deref(),
+                        &out,
+                        &PagesExportOptions {
+                            include_bleed: bleed,
+                        },
+                        request,
+                        &mut |_| true,
+                    )
+                    .context("exporting the pages")?
+                {
+                    Started::New(done) => done,
+                    Started::Existing(record) => return crate::jobs::existing_export(&record),
+                };
+                print_pages_export(&done, json)?;
+                return Ok(());
+            }
+            let page = page.context("give --page or --pages")?;
             let s = open_cli_session(&package)?;
             crate::jobs::print_events(&s, events);
             let id = resolve_page(&s, &page)?;

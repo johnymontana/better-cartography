@@ -335,3 +335,107 @@ fn a_page_exports_as_pdf_from_the_cli() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("--dpi applies to a PNG"));
     assert!(!refused.exists());
 }
+
+/// #863: `--pages` writes several pages into one PDF, each its own size,
+/// in the order given (`1-2`, `2,1`, `all`); it needs a `.pdf` and
+/// excludes `--page`, and one of them is required.
+#[test]
+fn several_pages_export_to_one_pdf_from_the_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("a.bcarto");
+    let p = path(&package);
+    carto(&["new", p]);
+    carto(&["page", "add", p, "--size", "A2", "--name", "Poster"]);
+    carto(&["page", "add", p, "--size", "A4", "--name", "Back"]);
+    let pdf = dir.path().join("d.pdf");
+    let lines = carto(&["page", "export", p, "--pages", "1-2", "--out", path(&pdf)]);
+    assert_eq!(
+        lines,
+        [
+            format!("wrote {} (2 pages)", pdf.display()),
+            "page 1 Poster 420×594 mm 0 layers".into(),
+            "page 2 Back 210×297 mm 0 layers".into(),
+        ]
+    );
+    let json = carto(&[
+        "page",
+        "export",
+        p,
+        "--pages",
+        "2,1",
+        "--out",
+        path(&pdf),
+        "--json",
+    ]);
+    let done: serde_json::Value = serde_json::from_str(&json[0]).unwrap();
+    let names: Vec<&str> = (done["pages"].as_array().unwrap().iter())
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Back", "Poster"]);
+    let all = carto(&["page", "export", p, "--pages", "all", "--out", path(&pdf)]);
+    assert_eq!(all[0], format!("wrote {} (2 pages)", pdf.display()));
+
+    let fails = |args: &[&str], says: &str| {
+        let out = run(args);
+        assert!(!out.status.success(), "{args:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(says), "{args:?}: {err}");
+    };
+    let png = dir.path().join("d.png");
+    fails(
+        &["page", "export", p, "--pages", "1-2", "--out", path(&png)],
+        "must end in .pdf",
+    );
+    fails(
+        &[
+            "page",
+            "export",
+            p,
+            "--page",
+            "1",
+            "--pages",
+            "1-2",
+            "--out",
+            path(&pdf),
+        ],
+        "cannot be used with",
+    );
+    fails(&["page", "export", p, "--out", path(&pdf)], "--page");
+    fails(
+        &["page", "export", p, "--pages", "1-3", "--out", path(&pdf)],
+        "there is no page 3",
+    );
+    assert!(!png.exists());
+
+    if has("pdfinfo", "-v") && has("qpdf", "--version") {
+        let check = Command::new("qpdf")
+            .arg("--check")
+            .arg(&pdf)
+            .output()
+            .unwrap();
+        assert!(check.status.success());
+        let info = Command::new("pdfinfo")
+            .args(["-f", "1", "-l", "2", "-box"])
+            .arg(&pdf)
+            .output()
+            .unwrap();
+        let info = String::from_utf8(info.stdout).unwrap();
+        let sizes: Vec<String> = info
+            .lines()
+            .filter(|l| l.starts_with("Page ") && l.contains(" size:"))
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                "Page 1 size: 1190.55 x 1683.78 pts (A2)",
+                "Page 2 size: 595.276 x 841.89 pts (A4)"
+            ],
+            "{info}"
+        );
+    } else {
+        eprintln!(
+            "skipped the pdfinfo check of several_pages_export_to_one_pdf_from_the_cli: no poppler/qpdf"
+        );
+    }
+}
