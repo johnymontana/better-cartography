@@ -287,3 +287,99 @@ fn two_strokes_make_a_cased_line_that_reorders_disables_and_blends() {
         "00000000-0000-4000-8000-000000000002"
     );
 }
+
+#[test]
+fn a_dashed_cased_line_keeps_every_slot_width_through_a_scale() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("a.bcarto");
+    let p = path(&package);
+    carto(&["new", p]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    carto(&[
+        "art",
+        "add",
+        p,
+        "rect",
+        "--page",
+        "1",
+        "--at",
+        "0,0",
+        "--size",
+        "210mm,297mm",
+        "--fill",
+        "#336699",
+    ]);
+    let line = carto(&[
+        "art",
+        "add",
+        p,
+        "path",
+        "--page",
+        "1",
+        "--svg-d",
+        "M20 100 L180 100",
+        "--stroke",
+        "#ffffff",
+        "--stroke-width",
+        "4",
+    ]);
+    let id = word(&line[0], 2);
+    let core = carto(&[
+        "art",
+        "appearance",
+        "add",
+        p,
+        &id,
+        "--stroke",
+        "2pt",
+        "#333",
+        "--dash",
+        "6,2",
+    ]);
+    assert!(
+        core[0].ends_with("stroke #333333 2 pt cap butt join miter dash 6,2 align center"),
+        "{core:?}"
+    );
+    let core = word(&core[0], 2);
+    carto(&[
+        "art",
+        "scale",
+        p,
+        &id,
+        "--factor",
+        "2",
+        "--keep-stroke-width",
+        "--origin",
+        "0,0",
+    ]);
+    let got = carto(&["art", "appearance", "get", p, &id]);
+    assert!(got[0].contains(" stroke #ffffff 2 pt "), "{got:?}");
+    assert!(
+        got[1].ends_with("stroke #333333 1 pt cap butt join miter dash 3,1 align center"),
+        "{got:?}"
+    );
+    // At 72 dpi one point is one pixel: the line now runs from x = 40 at
+    // y = 200, its casing still 4 pt (y 198–202), its core 2 pt (y 199–201)
+    // dashed 6 on, 2 off on the page.
+    let png = dir.path().join("scaled.png");
+    carto(&[
+        "page",
+        "export",
+        p,
+        "--page",
+        "1",
+        "--dpi",
+        "72",
+        "--out",
+        path(&png),
+    ]);
+    assert_eq!(pixel(&png, 42, 200), [0x33, 0x33, 0x33]);
+    assert_eq!(pixel(&png, 46, 200), [255, 255, 255]);
+    assert_eq!(pixel(&png, 50, 200), [0x33, 0x33, 0x33]);
+    assert_eq!(pixel(&png, 42, 198), [255, 255, 255]);
+    assert_eq!(pixel(&png, 42, 196), GROUND);
+    assert_eq!(
+        carto(&["art", "appearance", "set", p, &id, &core, "--solid"]),
+        [format!("edited slot {core}")]
+    );
+}

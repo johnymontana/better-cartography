@@ -59,8 +59,9 @@ pub(crate) enum AppearanceAction {
         #[arg(long, value_parser = parse_join)]
         join: Option<LineJoin>,
         /// A stroke's dash and gap lengths, `a,b,…`; solid when omitted.
+        // Fully qualified so clap takes one `a,b,…` value, not many f64s.
         #[arg(long, value_parser = parse_dash)]
-        dash: Option<Vec<f64>>,
+        dash: Option<::std::vec::Vec<f64>>,
         /// A stroke's alignment on the outline: center (inside and outside
         /// arrive with #894).
         #[arg(long, value_parser = parse_align)]
@@ -102,8 +103,9 @@ pub(crate) enum AppearanceAction {
         #[arg(long, value_parser = parse_join)]
         join: Option<LineJoin>,
         /// Dash and gap lengths, `a,b,…`.
+        // Fully qualified so clap takes one `a,b,…` value, not many f64s.
         #[arg(long, value_parser = parse_dash)]
-        dash: Option<Vec<f64>>,
+        dash: Option<::std::vec::Vec<f64>>,
         /// A solid line: no dash.
         #[arg(long)]
         solid: bool,
@@ -406,6 +408,31 @@ pub(crate) fn run(action: AppearanceAction, events: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dash_is_one_comma_separated_value() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            command: AppearanceAction,
+        }
+        let cli = Cli::try_parse_from([
+            "carto", "add", "a.bcarto", "id", "--stroke", "2pt", "#333", "--dash", "6,2",
+        ])
+        .unwrap();
+        let AppearanceAction::Add { dash, .. } = cli.command else {
+            panic!("not add");
+        };
+        assert_eq!(dash, Some(vec![6.0, 2.0]));
+        let cli =
+            Cli::try_parse_from(["carto", "set", "a.bcarto", "id", "slot", "--dash", "4,4pt"])
+                .unwrap();
+        let AppearanceAction::Set { dash, .. } = cli.command else {
+            panic!("not set");
+        };
+        assert_eq!(dash, Some(vec![4.0, 4.0]));
+    }
 
     #[test]
     fn names_and_dashes_read_as_the_engine_writes_them() {
