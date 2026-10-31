@@ -40,7 +40,7 @@ pub const MAX_GROUP_DEPTH: usize = 64;
 /// child for a group.
 pub fn group_depth(node: &ArtNode) -> usize {
     match &node.kind {
-        ArtKind::Group { children } => 1 + children.iter().map(group_depth).max().unwrap_or(0),
+        ArtKind::Group { children, .. } => 1 + children.iter().map(group_depth).max().unwrap_or(0),
         _ => 0,
     }
 }
@@ -48,7 +48,7 @@ pub fn group_depth(node: &ArtNode) -> usize {
 /// `node` and every node inside it, depth first, parents before children.
 pub fn walk<'a>(node: &'a ArtNode, each: &mut impl FnMut(&'a ArtNode)) {
     each(node);
-    if let ArtKind::Group { children } = &node.kind {
+    if let ArtKind::Group { children, .. } = &node.kind {
         for child in children {
             walk(child, each);
         }
@@ -79,7 +79,7 @@ pub fn visible_nodes(nodes: &[ArtNode]) -> Vec<&ArtNode> {
     fn visit<'a>(nodes: &'a [ArtNode], out: &mut Vec<&'a ArtNode>) {
         for node in nodes.iter().filter(|n| n.visible) {
             out.push(node);
-            if let ArtKind::Group { children } = &node.kind {
+            if let ArtKind::Group { children, .. } = &node.kind {
                 visit(children, out);
             }
         }
@@ -157,7 +157,7 @@ pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), 
                 ),
                 ..e
             })?,
-            ArtKind::Group { children } => check_nested(children, &world)?,
+            ArtKind::Group { children, .. } => check_nested(children, &world)?,
             ArtKind::Rect { .. } | ArtKind::Path { .. } | ArtKind::Text { .. } => {}
         }
     }
@@ -203,7 +203,7 @@ fn find_in<'a>(nodes: &'a [ArtNode], id: ArtId, parent: &Affine) -> Option<(&'a 
         if node.id == id {
             return Some((node, t));
         }
-        if let ArtKind::Group { children } = &node.kind
+        if let ArtKind::Group { children, .. } = &node.kind
             && let Some(found) = find_in(children, id, &t)
         {
             return Some(found);
@@ -237,7 +237,7 @@ fn path_to(nodes: &[ArtNode], id: ArtId, path: &mut Vec<usize>) -> bool {
         if node.id == id {
             return true;
         }
-        if let ArtKind::Group { children } = &node.kind
+        if let ArtKind::Group { children, .. } = &node.kind
             && path_to(children, id, path)
         {
             return true;
@@ -262,7 +262,7 @@ impl Page {
         for &i in path {
             let node = level.get(i)?;
             nodes.push(node);
-            if let ArtKind::Group { children } = &node.kind {
+            if let ArtKind::Group { children, .. } = &node.kind {
                 level = children;
             }
         }
@@ -281,7 +281,7 @@ impl Page {
         let mut level = &mut self.items;
         for &i in outer {
             level = match &mut level.get_mut(i)?.kind {
-                ArtKind::Group { children } => children,
+                ArtKind::Group { children, .. } => children,
                 _ => return None,
             };
         }
@@ -294,7 +294,7 @@ impl Page {
         match parent {
             None => Some(&mut self.items),
             Some(id) => match &mut self.art_mut(id)?.kind {
-                ArtKind::Group { children } => Some(children),
+                ArtKind::Group { children, .. } => Some(children),
                 _ => None,
             },
         }
@@ -305,7 +305,7 @@ impl Page {
         match parent {
             None => Some(&self.items),
             Some(id) => match &self.art(id)?.kind {
-                ArtKind::Group { children } => Some(children),
+                ArtKind::Group { children, .. } => Some(children),
                 _ => None,
             },
         }

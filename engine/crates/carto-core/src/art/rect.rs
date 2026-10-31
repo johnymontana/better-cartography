@@ -52,7 +52,7 @@ pub(super) fn to_items(w: f64, h: f64, corner: f64, appearance: &Appearance) -> 
 }
 
 /// Clockwise from the top-left corner (y down), closed.
-fn outline(w: f32, h: f32, r: f32) -> Path {
+pub(super) fn outline(w: f32, h: f32, r: f32) -> Path {
     let mut p = Path::new();
     if r <= 0.0 {
         p.move_to([0.0, 0.0])

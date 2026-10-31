@@ -3519,3 +3519,6 @@ pub use art_group::{GroupArt, ReparentArt, UngroupArt};
 // one map frame, one exact, revertible step.
 mod frame_override;
 pub use frame_override::SetFrameOverride;
+// A group's clip (#879): make, change or release a clipping group.
+mod art_clip;
+pub use art_clip::SetGroupClip;

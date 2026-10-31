@@ -13,7 +13,7 @@
 //! message names the locked node, the group when it is the group), a
 //! cycle, nesting past `MAX_GROUP_DEPTH` and a move to another page.
 
-use carto_core::art::hit::{ArtHit, hit_scope};
+use carto_core::art::hit::{ArtHit, hit_group, hit_scope};
 use carto_core::art::{ArtId, ArtKind, IDENTITY, MAX_GROUP_DEPTH};
 use carto_core::command::{GroupArt, ReparentArt, UngroupArt};
 
@@ -56,6 +56,7 @@ impl Session {
         for (i, art_id) in art_ids.iter().enumerate() {
             let id = self.art_id(art_id)?;
             self.check_art_unlocked(id)?;
+            self.check_not_clipping(id, "/art_ids")?;
             let at = self
                 .project
                 .art_location(id)
@@ -134,7 +135,7 @@ impl Session {
         let id = self.art_id(art_id)?;
         self.check_art_unlocked(id)?;
         let node = self.project.art(id).expect("checked above");
-        let ArtKind::Group { children } = &node.kind else {
+        let ArtKind::Group { children, .. } = &node.kind else {
             return Err(range(
                 "/art_id",
                 format!(
@@ -177,6 +178,10 @@ impl Session {
             .art_location(id)
             .ok_or_else(|| SessionError::ArtNotFound(art_id.to_string()))?;
         let parent = parent_id.map(|p| self.art_id(p)).transpose()?;
+        // A clip child stays in the group it clips (#879).
+        if parent != from.parent() {
+            self.check_not_clipping(id, "/art_id")?;
+        }
         let mut depth_below = 0;
         if let Some(target) = parent {
             let to = self.project.art_location(target).expect("found above");
@@ -263,28 +268,35 @@ impl Session {
             ));
         }
         let page = self.project.page(page_id).expect("checked above");
-        let (nodes, parent) = match within {
-            None => (&page.items, IDENTITY),
+        let text_box =
+            |n: &carto_core::art::ArtNode| shaped_local_bounds(&self.at_page(n.id, n), &page.items);
+        let hits: Vec<ArtHit> = match within {
+            None => hit_scope(
+                &page.items,
+                &IDENTITY,
+                point_pt,
+                tolerance,
+                include_locked,
+                text_box,
+            ),
             Some(within) => {
                 let id = self.art_id(within)?;
                 if self.project.art_location(id).map(|at| at.page) != Some(page_id) {
                     return Err(range("/within", "the group is not on this page"));
                 }
                 let group = page.art(id).expect("on this page");
-                let ArtKind::Group { children } = &group.kind else {
+                if !matches!(group.kind, ArtKind::Group { .. }) {
                     return Err(range(
                         "/within",
                         format!("artwork “{}” is not a group", group.name),
                     ));
-                };
+                }
                 let world = self.project.world_transform(id).unwrap_or(IDENTITY);
-                (children, world)
+                // In a clipping group a child is hit only inside the clip,
+                // and the clip child on its outline (#879).
+                hit_group(group, &world, point_pt, tolerance, include_locked, text_box)
             }
         };
-        let hits: Vec<ArtHit> =
-            hit_scope(nodes, &parent, point_pt, tolerance, include_locked, |n| {
-                shaped_local_bounds(&self.at_page(n.id, n), &page.items)
-            });
         Ok(ArtHits { hits })
     }
 }
