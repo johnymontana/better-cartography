@@ -37,6 +37,12 @@ final class LayoutWorkspaceModel {
     /// The selected frame's `FrameRecord`, read once per page change
     /// (#847, `LayoutWorkspaceModel+Frame`).
     @ObservationIgnored var cachedFrame: (key: String, record: LayoutFrameRecord?)?
+    /// The selected image's `ImageRecord`, read once per page change
+    /// (#874, `LayoutWorkspaceModel+Image`).
+    @ObservationIgnored var cachedImage: (key: String, record: LayoutImageRecord?)?
+    /// Crop mode on one placed image (#874): its crop handles replace the
+    /// selection's, and a handle drag is sent only when it ends.
+    var crop: LayoutCrop?
     /// The pointer gesture on the page, if one is running (#849): drawn by
     /// the selection overlay, sent to the engine only when it ends.
     var drag: LayoutDrag?
@@ -90,6 +96,7 @@ final class LayoutWorkspaceModel {
             // The page item selection is of one page (#849).
             drag = nil
             isolatedGroupID = nil
+            crop = nil
             if !document.state.selectedArtIDs.isEmpty { document.state.selectedArtIDs = [] }
         }
         selectedPageID = id

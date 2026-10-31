@@ -1,0 +1,304 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+
+/// Placed images in the Layout workspace (#874): File ▸ Place… and a drop
+/// put a PNG on the page as one undo step (the asset itself marks the
+/// document edited), crop mode's handles send one crop when the button
+/// comes up and nothing on Escape, the inspector reads the engine's
+/// effective resolution, ⇧⌘P is Place… only in the Layout workspace, and a
+/// saved package keeps the asset.
+@MainActor @Suite(.serialized)
+struct LayoutImageTests {
+    private let type = "com.bettercartography.bcarto.project"
+
+    private struct Fixture {
+        let directory: URL
+        let document: MapDocument
+        let model: LayoutWorkspaceModel
+        let manager: UndoManager
+        let page: LayoutPageSummary
+        let geometry: LayoutPageGeometry
+    }
+
+    /// A `width` × `height` PNG, red on its left half and green on its
+    /// right, written into `directory` (owner decision D-3: generated, never
+    /// committed).
+    private func png(_ name: String, in directory: URL, width: Int = 40, height: Int = 20) throws -> URL {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: space,
+                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width / 2, height: height))
+        context.setFillColor(CGColor(srgbRed: 0, green: 0.8, blue: 0, alpha: 1))
+        context.fill(CGRect(x: width / 2, y: 0, width: width - width / 2, height: height))
+        let image = try #require(context.makeImage())
+        let url = directory.appendingPathComponent(name)
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return url
+    }
+
+    /// An A4 page at 100 % in a 900 × 1000 pt canvas; each edit its own
+    /// undo group, as each event is in the app.
+    private func fixture(_ name: String) throws -> Fixture {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("874-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let document = MapDocument()
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        let defaults = try #require(UserDefaults(suiteName: "874-\(name)-\(UUID().uuidString)"))
+        let model = LayoutWorkspaceModel(document: document, defaults: defaults)
+        model.canvasSize = CGSize(width: 900, height: 1000)
+        manager.beginUndoGrouping()
+        let page = try #require(model.addPage(.a4, landscape: false))
+        manager.endUndoGrouping()
+        model.pasteboard = LayoutPasteboard(zoom: 1)
+        let geometry = try #require(model.pageGeometry)
+        return Fixture(directory: directory, document: document, model: model, manager: manager, page: page,
+                       geometry: geometry)
+    }
+
+    private func close(_ f: Fixture) {
+        f.document.close()
+        try? FileManager.default.removeItem(at: f.directory)
+    }
+
+    private func step<T>(_ f: Fixture, _ body: () throws -> T) rethrows -> T {
+        f.manager.beginUndoGrouping()
+        defer { f.manager.endUndoGrouping() }
+        return try body()
+    }
+
+    // MARK: Pure
+
+    @Test func cropHandlesMoveTheirEdgesToWholePixelsInsideTheSource() {
+        let crop: [Double] = [10, 10, 20, 10]
+        let px: [Double] = [40, 20]
+        #expect(LayoutCrop.moved(crop, handle: .right, dxPx: -5.4, dyPx: 3, px: px) == [10, 10, 15, 10])
+        #expect(LayoutCrop.moved(crop, handle: .topLeft, dxPx: -50, dyPx: -50, px: px) == [0, 0, 30, 20])
+        #expect(LayoutCrop.moved(crop, handle: .bottomRight, dxPx: 50, dyPx: 50, px: px) == [10, 10, 30, 10])
+        // Never less than a pixel a side.
+        #expect(LayoutCrop.moved(crop, handle: .left, dxPx: 100, dyPx: 0, px: px) == [29, 10, 1, 10])
+        #expect(LayoutCrop.moved(crop, handle: .bottom, dxPx: 0, dyPx: -100, px: px) == [10, 10, 20, 1])
+        #expect(LayoutImageRecord.formatPixels(945) == "945" && LayoutImageRecord.formatPixels(1.5) == "1.50")
+        #expect(LayoutWorkspaceModel.isPlaceableImage(URL(fileURLWithPath: "/a/B.TIF")))
+        #expect(!LayoutWorkspaceModel.isPlaceableImage(URL(fileURLWithPath: "/a/b.svg")))
+        #expect(LayoutArtKind(rawValue: "image") == .image && LayoutArtKind.image.symbol == "photo")
+    }
+
+    @Test func boxPatchesKeepTheTransformsLinearPart() throws {
+        let json = #"""
+        {"page_id":"p","page_index":0,"index":0,"bounds_pt":[0,0,1,1],
+         "node":{"id":"a","name":"Photo","visible":true,"locked":false,"transform":[2,0,0,2,10,20],
+          "kind":{"type":"image","asset":"q.png","sha256":"ab","px":[945,630],"crop_px":[0,0,945,630],
+                  "w":113.4,"h":75.5,"source_name":"q.png"}},
+         "image":{"asset":"q.png","asset_present":true,"sha256":"ab","px":[945,630],"crop_px":[0,0,945,630],
+                  "size_pt":[226.8,151.2],"effective_ppi":[300.0,299.6],"profile":null,"source_name":"q.png"}}
+        """#
+        let image = try #require(LayoutImageRecord.decode(json))
+        #expect(image.ppiText == "300 ppi" && image.pixelsText == "945 × 630 px" && !image.isLowResolution)
+        #expect(LayoutImageBoxPatch.x(5, of: image).jsonText == #"{"transform":[2,0,0,2,5,20]}"#)
+        #expect(LayoutImageBoxPatch.width(50, of: image).jsonText == #"{"size_pt":[50,75.5]}"#)
+        let crop = try #require(LayoutCrop(image))
+        // Pixel (0, 0) at the box's corner; 113.4 × 2 / 945 points a pixel.
+        #expect(crop.origin == CGPoint(x: 10, y: 20) && abs(crop.scaleX - 0.24) < 1e-12)
+    }
+
+    // MARK: Through the engine
+
+    @Test func placingIsOneUndoStepAndTheSameBytesShareOneAsset() throws {
+        let f = try fixture("place")
+        defer { close(f) }
+        let file = try png("photo.png", in: f.directory)
+        let revision = f.document.engine.revision()
+        let placed = step(f) { f.model.placeImages([file]) }
+        let id = try #require(placed.first)
+        #expect(f.document.engine.revision() == revision + 1, "one engine edit")
+        #expect(f.manager.undoActionName == "Place Image")
+        #expect(f.document.state.selectedArtIDs == [id])
+        #expect(f.model.selectedImageItem?.id == id && f.model.pageItems.last?.kind == .image)
+        let image = try #require(f.model.imageRecord(id))
+        #expect(image.asset == "photo.png" && image.assetPresent && image.sha256.count == 64)
+        #expect(image.px == [40, 20] && image.cropPx == [0, 0, 40, 20])
+        #expect(f.document.engine.listAssets().map(\.name) == ["photo.png"])
+        #expect(f.document.isDocumentEdited)
+        // The same bytes from another name reuse the asset.
+        let copy = f.directory.appendingPathComponent("copy.png")
+        try FileManager.default.copyItem(at: file, to: copy)
+        let again = step(f) { f.model.placeImages([copy], at: CGPoint(x: 100, y: 200)) }
+        let second = try #require(again.first)
+        #expect(f.model.imageRecord(second)?.asset == "photo.png")
+        #expect(f.model.imageRecord(second)?.x == 100 && f.model.imageRecord(second)?.y == 200)
+        #expect(f.document.engine.listAssets().count == 1)
+        // Undo removes the second image only.
+        f.manager.undo(); f.document.consumeNativeHistory()
+        #expect(f.model.pageItems.map(\.id) == [id])
+        // A file that is not an image is refused with the engine's words
+        // and adds nothing.
+        let text = f.directory.appendingPathComponent("notes.png")
+        try Data("not an image".utf8).write(to: text)
+        let before = f.document.engine.revision()
+        #expect(step(f) { f.model.placeImages([text]) }.isEmpty)
+        #expect(f.model.errorMessage?.contains("PNG, JPEG or TIFF") == true)
+        #expect(f.document.engine.revision() == before)
+        #expect(f.document.engine.listAssets().count == 1)
+    }
+
+    @Test func aDropPlacesTheImagesAtThePointer() throws {
+        let f = try fixture("drop")
+        defer { close(f) }
+        let file = try png("drop.png", in: f.directory)
+        let svg = f.directory.appendingPathComponent("pin.svg")
+        try Data("<svg/>".utf8).write(to: svg)
+        #expect(!f.model.dropImages([svg], atView: f.geometry.viewPoint(CGPoint(x: 50, y: 60))))
+        #expect(step(f) { f.model.dropImages([file, svg], atView: f.geometry.viewPoint(CGPoint(x: 50, y: 60))) })
+        let id = try #require(f.model.pageItems.first?.id)
+        let image = try #require(f.model.imageRecord(id))
+        #expect(abs(image.x - 50) < 1e-9 && abs(image.y - 60) < 1e-9)
+    }
+
+    @Test func aCropIsOneStepOnMouseUpAndEscapeSendsNothing() throws {
+        let f = try fixture("crop")
+        defer { close(f) }
+        let file = try png("photo.png", in: f.directory)
+        let id = try #require(step(f) { f.model.placeImages([file], at: CGPoint(x: 100, y: 100)) }.first)
+        // 40 × 20 px at 72 ppi: 40 × 20 pt at (100, 100).
+        let placed = try #require(f.model.imageRecord(id))
+        #expect(placed.sizePt == [40, 20])
+
+        // Double-click enters crop mode.
+        #expect(f.model.enterCrop(atView: f.geometry.viewPoint(CGPoint(x: 120, y: 110))))
+        #expect(f.model.crop?.artID == id)
+        let drawing = f.model.overlayDrawing(f.geometry)
+        #expect(drawing.source == f.geometry.viewRect(CGRect(x: 100, y: 100, width: 40, height: 20)))
+        let revision = f.document.engine.revision()
+        let undoName = f.manager.undoActionName
+
+        // Drag the left handle 20 pt right: nothing reaches the engine
+        // until the button comes up.
+        f.model.pointerDown(at: f.geometry.viewPoint(CGPoint(x: 100, y: 110)), extend: false)
+        #expect(f.model.crop?.gesture?.handle == .left)
+        for x in stride(from: 102.0, through: 120, by: 2) {
+            f.model.pointerDragged(to: f.geometry.viewPoint(CGPoint(x: x, y: 110)), constrained: false)
+            #expect(f.document.engine.revision() == revision)
+        }
+        #expect(f.model.crop?.draft == [20, 0, 20, 20])
+
+        // Escape mid-drag: the draft goes, nothing is sent, crop mode stays.
+        #expect(f.model.escape())
+        #expect(f.model.crop?.gesture == nil && f.model.crop?.draft == [0, 0, 40, 20])
+        #expect(f.model.pointerUp())
+        #expect(f.document.engine.revision() == revision && f.manager.undoActionName == undoName)
+        #expect(f.model.imageRecord(id)?.cropPx == [0, 0, 40, 20])
+
+        // The same drag released: one crop, the kept half where it was.
+        f.model.pointerDown(at: f.geometry.viewPoint(CGPoint(x: 100, y: 110)), extend: false)
+        f.model.pointerDragged(to: f.geometry.viewPoint(CGPoint(x: 120, y: 110)), constrained: false)
+        step(f) { #expect(f.model.pointerUp()) }
+        #expect(f.document.engine.revision() == revision + 1, "one engine edit")
+        #expect(f.manager.undoActionName == "Crop Image")
+        let cropped = try #require(f.model.imageRecord(id))
+        #expect(cropped.cropPx == [20, 0, 20, 20])
+        #expect(cropped.x == 120 && cropped.sizePt == [20, 20])
+        #expect(f.model.crop?.cropPx == [20, 0, 20, 20], "crop mode follows the new crop")
+
+        // Escape when idle leaves crop mode; again, it deselects.
+        #expect(f.model.escape())
+        #expect(f.model.crop == nil && f.document.state.selectedArtIDs == [id])
+        #expect(f.document.engine.revision() == revision + 1)
+
+        // One undo restores the whole image in its place.
+        f.manager.undo(); f.document.consumeNativeHistory()
+        let back = try #require(f.model.imageRecord(id))
+        #expect(back.cropPx == [0, 0, 40, 20] && back.x == 100)
+
+        // The inspector's fields and Reset Crop are one step each.
+        step(f) { #expect(f.model.commitCropField(id, index: 2, text: "10")) }
+        #expect(f.model.imageRecord(id)?.cropPx == [0, 0, 10, 20] && f.manager.undoActionName == "Crop Image")
+        #expect(!f.model.commitCropField(id, index: 2, text: "wide"))
+        #expect(!f.model.commitCropField(id, index: 2, text: "100"), "outside the pixels")
+        #expect(f.model.errorMessage != nil)
+        step(f) { #expect(f.model.resetCrop(id)) }
+        #expect(f.model.imageRecord(id)?.cropPx == [0, 0, 40, 20] && f.manager.undoActionName == "Reset Crop")
+    }
+
+    @Test func aRotatedOrLockedImageHasNoCropHandles() throws {
+        let f = try fixture("rotated")
+        defer { close(f) }
+        let file = try png("photo.png", in: f.directory)
+        let id = try #require(step(f) { f.model.placeImages([file], at: CGPoint(x: 100, y: 100)) }.first)
+        let rotate = #"{"art_ids":["\#(id)"],"op":{"type":"rotate","angle_deg":30}}"#
+        step(f) { #expect(f.document.performEngineEdit("Rotate") { _ = try $0.artTransform(requestJson: rotate); return true }) }
+        #expect(!f.model.enterCrop(id))
+        #expect(f.model.crop == nil && f.model.errorMessage?.contains("not rotated") == true)
+        #expect(f.model.imageRecord(id)?.isAxisAligned == false)
+    }
+
+    @Test func savingAndReopeningKeepsTheImageAndItsAsset() async throws {
+        let f = try fixture("save")
+        defer { close(f) }
+        let file = try png("photo.png", in: f.directory)
+        let id = try #require(step(f) { f.model.placeImages([file]) }.first)
+        step(f) { #expect(f.model.setCrop(id, [20, 0, 20, 20])) }
+        let package = f.directory.appendingPathComponent("image.bcarto")
+        f.document.fileType = type
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            f.document.save(to: package, ofType: type, for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        #expect(FileManager.default.fileExists(atPath: package.appendingPathComponent("assets/photo.png").path))
+        let reopened = MapDocument()
+        defer { reopened.close() }
+        try reopened.read(from: package, ofType: type)
+        let back = LayoutWorkspaceModel(document: reopened,
+                                        defaults: try #require(UserDefaults(suiteName: "874-reopen-\(UUID())")))
+        reopened.changed()
+        let image = try #require(back.imageRecord(id))
+        #expect(image.assetPresent && image.cropPx == [20, 0, 20, 20])
+        #expect(image.sha256 == f.model.imageRecord(id)?.sha256)
+    }
+
+    // MARK: The menu
+
+    /// ⇧⌘P is File ▸ Place… in the Layout workspace and Map ▸ Projection…
+    /// on the map: each is enabled only where it applies.
+    @Test func shiftCommandPIsPlaceInTheLayoutAndProjectionOnTheMap() throws {
+        _ = NSApplication.shared
+        let menu = MainMenu.build()
+        let items = menu.items.compactMap(\.submenu).flatMap(\.items)
+        let place = try #require(items.first { $0.action == #selector(MapWindowController.placeImage(_:)) })
+        let projection = try #require(items.first { $0.action == #selector(MapDocument.chooseProjection(_:)) })
+        #expect(place.title == "Place…" && place.keyEquivalent == "P")
+        #expect(projection.keyEquivalent == "P")
+        #expect(place.menu?.title == "File")
+
+        let document = MapDocument()
+        defer { document.close() }
+        let suite = try #require(UserDefaults(suiteName: "874-menu-\(UUID().uuidString)"))
+        let controller = MapWindowController(document: document, preferences: suite)
+        document.addWindowController(controller)
+        // On the map: Projection…, not Place….
+        #expect(!controller.validateMenuItem(place))
+        #expect(document.validateMenuItem(projection))
+        // In the layout without a page: neither has a target.
+        controller.showLayout()
+        #expect(controller.isLayoutVisible)
+        #expect(!controller.validateMenuItem(place))
+        #expect(!document.validateMenuItem(projection))
+        // With a page: Place….
+        let layout = try #require(controller.layoutWorkspace)
+        _ = layout.model.addPage(.a4, landscape: false)
+        #expect(controller.validateMenuItem(place))
+        #expect(!document.validateMenuItem(projection))
+        controller.showMap()
+        #expect(!controller.validateMenuItem(place) && document.validateMenuItem(projection))
+    }
+}

@@ -75,7 +75,7 @@ struct LayoutPageCanvas: View {
                         .allowsHitTesting(false)
                         // The selection's bounds, handles and live outline (#849).
                         LayoutSelectionOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
-                            .map(model.selectionDrawing) ?? LayoutSelectionDrawing())
+                            .map(model.overlayDrawing) ?? LayoutSelectionDrawing())
                             .allowsHitTesting(false)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
@@ -84,14 +84,18 @@ struct LayoutPageCanvas: View {
                     .accessibilityLabel(page.name)
                     .accessibilityValue(Self.spokenSummary(page, unit: model.unit)
                         + (model.selectedScene.map { ", \($0.spokenItems)" } ?? "")
-                        + (model.selection.isEmpty ? "" : "; " + model.selection.spokenSummary(unit: model.unit)))
+                        + (model.selection.isEmpty ? "" : "; " + model.selection.spokenSummary(unit: model.unit))
+                        + (model.activeCrop == nil ? "" : "; cropping, drag a crop handle or press Escape to finish"))
                     .accessibilityAddTraits(.isImage)
                     .accessibilityAction(named: "Select All Items") { model.selectAll() }
                     .accessibilityAction(named: "Delete Selected Items") { model.deleteSelection() }
+                    .accessibilityAction(named: "Place Image") { PlaceImage.choose(into: model) }
                     .onAppear { model.canvasSize = proxy.size; model.pruneSelection() }
                     .onChange(of: proxy.size) { _, size in model.canvasSize = size }
-                    .onChange(of: model.document.state.pageGeneration) { _, _ in model.pruneSelection() }
-                    .onChange(of: page.id) { _, _ in model.cancelDrag(); model.pruneSelection() }
+                    .onChange(of: model.document.state.pageGeneration) { _, _ in
+                        model.pruneSelection(); model.refreshCrop()
+                    }
+                    .onChange(of: page.id) { _, _ in model.cancelDrag(); model.exitCrop(); model.pruneSelection() }
                     .overlay(alignment: .bottomTrailing) {
                         HStack(spacing: 8) {
                             LayoutZoomControl(model: model, page: page, size: proxy.size)

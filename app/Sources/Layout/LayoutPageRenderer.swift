@@ -114,7 +114,8 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     var onMagnify: ((CGFloat, CGPoint) -> Void)?
     /// A press, a drag and a release; the flag is Shift.
     var onMouseDown: ((CGPoint, Bool) -> Void)?
-    /// A double-click; `true` when it isolated a group (#855).
+    /// A double-click; `true` when it isolated a group (#855) or entered
+    /// crop mode on an image (#874).
     var onDoubleClick: ((CGPoint) -> Bool)?
     var onMouseDragged: ((CGPoint, Bool) -> Void)?
     var onMouseUp: (() -> Void)?
@@ -128,6 +129,9 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     /// Escape: drops a drag, else the selection; `false` when there was
     /// neither, so the window's own Escape handling runs.
     var onCancel: (() -> Bool)?
+    /// Files dropped at a view point (#874: placed images); `false` when
+    /// none was placed.
+    var onDropFiles: (([URL], CGPoint) -> Bool)?
 
     override init(frame frameRect: CGRect, device: (any MTLDevice)?) {
         super.init(frame: frameRect, device: device)
@@ -141,6 +145,30 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
         layer?.isOpaque = false
         clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         setAccessibilityElement(false)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    // MARK: Dropped images (#874)
+
+    private func droppedImages(_ info: any NSDraggingInfo) -> [URL] {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                       options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.filter(LayoutWorkspaceModel.isPlaceableImage)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        onDropFiles != nil && !droppedImages(sender).isEmpty ? .copy : []
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingEntered(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let urls = droppedImages(sender)
+        guard !urls.isEmpty else { return false }
+        let point = convert(sender.draggingLocation, from: nil)
+        return onDropFiles?(urls, CGPoint(x: point.x, y: bounds.height - point.y)) ?? false
     }
 
     @available(*, unavailable)
@@ -169,7 +197,8 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        // A double-click on a group isolates it (#855).
+        // A double-click isolates a group (#855) or crops an image (#874);
+        // on anything else it is a press like any other.
         if event.clickCount == 2, onDoubleClick?(viewPoint(event)) == true { return }
         onMouseDown?(viewPoint(event), event.modifierFlags.contains(.shift))
     }
@@ -239,14 +268,20 @@ struct LayoutPageArtworkView: NSViewRepresentable {
         renderer.requestDisplay = { [weak view] in view?.needsDisplay = true }
         view.onPan = { [weak model] dx, dy in model?.pan(dx: Double(dx), dy: Double(dy)) }
         view.onMagnify = { [weak model] delta, point in model?.magnify(by: Double(delta), at: point) }
-        view.onMouseDown = { [weak model] point, shift in model?.beginDrag(at: point, extend: shift) }
-        view.onDoubleClick = { [weak model] point in model?.isolate(at: point) ?? false }
-        view.onMouseDragged = { [weak model] point, shift in model?.updateDrag(to: point, constrained: shift) }
-        view.onMouseUp = { [weak model] in model?.commitDrag() }
+        view.onMouseDown = { [weak model] point, shift in model?.pointerDown(at: point, extend: shift) }
+        view.onMouseDragged = { [weak model] point, shift in model?.pointerDragged(to: point, constrained: shift) }
+        view.onMouseUp = { [weak model] in model?.pointerUp() }
+        // A double-click crops an image (#874) or isolates a group (#855).
+        view.onDoubleClick = { [weak model] point in
+            guard let model else { return false }
+            return model.enterCrop(atView: point) || model.isolate(at: point)
+        }
+        // #874: drop images to place them.
+        view.onDropFiles = { [weak model] urls, point in model?.dropImages(urls, atView: point) ?? false }
         view.onNudge = { [weak model] dx, dy in model?.nudge(dx: dx, dy: dy) ?? false }
         view.onDelete = { [weak model] in model?.deleteSelection() ?? false }
         view.onSelectAll = { [weak model] in model?.selectAll() }
-        view.onCancel = { [weak model] in model?.cancelSelectionOrDrag() ?? false }
+        view.onCancel = { [weak model] in model?.escape() ?? false }
         view.hasSelection = { [weak model] in model.map { !$0.selection.isEmpty } ?? false }
         renderer.request = request
         return view

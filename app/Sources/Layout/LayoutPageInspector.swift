@@ -34,6 +34,10 @@ struct LayoutPageInspector: View {
                 if let item = model.selectedFrameItem, let frame = model.frameRecord(item.id) {
                     LayoutFrameInspector(model: model, frame: frame)
                 }
+                // #874: one selected image shows its box, crop and resolution.
+                if let item = model.selectedImageItem, let image = model.imageRecord(item.id) {
+                    LayoutImageInspector(model: model, image: image)
+                }
                 if let message = model.errorMessage {
                     Section {
                         Label(message, systemImage: "exclamationmark.triangle")
@@ -41,7 +45,7 @@ struct LayoutPageInspector: View {
                             .accessibilityLabel("Refused: \(message)")
                     }
                 }
-                if model.selectedFrameItem == nil {
+                if model.selectedFrameItem == nil, model.selectedImageItem == nil {
                     Section {
                         Text(model.selection.isEmpty
                              ? "Select a map frame on the page or in Items on This Page to set its centre and scale."
