@@ -66,6 +66,10 @@
       "items": {
         "$ref": "#/$defs/Swatch"
       }
+    },
+    "color": {
+      "description": "The document's colour settings (#860): working RGB and CMYK\nprofiles and the rendering intent. Omitted from the file while they\nare the defaults, so a document that never set them is written as\nbefore.",
+      "$ref": "#/$defs/DocumentColor"
     }
   },
   "required": [
@@ -5443,6 +5447,49 @@
         "name",
         "value",
         "global"
+      ]
+    },
+    "DocumentColor": {
+      "description": "The document's colour settings (#860): the RGB working space, the\nworking CMYK profile and the rendering intent.",
+      "type": "object",
+      "properties": {
+        "working_rgb": {
+          "description": "The RGB working space: `builtin:srgb`, the only one supported.",
+          "$ref": "#/$defs/ProfileRef",
+          "default": "builtin:srgb"
+        },
+        "working_cmyk": {
+          "description": "The CMYK profile a CMYK value without a profile of its own is read\nin; none shows CMYK by the naive placeholder (#854).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "intent": {
+          "description": "How CMYK is mapped to the display and from one profile to another.",
+          "$ref": "#/$defs/RenderingIntent",
+          "default": "relative_colorimetric"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProfileRef": {
+      "description": "A colour profile: builtin:srgb, or asset:<name>.icc for an ICC profile in the package's assets.",
+      "type": "string",
+      "pattern": "^(builtin:srgb|asset:[^/\\\\.][^/\\\\]*\\.([iI][cC][cCmM]))$"
+    },
+    "RenderingIntent": {
+      "description": "How colours are mapped from one profile to another (the ICC rendering\nintents): `relative_colorimetric`, the default, keeps in-gamut colours\nexactly and maps paper white to white.",
+      "type": "string",
+      "enum": [
+        "perceptual",
+        "relative_colorimetric",
+        "saturation",
+        "absolute_colorimetric"
       ]
     }
   }

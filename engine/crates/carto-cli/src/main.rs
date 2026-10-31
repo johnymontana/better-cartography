@@ -33,6 +33,7 @@ mod catalog_propose;
 mod catalog_recipe;
 mod changeset;
 mod color;
+mod color_profile;
 mod eval;
 mod jobs;
 mod label_tidy;
@@ -336,7 +337,8 @@ enum Command {
         action: art::ArtAction,
     },
     /// Tagged colour (#854): `carto color swatch add|list|set|remove`, the
-    /// document's sRGB, CMYK and spot-ink swatches.
+    /// document's sRGB, CMYK and spot-ink swatches; `carto color profile
+    /// show|assign|convert`, its ICC colour profiles (#860).
     Color {
         #[command(subcommand)]
         action: color::ColorAction,

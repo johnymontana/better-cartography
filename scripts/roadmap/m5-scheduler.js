@@ -12,7 +12,7 @@ export const meta = {
 //         fablePlan: [numbers], diskFloorGb (default 30), loadCeiling (default 24), memFloorPct (default 12),
 //         maxLaunchesPerTick (default 2: the load average lags, so a raised slot count fills over several ticks),
 //         maxRepairs (default 2, per pull request), maxConcurrentRepairs (default 1, over the slot count),
-//         controlFile (default <repoDir>/.claude/plans/m5-control.json: {totalSlots, appSlots, paused},
+//         controlFile (default <repoDir>/.claude/plans/m5-control.json: {totalSlots, appSlots, paused, loadCeiling},
 //         read every tick so the slot counts can change without a restart) }
 const MAIN = args.repoDir
 const REPO = args.repo
@@ -22,7 +22,7 @@ const MAX_ROUND = args.maxRound || 999
 const POLL_MIN = args.pollMinutes || 8
 const FABLE_PLAN = args.fablePlan || []
 const DISK_FLOOR = args.diskFloorGb || 30
-const LOAD_CEILING = args.loadCeiling || 24      // 5-minute load average; 16 cores
+let LOAD_CEILING = args.loadCeiling || 24        // 5-minute load average; 16 cores; the control file can change it
 const MEM_FLOOR = args.memFloorPct || 12         // free memory, percent
 const MAX_LAUNCHES = args.maxLaunchesPerTick || 2
 const CONTROL = args.controlFile || `${MAIN}/.claude/plans/m5-control.json`
@@ -37,7 +37,7 @@ const STATE_SCHEMA = {
     freeGb: { type: 'number' },
     load5: { type: 'number' },
     memFreePct: { type: 'number' },
-    control: { type: 'object', properties: { totalSlots: { type: 'integer' }, appSlots: { type: 'integer' }, paused: { type: 'boolean' } } },
+    control: { type: 'object', properties: { totalSlots: { type: 'integer' }, appSlots: { type: 'integer' }, paused: { type: 'boolean' }, loadCeiling: { type: 'number' } } },
     notes: { type: 'string' },
   },
   required: ['merged', 'inFlightPrs', 'freeGb'],
@@ -51,7 +51,7 @@ Run exactly these three commands and derive everything from their JSON. Never at
 1. 'gh issue list --repo ${REPO} --milestone "M5 Illustration and layout" --state closed --limit 200 --json number': every listed number that is in Issues is MERGED.
 2. 'gh pr list --repo ${REPO} --state open --limit 100 --json number,labels,mergeable,headRefName,closingIssuesReferences': a pull request belongs to issue N exactly when closingIssuesReferences contains an entry with number N, or headRefName starts with 'issue-N-'. For each such pull request with N in Issues add {issue: N, pr: <number>, state, approved} to inFlightPrs, where state is 'CI_FAILED' when a label is named ci-failed, else 'CONFLICT' when mergeable is CONFLICTING, else 'OPEN', and approved is true when a label is named approved.
 3. 'gh pr list --repo ${REPO} --state merged --limit 60 --json number,headRefName,closingIssuesReferences': an issue in Issues with a merged pull request, by the same rule, is MERGED too.
-Free disk on the volume that holds the worktrees: 'df -g ${WORKTREES} | tail -1 | awk "{print \\$4}"' (gigabytes). Load: 'sysctl -n vm.loadavg' (the second number is load5). Free memory: 'memory_pressure -Q | grep -o "[0-9]*%" | tr -d %' (memFreePct). Control file: 'cat ${CONTROL}' if it exists (JSON with totalSlots, appSlots, paused; return it as control, or omit control when the file is absent or invalid). Return merged (the issue numbers that are merged), inFlightPrs, freeGb, load5, memFreePct, control and a one-line notes.`
+Free disk on the volume that holds the worktrees: 'df -g ${WORKTREES} | tail -1 | awk "{print \\$4}"' (gigabytes). Load: 'sysctl -n vm.loadavg' (the second number is load5). Free memory: 'memory_pressure -Q | grep -o "[0-9]*%" | tr -d %' (memFreePct). Control file: 'cat ${CONTROL}' if it exists (JSON with totalSlots, appSlots, paused and optionally loadCeiling; return it as control, or omit control when the file is absent or invalid). Return merged (the issue numbers that are merged), inFlightPrs, freeGb, load5, memFreePct, control and a one-line notes.`
 }
 
 function hintsPrompt(slice, mergedDeps) {
@@ -148,6 +148,7 @@ while (done.size < schedule.length) {
     if (Number.isInteger(c.totalSlots) && c.totalSlots > 0 && c.totalSlots !== totalSlots) { log(`control: totalSlots ${totalSlots} -> ${c.totalSlots}`); totalSlots = c.totalSlots }
     if (Number.isInteger(c.appSlots) && c.appSlots > 0 && c.appSlots !== appSlots) { log(`control: appSlots ${appSlots} -> ${c.appSlots}`); appSlots = c.appSlots }
     if (typeof c.paused === 'boolean' && c.paused !== paused) { log(`control: paused ${paused} -> ${c.paused}`); paused = c.paused }
+    if (typeof c.loadCeiling === 'number' && c.loadCeiling > 0 && c.loadCeiling !== LOAD_CEILING) { log(`control: loadCeiling ${LOAD_CEILING} -> ${c.loadCeiling}`); LOAD_CEILING = c.loadCeiling }
   }
   const freeGb = state ? state.freeGb : 0
   // load5 and memFreePct are optional in the schema so a failed probe cannot lose the tick's

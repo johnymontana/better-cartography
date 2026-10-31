@@ -339,6 +339,10 @@ struct ArtSchemas {
     frame_overrides: FrameOverrides,
     frame_layer_override: carto_core::art::FrameLayerOverride,
     pages_export: crate::PagesExport,
+    document_color: carto_core::color_profile::DocumentColor,
+    color_profile_info: crate::ColorProfileInfo,
+    profile_request: crate::ProfileRequest,
+    profile_report: crate::ProfileReport,
     image_spec: ImageSpec,
     image_patch: ImagePatch,
     image_record: ImageRecord,
@@ -356,8 +360,9 @@ struct ArtSchemas {
 /// `ColorValue`, `Swatch`, `SwatchSpec` and `SwatchPatch` (#854), and
 /// `TextFrame` and `TextLayout` (#851), `AppearanceRecord`,
 /// `AppearanceSlot`, `SlotSpec`, `SlotPatch` and `DashOrNone` (#866),
-/// `export.pages.run`'s `PagesExport` (#863), and `ImageSpec`, `ImagePatch`
-/// and `ImageRecord` (#874).
+/// `export.pages.run`'s `PagesExport` (#863), the colour profile shapes
+/// `DocumentColor`, `ColorProfileInfo`, `ProfileRequest` and `ProfileReport`
+/// (#860), and `ImageSpec`, `ImagePatch` and `ImageRecord` (#874).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()

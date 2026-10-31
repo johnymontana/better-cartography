@@ -129,6 +129,19 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     /// Escape: drops a drag, else the selection; `false` when there was
     /// neither, so the window's own Escape handling runs.
     var onCancel: (() -> Bool)?
+    /// The pointer moved with no button down (the pen's rubber band, #858);
+    /// the flag is Shift.
+    var onMouseMoved: ((CGPoint, Bool) -> Void)?
+    /// V or P with no modifier: choose a tool (#858); `false` when the key
+    /// chose none.
+    var onTool: ((LayoutTool) -> Bool)?
+    /// Return: finish the pen's path (#858); `false` when there was none.
+    var onReturn: (() -> Bool)?
+    /// The crosshair over the canvas while the pen is chosen (#858).
+    var crosshair = false {
+        didSet { if crosshair != oldValue { window?.invalidateCursorRects(for: self) } }
+    }
+    private var tracking: NSTrackingArea?
     /// Files dropped at a view point (#874: placed images); `false` when
     /// none was placed.
     var onDropFiles: (([URL], CGPoint) -> Bool)?
@@ -211,6 +224,28 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
         onMouseUp?()
     }
 
+    // MARK: Pen (#858)
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        // The cursor rect sets it on entry; this keeps it under the
+        // overlays above the view.
+        if crosshair { NSCursor.crosshair.set() }
+        onMouseMoved?(viewPoint(event), event.modifierFlags.contains(.shift))
+    }
+
+    override func resetCursorRects() {
+        if crosshair { addCursorRect(bounds, cursor: .crosshair) }
+    }
+
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option])
         guard modifiers.isEmpty else { super.keyDown(with: event); return }
@@ -223,7 +258,8 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
         case 126: handled = onNudge?(0, -step) ?? false
         case 51, 117: handled = onDelete?() ?? false
         case 53: cancelOperation(nil); return
-        default: handled = false
+        case 36, 76: handled = onReturn?() ?? false
+        default: handled = LayoutTool.forKey(event.charactersIgnoringModifiers).map { onTool?($0) ?? false } ?? false
         }
         if !handled { super.keyDown(with: event) }
     }
@@ -258,6 +294,8 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
 struct LayoutPageArtworkView: NSViewRepresentable {
     let model: LayoutWorkspaceModel
     let request: LayoutPageDrawRequest?
+    /// The pen is chosen: a crosshair over the canvas (#858).
+    var crosshair = false
 
     func makeCoordinator() -> LayoutPageRenderer { LayoutPageRenderer(engine: model.document.engine) }
 
@@ -268,26 +306,28 @@ struct LayoutPageArtworkView: NSViewRepresentable {
         renderer.requestDisplay = { [weak view] in view?.needsDisplay = true }
         view.onPan = { [weak model] dx, dy in model?.pan(dx: Double(dx), dy: Double(dy)) }
         view.onMagnify = { [weak model] delta, point in model?.magnify(by: Double(delta), at: point) }
-        view.onMouseDown = { [weak model] point, shift in model?.pointerDown(at: point, extend: shift) }
-        view.onMouseDragged = { [weak model] point, shift in model?.pointerDragged(to: point, constrained: shift) }
-        view.onMouseUp = { [weak model] in model?.pointerUp() }
-        // A double-click crops an image (#874) or isolates a group (#855).
-        view.onDoubleClick = { [weak model] point in
-            guard let model else { return false }
-            return model.enterCrop(atView: point) || model.isolate(at: point)
-        }
+        // The chosen tool's gesture: the pen's (#858) or a selection's (#849).
+        view.onMouseDown = { [weak model] point, shift in model?.canvasMouseDown(at: point, shift: shift) }
+        view.onDoubleClick = { [weak model] point in model?.canvasDoubleClick(at: point) ?? false }
+        view.onMouseDragged = { [weak model] point, shift in model?.canvasMouseDragged(to: point, shift: shift) }
+        view.onMouseUp = { [weak model] in model?.canvasMouseUp() }
+        view.onMouseMoved = { [weak model] point, shift in model?.penMoved(to: point, shift: shift) }
+        view.onTool = { [weak model] tool in model?.chooseTool(tool) ?? false }
+        view.onReturn = { [weak model] in model?.finishPen() ?? false }
         // #874: drop images to place them.
         view.onDropFiles = { [weak model] urls, point in model?.dropImages(urls, atView: point) ?? false }
         view.onNudge = { [weak model] dx, dy in model?.nudge(dx: dx, dy: dy) ?? false }
-        view.onDelete = { [weak model] in model?.deleteSelection() ?? false }
+        view.onDelete = { [weak model] in model?.canvasDelete() ?? false }
         view.onSelectAll = { [weak model] in model?.selectAll() }
-        view.onCancel = { [weak model] in model?.escape() ?? false }
+        view.onCancel = { [weak model] in model?.canvasEscape() ?? false }
         view.hasSelection = { [weak model] in model.map { !$0.selection.isEmpty } ?? false }
         renderer.request = request
+        view.crosshair = crosshair
         return view
     }
 
     func updateNSView(_ view: LayoutPasteboardView, context: Context) {
         context.coordinator.request = request
+        view.crosshair = crosshair
     }
 }

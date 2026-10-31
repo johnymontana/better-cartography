@@ -37,6 +37,11 @@ miniz_oxide = "0.8"
 # typst's. Without `variable-fonts`, which would pull a second skrifa; a
 # variable face is embedded from Skia's outlines of its instance instead.
 subsetter = { version = "0.2.6", default-features = false }
+# ICC colour management for CMYK display (#860; owner decision D-1 on #68):
+# Little CMS 2 (2.19) through the `lcms2` crate, MIT. `static` makes
+# lcms2-sys build its bundled C source and never ask pkg-config, so nothing
+# links Homebrew's liblcms2.dylib (deps/README.md).
+lcms2 = { version = "6", features = ["static"] }
 # Reads SVG assets into marker paths (`svg_symbol`); MPL-2.0. The features
 # resvg (a dev-dependency) builds it with: `<text>` becomes glyph outlines.
 usvg = { version = "0.48", default-features = false, features = ["text", "system-fonts"] }

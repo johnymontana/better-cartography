@@ -67,7 +67,7 @@ struct LayoutPageCanvas: View {
                             guard let geometry = pasteboard.geometry(page, in: size) else { return }
                             Self.drawPaper(&context, geometry: geometry)
                         }
-                        LayoutPageArtworkView(model: model, request: model.drawRequest)
+                        LayoutPageArtworkView(model: model, request: model.drawRequest, crosshair: model.tool == .pen)
                         Canvas { context, size in
                             guard let geometry = pasteboard.geometry(page, in: size) else { return }
                             Self.drawGuides(&context, page: page, geometry: geometry)
@@ -76,6 +76,10 @@ struct LayoutPageCanvas: View {
                         // The selection's bounds, handles and live outline (#849).
                         LayoutSelectionOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
                             .map(model.overlayDrawing) ?? LayoutSelectionDrawing())
+                            .allowsHitTesting(false)
+                        // The pen's draft path (#858).
+                        LayoutPenOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
+                            .map(model.penDrawing) ?? LayoutPenDrawing())
                             .allowsHitTesting(false)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
@@ -104,11 +108,14 @@ struct LayoutPageCanvas: View {
                         .padding(16)
                     }
                     .overlay(alignment: .topLeading) {
-                        Button { model.addRectangle() } label: {
-                            Label("Add Rectangle", systemImage: "rectangle")
+                        HStack(spacing: 8) {
+                            LayoutToolPalette(model: model)
+                            Button { model.addRectangle() } label: {
+                                Label("Add Rectangle", systemImage: "rectangle")
+                            }
+                            .help("Add a 50 × 30 mm rectangle at the centre of the page")
+                            .buttonStyle(.bordered)
                         }
-                        .help("Add a 50 × 30 mm rectangle at the centre of the page")
-                        .buttonStyle(.bordered)
                         .padding(16)
                     }
                 }

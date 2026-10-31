@@ -35,7 +35,8 @@ impl Asset {
     }
 
     /// What the asset is, from its name's extension: `svg`, `png`, `jpeg`,
-    /// `tiff` (a placed image, #874), or `other`.
+    /// `tiff` (a placed image, #874), `icc` (an ICC colour profile, #860),
+    /// or `other`.
     pub fn kind(name: &str) -> &'static str {
         let ext = name
             .rsplit_once('.')
@@ -46,6 +47,7 @@ impl Asset {
             "png" => "png",
             "jpg" | "jpeg" => "jpeg",
             "tif" | "tiff" => "tiff",
+            "icc" | "icm" => "icc",
             _ => "other",
         }
     }
@@ -347,5 +349,7 @@ mod tests {
         assert_eq!(Asset::kind("scan.TIF"), "tiff");
         assert_eq!(Asset::kind("scan.tiff"), "tiff");
         assert_eq!(Asset::kind("notes"), "other");
+        assert_eq!(Asset::kind("Coated.ICC"), "icc");
+        assert_eq!(Asset::kind("press.icm"), "icc");
     }
 }
