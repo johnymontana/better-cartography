@@ -3519,6 +3519,12 @@ pub use art_group::{GroupArt, ReparentArt, UngroupArt};
 // one map frame, one exact, revertible step.
 mod frame_override;
 pub use frame_override::SetFrameOverride;
+// A group's clip (#879): make, change or release a clipping group.
+mod art_clip;
+pub use art_clip::SetGroupClip;
+// The document's colour profiles: assign and convert (#860).
+mod color_profile;
+pub use color_profile::{AssignProfile, ColorRewrite, ConvertProfile};
 
 // One feature's fill, stroke, hidden and offset override (#876).
 mod feature_override;

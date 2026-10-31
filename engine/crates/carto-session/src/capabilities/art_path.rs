@@ -107,7 +107,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.add_path"],
             ffi: &["Engine.art_add_path"],
             cli: &["art add path"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.commitPen", "LayoutPenOverlay"],
         },
     },
     Capability {

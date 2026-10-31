@@ -17,6 +17,10 @@
 //! frame or a text inside a group draws as it does on the page, and a
 //! hidden group hides everything in it.
 //!
+//! A clipping group (#879, [`mask`]) is that group with its clip child's
+//! outline as its [`Group::clip`], the clip child itself left out; every
+//! backend isolates and clips such a group (`Group::clip`).
+//!
 //! A map frame (#844, [`frame`]) is one group too: its fill, the project's
 //! layers drawn by the scene builder for the frame's own centre and scale
 //! and clipped to its box, then its neatline. The scene is built in points,
@@ -26,8 +30,14 @@
 //! what was asked, in page order: text whose font is not installed and is
 //! set in the fallback face instead (#845,
 //! [`crate::art_text::substitution_warning`]), area or path text that is
-//! overset (#851, [`crate::art_text::overset_warning`]), and a map frame's
-//! scene warnings, named after their frame.
+//! overset (#851, [`crate::art_text::overset_warning`]), a map frame's
+//! scene warnings, named after their frame, and CMYK whose ICC profile does
+//! not resolve, shown by the naive conversion instead (#860).
+//!
+//! CMYK, and a spot ink's CMYK alternate, is drawn through its ICC profile
+//! (#860, [`crate::color_profile::display_page`]): the document's working
+//! CMYK profile from the package's assets, or a profile of its own. Without
+//! a working CMYK profile it keeps #854's naive placeholder.
 //!
 //! Area and path text (#851) are one group too, holding the one text item
 //! [`crate::art_text::text_item_on_page`] sets: an area text's visible
@@ -43,6 +53,7 @@ use carto_core::display_list::{DisplayList, Group, Item};
 use crate::SceneOptions;
 
 pub mod frame;
+pub mod mask;
 
 /// How [`compile_page`] lays a page out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -143,12 +154,14 @@ pub fn compile_page_with(
     let page = project
         .page(page)
         .ok_or(PageCompileError::PageNotFound(page))?;
+    let mut warnings = Vec::new();
+    // CMYK as its ICC profile displays it (#860); a borrow when nothing is.
+    let page = crate::color_profile::display_page(project, page, &scene.assets, &mut warnings);
     let mut root = Group::named(page.name.clone());
     if opts.include_bleed && page.bleed_pt > 0.0 {
         let b = page.bleed_pt as f32;
         root.transform = [1.0, 0.0, 0.0, 1.0, b, b];
     }
-    let mut warnings = Vec::new();
     for node in page.items.iter().filter(|n| n.visible) {
         // Each top-level node is checked whole, its children with it.
         validate(node)?;
@@ -202,10 +215,11 @@ fn compile_node(
                 warnings,
             )?)
         }
-        ArtKind::Group { children } => {
+        ArtKind::Group { children, clip } => {
             let placed = compose(parent, &node.transform);
             let mut items = Vec::new();
-            for child in children.iter().filter(|c| c.visible) {
+            // A clipping group's clip child draws nothing (#879, `mask`).
+            for child in children.iter().filter(|c| c.visible && Some(c.id) != *clip) {
                 if let Some(group) = compile_node(child, &placed, context, warnings)? {
                     items.push(Item::Group(group));
                 }
@@ -213,6 +227,7 @@ fn compile_node(
             (!items.is_empty()).then(|| Group {
                 name: Some(node.name.clone()),
                 transform: node.transform.map(|v| v as f32),
+                clip: mask::group_clip(children, *clip),
                 items,
                 ..Group::default()
             })

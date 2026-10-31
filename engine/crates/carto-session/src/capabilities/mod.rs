@@ -39,6 +39,8 @@ pub(crate) use adapters::{
 };
 mod art;
 mod art_appearance;
+// Clipping groups of page artwork (#879).
+mod art_clip;
 mod art_frame;
 // Groups of page artwork (#855).
 mod art_frame_override;
@@ -581,6 +583,7 @@ pub fn manifest() -> &'static [Capability] {
             art_appearance::ROWS,
             art_group::ROWS,
             art_frame_override::ROWS,
+            art_clip::ROWS,
             feature_override::ROWS,
         ]
         .concat();

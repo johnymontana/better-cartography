@@ -3628,5 +3628,9 @@ mod art_appearance;
 // Group, ungroup and move page artwork into and out of groups (#855).
 mod art_group;
 
+// Clipping groups of page artwork, as JSON text (#879).
+mod art_clip;
+// The document's colour profiles: inspect, assign and convert, as JSON text (#860).
+mod color_profile;
 // Per-feature fill, stroke, hidden and offset overrides, as JSON text (#876).
 mod feature_override;

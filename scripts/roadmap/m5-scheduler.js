@@ -12,7 +12,7 @@ export const meta = {
 //         fablePlan: [numbers], diskFloorGb (default 30), loadCeiling (default 24), memFloorPct (default 12),
 //         maxLaunchesPerTick (default 2: the load average lags, so a raised slot count fills over several ticks),
 //         maxRepairs (default 2, per pull request), maxConcurrentRepairs (default 1, over the slot count),
-//         controlFile (default <repoDir>/.claude/plans/m5-control.json: {totalSlots, appSlots, paused},
+//         controlFile (default <repoDir>/.claude/plans/m5-control.json: {totalSlots, appSlots, paused, loadCeiling},
 //         read every tick so the slot counts can change without a restart) }
 const MAIN = args.repoDir
 const REPO = args.repo
@@ -22,7 +22,7 @@ const MAX_ROUND = args.maxRound || 999
 const POLL_MIN = args.pollMinutes || 8
 const FABLE_PLAN = args.fablePlan || []
 const DISK_FLOOR = args.diskFloorGb || 30
-const LOAD_CEILING = args.loadCeiling || 24      // 5-minute load average; 16 cores
+let LOAD_CEILING = args.loadCeiling || 24        // 5-minute load average; 16 cores; the control file can change it
 const MEM_FLOOR = args.memFloorPct || 12         // free memory, percent
 const MAX_LAUNCHES = args.maxLaunchesPerTick || 2
 const CONTROL = args.controlFile || `${MAIN}/.claude/plans/m5-control.json`
@@ -37,7 +37,7 @@ const STATE_SCHEMA = {
     freeGb: { type: 'number' },
     load5: { type: 'number' },
     memFreePct: { type: 'number' },
-    control: { type: 'object', properties: { totalSlots: { type: 'integer' }, appSlots: { type: 'integer' }, paused: { type: 'boolean' } } },
+    control: { type: 'object', properties: { totalSlots: { type: 'integer' }, appSlots: { type: 'integer' }, paused: { type: 'boolean' }, loadCeiling: { type: 'number' } } },
     notes: { type: 'string' },
   },
   required: ['merged', 'inFlightPrs', 'freeGb'],
@@ -51,7 +51,7 @@ Run exactly these three commands and derive everything from their JSON. Never at
 1. 'gh issue list --repo ${REPO} --milestone "M5 Illustration and layout" --state closed --limit 200 --json number': every listed number that is in Issues is MERGED.
 2. 'gh pr list --repo ${REPO} --state open --limit 100 --json number,labels,mergeable,headRefName,closingIssuesReferences': a pull request belongs to issue N exactly when closingIssuesReferences contains an entry with number N, or headRefName starts with 'issue-N-'. For each such pull request with N in Issues add {issue: N, pr: <number>, state, approved} to inFlightPrs, where state is 'CI_FAILED' when a label is named ci-failed, else 'CONFLICT' when mergeable is CONFLICTING, else 'OPEN', and approved is true when a label is named approved.
 3. 'gh pr list --repo ${REPO} --state merged --limit 60 --json number,headRefName,closingIssuesReferences': an issue in Issues with a merged pull request, by the same rule, is MERGED too.
-Free disk on the volume that holds the worktrees: 'df -g ${WORKTREES} | tail -1 | awk "{print \\$4}"' (gigabytes). Load: 'sysctl -n vm.loadavg' (the second number is load5). Free memory: 'memory_pressure -Q | grep -o "[0-9]*%" | tr -d %' (memFreePct). Control file: 'cat ${CONTROL}' if it exists (JSON with totalSlots, appSlots, paused; return it as control, or omit control when the file is absent or invalid). Return merged (the issue numbers that are merged), inFlightPrs, freeGb, load5, memFreePct, control and a one-line notes.`
+Free disk on the volume that holds the worktrees: 'df -g ${WORKTREES} | tail -1 | awk "{print \\$4}"' (gigabytes). Load: 'sysctl -n vm.loadavg' (the second number is load5). Free memory: 'memory_pressure -Q | grep -o "[0-9]*%" | tr -d %' (memFreePct). Control file: 'cat ${CONTROL}' if it exists (JSON with totalSlots, appSlots, paused and optionally loadCeiling; return it as control, or omit control when the file is absent or invalid). Return merged (the issue numbers that are merged), inFlightPrs, freeGb, load5, memFreePct, control and a one-line notes.`
 }
 
 function hintsPrompt(slice, mergedDeps) {
@@ -148,6 +148,7 @@ while (done.size < schedule.length) {
     if (Number.isInteger(c.totalSlots) && c.totalSlots > 0 && c.totalSlots !== totalSlots) { log(`control: totalSlots ${totalSlots} -> ${c.totalSlots}`); totalSlots = c.totalSlots }
     if (Number.isInteger(c.appSlots) && c.appSlots > 0 && c.appSlots !== appSlots) { log(`control: appSlots ${appSlots} -> ${c.appSlots}`); appSlots = c.appSlots }
     if (typeof c.paused === 'boolean' && c.paused !== paused) { log(`control: paused ${paused} -> ${c.paused}`); paused = c.paused }
+    if (typeof c.loadCeiling === 'number' && c.loadCeiling > 0 && c.loadCeiling !== LOAD_CEILING) { log(`control: loadCeiling ${LOAD_CEILING} -> ${c.loadCeiling}`); LOAD_CEILING = c.loadCeiling }
   }
   const freeGb = state ? state.freeGb : 0
   // load5 and memFreePct are optional in the schema so a failed probe cannot lose the tick's
@@ -160,8 +161,9 @@ while (done.size < schedule.length) {
     : load5 !== null && load5 > LOAD_CEILING ? `load5 ${load5} is above the ${LOAD_CEILING} ceiling`
     : memFree !== null && memFree < MEM_FLOOR ? `free memory ${memFree}% is under the ${MEM_FLOOR}% floor`
     : null
-  // A PR the queue refused (conflict with main, or a red CI run) gets a repair child: rebase
-  // onto main, rerun the gates, push, clear the label. Never a second implementation. Repairs
+  // A PR the queue refused (conflict with main, or a red CI run) gets a repair child: merge
+  // main into the branch (never a rebase: a force-push is refused), rerun the gates, push,
+  // clear the label. Never a second implementation. Repairs
   // obey the disk and memory floors and the pause, run at most MAX_CONCURRENT_REPAIRS at once,
   // and after MAX_REPAIRS attempts on one pull request the pull request needs a human.
   for (const p of (state ? state.inFlightPrs : [])) {
@@ -181,10 +183,10 @@ while (done.size < schedule.length) {
     if (repairHold) { log(`#${p.issue}: PR #${p.pr} is ${p.state}; repair waits (${repairHold})`); continue }
     if (repairing() >= MAX_CONCURRENT_REPAIRS) { log(`#${p.issue}: PR #${p.pr} is ${p.state}; repair waits for the running repair`); continue }
     const slice = byNumber.get(p.issue)
-    log(`#${p.issue}: PR #${p.pr} is ${p.state}; launching repair ${attempts + 1} of ${MAX_REPAIRS} (rebase, gates, push, clear label)`)
-    const repair = agent(`Repair pull request #${p.pr} (issue #${p.issue} "${slice.title}") of ${REPO}, which the merge queue labelled ci-failed (${p.state === 'CONFLICT' ? 'it does not merge cleanly into main' : 'its CI run failed'}). Work in a temporary worktree: 'cd ${MAIN} && git fetch origin && git worktree add -B repair-${p.issue} ${WORKTREES}/repair-${p.issue} origin/$(gh pr view ${p.pr} --repo ${REPO} --json headRefName -q .headRefName) && cd ${WORKTREES}/repair-${p.issue}'. Never touch the main checkout except to read. 'git rebase origin/main', resolving conflicts by keeping both sides whole and regenerating schemas/*.json with 'cargo run -p carto-core --example schemas' and 'cargo run -p carto-session --example capabilities' (never hand-merge them). If CI failed, read the run: 'gh run list --repo ${REPO} --branch <branch> --limit 3 --json databaseId,conclusion' then 'gh run view <id> --repo ${REPO} --json jobs' and the ::error annotations ('gh api repos/${REPO}/check-runs/<jobId>/annotations'), and fix the cause with a test. Seed the cache first ('python3 scripts/worktree-cache.py seed "$PWD"'; cold is acceptable; it also writes a gitignored .cargo/config.toml capping cargo jobs, leave it) and copy testdata/natural-earth and testdata/downloads from ${MAIN} if absent ('cp -c -R'); 'df -h .' first (the worktrees volume) and stop with 'blocked: disk' under ${DISK_FLOOR} GB. The CPU is shared with the CI runners and eight implementers: run every build and test command under 'nice -n 10'. ${attempts === 0
-  ? `Gates from engine/ (light: the hosted CI runs every gate on the pushed head, and a red run brings the pull request back for a full-gate repair): cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; 'cargo run -p carto-core --example schemas -- --check' and 'cargo run -p carto-session --example capabilities -- --check'; and 'cargo nextest run --retries 1 -p <crate>' for every crate whose files the rebase conflicts or your resolution touched. Do NOT run the workspace tests, 'make bindings', 'make app' or 'make app-test' on this attempt.`
-  : `Gates from engine/ (full: the previous repair's CI run was red): cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; cargo nextest run --workspace --retries 1; schemas and capabilities --check; and from the root 'make bindings && make app' (BUILD SUCCEEDED) and 'make app-test' if app/ or carto-ffi changed on either side.`} Then 'git push --force-with-lease origin HEAD:<branch>', post a PR comment naming the conflicts/cause and what you did, and 'gh pr edit ${p.pr} --repo ${REPO} --remove-label ci-failed' (leave approved). Finally 'cd ${MAIN} && git worktree remove --force ${WORKTREES}/repair-${p.issue}'. Return the new head SHA and the gate results, or 'blocked: <reason>'.`, { label: `repair:#${p.issue}`, phase: 'Slices', model: 'opus' })
+    log(`#${p.issue}: PR #${p.pr} is ${p.state}; launching repair ${attempts + 1} of ${MAX_REPAIRS} (merge main, gates, push, clear label)`)
+    const repair = agent(`Repair pull request #${p.pr} (issue #${p.issue} "${slice.title}") of ${REPO}, which the merge queue labelled ci-failed (${p.state === 'CONFLICT' ? 'it does not merge cleanly into main' : 'its CI run failed'}). Work in a temporary worktree: 'cd ${MAIN} && git fetch origin && git worktree add -B repair-${p.issue} ${WORKTREES}/repair-${p.issue} origin/$(gh pr view ${p.pr} --repo ${REPO} --json headRefName -q .headRefName) && cd ${WORKTREES}/repair-${p.issue}'. Never touch the main checkout except to read. Do NOT rebase and do NOT force-push (the permission classifier refuses force-pushes, which stranded two repairs): 'git merge -m "Merge main into #${p.issue} after the merges ahead of it" origin/main' instead (a merge commit on the pull request branch is fine; the repository merges with merge commits), resolving conflicts by keeping both sides whole and regenerating schemas/*.json with 'cargo run -p carto-core --example schemas' and 'cargo run -p carto-session --example capabilities' (never hand-merge them), then 'git add' the resolutions and 'git commit --no-edit' (add your Co-Authored-By trailer with --trailer). If CI failed, read the run: 'gh run list --repo ${REPO} --branch <branch> --limit 3 --json databaseId,conclusion' then 'gh run view <id> --repo ${REPO} --json jobs' and the ::error annotations ('gh api repos/${REPO}/check-runs/<jobId>/annotations'), and fix the cause with a test. Seed the cache first ('python3 scripts/worktree-cache.py seed "$PWD"'; cold is acceptable; it also writes a gitignored .cargo/config.toml capping cargo jobs, leave it) and copy testdata/natural-earth and testdata/downloads from ${MAIN} if absent ('cp -c -R'); 'df -h .' first (the worktrees volume) and stop with 'blocked: disk' under ${DISK_FLOOR} GB. The CPU is shared with the CI runners and eight implementers: run every build and test command under 'nice -n 10'. ${attempts === 0
+  ? `Gates from engine/ (light: the hosted CI runs every gate on the pushed head, and a red run brings the pull request back for a full-gate repair): cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; 'cargo run -p carto-core --example schemas -- --check' and 'cargo run -p carto-session --example capabilities -- --check'; and 'cargo nextest run --retries 1 -p <crate>' for every crate whose files the merge conflicts or your resolution touched. Do NOT run the workspace tests, 'make bindings', 'make app' or 'make app-test' on this attempt.`
+  : `Gates from engine/ (full: the previous repair's CI run was red): cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; cargo nextest run --workspace --retries 1; schemas and capabilities --check; and from the root 'make bindings && make app' (BUILD SUCCEEDED) and 'make app-test' if app/ or carto-ffi changed on either side.`} Then 'git push origin HEAD:<branch>' (a plain push: the merge commit fast-forwards the remote branch); if it is rejected as non-fast-forward, 'git fetch origin && git merge origin/<branch>' and push once more, and if that is rejected too return 'blocked: remote moved' (never force). Post a PR comment naming the conflicts/cause and what you did, and 'gh pr edit ${p.pr} --repo ${REPO} --remove-label ci-failed' (leave approved). Finally 'cd ${MAIN} && git worktree remove --force ${WORKTREES}/repair-${p.issue}'. Return the new head SHA and the gate results, or 'blocked: <reason>'.`, { label: `repair:#${p.issue}`, phase: 'Slices', model: 'opus' })
     // A repair of a pull request this run did not launch is parked as awaiting merge: the slice
     // cannot be relaunched, and the merge releases it.
     const entry = f || { slice, promise: Promise.resolve({ slice, result: { approved: true, pr: p.pr, repaired: 'repair of a pull request this run did not launch' } }), buildsApp: slice.buildsApp, settled: true, external: false, awaitingMerge: true, reported: true }

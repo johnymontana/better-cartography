@@ -159,15 +159,23 @@ impl ArtRecord {
 /// `parent · node` ([`ArtNode::bounds_through`]), or for a text the box the
 /// label shaper sets its glyphs in (its anchor when nothing is drawn; an
 /// area text's box is its box); a group's is the union of its children's
-/// (#855). Records, alignment and the default transform origin (#846) all
-/// use this one box. `items` are the page's.
+/// (#855), a clipping group's its clip's (#879). Records, alignment and the
+/// default transform origin (#846) all use this one box. `items` are the
+/// page's.
 pub(crate) fn shaped_bounds_in(node: &ArtNode, parent: &[f64; 6], items: &[ArtNode]) -> [f64; 4] {
     let t = carto_core::art::transform::compose(parent, &node.transform);
     match &node.kind {
         ArtKind::Text { .. } => carto_render::art_text::layout(&with_transform(node, t), items)
             .and_then(|l| l.page_bounds_pt)
             .unwrap_or_else(|| node.bounds_through(&t)),
-        ArtKind::Group { children } if !children.is_empty() => children
+        // A clipping group's bounds are its clip's (#879).
+        ArtKind::Group { children, clip } if clip.is_some() => {
+            match carto_core::art::mask::clip_child(children, *clip) {
+                Some(by) => shaped_bounds_in(by, &t, items),
+                None => node.bounds_through(&t),
+            }
+        }
+        ArtKind::Group { children, .. } if !children.is_empty() => children
             .iter()
             .map(|c| shaped_bounds_in(c, &t, items))
             .reduce(|a, b| {
@@ -325,6 +333,10 @@ struct ArtSchemas {
     frame_overrides: FrameOverrides,
     frame_layer_override: carto_core::art::FrameLayerOverride,
     pages_export: crate::PagesExport,
+    document_color: carto_core::color_profile::DocumentColor,
+    color_profile_info: crate::ColorProfileInfo,
+    profile_request: crate::ProfileRequest,
+    profile_report: crate::ProfileReport,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -338,8 +350,10 @@ struct ArtSchemas {
 /// and `ExtentOrNone` (#850), the tagged colour shapes `PaintRef`,
 /// `ColorValue`, `Swatch`, `SwatchSpec` and `SwatchPatch` (#854), and
 /// `TextFrame` and `TextLayout` (#851), `AppearanceRecord`,
-/// `AppearanceSlot`, `SlotSpec`, `SlotPatch` and `DashOrNone` (#866), and
-/// `export.pages.run`'s `PagesExport` (#863).
+/// `AppearanceSlot`, `SlotSpec`, `SlotPatch` and `DashOrNone` (#866),
+/// `export.pages.run`'s `PagesExport` (#863), and the colour profile shapes
+/// `DocumentColor`, `ColorProfileInfo`, `ProfileRequest` and `ProfileReport`
+/// (#860).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -754,6 +768,10 @@ impl Session {
         if ids.is_empty() {
             return Ok(0);
         }
+        // A clip child goes with its group, or after a release (#879).
+        for id in &ids {
+            self.check_not_clipping(*id, "/art_ids")?;
+        }
         self.history
             .transaction(&mut self.project, "Remove artwork", |h, p| {
                 for id in &ids {
@@ -779,7 +797,7 @@ fn list_tree(
         out.push(ArtRecord::nested(
             page, page_index, index, node, parent_id, parent,
         ));
-        if let ArtKind::Group { children } = &node.kind {
+        if let ArtKind::Group { children, .. } = &node.kind {
             let t = carto_core::art::transform::compose(parent, &node.transform);
             list_tree(page, page_index, children, Some(node.id), &t, out);
         }

@@ -108,6 +108,18 @@
     },
     "pages_export": {
       "$ref": "#/$defs/PagesExport"
+    },
+    "document_color": {
+      "$ref": "#/$defs/DocumentColor"
+    },
+    "color_profile_info": {
+      "$ref": "#/$defs/ColorProfileInfo"
+    },
+    "profile_request": {
+      "$ref": "#/$defs/ProfileRequest"
+    },
+    "profile_report": {
+      "$ref": "#/$defs/ProfileReport"
     }
   },
   "required": [
@@ -145,7 +157,11 @@
     "dash_or_none",
     "frame_overrides",
     "frame_layer_override",
-    "pages_export"
+    "pages_export",
+    "document_color",
+    "color_profile_info",
+    "profile_request",
+    "profile_report"
   ],
   "$defs": {
     "PageSpec": {
@@ -1843,7 +1859,7 @@
           ]
         },
         {
-          "description": "A group ([`group`], #855): child nodes, bottom first, each placed in\nthe group's own space by its transform. It has no fill or stroke of\nits own (#866 adds that); hiding or locking it hides or locks them.",
+          "description": "A group ([`group`], #855): child nodes, bottom first, each placed in\nthe group's own space by its transform. It has no fill or stroke of\nits own (#866 adds that); hiding or locking it hides or locks them.\nA clipping group (#879, [`mask`]) names in `clip` the child, a\nrectangle or path directly in it, whose outline clips the others;\nthat child is not drawn while it clips.",
           "type": "object",
           "properties": {
             "children": {
@@ -1851,6 +1867,16 @@
               "items": {
                 "$ref": "#/$defs/ArtNode"
               }
+            },
+            "clip": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArtId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "type": {
               "type": "string",
@@ -3529,6 +3555,340 @@
         "size_pt",
         "size_mm",
         "layers"
+      ]
+    },
+    "DocumentColor": {
+      "description": "The document's colour settings (#860): the RGB working space, the\nworking CMYK profile and the rendering intent.",
+      "type": "object",
+      "properties": {
+        "working_rgb": {
+          "description": "The RGB working space: `builtin:srgb`, the only one supported.",
+          "$ref": "#/$defs/ProfileRef",
+          "default": "builtin:srgb"
+        },
+        "working_cmyk": {
+          "description": "The CMYK profile a CMYK value without a profile of its own is read\nin; none shows CMYK by the naive placeholder (#854).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "intent": {
+          "description": "How CMYK is mapped to the display and from one profile to another.",
+          "$ref": "#/$defs/RenderingIntent",
+          "default": "relative_colorimetric"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProfileRef": {
+      "description": "A colour profile: builtin:srgb, or asset:<name>.icc for an ICC profile in the package's assets.",
+      "type": "string",
+      "pattern": "^(builtin:srgb|asset:[^/\\\\.][^/\\\\]*\\.([iI][cC][cCmM]))$"
+    },
+    "RenderingIntent": {
+      "description": "How colours are mapped from one profile to another (the ICC rendering\nintents): `relative_colorimetric`, the default, keeps in-gamut colours\nexactly and maps paper white to white.",
+      "type": "string",
+      "enum": [
+        "perceptual",
+        "relative_colorimetric",
+        "saturation",
+        "absolute_colorimetric"
+      ]
+    },
+    "ColorProfileInfo": {
+      "description": "The document's colour settings and what they resolve to, as\n`color.profile.get` and `carto color profile show` report them.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/DocumentColor"
+        },
+        "working_rgb": {
+          "$ref": "#/$defs/ProfileStatus"
+        },
+        "working_cmyk": {
+          "description": "Absent without a working CMYK profile: CMYK is then shown by the\nnaive placeholder.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "working_cmyk_values": {
+          "description": "Swatch values and page paints with CMYK read in the working CMYK\nprofile (a spot ink's CMYK alternate included).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "own_profile_values": {
+          "description": "Those whose CMYK names a profile of its own instead.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "icc_assets": {
+          "description": "Every ICC profile among the package's assets, by name.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfileStatus"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "color",
+        "working_rgb",
+        "working_cmyk_values",
+        "own_profile_values",
+        "icc_assets"
+      ]
+    },
+    "ProfileStatus": {
+      "description": "A profile reference and what it resolves to.",
+      "type": "object",
+      "properties": {
+        "profile": {
+          "$ref": "#/$defs/ProfileRef"
+        },
+        "state": {
+          "$ref": "#/$defs/ProfileState"
+        },
+        "color_space": {
+          "description": "`rgb`, `cmyk`, `gray`, `lab` or `other`, when it resolves.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "The profile's own description (`Generic CMYK Profile`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "Why it cannot be used, when it cannot.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "profile",
+        "state"
+      ]
+    },
+    "ProfileState": {
+      "description": "Whether a profile reference resolves.",
+      "oneOf": [
+        {
+          "description": "A profile of the expected colour space.",
+          "type": "string",
+          "const": "ok"
+        },
+        {
+          "description": "The package has no asset of its name.",
+          "type": "string",
+          "const": "missing"
+        },
+        {
+          "description": "The asset is not an ICC profile Little CMS reads.",
+          "type": "string",
+          "const": "invalid"
+        },
+        {
+          "description": "A valid profile of another colour space (an RGB profile as the\nworking CMYK profile).",
+          "type": "string",
+          "const": "wrong_space"
+        }
+      ]
+    },
+    "ProfileRequest": {
+      "description": "What `color.profile.set_assign` and `set_convert` are asked: the CMYK\nprofile (`asset:<name>.icc`; for assign also `none`, which stops\nmanaging CMYK) and, optionally, a new rendering intent.",
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "string"
+        },
+        "intent": {
+          "description": "The rendering intent; the document's is kept when omitted.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RenderingIntent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "to"
+      ]
+    },
+    "ProfileReport": {
+      "description": "What an assignment or a conversion does (or, previewed, would do): the\nsettings before and after, every value it affects and every CMYK value\nit leaves alone.",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "$ref": "#/$defs/ProfileOperation"
+        },
+        "applied": {
+          "description": "Whether the document was changed: false for a preview and for a\nrequest that changes nothing.",
+          "type": "boolean"
+        },
+        "from": {
+          "$ref": "#/$defs/DocumentColor"
+        },
+        "to": {
+          "$ref": "#/$defs/DocumentColor"
+        },
+        "values": {
+          "description": "Assign: the values now read in the new profile, their numbers kept.\nConvert: the values rewritten.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfileChange"
+          }
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfileSkip"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "applied",
+        "from",
+        "to",
+        "values",
+        "skipped"
+      ]
+    },
+    "ProfileOperation": {
+      "description": "Assign or convert.",
+      "type": "string",
+      "enum": [
+        "assign",
+        "convert"
+      ]
+    },
+    "ProfileChange": {
+      "description": "One colour value an assignment reads anew or a conversion rewrites.",
+      "type": "object",
+      "properties": {
+        "location": {
+          "$ref": "#/$defs/ColorLocation"
+        },
+        "what": {
+          "description": "`swatch`, `fill` or `stroke`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The swatch's or the artwork's name.",
+          "type": "string"
+        },
+        "before": {
+          "$ref": "#/$defs/ColorValue"
+        },
+        "after": {
+          "description": "The same as `before` for an assignment.",
+          "$ref": "#/$defs/ColorValue"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "location",
+        "what",
+        "name",
+        "before",
+        "after"
+      ]
+    },
+    "ColorLocation": {
+      "description": "Where a colour value of the document is: a swatch's value, or the paint\nof one appearance slot (a fill or a stroke, #866) of an artwork node,\ninside a group or not (#855).",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "swatch": {
+              "$ref": "#/$defs/SwatchId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "swatch"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "swatch"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "art": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "slot": {
+              "$ref": "#/$defs/SlotId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "paint"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "art",
+            "slot"
+          ]
+        }
+      ]
+    },
+    "ProfileSkip": {
+      "description": "A CMYK value left alone: it names a profile of its own.",
+      "type": "object",
+      "properties": {
+        "location": {
+          "$ref": "#/$defs/ColorLocation"
+        },
+        "what": {
+          "description": "`swatch`, `fill` or `stroke`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/ColorValue"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "location",
+        "what",
+        "name",
+        "value",
+        "reason"
       ]
     }
   }

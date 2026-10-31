@@ -1,7 +1,11 @@
 //! Tagged colour and document swatches (#854): list, add, edit and remove
-//! the named sRGB, CMYK and spot colours artwork is painted from. A profile
-//! is an opaque reference; CMYK and spot inks are shown by a naive
-//! conversion until ICC (#860), and PDF export refuses them until #868.
+//! the named sRGB, CMYK and spot colours artwork is painted from; PDF export
+//! refuses CMYK and spot inks until #868.
+//!
+//! The document's colour profiles (#860): inspect them, assign a working
+//! CMYK profile (values kept) or convert to one (values rewritten), and
+//! preview either. CMYK read in a working CMYK profile is displayed through
+//! it with ICC; without one it keeps the naive placeholder.
 
 use super::prelude::*;
 
@@ -24,6 +28,44 @@ const VALUE: ValueType = ValueType::Json {
 const TESTS: &[&str] = &[
     "color_adapters_match_session_and_one_history_step",
     "color_rows_report_missing_swatches_and_bad_values",
+];
+
+/// The `to` argument of the profile rows.
+const TO: Parameter = arg(
+    "to",
+    ValueType::String,
+    Unit::None,
+    "The CMYK profile: asset:<name>.icc, an ICC profile among the package's assets (add one with asset.file.import); for assign also none, which stops colour-managing CMYK.",
+);
+
+const TO_OR_NONE: Parameter = arg(
+    "to",
+    ValueType::String,
+    Unit::None,
+    "The working CMYK profile: asset:<name>.icc, an ICC profile among the package's assets (add one with asset.file.import), or none to stop colour-managing CMYK.",
+);
+
+const INTENT: Parameter = opt(
+    "intent",
+    ValueType::Enum {
+        values: &[
+            "perceptual",
+            "relative_colorimetric",
+            "saturation",
+            "absolute_colorimetric",
+        ],
+    },
+    Unit::None,
+    "The rendering intent; the document's (relative_colorimetric by default) when omitted.",
+);
+
+const REPORT: ValueType = ValueType::Json {
+    schema: "art.schema.json#/$defs/ProfileReport",
+};
+
+const PROFILE_TESTS: &[&str] = &[
+    "color_profile_adapters_match_session_and_one_history_step",
+    "color_profile_rows_report_missing_and_wrong_profiles",
 ];
 
 pub(super) const ROWS: &[Capability] = &[
@@ -141,6 +183,113 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.swatch_remove"],
             ffi: &["Engine.swatch_remove"],
             cli: &["color swatch remove"],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "color.profile.get",
+        version: 1,
+        domain: Domain::Color,
+        kind: Kind::Inspect,
+        summary: "The document's colour settings: the RGB working space (builtin:srgb), the working CMYK profile (an ICC asset, asset:<name>.icc) and the rendering intent; whether each profile resolves (ok, missing, invalid or wrong_space, with why); how many swatch values and page paints read the working CMYK profile or keep a profile of their own; and the ICC profiles among the package's assets.",
+        arguments: &[],
+        result: ValueType::Json {
+            schema: "art.schema.json#/$defs/ColorProfileInfo",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#860",
+        tests: &["color_profile_get_matches_session"],
+        bindings: Bindings {
+            session: &["Session.color_profile_inspect"],
+            ffi: &["Engine.color_profile_inspect"],
+            cli: &["color profile show"],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "color.profile.preview",
+        version: 1,
+        domain: Domain::Color,
+        kind: Kind::Inspect,
+        summary: "What color.profile.set_assign or set_convert would do, changing nothing: the settings before and after, every affected value (assign: read anew with its numbers kept; convert: before and after) and every CMYK value left alone because it names a profile of its own.",
+        arguments: &[
+            arg(
+                "operation",
+                ValueType::Enum {
+                    values: &["assign", "convert"],
+                },
+                Unit::None,
+                "Which edit to preview.",
+            ),
+            TO,
+            INTENT,
+        ],
+        result: REPORT,
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#860",
+        tests: &["color_profile_preview_matches_session_and_changes_nothing"],
+        bindings: Bindings {
+            session: &[
+                "Session.color_profile_assign",
+                "Session.color_profile_convert",
+            ],
+            ffi: &[
+                "Engine.color_profile_assign",
+                "Engine.color_profile_convert",
+            ],
+            cli: &["color profile assign", "color profile convert"],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "color.profile.set_assign",
+        version: 1,
+        domain: Domain::Color,
+        kind: Kind::Action,
+        summary: "Assign the working CMYK profile (an ICC asset of the package, asset:<name>.icc, or none) and optionally the rendering intent, as one undo step: every colour value keeps its numbers, so CMYK read in the working profile displays differently. Refused at /to when the profile is missing, not a valid ICC profile or not CMYK. Unchanged when nothing changes.",
+        arguments: &[TO_OR_NONE, INTENT],
+        result: REPORT,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: true,
+        owner: "#860",
+        tests: PROFILE_TESTS,
+        bindings: Bindings {
+            session: &["Session.color_profile_assign"],
+            ffi: &["Engine.color_profile_assign"],
+            cli: &["color profile assign"],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "color.profile.set_convert",
+        version: 1,
+        domain: Domain::Color,
+        kind: Kind::Action,
+        summary: "Convert the document to a CMYK profile (an ICC asset, asset:<name>.icc) with Little CMS, as one undo step: every swatch value and fill or stroke read in the working CMYK profile (spot alternates included) is rewritten so its colour stays the same, each ink rounded to 0.01 %, and the profile becomes the working one; CMYK naming a profile of its own is skipped. Undo restores the exact prior values. Refused at /to without a working CMYK profile to convert from, or when the target is missing, invalid or not CMYK.",
+        arguments: &[TO, INTENT],
+        result: REPORT,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: true,
+        owner: "#860",
+        tests: PROFILE_TESTS,
+        bindings: Bindings {
+            session: &["Session.color_profile_convert"],
+            ffi: &["Engine.color_profile_convert"],
+            cli: &["color profile convert"],
             native: &[],
         },
     },

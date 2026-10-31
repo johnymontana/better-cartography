@@ -1,0 +1,1 @@
+- Layout: a tool palette (Select, Pen; Text shown unavailable) and a pen tool that draws a Bézier path on the page: click for a corner, drag for a symmetric node, Shift for 45°, click the first node to close and fill, Return to finish an open path, Escape to discard; each finished path is one "Add Path" undo step (#858).

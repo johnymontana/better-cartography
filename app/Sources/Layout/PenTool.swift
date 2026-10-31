@@ -1,0 +1,260 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import CoreGraphics
+import Foundation
+
+/// One node of a pen draft, in page points (ADR 0015, y down). A corner has
+/// no handles; a node dragged out at its press is symmetric, its `in`
+/// handle the reflection of `out` through the anchor.
+struct LayoutPenNode: Equatable {
+    var p: CGPoint
+    /// The handle towards the next node; `nil` for a corner.
+    var out: CGPoint?
+
+    var isSymmetric: Bool { out != nil }
+    /// The handle towards the previous node: `2p − out`.
+    var inHandle: CGPoint? { out.map { CGPoint(x: 2 * p.x - $0.x, y: 2 * p.y - $0.y) } }
+}
+
+/// The path the pen is drawing (#858): its nodes, the pointer's rubber band
+/// and the press that is placing a node. Pure Swift, presentation only:
+/// nothing reaches the engine until it is committed, as one `art.path.add`
+/// (`Engine.art_add_path`) on the page it was started on (VEC-005).
+struct LayoutPenDraft: Equatable {
+    /// The press placing a node: where its anchor is, how far the pointer
+    /// moves before it is a drag (page points), and whether it is on the
+    /// first node and so closes the path.
+    struct Press: Equatable {
+        var anchor: CGPoint
+        var thresholdPt: Double
+        var closes: Bool
+        var dragging = false
+    }
+
+    let pageID: String
+    var nodes: [LayoutPenNode] = []
+    /// The pointer between presses, for the dashed segment from the last
+    /// node; `nil` while a press runs or the pointer has not moved.
+    var rubberBand: CGPoint?
+    var press: Press?
+
+    /// Whether a press at `point` closes the path: within `tolerancePt` of
+    /// the first node once there are at least two.
+    func closesAt(_ point: CGPoint, tolerancePt: Double) -> Bool {
+        guard nodes.count >= 2, let first = nodes.first else { return false }
+        return hypot(Double(point.x - first.p.x), Double(point.y - first.p.y)) <= tolerancePt
+    }
+
+    /// `point` moved onto the nearest 45° ray from `origin` (Shift): the
+    /// closest point of that ray, so the length along it is kept.
+    static func shiftConstrained(_ point: CGPoint, from origin: CGPoint) -> CGPoint {
+        let dx = Double(point.x - origin.x), dy = Double(point.y - origin.y)
+        guard dx != 0 || dy != 0 else { return point }
+        let s = 0.5.squareRoot()
+        // Exact unit vectors, so the axes come out exact.
+        let rays: [(Double, Double)] = [(1, 0), (s, s), (0, 1), (-s, s), (-1, 0), (-s, -s), (0, -1), (s, -s)]
+        let step = Int((atan2(dy, dx) / (Double.pi / 4)).rounded())
+        let (ux, uy) = rays[((step % 8) + 8) % 8]
+        let length = dx * ux + dy * uy
+        return CGPoint(x: Double(origin.x) + length * ux, y: Double(origin.y) + length * uy)
+    }
+
+    /// The draft as the engine's `PathSpec` JSON (`art.path.add`): one
+    /// subpath, node ids from 1, absolute handles in page points (no
+    /// `at_pt`, so the nodes are page points). A closed path is filled as
+    /// Add Rectangle fills, and both are stroked 1 pt black.
+    func specJSON(closed: Bool) -> String? {
+        let nodes: [[String: Any]] = nodes.enumerated().map { index, node in
+            var object: [String: Any] = ["id": index + 1, "p": [Double(node.p.x), Double(node.p.y)]]
+            if let out = node.out, let inHandle = node.inHandle {
+                object["in"] = [Double(inHandle.x), Double(inHandle.y)]
+                object["out"] = [Double(out.x), Double(out.y)]
+                object["mode"] = "symmetric"
+            } else {
+                object["mode"] = "corner"
+            }
+            return object
+        }
+        var spec: [String: Any] = [
+            "subpaths": [["closed": closed, "nodes": nodes]],
+            "stroke": Self.strokeColour,
+            "stroke_width_pt": Self.strokeWidthPt,
+        ]
+        if closed { spec["fill"] = Self.fillColour }
+        guard let data = try? JSONSerialization.data(withJSONObject: spec, options: [.sortedKeys]) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static let fillColour = "#8e8e93"
+    static let strokeColour = "#000000"
+    static let strokeWidthPt = 1.0
+}
+
+/// The pen tool's side of the workspace model (#858): presses, drags and
+/// keys build `penDraft`, which `LayoutPenOverlay` draws; Return or a click
+/// on the first node commits it as one undo step named "Add Path"; Escape,
+/// a page switch or another tool discards it with no engine call.
+extension LayoutWorkspaceModel {
+    /// Choose `tool`; `false` for a tool that is not available yet (Text,
+    /// #864). Another tool drops the draft and any running gesture.
+    @discardableResult
+    func chooseTool(_ tool: LayoutTool) -> Bool {
+        guard tool.isAvailable else { return false }
+        self.tool = tool
+        return true
+    }
+
+    /// Called when `tool` changes.
+    func toolChanged(from old: LayoutTool) {
+        guard tool != old else { return }
+        penDraft = nil
+        cancelDrag()
+    }
+
+    // MARK: Canvas dispatch
+
+    /// The canvas's press: the pen's when the pen is chosen, else a
+    /// selection gesture.
+    func canvasMouseDown(at viewPoint: CGPoint, shift: Bool) {
+        if tool == .pen { penDown(at: viewPoint, shift: shift) } else { beginDrag(at: viewPoint, extend: shift) }
+    }
+
+    func canvasMouseDragged(to viewPoint: CGPoint, shift: Bool) {
+        if tool == .pen { penDragged(to: viewPoint, shift: shift) } else { updateDrag(to: viewPoint, constrained: shift) }
+    }
+
+    func canvasMouseUp() {
+        if tool == .pen { penUp() } else { commitDrag() }
+    }
+
+    /// A double-click; the pen places nodes and never isolates a group.
+    func canvasDoubleClick(at viewPoint: CGPoint) -> Bool {
+        tool == .pen ? false : isolate(at: viewPoint)
+    }
+
+    /// Escape: drops the pen's draft, else does what #849 does.
+    func canvasEscape() -> Bool {
+        discardPen() || cancelSelectionOrDrag()
+    }
+
+    /// Delete: takes back the draft's last node, so a misplaced click never
+    /// deletes the selection under the draft; with no draft, deletes the
+    /// selection (#849).
+    func canvasDelete() -> Bool {
+        guard var draft = penDraft else { return deleteSelection() }
+        _ = draft.nodes.popLast()
+        draft.press = nil
+        penDraft = draft.nodes.isEmpty ? nil : draft
+        return true
+    }
+
+    // MARK: Pen gestures
+
+    /// A press at `viewPoint`: on the first node (two or more placed) it
+    /// closes the path when the button comes up; elsewhere it places a
+    /// corner node, on a 45° ray from the last one with Shift. A press on
+    /// the last node places nothing, so a double-click adds one node.
+    func penDown(at viewPoint: CGPoint, shift: Bool) {
+        guard let page = selectedPage, let geometry = pageGeometry else { return }
+        if let draft = penDraft, draft.pageID != page.id { penDraft = nil }
+        var draft = penDraft ?? LayoutPenDraft(pageID: page.id)
+        let point = geometry.pagePoint(viewPoint)
+        let tolerance = Self.hitToleranceView / geometry.scale
+        let threshold = Self.dragThresholdView / geometry.scale
+        draft.rubberBand = nil
+        if draft.closesAt(point, tolerancePt: tolerance) {
+            draft.press = .init(anchor: draft.nodes[0].p, thresholdPt: threshold, closes: true)
+        } else if let last = draft.nodes.last,
+                  hypot(Double(point.x - last.p.x), Double(point.y - last.p.y)) <= tolerance {
+            draft.press = nil
+        } else {
+            let anchor = shift ? draft.nodes.last.map { LayoutPenDraft.shiftConstrained(point, from: $0.p) } ?? point : point
+            draft.nodes.append(LayoutPenNode(p: anchor))
+            draft.press = .init(anchor: anchor, thresholdPt: threshold, closes: false)
+        }
+        penDraft = draft
+    }
+
+    /// The pointer moved with the button down: past the drag threshold the
+    /// node being placed becomes symmetric, its out handle under the
+    /// pointer (on a 45° ray with Shift) and its in handle mirrored.
+    func penDragged(to viewPoint: CGPoint, shift: Bool) {
+        guard var draft = penDraft, var press = draft.press, !press.closes,
+              let geometry = pageGeometry, let index = draft.nodes.indices.last else { return }
+        let point = geometry.pagePoint(viewPoint)
+        let distance = hypot(Double(point.x - press.anchor.x), Double(point.y - press.anchor.y))
+        if !press.dragging {
+            guard distance >= press.thresholdPt else { return }
+            press.dragging = true
+        }
+        let out = shift ? LayoutPenDraft.shiftConstrained(point, from: press.anchor) : point
+        // Back on the anchor: a corner again.
+        draft.nodes[index].out = out == press.anchor ? nil : out
+        draft.press = press
+        penDraft = draft
+    }
+
+    /// The button came up: a press on the first node commits the closed
+    /// path; any other press leaves its node placed.
+    func penUp() {
+        guard var draft = penDraft, let press = draft.press else { return }
+        draft.press = nil
+        penDraft = draft
+        if press.closes { commitPen(closed: true) }
+    }
+
+    /// The pointer moved with the button up: the rubber band follows it
+    /// (on a 45° ray from the last node with Shift).
+    func penMoved(to viewPoint: CGPoint, shift: Bool) {
+        guard tool == .pen, var draft = penDraft, draft.press == nil, let geometry = pageGeometry else { return }
+        let point = geometry.pagePoint(viewPoint)
+        draft.rubberBand = shift ? draft.nodes.last.map { LayoutPenDraft.shiftConstrained(point, from: $0.p) } ?? point : point
+        if draft != penDraft { penDraft = draft }
+    }
+
+    /// Return: commits the open path, or discards a draft of one node.
+    /// `false` when there was no draft, so the key goes on.
+    @discardableResult
+    func finishPen() -> Bool {
+        guard let draft = penDraft else { return false }
+        if draft.nodes.count >= 2 { commitPen(closed: false) } else { penDraft = nil }
+        return true
+    }
+
+    /// Escape: the draft goes and nothing is sent. `true` when there was one.
+    @discardableResult
+    func discardPen() -> Bool {
+        guard penDraft != nil else { return false }
+        penDraft = nil
+        return true
+    }
+
+    /// Send the draft as one `art.path.add` on its own page, one undo step
+    /// named "Add Path", and select the new path. The draft goes either
+    /// way; `false` when it had fewer than two nodes or the engine refused
+    /// it (`errorMessage` says why).
+    @discardableResult
+    func commitPen(closed: Bool) -> Bool {
+        guard let draft = penDraft else { return false }
+        penDraft = nil
+        guard draft.nodes.count >= 2, let json = draft.specJSON(closed: closed) else { return false }
+        var added: String?
+        let changed = document.performEngineEdit("Add Path", onError: { [weak self] in self?.fail($0) }) { engine in
+            let record = try engine.artAddPath(pageId: draft.pageID, specJson: json)
+            added = (try? JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any])
+                .flatMap { $0["node"] as? [String: Any] }?["id"] as? String
+            return true
+        }
+        guard changed else { return false }
+        clearError()
+        if let added, selectedPage?.id == draft.pageID { setSelection([added]) }
+        return true
+    }
+
+    /// What the pen overlay draws on a page placed by `geometry`.
+    func penDrawing(_ geometry: LayoutPageGeometry) -> LayoutPenDrawing {
+        guard let draft = penDraft, draft.pageID == selectedPage?.id else { return LayoutPenDrawing() }
+        return LayoutPenDrawing.make(draft: draft, geometry: geometry,
+                                     tolerancePt: Self.hitToleranceView / geometry.scale)
+    }
+}

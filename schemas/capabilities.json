@@ -2186,6 +2186,107 @@
       }
     },
     {
+      "id": "art.clip.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Make a group a clipping group, as one undo step: its other children draw only inside the outline of one child, a rectangle or path directly in it (the topmost child when by is omitted), which itself is not drawn while it clips and keeps its appearance. Returns the group's record, whose bounds are the clip's. No step when the group is already clipped by that child; a group clipped by another child is clipped by this one instead. While it clips, the child cannot be removed or moved out of the group. Refused, with nothing changed, when a node is missing, the group is locked or in a locked group, by is not a rectangle or path directly in the group, or clipping groups would nest more than 16 deep.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The group's id, as art.tree.list reports it."
+        },
+        {
+          "name": "by",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The id of the rectangle or path directly in the group that clips it; the group's topmost child when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#879",
+      "tests": [
+        "art_clip_adapters_match_session_and_one_history_step",
+        "art_clip_rows_refuse_bad_input_and_locks_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_clip_make"
+        ],
+        "ffi": [
+          "Engine.art_clip_make"
+        ],
+        "cli": [
+          "art clip make"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.clip.remove",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Release a group's clip, as one undo step: every child draws again, the clipping child with its own appearance, exactly as before the clip. Returns the group's record. No step when the group has no clip. Refused, with nothing changed, when the node is missing or not a group, or the group is locked or in a locked group.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The group's id, as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#879",
+      "tests": [
+        "art_clip_adapters_match_session_and_one_history_step",
+        "art_clip_rows_refuse_bad_input_and_locks_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_clip_release"
+        ],
+        "ffi": [
+          "Engine.art_clip_release"
+        ],
+        "cli": [
+          "art clip release"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.frame.add",
       "version": 1,
       "domain": "art",
@@ -3161,7 +3262,10 @@
         "cli": [
           "art add path"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.commitPen",
+          "LayoutPenOverlay"
+        ]
       }
     },
     {
@@ -6373,6 +6477,233 @@
         "native": [
           "CatalogStacScenePicker"
         ]
+      }
+    },
+    {
+      "id": "color.profile.get",
+      "version": 1,
+      "domain": "color",
+      "kind": "inspect",
+      "summary": "The document's colour settings: the RGB working space (builtin:srgb), the working CMYK profile (an ICC asset, asset:<name>.icc) and the rendering intent; whether each profile resolves (ok, missing, invalid or wrong_space, with why); how many swatch values and page paints read the working CMYK profile or keep a profile of their own; and the ICC profiles among the package's assets.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ColorProfileInfo"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#860",
+      "tests": [
+        "color_profile_get_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.color_profile_inspect"
+        ],
+        "ffi": [
+          "Engine.color_profile_inspect"
+        ],
+        "cli": [
+          "color profile show"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "color.profile.preview",
+      "version": 1,
+      "domain": "color",
+      "kind": "inspect",
+      "summary": "What color.profile.set_assign or set_convert would do, changing nothing: the settings before and after, every affected value (assign: read anew with its numbers kept; convert: before and after) and every CMYK value left alone because it names a profile of its own.",
+      "arguments": [
+        {
+          "name": "operation",
+          "type": "enum",
+          "values": [
+            "assign",
+            "convert"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Which edit to preview."
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The CMYK profile: asset:<name>.icc, an ICC profile among the package's assets (add one with asset.file.import); for assign also none, which stops colour-managing CMYK."
+        },
+        {
+          "name": "intent",
+          "type": "enum",
+          "values": [
+            "perceptual",
+            "relative_colorimetric",
+            "saturation",
+            "absolute_colorimetric"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "The rendering intent; the document's (relative_colorimetric by default) when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ProfileReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#860",
+      "tests": [
+        "color_profile_preview_matches_session_and_changes_nothing"
+      ],
+      "bindings": {
+        "session": [
+          "Session.color_profile_assign",
+          "Session.color_profile_convert"
+        ],
+        "ffi": [
+          "Engine.color_profile_assign",
+          "Engine.color_profile_convert"
+        ],
+        "cli": [
+          "color profile assign",
+          "color profile convert"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "color.profile.set_assign",
+      "version": 1,
+      "domain": "color",
+      "kind": "action",
+      "summary": "Assign the working CMYK profile (an ICC asset of the package, asset:<name>.icc, or none) and optionally the rendering intent, as one undo step: every colour value keeps its numbers, so CMYK read in the working profile displays differently. Refused at /to when the profile is missing, not a valid ICC profile or not CMYK. Unchanged when nothing changes.",
+      "arguments": [
+        {
+          "name": "to",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The working CMYK profile: asset:<name>.icc, an ICC profile among the package's assets (add one with asset.file.import), or none to stop colour-managing CMYK."
+        },
+        {
+          "name": "intent",
+          "type": "enum",
+          "values": [
+            "perceptual",
+            "relative_colorimetric",
+            "saturation",
+            "absolute_colorimetric"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "The rendering intent; the document's (relative_colorimetric by default) when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ProfileReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#860",
+      "tests": [
+        "color_profile_adapters_match_session_and_one_history_step",
+        "color_profile_rows_report_missing_and_wrong_profiles"
+      ],
+      "bindings": {
+        "session": [
+          "Session.color_profile_assign"
+        ],
+        "ffi": [
+          "Engine.color_profile_assign"
+        ],
+        "cli": [
+          "color profile assign"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "color.profile.set_convert",
+      "version": 1,
+      "domain": "color",
+      "kind": "action",
+      "summary": "Convert the document to a CMYK profile (an ICC asset, asset:<name>.icc) with Little CMS, as one undo step: every swatch value and fill or stroke read in the working CMYK profile (spot alternates included) is rewritten so its colour stays the same, each ink rounded to 0.01 %, and the profile becomes the working one; CMYK naming a profile of its own is skipped. Undo restores the exact prior values. Refused at /to without a working CMYK profile to convert from, or when the target is missing, invalid or not CMYK.",
+      "arguments": [
+        {
+          "name": "to",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The CMYK profile: asset:<name>.icc, an ICC profile among the package's assets (add one with asset.file.import); for assign also none, which stops colour-managing CMYK."
+        },
+        {
+          "name": "intent",
+          "type": "enum",
+          "values": [
+            "perceptual",
+            "relative_colorimetric",
+            "saturation",
+            "absolute_colorimetric"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "The rendering intent; the document's (relative_colorimetric by default) when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ProfileReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#860",
+      "tests": [
+        "color_profile_adapters_match_session_and_one_history_step",
+        "color_profile_rows_report_missing_and_wrong_profiles"
+      ],
+      "bindings": {
+        "session": [
+          "Session.color_profile_convert"
+        ],
+        "ffi": [
+          "Engine.color_profile_convert"
+        ],
+        "cli": [
+          "color profile convert"
+        ],
+        "native": []
       }
     },
     {
