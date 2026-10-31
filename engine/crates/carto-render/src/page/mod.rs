@@ -30,8 +30,14 @@
 //! what was asked, in page order: text whose font is not installed and is
 //! set in the fallback face instead (#845,
 //! [`crate::art_text::substitution_warning`]), area or path text that is
-//! overset (#851, [`crate::art_text::overset_warning`]), and a map frame's
-//! scene warnings, named after their frame.
+//! overset (#851, [`crate::art_text::overset_warning`]), a map frame's
+//! scene warnings, named after their frame, and CMYK whose ICC profile does
+//! not resolve, shown by the naive conversion instead (#860).
+//!
+//! CMYK, and a spot ink's CMYK alternate, is drawn through its ICC profile
+//! (#860, [`crate::color_profile::display_page`]): the document's working
+//! CMYK profile from the package's assets, or a profile of its own. Without
+//! a working CMYK profile it keeps #854's naive placeholder.
 //!
 //! A scale bar (#853, [`scale_bar`]) is one group too, measured on the map
 //! frame it is linked to each time the page is compiled; one that cannot
@@ -153,12 +159,14 @@ pub fn compile_page_with(
     let page = project
         .page(page)
         .ok_or(PageCompileError::PageNotFound(page))?;
+    let mut warnings = Vec::new();
+    // CMYK as its ICC profile displays it (#860); a borrow when nothing is.
+    let page = crate::color_profile::display_page(project, page, &scene.assets, &mut warnings);
     let mut root = Group::named(page.name.clone());
     if opts.include_bleed && page.bleed_pt > 0.0 {
         let b = page.bleed_pt as f32;
         root.transform = [1.0, 0.0, 0.0, 1.0, b, b];
     }
-    let mut warnings = Vec::new();
     for node in page.items.iter().filter(|n| n.visible) {
         // Each top-level node is checked whole, its children with it.
         validate(node)?;

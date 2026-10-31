@@ -37,6 +37,11 @@ miniz_oxide = "0.8"
 # typst's. Without `variable-fonts`, which would pull a second skrifa; a
 # variable face is embedded from Skia's outlines of its instance instead.
 subsetter = { version = "0.2.6", default-features = false }
+# ICC colour management for CMYK display (#860; owner decision D-1 on #68):
+# Little CMS 2 (2.19) through the `lcms2` crate, MIT. `static` makes
+# lcms2-sys build its bundled C source and never ask pkg-config, so nothing
+# links Homebrew's liblcms2.dylib (deps/README.md).
+lcms2 = { version = "6", features = ["static"] }
 # A scale bar's ground distance at its frame's centre (`page::scale_bar`,
 # #853): already in the lock through geo, and built as geo builds it,
 # without the `accurate` summation the polygon areas use; MIT.

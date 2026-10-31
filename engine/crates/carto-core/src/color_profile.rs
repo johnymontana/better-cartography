@@ -1,0 +1,753 @@
+//! The document's colour settings (#860): its working RGB and CMYK
+//! profiles and the rendering intent, and where its colour values are.
+//!
+//! This module is plain data: it reads no ICC file. Little CMS lives in
+//! `carto-render` (`carto_render::color_profile`), which resolves a
+//! [`ProfileRef`] against the package's assets, draws CMYK through it and
+//! computes the values `command::ConvertProfile` writes.
+//!
+//! # Profiles
+//!
+//! A [`ProfileRef`] names a profile without a path, so a package stays
+//! portable: `builtin:srgb` (sRGB IEC 61966-2.1, built into the engine) or
+//! `asset:<name>.icc` (an ICC file in the package's `assets/`, added with
+//! `carto asset add` or `asset.file.import`). No CMYK profile is built in:
+//! which third-party CMYK profiles may be redistributed is the owner's
+//! decision (D-1 on #68), so a document's CMYK profile is a user ICC asset.
+//!
+//! # Working profiles
+//!
+//! A CMYK value whose `profile` is `None` ([`ColorValue::Cmyk`]) is read in
+//! the document's working CMYK profile ([`DocumentColor::working_cmyk`]);
+//! one with a profile of its own keeps it. Without a working CMYK profile,
+//! CMYK is shown by #854's naive placeholder. The working RGB space is sRGB
+//! (`builtin:srgb`), the only one supported: every sRGB value means what it
+//! always did.
+//!
+//! *Assigning* a profile changes the settings and keeps every value, so the
+//! same numbers print (and display) differently. *Converting* rewrites
+//! every value that reads the working profile so its colour stays the
+//! same in the new one; one undo puts back the exact prior values.
+//!
+//! # JSON
+//!
+//! [`Project::color`](crate::Project::color) is written only when it is not
+//! the default (sRGB, no working CMYK profile, relative colorimetric), so a
+//! document that never set it is byte-identical to one from before #860.
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::art::{ArtId, ArtKind, ArtNode, Page, Paint, SlotId, group};
+use crate::assets::{Asset, is_plain_name};
+use crate::color::{ColorValue, SwatchId};
+use crate::project::Project;
+
+/// A colour profile, by reference: built into the engine or an ICC asset of
+/// the package. Written as `builtin:srgb` or `asset:<name>.icc`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ProfileRef {
+    /// sRGB IEC 61966-2.1, built into the engine.
+    Srgb,
+    /// The ICC profile in the package's assets of this name (`.icc` or
+    /// `.icm`).
+    Asset(String),
+}
+
+/// Why a profile reference was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileRefError(pub String);
+
+impl fmt::Display for ProfileRefError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ProfileRefError {}
+
+/// `builtin:srgb` or `asset:<name>.icc|.icm`.
+pub const PROFILE_REF_PATTERN: &str = r"^(builtin:srgb|asset:[^/\\.][^/\\]*\.([iI][cC][cCmM]))$";
+
+impl ProfileRef {
+    /// The asset's name, for an asset profile.
+    pub fn asset(&self) -> Option<&str> {
+        match self {
+            ProfileRef::Srgb => None,
+            ProfileRef::Asset(name) => Some(name),
+        }
+    }
+
+    /// The profile a value's own `profile` names, if it is a profile
+    /// reference at all: #854 kept it as opaque text, so a name such as
+    /// `Coated FOGRA39` is no reference.
+    pub fn of_value(profile: &str) -> Option<ProfileRef> {
+        profile.parse().ok()
+    }
+}
+
+impl fmt::Display for ProfileRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ProfileRef::Srgb => f.write_str("builtin:srgb"),
+            ProfileRef::Asset(name) => write!(f, "asset:{name}"),
+        }
+    }
+}
+
+impl FromStr for ProfileRef {
+    type Err = ProfileRefError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let text = text.trim();
+        if text == "builtin:srgb" {
+            return Ok(ProfileRef::Srgb);
+        }
+        if let Some(name) = text.strip_prefix("asset:") {
+            if is_plain_name(name) && Asset::kind(name) == "icc" {
+                return Ok(ProfileRef::Asset(name.to_string()));
+            }
+            return Err(ProfileRefError(format!(
+                "“{name}” is not an ICC asset name: a plain file name ending in .icc or .icm"
+            )));
+        }
+        if let Some(name) = text.strip_prefix("builtin:") {
+            return Err(ProfileRefError(format!(
+                "there is no built-in profile “{name}”: the engine builds in builtin:srgb only; \
+                 add a CMYK ICC profile to the package's assets and use asset:<name>.icc"
+            )));
+        }
+        Err(ProfileRefError(format!(
+            "“{text}” is not a profile reference: builtin:srgb or asset:<name>.icc"
+        )))
+    }
+}
+
+impl Serialize for ProfileRef {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for ProfileRef {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+impl schemars::JsonSchema for ProfileRef {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ProfileRef".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::Schema::try_from(json!({
+            "description": "A colour profile: builtin:srgb, or asset:<name>.icc for an ICC profile in the package's assets.",
+            "type": "string",
+            "pattern": PROFILE_REF_PATTERN,
+        }))
+        .expect("an object schema")
+    }
+}
+
+/// How colours are mapped from one profile to another (the ICC rendering
+/// intents): `relative_colorimetric`, the default, keeps in-gamut colours
+/// exactly and maps paper white to white.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum RenderingIntent {
+    Perceptual,
+    #[default]
+    RelativeColorimetric,
+    Saturation,
+    AbsoluteColorimetric,
+}
+
+impl RenderingIntent {
+    pub const ALL: [RenderingIntent; 4] = [
+        RenderingIntent::Perceptual,
+        RenderingIntent::RelativeColorimetric,
+        RenderingIntent::Saturation,
+        RenderingIntent::AbsoluteColorimetric,
+    ];
+
+    /// The JSON name: `relative_colorimetric`.
+    pub fn name(self) -> &'static str {
+        match self {
+            RenderingIntent::Perceptual => "perceptual",
+            RenderingIntent::RelativeColorimetric => "relative_colorimetric",
+            RenderingIntent::Saturation => "saturation",
+            RenderingIntent::AbsoluteColorimetric => "absolute_colorimetric",
+        }
+    }
+}
+
+impl FromStr for RenderingIntent {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        RenderingIntent::ALL
+            .into_iter()
+            .find(|i| i.name() == text.trim())
+            .ok_or_else(|| {
+                format!(
+                    "“{text}” is not a rendering intent: perceptual, relative_colorimetric, \
+                     saturation or absolute_colorimetric"
+                )
+            })
+    }
+}
+
+/// The document's colour settings (#860): the RGB working space, the
+/// working CMYK profile and the rendering intent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct DocumentColor {
+    /// The RGB working space: `builtin:srgb`, the only one supported.
+    pub working_rgb: ProfileRef,
+    /// The CMYK profile a CMYK value without a profile of its own is read
+    /// in; none shows CMYK by the naive placeholder (#854).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub working_cmyk: Option<ProfileRef>,
+    /// How CMYK is mapped to the display and from one profile to another.
+    pub intent: RenderingIntent,
+}
+
+impl Default for DocumentColor {
+    fn default() -> Self {
+        DocumentColor {
+            working_rgb: ProfileRef::Srgb,
+            working_cmyk: None,
+            intent: RenderingIntent::default(),
+        }
+    }
+}
+
+impl DocumentColor {
+    /// Whether these are the settings of a document that never set them,
+    /// which `project.json` leaves out.
+    pub fn is_default(&self) -> bool {
+        *self == DocumentColor::default()
+    }
+
+    /// Check the references: the RGB working space is sRGB, and the working
+    /// CMYK profile is an ICC asset (sRGB is no CMYK profile). Whether the
+    /// asset exists and is a CMYK ICC is the renderer's to say.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.working_rgb != ProfileRef::Srgb {
+            return Err(format!(
+                "the RGB working space must be builtin:srgb, not {}: other RGB working spaces \
+                 are not supported",
+                self.working_rgb
+            ));
+        }
+        if self.working_cmyk == Some(ProfileRef::Srgb) {
+            return Err("builtin:srgb is an RGB profile, not a working CMYK profile".into());
+        }
+        Ok(())
+    }
+}
+
+/// Where a colour value of the document is: a swatch's value, or the paint
+/// of one appearance slot (a fill or a stroke, #866) of an artwork node,
+/// inside a group or not (#855).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ColorLocation {
+    Swatch { swatch: SwatchId },
+    Paint { art: ArtId, slot: SlotId },
+}
+
+/// The CMYK part of a value: the value itself, or a spot ink's CMYK
+/// alternate. `None` for sRGB and a spot shown as sRGB.
+pub fn cmyk_part(value: &ColorValue) -> Option<&ColorValue> {
+    match value {
+        ColorValue::Cmyk { .. } => Some(value),
+        ColorValue::Spot { alternate, .. } => cmyk_part(alternate),
+        ColorValue::Rgb { .. } => None,
+    }
+}
+
+/// The profile the CMYK part of `value` names itself, if it has a CMYK part
+/// with one: such a value is not read in the working profile.
+pub fn own_cmyk_profile(value: &ColorValue) -> Option<&str> {
+    match cmyk_part(value)? {
+        ColorValue::Cmyk {
+            profile: Some(p), ..
+        } => Some(p),
+        _ => None,
+    }
+}
+
+/// Whether `value` has a CMYK part read in the working CMYK profile (no
+/// profile of its own).
+pub fn reads_working_cmyk(value: &ColorValue) -> bool {
+    cmyk_part(value).is_some() && own_cmyk_profile(value).is_none()
+}
+
+/// `value` with its CMYK part replaced by `f` of it: the value itself, or a
+/// spot ink's alternate (the ink keeps its name and tint). `None` when it
+/// has no CMYK part or `f` gives `None`.
+pub fn map_cmyk(
+    value: &ColorValue,
+    f: &mut impl FnMut(&ColorValue) -> Option<ColorValue>,
+) -> Option<ColorValue> {
+    match value {
+        ColorValue::Cmyk { .. } => f(value),
+        ColorValue::Spot {
+            name,
+            tint,
+            alternate,
+        } => map_cmyk(alternate, f).map(|a| ColorValue::Spot {
+            name: name.clone(),
+            tint: *tint,
+            alternate: Box::new(a),
+        }),
+        ColorValue::Rgb { .. } => None,
+    }
+}
+
+/// The paint `paint` becomes with `value`: linked to the same swatch, if
+/// it was.
+pub fn repaint(paint: &Paint, value: ColorValue) -> Paint {
+    match paint.swatch() {
+        Some(id) => Paint::linked(value, id),
+        None => Paint::from_value(value),
+    }
+}
+
+/// Every colour value of the document with a CMYK part, where it is: the
+/// swatches in order, then each page's artwork (group children included,
+/// parents first) slot by slot, disabled slots too.
+pub fn cmyk_values(project: &Project) -> Vec<(ColorLocation, &ColorValue)> {
+    let mut out = Vec::new();
+    for swatch in &project.swatches {
+        if cmyk_part(&swatch.value).is_some() {
+            out.push((ColorLocation::Swatch { swatch: swatch.id }, &swatch.value));
+        }
+    }
+    for node in project
+        .pages
+        .iter()
+        .flat_map(|p| group::all_nodes(&p.items))
+    {
+        for slot in node.appearance.slots() {
+            if cmyk_part(slot.paint.value()).is_some() {
+                let location = ColorLocation::Paint {
+                    art: node.id,
+                    slot: slot.id,
+                };
+                out.push((location, slot.paint.value()));
+            }
+        }
+    }
+    out
+}
+
+/// The value at `location`, if the document has it.
+pub fn value_at(project: &Project, location: ColorLocation) -> Option<&ColorValue> {
+    match location {
+        ColorLocation::Swatch { swatch } => project.swatch(swatch).map(|s| &s.value),
+        ColorLocation::Paint { art, slot } => project
+            .art(art)?
+            .appearance
+            .slot(slot)
+            .map(|s| s.paint.value()),
+    }
+}
+
+/// The name a person knows `location` by: the swatch's or the artwork's.
+pub fn location_name(project: &Project, location: ColorLocation) -> Option<String> {
+    match location {
+        ColorLocation::Swatch { swatch } => project.swatch(swatch).map(|s| s.name.clone()),
+        ColorLocation::Paint { art, .. } => project.art(art).map(|n| n.name.clone()),
+    }
+}
+
+/// Put `value` at `location` (a linked paint stays linked); `false` when
+/// the document has no such place.
+pub fn set_value_at(project: &mut Project, location: ColorLocation, value: ColorValue) -> bool {
+    match location {
+        ColorLocation::Swatch { swatch } => {
+            match project.swatches.iter_mut().find(|s| s.id == swatch) {
+                Some(s) => {
+                    s.value = value;
+                    true
+                }
+                None => false,
+            }
+        }
+        ColorLocation::Paint { art, slot } => {
+            let Some(node) = project.art_mut(art) else {
+                return false;
+            };
+            let Some(paint) = node.appearance.slot(slot).map(|s| repaint(&s.paint, value)) else {
+                return false;
+            };
+            node.appearance.set_slot_paint(slot, paint)
+        }
+    }
+}
+
+/// `node`, and the children of a group, with each slot's value `f` maps
+/// (through [`map_cmyk`]: only CMYK parts) replaced; `None` when `f`
+/// changes none.
+pub fn map_node_cmyk(
+    node: &ArtNode,
+    f: &mut dyn FnMut(&ArtNode, &ColorValue) -> Option<ColorValue>,
+) -> Option<ArtNode> {
+    let mut out: Option<ArtNode> = None;
+    for slot in node.appearance.slots() {
+        if let Some(value) = map_cmyk(slot.paint.value(), &mut |v| f(node, v)) {
+            let paint = repaint(&slot.paint, value);
+            out.get_or_insert_with(|| node.clone())
+                .appearance
+                .set_slot_paint(slot.id, paint);
+        }
+    }
+    if let ArtKind::Group { children, .. } = &node.kind {
+        for (i, child) in children.iter().enumerate() {
+            if let Some(mapped) = map_node_cmyk(child, f)
+                && let ArtKind::Group { children, .. } =
+                    &mut out.get_or_insert_with(|| node.clone()).kind
+            {
+                children[i] = mapped;
+            }
+        }
+    }
+    out
+}
+
+/// `page` with every node's CMYK parts `f` maps replaced ([`map_node_cmyk`]);
+/// `None` when `f` changes none.
+pub fn map_page_cmyk(
+    page: &Page,
+    mut f: impl FnMut(&ArtNode, &ColorValue) -> Option<ColorValue>,
+) -> Option<Page> {
+    let mut out: Option<Page> = None;
+    for (i, node) in page.items.iter().enumerate() {
+        if let Some(mapped) = map_node_cmyk(node, &mut f) {
+            out.get_or_insert_with(|| page.clone()).items[i] = mapped;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::art::{Appearance, ArtKind, Stroke};
+    use crate::color::Swatch;
+    use crate::style::Color;
+
+    #[test]
+    fn profile_refs_parse_and_print_canonically() {
+        assert_eq!("builtin:srgb".parse(), Ok(ProfileRef::Srgb));
+        assert_eq!(
+            " asset:Press.ICC ".parse(),
+            Ok(ProfileRef::Asset("Press.ICC".into()))
+        );
+        assert_eq!(ProfileRef::Asset("x.icm".into()).to_string(), "asset:x.icm");
+        for bad in [
+            "asset:../x.icc",
+            "asset:x.svg",
+            "asset:.x.icc",
+            "builtin:fogra39",
+            "/Library/ColorSync/Profiles/x.icc",
+            "Coated FOGRA39",
+            "",
+        ] {
+            assert!(bad.parse::<ProfileRef>().is_err(), "{bad}");
+        }
+        let json = serde_json::to_string(&ProfileRef::Asset("a.icc".into())).unwrap();
+        assert_eq!(json, r#""asset:a.icc""#);
+        assert!(serde_json::from_str::<ProfileRef>(r#""asset:a/b.icc""#).is_err());
+        assert_eq!(ProfileRef::of_value("Coated FOGRA39"), None);
+    }
+
+    #[test]
+    fn the_default_settings_are_left_out_and_others_round_trip() {
+        let d = DocumentColor::default();
+        assert!(d.is_default());
+        assert_eq!(
+            serde_json::to_string(&d).unwrap(),
+            r#"{"working_rgb":"builtin:srgb","intent":"relative_colorimetric"}"#
+        );
+        let set = DocumentColor {
+            working_cmyk: Some(ProfileRef::Asset("press.icc".into())),
+            intent: RenderingIntent::Perceptual,
+            ..DocumentColor::default()
+        };
+        let json = serde_json::to_string(&set).unwrap();
+        assert_eq!(
+            serde_json::from_str::<DocumentColor>(&json).unwrap(),
+            set,
+            "{json}"
+        );
+        // Every field defaults.
+        assert_eq!(
+            serde_json::from_str::<DocumentColor>(r#"{"working_cmyk":"asset:press.icc"}"#)
+                .unwrap()
+                .intent,
+            RenderingIntent::RelativeColorimetric
+        );
+        assert!(serde_json::from_str::<DocumentColor>(r#"{"proof":true}"#).is_err());
+        assert!(set.validate().is_ok());
+        let rgb_as_cmyk = DocumentColor {
+            working_cmyk: Some(ProfileRef::Srgb),
+            ..DocumentColor::default()
+        };
+        assert!(rgb_as_cmyk.validate().is_err());
+        let p3 = DocumentColor {
+            working_rgb: ProfileRef::Asset("p3.icc".into()),
+            ..DocumentColor::default()
+        };
+        assert!(p3.validate().unwrap_err().contains("builtin:srgb"));
+        for intent in RenderingIntent::ALL {
+            assert_eq!(intent.name().parse(), Ok(intent));
+            assert_eq!(
+                serde_json::to_string(&intent).unwrap(),
+                format!("\"{}\"", intent.name())
+            );
+        }
+    }
+
+    fn rect(name: &str, appearance: Appearance) -> ArtNode {
+        let mut node = ArtNode::new(
+            name,
+            ArtKind::Rect {
+                w: 10.0,
+                h: 10.0,
+                corner: 0.0,
+            },
+        );
+        node.appearance = appearance;
+        node
+    }
+
+    /// Every slot of an appearance stack (#866) is a place, a disabled
+    /// one too, and each is mapped and written on its own.
+    #[test]
+    fn every_appearance_slot_is_a_place() {
+        use crate::art::{AppearanceSlot, SlotKind};
+        let (low, high) = (SlotId::new(), SlotId::new());
+        let mut top = AppearanceSlot::new(
+            high,
+            SlotKind::stroke(1.0),
+            Paint::from_value(ColorValue::cmyk(0.0, 0.0, 0.0, 100.0)),
+        );
+        top.enabled = false;
+        let node = rect(
+            "Stack",
+            Appearance::from_slots(vec![
+                AppearanceSlot::new(
+                    low,
+                    SlotKind::Fill,
+                    Paint::from_value(ColorValue::cmyk(10.0, 20.0, 30.0, 40.0)),
+                ),
+                top,
+            ]),
+        );
+        let art = node.id;
+        let mut p = Project::new("Stack");
+        let mut page = Page::new("One", [100.0, 100.0]);
+        page.items = vec![node];
+        p.pages = vec![page];
+        let places: Vec<_> = cmyk_values(&p).into_iter().map(|(l, _)| l).collect();
+        assert_eq!(
+            places,
+            [
+                ColorLocation::Paint { art, slot: low },
+                ColorLocation::Paint { art, slot: high }
+            ]
+        );
+        let grey = ColorValue::rgb(Color::rgb(9, 9, 9));
+        assert!(set_value_at(&mut p, places[1], grey.clone()));
+        let slots = p.art(art).unwrap().appearance.slots().to_vec();
+        assert_eq!(slots[1].paint.value(), &grey);
+        assert!(!slots[1].enabled, "the slot keeps everything else");
+        assert_eq!(
+            slots[0].paint.value(),
+            &ColorValue::cmyk(10.0, 20.0, 30.0, 40.0)
+        );
+    }
+
+    fn fill_at(art: ArtId) -> ColorLocation {
+        ColorLocation::Paint {
+            art,
+            slot: SlotId::LEGACY_FILL,
+        }
+    }
+
+    fn stroke_at(art: ArtId) -> ColorLocation {
+        ColorLocation::Paint {
+            art,
+            slot: SlotId::LEGACY_STROKE,
+        }
+    }
+
+    #[test]
+    fn cmyk_values_are_found_and_mapped_where_they_are() {
+        let navy = ColorValue::cmyk(100.0, 72.0, 0.0, 6.0);
+        let own = ColorValue::Cmyk {
+            c: 1.0,
+            m: 2.0,
+            y: 3.0,
+            k: 4.0,
+            profile: Some("asset:other.icc".into()),
+        };
+        let ink = ColorValue::spot("Black", 50.0, ColorValue::cmyk(0.0, 0.0, 0.0, 100.0));
+        let swatch = Swatch {
+            id: SwatchId::new(),
+            name: "Ink".into(),
+            value: ink.clone(),
+            global: true,
+        };
+        let mut p = Project::new("Colour");
+        p.swatches = vec![
+            swatch.clone(),
+            Swatch {
+                id: SwatchId::new(),
+                name: "Red".into(),
+                value: ColorValue::rgb(Color::rgb(255, 0, 0)),
+                global: false,
+            },
+        ];
+        let a = rect(
+            "A",
+            Appearance::fill(Paint::from_value(navy.clone())).with_stroke(Some(Stroke::new(
+                Paint::linked(ink.clone(), swatch.id),
+                2.0,
+            ))),
+        );
+        let b = rect("B", Appearance::fill(Paint::from_value(own.clone())));
+        let c = rect("C", Appearance::fill(Paint::solid(Color::BLACK)));
+        let d = rect("D", Appearance::fill(Paint::from_value(navy.clone())));
+        let (ia, ib, id) = (a.id, b.id, d.id);
+        // D is inside a group (#855).
+        let g = ArtNode::new(
+            "G",
+            ArtKind::Group {
+                children: vec![d],
+                clip: None,
+            },
+        );
+        let mut page = Page::new("One", [100.0, 100.0]);
+        page.items = vec![a, b, c, g];
+        p.pages = vec![page];
+        let found: Vec<_> = cmyk_values(&p)
+            .into_iter()
+            .map(|(l, v)| (l, v.clone()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (ColorLocation::Swatch { swatch: swatch.id }, ink.clone()),
+                (fill_at(ia), navy.clone()),
+                (stroke_at(ia), ink.clone()),
+                (fill_at(ib), own.clone()),
+                (fill_at(id), navy.clone()),
+            ]
+        );
+        assert!(reads_working_cmyk(&ink) && reads_working_cmyk(&navy));
+        assert!(!reads_working_cmyk(&own));
+        assert_eq!(own_cmyk_profile(&own), Some("asset:other.icc"));
+        // Map every CMYK part to grey: the spot keeps its ink and tint, a
+        // linked stroke stays linked and its width, sRGB is untouched.
+        let grey = ColorValue::rgb(Color::rgb(9, 9, 9));
+        let mapped = map_page_cmyk(&p.pages[0], |_, _| Some(grey.clone())).unwrap();
+        let fill = mapped.items[0].appearance.fill_paint().unwrap();
+        assert_eq!(fill.value(), &grey);
+        let stroke = mapped.items[0].appearance.stroke().unwrap();
+        assert_eq!(stroke.width_pt(), 2.0);
+        assert_eq!(stroke.paint().swatch(), Some(swatch.id));
+        assert_eq!(
+            stroke.paint().value(),
+            &ColorValue::spot("Black", 50.0, grey.clone())
+        );
+        assert_eq!(mapped.items[2], p.pages[0].items[2]);
+        let ArtKind::Group { children, .. } = &mapped.items[3].kind else {
+            panic!("not a group")
+        };
+        assert_eq!(children[0].appearance.fill_paint().unwrap().value(), &grey);
+        assert!(map_page_cmyk(&p.pages[0], |_, _| None).is_none());
+        // Values are read and written in place.
+        let location = stroke_at(ia);
+        assert_eq!(value_at(&p, location), Some(&ink));
+        assert_eq!(location_name(&p, location).as_deref(), Some("A"));
+        assert!(set_value_at(&mut p, location, grey.clone()));
+        let stroke = p.art(ia).unwrap().appearance.stroke().unwrap();
+        assert_eq!(
+            (stroke.paint().value(), stroke.paint().swatch()),
+            (&grey, Some(swatch.id))
+        );
+        assert!(set_value_at(
+            &mut p,
+            ColorLocation::Swatch { swatch: swatch.id },
+            grey.clone()
+        ));
+        assert_eq!(p.swatches[0].value, grey);
+        assert!(set_value_at(&mut p, fill_at(id), grey.clone()));
+        assert_eq!(value_at(&p, fill_at(id)), Some(&grey));
+        assert!(!set_value_at(&mut p, fill_at(ArtId::new()), grey.clone()));
+        assert!(!set_value_at(
+            &mut p,
+            ColorLocation::Paint {
+                art: ia,
+                slot: SlotId::new()
+            },
+            grey
+        ));
+    }
+
+    /// A clipping group's clip child (#879) is not drawn while it clips,
+    /// but its paint is still the document's: it is found and mapped like
+    /// any other child, and the group keeps its clip.
+    #[test]
+    fn a_clip_child_is_found_and_mapped_and_the_clip_kept() {
+        let navy = ColorValue::cmyk(100.0, 72.0, 0.0, 6.0);
+        let grey = ColorValue::rgb(Color::rgb(9, 9, 9));
+        let shape = rect("Shape", Appearance::fill(Paint::from_value(navy.clone())));
+        let inner = rect("Inner", Appearance::fill(Paint::solid(Color::BLACK)));
+        let clip = shape.id;
+        let g = ArtNode::new(
+            "G",
+            ArtKind::Group {
+                children: vec![inner, shape],
+                clip: Some(clip),
+            },
+        );
+        let mut p = Project::new("Clip");
+        let mut page = Page::new("One", [100.0, 100.0]);
+        page.items = vec![g];
+        p.pages = vec![page];
+        let found: Vec<_> = cmyk_values(&p).into_iter().map(|(l, _)| l).collect();
+        let at = fill_at(clip);
+        assert_eq!(found, vec![at]);
+        let mapped = map_page_cmyk(&p.pages[0], |_, _| Some(grey.clone())).unwrap();
+        let ArtKind::Group {
+            children,
+            clip: kept,
+        } = &mapped.items[0].kind
+        else {
+            panic!("not a group")
+        };
+        let ArtKind::Group {
+            children: before, ..
+        } = &p.pages[0].items[0].kind
+        else {
+            panic!("not a group")
+        };
+        assert_eq!(*kept, Some(clip));
+        assert_eq!(children[1].appearance.fill_paint().unwrap().value(), &grey);
+        assert_eq!(children[0], before[0]);
+        assert!(set_value_at(&mut p, at, grey.clone()));
+        assert_eq!(value_at(&p, at), Some(&grey));
+    }
+}

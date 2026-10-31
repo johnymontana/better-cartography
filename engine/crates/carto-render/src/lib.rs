@@ -82,3 +82,6 @@ pub enum RenderError {
 mod terrain_picture_tests;
 
 pub mod export_admission;
+
+// ICC colour management with Little CMS: CMYK display and conversion (#860).
+pub mod color_profile;

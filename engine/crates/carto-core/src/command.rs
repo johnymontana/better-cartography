@@ -3522,3 +3522,6 @@ pub use frame_override::SetFrameOverride;
 // A group's clip (#879): make, change or release a clipping group.
 mod art_clip;
 pub use art_clip::SetGroupClip;
+// The document's colour profiles: assign and convert (#860).
+mod color_profile;
+pub use color_profile::{AssignProfile, ColorRewrite, ConvertProfile};
