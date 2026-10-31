@@ -113,6 +113,7 @@ fn art_group_adapters_match_session_and_one_history_step() {
         .art_hit_scoped(&page, [110.0, 110.0], 0.0, Some(&gid), true)
         .unwrap();
     assert_eq!(scoped.hits[0].art_id.to_string(), own[0]);
+    s.take_change_events();
     assert_inspect_matches(
         &mut s,
         "art.hit.query",

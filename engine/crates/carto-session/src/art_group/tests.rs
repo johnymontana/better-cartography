@@ -105,8 +105,9 @@ fn group_then_ungroup_then_undo_restores_the_identical_tree_in_one_step_each() {
     }
     assert_eq!(group.bounds_pt[0], bounds[0][0]);
     assert_eq!(group.bounds_pt[3], bounds[1][3]);
-    // Move the group: the children move with it.
-    move_by(&mut s, &[&gid.to_string()], 10.0).unwrap();
+    // Move the group: the children move with it, once even when a child
+    // is selected with it.
+    move_by(&mut s, &[&gid.to_string(), &ids[0]], 10.0).unwrap();
     assert_eq!(
         s.art_get(&ids[0]).unwrap().bounds_pt[0],
         bounds[0][0] + 10.0

@@ -50,7 +50,10 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.art_group"],
             ffi: &["Engine.art_group"],
             cli: &["art group"],
-            native: &["LayoutWorkspaceModel.groupSelection"],
+            native: &[
+                "LayoutWorkspaceModel.groupSelection",
+                "MapWindowController.groupLayoutItems",
+            ],
         },
     },
     Capability {
@@ -77,7 +80,10 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.art_ungroup"],
             ffi: &["Engine.art_ungroup"],
             cli: &["art ungroup"],
-            native: &["LayoutWorkspaceModel.ungroupSelection"],
+            native: &[
+                "LayoutWorkspaceModel.ungroupSelection",
+                "MapWindowController.ungroupLayoutItems",
+            ],
         },
     },
     Capability {
@@ -118,7 +124,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.art_reparent"],
             ffi: &["Engine.art_reparent"],
             cli: &["art reparent"],
-            native: &["LayoutItemsTree.drop"],
+            native: &["LayoutWorkspaceModel.dropItem"],
         },
     },
 ];

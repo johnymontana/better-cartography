@@ -3682,7 +3682,8 @@
           "art group"
         ],
         "native": [
-          "LayoutWorkspaceModel.groupSelection"
+          "LayoutWorkspaceModel.groupSelection",
+          "MapWindowController.groupLayoutItems"
         ]
       }
     },
@@ -3793,7 +3794,7 @@
           "art reparent"
         ],
         "native": [
-          "LayoutItemsTree.drop"
+          "LayoutWorkspaceModel.dropItem"
         ]
       }
     },
@@ -3896,7 +3897,8 @@
           "art ungroup"
         ],
         "native": [
-          "LayoutWorkspaceModel.ungroupSelection"
+          "LayoutWorkspaceModel.ungroupSelection",
+          "MapWindowController.ungroupLayoutItems"
         ]
       }
     },

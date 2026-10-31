@@ -47,6 +47,7 @@ extension LayoutWorkspaceModel {
         let present = Set(pageItems.map(\.id))
         let kept = ids.filter { present.contains($0) }
         if kept != ids { document.state.selectedArtIDs = kept }
+        pruneIsolation()
         if let drag, drag.bounds != nil, selection.isEmpty { self.drag = nil }
     }
 
@@ -67,12 +68,16 @@ extension LayoutWorkspaceModel {
 
     // MARK: Selection
 
-    /// The topmost selectable item at `point` (page points), as the
-    /// engine's hit test reports it; `nil` over the paper or the pasteboard.
+    /// The topmost shown item at `point` (page points) among the items the
+    /// canvas targets (`scopeItems`: the isolated group's children, #855),
+    /// as the engine's hit test reports it; `nil` over the paper or the
+    /// pasteboard. A locked item is hit too, so a press on it is refused
+    /// by the engine with its reason instead of starting a marquee.
     func hitItem(at point: CGPoint, tolerancePt: Double) -> String? {
         guard let page = selectedPage,
-              let json = try? document.engine.artHit(pageId: page.id, xPt: Double(point.x), yPt: Double(point.y),
-                                                     tolerancePt: max(0, tolerancePt)),
+              let json = try? document.engine.artHitScoped(
+                pageId: page.id, xPt: Double(point.x), yPt: Double(point.y),
+                tolerancePt: max(0, tolerancePt), within: isolatedGroupID, includeLocked: true),
               let hits = LayoutArtHits.decode(json) else { return nil }
         return hits.hits.first?.artId
     }
@@ -98,9 +103,9 @@ extension LayoutWorkspaceModel {
         return hit
     }
 
-    /// ⌘A: every shown, unlocked item of the page.
+    /// ⌘A: every shown, unlocked item of the page (of the isolated group).
     func selectAll() {
-        setSelection(pageItems.filter(\.isSelectable).map(\.id))
+        setSelection(scopeItems.filter(\.isSelectable).map(\.id))
     }
 
     func deselectAll() { setSelection([]) }
@@ -171,7 +176,7 @@ extension LayoutWorkspaceModel {
         switch gesture.kind {
         case .marquee(let base):
             let rect = gesture.marquee ?? .zero
-            let taken = LayoutPageSelection.marquee(rect, items: pageItems)
+            let taken = LayoutPageSelection.marquee(rect, items: scopeItems)
             setSelection(base + taken.filter { !base.contains($0) })
             return true
         case .move:
@@ -196,11 +201,12 @@ extension LayoutWorkspaceModel {
         return true
     }
 
-    /// Escape: drops a running gesture, else clears the selection. `true`
-    /// when it did either.
+    /// Escape: drops a running gesture, else leaves the isolated group
+    /// (#855), else clears the selection. `true` when it did one.
     @discardableResult
     func cancelSelectionOrDrag() -> Bool {
         if cancelDrag() { return true }
+        if exitIsolation() { return true }
         guard !selection.isEmpty else { return false }
         deselectAll()
         return true

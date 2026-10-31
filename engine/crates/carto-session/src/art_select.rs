@@ -472,7 +472,8 @@ impl Session {
     }
 
     /// The distinct ids of `art_ids`, in order, each existing and unlocked,
-    /// all on one page, and that page. Any missing or locked id refuses.
+    /// all on one page, and that page; a node inside a group that is also
+    /// given is left out (#855). Any missing or locked id refuses.
     fn selection(&self, art_ids: &[String]) -> Result<(PageId, Vec<ArtId>), SessionError> {
         if art_ids.is_empty() {
             return Err(range("/art_ids", "give at least one artwork id"));
@@ -496,7 +497,18 @@ impl Session {
                 ids.push(node.id);
             }
         }
-        Ok((page.expect("one id at least"), ids))
+        // A node inside a selected group moves with it (#855): only the
+        // outermost selected nodes are edited, so none moves twice.
+        let outermost: Vec<ArtId> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.project
+                    .art_location(*id)
+                    .is_none_or(|at| !at.parents.iter().any(|p| ids.contains(p)))
+            })
+            .collect();
+        Ok((page.expect("one id at least"), outermost))
     }
 
     fn node(&self, id: ArtId) -> &ArtNode {

@@ -164,11 +164,11 @@ impl Command for GroupArt {
             .page_mut(place.page)
             .and_then(|p| p.siblings_mut(place.parent()))
             .ok_or_else(|| other("the group to change is gone"))?;
-        let (members, rest): (Vec<(usize, ArtNode)>, Vec<(usize, ArtNode)>) =
-            std::mem::take(siblings)
-                .into_iter()
-                .enumerate()
-                .partition(|(_, n)| self.ids.contains(&n.id));
+        type Indexed = Vec<(usize, ArtNode)>;
+        let (members, rest): (Indexed, Indexed) = std::mem::take(siblings)
+            .into_iter()
+            .enumerate()
+            .partition(|(_, n)| self.ids.contains(&n.id));
         let topmost = members.last().map_or(0, |(i, _)| *i);
         let at = topmost + 1 - members.len();
         let mut group = ArtNode::new(

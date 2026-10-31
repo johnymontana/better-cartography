@@ -12,8 +12,11 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
     let name: String
     let visible: Bool
     let locked: Bool
-    /// Zero-based position among its page's items, bottom first.
+    /// Zero-based position among its siblings, bottom first: the page's
+    /// items, or the children of its group (#855).
     let index: Int
+    /// The group it is in; `nil` at the page's top level (#855).
+    var parentID: String?
     /// `[a, b, c, d, e, f]`, child to page (ADR 0015).
     let transform: [Double]
     /// `[min_x, min_y, max_x, max_y]`.
@@ -31,13 +34,14 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
         return CGRect(x: boundsPt[0], y: boundsPt[1], width: boundsPt[2] - boundsPt[0], height: boundsPt[3] - boundsPt[1])
     }
 
-    private enum CodingKeys: String, CodingKey { case index, node, boundsPt = "bounds_pt" }
+    private enum CodingKeys: String, CodingKey { case index, node, boundsPt = "bounds_pt", parentID = "parent_id" }
     private enum NodeKeys: String, CodingKey { case id, name, visible, locked, transform, kind }
     private enum KindKeys: String, CodingKey { case type }
 
     init(id: String, name: String, visible: Bool = true, locked: Bool = false, index: Int = 0,
-         transform: [Double] = [1, 0, 0, 1, 0, 0], boundsPt: [Double], kind: LayoutArtKind = .other) {
-        self.id = id; self.name = name; self.visible = visible; self.locked = locked
+         transform: [Double] = [1, 0, 0, 1, 0, 0], boundsPt: [Double], kind: LayoutArtKind = .other,
+         parentID: String? = nil) {
+        self.id = id; self.name = name; self.visible = visible; self.locked = locked; self.parentID = parentID
         self.index = index; self.transform = transform; self.boundsPt = boundsPt; self.kind = kind
     }
 
@@ -51,6 +55,7 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
         transform = try node.decode([Double].self, forKey: .transform)
         index = try record.decode(Int.self, forKey: .index)
         boundsPt = try record.decode([Double].self, forKey: .boundsPt)
+        parentID = try record.decodeIfPresent(String.self, forKey: .parentID)
         let type = try? node.nestedContainer(keyedBy: KindKeys.self, forKey: .kind).decode(String.self, forKey: .type)
         kind = type.flatMap(LayoutArtKind.init(rawValue:)) ?? .other
     }
@@ -300,7 +305,7 @@ struct LayoutDrag: Equatable, Sendable {
 /// An artwork node's kind as the engine names it (`ArtKind`'s `type`), with
 /// the symbol the Items on This Page list shows (#847, board 19).
 enum LayoutArtKind: String, Sendable {
-    case rect, path, text, frame
+    case rect, path, text, frame, group
     /// A kind this build does not know yet (a later engine's).
     case other
 
@@ -310,6 +315,7 @@ enum LayoutArtKind: String, Sendable {
         case .path: "scribble"
         case .text: "textformat"
         case .frame: "map"
+        case .group: "folder"
         case .other: "square.dashed"
         }
     }
@@ -321,6 +327,7 @@ enum LayoutArtKind: String, Sendable {
         case .path: "path"
         case .text: "text"
         case .frame: "map frame"
+        case .group: "group"
         case .other: "item"
         }
     }

@@ -703,10 +703,11 @@ impl Command for SetArt {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
-        let node = project.art(self.id).ok_or_else(|| art_not_found(self.id))?;
-        if node.locked {
+        // Locked itself or in a locked group (#855).
+        if let Some(node) = project.effective_lock(self.id) {
             return Err(locked(node));
         }
+        let node = project.art(self.id).ok_or_else(|| art_not_found(self.id))?;
         let next = self
             .patch
             .apply_to(node, &project.swatches)
@@ -714,7 +715,20 @@ impl Command for SetArt {
         let node = project
             .art_mut(self.id)
             .ok_or_else(|| art_not_found(self.id))?;
-        self.previous = Some(std::mem::replace(node, next));
+        let previous = std::mem::replace(node, next);
+        // In a group, or a group: what is in the outermost group stays
+        // within the bounds on the page (`art::group::check_nested`).
+        let outermost = project.art_chain(self.id).and_then(|chain| {
+            let nested = chain.len() > 1 || matches!(chain[0].kind, ArtKind::Group { .. });
+            nested.then(|| chain[0].validate())
+        });
+        if let Some(Err(error)) = outermost {
+            if let Some(node) = project.art_mut(self.id) {
+                *node = previous;
+            }
+            return Err(other(error));
+        }
+        self.previous = Some(previous);
         Ok(())
     }
 

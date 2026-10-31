@@ -114,6 +114,8 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     var onMagnify: ((CGFloat, CGPoint) -> Void)?
     /// A press, a drag and a release; the flag is Shift.
     var onMouseDown: ((CGPoint, Bool) -> Void)?
+    /// A double-click; `true` when it isolated a group (#855).
+    var onDoubleClick: ((CGPoint) -> Bool)?
     var onMouseDragged: ((CGPoint, Bool) -> Void)?
     var onMouseUp: (() -> Void)?
     /// An arrow key's nudge in page points; `false` when nothing moved, so
@@ -167,6 +169,8 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        // A double-click on a group isolates it (#855).
+        if event.clickCount == 2, onDoubleClick?(viewPoint(event)) == true { return }
         onMouseDown?(viewPoint(event), event.modifierFlags.contains(.shift))
     }
 
@@ -236,6 +240,7 @@ struct LayoutPageArtworkView: NSViewRepresentable {
         view.onPan = { [weak model] dx, dy in model?.pan(dx: Double(dx), dy: Double(dy)) }
         view.onMagnify = { [weak model] delta, point in model?.magnify(by: Double(delta), at: point) }
         view.onMouseDown = { [weak model] point, shift in model?.beginDrag(at: point, extend: shift) }
+        view.onDoubleClick = { [weak model] point in model?.isolate(at: point) ?? false }
         view.onMouseDragged = { [weak model] point, shift in model?.updateDrag(to: point, constrained: shift) }
         view.onMouseUp = { [weak model] in model?.commitDrag() }
         view.onNudge = { [weak model] dx, dy in model?.nudge(dx: dx, dy: dy) ?? false }

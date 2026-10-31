@@ -414,7 +414,7 @@ private struct OutOfScale: ViewModifier {
 /// drop reads the dragged layer's id from the drag and hands it on. Text
 /// from elsewhere is ignored: `MapDocument.dropLayer` only moves ids of
 /// layers in the document.
-private struct LayerDropDelegate: DropDelegate {
+struct LayerDropDelegate: DropDelegate {
     let isGroup: Bool
     let rowHeight: CGFloat
     @Binding var placement: DropPlacement?

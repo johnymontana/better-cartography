@@ -110,10 +110,7 @@ fn page_not_found(id: PageId) -> CommandError {
 }
 
 /// The sibling list `parent` holds on `page` (the page's items for `None`).
-fn siblings<'a>(
-    page: &'a mut Page,
-    parent: Option<ArtId>,
-) -> Result<&'a mut Vec<ArtNode>, CommandError> {
+fn siblings(page: &mut Page, parent: Option<ArtId>) -> Result<&mut Vec<ArtNode>, CommandError> {
     let name = page.name.clone();
     page.siblings_mut(parent)
         .ok_or_else(|| CommandError::Other(format!("the group is not on page “{name}”")))
