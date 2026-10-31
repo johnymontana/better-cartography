@@ -119,3 +119,15 @@ extension MapWindowController {
         guard isLayoutVisible, layoutWorkspace?.model.ungroupSelection() == true else { NSSound.beep(); return }
     }
 }
+
+/// Layout ▸ Add Locator Frame (#859): a locator for the selected (or the
+/// page's first) map frame, through `LayoutWorkspaceModel.addLocatorFrame`.
+extension MapWindowController {
+    /// Enabled while the Layout workspace shows a page with a map frame.
+    var canAddLocatorFrame: Bool { isLayoutVisible && layoutWorkspace?.model.canAddLocatorFrame == true }
+
+    @IBAction func addLocatorFrame(_ sender: Any?) {
+        guard canAddLocatorFrame else { NSSound.beep(); return }
+        layoutWorkspace?.model.addLocatorFrame()
+    }
+}

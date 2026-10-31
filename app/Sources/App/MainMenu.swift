@@ -154,6 +154,7 @@ enum MainMenu {
     private static func layoutMenu() -> NSMenuItem {
         let m = NSMenu(title: "Layout")
         m.addItem(withTitle: "Add Map Frame", action: #selector(MapWindowController.addMapFrame(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Add Locator Frame", action: #selector(MapWindowController.addLocatorFrame(_:)), keyEquivalent: "")
         // #855: ⇧⌘G is Go to Place… on the map, which Layout disables.
         m.addItem(.separator())
         m.addItem(withTitle: "Group", action: #selector(MapWindowController.groupLayoutItems(_:)), keyEquivalent: "g")

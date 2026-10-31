@@ -10,8 +10,8 @@ import SwiftUI
 /// (#171; frame rotation is #895). Each accepted value is one engine undo
 /// step (`art.node.set` for the box, `art.frame.set` for the view); the
 /// project's map view is never touched. Board 19's Source picker, Scale
-/// policy picker, graticule, Frame Overrides and Edit Map Contents are not
-/// part of this build.
+/// policy picker, graticule and Edit Map Contents are not part of this
+/// build; Frame Overrides is `FrameOverridesSection` (#859).
 @MainActor
 struct LayoutFrameInspector: View {
     @Bindable var model: LayoutWorkspaceModel
@@ -86,6 +86,8 @@ struct LayoutFrameInspector: View {
                 Text("The frame keeps its own centre and scale: the Map workspace's view is unchanged.")
                     .font(.caption)
             }
+            // #859: per-frame layer visibility and labels.
+            FrameOverridesSection(model: model, frame: frame)
         }
         .disabled(frame.locked)
     }
