@@ -11,7 +11,9 @@ use crate::capabilities::conformance::{
 };
 use crate::capabilities::registry::result_json;
 use crate::invoke::{InvokeRequest, Outcome};
-use crate::{Color, FeatureOverrideField, FeatureOverridePatch, PageSize, PageSpec, Session};
+use crate::{
+    Color, FeatureOverrideField, FeatureOverridePatch, PageSize, PageSpec, Session, SessionError,
+};
 
 const SQUARES: &str = r#"{"type":"FeatureCollection","features":[
   {"type":"Feature","properties":{"code":"A"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[4,0],[4,4],[0,4],[0,0]]]}},
@@ -296,4 +298,95 @@ fn feature_override_rows_report_missing_targets_locks_and_bad_keys() {
         "feature.override.list",
         json!({"layer_id": layer}),
     )));
+}
+
+/// A live `restrict_region` constraint on the layer refuses the agent's
+/// `feature.override.set` and `.remove` (through `invoke` as the
+/// `policy.constraint` denial, from the session call as
+/// `SessionError::Constraint`) with nothing changed, while the user's own
+/// edits through `Session` still go through with ordinary Undo.
+#[test]
+fn a_region_constraint_refuses_the_agents_feature_overrides_only() {
+    let Some((mut s, _dir, layer, _frame)) = session() else {
+        return;
+    };
+    s.feature_override_set(
+        &layer,
+        "1",
+        None,
+        FeatureOverridePatch {
+            fill: Some(Color::rgb(0, 0, 0xff)),
+            ..FeatureOverridePatch::default()
+        },
+    )
+    .unwrap();
+    let record = serde_json::from_value(json!({"id":"", "kind":"restrict_region",
+        "text":"Only touch the west", "scope":{"document_id":s.document_id().to_string(),
+        "layer_ids":[layer], "region":{"min_x":-1.0,"min_y":-1.0,"max_x":1.0,"max_y":1.0}},
+        "provenance":{"source":"user_explicit", "event_id":1},
+        "lifetime":{"kind":"until_revoked"}, "active":true}))
+    .unwrap();
+    s.add_constraint(record).unwrap();
+    let before = state(&s);
+    let revision = s.revision();
+    for (operation, args) in [
+        (
+            "feature.override.set",
+            json!({"layer_id": layer, "key": "0", "fill": "#ff0000"}),
+        ),
+        (
+            "feature.override.remove",
+            json!({"layer_id": layer, "key": "1"}),
+        ),
+    ] {
+        let outcome = invoke_approved(&mut s, InvokeRequest::new(operation, args.clone()));
+        let Outcome::Denied { reason_code, .. } = &outcome else {
+            panic!("{operation}: {}", outcome.to_json());
+        };
+        assert_eq!(reason_code, "policy.constraint", "{operation}");
+    }
+    // The session call the rows make, as the agent's.
+    let staged = s.feature_override_set_for(
+        &layer,
+        "0",
+        None,
+        FeatureOverridePatch {
+            fill: Some(Color::rgb(0xff, 0, 0)),
+            ..FeatureOverridePatch::default()
+        },
+        crate::constraint_edits::EditIntent::Capability,
+    );
+    assert!(
+        matches!(staged, Err(SessionError::Constraint(_))),
+        "{staged:?}"
+    );
+    let staged = s.feature_override_remove_for(
+        &layer,
+        "1",
+        None,
+        crate::constraint_edits::EditIntent::Capability,
+    );
+    assert!(
+        matches!(staged, Err(SessionError::Constraint(_))),
+        "{staged:?}"
+    );
+    assert_eq!(state(&s), before);
+    assert_eq!(s.revision(), revision);
+    // The user's own edits are not the agent's.
+    let edit = s.feature_override_set(
+        &layer,
+        "0",
+        None,
+        FeatureOverridePatch {
+            fill: Some(Color::rgb(0xff, 0, 0)),
+            ..FeatureOverridePatch::default()
+        },
+    );
+    assert!(edit.unwrap().changed);
+    assert!(
+        s.feature_override_remove(&layer, "1", None)
+            .unwrap()
+            .changed
+    );
+    assert_eq!(s.revision(), revision + 2);
 }

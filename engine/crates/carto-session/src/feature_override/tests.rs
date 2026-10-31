@@ -365,3 +365,177 @@ fn natural_earth_italy_exports_red_without_changing_its_geometry() {
         s.feature_override_list(&id).unwrap()
     );
 }
+
+/// A map frame on a new A4 page of `s`, over the squares.
+fn add_frame(s: &mut Session) -> String {
+    let page = s
+        .add_page(crate::PageSpec {
+            name: None,
+            size_pt: carto_core::art::PageSize::A4.size_pt(false),
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    let frame: crate::FrameSpec = serde_json::from_value(json!({
+        "at_pt": [20.0, 20.0], "size_pt": [288.0, 216.0],
+        "center": [8.0, 2.0], "scale_denominator": 50000000.0
+    }))
+    .unwrap();
+    s.add_frame(&page, frame).unwrap().node.id.to_string()
+}
+
+/// A layer that holds the most overrides refuses one more at `/key`, with
+/// nothing recorded, so no accepted edit leaves a document that cannot be
+/// saved; an existing override can still be changed and removed, after
+/// which a new key fits again.
+#[test]
+fn a_full_layer_refuses_a_new_override() {
+    if !spatial() {
+        return;
+    }
+    let (mut s, dir, id) = squares();
+    let lid: LayerId = id.parse().unwrap();
+    s.feature_override_set(&id, "0", None, red()).unwrap();
+    // Fill the rest with keys of features that do not exist (yet).
+    let o = &mut s.project.layer_mut(lid).unwrap().feature_overrides;
+    let stored = o.layer["0"].clone();
+    for i in 100..100 + MAX_FEATURE_OVERRIDES - 1 {
+        o.layer.insert(i.to_string(), stored.clone());
+    }
+    assert_eq!(o.len(), MAX_FEATURE_OVERRIDES);
+    let revision = s.revision();
+    let (path, message) = problem_of(s.feature_override_set(&id, "1", None, red()).unwrap_err());
+    assert_eq!(path, "/key");
+    assert!(message.contains("already holds 10000"), "{message}");
+    assert_eq!(s.revision(), revision);
+    let frame = add_frame(&mut s);
+    let revision = s.revision();
+    let (path, _) = problem_of(
+        s.feature_override_set(&id, "0", Some(&frame), red())
+            .unwrap_err(),
+    );
+    assert_eq!(path, "/key", "the cap counts every scope");
+    assert_eq!(s.revision(), revision);
+    // The document still saves.
+    s.save_package(&dir.path().join("full.bcarto")).unwrap();
+    // An existing key may change, and a removal makes room.
+    let hide = FeatureOverridePatch {
+        hidden: Some(true),
+        ..FeatureOverridePatch::default()
+    };
+    assert!(
+        s.feature_override_set(&id, "0", None, hide)
+            .unwrap()
+            .changed
+    );
+    assert!(s.feature_override_remove(&id, "100", None).unwrap().changed);
+    assert!(
+        s.feature_override_set(&id, "1", None, red())
+            .unwrap()
+            .changed
+    );
+}
+
+/// A stored override stays removable when its frame is deleted or the
+/// layer's table loses its key column: one undo step each, and the layer's
+/// key column goes with its last override, so a set starts again with the
+/// source's key.
+#[test]
+fn stale_overrides_can_be_removed() {
+    if !spatial() {
+        return;
+    }
+    let (mut s, _dir, id) = squares();
+    let lid: LayerId = id.parse().unwrap();
+    s.project.layer_mut(lid).unwrap().source = Some(keyed_source("code"));
+    let frame = add_frame(&mut s);
+    s.feature_override_set(&id, "A", None, red()).unwrap();
+    s.feature_override_set(&id, "A", Some(&frame), red())
+        .unwrap();
+    s.remove_art(&[&frame]).unwrap();
+    let list = s.feature_override_list(&id).unwrap();
+    assert_eq!(list.overrides[1].scope, format!("frame:{frame}"));
+    // Nothing new can be set in the deleted frame.
+    assert!(matches!(
+        s.feature_override_set(&id, "A", Some(&frame), red()),
+        Err(SessionError::ArtNotFound(_))
+    ));
+    let revision = s.revision();
+    let edit = s.feature_override_remove(&id, "A", Some(&frame)).unwrap();
+    assert!(edit.changed);
+    assert_eq!(edit.feature_override, None);
+    assert_eq!(s.revision(), revision + 1);
+    assert_eq!(s.undo_label(), Some("Reset feature"));
+    assert_eq!(s.feature_override_list(&id).unwrap().overrides.len(), 1);
+    // A key the deleted frame never held is still refused as before.
+    assert!(matches!(
+        s.feature_override_remove(&id, "B", Some(&frame)),
+        Err(SessionError::ArtNotFound(_))
+    ));
+
+    // The key column leaves the table: the layer-wide override is stuck
+    // for a set, and removable.
+    // (As after a refresh or `carto sql` that drops or renames it.)
+    s.project
+        .layer_mut(lid)
+        .unwrap()
+        .feature_overrides
+        .key_column = Some("gone".into());
+    let (path, message) = problem_of(s.feature_override_set(&id, "A", None, red()).unwrap_err());
+    assert_eq!(path, "/layer_id");
+    assert!(message.contains("remove them to start again"), "{message}");
+    let edit = s.feature_override_remove(&id, "A", None).unwrap();
+    assert!(edit.changed);
+    assert_eq!(edit.key_column.as_deref(), Some("gone"));
+    let overrides = &s.project.layer(lid).unwrap().feature_overrides;
+    assert!(overrides.is_empty());
+    assert_eq!(overrides.key_column, None);
+    // With none left, the layer starts again, keyed by its source's key.
+    let edit = s.feature_override_set(&id, "A", None, red()).unwrap();
+    assert!(edit.changed);
+    assert_eq!(edit.key_column.as_deref(), Some("code"));
+}
+
+/// A locked frame, or one in a locked group, refuses a set and a removal
+/// of its own overrides, as `art.frame_override.set` does; the layer-wide
+/// scope and reads are unaffected.
+#[test]
+fn a_locked_frame_refuses_its_overrides() {
+    if !spatial() {
+        return;
+    }
+    let (mut s, _dir, id) = squares();
+    let frame = add_frame(&mut s);
+    s.feature_override_set(&id, "0", Some(&frame), red())
+        .unwrap();
+    s.set_art_locked(&frame, true).unwrap();
+    let revision = s.revision();
+    assert!(matches!(
+        s.feature_override_set(&id, "1", Some(&frame), red()),
+        Err(SessionError::Locked(_))
+    ));
+    assert!(matches!(
+        s.feature_override_remove(&id, "0", Some(&frame)),
+        Err(SessionError::Locked(_))
+    ));
+    assert!(matches!(
+        s.feature_override_remove(&id, "1", Some(&frame)),
+        Err(SessionError::Locked(_))
+    ));
+    assert_eq!(s.revision(), revision);
+    s.feature_override_get(&id, "0", Some(&frame)).unwrap();
+    assert!(
+        s.feature_override_set(&id, "0", None, red())
+            .unwrap()
+            .changed
+    );
+    s.set_art_locked(&frame, false).unwrap();
+    assert!(
+        s.feature_override_remove(&id, "0", Some(&frame))
+            .unwrap()
+            .changed
+    );
+}

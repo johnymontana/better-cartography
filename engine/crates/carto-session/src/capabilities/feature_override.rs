@@ -84,7 +84,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Feature,
         kind: Kind::Action,
-        summary: "Recolour one feature, hide it or move its symbol (not its label) by offset_pt, layer-wide or in one map frame, as one undo step, after its rule is resolved; its source row and geometry are unchanged. Given fields are set, those in clear go back to the rule's, the rest are kept. The key must name exactly one feature; tile layers have no keys. Unchanged when nothing changes.",
+        summary: "Recolour one feature, hide it or move its symbol (not its label) by offset_pt, layer-wide or in one map frame, as one undo step, after its rule is resolved; its source row and geometry are unchanged. Given fields are set, those in clear go back to the rule's, the rest are kept. The key must name exactly one feature; tile layers have no keys; a layer holds at most 10000 overrides over every scope; a locked layer or frame refuses. Unchanged when nothing changes.",
         arguments: &[
             LAYER,
             KEY,
@@ -153,7 +153,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Feature,
         kind: Kind::Action,
-        summary: "Remove one feature's override in the layer-wide scope or one map frame, as one undo step: it draws with its rule's colours again (in a frame, under the layer-wide override). Unchanged when it has none.",
+        summary: "Remove one feature's override in the layer-wide scope or one map frame, as one undo step: it draws with its rule's colours again (in a frame, under the layer-wide override). A stored override can be removed after its frame is deleted or its key column has left the table. A locked layer or frame refuses. Unchanged when it has none.",
         arguments: &[LAYER, KEY, FRAME],
         result: ValueType::Object {
             doc: "FeatureOverrideEdit: changed, layer_id, key, key_column, scope, override (null), warnings.",

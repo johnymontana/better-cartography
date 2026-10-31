@@ -5,7 +5,9 @@
 //! checks the override before it executes the command.
 
 use super::{ChangeFacet, ChangeSet, Command, CommandError, WriteTarget};
-use crate::feature_override::{FeatureOverride, FeatureOverrides, FeatureScope};
+use crate::feature_override::{
+    FeatureOverride, FeatureOverrides, FeatureScope, MAX_FEATURE_OVERRIDES,
+};
 use crate::project::{LayerId, LayerKind, Project};
 
 /// Set (`next` `Some`) or remove (`None`) the override of `key` in `scope`
@@ -99,8 +101,22 @@ impl Command for SetFeatureOverride {
         }
     }
 
+    /// Refused, with nothing changed, for an override that is not valid
+    /// and for a new key on a layer that already holds
+    /// [`MAX_FEATURE_OVERRIDES`], so no accepted edit leaves a document
+    /// that cannot be saved.
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         let overrides = overrides_mut(project, self.layer)?;
+        if let Some(next) = &self.next {
+            next.validate().map_err(CommandError::Other)?;
+            if overrides.get(self.scope, &self.key).is_none()
+                && overrides.len() >= MAX_FEATURE_OVERRIDES
+            {
+                return Err(CommandError::Other(format!(
+                    "a layer holds at most {MAX_FEATURE_OVERRIDES} feature overrides"
+                )));
+            }
+        }
         let previous = overrides.set(self.scope, &self.key, self.next.clone());
         let column = if overrides.is_empty() {
             None
@@ -253,5 +269,54 @@ mod tests {
         let group = p.layers[0].id;
         let mut bad = SetFeatureOverride::new(group, FeatureScope::Layer, "1", Some(red()), None);
         assert!(bad.apply(&mut p).is_err());
+    }
+
+    /// At the cap a new key is refused with nothing changed; an existing
+    /// key may still be replaced or removed, and an invalid override is
+    /// refused too.
+    #[test]
+    fn a_full_layer_refuses_a_new_key_and_an_invalid_override_is_refused() {
+        let (mut p, id) = sample();
+        let o = &mut p.layer_mut(id).unwrap().feature_overrides;
+        for i in 0..MAX_FEATURE_OVERRIDES {
+            o.layer.insert(i.to_string(), red());
+        }
+        let before = p.clone();
+        let mut new = SetFeatureOverride::new(
+            id,
+            FeatureScope::Frame(ArtId::new()),
+            "0",
+            Some(red()),
+            None,
+        );
+        let e = new.apply(&mut p).unwrap_err();
+        assert!(e.to_string().contains("at most 10000"), "{e}");
+        assert_eq!(p, before);
+        let mut bad = SetFeatureOverride::new(
+            id,
+            FeatureScope::Layer,
+            "1",
+            Some(FeatureOverride {
+                offset_pt: Some([f64::NAN, 0.0]),
+                ..FeatureOverride::default()
+            }),
+            None,
+        );
+        assert!(bad.apply(&mut p).is_err());
+        assert_eq!(p, before);
+        let black = FeatureOverride {
+            fill: Some(Color::BLACK),
+            ..FeatureOverride::default()
+        };
+        SetFeatureOverride::new(id, FeatureScope::Layer, "1", Some(black), None)
+            .apply(&mut p)
+            .unwrap();
+        SetFeatureOverride::new(id, FeatureScope::Layer, "2", None, None)
+            .apply(&mut p)
+            .unwrap();
+        assert_eq!(
+            p.layer(id).unwrap().feature_overrides.len(),
+            MAX_FEATURE_OVERRIDES - 1
+        );
     }
 }

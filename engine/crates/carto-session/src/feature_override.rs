@@ -24,7 +24,9 @@
 
 use carto_core::art::{ArtId, ArtKind};
 use carto_core::command::SetFeatureOverride;
-use carto_core::feature_override::{FeatureScope, MAX_OFFSET_PT, validate_key};
+use carto_core::feature_override::{
+    FeatureScope, MAX_FEATURE_OVERRIDES, MAX_OFFSET_PT, validate_key,
+};
 use carto_core::{Color, FeatureOverride, LayerId, LayerKind, VectorSource};
 use carto_render::Viewport;
 use serde::{Deserialize, Serialize};
@@ -353,26 +355,67 @@ impl Session {
         changed: bool,
         warnings: Vec<String>,
     ) -> FeatureOverrideEdit {
-        let layer = self.project.layer(target.layer);
+        self.scoped_edit(
+            target.layer,
+            target.scope,
+            target.key_column.clone(),
+            key,
+            changed,
+            warnings,
+        )
+    }
+
+    fn scoped_edit(
+        &self,
+        id: LayerId,
+        scope: FeatureScope,
+        key_column: Option<String>,
+        key: &str,
+        changed: bool,
+        warnings: Vec<String>,
+    ) -> FeatureOverrideEdit {
+        let layer = self.project.layer(id);
         FeatureOverrideEdit {
             changed,
-            layer_id: target.layer.to_string(),
+            layer_id: id.to_string(),
             key: key.to_string(),
-            key_column: target.key_column.clone(),
-            scope: target.scope.name(),
+            key_column,
+            scope: scope.name(),
             feature_override: layer
-                .and_then(|l| l.feature_overrides.get(target.scope, key))
+                .and_then(|l| l.feature_overrides.get(scope, key))
                 .cloned(),
             warnings,
         }
     }
 
+    /// A frame-local override changes what that frame draws, so a locked
+    /// frame (or one in a locked group) refuses it, as
+    /// `art.frame_override.set` does. A frame that is gone has no lock.
+    fn check_scope_unlocked(&self, scope: FeatureScope) -> Result<(), SessionError> {
+        match scope {
+            FeatureScope::Layer => Ok(()),
+            FeatureScope::Frame(art) => self.check_art_unlocked(art),
+        }
+    }
+
+    /// The scope `frame_id` names when it already holds an override of
+    /// `key`, whether or not the frame or the key column is still there.
+    fn stored_scope(&self, id: LayerId, frame_id: Option<&str>, key: &str) -> Option<FeatureScope> {
+        let overrides = &self.project.layer(id)?.feature_overrides;
+        let scope = match frame_id {
+            None => FeatureScope::Layer,
+            Some(frame) => FeatureScope::Frame(frame.parse().ok()?),
+        };
+        overrides.get(scope, key).is_some().then_some(scope)
+    }
+
     /// Set fields of one feature's override (see [`FeatureOverridePatch`])
     /// as one undo step, layer-wide or, with `frame_id`, in that map frame
     /// only. Returns `changed: false`, recording nothing, when the override
-    /// would not change. Refused when the layer is locked, for a key that
-    /// names no feature or several, and for an offset that is not finite or
-    /// over [`MAX_OFFSET_PT`].
+    /// would not change. Refused when the layer or the frame is locked, for
+    /// a key that names no feature or several, for a new key on a layer
+    /// that already holds [`MAX_FEATURE_OVERRIDES`], and for an offset that
+    /// is not finite or over [`MAX_OFFSET_PT`].
     pub fn feature_override_set(
         &mut self,
         layer_id: &str,
@@ -393,6 +436,7 @@ impl Session {
     ) -> Result<FeatureOverrideEdit, SessionError> {
         let target = self.feature_target(layer_id, frame_id)?;
         self.check_unlocked(target.layer)?;
+        self.check_scope_unlocked(target.scope)?;
         self.one_rowid(&target, key)?;
         let current = self
             .project
@@ -404,6 +448,19 @@ impl Session {
         if current == next {
             let warnings = target.warnings.clone();
             return Ok(self.feature_edit(&target, key, false, warnings));
+        }
+        if current.is_none()
+            && let Some(layer) = self.project.layer(target.layer)
+            && layer.feature_overrides.len() >= MAX_FEATURE_OVERRIDES
+        {
+            return Err(problem(
+                "/key",
+                format!(
+                    "layer “{}” already holds {MAX_FEATURE_OVERRIDES} feature overrides, the \
+                     most a layer holds; remove one first",
+                    layer.name
+                ),
+            ));
         }
         self.check_feature_override_constraints(layer_id, intent)?;
         let command = SetFeatureOverride::new(
@@ -420,8 +477,10 @@ impl Session {
 
     /// Remove one feature's override in the scope, as one undo step: it
     /// draws as its rule (and, in a frame, the layer-wide override) says.
-    /// `changed: false` when it had none. Refused when the layer is
-    /// locked. The key need not name a feature any more.
+    /// `changed: false` when it had none. Refused when the layer or the
+    /// frame is locked. A stored override is removed even when its key
+    /// names no feature any more, its frame was deleted or the layer's
+    /// table lost its key column.
     pub fn feature_override_remove(
         &mut self,
         layer_id: &str,
@@ -438,29 +497,28 @@ impl Session {
         frame_id: Option<&str>,
         intent: EditIntent,
     ) -> Result<FeatureOverrideEdit, SessionError> {
-        let mut target = self.feature_target(layer_id, frame_id)?;
-        self.check_unlocked(target.layer)?;
-        validate_key(key, target.key_column.is_none()).map_err(|e| problem("/key", e))?;
-        // A removal warns about nothing a set would.
-        target.warnings.clear();
-        let current = self
-            .project
-            .layer(target.layer)
-            .and_then(|l| l.feature_overrides.get(target.scope, key))
-            .cloned();
-        if current.is_none() {
+        let id = self.existing_layer(layer_id)?;
+        // A stored override can always be removed, even once its frame is
+        // deleted or its key column has left the table: only the layer's
+        // and the frame's locks and the constraints apply.
+        let Some(scope) = self.stored_scope(id, frame_id, key) else {
+            let target = self.feature_target(layer_id, frame_id)?;
+            self.check_unlocked(target.layer)?;
+            self.check_scope_unlocked(target.scope)?;
+            validate_key(key, target.key_column.is_none()).map_err(|e| problem("/key", e))?;
+            // A removal warns about nothing a set would.
             return Ok(self.feature_edit(&target, key, false, Vec::new()));
-        }
+        };
+        self.check_unlocked(id)?;
+        self.check_scope_unlocked(scope)?;
         self.check_feature_override_constraints(layer_id, intent)?;
-        let command = SetFeatureOverride::new(
-            target.layer,
-            target.scope,
-            key,
-            None,
-            target.key_column.clone(),
-        );
+        let key_column = self
+            .project
+            .layer(id)
+            .and_then(|l| l.feature_overrides.key_column.clone());
+        let command = SetFeatureOverride::new(id, scope, key, None, key_column.clone());
         let changed = self.execute_command(Some(Box::new(command)))?;
-        Ok(self.feature_edit(&target, key, changed, Vec::new()))
+        Ok(self.scoped_edit(id, scope, key_column, key, changed, Vec::new()))
     }
 
     /// One feature's effective fill, stroke, hidden and offset, each with
