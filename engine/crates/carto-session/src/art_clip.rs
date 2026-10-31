@@ -72,10 +72,11 @@ impl Session {
                 let by_id = self.art_get(by)?.node.id;
                 children.iter().find(|c| c.id == by_id).ok_or_else(|| {
                     let name = self.project.art(by_id).map_or("", |n| n.name.as_str());
-                    range(
-                        "/by",
-                        format!("“{name}” is not directly in “{group_name}”; only an item of the group clips it"),
-                    )
+                    let message = format!(
+                        "“{name}” is not directly in “{group_name}”; only an item of the \
+                         group clips it"
+                    );
+                    range("/by", message)
                 })?
             }
             None => children.last().ok_or_else(|| {
@@ -86,16 +87,14 @@ impl Session {
             })?,
         };
         if !can_clip(by_node) {
-            let what = if by.is_some() {
-                ""
-            } else {
-                "the topmost item, "
+            let which = match by {
+                Some(_) => format!("“{}”", by_node.name),
+                None => format!("the topmost item, “{}”,", by_node.name),
             };
             return Err(range(
                 "/by",
                 format!(
-                    "{what}“{}”, is a {}; only a rectangle or a path clips",
-                    by_node.name,
+                    "{which} is a {}; only a rectangle or a path clips",
                     by_node.kind.noun()
                 ),
             ));
