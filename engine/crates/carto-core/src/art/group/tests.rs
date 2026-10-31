@@ -20,7 +20,13 @@ fn rect(name: &str, x: f64, y: f64) -> ArtNode {
 }
 
 fn group(name: &str, transform: Affine, children: Vec<ArtNode>) -> ArtNode {
-    let mut node = ArtNode::new(name, ArtKind::Group { children });
+    let mut node = ArtNode::new(
+        name,
+        ArtKind::Group {
+            children,
+            clip: None,
+        },
+    );
     node.transform = transform;
     node
 }
@@ -43,7 +49,7 @@ fn page() -> (Project, [ArtId; 5]) {
         page_child(&outer, 0),
         page_child(&outer, 1),
         {
-            let ArtKind::Group { children } = &outer.kind else {
+            let ArtKind::Group { children, .. } = &outer.kind else {
                 unreachable!()
             };
             page_child(&children[1], 0)
@@ -58,7 +64,7 @@ fn page() -> (Project, [ArtId; 5]) {
 
 fn page_child(node: &ArtNode, i: usize) -> ArtId {
     match &node.kind {
-        ArtKind::Group { children } => children[i].id,
+        ArtKind::Group { children, .. } => children[i].id,
         _ => panic!("not a group"),
     }
 }
@@ -146,7 +152,7 @@ fn a_group_is_hit_through_its_visible_children_and_reports_its_own_id() {
     // Scoped to the outer group's children: the inner group; to the inner
     // group's: c.
     let scope = |p: &Project, id: ArtId, include_locked: bool| {
-        let ArtKind::Group { children } = &p.art(id).unwrap().kind else {
+        let ArtKind::Group { children, .. } = &p.art(id).unwrap().kind else {
             unreachable!()
         };
         hit_scope(
@@ -194,13 +200,13 @@ fn ids_are_unique_through_groups_and_a_map_frame_inside_one_only_moves() {
     let (mut p, [a, outer, ..]) = page();
     // A duplicate id inside a group is refused.
     let duplicate = p.art(a).unwrap().clone();
-    let ArtKind::Group { children } = &mut p.art_mut(outer).unwrap().kind else {
+    let ArtKind::Group { children, .. } = &mut p.art_mut(outer).unwrap().kind else {
         unreachable!()
     };
     children.push(duplicate);
     let error = p.pages[0].validate().unwrap_err();
     assert!(error.message.contains("is used twice"), "{error}");
-    let ArtKind::Group { children } = &mut p.art_mut(outer).unwrap().kind else {
+    let ArtKind::Group { children, .. } = &mut p.art_mut(outer).unwrap().kind else {
         unreachable!()
     };
     children.pop();
@@ -215,7 +221,7 @@ fn ids_are_unique_through_groups_and_a_map_frame_inside_one_only_moves() {
             clip: true,
         },
     );
-    let ArtKind::Group { children } = &mut p.art_mut(outer).unwrap().kind else {
+    let ArtKind::Group { children, .. } = &mut p.art_mut(outer).unwrap().kind else {
         unreachable!()
     };
     children.push(frame);

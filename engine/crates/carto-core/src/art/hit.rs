@@ -45,7 +45,10 @@
 //!   through the group's transform and its own: the group is hit where any
 //!   of them is, with the part of the topmost child hit. [`hit_page`]
 //!   reports the group's id; [`hit_scope`] tests the children of one group
-//!   (isolation on the canvas) and reports theirs.
+//!   (isolation on the canvas) and reports theirs. A clipping group (#879,
+//!   [`mask`]) is hit only inside its clip, never on its clip child;
+//!   [`hit_group`] tests a group's children in isolation, the clip child on
+//!   its outline only.
 //!
 //! The stroke is drawn over the fill, so a point on both is a stroke hit.
 //! [`hit_page`] skips hidden and locked nodes and lists the rest topmost
@@ -57,6 +60,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::mask;
 use super::path::{Segment, Subpath, cubic_point};
 use super::transform::{Affine, compose, invert};
 use super::{ArtId, ArtKind, ArtNode, FillRule, IDENTITY, Page, apply_transform, transformed_box};
@@ -113,12 +117,19 @@ fn hit_through(
     tolerance_pt: f64,
     text_box: &dyn Fn(&ArtNode) -> Option<[f64; 4]>,
 ) -> Option<HitPart> {
-    // A group is hit through its visible children, topmost first (#855).
-    if let ArtKind::Group { children } = &node.kind {
+    // A group is hit through its visible children, topmost first (#855);
+    // a clipping group only inside its clip, and never on its clip child,
+    // which draws nothing (#879).
+    if let ArtKind::Group { children, clip } = &node.kind {
+        if let Some(by) = mask::clip_child(children, *clip)
+            && !inside_clip(by, &compose(t, &by.transform), p)
+        {
+            return None;
+        }
         return children
             .iter()
             .rev()
-            .filter(|c| c.visible)
+            .filter(|c| c.visible && Some(c.id) != *clip)
             .find_map(|c| hit_through(c, &compose(t, &c.transform), p, tolerance_pt, text_box));
     }
     let band = node
@@ -246,6 +257,84 @@ pub fn hit_scope(
             })
         })
         .collect()
+}
+
+/// [`hit_scope`] of the children of `group`, whose transform to the page is
+/// `world` (its groups' and its own): what the canvas tests in isolation
+/// (#855). In a clipping group (#879) a child is hit only inside the clip,
+/// and the clip child, which draws nothing, on its outline only (within
+/// `tolerance_pt`, as a stroke), so it can still be picked and edited.
+/// Empty for a node that is not a group.
+pub fn hit_group(
+    group: &ArtNode,
+    world: &Affine,
+    p: [f64; 2],
+    tolerance_pt: f64,
+    include_locked: bool,
+    text_box: impl Fn(&ArtNode) -> Option<[f64; 4]>,
+) -> Vec<ArtHit> {
+    let ArtKind::Group { children, clip } = &group.kind else {
+        return Vec::new();
+    };
+    let Some(by) = mask::clip_child(children, *clip) else {
+        return hit_scope(children, world, p, tolerance_pt, include_locked, text_box);
+    };
+    let shaped = |n: &ArtNode| match n.kind {
+        ArtKind::Text { .. } => text_box(n),
+        _ => None,
+    };
+    let inside = inside_clip(by, &compose(world, &by.transform), p);
+    children
+        .iter()
+        .rev()
+        .filter(|node| node.visible && (include_locked || !node.locked))
+        .filter_map(|node| {
+            let t = compose(world, &node.transform);
+            let part = if node.id == by.id {
+                StrokeBand::new(&t, 0.0, tolerance_pt)
+                    .hits(&t, p, outline_of(by))
+                    .then_some(HitPart::Stroke)
+            } else if inside {
+                hit_through(node, &t, p, tolerance_pt, &shaped)
+            } else {
+                None
+            };
+            part.map(|part| ArtHit {
+                art_id: node.id,
+                part,
+            })
+        })
+        .collect()
+}
+
+/// Whether page point `p` is inside the clip of `by`, a clipping group's
+/// clip child drawn through `t` (#879): a rectangle's rounded box, a path's
+/// closed subpaths by its fill rule, as `mask::clip_outline` draws them.
+fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
+    match &by.kind {
+        ArtKind::Rect { w, h, corner } => {
+            if *w <= 0.0 || *h <= 0.0 {
+                return false;
+            }
+            let r = corner.min(w.min(*h) / 2.0);
+            invert(t).is_some_and(|inv| inside_rounded_rect(apply_transform(&inv, p), *w, *h, r))
+        }
+        ArtKind::Path {
+            subpaths,
+            fill_rule,
+        } => path_contains(subpaths, *fill_rule, t, p),
+        ArtKind::Text { .. } | ArtKind::Frame { .. } | ArtKind::Group { .. } => false,
+    }
+}
+
+/// The outline a clip child is picked by in isolation: a rectangle's edges,
+/// a path's segments.
+fn outline_of(node: &ArtNode) -> Vec<Segment> {
+    match &node.kind {
+        ArtKind::Rect { w, h, corner } => rect_outline(*w, *h, corner.min(w.min(*h) / 2.0)),
+        ArtKind::Path { subpaths, .. } => subpaths.iter().flat_map(Subpath::segments).collect(),
+        ArtKind::Text { .. } | ArtKind::Frame { .. } | ArtKind::Group { .. } => Vec::new(),
+    }
 }
 
 /// How far from a node's outline a point hits its stroke, in the node's own

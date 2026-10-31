@@ -17,6 +17,10 @@
 //! frame or a text inside a group draws as it does on the page, and a
 //! hidden group hides everything in it.
 //!
+//! A clipping group (#879, [`mask`]) is that group with its clip child's
+//! outline as its [`Group::clip`], the clip child itself left out; every
+//! backend isolates and clips such a group (`Group::clip`).
+//!
 //! A map frame (#844, [`frame`]) is one group too: its fill, the project's
 //! layers drawn by the scene builder for the frame's own centre and scale
 //! and clipped to its box, then its neatline. The scene is built in points,
@@ -43,6 +47,7 @@ use carto_core::display_list::{DisplayList, Group, Item};
 use crate::SceneOptions;
 
 pub mod frame;
+pub mod mask;
 
 /// How [`compile_page`] lays a page out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -202,10 +207,11 @@ fn compile_node(
                 warnings,
             )?)
         }
-        ArtKind::Group { children } => {
+        ArtKind::Group { children, clip } => {
             let placed = compose(parent, &node.transform);
             let mut items = Vec::new();
-            for child in children.iter().filter(|c| c.visible) {
+            // A clipping group's clip child draws nothing (#879, `mask`).
+            for child in children.iter().filter(|c| c.visible && Some(c.id) != *clip) {
                 if let Some(group) = compile_node(child, &placed, context, warnings)? {
                     items.push(Item::Group(group));
                 }
@@ -213,6 +219,7 @@ fn compile_node(
             (!items.is_empty()).then(|| Group {
                 name: Some(node.name.clone()),
                 transform: node.transform.map(|v| v as f32),
+                clip: mask::group_clip(children, *clip),
                 items,
                 ..Group::default()
             })

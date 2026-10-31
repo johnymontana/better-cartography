@@ -836,6 +836,10 @@ impl Command for RemoveArt {
         if let Some(node) = super::art_group::locked_in(std::slice::from_ref(node)) {
             return Err(locked(node));
         }
+        // A group's clip child goes only with the group, or after a release (#879).
+        project
+            .check_not_clipping(self.id)
+            .map_err(CommandError::Other)?;
         let siblings = project
             .page_mut(at.page)
             .and_then(|p| p.siblings_mut(at.parent()))

@@ -18,9 +18,10 @@
 //! destination that is locked or inside a locked group, a group nested more
 //! than [`MAX_GROUP_DEPTH`] deep, and a result that is not a valid page;
 //! [`ReparentArt`] also a destination that is not a group, inside the node
-//! itself or on another page. Each stores the sibling list it changed (the
-//! nearest list holding every change) before `apply` and puts it back on
-//! `revert`, so undo restores the tree exactly.
+//! itself or on another page. [`GroupArt`] and [`ReparentArt`] refuse to
+//! take a clipping group's clip child out of it (#879). Each stores the
+//! sibling list it changed (the nearest list holding every change) before
+//! `apply` and puts it back on `revert`, so undo restores the tree exactly.
 //!
 //! [`MAX_GROUP_DEPTH`]: crate::art::MAX_GROUP_DEPTH
 
@@ -158,6 +159,8 @@ impl Command for GroupArt {
                 ));
             }
             check_unlocked(project, *id)?;
+            // Grouped, a clip child would leave the group it clips (#879).
+            project.check_not_clipping(*id).map_err(other)?;
         }
         let snapshot = Snapshot::take(project, place.page, place.parent())?;
         let siblings = project
@@ -175,6 +178,7 @@ impl Command for GroupArt {
             self.name.clone(),
             ArtKind::Group {
                 children: members.into_iter().map(|(_, n)| n).collect(),
+                clip: None,
             },
         );
         group.id = self.group_id;
@@ -229,7 +233,7 @@ impl Command for UngroupArt {
             .ok_or_else(|| art_not_found(self.id))?;
         check_unlocked(project, self.id)?;
         let group = project.art(self.id).ok_or_else(|| art_not_found(self.id))?;
-        let ArtKind::Group { children } = &group.kind else {
+        let ArtKind::Group { children, .. } = &group.kind else {
             return Err(other(format!(
                 "artwork “{}” is a {}, not a group",
                 group.name,
@@ -247,7 +251,7 @@ impl Command for UngroupArt {
             .and_then(|p| p.siblings_mut(place.parent()))
             .ok_or_else(|| other("the group to change is gone"))?;
         let group = siblings.remove(place.index);
-        let ArtKind::Group { children } = group.kind else {
+        let ArtKind::Group { children, .. } = group.kind else {
             unreachable!("checked above");
         };
         let baked = children.into_iter().map(|mut child| {
@@ -310,6 +314,10 @@ impl Command for ReparentArt {
             .ok_or_else(|| art_not_found(self.id))?;
         // Leaving a locked group edits it, as moving a locked node does.
         check_unlocked(project, self.id)?;
+        // A group's clip child stays in it until the clip is released (#879).
+        if self.parent != from.parent() {
+            project.check_not_clipping(self.id).map_err(other)?;
+        }
         let node = project.art(self.id).ok_or_else(|| art_not_found(self.id))?;
         self.name = node.name.clone();
         let old_world = project

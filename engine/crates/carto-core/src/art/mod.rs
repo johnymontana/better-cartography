@@ -69,6 +69,7 @@ pub mod frame;
 pub mod frame_overrides;
 pub mod group;
 pub mod hit;
+pub mod mask;
 pub mod path;
 mod rect;
 pub mod text;
@@ -88,6 +89,7 @@ pub use appearance::{
 pub use frame::{FRAME_ROTATION_ISSUE, FrameScale, FrameView};
 pub use frame_overrides::FrameLayerOverride;
 pub use group::{ArtLocation, MAX_GROUP_DEPTH};
+pub use mask::MAX_CLIP_DEPTH;
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign, TextFrame, VAlign};
 
@@ -363,7 +365,14 @@ pub enum ArtKind {
     /// A group ([`group`], #855): child nodes, bottom first, each placed in
     /// the group's own space by its transform. It has no fill or stroke of
     /// its own (#866 adds that); hiding or locking it hides or locks them.
-    Group { children: Vec<ArtNode> },
+    /// A clipping group (#879, [`mask`]) names in `clip` the child, a
+    /// rectangle or path directly in it, whose outline clips the others;
+    /// that child is not drawn while it clips.
+    Group {
+        children: Vec<ArtNode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ArtId>,
+    },
 }
 
 fn clip_by_default() -> bool {
@@ -734,11 +743,12 @@ impl ArtNode {
             frame::validate_transform(&self.transform).map_err(context)?;
         }
         // Each child's page transform is bounded as a node's own (#855).
-        if let ArtKind::Group { children } = &self.kind {
+        if let ArtKind::Group { children, .. } = &self.kind {
             group::check_nested(children, &self.transform).map_err(context)?;
         }
-        let reach = self
-            .page_bounds()
+        // A clipping group's bounds are its clip's (#879); every child is
+        // still bounded, so the reach is of everything in it.
+        let reach = mask::content_bounds_through(self, &self.transform)
             .iter()
             .fold(0.0_f64, |m, v| m.max(v.abs()));
         if !reach.is_finite() || reach > MAX_ART_EXTENT_PT {
@@ -781,7 +791,10 @@ impl ArtNode {
             }
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, t),
             ArtKind::Text { anchor, frame, .. } => transformed_box(t, text::bounds(*anchor, frame)),
-            ArtKind::Group { children } => group::bounds(children, t),
+            ArtKind::Group { children, clip } => match mask::clip_child(children, *clip) {
+                Some(by) => by.bounds_in(t),
+                None => group::bounds(children, t),
+            },
         }
     }
 }
@@ -875,7 +888,9 @@ impl ArtKind {
             } => text::validate(content, font, *tracking_pt, *anchor)
                 .and_then(|()| text::validate_frame(frame)),
             ArtKind::Frame { w, h, view, .. } => frame::validate(*w, *h, view),
-            ArtKind::Group { children } => group::validate(children),
+            ArtKind::Group { children, clip } => {
+                group::validate(children).and_then(|()| mask::validate(children, *clip))
+            }
         }
     }
 
@@ -909,7 +924,10 @@ impl ArtKind {
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &IDENTITY),
             ArtKind::Text { anchor, frame, .. } => text::bounds(*anchor, frame),
             ArtKind::Frame { w, h, .. } => rect::bounds(*w, *h),
-            ArtKind::Group { children } => group::bounds(children, &IDENTITY),
+            ArtKind::Group { children, clip } => match mask::clip_child(children, *clip) {
+                Some(by) => by.bounds_in(&IDENTITY),
+                None => group::bounds(children, &IDENTITY),
+            },
         }
     }
 
@@ -948,21 +966,36 @@ impl ArtKind {
                 appearance,
             ),
             ArtKind::Frame { w, h, .. } => frame::to_items(*w, *h, appearance),
-            ArtKind::Group { children } => children
-                .iter()
-                .filter(|c| c.visible)
-                .filter_map(|c| {
-                    let items = c.kind.to_items(&c.appearance);
-                    (!items.is_empty()).then(|| {
-                        crate::display_list::Item::Group(crate::display_list::Group {
-                            name: Some(c.name.clone()),
-                            transform: c.transform.map(|v| v as f32),
-                            items,
-                            ..crate::display_list::Group::default()
+            ArtKind::Group { children, clip } => {
+                let items: Vec<crate::display_list::Item> = children
+                    .iter()
+                    .filter(|c| c.visible && Some(c.id) != *clip)
+                    .filter_map(|c| {
+                        let items = c.kind.to_items(&c.appearance);
+                        (!items.is_empty()).then(|| {
+                            crate::display_list::Item::Group(crate::display_list::Group {
+                                name: Some(c.name.clone()),
+                                transform: c.transform.map(|v| v as f32),
+                                items,
+                                ..crate::display_list::Group::default()
+                            })
                         })
                     })
-                })
-                .collect(),
+                    .collect();
+                // A clipping group's items draw inside its clip (#879).
+                match mask::clip_child(children, *clip).and_then(mask::clip_outline) {
+                    Some(outline) if !items.is_empty() => {
+                        vec![crate::display_list::Item::Group(
+                            crate::display_list::Group {
+                                clip: Some(outline),
+                                items,
+                                ..crate::display_list::Group::default()
+                            },
+                        )]
+                    }
+                    _ => items,
+                }
+            }
         }
     }
 }
