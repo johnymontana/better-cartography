@@ -20,8 +20,10 @@ use carto_core::art::hit::{ArtHit, hit_page_shaped};
 use carto_core::art::transform::{
     self, Affine, ReflectAxis, about, compose, invert, reflection, rotation, scaling, translation,
 };
-use carto_core::art::{ArtError, ArtField, ArtId, ArtKind, ArtNode, IDENTITY, PageId, Subpath};
-use carto_core::command::{ArtOrder, ArtPatch, ReorderArt, SetArt};
+use carto_core::art::{
+    Appearance, ArtError, ArtField, ArtId, ArtKind, ArtNode, IDENTITY, PageId, Subpath,
+};
+use carto_core::command::{ArtOrder, ArtPatch, ReorderArt, SetArt, SetArtAppearance};
 use serde::{Deserialize, Serialize};
 
 use crate::art::{
@@ -45,8 +47,9 @@ pub enum TransformOp {
     Move { dx_pt: f64, dy_pt: f64 },
     /// Scale by `sx` across and `sy` down, in page axes; a negative factor
     /// reflects, zero is refused (the transform would be singular). With
-    /// `keep_stroke_width` the stroke keeps its width on the page: a
-    /// uniform scale divides the stroke width, a non-uniform one bakes the
+    /// `keep_stroke_width` every stroke slot keeps its width and dash on
+    /// the page: a uniform scale divides each slot's width and dash
+    /// lengths, a non-uniform one bakes the
     /// scale into the geometry of a node whose axes are along the page's
     /// (a rectangle's size, a path's nodes); a rotated or sheared node
     /// refuses it. A map frame's box is resized instead (its transform
@@ -229,13 +232,19 @@ fn linear(t: &Affine) -> Affine {
     [t[0], t[1], t[2], t[3], 0.0, 0.0]
 }
 
-/// The edit a [`TransformOp`] makes to node `node` about `origin`, as the
-/// patch [`SetArt`] applies, with the field a refusal is reported at.
+/// One node's part of an edit: the patch [`SetArt`] applies and, when the
+/// edit rescales its stroke slots, the appearance [`SetArtAppearance`]
+/// gives it next, in the same undo step.
+type NodeEdit = (ArtId, ArtPatch, Option<Appearance>);
+
+/// The edit a [`TransformOp`] makes to node `node` about `origin`: the
+/// patch [`SetArt`] applies and, for a uniform scale that keeps stroke
+/// widths, the node's appearance with every stroke slot rescaled.
 fn transform_patch(
     node: &ArtNode,
     op: &TransformOp,
     origin: [f64; 2],
-) -> Result<ArtPatch, SessionError> {
+) -> Result<(ArtPatch, Option<Appearance>), SessionError> {
     let m = node.transform;
     let edit = |x: &Affine| compose(&about(origin, x), &m);
     let transform = match op {
@@ -246,31 +255,29 @@ fn transform_patch(
         // A map frame's transform stays a translation (ADR 0015): a scale
         // resizes its box, whatever its stroke and `keep_stroke_width`.
         TransformOp::Scale { sx, sy, .. } if is_rigid_frame(node) => {
-            return frame_resize(node, *sx, *sy, origin);
+            return Ok((frame_resize(node, *sx, *sy, origin)?, None));
         }
         TransformOp::Scale {
             sx,
             sy,
             keep_stroke_width,
         } => {
-            let stroke = node
-                .appearance
-                .stroke()
-                .map(|s| s.width_pt())
-                .filter(|w| *w > 0.0);
             let scaled = edit(&scaling(*sx, *sy));
-            match stroke {
-                Some(width) if *keep_stroke_width => {
-                    return keep_stroke(node, width, *sx, *sy, origin, scaled);
-                }
-                _ => scaled,
+            // Every stroke slot counts, not just the first: a cased line's
+            // casing and core keep their widths together (#866).
+            if *keep_stroke_width && node.appearance.has_scalable_stroke() {
+                return keep_stroke(node, *sx, *sy, origin, scaled);
             }
+            scaled
         }
     };
-    Ok(ArtPatch {
-        transform: Some(transform),
-        ..ArtPatch::default()
-    })
+    Ok((
+        ArtPatch {
+            transform: Some(transform),
+            ..ArtPatch::default()
+        },
+        None,
+    ))
 }
 
 /// Whether `node` is a map frame whose transform is a translation, as
@@ -317,25 +324,28 @@ fn frame_resize(
     })
 }
 
-/// A scale by `sx`, `sy` about `origin` that keeps a stroke `width` wide on
-/// the page (ADR 0015: "a resize that keeps stroke widths bakes the scale
-/// into geometry"). `scaled` is the plain scaled transform.
+/// A scale by `sx`, `sy` about `origin` that keeps every stroke slot's
+/// width and dash as long on the page (ADR 0015: "a resize that keeps
+/// stroke widths bakes the scale into geometry"). `scaled` is the plain
+/// scaled transform.
 fn keep_stroke(
     node: &ArtNode,
-    width: f64,
     sx: f64,
     sy: f64,
     origin: [f64; 2],
     scaled: Affine,
-) -> Result<ArtPatch, SessionError> {
+) -> Result<(ArtPatch, Option<Appearance>), SessionError> {
     if sx.abs() == sy.abs() {
-        // The page width is width · sqrt(|det|); a uniform scale multiplies
-        // it by |s|.
-        return Ok(ArtPatch {
-            transform: Some(scaled),
-            stroke_width_pt: Some(width / sx.abs()),
-            ..ArtPatch::default()
-        });
+        // A page length is its stored length · sqrt(|det|); a uniform scale
+        // multiplies it by |s|, so every slot's width and dash is divided
+        // by |s|.
+        return Ok((
+            ArtPatch {
+                transform: Some(scaled),
+                ..ArtPatch::default()
+            },
+            Some(node.appearance.with_strokes_scaled(1.0 / sx.abs())),
+        ));
     }
     // The same scale in the node's own axes, K = L⁻¹ · S · L: a scale there
     // only when the node's axes lie along the page's.
@@ -405,7 +415,8 @@ fn keep_stroke(
     );
     let s = about(origin, &scaling(sx, sy));
     patch.transform = Some(compose(&compose(&s, &node.transform), &back));
-    Ok(patch)
+    // The linear part stays M's, so every stroke slot keeps its page width.
+    Ok((patch, None))
 }
 
 /// Where a transform whose result reaches too far is reported.
@@ -422,7 +433,9 @@ fn transform_path(op: &TransformOp) -> &'static str {
 fn transform_refusal(op: &TransformOp, error: ArtError) -> SessionError {
     let path = match (op, error.field) {
         (TransformOp::Set { .. }, ArtField::Transform) => "/op/transform",
-        (_, ArtField::StrokeWidthPt) => "/op/keep_stroke_width",
+        (_, ArtField::StrokeWidthPt | ArtField::SlotWidthPt | ArtField::SlotDash) => {
+            "/op/keep_stroke_width"
+        }
         _ => "/op",
     };
     match error.unavailable_until {
@@ -505,17 +518,20 @@ impl Session {
     fn commit_patches(
         &mut self,
         label: &str,
-        patches: Vec<(ArtId, ArtPatch)>,
+        patches: Vec<NodeEdit>,
     ) -> Result<Vec<ArtRecord>, SessionError> {
-        let ids: Vec<ArtId> = patches.iter().map(|(id, _)| *id).collect();
+        let ids: Vec<ArtId> = patches.iter().map(|(id, ..)| *id).collect();
         let mut path_text = None;
-        let changed: Vec<(ArtId, ArtPatch)> = patches
+        let changed: Vec<NodeEdit> = patches
             .into_iter()
-            .filter(|(id, patch)| {
+            .filter(|(id, patch, appearance)| {
                 let node = self.node(*id);
-                let Ok(next) = patch.apply_to(node, &self.project.swatches) else {
+                let Ok(mut next) = patch.apply_to(node, &self.project.swatches) else {
                     return false;
                 };
+                if let Some(appearance) = appearance {
+                    next.appearance = appearance.clone();
+                }
                 if path_text_motion_only(node, &next) {
                     path_text.get_or_insert(*id);
                     return false;
@@ -528,8 +544,14 @@ impl Session {
         }
         if !changed.is_empty() {
             self.history.transaction(&mut self.project, label, |h, p| {
-                for (id, patch) in changed {
+                for (id, patch, appearance) in changed {
                     h.execute(p, Box::new(SetArt::new(id, patch)))?;
+                    if let Some(after) = appearance {
+                        let before = p.art(id).expect("just edited").appearance.clone();
+                        if before != after {
+                            h.execute(p, Box::new(SetArtAppearance::new(id, before, after)))?;
+                        }
+                    }
                 }
                 Ok::<_, SessionError>(())
             })?;
@@ -599,16 +621,20 @@ impl Session {
         let mut patches = Vec::with_capacity(ids.len());
         for id in &ids {
             let node = self.node(*id);
-            let patch = transform_patch(node, &op, origin)?;
-            let next = patch
+            let (patch, appearance) = transform_patch(node, &op, origin)?;
+            let mut next = patch
                 .apply_to(node, &self.project.swatches)
                 .map_err(|e| transform_refusal(&op, e))?;
+            if let Some(appearance) = &appearance {
+                next.appearance = appearance.clone();
+                next.validate().map_err(|e| transform_refusal(&op, e))?;
+            }
             // A text's glyphs, scaled or turned, stay within the extent bound.
             check_shaped_reach(&next, self.page_items_of(*id), transform_path(&op))?;
             // A fitted map frame's resize keeps its scale in range (#850).
             self.check_frame_scale(&next)
                 .map_err(|e| transform_refusal(&op, e))?;
-            patches.push((*id, patch));
+            patches.push((*id, patch, appearance));
         }
         self.commit_patches(op.label(), patches)
     }
@@ -687,7 +713,7 @@ impl Session {
                     .apply_to(self.node(*id), &self.project.swatches)
                     .map_err(|e| range("/edge", e.message))?;
                 check_shaped_reach(&next, self.page_items_of(*id), "/edge")?;
-                Ok((*id, patch))
+                Ok((*id, patch, None))
             })
             .collect::<Result<Vec<_>, SessionError>>()?;
         let label = if request.distribute {

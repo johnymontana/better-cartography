@@ -538,6 +538,34 @@ impl Appearance {
         )
     }
 
+    /// Whether any stroke slot, enabled or not, has a width or a dash that
+    /// a transform's scale would change on the page.
+    pub fn has_scalable_stroke(&self) -> bool {
+        self.slots.iter().any(|s| {
+            matches!(&s.kind, SlotKind::Stroke { width_pt, dash, .. }
+                if *width_pt > 0.0 || dash.is_some())
+        })
+    }
+
+    /// This stack with every stroke slot's width and dash lengths, enabled
+    /// or not, multiplied by `factor`: what keeps a whole stack's lines as
+    /// wide on the page when a uniform scale by `1 / factor` is applied to
+    /// its node (a casing stays a casing).
+    pub fn with_strokes_scaled(&self, factor: f64) -> Appearance {
+        let mut next = self.clone();
+        for slot in &mut next.slots {
+            if let SlotKind::Stroke { width_pt, dash, .. } = &mut slot.kind {
+                *width_pt *= factor;
+                if let Some(dash) = dash {
+                    for v in dash.iter_mut() {
+                        *v *= factor;
+                    }
+                }
+            }
+        }
+        next
+    }
+
     /// The widest line an enabled stroke slot draws, in points; `None`
     /// when none draws one.
     pub fn widest_enabled_stroke_pt(&self) -> Option<f64> {

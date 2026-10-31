@@ -775,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn a_disabled_slot_draws_nothing_and_cmyk_in_any_slot_refuses_pdf() {
+    fn a_disabled_slot_draws_nothing_and_an_enabled_cmyk_slot_refuses_pdf() {
         let (mut s, page) = session();
         let red = Color::rgb(0xcc, 0x33, 0x33);
         let art = rect(&mut s, &page, red);
@@ -816,7 +816,7 @@ mod tests {
             ..SlotPatch::default()
         };
         assert!(
-            s.art_appearance_set(&art, &blue.id.to_string(), enable)
+            s.art_appearance_set(&art, &blue.id.to_string(), enable.clone())
                 .unwrap()
         );
         let on = export(&s, "on.png", PageExportFormat::Png);
@@ -841,22 +841,29 @@ mod tests {
             has(b"/BM /Multiply") && has(b"/ca 0.5"),
             "the PDF lost the group"
         );
-        // A CMYK paint in the third slot, disabled even, refuses PDF.
+        // A CMYK paint in a disabled third slot draws nothing, so the PDF
+        // is written; enabled, it refuses PDF.
         s.art_appearance_add(&art, stroke(1.0, Color::BLACK))
             .unwrap();
-        s.art_appearance_add(
-            &art,
-            SlotSpec {
-                enabled: Some(false),
-                index: Some(2),
-                ..SlotSpec::new(
-                    SlotKindName::Stroke,
-                    ColorValue::cmyk(100.0, 72.0, 0.0, 6.0).into(),
-                )
-            },
-        )
-        .unwrap();
+        let cmyk = s
+            .art_appearance_add(
+                &art,
+                SlotSpec {
+                    enabled: Some(false),
+                    index: Some(2),
+                    ..SlotSpec::new(
+                        SlotKindName::Stroke,
+                        ColorValue::cmyk(100.0, 72.0, 0.0, 6.0).into(),
+                    )
+                },
+            )
+            .unwrap();
         assert!(slots(&s, &art)[2].paint.is_tagged());
+        export(&s, "cmyk-off.pdf", PageExportFormat::Pdf);
+        assert!(
+            s.art_appearance_set(&art, &cmyk.id.to_string(), enable)
+                .unwrap()
+        );
         let pdf = dir.path().join("cmyk.pdf");
         let Err(SessionError::Validation(problems)) = s.export_page(
             &page,
