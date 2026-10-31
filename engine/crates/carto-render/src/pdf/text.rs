@@ -258,15 +258,24 @@ fn base_name(typeface: &Typeface) -> String {
     }
 }
 
-/// Six capitals from a hash of the face's name and glyph set (FNV-1a), the
-/// same for the same subset in every export.
-fn subset_tag(name: &str, glyphs: &GlyphRemapper) -> String {
+/// Six capitals from a hash of the face's name, its variation instance and
+/// its glyph set (FNV-1a), the same for the same subset in every export
+/// and different for two instances of one variable face.
+fn subset_tag(name: &str, typeface: &Typeface, glyphs: &GlyphRemapper) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut eat = |b: u8| {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0100_0000_01b3);
     };
     name.bytes().for_each(&mut eat);
+    for c in typeface.variation_design_position().unwrap_or_default() {
+        (*c.axis).to_be_bytes().into_iter().for_each(&mut eat);
+        c.value
+            .to_bits()
+            .to_be_bytes()
+            .into_iter()
+            .for_each(&mut eat);
+    }
     for g in glyphs.remapped_gids() {
         g.to_be_bytes().into_iter().for_each(&mut eat);
     }
@@ -394,7 +403,7 @@ impl Writer {
         }
         let bytes = bytes.unwrap_or_default();
         if entry.subset {
-            name = format!("{}+{name}", subset_tag(&name, &entry.glyphs));
+            name = format!("{}+{name}", subset_tag(&name, &typeface, &entry.glyphs));
         }
 
         let (cid_font, descriptor, file, cmap) =
