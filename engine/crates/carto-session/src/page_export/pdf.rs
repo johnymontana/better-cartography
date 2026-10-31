@@ -14,15 +14,14 @@ use super::PageExportJob;
 use crate::{ExportProgress, SessionError, ValidationProblem};
 
 /// Refuse a page the PDF writer cannot write, before any job or file: a
-/// validation problem at `/format`, code `unsupported` naming the slice
-/// that adds what it cannot encode yet ("gradients and patterns in PDF
-/// arrive with #875"), or code `font_not_embeddable` naming a font whose licence forbids
-/// embedding (outlining arrives with #862) or whose glyphs are colour
-/// images, such as emoji (#857). Shapes the page's text to find its fonts.
+/// validation problem at `/format`, code `font_not_embeddable` naming a
+/// font whose licence forbids embedding (outlining arrives with #862) or
+/// whose glyphs are colour images, such as emoji (#857). Gradients and
+/// patterns are written since #875. Shapes the page's text to find its
+/// fonts.
 pub(super) fn refuse_unsupported(dl: &DisplayList) -> Result<(), SessionError> {
     let (code, message) = match check(dl) {
         Ok(()) => return Ok(()),
-        Err(PdfError::Unsupported(u)) => ("unsupported", u.message()),
         Err(PdfError::Font(refusal)) => ("font_not_embeddable", refusal.message()),
         Err(e) => ("unsupported", e.to_string()),
     };
