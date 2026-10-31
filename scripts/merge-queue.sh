@@ -112,8 +112,14 @@ for pr in $prs; do
     # branch is merged the worktree is only disk: remove it and the local branch.
     wt=$ROOT/.claude/worktrees/$branch
     if [ -n "$branch" ] && [ -d "$wt" ]; then
-      act git -C "$ROOT" worktree remove --force "$wt" && say "#$pr: removed worktree $wt"
-      act git -C "$ROOT" branch -D "$branch" >/dev/null 2>&1 || true
+      # From launchd this fails on a removable volume (macOS keeps launchd jobs off it);
+      # the M5 scheduler removes the worktree then.
+      if act git -C "$ROOT" worktree remove --force "$wt" 2>/dev/null; then
+        say "#$pr: removed worktree $wt"
+        act git -C "$ROOT" branch -D "$branch" >/dev/null 2>&1 || true
+      else
+        say "#$pr: could not remove worktree $wt (left for the scheduler)"
+      fi
     fi
   else
     say "#$pr: merge refused (the head moved or main changed); next pass"

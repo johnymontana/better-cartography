@@ -103,7 +103,30 @@ def publish(source):
             note("published immutable " + ", ".join(copied))
 
 
+# Builders share the Mac with the CI runners and other worktrees: cap this
+# worktree's cargo parallelism so eight implementers do not each spawn sixteen
+# rustc jobs. CARTO_WORKTREE_CARGO_JOBS sets the cap; "all" writes nothing.
+CARGO_JOBS = os.environ.get("CARTO_WORKTREE_CARGO_JOBS", "6")
+
+
+def write_build_config(destination):
+    if CARGO_JOBS == "all":
+        return
+    config = destination / ".cargo/config.toml"
+    if config.exists():
+        note(f"keeping existing {config}")
+        return
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(
+        "# Written by scripts/worktree-cache.py seed (gitignored): this worktree\n"
+        "# shares the Mac with the CI runners and other builders.\n"
+        f"[build]\njobs = {int(CARGO_JOBS)}\n"
+    )
+    note(f"wrote {config} (cargo jobs {int(CARGO_JOBS)})")
+
+
 def seed(destination):
+    write_build_config(destination)
     with lock("snapshot.lock"):
         for part in PARTS:
             source, target = CACHE / "current" / part, destination / part

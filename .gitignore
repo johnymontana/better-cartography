@@ -101,6 +101,8 @@ __pycache__/
 
 # ---------------------------------------------------------------- Agent worktrees (Claude Code)
 .claude/worktrees/
+# Per-worktree cargo jobs cap written by scripts/worktree-cache.py seed
+/.cargo/
 .claude/cache/
 # Private headless eval runs (prompts, tool results, local conversations/packages).
 .claude/evals/
