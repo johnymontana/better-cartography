@@ -17,10 +17,13 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
     public var domains: Set<String> {
         switch self {
         case .documentData: ["document", "layer", "view", "projection", "data", "table", "asset", "tile", "catalog"]
-        case .styleLabels: ["style", "label", "feature"]
+        case .styleLabels: ["style", "label"]
         case .terrain: ["terrain"]
         case .output: ["render", "export", "job", "page", "art", "color"]
-        case .control: ["capability", "host", "model", "agent"]
+        // Per-feature overrides (#876) are listed by discover_capabilities, as an
+        // unphased domain would be: in the style phase their summaries outrank the
+        // simple style tools.
+        case .control: ["capability", "host", "model", "agent", "feature"]
         }
     }
 
