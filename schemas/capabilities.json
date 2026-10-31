@@ -4350,7 +4350,8 @@
             "catalog",
             "page",
             "art",
-            "color"
+            "color",
+            "feature"
           ],
           "unit": "none",
           "required": false,
