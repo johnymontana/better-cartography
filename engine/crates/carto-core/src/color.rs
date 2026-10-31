@@ -697,7 +697,11 @@ pub fn validate_swatches(swatches: &[Swatch]) -> Result<(), String> {
 /// Check that every paint linked to a swatch names one of `swatches` that
 /// is global.
 pub fn validate_links(pages: &[Page], swatches: &[Swatch]) -> Result<(), String> {
-    for node in pages.iter().flat_map(|p| &p.items) {
+    // Children of groups too (#855).
+    for node in pages
+        .iter()
+        .flat_map(|p| crate::art::group::all_nodes(&p.items))
+    {
         for paint in node.appearance.paints() {
             let Some(id) = paint.swatch() else { continue };
             match swatches.iter().find(|s| s.id == id) {
@@ -729,7 +733,12 @@ impl Project {
     /// (#866: every slot, disabled ones too), in page, item and slot order.
     pub fn paints_linked_to(&self, id: SwatchId) -> Vec<(ArtId, PaintSlot)> {
         let mut out = Vec::new();
-        for node in self.pages.iter().flat_map(|p| &p.items) {
+        // Children of groups too (#855).
+        for node in self
+            .pages
+            .iter()
+            .flat_map(|p| crate::art::group::all_nodes(&p.items))
+        {
             for slot in node.appearance.slots() {
                 if slot.paint.swatch() == Some(id) {
                     out.push((node.id, slot.id));

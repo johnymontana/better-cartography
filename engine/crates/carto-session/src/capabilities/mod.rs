@@ -40,6 +40,8 @@ pub(crate) use adapters::{
 mod art;
 mod art_appearance;
 mod art_frame;
+// Groups of page artwork (#855).
+mod art_group;
 mod art_path;
 mod art_select;
 mod art_text;
@@ -572,6 +574,7 @@ pub fn manifest() -> &'static [Capability] {
             art_text::ROWS,
             color::ROWS,
             art_appearance::ROWS,
+            art_group::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

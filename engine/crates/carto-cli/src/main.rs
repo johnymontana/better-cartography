@@ -19,6 +19,8 @@ mod art_appearance;
 mod art_frame;
 mod art_text;
 mod art_transform;
+// `carto art group|ungroup|reparent` (#855).
+mod art_group;
 mod capability;
 mod catalog;
 mod catalog_3dep;

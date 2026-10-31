@@ -110,41 +110,82 @@ pub struct ArtRecord {
     pub page_id: PageId,
     /// Zero-based position of its page among the pages.
     pub page_index: usize,
-    /// Zero-based position among its page's items, bottom first.
+    /// Zero-based position among its siblings, bottom first: the page's
+    /// items, or the children of the group it is in (`parent_id`, #855).
     pub index: usize,
     pub node: ArtNode,
     /// `[min_x, min_y, max_x, max_y]` of the node's geometry on the page,
     /// through its transform, in points: exact (a path's curve extremes,
     /// not its control points), without the stroke's width (#842). A
     /// text's is the box the label shaper sets its glyphs in (its layout's
-    /// `page_bounds_pt`, #845), its anchor when nothing is drawn.
+    /// `page_bounds_pt`, #845), its anchor when nothing is drawn. A group's
+    /// is the union of its children's (#855); a node inside a group is
+    /// measured through the group's transform, on the page.
     pub bounds_pt: [f64; 4],
+    /// The group the node is in; `null` at the page's top level (#855).
+    /// `art.tree.list` lists a group's children after it, depth first.
+    #[serde(default)]
+    pub parent_id: Option<ArtId>,
 }
 
 impl ArtRecord {
-    /// The record of `page`'s item `index`.
-    fn new(page: &Page, page_index: usize, index: usize) -> ArtRecord {
-        let node = &page.items[index];
+    /// The record of a node of `page` inside group `parent_id`, whose
+    /// transform to the page is `parent` (the identity at the top level).
+    fn nested(
+        page: &Page,
+        page_index: usize,
+        index: usize,
+        node: &ArtNode,
+        parent_id: Option<ArtId>,
+        parent: &[f64; 6],
+    ) -> ArtRecord {
         ArtRecord {
             page_id: page.id,
             page_index,
             index,
-            bounds_pt: shaped_page_bounds(node, &page.items),
+            bounds_pt: shaped_bounds_in(node, parent, &page.items),
             node: node.clone(),
+            parent_id,
         }
     }
 }
 
-/// `[min_x, min_y, max_x, max_y]` of a node on the page, as its record's
-/// `bounds_pt` reports it: its exact geometry ([`ArtNode::page_bounds`]),
-/// or for a text the box the label shaper sets its glyphs in (its anchor
-/// when nothing is drawn). Records, alignment and the default transform
-/// origin (#846) all use this one box. `items` are the node's page's, where
-/// a path text finds its path (#851); an area text's box is its box.
-pub(crate) fn shaped_page_bounds(node: &ArtNode, items: &[ArtNode]) -> [f64; 4] {
-    carto_render::art_text::layout(node, items)
-        .and_then(|l| l.page_bounds_pt)
-        .unwrap_or_else(|| node.page_bounds())
+/// `[min_x, min_y, max_x, max_y]` on the page of a node inside a group
+/// whose transform to the page is `parent` (the identity at the top level),
+/// as its record's `bounds_pt` reports it: its exact geometry through
+/// `parent · node` ([`ArtNode::bounds_through`]), or for a text the box the
+/// label shaper sets its glyphs in (its anchor when nothing is drawn; an
+/// area text's box is its box); a group's is the union of its children's
+/// (#855). Records, alignment and the default transform origin (#846) all
+/// use this one box. `items` are the page's.
+pub(crate) fn shaped_bounds_in(node: &ArtNode, parent: &[f64; 6], items: &[ArtNode]) -> [f64; 4] {
+    let t = carto_core::art::transform::compose(parent, &node.transform);
+    match &node.kind {
+        ArtKind::Text { .. } => carto_render::art_text::layout(&with_transform(node, t), items)
+            .and_then(|l| l.page_bounds_pt)
+            .unwrap_or_else(|| node.bounds_through(&t)),
+        ArtKind::Group { children } if !children.is_empty() => children
+            .iter()
+            .map(|c| shaped_bounds_in(c, &t, items))
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            })
+            .unwrap_or_else(|| node.bounds_through(&t)),
+        _ => node.bounds_through(&t),
+    }
+}
+
+/// `node` with transform `t`: a node inside a group at its page transform,
+/// as the text layout takes it (`carto_render::art_text`, #855).
+pub(crate) fn with_transform(node: &ArtNode, t: [f64; 6]) -> ArtNode {
+    let mut placed = node.clone();
+    placed.transform = t;
+    placed
 }
 
 /// A text node's glyph box (an area text's box) in its own space, by the
@@ -392,24 +433,27 @@ impl Session {
             .ok_or_else(|| SessionError::PageNotFound(id.to_string()))
     }
 
-    fn art_record(&self, id: ArtId) -> Result<ArtRecord, SessionError> {
-        let (page_id, index) = self
-            .project
-            .locate_art(id)
-            .ok_or_else(|| SessionError::ArtNotFound(id.to_string()))?;
+    pub(crate) fn art_record(&self, id: ArtId) -> Result<ArtRecord, SessionError> {
+        let missing = || SessionError::ArtNotFound(id.to_string());
+        let at = self.project.art_location(id).ok_or_else(missing)?;
         let page_index = self
             .project
-            .page_index(page_id)
-            .ok_or_else(|| SessionError::PageNotFound(page_id.to_string()))?;
-        Ok(ArtRecord::new(
+            .page_index(at.page)
+            .ok_or_else(|| SessionError::PageNotFound(at.page.to_string()))?;
+        let node = self.project.art(id).ok_or_else(missing)?;
+        let parent = self.project.parent_transform(id).ok_or_else(missing)?;
+        Ok(ArtRecord::nested(
             &self.project.pages[page_index],
             page_index,
-            index,
+            at.index,
+            node,
+            at.parent(),
+            &parent,
         ))
     }
 
     /// The items of the page `id` is on (empty when it is on none): where a
-    /// path text finds its path (#851).
+    /// path text finds its path (#851), anywhere in their tree (#855).
     pub(crate) fn page_items_of(&self, id: ArtId) -> &[ArtNode] {
         self.project
             .locate_art(id)
@@ -417,14 +461,28 @@ impl Session {
             .map_or(&[], |p| p.items.as_slice())
     }
 
-    /// Refuse to change a locked node.
-    fn check_art_unlocked(&self, id: ArtId) -> Result<(), SessionError> {
-        match self.project.art(id) {
-            Some(node) if node.locked => Err(SessionError::Locked(format!(
+    /// `node`, the next state of artwork `id`, at its page transform: its
+    /// transform after its groups' (#855), as the text layout takes it.
+    /// A top-level node's is its own.
+    pub(crate) fn at_page(&self, id: ArtId, node: &ArtNode) -> ArtNode {
+        match self.project.parent_transform(id) {
+            Some(parent) if parent != IDENTITY => with_transform(
+                node,
+                carto_core::art::transform::compose(&parent, &node.transform),
+            ),
+            _ => node.clone(),
+        }
+    }
+
+    /// Refuse to change a locked node or one in a locked group, naming the
+    /// node that is locked (the group, #855).
+    pub(crate) fn check_art_unlocked(&self, id: ArtId) -> Result<(), SessionError> {
+        match self.project.effective_lock(id) {
+            Some(node) => Err(SessionError::Locked(format!(
                 "artwork “{}” is locked",
                 node.name
             ))),
-            _ => Ok(()),
+            None => Ok(()),
         }
     }
 
@@ -444,7 +502,10 @@ impl Session {
         .transpose()
     }
 
-    fn execute_art_command(&mut self, command: Box<dyn Command>) -> Result<(), SessionError> {
+    pub(crate) fn execute_art_command(
+        &mut self,
+        command: Box<dyn Command>,
+    ) -> Result<(), SessionError> {
         self.history.execute(&mut self.project, command)?;
         Ok(())
     }
@@ -502,7 +563,7 @@ impl Session {
         if let Some(node) = self
             .project
             .page(id)
-            .and_then(|p| p.items.iter().find(|n| n.locked))
+            .and_then(|p| p.items.iter().find_map(carto_core::art::group::find_locked))
         {
             return Err(SessionError::Locked(format!(
                 "artwork “{}” on the page is locked",
@@ -513,19 +574,17 @@ impl Session {
     }
 
     /// The artwork of one page, bottom first, or of every page in page
-    /// order when `page_id` is `None`.
+    /// order when `page_id` is `None`; a group's children follow it, depth
+    /// first, each with its `parent_id` (#855).
     pub fn art_list(&self, page_id: Option<&str>) -> Result<Vec<ArtRecord>, SessionError> {
         let only = page_id.map(|id| self.existing_page(id)).transpose()?;
-        Ok(self
-            .project
-            .pages
-            .iter()
-            .enumerate()
-            .filter(|(_, page)| only.is_none_or(|id| page.id == id))
-            .flat_map(|(page_index, page)| {
-                (0..page.items.len()).map(move |index| ArtRecord::new(page, page_index, index))
-            })
-            .collect())
+        let mut records = Vec::new();
+        for (page_index, page) in self.project.pages.iter().enumerate() {
+            if only.is_none_or(|id| page.id == id) {
+                list_tree(page, page_index, &page.items, None, &IDENTITY, &mut records);
+            }
+        }
+        Ok(records)
     }
 
     /// One artwork node and where it is.
@@ -556,7 +615,7 @@ impl Session {
                     .project
                     .pages
                     .iter()
-                    .flat_map(|p| &p.items)
+                    .flat_map(|p| carto_core::art::group::all_nodes(&p.items))
                     .filter(|n| matches!(n.kind, ArtKind::Rect { .. }))
                     .count();
                 format!("Rectangle {}", rects + 1)
@@ -624,7 +683,11 @@ impl Session {
         if text::path_text_motion_only(node, &next) {
             return Err(text::path_text_motion_refusal(node, "/transform"));
         }
-        text::check_shaped_reach(&next, self.page_items_of(id), "/transform")?;
+        text::check_shaped_reach(
+            &self.at_page(id, &next),
+            self.page_items_of(id),
+            "/transform",
+        )?;
         // A map frame's own CRS is one PROJ and DuckDB can use, and a
         // fitted frame's scale stays in range at its new size (#850).
         if let Some(Some(crs)) = &patch.crs {
@@ -655,10 +718,32 @@ impl Session {
         for art_id in art_ids {
             let id = self.existing_art(art_id)?;
             self.check_art_unlocked(id)?;
+            // A group goes with what is in it, a locked node included (#855).
+            if let Some(node) = self
+                .project
+                .art(id)
+                .and_then(carto_core::art::group::find_locked)
+            {
+                return Err(SessionError::Locked(format!(
+                    "artwork “{}” is locked",
+                    node.name
+                )));
+            }
             if !ids.contains(&id) {
                 ids.push(id);
             }
         }
+        // A node inside a group that is removed too goes with it.
+        let project = &self.project;
+        let ids: Vec<ArtId> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                project
+                    .art_location(*id)
+                    .is_none_or(|at| !at.parents.iter().any(|p| ids.contains(p)))
+            })
+            .collect();
         if ids.is_empty() {
             return Ok(0);
         }
@@ -670,6 +755,27 @@ impl Session {
                 Ok::<_, SessionError>(())
             })?;
         Ok(ids.len())
+    }
+}
+
+/// The records of `nodes` (siblings in group `parent_id`, placed on the page
+/// by `parent`) and of what is in them, depth first.
+fn list_tree(
+    page: &Page,
+    page_index: usize,
+    nodes: &[ArtNode],
+    parent_id: Option<ArtId>,
+    parent: &[f64; 6],
+    out: &mut Vec<ArtRecord>,
+) {
+    for (index, node) in nodes.iter().enumerate() {
+        out.push(ArtRecord::nested(
+            page, page_index, index, node, parent_id, parent,
+        ));
+        if let ArtKind::Group { children } = &node.kind {
+            let t = carto_core::art::transform::compose(parent, &node.transform);
+            list_tree(page, page_index, children, Some(node.id), &t, out);
+        }
     }
 }
 

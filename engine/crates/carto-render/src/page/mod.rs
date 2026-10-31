@@ -12,6 +12,11 @@
 //! itself to ([`ArtKind::to_items`](carto_core::art::ArtKind::to_items)),
 //! bottom first. Hidden nodes and nodes that paint nothing are left out.
 //!
+//! A group of artwork (#855) is one [`Group`] under the group's transform
+//! holding its visible children's groups, compiled the same way, so a map
+//! frame or a text inside a group draws as it does on the page, and a
+//! hidden group hides everything in it.
+//!
 //! A map frame (#844, [`frame`]) is one group too: its fill, the project's
 //! layers drawn by the scene builder for the frame's own centre and scale
 //! and clipped to its box, then its neatline. The scene is built in points,
@@ -31,7 +36,8 @@
 use std::fmt;
 
 use carto_core::Project;
-use carto_core::art::{ArtId, ArtKind, ArtNode, Page, PageId};
+use carto_core::art::transform::{Affine, compose};
+use carto_core::art::{ArtId, ArtKind, ArtNode, IDENTITY, Page, PageId};
 use carto_core::display_list::{DisplayList, Group, Item};
 
 use crate::SceneOptions;
@@ -144,46 +150,101 @@ pub fn compile_page_with(
     }
     let mut warnings = Vec::new();
     for node in page.items.iter().filter(|n| n.visible) {
-        let group = match &node.kind {
-            ArtKind::Frame { w, h, view, clip } => {
-                validate(node)?;
-                let f = frame::FrameNode {
-                    node,
-                    w: *w,
-                    h: *h,
-                    view,
-                    clip: *clip,
-                };
-                Some(frame::frame_group(&f, project, db, scene, &mut warnings)?)
+        // Each top-level node is checked whole, its children with it.
+        validate(node)?;
+        let context = Context {
+            project,
+            db,
+            scene,
+            items: &page.items,
+        };
+        if let Some(group) = compile_node(node, &IDENTITY, &context, &mut warnings)? {
+            root.push(Item::Group(group));
+        }
+    }
+    Ok(DisplayList { root, warnings })
+}
+
+/// What compiling one node needs besides the node.
+struct Context<'a> {
+    project: &'a Project,
+    db: Option<&'a carto_data::Database>,
+    scene: &'a SceneOptions,
+    /// The page's items, where a path text finds its path (#851) anywhere
+    /// in the page's tree.
+    items: &'a [ArtNode],
+}
+
+/// The group of one visible, validated node (a map frame with its map, a
+/// group of artwork with its visible children's groups, #855) placed in a
+/// space whose transform to the page is `parent` (the identity at the top
+/// level); `None` when it paints nothing.
+fn compile_node(
+    node: &ArtNode,
+    parent: &Affine,
+    context: &Context<'_>,
+    warnings: &mut Vec<String>,
+) -> Result<Option<Group>, PageCompileError> {
+    Ok(match &node.kind {
+        ArtKind::Frame { w, h, view, clip } => {
+            let f = frame::FrameNode {
+                node,
+                w: *w,
+                h: *h,
+                view,
+                clip: *clip,
+            };
+            Some(frame::frame_group(
+                &f,
+                context.project,
+                context.db,
+                context.scene,
+                warnings,
+            )?)
+        }
+        ArtKind::Group { children } => {
+            let placed = compose(parent, &node.transform);
+            let mut items = Vec::new();
+            for child in children.iter().filter(|c| c.visible) {
+                if let Some(group) = compile_node(child, &placed, context, warnings)? {
+                    items.push(Item::Group(group));
+                }
             }
-            // Area and path text (#851) need the shaper to break their
-            // lines and the page to find their path, so they are set by
-            // `art_text`; what does not fit is reported, never dropped
-            // silently.
-            ArtKind::Text { frame, .. } if !frame.is_point() => {
-                validate(node)?;
-                warnings.extend(crate::art_text::substitution_warning(node, &page.items));
-                warnings.extend(crate::art_text::overset_warning(node, &page.items));
-                crate::art_text::text_item_on_page(node, &page.items).map(|t| Group {
+            (!items.is_empty()).then(|| Group {
+                name: Some(node.name.clone()),
+                transform: node.transform.map(|v| v as f32),
+                items,
+                ..Group::default()
+            })
+        }
+        // Text is set by `art_text` at its page transform (a path text
+        // finds its path on the page, #851), and drawn in its own space
+        // under its own transform.
+        ArtKind::Text { frame, .. } => {
+            let mut at_page = node.clone();
+            at_page.transform = compose(parent, &node.transform);
+            // A substituted font is reported, never silent (#845).
+            warnings.extend(crate::art_text::substitution_warning(
+                &at_page,
+                context.items,
+            ));
+            if frame.is_point() {
+                node_group(node)
+            } else {
+                // Area and path text (#851) need the shaper to break their
+                // lines; what does not fit is reported, never dropped
+                // silently.
+                warnings.extend(crate::art_text::overset_warning(&at_page, context.items));
+                crate::art_text::text_item_on_page(&at_page, context.items).map(|t| Group {
                     name: Some(node.name.clone()),
                     transform: node.transform.map(|v| v as f32),
                     items: vec![Item::Text(t)],
                     ..Group::default()
                 })
             }
-            _ => {
-                let group = node_group(node)?;
-                // Point text (#845): a substituted font is reported, never
-                // silent.
-                warnings.extend(crate::art_text::substitution_warning(node, &page.items));
-                group
-            }
-        };
-        if let Some(group) = group {
-            root.push(Item::Group(group));
         }
-    }
-    Ok(DisplayList { root, warnings })
+        ArtKind::Rect { .. } | ArtKind::Path { .. } => node_group(node),
+    })
 }
 
 /// `node` checked, which bounds every value the conversion to `f32` takes
@@ -198,20 +259,19 @@ fn validate(node: &ArtNode) -> Result<(), PageCompileError> {
     })
 }
 
-/// The group of one node: its items under its transform; `None` when it
-/// paints nothing. The node is [validated](validate) first.
-fn node_group(node: &ArtNode) -> Result<Option<Group>, PageCompileError> {
-    validate(node)?;
+/// The group of one validated node: its items under its transform; `None`
+/// when it paints nothing.
+fn node_group(node: &ArtNode) -> Option<Group> {
     let items = node.kind.to_items(&node.appearance);
     if items.is_empty() {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(Group {
+    Some(Group {
         name: Some(node.name.clone()),
         transform: node.transform.map(|v| v as f32),
         items,
         ..Group::default()
-    }))
+    })
 }
 
 #[cfg(test)]

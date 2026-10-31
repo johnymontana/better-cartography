@@ -65,9 +65,8 @@ fn nothing_to_restore() -> CommandError {
 }
 
 fn node_mut(pages: &mut [Page], id: ArtId) -> Option<&mut ArtNode> {
-    pages
-        .iter_mut()
-        .find_map(|p| p.items.iter_mut().find(|n| n.id == id))
+    // Inside groups too (#855).
+    pages.iter_mut().find_map(|p| p.art_mut(id))
 }
 
 /// The paint in `slot` of `node`, if it has one.

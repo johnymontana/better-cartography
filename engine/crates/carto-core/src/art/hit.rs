@@ -41,6 +41,12 @@
 //!   neatline is its stroke, and anywhere in its box is a fill hit, with or
 //!   without a fill paint, because its map draws over the whole box.
 //!
+//! - a **group** (#855) through its visible children, topmost first, each
+//!   through the group's transform and its own: the group is hit where any
+//!   of them is, with the part of the topmost child hit. [`hit_page`]
+//!   reports the group's id; [`hit_scope`] tests the children of one group
+//!   (isolation on the canvas) and reports theirs.
+//!
 //! The stroke is drawn over the fill, so a point on both is a stroke hit.
 //! [`hit_page`] skips hidden and locked nodes and lists the rest topmost
 //! first (the page's last item first). The tolerance is in page points: a
@@ -52,8 +58,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::path::{Segment, Subpath, cubic_point};
-use super::transform::invert;
-use super::{ArtId, ArtKind, ArtNode, FillRule, Page, apply_transform, transformed_box};
+use super::transform::{Affine, compose, invert};
+use super::{ArtId, ArtKind, ArtNode, FillRule, IDENTITY, Page, apply_transform, transformed_box};
 
 /// How far a flattened curve may lie from the true curve, in page points.
 pub const FLATTEN_TOLERANCE_PT: f64 = 0.01;
@@ -85,14 +91,36 @@ pub fn hit_node(node: &ArtNode, p: [f64; 2], tolerance_pt: f64) -> Option<HitPar
 
 /// [`hit_node`], with `text_box`, a text node's glyph box
 /// `[min_x, min_y, max_x, max_y]` in its own space (ignored for another
-/// kind). A text without a box is not hit.
+/// kind). A text without a box is not hit, nor is a text inside a group
+/// here: [`hit_page_shaped`] and [`hit_scope`] shape those.
 pub fn hit_node_shaped(
     node: &ArtNode,
     p: [f64; 2],
     tolerance_pt: f64,
     text_box: Option<[f64; 4]>,
 ) -> Option<HitPart> {
-    let t = &node.transform;
+    let shaped = |n: &ArtNode| if n.id == node.id { text_box } else { None };
+    hit_through(node, &node.transform, p, tolerance_pt, &shaped)
+}
+
+/// What `node`, drawn through `t` (its transform to the page: its groups'
+/// and its own), draws at page point `p`; `text_box` gives a text's glyph
+/// box in its own space.
+fn hit_through(
+    node: &ArtNode,
+    t: &Affine,
+    p: [f64; 2],
+    tolerance_pt: f64,
+    text_box: &dyn Fn(&ArtNode) -> Option<[f64; 4]>,
+) -> Option<HitPart> {
+    // A group is hit through its visible children, topmost first (#855).
+    if let ArtKind::Group { children } = &node.kind {
+        return children
+            .iter()
+            .rev()
+            .filter(|c| c.visible)
+            .find_map(|c| hit_through(c, &compose(t, &c.transform), p, tolerance_pt, text_box));
+    }
     let band = node
         .appearance
         .widest_enabled_stroke_pt()
@@ -106,8 +134,8 @@ pub fn hit_node_shaped(
     let reach = band.as_ref().map_or(0.0, |b| b.reach);
     let [x0, y0, x1, y1] = match &node.kind {
         // A text's model bounds are only its anchor; its glyphs take the box.
-        ArtKind::Text { .. } => transformed_box(t, text_box?),
-        _ => node.page_bounds(),
+        ArtKind::Text { .. } => transformed_box(t, text_box(node)?),
+        _ => node.bounds_through(t),
     };
     if p[0] < x0 - reach || p[0] > x1 + reach || p[1] < y0 - reach || p[1] > y1 + reach {
         return None;
@@ -159,13 +187,15 @@ pub fn hit_node_shaped(
             inside_rounded_rect(local, *w, *h, 0.0).then_some(HitPart::Fill)
         }
         ArtKind::Text { .. } => {
-            let [bx0, by0, bx1, by1] = text_box?;
+            let [bx0, by0, bx1, by1] = text_box(node)?;
             if !fill {
                 return None;
             }
             let [x, y] = apply_transform(&invert(t)?, p);
             ((bx0..=bx1).contains(&x) && (by0..=by1).contains(&y)).then_some(HitPart::Fill)
         }
+        // Hit through its children above.
+        ArtKind::Group { .. } => None,
     }
 }
 
@@ -183,16 +213,34 @@ pub fn hit_page_shaped(
     tolerance_pt: f64,
     text_box: impl Fn(&ArtNode) -> Option<[f64; 4]>,
 ) -> Vec<ArtHit> {
-    page.items
+    hit_scope(&page.items, &IDENTITY, p, tolerance_pt, false, text_box)
+}
+
+/// The visible nodes of `nodes` at page point `p`, topmost first: siblings
+/// placed by `parent` (their parent's transform to the page: the identity
+/// for a page's items, a group's world transform for its children, #855).
+/// Locked nodes are skipped unless `include_locked`; a group is hit through
+/// its children and reported by its own id. `text_box` is called for text
+/// nodes only (see [`hit_node_shaped`]).
+pub fn hit_scope(
+    nodes: &[ArtNode],
+    parent: &Affine,
+    p: [f64; 2],
+    tolerance_pt: f64,
+    include_locked: bool,
+    text_box: impl Fn(&ArtNode) -> Option<[f64; 4]>,
+) -> Vec<ArtHit> {
+    let shaped = |n: &ArtNode| match n.kind {
+        ArtKind::Text { .. } => text_box(n),
+        _ => None,
+    };
+    nodes
         .iter()
         .rev()
-        .filter(|node| node.visible && !node.locked)
+        .filter(|node| node.visible && (include_locked || !node.locked))
         .filter_map(|node| {
-            let shaped = match node.kind {
-                ArtKind::Text { .. } => text_box(node),
-                _ => None,
-            };
-            hit_node_shaped(node, p, tolerance_pt, shaped).map(|part| ArtHit {
+            let t = compose(parent, &node.transform);
+            hit_through(node, &t, p, tolerance_pt, &shaped).map(|part| ArtHit {
                 art_id: node.id,
                 part,
             })

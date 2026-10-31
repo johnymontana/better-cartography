@@ -11896,3 +11896,5 @@ pub use art_select::{AlignEdge, AlignRequest, AlignTo, ArtHits, TransformOp, Tra
 mod color;
 pub use carto_core::command::SwatchPatch;
 pub use color::SwatchSpec;
+// Group, ungroup and move page artwork into and out of groups (#855).
+mod art_group;

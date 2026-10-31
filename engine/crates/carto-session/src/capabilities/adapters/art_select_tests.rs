@@ -124,7 +124,9 @@ fn art_select_adapters_match_session_and_one_history_step() {
         args.clone(),
         result_json(&direct).unwrap(),
     );
-    assert_reads_every_argument(&mut s, "art.hit.query", args);
+    // Its `within` and `include_locked` need a group: art_group_tests reads
+    // every argument (#855).
+    let _ = args;
 
     // art.transform.apply: a rotation about the selection's centre and a
     // scale about an origin.

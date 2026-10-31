@@ -1,11 +1,12 @@
 //! Stacking order of a page's artwork (#846): bring nodes to the front,
 //! send them to the back, or move them one step forward or backward, as
-//! one undo step that stores the page's previous order.
+//! one undo step that stores the page's previous order. Nodes in a group
+//! (#855) move among their siblings in it.
 
 use serde::{Deserialize, Serialize};
 
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
-use crate::art::{ArtId, Page, PageId};
+use crate::art::{ArtId, ArtNode, Page, PageId};
 use crate::project::Project;
 
 /// Where [`ReorderArt`] moves its nodes in their page's stacking order
@@ -108,20 +109,29 @@ fn page_not_found(id: PageId) -> CommandError {
     CommandError::Other(format!("page not found: {id}"))
 }
 
-/// Put `page`'s items in the order of `ids`, a permutation of them.
-fn permute(page: &mut Page, ids: &[ArtId]) -> Result<(), CommandError> {
-    if ids.len() != page.items.len() {
+/// The sibling list `parent` holds on `page` (the page's items for `None`).
+fn siblings<'a>(
+    page: &'a mut Page,
+    parent: Option<ArtId>,
+) -> Result<&'a mut Vec<ArtNode>, CommandError> {
+    let name = page.name.clone();
+    page.siblings_mut(parent)
+        .ok_or_else(|| CommandError::Other(format!("the group is not on page “{name}”")))
+}
+
+/// Put `parent`'s children on `page` (the page's items for `None`) in the
+/// order of `ids`, a permutation of them.
+fn permute(page: &mut Page, parent: Option<ArtId>, ids: &[ArtId]) -> Result<(), CommandError> {
+    let name = page.name.clone();
+    let list = siblings(page, parent)?;
+    if ids.len() != list.len() {
         return Err(CommandError::Other(format!(
-            "page “{}” has {} items, not {}",
-            page.name,
-            page.items.len(),
+            "page “{name}” has {} items there, not {}",
+            list.len(),
             ids.len()
         )));
     }
-    let mut items: Vec<Option<_>> = std::mem::take(&mut page.items)
-        .into_iter()
-        .map(Some)
-        .collect();
+    let mut items: Vec<Option<_>> = std::mem::take(list).into_iter().map(Some).collect();
     let mut next = Vec::with_capacity(items.len());
     for id in ids {
         match items
@@ -132,28 +142,29 @@ fn permute(page: &mut Page, ids: &[ArtId]) -> Result<(), CommandError> {
             None => {
                 // Put back what is left, in its order, so nothing is lost.
                 next.extend(items.into_iter().flatten());
-                page.items = next;
+                *list = next;
                 return Err(CommandError::Other(format!(
-                    "artwork {id} is not on page “{}”",
-                    page.name
+                    "artwork {id} is not on page “{name}”"
                 )));
             }
         }
     }
-    page.items = next;
+    *list = next;
     Ok(())
 }
 
-/// Move nodes of one page in its stacking order ([`ArtOrder`]). Refused
-/// when a node is not on the page or is locked; revert puts back the
-/// page's previous order.
+/// Move nodes of one page in its stacking order ([`ArtOrder`]): among the
+/// page's items, or among the children of the group they are in (#855).
+/// Refused when a node is not on the page, the nodes are not siblings, or
+/// one is locked or in a locked group; revert puts back the previous order.
 #[derive(Debug)]
 pub struct ReorderArt {
     pub page: PageId,
     pub ids: Vec<ArtId>,
     pub order: ArtOrder,
-    /// The page's item ids, bottom first, before `apply`.
-    previous: Option<Vec<ArtId>>,
+    /// The group the nodes are in and their siblings' ids, bottom first,
+    /// before `apply`.
+    previous: Option<(Option<ArtId>, Vec<ArtId>)>,
 }
 
 impl ReorderArt {
@@ -177,42 +188,52 @@ impl Command for ReorderArt {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let page_name = project
+            .page(self.page)
+            .ok_or_else(|| page_not_found(self.page))?
+            .name
+            .clone();
+        let mut parent = None;
+        for (i, id) in self.ids.iter().enumerate() {
+            let at = project
+                .art_location(*id)
+                .filter(|at| at.page == self.page)
+                .ok_or_else(|| {
+                    CommandError::Other(format!("artwork {id} is not on page “{page_name}”"))
+                })?;
+            if i == 0 {
+                parent = at.parent();
+            } else if at.parent() != parent {
+                return Err(CommandError::Other(
+                    "the artwork to reorder must share one parent".into(),
+                ));
+            }
+            if let Some(node) = project.effective_lock(*id) {
+                return Err(CommandError::Other(format!(
+                    "artwork “{}” is locked",
+                    node.name
+                )));
+            }
+        }
         let page = project
             .page_mut(self.page)
             .ok_or_else(|| page_not_found(self.page))?;
-        for id in &self.ids {
-            match page.items.iter().find(|n| n.id == *id) {
-                None => {
-                    return Err(CommandError::Other(format!(
-                        "artwork {id} is not on page “{}”",
-                        page.name
-                    )));
-                }
-                Some(node) if node.locked => {
-                    return Err(CommandError::Other(format!(
-                        "artwork “{}” is locked",
-                        node.name
-                    )));
-                }
-                Some(_) => {}
-            }
-        }
-        let current: Vec<ArtId> = page.items.iter().map(|n| n.id).collect();
+        let current: Vec<ArtId> = siblings(page, parent)?.iter().map(|n| n.id).collect();
         let next = self.order.apply(&current, &self.ids);
-        permute(page, &next)?;
-        self.previous = Some(current);
+        permute(page, parent, &next)?;
+        self.previous = Some((parent, current));
         Ok(())
     }
 
     fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
-        let previous = self
+        let (parent, previous) = self
             .previous
             .take()
             .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
         let page = project
             .page_mut(self.page)
             .ok_or_else(|| page_not_found(self.page))?;
-        permute(page, &previous)
+        permute(page, parent, &previous)
     }
 }
 

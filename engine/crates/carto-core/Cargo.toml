@@ -8,7 +8,9 @@ license.workspace = true
 [dependencies]
 schemars = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+# `unbounded_depth`: `Project::from_json` reads nested artwork groups (#855)
+# deeper than serde_json's 128-level guard, after bounding the depth itself.
+serde_json = { workspace = true, features = ["unbounded_depth"] }
 thiserror = { workspace = true }
 uuid = { workspace = true }
 

@@ -4,7 +4,8 @@
 //! [`ChangeFacet::Page`] and write `/pages`.
 //!
 //! A locked node refuses every command but [`SetArtLock`]; a page with a
-//! locked node on it cannot be removed.
+//! locked node on it cannot be removed, nor can a group holding one (#855).
+//! Nodes inside groups are found wherever they are (`Project::art`).
 
 use serde::{Deserialize, Serialize};
 
@@ -367,6 +368,23 @@ impl ArtPatch {
                     frame.clone_from(new);
                 }
             }
+            // A group has no geometry of its own (#855); its fill and stroke
+            // are refused by its validation: its items carry their own.
+            ArtKind::Group { .. } => {
+                for (given, field) in [
+                    (self.size_pt.is_some(), ArtField::SizePt),
+                    (self.corner_pt.is_some(), ArtField::CornerPt),
+                    (self.subpaths.is_some(), ArtField::Subpaths),
+                    (self.fill_rule.is_some(), ArtField::FillRule),
+                ] {
+                    if given {
+                        return not_for(field);
+                    }
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
+                }
+            }
             ArtKind::Frame { w, h, view, clip } => {
                 if self.corner_pt.is_some() {
                     return not_for(ArtField::CornerPt);
@@ -582,7 +600,7 @@ impl Command for RemovePage {
         let index = project
             .page_index(self.id)
             .ok_or_else(|| page_not_found(self.id))?;
-        if let Some(node) = project.pages[index].items.iter().find(|n| n.locked) {
+        if let Some(node) = super::art_group::locked_in(&project.pages[index].items) {
             return Err(locked(node));
         }
         self.removed = Some((index, project.pages.remove(index)));
@@ -765,12 +783,14 @@ impl Command for SetArtLock {
     }
 }
 
-/// Remove an artwork node; revert puts it back on its page at its index.
-/// Refused for a locked node.
+/// Remove an artwork node, at the top level or inside a group, with what is
+/// in it; revert puts it back where it was. Refused for a locked node, a
+/// node in a locked group and a group holding a locked node (#855).
 #[derive(Debug)]
 pub struct RemoveArt {
     pub id: ArtId,
-    removed: Option<(PageId, usize, ArtNode)>,
+    /// Its page, the group it was in and its index among its siblings.
+    removed: Option<(PageId, Option<ArtId>, usize, ArtNode)>,
 }
 
 impl RemoveArt {
@@ -786,35 +806,41 @@ impl Command for RemoveArt {
 
     fn label(&self) -> String {
         match &self.removed {
-            Some((_, _, node)) => format!("Remove “{}”", node.name),
+            Some((_, _, _, node)) => format!("Remove “{}”", node.name),
             None => "Remove artwork".into(),
         }
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
-        let (page_id, index) = project
-            .locate_art(self.id)
+        let at = project
+            .art_location(self.id)
             .ok_or_else(|| art_not_found(self.id))?;
-        let page = project
-            .page_mut(page_id)
-            .ok_or_else(|| page_not_found(page_id))?;
-        if page.items[index].locked {
-            return Err(locked(&page.items[index]));
+        if let Some(node) = project.effective_lock(self.id) {
+            return Err(locked(node));
         }
-        let node = page.items.remove(index);
-        self.removed = Some((page_id, index, node));
+        let node = project.art(self.id).ok_or_else(|| art_not_found(self.id))?;
+        if let Some(node) = super::art_group::locked_in(std::slice::from_ref(node)) {
+            return Err(locked(node));
+        }
+        let siblings = project
+            .page_mut(at.page)
+            .and_then(|p| p.siblings_mut(at.parent()))
+            .ok_or_else(|| page_not_found(at.page))?;
+        let node = siblings.remove(at.index);
+        self.removed = Some((at.page, at.parent(), at.index, node));
         Ok(())
     }
 
     fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
-        let (page_id, index, node) = self
+        let (page_id, parent, index, node) = self
             .removed
             .take()
             .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
-        let page = project
+        let siblings = project
             .page_mut(page_id)
+            .and_then(|p| p.siblings_mut(parent))
             .ok_or_else(|| page_not_found(page_id))?;
-        page.items.insert(index.min(page.items.len()), node);
+        siblings.insert(index.min(siblings.len()), node);
         Ok(())
     }
 }

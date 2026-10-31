@@ -32,7 +32,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Inspect,
-        summary: "The artwork of one page, bottom first, or of every page in page order: each node (id, name, visibility, lock, transform, fill and stroke, kind and geometry) with its page id, page index and index on the page.",
+        summary: "The artwork of one page, bottom first, or of every page in page order: each node (id, name, visibility, lock, transform, fill and stroke, kind and geometry) with its page id, page index and index among its siblings; a group's children follow it, depth first, each with its group's parent_id (#855).",
         arguments: &[opt(
             "page_id",
             ValueType::String,
@@ -286,7 +286,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Remove artwork nodes, from any pages, as one undo step; returns how many. Nothing is removed when any is missing or locked.",
+        summary: "Remove artwork nodes, from any pages, as one undo step; returns how many. A group goes with what is in it. Nothing is removed when any is missing or locked, is in a locked group or is a group holding a locked node.",
         arguments: &[arg(
             "art_ids",
             ValueType::Array {

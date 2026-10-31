@@ -37,12 +37,15 @@ pub(super) fn refuse_unsupported(dl: &DisplayList) -> Result<(), SessionError> {
 /// (#866). A validation problem at `/format`, code `unsupported`; PNG and
 /// SVG draw the display colour.
 pub(super) fn refuse_tagged(page: &Page) -> Result<(), SessionError> {
-    let tagged = page.items.iter().filter(|n| n.visible).find(|n| {
-        n.appearance
-            .slots()
-            .iter()
-            .any(|slot| slot.enabled && slot.paint.is_tagged())
-    });
+    // Visible nodes in visible groups too (#855).
+    let tagged = carto_core::art::group::visible_nodes(&page.items)
+        .into_iter()
+        .find(|n| {
+            n.appearance
+                .slots()
+                .iter()
+                .any(|slot| slot.enabled && slot.paint.is_tagged())
+        });
     match tagged {
         Some(node) => Err(SessionError::Validation(vec![ValidationProblem {
             path: "/format".into(),
