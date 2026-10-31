@@ -417,6 +417,7 @@ fn text_and_frames_on_one_page_report_both_kinds_of_warning() {
             align: TextAlign::Left,
             tracking_pt: 0.0,
             anchor: [0.0, 0.0],
+            frame: carto_core::art::TextFrame::Point,
         },
     );
     title.transform = [1.0, 0.0, 0.0, 1.0, 60.0, 400.0];

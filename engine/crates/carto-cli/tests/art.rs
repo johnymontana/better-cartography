@@ -482,3 +482,136 @@ fn point_text_from_the_cli_exports_as_text_and_survives_reopening() {
     );
     assert!(png.exists());
 }
+
+/// #851's click path through the real binary: an overset box reports
+/// `overset: true` in `art get --layout --json`, a bigger `--box` clears
+/// it, a title set `--on-path` along a path exports as a real
+/// `<textPath>`, and the overset box's hidden words survive reopening.
+#[test]
+fn area_and_path_text_from_the_cli_report_overset_and_export_a_text_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("f.bcarto");
+    let p = path(&package);
+    carto(&["new", p]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    let arc = json_of(&[
+        "art",
+        "add",
+        p,
+        "path",
+        "--page",
+        "1",
+        "--at",
+        "85pt,120pt",
+        "--svg-d",
+        "M0 120 C150 0 270 0 420 120",
+        "--stroke",
+        "#888",
+        "--json",
+    ]);
+    let arc = arc["node"]["id"].as_str().unwrap().to_owned();
+    let content = "This box is one line high, so most of this sentence does not fit: it is \
+        overset, kept in full and not drawn.";
+    let boxed = json_of(&[
+        "art",
+        "add",
+        p,
+        "text",
+        "--page",
+        "1",
+        "--at",
+        "85pt,300pt",
+        "--text",
+        content,
+        "--font",
+        "Helvetica",
+        "--size",
+        "12pt",
+        "--box",
+        "180pt,24pt",
+        "--inset",
+        "4pt",
+        "--json",
+    ]);
+    let boxed = boxed["node"]["id"].as_str().unwrap().to_owned();
+    let layout = json_of(&["art", "get", p, &boxed, "--layout", "--json"]);
+    assert_eq!(layout["frame"], "area");
+    assert_eq!(layout["overset"], true, "{layout}");
+    let lines = carto(&["art", "get", p, &boxed, "--layout"]);
+    assert!(
+        lines[0].contains(" box 63.5×8.47 mm inset 1.41 mm"),
+        "{lines:?}"
+    );
+    assert!(lines[1].ends_with(" overset"), "{lines:?}");
+    let set = carto(&["art", "set", p, &boxed, "--box", "180pt,200pt"]);
+    assert!(set[0].starts_with("text frame set"), "{set:?}");
+    let layout = json_of(&["art", "get", p, &boxed, "--layout", "--json"]);
+    assert_eq!(layout["overset"], false, "{layout}");
+    assert_eq!(layout["line_count"], layout["visible_line_count"]);
+    // Back to one line: overset again, and its words are kept on reopening.
+    carto(&["art", "set", p, &boxed, "--box", "180pt,24pt"]);
+    let got = json_of(&["art", "get", p, &boxed, "--json"]);
+    assert_eq!(got["node"]["kind"]["content"], content);
+    assert_eq!(got["node"]["kind"]["frame"]["h"], 24.0);
+    assert_eq!(got["layout"]["overset"], true);
+
+    let curved = json_of(&[
+        "art",
+        "add",
+        p,
+        "text",
+        "--page",
+        "1",
+        "--at",
+        "0,0",
+        "--text",
+        "Larkspur Range",
+        "--font",
+        "Georgia",
+        "--size",
+        "36pt",
+        "--align",
+        "center",
+        "--on-path",
+        &arc,
+        "--offset",
+        "220pt",
+        "--json",
+    ]);
+    assert_eq!(curved["node"]["kind"]["frame"]["type"], "on_path");
+    assert_eq!(curved["node"]["kind"]["frame"]["path"], arc.as_str());
+    let curved = curved["node"]["id"].as_str().unwrap().to_owned();
+    let layout = json_of(&["art", "get", p, &curved, "--layout", "--json"]);
+    assert_eq!(layout["overset"], false, "{layout}");
+    let svg = dir.path().join("f.svg");
+    let output = run(&["page", "export", p, "--page", "1", "--out", path(&svg)]);
+    assert!(output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("is overset: 1 of its") && stderr.contains("the text is kept"),
+        "{stderr}"
+    );
+    let text = std::fs::read_to_string(&svg).unwrap();
+    assert!(text.contains("<textPath "), "{text}");
+    assert!(text.contains(">Larkspur Range</textPath>"), "{text}");
+    assert!(
+        !text.contains("kept in full"),
+        "overset words are not drawn"
+    );
+    let png = dir.path().join("f.png");
+    carto(&["page", "export", p, "--page", "1", "--out", path(&png)]);
+    // Refusals change nothing: a frame option for the wrong frame, a path
+    // that is not a path.
+    let bad = run(&["art", "set", p, &curved, "--on-path", &boxed]);
+    assert!(!bad.status.success());
+    assert!(
+        String::from_utf8(bad.stderr)
+            .unwrap()
+            .contains("not a path"),
+        "a text is not a path"
+    );
+    let bad = run(&["art", "set", p, &boxed, "--inset", "2pt", "--on-path", &arc]);
+    assert!(!bad.status.success());
+    let again = json_of(&["art", "get", p, &curved, "--json"]);
+    assert_eq!(again["node"]["kind"]["frame"]["path"], arc.as_str());
+}

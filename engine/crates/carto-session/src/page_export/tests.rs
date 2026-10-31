@@ -569,6 +569,7 @@ fn a4_with_title(family: &str) -> (Session, String, String) {
                 tracking_pt: None,
                 fill: Some(Color::rgb(0x1a, 0x2b, 0x3c).into()),
                 index: None,
+                frame: None,
             },
         )
         .unwrap()
@@ -936,4 +937,189 @@ fn a_page_with_text_refuses_pdf_and_writes_nothing() {
         &dir.path().join("t.svg"),
         &png(PageExportFormat::Svg, 150.0),
     );
+}
+
+/// #851's fixture page `page.text-frames-a4` in a session, with only the
+/// items named in `shown` visible: (session, page id).
+fn text_frames_page(shown: &[&str]) -> (Session, String) {
+    let (_, bytes) = carto_testkit::m5::read("page.text-frames-a4");
+    let mut page: carto_core::art::Page = serde_json::from_slice(&bytes).unwrap();
+    for item in &mut page.items {
+        item.visible = shown.contains(&item.name.as_str());
+    }
+    let id = page.id.to_string();
+    let mut s = Session::new("Text frames");
+    s.project.pages.push(page);
+    (s, id)
+}
+
+/// Each glyph's origin on the page, in points, as resvg's layout engine
+/// (usvg, with the system fonts) sets the SVG at `svg`, in drawing order:
+/// an independent reading of the `<textPath>` the writer produced. usvg
+/// measures a path's length to 0.5 of a display unit, so the file is read
+/// at 50 display units per point (its width and height replaced, its
+/// viewBox kept), which makes that 0.01 pt.
+fn usvg_glyph_origins(svg: &Path, size_pt: [f64; 2]) -> Vec<[f64; 2]> {
+    use resvg::usvg;
+    const ZOOM: f64 = 50.0;
+    let text = std::fs::read_to_string(svg).unwrap();
+    let (w, h) = (size_pt[0] * ZOOM, size_pt[1] * ZOOM);
+    let root = text.find("<svg ").unwrap();
+    let end = root + text[root..].find('>').unwrap();
+    let head = &text[root..end];
+    let attr = |name: &str| {
+        let at = head.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        let close = at + head[at..].find('"').unwrap();
+        head[at - name.len() - 3..=close].to_string()
+    };
+    let zoomed_head = head
+        .replace(&attr("width"), &format!(" width=\"{w}\""))
+        .replace(&attr("height"), &format!(" height=\"{h}\""));
+    let zoomed = format!("{}{zoomed_head}{}", &text[..root], &text[end..]);
+    let mut options = usvg::Options::default();
+    options.fontdb_mut().load_system_fonts();
+    let tree = usvg::Tree::from_str(&zoomed, &options).unwrap();
+    assert!((f64::from(tree.size().width()) - w).abs() < 1.0);
+    let mut origins = Vec::new();
+    fn walk(group: &usvg::Group, out: &mut Vec<[f64; 2]>) {
+        for node in group.children() {
+            match node {
+                usvg::Node::Group(g) => walk(g, out),
+                usvg::Node::Text(text) => {
+                    let abs = text.abs_transform();
+                    for span in text.layouted() {
+                        for glyph in &span.positioned_glyphs {
+                            let ts = abs.pre_concat(glyph.transform());
+                            out.push([f64::from(ts.tx) / ZOOM, f64::from(ts.ty) / ZOOM]);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    walk(tree.root(), &mut origins);
+    origins
+}
+
+/// #851's acceptance on the session: the fixture's curved title, set
+/// along its arc, inks the same box in the PNG at 600 dpi as its layout
+/// says (within 0.1 pt), and the SVG carries it as a real `<textPath>` on
+/// that arc whose glyphs a second layout engine (usvg, with the system
+/// fonts) puts at the layout's glyph origins, within #839's frozen
+/// `text_position` tolerance of 0.1 pt.
+#[test]
+fn a_curved_title_exports_as_a_text_path_that_agrees_with_the_png() {
+    let (s, page) = text_frames_page(&["Curved title"]);
+    let art = s.project.pages[0].items[1].id.to_string();
+    let layout = s.text_get(&art).unwrap().layout;
+    if layout.substituted {
+        eprintln!("skipped: Georgia is not installed");
+        return;
+    }
+    assert_eq!(layout.frame, crate::LayoutFrame::OnPath);
+    assert!(!layout.overset, "{layout:?}");
+    let expected = layout.ink_bounds_pt.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let dpi = 600.0;
+    let png_path = dir.path().join("c.png");
+    let done = export(&s, &page, &png_path, &png(PageExportFormat::Png, dpi));
+    assert!(done.warnings.is_empty(), "{:?}", done.warnings);
+    let from_png = measured_ink_pt(&decode(&png_path), dpi);
+    for (edge, i) in [("left", 0), ("top", 1), ("right", 2), ("bottom", 3)] {
+        let off = (from_png[i] - expected[i]).abs();
+        assert!(
+            off <= 0.1,
+            "the PNG's {edge} ink edge is {off:.3} pt from the layout's: {from_png:?} against \
+             {expected:?}"
+        );
+    }
+
+    let svg_path = dir.path().join("c.svg");
+    let done = export(&s, &page, &svg_path, &png(PageExportFormat::Svg, 150.0));
+    assert!(done.warnings.is_empty(), "{:?}", done.warnings);
+    let svg = std::fs::read_to_string(&svg_path).unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let text_path = doc
+        .descendants()
+        .find(|n| n.has_tag_name("textPath"))
+        .unwrap_or_else(|| panic!("a <textPath> in {svg}"));
+    assert_eq!(text_path.text(), Some("Larkspur Range"));
+    assert_eq!(text_path.attribute("startOffset"), Some("220"));
+    let ours: Vec<[f64; 2]> = (layout.glyph_runs.iter())
+        .flat_map(|run| run.glyphs.iter().map(|g| g.origin_pt))
+        .collect();
+    assert_eq!(ours.len(), "Larkspur Range".chars().count());
+    let theirs = usvg_glyph_origins(&svg_path, s.project.pages[0].size_pt);
+    assert_eq!(theirs.len(), ours.len(), "{theirs:?}");
+    let mut worst: f64 = 0.0;
+    for (i, (a, b)) in ours.iter().zip(&theirs).enumerate() {
+        let off = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
+        worst = worst.max(off);
+        assert!(
+            off <= 0.1,
+            "glyph {i}: the SVG's origin {b:?} is {off:.3} pt from the layout's {a:?}"
+        );
+    }
+    eprintln!("curved title: glyph origins within {worst:.4} pt of usvg's <textPath> layout");
+    // The angles follow the arc: the title turns from rising to falling.
+    let angles: Vec<f64> = (layout.glyph_runs.iter())
+        .flat_map(|run| run.glyphs.iter().map(|g| g.angle_deg))
+        .collect();
+    assert!(
+        angles[0] < -5.0 && angles[angles.len() - 1] > 5.0,
+        "{angles:?}"
+    );
+}
+
+/// #851: the fixture's boxes. The wrapped paragraphs fit; the one-line box
+/// is overset, its hidden words kept, and the export says so; the Hebrew
+/// line is set right to left at the box's right inset.
+#[test]
+fn the_text_frames_fixture_wraps_flags_overset_and_sets_rtl() {
+    let (s, page) = text_frames_page(&["Arc", "Curved title", "Wrapped", "Overset", "Hebrew"]);
+    let id = |name: &str| {
+        (s.project.pages[0].items.iter())
+            .find(|n| n.name == name)
+            .unwrap()
+            .id
+            .to_string()
+    };
+    let wrapped = s.text_layout(&id("Wrapped")).unwrap();
+    if wrapped.substituted {
+        eprintln!("skipped: Helvetica is not installed");
+        return;
+    }
+    assert!(!wrapped.overset, "{wrapped:?}");
+    assert!(wrapped.line_count > 3, "{wrapped:?}");
+    let overset = s.text_layout(&id("Overset")).unwrap();
+    assert!(
+        overset.overset && overset.visible_line_count == 1,
+        "{overset:?}"
+    );
+    let hebrew = s.text_layout(&id("Hebrew")).unwrap();
+    assert!(!hebrew.overset, "{hebrew:?}");
+    let [_, _, x1, _] = hebrew.ink_bounds_pt.unwrap();
+    assert!(
+        x1 <= 330.0 + 180.0 - 4.0 + 0.5 && x1 > 330.0 + 180.0 - 30.0,
+        "right-aligned at the inset: {x1}"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let done = export(
+        &s,
+        &page,
+        &dir.path().join("f.svg"),
+        &png(PageExportFormat::Svg, 150.0),
+    );
+    let warnings: Vec<&String> = (done.warnings.iter())
+        .filter(|w| w.contains("overset"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{:?}", done.warnings);
+    assert!(warnings[0].contains("“Overset”"), "{warnings:?}");
+    let svg = std::fs::read_to_string(dir.path().join("f.svg")).unwrap();
+    assert!(
+        svg.contains("This box is one line high"),
+        "the visible line"
+    );
+    assert!(!svg.contains("kept in full"), "overset words are not drawn");
 }

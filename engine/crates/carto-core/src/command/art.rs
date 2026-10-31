@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
 use crate::art::{
     ArtError, ArtField, ArtId, ArtKind, ArtNode, FillRule, Guide, MAX_ITEMS_PER_PAGE, Page, PageId,
-    Paint, Stroke, Subpath, TextAlign, validate_pages,
+    Paint, Stroke, Subpath, TextAlign, TextFrame, validate_pages,
 };
 use crate::color::{PaintRef, Swatch};
 use crate::geo::Crs;
@@ -161,6 +161,9 @@ pub struct ArtPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub fit_extent: Option<Option<[f64; 4]>>,
+    /// A text's frame, replacing it: point, area or on a path (#851).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<TextFrame>,
 }
 
 /// A change to a text's font; absent fields are left as they are.
@@ -261,6 +264,7 @@ impl ArtPatch {
                 (self.font.is_some(), ArtField::Font),
                 (self.align.is_some(), ArtField::Align),
                 (self.tracking_pt.is_some(), ArtField::TrackingPt),
+                (self.frame.is_some(), ArtField::TextFrame),
             ] {
                 if given {
                     return not_for(field);
@@ -320,6 +324,7 @@ impl ArtPatch {
                 font,
                 align,
                 tracking_pt,
+                frame,
                 ..
             } => {
                 for (given, field) in [
@@ -357,6 +362,9 @@ impl ArtPatch {
                 }
                 if let Some(new) = self.tracking_pt {
                     *tracking_pt = new;
+                }
+                if let Some(new) = &self.frame {
+                    frame.clone_from(new);
                 }
             }
             ArtKind::Frame { w, h, view, clip } => {
@@ -1017,6 +1025,7 @@ mod tests {
             clip: None,
             crs: None,
             fit_extent: None,
+            frame: None,
         };
         let mut edit = SetArt::new(a, patch.clone());
         edit.apply(&mut p.clone()).unwrap();

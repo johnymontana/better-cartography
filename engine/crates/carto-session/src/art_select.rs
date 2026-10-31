@@ -24,7 +24,10 @@ use carto_core::art::{ArtError, ArtField, ArtId, ArtKind, ArtNode, IDENTITY, Pag
 use carto_core::command::{ArtOrder, ArtPatch, ReorderArt, SetArt};
 use serde::{Deserialize, Serialize};
 
-use crate::art::{check_shaped_reach, shaped_local_bounds, shaped_page_bounds};
+use crate::art::{
+    check_shaped_reach, path_text_motion_only, path_text_motion_refusal, shaped_local_bounds,
+    shaped_page_bounds,
+};
 use crate::{ArtRecord, Session, SessionError, ValidationProblem};
 
 /// The nodes a page point hits, topmost first.
@@ -451,7 +454,9 @@ impl Session {
         }
         let page = self.project.page(id).expect("checked above");
         Ok(ArtHits {
-            hits: hit_page_shaped(page, point_pt, tolerance_pt, shaped_local_bounds),
+            hits: hit_page_shaped(page, point_pt, tolerance_pt, |n| {
+                shaped_local_bounds(n, &page.items)
+            }),
         })
     }
 
@@ -492,21 +497,35 @@ impl Session {
 
     /// Apply `patches` to their nodes as one undo step labelled `label`,
     /// leaving out those that change nothing; their records, in order.
+    ///
+    /// A text set along a path follows its path (#851), so a move or turn
+    /// of it alone would be a step that changes nothing on the page: such
+    /// patches are left out too, and refused at `/art_ids` when they are
+    /// all there is to change (move the path, or change the offset).
     fn commit_patches(
         &mut self,
         label: &str,
         patches: Vec<(ArtId, ArtPatch)>,
     ) -> Result<Vec<ArtRecord>, SessionError> {
         let ids: Vec<ArtId> = patches.iter().map(|(id, _)| *id).collect();
+        let mut path_text = None;
         let changed: Vec<(ArtId, ArtPatch)> = patches
             .into_iter()
             .filter(|(id, patch)| {
                 let node = self.node(*id);
-                patch
-                    .apply_to(node, &self.project.swatches)
-                    .is_ok_and(|next| next != *node)
+                let Ok(next) = patch.apply_to(node, &self.project.swatches) else {
+                    return false;
+                };
+                if path_text_motion_only(node, &next) {
+                    path_text.get_or_insert(*id);
+                    return false;
+                }
+                next != *node
             })
             .collect();
+        if let (Some(id), true) = (path_text, changed.is_empty()) {
+            return Err(path_text_motion_refusal(self.node(id), "/art_ids"));
+        }
         if !changed.is_empty() {
             self.history.transaction(&mut self.project, label, |h, p| {
                 for (id, patch) in changed {
@@ -571,7 +590,10 @@ impl Session {
         }
         let (_, ids) = self.selection(&art_ids)?;
         let origin = origin_pt.unwrap_or_else(|| {
-            let [x0, y0, x1, y1] = union(ids.iter().map(|id| shaped_page_bounds(self.node(*id))));
+            let [x0, y0, x1, y1] = union(
+                ids.iter()
+                    .map(|id| shaped_page_bounds(self.node(*id), self.page_items_of(*id))),
+            );
             [(x0 + x1) / 2.0, (y0 + y1) / 2.0]
         });
         let mut patches = Vec::with_capacity(ids.len());
@@ -582,7 +604,7 @@ impl Session {
                 .apply_to(node, &self.project.swatches)
                 .map_err(|e| transform_refusal(&op, e))?;
             // A text's glyphs, scaled or turned, stay within the extent bound.
-            check_shaped_reach(&next, transform_path(&op))?;
+            check_shaped_reach(&next, self.page_items_of(*id), transform_path(&op))?;
             // A fitted map frame's resize keeps its scale in range (#850).
             self.check_frame_scale(&next)
                 .map_err(|e| transform_refusal(&op, e))?;
@@ -613,7 +635,7 @@ impl Session {
         let [top, right, bottom, left] = page.margins_pt;
         let bounds: Vec<[f64; 4]> = ids
             .iter()
-            .map(|id| shaped_page_bounds(self.node(*id)))
+            .map(|id| shaped_page_bounds(self.node(*id), self.page_items_of(*id)))
             .collect();
         let reference = match request.to {
             AlignTo::Selection => union(bounds.iter().copied()),
@@ -664,7 +686,7 @@ impl Session {
                 let next = patch
                     .apply_to(self.node(*id), &self.project.swatches)
                     .map_err(|e| range("/edge", e.message))?;
-                check_shaped_reach(&next, "/edge")?;
+                check_shaped_reach(&next, self.page_items_of(*id), "/edge")?;
                 Ok((*id, patch))
             })
             .collect::<Result<Vec<_>, SessionError>>()?;

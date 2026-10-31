@@ -2651,7 +2651,7 @@ fn a4_page_with_a_point_text_title_at_150_dpi() {
     let (_, bytes) = carto_testkit::m5::read("page.text-a4");
     let page: Page = serde_json::from_slice(&bytes).unwrap();
     for node in &page.items {
-        let layout = art_text::layout(node).unwrap();
+        let layout = art_text::layout(node, &[]).unwrap();
         if layout.substituted {
             eprintln!(
                 "skipped a4_page_with_a_point_text_title_at_150_dpi: {} is not installed",
@@ -2687,7 +2687,7 @@ fn a4_page_with_a_point_text_title_at_150_dpi() {
     };
     let page = project.page(id).unwrap();
     for node in &page.items {
-        let [x0, y0, x1, y1] = art_text::layout(node).unwrap().ink_bounds_pt.unwrap();
+        let [x0, y0, x1, y1] = art_text::layout(node, &[]).unwrap().ink_bounds_pt.unwrap();
         let px = |v: f64| (v * scale).floor() as usize;
         // Some pixel inside the ink box is inked, darker than mid grey.
         let inked = (px(y0)..=px(y1))
@@ -2727,7 +2727,7 @@ fn a4_page_with_a_point_text_title_at_150_dpi() {
         }
     }
     // The title is coloured by its fill, #1a2b3c: its darkest pixel.
-    let title = art_text::layout(&page.items[0])
+    let title = art_text::layout(&page.items[0], &page.items)
         .unwrap()
         .ink_bounds_pt
         .unwrap();

@@ -11877,6 +11877,8 @@ pub use art::{
     PageSpec, PageSummary, PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout,
     TextLine, TextPatch, TextRecord, TextSpec,
 };
+pub use art::{LayoutFrame, VAlign};
+pub use carto_core::art::TextFrame;
 mod page_export;
 pub use carto_core::command::{ArtPatch, FontPatch, PagePatch};
 pub use page_export::{

@@ -313,6 +313,7 @@ fn a_text_only_page_draws_one_group_and_no_paths() {
             tracking_pt: None,
             fill: None,
             index: None,
+            frame: None,
         },
     )
     .unwrap();

@@ -79,7 +79,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Move, scale, rotate, reflect or set the transform of one page's nodes about one origin (the centre of their bounds when omitted), as one undo step, composed as ADR 0015 orders it; returns their records. A scale can keep stroke widths on the page. Refused, with nothing changed, when any node is missing or locked or a result would be singular or out of range.",
+        summary: "Move, scale, rotate, reflect or set the transform of one page's nodes about one origin (the centre of their bounds when omitted), as one undo step, composed as ADR 0015 orders it; returns their records. A scale can keep stroke widths on the page. Refused, with nothing changed, when any node is missing or locked or a result would be singular or out of range. A text set along a path follows its path: a move or turn of it alone is refused, and in a selection it is left in place.",
         arguments: &[
             ART_IDS,
             arg(
@@ -129,7 +129,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Align one page's nodes by an edge or centre line of their bounds_pt (exact page bounds; a text's shaped glyph box) to the selection, the margins or the page, or distribute three or more evenly, moving each by a translation only, as one undo step; returns their records. Refused, with nothing changed, when any node is missing or locked.",
+        summary: "Align one page's nodes by an edge or centre line of their bounds_pt (exact page bounds; a text's shaped glyph box) to the selection, the margins or the page, or distribute three or more evenly, moving each by a translation only, as one undo step; returns their records. Refused, with nothing changed, when any node is missing or locked. A text set along a path follows its path: aligning it alone is refused, and in a selection it is left in place.",
         arguments: &[
             ART_IDS,
             arg(

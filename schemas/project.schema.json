@@ -4782,7 +4782,7 @@
           ]
         },
         {
-          "description": "Point text: `content` set in `font` at `anchor` on its first\nbaseline, `align` saying which end of each line is there ([`text`]).\nFilled with the node's fill; no stroke.",
+          "description": "Text: `content` set in `font` at `anchor` on its first baseline,\n`align` saying which end of each line is there ([`text`]); or, by its\n`frame` (#851), wrapped in a box whose corner is the anchor or set\nalong a path. Filled with the node's fill; no stroke.",
           "type": "object",
           "properties": {
             "content": {
@@ -4814,6 +4814,10 @@
                 0.0,
                 0.0
               ]
+            },
+            "frame": {
+              "description": "Point, area or path text (#851); point when absent.",
+              "$ref": "#/$defs/TextFrame"
             },
             "type": {
               "type": "string",
@@ -5014,6 +5018,91 @@
         "left",
         "center",
         "right"
+      ]
+    },
+    "TextFrame": {
+      "description": "How a text is set (#851): at a point, wrapped in a box, or along a path\n(see the module documentation).",
+      "oneOf": [
+        {
+          "description": "Point text: lines break only at explicit line breaks.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "point"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Area text: wrapped in a `w` × `h` box whose top-left corner is the\nanchor, in points of the node's own space.",
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "inset": {
+              "description": "The space between the box's edges and its lines, on every side.",
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "valign": {
+              "$ref": "#/$defs/VAlign",
+              "default": "top"
+            },
+            "type": {
+              "type": "string",
+              "const": "area"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h"
+          ]
+        },
+        {
+          "description": "Path text: along the path artwork `path` on the same page, its\nanchor `offset` points from the path's start.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "offset": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "type": {
+              "type": "string",
+              "const": "on_path"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "path"
+          ]
+        }
+      ]
+    },
+    "VAlign": {
+      "description": "Where the lines of an area text sit in its box.",
+      "type": "string",
+      "enum": [
+        "top",
+        "center",
+        "bottom"
       ]
     },
     "FrameView": {

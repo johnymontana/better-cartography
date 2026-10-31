@@ -19,7 +19,9 @@
 //! Point text (`art add text --text … --font … --size …`) is placed by its
 //! anchor, the first line's baseline at the end `--align` names; `\n` in
 //! `--text` is kept as typed, so a line break is a real newline in the
-//! argument (`$'Larkspur\nRange'` in a shell).
+//! argument (`$'Larkspur\nRange'` in a shell). `--box` wraps it in a box
+//! whose top-left corner is `--at`, `--on-path` sets it along a path
+//! (#851, `crate::art_text`).
 
 use std::path::PathBuf;
 
@@ -75,10 +77,17 @@ pub(crate) enum ArtAction {
     /// label shaper sets them) and one `line <n> “<text>”` per line; for a
     /// map frame, `map <crs> extent <x0>,<y0>–<x1>,<y1>` (what it shows)
     /// and `scale fixed 1:<n>` or `scale fit 1:<n> centre <x>,<y>` (#850).
+    /// With --layout, a text's layout instead (#851):
+    /// `layout <frame> lines <drawn>/<total> glyphs <drawn>/<total>[ overset]`
+    /// and one `line <n> “<text>”` per line drawn.
     Get {
         package: PathBuf,
         /// The node's id, as `art list` prints it.
         art_id: String,
+        /// A text's layout: with --json its `TextLayout` (`frame`,
+        /// `overset`, `lines`, `line_count`, `visible_line_count`, …).
+        #[arg(long)]
+        layout: bool,
         /// Print the node's JSON instead: a path's `PathRecord` (its
         /// `ArtRecord` with `svg_d`, `local_bounds_pt`, `node_count` and
         /// `closed`), a text's `TextRecord` (its `ArtRecord` with `layout`),
@@ -92,9 +101,10 @@ pub(crate) enum ArtAction {
     /// takes no edit but --unlock, which runs first; --svg-d replaces a
     /// path's nodes after the other edits, the text options (--text,
     /// --font, --font-size, --weight, --italic/--upright, --align,
-    /// --tracking) change a text in one more step, and --center, --scale,
-    /// --clip, --crs, --project-crs and --fit-extent change a map frame's
-    /// view in one more; --lock runs last.
+    /// --tracking) change a text in one more step, its frame (--box,
+    /// --inset, --valign, --on-path, --offset, --point) in one more, and
+    /// --center, --scale, --clip, --crs, --project-crs and --fit-extent
+    /// change a map frame's view in one more; --lock runs last.
     #[command(group(ArgGroup::new("visibility").args(["show", "hide"])))]
     #[command(group(ArgGroup::new("locking").args(["lock", "unlock"])))]
     Set {
@@ -104,7 +114,8 @@ pub(crate) enum ArtAction {
         #[arg(long)]
         name: Option<String>,
         /// The top-left corner, `x,y`: moves the node (its transform's
-        /// translation).
+        /// translation). Refused for text set along a path, which follows
+        /// its path: move the path, or give --offset.
         #[arg(long, value_parser = parse_length_pair, allow_hyphen_values = true)]
         at: Option<[f64; 2]>,
         /// A rectangle's `w,h`.
@@ -152,6 +163,8 @@ pub(crate) enum ArtAction {
         tracking: Option<f64>,
         #[command(flatten)]
         frame: Box<crate::art_frame::SetFrame>,
+        #[command(flatten)]
+        text_frame: crate::art_text::FrameArgs,
         #[arg(long)]
         show: bool,
         #[arg(long)]
@@ -279,6 +292,9 @@ pub(crate) enum ArtAddKind {
         /// The glyphs' colour (as `art add rect --fill`); black when omitted.
         #[arg(long, value_parser = parse_paint_ref)]
         fill: Option<PaintRef>,
+        /// Area or path text (#851); point text when omitted.
+        #[command(flatten)]
+        frame: crate::art_text::FrameArgs,
         /// Print the new node's `ArtRecord` JSON instead.
         #[arg(long)]
         json: bool,
@@ -351,6 +367,7 @@ fn art_line(r: &ArtRecord) -> String {
             content,
             font,
             align,
+            frame,
             ..
         } => {
             let mut lines = content.lines();
@@ -373,6 +390,7 @@ fn art_line(r: &ArtRecord) -> String {
                 g.push_str(" italic");
             }
             g.push_str(&format!(" {align}"));
+            g.push_str(&crate::art_text::geometry(frame));
             g
         }
         ArtKind::Frame { w, h, view, clip } => crate::art_frame::geometry(*w, *h, view, *clip),
@@ -531,9 +549,14 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                     tracking,
                     name,
                     fill,
+                    frame,
                     json,
                 },
         } => {
+            if frame.point {
+                anyhow::bail!("--point is art set's; a new text is point text without a frame");
+            }
+            let frame = frame.frame(None)?;
             let mut s = open_cli_session(&package)?;
             let page = resolve_page(&s, &page)?;
             let added = s
@@ -552,6 +575,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                         tracking_pt: tracking,
                         fill,
                         index: None,
+                        frame,
                     },
                 )
                 .context("adding the text")?;
@@ -580,10 +604,25 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         ArtAction::Get {
             package,
             art_id,
+            layout,
             json,
         } => {
             let s = open_cli_session(&package)?;
             let r = record(&s, &art_id)?;
+            if layout {
+                let layout = s
+                    .text_layout(&art_id)
+                    .context("reading the text's layout")?;
+                if json {
+                    println!("{}", serde_json::to_string(&layout)?);
+                } else {
+                    println!("{}", art_line(&r));
+                    for line in crate::art_text::layout_lines(&layout) {
+                        println!("{line}");
+                    }
+                }
+                return Ok(());
+            }
             if let ArtKind::Frame { .. } = r.node.kind {
                 let frame = s.frame_get(&art_id).context("reading the map frame")?;
                 if json {
@@ -657,6 +696,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             align,
             tracking,
             frame,
+            text_frame,
             show,
             hide,
             lock,
@@ -723,6 +763,9 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                     .context("editing the text")?
             {
                 changes.push("text edited");
+            }
+            if crate::art_text::set(&mut s, &art_id, &text_frame)? {
+                changes.push("text frame set");
             }
             if crate::art_frame::set(&mut s, &art_id, *frame)? {
                 changes.push("view changed");

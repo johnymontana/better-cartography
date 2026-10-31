@@ -73,30 +73,7 @@ pub(crate) fn glyph_paths_admitted(
     admit: &mut dyn FnMut(u64) -> Result<(), crate::RenderError>,
 ) -> Result<Vec<SkPath>, crate::RenderError> {
     admit(t.text.len() as u64 * 512 + 4096)?;
-    let runs = shape(t);
-    // Each run's font and its glyphs, each with the matrix from glyph space
-    // to output.
-    let placed: Vec<(Font, Vec<(GlyphId, Matrix)>)> = match &t.path {
-        None => {
-            let [ox, oy] = t.origin;
-            (runs.into_iter())
-                .map(|run| {
-                    let glyphs = (run.glyphs.iter().zip(&run.positions))
-                        .map(|(&g, p)| (g, Matrix::translate((ox + p.x, oy + p.y))))
-                        .collect();
-                    (run.font, glyphs)
-                })
-                .collect()
-        }
-        Some(path) => (on_path(&runs, &sk_path(path), t.origin).into_iter())
-            .map(|run| {
-                let glyphs = (run.glyphs.iter().zip(&run.xforms))
-                    .map(|(&g, x)| (g, rsxform_matrix(x)))
-                    .collect();
-                (run.font, glyphs)
-            })
-            .collect(),
-    };
+    let placed = placed_glyphs(t);
     let mut output = Vec::new();
     output
         .try_reserve_exact(placed.len())
@@ -120,6 +97,35 @@ pub(crate) fn glyph_paths_admitted(
     Ok(output)
 }
 
+/// Each glyph run of `t` as drawn, straight or along its path: its font
+/// and its glyphs, each with the matrix from glyph space to output (its
+/// origin on the baseline maps to the glyph's origin). What
+/// [`glyph_paths`] outlines and the raster backend draws.
+pub(crate) fn placed_glyphs(t: &TextItem) -> Vec<(Font, Vec<(GlyphId, Matrix)>)> {
+    let runs = shape(t);
+    match &t.path {
+        None => {
+            let [ox, oy] = t.origin;
+            (runs.into_iter())
+                .map(|run| {
+                    let glyphs = (run.glyphs.iter().zip(&run.positions))
+                        .map(|(&g, p)| (g, Matrix::translate((ox + p.x, oy + p.y))))
+                        .collect();
+                    (run.font, glyphs)
+                })
+                .collect()
+        }
+        Some(path) => (on_path(&runs, &sk_path(path), t.origin).into_iter())
+            .map(|run| {
+                let glyphs = (run.glyphs.iter().zip(&run.xforms))
+                    .map(|(&g, x)| (g, rsxform_matrix(x)))
+                    .collect();
+                (run.font, glyphs)
+            })
+            .collect(),
+    }
+}
+
 /// The matrix Skia applies for an [`RSXform`]: rotate and scale by
 /// `(scos, ssin)`, then translate by `(tx, ty)`.
 fn rsxform_matrix(x: &RSXform) -> Matrix {
@@ -127,9 +133,11 @@ fn rsxform_matrix(x: &RSXform) -> Matrix {
 }
 
 /// `t` laid out as one paragraph line per hard break, never wrapped, or
-/// `None` when there is nothing to lay out (empty text, a size that is not
-/// positive and finite).
-fn paragraph(t: &TextItem) -> Option<Paragraph> {
+/// with `wrap` also broken where a line would grow wider than `wrap` (area
+/// text, #851); `None` when there is nothing to lay out (empty text, a size
+/// that is not positive and finite). Point text and labels pass `None` and
+/// are laid out exactly as before.
+fn paragraph(t: &TextItem, wrap: Option<f32>) -> Option<Paragraph> {
     if t.text.is_empty() || !(t.size.is_finite() && t.size > 0.0) {
         return None;
     }
@@ -149,8 +157,11 @@ fn paragraph(t: &TextItem) -> Option<Paragraph> {
         builder.add_text(&t.text);
         builder.build()
     });
-    // One line per hard break: never wrap.
-    paragraph.layout(f32::INFINITY);
+    // One line per hard break unless a width is given.
+    paragraph.layout(
+        wrap.filter(|w| w.is_finite() && *w > 0.0)
+            .unwrap_or(f32::INFINITY),
+    );
     Some(paragraph)
 }
 
@@ -186,6 +197,97 @@ pub(crate) fn lines(t: &TextItem) -> Vec<Line<'_>> {
         .collect()
 }
 
+/// One line of [`wrap`]: what it shows (as [`Line::text`]) and its
+/// metrics, in output units.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WrappedLine<'a> {
+    pub text: &'a str,
+    /// The byte offset in the content just past the line, its break and
+    /// trailing whitespace included: the content up to here is this line
+    /// and every line above it.
+    pub end: usize,
+    /// The baseline below the first line's.
+    pub baseline: f32,
+    /// How far the line reaches above and below its baseline, both
+    /// positive.
+    pub ascent: f32,
+    pub descent: f32,
+}
+
+/// The lines `t` breaks into when no line may be wider than `width`, top
+/// to bottom: at its hard breaks and, between them, where the shaper
+/// breaks a line that would not fit (between words, or within a word
+/// wider than `width`). The shaper, font and spacing are [`shape`]'s, so
+/// the visible lines joined by `\n` and laid out unwrapped set the same
+/// lines at the same baselines (area text, #851). Empty when nothing would
+/// be drawn.
+pub(crate) fn wrap(t: &TextItem, width: f32) -> Vec<WrappedLine<'_>> {
+    let Some(paragraph) = paragraph(t, Some(width)) else {
+        return Vec::new();
+    };
+    let mut offsets = Vec::with_capacity(t.text.len() + 1);
+    for (i, c) in t.text.char_indices() {
+        offsets.extend(std::iter::repeat_n(i, c.len_utf16()));
+    }
+    offsets.push(t.text.len());
+    let byte = |unit: usize| offsets.get(unit).copied().unwrap_or(t.text.len());
+    let metrics = paragraph.get_line_metrics();
+    let first = metrics.first().map_or(0.0, |m| m.baseline);
+    metrics
+        .iter()
+        .map(|line| {
+            let start = byte(line.start_index);
+            let end = byte(line.end_excluding_whitespaces).max(start);
+            WrappedLine {
+                text: &t.text[start..end],
+                end: byte(line.end_including_newline).max(end),
+                baseline: (line.baseline - first) as f32,
+                ascent: line.ascent as f32,
+                descent: line.descent as f32,
+            }
+        })
+        .collect()
+}
+
+/// How much of a text on a path ([`TextItem::path`]) its path holds: of
+/// its `glyphs`, how many are `placed` (their middle on the path, as
+/// [`on_path`] places them) and on how many of its lines at least one is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PathFit {
+    pub glyphs: usize,
+    pub placed: usize,
+    pub lines_drawn: usize,
+}
+
+/// [`PathFit`] of `t`; `None` for text without a path.
+pub(crate) fn path_fit(t: &TextItem) -> Option<PathFit> {
+    let path = t.path.as_ref()?;
+    let contours = contours(&sk_path(path));
+    let mut fit = PathFit {
+        glyphs: 0,
+        placed: 0,
+        lines_drawn: 0,
+    };
+    let mut baselines: Vec<f32> = Vec::new();
+    for run in shape(t) {
+        let mut widths = vec![0.0; run.glyphs.len()];
+        run.font.get_widths(&run.glyphs, &mut widths);
+        for (p, w) in run.positions.iter().zip(&widths) {
+            fit.glyphs += 1;
+            if pos_tan(&contours, t.origin[0] + p.x + w / 2.0).is_some() {
+                fit.placed += 1;
+                // Runs of one line share its baseline within a fraction of
+                // a unit (a fallback face's run can sit a little off it).
+                if !baselines.iter().any(|b| (b - p.y).abs() < 0.5) {
+                    baselines.push(p.y);
+                }
+            }
+        }
+    }
+    fit.lines_drawn = baselines.len();
+    Some(fit)
+}
+
 #[derive(Default)]
 struct Layout {
     runs: Vec<GlyphRun>,
@@ -194,7 +296,7 @@ struct Layout {
 }
 
 fn layout(t: &TextItem) -> Layout {
-    let Some(mut paragraph) = paragraph(t) else {
+    let Some(mut paragraph) = paragraph(t, None) else {
         return Layout::default();
     };
     let anchor = match t.align {
@@ -484,13 +586,7 @@ pub(crate) struct PlacedRun {
 /// its advance midpoint reaches and rotated to the tangent there; glyphs
 /// whose midpoint is off the path are dropped.
 pub(crate) fn on_path(runs: &[GlyphRun], path: &SkPath, origin: [f32; 2]) -> Vec<PlacedRun> {
-    let mut contours = Vec::new();
-    let mut length = 0.0;
-    for contour in ContourMeasureIter::new(path, false, None) {
-        let start = length;
-        length += contour.length();
-        contours.push((start, contour));
-    }
+    let contours = contours(path);
     let mut placed = Vec::new();
     for run in runs {
         let mut widths = vec![0.0; run.glyphs.len()];
@@ -529,6 +625,26 @@ pub(crate) fn on_path(runs: &[GlyphRun], path: &SkPath, origin: [f32; 2]) -> Vec
         }
     }
     placed
+}
+
+/// How finely curves are measured along: Skia flattens a curve to within
+/// 0.5 / this of a unit before measuring it, so 1/32 of a point here.
+/// At 1 a glyph on a curved page path landed up to 0.2 pt along it from
+/// where SVG's `<textPath>` puts it (#851), past the 0.1 pt text position
+/// tolerance.
+const PATH_MEASURE_RES_SCALE: f32 = 16.0;
+
+/// The contours of `path` with the distance each starts at, joined end to
+/// end (moves between subpaths add no length).
+fn contours(path: &SkPath) -> Vec<(f32, ContourMeasure)> {
+    let mut contours = Vec::new();
+    let mut length = 0.0;
+    for contour in ContourMeasureIter::new(path, false, PATH_MEASURE_RES_SCALE) {
+        let start = length;
+        length += contour.length();
+        contours.push((start, contour));
+    }
+    contours
 }
 
 /// The point and unit tangent at `distance` along the joined contours.
@@ -953,5 +1069,58 @@ mod tests {
             (xforms.last().unwrap().ty - 100.0).abs() < 1e-3,
             "continues on the second"
         );
+    }
+
+    #[test]
+    fn wrapped_lines_joined_set_the_same_lines_at_the_same_baselines() {
+        let t = item("Mediterranean Sea and the Adriatic Sea\n\nAegean");
+        let wrapped = wrap(&t, 150.0);
+        let texts: Vec<&str> = wrapped.iter().map(|l| l.text).collect();
+        assert!(wrapped.len() >= 4, "{texts:?}");
+        assert_eq!(texts.last(), Some(&"Aegean"));
+        assert!(texts.contains(&""), "the blank line is a line: {texts:?}");
+        assert!(
+            (wrapped.iter().filter(|l| !l.text.is_empty()))
+                .all(|l| measure(&item(l.text)).unwrap()[2] <= 150.0 + 1e-3),
+            "{texts:?}"
+        );
+        // Each line ends where the next starts, and the last at the end.
+        assert_eq!(wrapped.last().unwrap().end, t.text.len());
+        for pair in wrapped.windows(2) {
+            assert!(t.text[pair[0].end..].starts_with(pair[1].text));
+        }
+        let joined = item(&texts.join("\n"));
+        let set: Vec<f32> = lines(&joined).iter().map(|l| l.baseline).collect();
+        let want: Vec<f32> = wrapped.iter().map(|l| l.baseline).collect();
+        assert_eq!(set.len(), want.len());
+        for (a, b) in set.iter().zip(&want) {
+            assert!((a - b).abs() < 1e-3, "{set:?} {want:?}");
+        }
+        // No width, or an unusable one, never wraps.
+        assert_eq!(wrap(&t, f32::INFINITY).len(), 3);
+        assert_eq!(wrap(&t, f32::NAN).len(), 3);
+        assert!(wrap(&item(""), 100.0).is_empty());
+    }
+
+    #[test]
+    fn path_fit_counts_the_glyphs_and_lines_on_the_path() {
+        let mut t = item(SEA);
+        assert_eq!(path_fit(&t), None, "straight text has no path");
+        t.path = Some(Path::polyline(&[[0.0, 50.0], [1000.0, 50.0]]));
+        let n = SEA.chars().count();
+        assert_eq!(
+            path_fit(&t),
+            Some(PathFit {
+                glyphs: n,
+                placed: n,
+                lines_drawn: 1
+            })
+        );
+        t.path = Some(Path::polyline(&[[0.0, 50.0], [40.0, 50.0]]));
+        let short = path_fit(&t).unwrap();
+        assert!(short.placed > 0 && short.placed < n, "{short:?}");
+        t.text = format!("{SEA}\nSea");
+        t.path = Some(Path::polyline(&[[0.0, 50.0], [1000.0, 50.0]]));
+        assert_eq!(path_fit(&t).unwrap().lines_drawn, 2);
     }
 }

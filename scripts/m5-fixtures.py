@@ -121,6 +121,23 @@ PLACES_CODEPOINTS = [
     0x69CD, 0x30F6, 0x5CB3,
 ]
 PLACES_TEXT = "".join(map(chr, PLACES_CODEPOINTS))
+# Area and path text (#851): a page of an arc, a curved title on it, a
+# wrapped two-paragraph box, an overset box and a right-to-left line.
+FRAMES_PAGE_ID = "0b5e1f0c-4a2d-4c6e-9f3a-5d1b2c3a4a08"
+ARC_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e65"
+CURVED_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e66"
+WRAPPED_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e67"
+OVERSET_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e68"
+RTL_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e69"
+WRAPPED_TEXT = ("Larkspur Range is a long ridge of granite peaks above the valley. Its passes "
+                "are high and its lakes stay cold into summer.\n\nThe second paragraph wraps "
+                "as well, on the words, inside the box's inset.")
+OVERSET_TEXT = ("This box is one line high, so most of this sentence does not fit: it is "
+                "overset, kept in full and not drawn.")
+# Hebrew "Larkspur ridge" in logical order, as literals: right to left when
+# set, the system's Hebrew face (SF Hebrew, Arial Hebrew) by fallback.
+RTL_CODEPOINTS = [0x5E8, 0x5DB, 0x5E1, 0x20, 0x5D3, 0x5DC, 0x5E4, 0x5D9, 0x5E0, 0x5D9, 0x5D5, 0x5DD]
+RTL_TEXT = "".join(map(chr, RTL_CODEPOINTS))
 NATURAL_EARTH_COUNTRIES = "ne_110m_admin_0_countries.geojson"
 NATURAL_EARTH_COUNTRIES_SHA256 = "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
 
@@ -290,6 +307,40 @@ def text_a4():
     return dumps(page(TEXT_PAGE_ID, "Text", A4_MM, items))
 
 
+def framed_text_art(art_id, name, at_pt, content, family, size_pt, align, frame):
+    """An ArtNode of kind text (#851) with a frame, placed by its transform."""
+    node = text_art(art_id, name, (0, 0), content, family, size_pt, align, "#1a2b3c")
+    node["transform"] = [1.0, 0.0, 0.0, 1.0, at_pt[0], at_pt[1]]
+    node["kind"]["frame"] = frame
+    return node
+
+
+def area(w, h, inset, valign):
+    return {"type": "area", "w": w, "h": h, "inset": inset, "valign": valign}
+
+
+def text_frames_a4():
+    """An A4 page with area and path text (#851): an open arc path, a title
+    set along it, a wrapped two-paragraph box, an overset one-line box and a
+    right-to-left Hebrew line in a box."""
+    arc = [{"closed": False, "nodes": [
+        path_node(1, (0.0, 120.0), out_handle=(150.0, 0.0)),
+        path_node(2, (420.0, 120.0), in_handle=(270.0, 0.0)),
+    ]}]
+    items = [
+        path_art(ARC_ART_ID, "Arc", (85.0, 120.0), arc, "nonzero", None, "#888888"),
+        framed_text_art(CURVED_ART_ID, "Curved title", (0.0, 0.0), TITLE_TEXT, "Georgia", 36.0,
+                        "center", {"type": "on_path", "path": ARC_ART_ID, "offset": 220.0}),
+        framed_text_art(WRAPPED_ART_ID, "Wrapped", (85.0, 300.0), WRAPPED_TEXT, "Helvetica",
+                        12.0, "left", area(220.0, 200.0, 6.0, "top")),
+        framed_text_art(OVERSET_ART_ID, "Overset", (330.0, 300.0), OVERSET_TEXT, "Helvetica",
+                        12.0, "left", area(180.0, 24.0, 4.0, "top")),
+        framed_text_art(RTL_ART_ID, "Hebrew", (330.0, 360.0), RTL_TEXT, "Arial Hebrew", 18.0,
+                        "right", area(180.0, 40.0, 4.0, "center")),
+    ]
+    return dumps(page(FRAMES_PAGE_ID, "Text frames", A4_MM, items))
+
+
 def blank_a4():
     return dumps(page(BLANK_A4_PAGE_ID, "A4", A4_MM))
 
@@ -372,6 +423,7 @@ def outputs():
         "pages/malformed-truncated.json": malformed_truncated(),
         "pages/paths-a4.json": paths_a4(),
         "pages/text-a4.json": text_a4(),
+        "pages/text-frames-a4.json": text_frames_a4(),
     }
     return dict(sorted(files.items()))
 
@@ -538,6 +590,47 @@ SPEC = {
                                 0x39F, 0x313, 0x301, 0x3BB, 0x3C5, 0x3BC, 0x3C0, 0x3BF, 0x3C2,
                                 0x0A, 0x69CD, 0x30F6, 0x5CB3],
                  "anchor_pt": [297.6377952755906, 340.15748031496065]},
+            ],
+            "tolerance": "text_position",
+        },
+    },
+    "page.text-frames-a4": {
+        "path": "pages/text-frames-a4.json",
+        "kind": "page",
+        "recipe": "text_frames_a4(): an A4 page with area and path text (#851): an open cubic "
+                  "arc path at (85, 120) pt; the title 'Larkspur Range' in Georgia 36 pt set "
+                  "centred 220 pt along it; a two-paragraph Helvetica 12 pt box 220 x 200 pt "
+                  "(inset 6) that wraps; a one-line-high 180 x 24 pt box whose sentence is "
+                  "overset; and a right-to-left Hebrew line, right-aligned and vertically "
+                  "centred in a 180 x 40 pt box",
+        "sha256": "d25438c8b39c2aa8a495f51e1729321696e6e7049f253eb9ea820326215c795f",
+        "inputs": [],
+        "expected": {
+            "outcome": "loads",
+            "size_mm": [210, 297],
+            "size_pt": [595.2755905511812, 841.8897637795277],
+            "margins_pt": [0.0, 0.0, 0.0, 0.0],
+            "bleed_pt": 0.0,
+            "item_count": 5,
+            # The frames as literals; overset is a layout result, which the
+            # Rust tests check against the shaper (it is never stored).
+            "items": [
+                {"name": "Arc", "kind": "path", "closed": [False], "node_count": 2,
+                 "bounds_pt": [85.0, 150.0, 505.0, 240.0]},
+                {"name": "Curved title", "kind": "text", "family": "Georgia", "size_pt": 36.0,
+                 "align": "center", "lines": 1, "frame": "on_path", "on_path": "Arc",
+                 "offset": 220.0, "codepoints": [ord(c) for c in TITLE_TEXT],
+                 "anchor_pt": [0.0, 0.0], "overset": False},
+                {"name": "Wrapped", "kind": "text", "family": "Helvetica", "size_pt": 12.0,
+                 "align": "left", "lines": 3, "frame": "area", "box_pt": [220.0, 200.0],
+                 "inset": 6.0, "valign": "top", "anchor_pt": [85.0, 300.0], "overset": False},
+                {"name": "Overset", "kind": "text", "family": "Helvetica", "size_pt": 12.0,
+                 "align": "left", "lines": 1, "frame": "area", "box_pt": [180.0, 24.0],
+                 "inset": 4.0, "valign": "top", "anchor_pt": [330.0, 300.0], "overset": True},
+                {"name": "Hebrew", "kind": "text", "family": "Arial Hebrew", "size_pt": 18.0,
+                 "align": "right", "lines": 1, "frame": "area", "box_pt": [180.0, 40.0],
+                 "inset": 4.0, "valign": "center", "codepoints": RTL_CODEPOINTS,
+                 "anchor_pt": [330.0, 360.0], "overset": False},
             ],
             "tolerance": "text_position",
         },
@@ -796,11 +889,31 @@ def check_path_item(name, item, want):
     require(close(got, want["bounds_pt"]), name, f"bounds {got}")
 
 
+def check_text_frame(name, item, want, by_name):
+    """A text's frame (#851) against SPEC: absent for point text."""
+    frame = item["kind"].get("frame")
+    if "frame" not in want:
+        require(frame is None, name, "point text writes no frame")
+        return
+    require(frame is not None and frame["type"] == want["frame"], name, "frame type")
+    if want["frame"] == "area":
+        require([frame["w"], frame["h"]] == want["box_pt"], name, f"box {frame}")
+        require(frame["inset"] == want["inset"] and frame["valign"] == want["valign"], name,
+                "inset and valign")
+        require(2 * frame["inset"] < min(frame["w"], frame["h"]), name, "the inset leaves room")
+    else:
+        target = by_name[want["on_path"]]
+        require(frame["path"] == target["id"] and target["kind"]["type"] == "path", name,
+                "the path is a path on the page")
+        require(frame["offset"] == want["offset"], name, "offset")
+
+
 def check_text_item(name, item, want):
     kind = item["kind"]
     require(kind["type"] == want["kind"], name, "kind")
-    require([ord(c) for c in kind["content"]] == want["codepoints"], name,
-            "content code points (never normalized)")
+    if "codepoints" in want:
+        require([ord(c) for c in kind["content"]] == want["codepoints"], name,
+                "content code points (never normalized)")
     require(kind["content"].count("\n") + 1 == want["lines"], name, "line count")
     font = kind["font"]
     require((font["family"], font["size_pt"]) == (want["family"], want["size_pt"]), name, "font")
@@ -828,9 +941,12 @@ def check_page(name, data, expected):
         require(doc["margins_pt"] == expected["margins_pt"], name, "margins")
         require(doc["bleed_pt"] == expected["bleed_pt"], name, "bleed")
         require(len(doc["items"]) == expected["item_count"], name, "item count")
+        by_name = {item["name"]: item for item in doc["items"]}
         for item, want in zip(doc["items"], expected.get("items", [])):
             check = check_text_item if want["kind"] == "text" else check_path_item
             check(f"{name} {want['name']}", item, want)
+            if want["kind"] == "text":
+                check_text_frame(f"{name} {want['name']}", item, want, by_name)
         return
     defect = expected["defect"]
     if defect == "non_positive_size":
