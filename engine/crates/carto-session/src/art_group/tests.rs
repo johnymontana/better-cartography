@@ -335,3 +335,67 @@ fn a_path_text_follows_its_path_into_and_out_of_groups() {
     assert!((shifted[0] - bounds[0] - 30.0).abs() < 1e-6, "{shifted:?}");
     let _ = (solo, ids);
 }
+
+#[test]
+fn appearance_slots_go_on_the_items_in_a_group_and_a_tagged_one_still_refuses_pdf() {
+    use carto_core::color::ColorValue;
+
+    use crate::{SlotKindName, SlotPatch, SlotSpec};
+
+    let (mut s, page, ids) = session();
+    let gid = s.art_group(&ids[..2], None).unwrap().node.id.to_string();
+    // A group takes no appearance slot of its own (#866): nothing changes.
+    let revision = s.revision();
+    let error = s
+        .art_appearance_add(&gid, SlotSpec::new(SlotKindName::Fill, Color::BLACK.into()))
+        .unwrap_err();
+    assert!(
+        matches!(&error, SessionError::Validation(p) if p[0].message.contains("a group has no fill")),
+        "{error:?}"
+    );
+    assert_eq!(s.revision(), revision);
+    // An item in the group takes a CMYK stroke slot; disabled, it draws
+    // nothing and the PDF is written; enabled, the PDF is refused.
+    let slot = s
+        .art_appearance_add(
+            &ids[0],
+            SlotSpec {
+                width_pt: Some(2.0),
+                enabled: Some(false),
+                ..SlotSpec::new(
+                    SlotKindName::Stroke,
+                    ColorValue::cmyk(100.0, 72.0, 0.0, 6.0).into(),
+                )
+            },
+        )
+        .unwrap();
+    let pdf = |s: &Session| {
+        let dir = tempfile::tempdir().unwrap();
+        let options = PageExportOptions {
+            format: PageExportFormat::Pdf,
+            ..PageExportOptions::default()
+        };
+        s.export_page(
+            &page,
+            &dir.path().join("p.pdf"),
+            &options,
+            JobRequest::default(),
+            &mut |_| true,
+        )
+        .map(|_| ())
+    };
+    pdf(&s).unwrap();
+    s.art_appearance_set(
+        &ids[0],
+        &slot.id.to_string(),
+        SlotPatch {
+            enabled: Some(true),
+            ..SlotPatch::default()
+        },
+    )
+    .unwrap();
+    match pdf(&s) {
+        Err(SessionError::Validation(p)) => assert_eq!(p[0].path, "/format"),
+        other => panic!("{other:?}"),
+    }
+}
