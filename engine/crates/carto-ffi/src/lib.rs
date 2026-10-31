@@ -3630,6 +3630,8 @@ mod art_group;
 
 // Clipping groups of page artwork, as JSON text (#879).
 mod art_clip;
+// The document's colour profiles: inspect, assign and convert, as JSON text (#860).
+mod color_profile;
 
 // Attribution blocks on pages, as JSON text (#884).
 mod page_attribution;
