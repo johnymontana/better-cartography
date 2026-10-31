@@ -105,6 +105,9 @@ pub struct PageExportOptions {
     /// (`Px` is refused: a CSS pixel is not a physical size). The
     /// `viewBox` is in points either way.
     pub svg_unit: SvgUnit,
+    /// PDF: embed the text's fonts, outline every glyph, or refuse text
+    /// not set as asked (#862). A PNG or an SVG ignores it.
+    pub fonts: carto_render::pdf::FontPolicy,
 }
 
 impl Default for PageExportOptions {
@@ -114,6 +117,7 @@ impl Default for PageExportOptions {
             dpi: 150.0,
             include_bleed: false,
             svg_unit: SvgUnit::Mm,
+            fonts: carto_render::pdf::FontPolicy::Embed,
         }
     }
 }
@@ -226,7 +230,7 @@ impl Session {
         let mut pdf_layers = carto_render::pdf::PdfPageLayers::default();
         if options.format == PageExportFormat::Pdf {
             pdf::refuse_tagged(page)?;
-            pdf::refuse_unsupported(&dl)?;
+            pdf::refuse_unsupported(&dl, options.fonts)?;
             pdf_layers = pdf::page_layers(page);
         }
         self.last_warnings.replace(dl.warnings.clone());

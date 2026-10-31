@@ -64,6 +64,7 @@ mod eval;
 mod export;
 #[cfg(test)]
 pub(crate) mod fake;
+mod fonts;
 mod host;
 mod label;
 mod layer;
@@ -580,6 +581,7 @@ pub fn manifest() -> &'static [Capability] {
             art_group::ROWS,
             art_frame_override::ROWS,
             art_clip::ROWS,
+            fonts::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

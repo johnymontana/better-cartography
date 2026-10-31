@@ -12,8 +12,8 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use carto_core::art::{PT_PER_IN, PT_PER_MM, PageSize};
 use carto_session::{
-    JobRequest, PageExportFormat, PageExportOptions, PagePatch, PageSpec, PageSummary, PagesExport,
-    PagesExportOptions, Session, Started, SvgUnit,
+    FontPolicy, JobRequest, PageExportFormat, PageExportOptions, PagePatch, PageSpec, PageSummary,
+    PagesExport, PagesExportOptions, Session, Started, SvgUnit,
 };
 use clap::{Subcommand, ValueEnum};
 
@@ -78,6 +78,7 @@ pub(crate) enum PageAction {
     /// viewBox is in points and whose width and height are in mm (or pt),
     /// or a one-page vector PDF in points with MediaBox, BleedBox and
     /// TrimBox whose text is in embedded subset fonts and can be copied,
+    /// or with `--fonts outline` filled glyph outlines and no font (#862),
     /// images at their own pixel size and one optional content layer per
     /// map frame layer (a font that forbids embedding, gradients and
     /// patterns are refused, naming the font or the slice that adds them).
@@ -112,6 +113,13 @@ pub(crate) enum PageAction {
         /// SVG: the unit of the file's width and height.
         #[arg(long, value_enum, default_value_t = SvgSizeUnit::Mm)]
         svg_unit: SvgSizeUnit,
+        /// PDF: what the text's fonts become (#862): `embed` subsets of
+        /// them (the default), `outline` every glyph as a filled path (no
+        /// font in the file; a font that forbids embedding exports), or
+        /// `refuse` text whose family is not installed or with characters
+        /// no font has.
+        #[arg(long, value_enum)]
+        fonts: Option<FontsPolicy>,
         /// The job's idempotency key (#497): a second export with the key
         /// writes nothing and prints the existing job.
         #[arg(long)]
@@ -120,6 +128,23 @@ pub(crate) enum PageAction {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// `page export --fonts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum FontsPolicy {
+    Embed,
+    Outline,
+    Refuse,
+}
+
+/// The engine's policy for `--fonts` (embed when absent).
+fn font_policy(fonts: Option<FontsPolicy>) -> FontPolicy {
+    match fonts {
+        None | Some(FontsPolicy::Embed) => FontPolicy::Embed,
+        Some(FontsPolicy::Outline) => FontPolicy::OutlineAll,
+        Some(FontsPolicy::Refuse) => FontPolicy::Refuse,
+    }
 }
 
 /// The unit of a page SVG's `width` and `height`.
@@ -413,6 +438,7 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
             dpi,
             bleed,
             svg_unit,
+            fonts,
             idempotency_key,
             json,
         } => {
@@ -421,6 +447,9 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
             };
             if format != PageExportFormat::Png && dpi.is_some() {
                 bail!("--dpi applies to a PNG; an SVG or a PDF has its physical size without one");
+            }
+            if format != PageExportFormat::Pdf && fonts.is_some() {
+                bail!("--fonts applies to a PDF; a PNG or an SVG draws the glyphs");
             }
             if let Some(pages) = pages {
                 if format != PageExportFormat::Pdf {
@@ -443,6 +472,7 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
                         &out,
                         &PagesExportOptions {
                             include_bleed: bleed,
+                            fonts: font_policy(fonts),
                         },
                         request,
                         &mut |_| true,
@@ -467,6 +497,7 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
                     SvgSizeUnit::Mm => SvgUnit::Mm,
                     SvgSizeUnit::Pt => SvgUnit::Pt,
                 },
+                fonts: font_policy(fonts),
             };
             let request = JobRequest {
                 idempotency_key,

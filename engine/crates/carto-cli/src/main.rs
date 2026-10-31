@@ -33,6 +33,7 @@ mod catalog_recipe;
 mod changeset;
 mod color;
 mod eval;
+mod fonts;
 mod jobs;
 mod label_tidy;
 mod page;
@@ -339,6 +340,13 @@ enum Command {
     Color {
         #[command(subcommand)]
         action: color::ColorAction,
+    },
+    /// Fonts (#862): `carto fonts report` (what a package's text asks for
+    /// and is set in: substituted families, fallback runs, missing glyphs)
+    /// and `carto fonts replace` (one family set in another).
+    Fonts {
+        #[command(subcommand)]
+        action: fonts::FontsAction,
     },
 }
 
@@ -2329,6 +2337,7 @@ fn main() -> Result<()> {
         Command::Page { action } => page::run(action, events)?,
         Command::Art { action } => art::run(action, events)?,
         Command::Color { action } => color::run(action, events)?,
+        Command::Fonts { action } => fonts::run(action, events)?,
     }
     Ok(())
 }

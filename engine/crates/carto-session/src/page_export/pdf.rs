@@ -7,27 +7,32 @@ use std::path::Path;
 use carto_core::art::{ArtKind, Page};
 use carto_core::display_list::DisplayList;
 use carto_render::pdf::{
-    PdfError, PdfFrame, PdfOptions, PdfPage, PdfPageLayers, check, write_pdf_document,
+    FontPolicy, PdfError, PdfFrame, PdfOptions, PdfPage, PdfPageLayers, check_with,
+    write_pdf_document,
 };
 
 use super::PageExportJob;
 use crate::{ExportProgress, SessionError, ValidationProblem};
 
-/// Refuse a page the PDF writer cannot write, before any job or file: a
-/// validation problem at `/format`, code `unsupported` naming the slice
-/// that adds what it cannot encode yet ("gradients and patterns in PDF
-/// arrive with #875"), or code `font_not_embeddable` naming a font whose licence forbids
-/// embedding (outlining arrives with #862) or whose glyphs are colour
-/// images, such as emoji (#857). Shapes the page's text to find its fonts.
-pub(super) fn refuse_unsupported(dl: &DisplayList) -> Result<(), SessionError> {
-    let (code, message) = match check(dl) {
+/// Refuse a page the PDF writer cannot write under the font policy
+/// `fonts`, before any job or file: a validation problem at `/format`,
+/// code `unsupported` naming the slice that adds what it cannot encode yet
+/// ("gradients and patterns in PDF arrive with #875"), or code
+/// `font_not_embeddable` naming a font whose licence forbids embedding
+/// (unless the text is outlined, #862) or whose glyphs are colour images,
+/// such as emoji (#857); or under [`FontPolicy::Refuse`] a problem at
+/// `/fonts`, code `font_substituted` or `missing_glyphs`, naming the text
+/// not set as asked (#862). Shapes the page's text to find its fonts.
+pub(super) fn refuse_unsupported(dl: &DisplayList, fonts: FontPolicy) -> Result<(), SessionError> {
+    let (path, code, message) = match check_with(dl, fonts) {
         Ok(()) => return Ok(()),
-        Err(PdfError::Unsupported(u)) => ("unsupported", u.message()),
-        Err(PdfError::Font(refusal)) => ("font_not_embeddable", refusal.message()),
-        Err(e) => ("unsupported", e.to_string()),
+        Err(PdfError::Unsupported(u)) => ("/format", "unsupported", u.message()),
+        Err(PdfError::Font(refusal)) => ("/format", "font_not_embeddable", refusal.message()),
+        Err(PdfError::FontPolicy(issue)) => ("/fonts", issue.code(), issue.message()),
+        Err(e) => ("/format", "unsupported", e.to_string()),
     };
     Err(SessionError::Validation(vec![ValidationProblem {
-        path: "/format".into(),
+        path: path.into(),
         code: code.into(),
         message,
     }]))
@@ -94,16 +99,18 @@ pub(super) fn pdf_page(size_pt: [f64; 2], bleed_pt: f64, include_bleed: bool) ->
     }
 }
 
-/// `pages` written as one PDF into `file`: two steps, the document and the
-/// file.
+/// `pages` written as one PDF into `file`, their text's fonts as `fonts`
+/// says (#862): two steps, the document and the file.
 pub(super) fn write_pdf_file(
     file: &Path,
     pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
     title: Option<String>,
+    fonts: FontPolicy,
     step: &mut dyn FnMut(ExportProgress) -> bool,
 ) -> Result<(), SessionError> {
     let options = PdfOptions {
         title,
+        fonts,
         ..PdfOptions::default()
     };
     let bytes = write_pdf_document(pages, &options).map_err(carto_render::RenderError::from)?;
@@ -138,6 +145,7 @@ impl PageExportJob {
             file,
             &[(&self.dl, page, self.pdf_layers.clone())],
             (!self.page_name.is_empty()).then(|| self.page_name.clone()),
+            self.options.fonts,
             step,
         )
     }

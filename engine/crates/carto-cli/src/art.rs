@@ -207,6 +207,18 @@ pub(crate) enum ArtAction {
         #[command(subcommand)]
         action: crate::art_clip::ClipAction,
     },
+    /// Outline texts (#862), as one undo step: each becomes one compound
+    /// path of its glyphs directly above it, with its position and fill,
+    /// and the text is hidden and kept. Prints
+    /// `outlined <text id> as <path id> (<n> subpaths, <m> nodes); the text is hidden`.
+    Outline {
+        package: PathBuf,
+        #[arg(required = true)]
+        art_ids: Vec<String>,
+        /// Print the `TextOutlines` JSON instead.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -512,6 +524,11 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             }
         }
         ArtAction::Clip { action } => return crate::art_clip::run(action, events),
+        ArtAction::Outline {
+            package,
+            art_ids,
+            json,
+        } => return crate::fonts::outline(package, art_ids, json, events),
         ArtAction::Add {
             package,
             kind:

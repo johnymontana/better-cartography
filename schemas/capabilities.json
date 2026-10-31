@@ -2287,6 +2287,44 @@
       }
     },
     {
+      "id": "art.font_report.get",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "The fonts of the document's drawn text (visible, filled text on every page), one entry per requested font (family, weight, italic), worst first: its status (substituted: the family is not installed and the text is set in another; missing_glyphs: characters no installed font has, which print as placeholder boxes; fallback: the family is installed and characters it lacks are set in another installed face, which is not a substitution; ok), the faces its glyphs are set in (family, PostScript name, role, the characters each sets, whether a PDF can embed it), the text nodes using it and the missing characters. Lists are capped (16 nodes, 8 faces a font, fonts past about 7 KB of JSON) and say how many were left out.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/FontReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#862",
+      "tests": [
+        "font_rows_match_session_and_one_history_step",
+        "font_rows_refuse_bad_requests_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.font_report"
+        ],
+        "ffi": [
+          "Engine.fonts_report"
+        ],
+        "cli": [
+          "fonts report"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.frame.add",
       "version": 1,
       "domain": "art",
@@ -3747,6 +3785,73 @@
       }
     },
     {
+      "id": "art.text.set_family",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Replace a font family: every unlocked text set in from_family (on one page, or every page) is set in to_family, as one undo step; locked texts are left as they are and listed (never refused). The changed and the locked texts are each listed up to 32, with how many more. With preview true nothing changes: the result lists the texts that would change and whether the new family would be substituted (not installed), at the same revision. Unchanged when no text is in from_family.",
+      "arguments": [
+        {
+          "name": "from_family",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The family to replace, as the texts ask for it (case and surrounding spaces ignored), e.g. from art.font_report.get."
+        },
+        {
+          "name": "to_family",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The family to set instead, as the system names it (1–256 bytes); kept even when it is not installed, which the result reports."
+        },
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Only this page's texts (a UUID, as page.tree.list reports it); every page when omitted."
+        },
+        {
+          "name": "preview",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Report what would change and commit nothing; false by default."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/FontReplacement"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#862",
+      "tests": [
+        "font_rows_match_session_and_one_history_step",
+        "font_rows_refuse_bad_requests_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.replace_font"
+        ],
+        "ffi": [
+          "Engine.art_text_replace_font"
+        ],
+        "cli": [
+          "fonts replace"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.text.set_frame",
       "version": 1,
       "domain": "art",
@@ -3842,6 +3947,56 @@
         ],
         "cli": [
           "art get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.text_outline.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Outline text: each text becomes one compound path of its glyph outlines (non-zero fill rule, what it draws: an area text's overset lines and a path text's glyphs off its path are left out) with its transform and fill, placed directly above it, and the text is hidden and kept, all as one undo step. One compound path per text, not a group of glyph paths (art.tree.group groups outlines); a text inside a group is outlined in that group. Refused, changing nothing, for a node that is not text, a locked or hidden text, a text with no fill or no glyph with an outline, and a text of more than 100000 path nodes.",
+      "arguments": [
+        {
+          "name": "art_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The texts' ids (UUIDs), as art.tree.list reports them; a repeated id counts once."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/TextOutlines"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#862",
+      "tests": [
+        "font_rows_match_session_and_one_history_step",
+        "font_rows_refuse_bad_requests_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.outline_text"
+        ],
+        "ffi": [
+          "Engine.art_text_outline"
+        ],
+        "cli": [
+          "art outline"
         ],
         "native": []
       }
@@ -8429,7 +8584,7 @@
       "version": 1,
       "domain": "export",
       "kind": "job",
-      "summary": "Export one page (its artwork, bottom first; hidden items left out) to PNG, SVG or PDF at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI; a PDF is one page in points with MediaBox/BleedBox the exported box and TrimBox the trim box, DeviceRGB, transparency groups for opacity, blend and clips; text is set from the shaped glyphs in embedded subset fonts with a ToUnicode map, so it can be searched and copied, a halo as stroked outlines (#857); images (raster layers, a map frame's terrain rendered at 300 dpi) are image XObjects at their own pixel size with their alpha as a soft mask, and each layer a map frame draws is an optional content group named \"<frame> / <layer>\", on by default (#863); a font whose licence forbids embedding (naming #862) or whose glyphs are colour images, such as emoji, is refused naming it (code font_not_embeddable), and gradients and patterns naming #875 (code unsupported), each a validation problem at /format with nothing written. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target. The result's warnings name what was drawn other than as asked, such as a text font that is not installed and was set in the fallback face.",
+      "summary": "Export one page (its artwork, bottom first; hidden items left out) to PNG, SVG or PDF at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI; a PDF is one page in points with MediaBox/BleedBox the exported box and TrimBox the trim box, DeviceRGB, transparency groups for opacity, blend and clips; text is set from the shaped glyphs in embedded subset fonts with a ToUnicode map, so it can be searched and copied, a halo as stroked outlines (#857); images (raster layers, a map frame's terrain rendered at 300 dpi) are image XObjects at their own pixel size with their alpha as a soft mask, and each layer a map frame draws is an optional content group named \"<frame> / <layer>\", on by default (#863); a font whose licence forbids embedding (unless fonts is outline_all, #862) or whose glyphs are colour images, such as emoji, is refused naming it (code font_not_embeddable), and gradients and patterns naming #875 (code unsupported), each a validation problem at /format with nothing written. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target. The result's warnings name what was drawn other than as asked, such as a text font that is not installed and was set in the fallback face.",
       "arguments": [
         {
           "name": "page_id",
@@ -8481,6 +8636,18 @@
           "unit": "none",
           "required": false,
           "doc": "SVG: the unit of the file's width and height attributes (mm by default); the viewBox is in points either way."
+        },
+        {
+          "name": "fonts",
+          "type": "enum",
+          "values": [
+            "embed",
+            "outline_all",
+            "refuse"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "PDF (#862): embed subsets of the text's fonts (the default); outline_all, every glyph a filled outline and no font in the file, so a font whose licence forbids embedding exports; or refuse, which refuses (at /fonts, code font_substituted or missing_glyphs) text whose family is not installed or with characters no installed font has, before anything is written. A PNG or an SVG takes only embed (it draws the glyphs)."
         }
       ],
       "result": {
@@ -8507,7 +8674,8 @@
         "the_pdf_matches_the_png_export_and_has_its_boxes",
         "a_page_with_text_exports_to_pdf_with_selectable_text_in_embedded_subset_fonts",
         "a_page_with_a_raster_layer_exports_to_pdf_with_its_image_and_layers",
-        "a_font_that_forbids_embedding_refuses_pdf_naming_it"
+        "a_font_that_forbids_embedding_refuses_pdf_naming_it",
+        "the_font_policy_outlines_or_refuses_the_substitution_fixture"
       ],
       "bindings": {
         "session": [
@@ -8529,7 +8697,7 @@
       "version": 1,
       "domain": "export",
       "kind": "job",
-      "summary": "Export several pages, or all of them, into one PDF, in the order given: each page at its own size in points with its own MediaBox and BleedBox (the exported box) and TrimBox (the trim box), so an A2 and an A4 page share a file; drawn as export.page.run draws a PDF page (vector paths, embedded subset fonts, transparency groups). Images (raster layers, a map frame's terrain rendered at 300 dpi, or the highest resolution within 16,777,216 pixels for a larger frame) are image XObjects at their own pixel size with their alpha as a soft mask. Each layer a visible map frame draws is an optional content group named \"<frame> / <layer>\", its labels in it, on by default; hidden layers are not drawn and have none, and the Layers panel nests each frame's layers under its name. The result lists each page's size and its layers. What the PDF cannot encode on any page is refused before any job or file, naming the page: gradients and patterns naming #875 (code unsupported), a font that forbids embedding or a colour font (code font_not_embeddable), CMYK or spot colours (code unsupported), each at /format. Runs as an export.pages.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target; an empty list or a page listed twice is range at /page_ids.",
+      "summary": "Export several pages, or all of them, into one PDF, in the order given: each page at its own size in points with its own MediaBox and BleedBox (the exported box) and TrimBox (the trim box), so an A2 and an A4 page share a file; drawn as export.page.run draws a PDF page (vector paths, embedded subset fonts, transparency groups). Images (raster layers, a map frame's terrain rendered at 300 dpi, or the highest resolution within 16,777,216 pixels for a larger frame) are image XObjects at their own pixel size with their alpha as a soft mask. Each layer a visible map frame draws is an optional content group named \"<frame> / <layer>\", its labels in it, on by default; hidden layers are not drawn and have none, and the Layers panel nests each frame's layers under its name. The result lists each page's size and its layers. What the PDF cannot encode on any page is refused before any job or file, naming the page: gradients and patterns naming #875 (code unsupported), a font that forbids embedding (unless fonts is outline_all, #862) or a colour font (code font_not_embeddable), CMYK or spot colours (code unsupported), each at /format; under fonts refuse, text not set as asked at /fonts (#862). Runs as an export.pages.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target; an empty list or a page listed twice is range at /page_ids.",
       "arguments": [
         {
           "name": "path",
@@ -8554,6 +8722,18 @@
           "unit": "none",
           "required": false,
           "doc": "Export each page's media box (its trim box grown by its bleed on every side); false by default."
+        },
+        {
+          "name": "fonts",
+          "type": "enum",
+          "values": [
+            "embed",
+            "outline_all",
+            "refuse"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Every page's text (#862), as export.page.run's fonts: embed subsets of its fonts (the default); outline_all, every glyph a filled outline and no font in the file; or refuse text whose family is not installed or with characters no installed font has (at /fonts, code font_substituted or missing_glyphs, naming the page), before anything is written."
         }
       ],
       "result": {
@@ -8576,7 +8756,8 @@
         "export_pages_run_refuses_missing_pages_and_bad_arguments",
         "pages_export_one_pdf_with_each_page_its_size_and_frame_layers",
         "the_two_page_fixture_exports_one_pdf_with_its_layers_and_terrain",
-        "a_refused_page_names_itself_and_cancel_leaves_no_file"
+        "a_refused_page_names_itself_and_cancel_leaves_no_file",
+        "several_pages_follow_the_font_policy"
       ],
       "bindings": {
         "session": [
