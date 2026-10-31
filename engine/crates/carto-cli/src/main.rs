@@ -36,6 +36,7 @@ mod eval;
 mod jobs;
 mod label_tidy;
 mod page;
+mod page_attribution;
 mod proposal;
 mod terrain;
 

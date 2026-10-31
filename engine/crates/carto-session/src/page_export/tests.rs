@@ -1312,3 +1312,73 @@ fn a_font_that_forbids_embedding_refuses_pdf_naming_it() {
     export(&s, &page, &path, &png(PageExportFormat::Pdf, 150.0));
     assert!(path.exists());
 }
+
+/// #884's second acceptance: an attribution block's credits are real text
+/// in the page's SVG (a `<text>` element holding each credit) and in its
+/// PDF (`pdftotext` prints them), through the one text pipeline. The PDF
+/// half skips without poppler/qpdf.
+#[test]
+fn an_attribution_block_exports_its_credits_as_svg_and_pdf_text() {
+    use crate::AttributionSpec;
+    use crate::art::attribution_tests::{catalog_layer, session, spec};
+    const OVERTURE_OSM: &str = "© OpenStreetMap contributors, Overture Maps Foundation";
+    const NATURAL_EARTH: &str = "Made with Natural Earth";
+
+    let (mut s, data, page, _) = session();
+    catalog_layer(&mut s, data.path(), "Roads", "overture.transportation");
+    catalog_layer(
+        &mut s,
+        data.path(),
+        "Countries",
+        "natural-earth.ne_110m_admin_0_countries",
+    );
+    s.add_attribution(
+        &page,
+        AttributionSpec {
+            prefix: Some("Sources: ".into()),
+            ..spec()
+        },
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+
+    let svg = dir.path().join("credits.svg");
+    export(&s, &page, &svg, &png(PageExportFormat::Svg, 150.0));
+    let text = std::fs::read_to_string(&svg).unwrap();
+    let doc = roxmltree::Document::parse(&text).unwrap();
+    let texts: Vec<String> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .map(|n| {
+            n.descendants()
+                .filter(|d| d.is_text())
+                .filter_map(|d| d.text())
+                .collect()
+        })
+        .collect();
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains(&format!("Sources: {OVERTURE_OSM}")) && t.contains(NATURAL_EARTH)),
+        "{texts:?}"
+    );
+
+    let test = "an_attribution_block_exports_its_credits_as_svg_and_pdf_text";
+    if !pdf_text_tools(test) {
+        return;
+    }
+    let pdf = dir.path().join("credits.pdf");
+    export(&s, &page, &pdf, &png(PageExportFormat::Pdf, 150.0));
+    qpdf_check(&pdf);
+    let printed = tool_stdout("pdftotext", &[pdf.as_os_str(), "-".as_ref()]);
+    let lines: Vec<&str> = printed
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    assert!(
+        lines.contains(&format!("Sources: {OVERTURE_OSM}").as_str()),
+        "{printed}"
+    );
+    assert!(lines.contains(&NATURAL_EARTH), "{printed}");
+}

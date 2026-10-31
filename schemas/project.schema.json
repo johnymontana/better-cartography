@@ -5023,6 +5023,63 @@
             "type",
             "children"
           ]
+        },
+        {
+          "description": "An attribution block ([`attribution`], #884): point text whose\ncontent is `prefix`, the credits of the sources `scope` shows joined\nby `separator`, then `suffix`, set in `text_style` at `anchor`.\n`credits` is what the session last regenerated, stored as it was.\nFilled with the node's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "scope": {
+              "$ref": "#/$defs/AttributionScope"
+            },
+            "text_style": {
+              "$ref": "#/$defs/AttributionTextStyle"
+            },
+            "anchor": {
+              "description": "`[x, y]` in the node's own space.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": [
+                0.0,
+                0.0
+              ]
+            },
+            "separator": {
+              "description": "A line break when absent: one credit a line.",
+              "type": "string",
+              "default": "\n"
+            },
+            "prefix": {
+              "type": "string",
+              "default": ""
+            },
+            "suffix": {
+              "type": "string",
+              "default": ""
+            },
+            "credits": {
+              "description": "The distinct credits, in the order the sources first draw.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": []
+            },
+            "type": {
+              "type": "string",
+              "const": "attribution"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "scope",
+            "text_style"
+          ]
         }
       ]
     },
@@ -5349,6 +5406,66 @@
         }
       },
       "additionalProperties": false
+    },
+    "AttributionScope": {
+      "description": "Whose sources an attribution block credits.",
+      "oneOf": [
+        {
+          "description": "The layers of every visible map frame on the block's page.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "page"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The layers of one map frame on the block's page.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "type": {
+              "type": "string",
+              "const": "frame"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "AttributionTextStyle": {
+      "description": "An attribution block's typography: what point text has but its content.",
+      "type": "object",
+      "properties": {
+        "font": {
+          "$ref": "#/$defs/FontSpec"
+        },
+        "align": {
+          "$ref": "#/$defs/TextAlign",
+          "default": "left"
+        },
+        "tracking_pt": {
+          "description": "Extra advance after each character, in points.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "font"
+      ]
     },
     "Swatch": {
       "description": "A named colour of the document. A paint applied from a `global` swatch\nstays linked to it: editing the swatch rewrites the paint. A spot\nswatch is always global.",

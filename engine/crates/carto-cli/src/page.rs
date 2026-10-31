@@ -120,6 +120,9 @@ pub(crate) enum PageAction {
         #[arg(long)]
         json: bool,
     },
+    /// Attribution blocks (#884): the credits of the sources on the page.
+    #[command(subcommand)]
+    Attribution(crate::page_attribution::AttributionAction),
 }
 
 /// The unit of a page SVG's `width` and `height`.
@@ -318,6 +321,7 @@ fn page_line(p: &PageSummary) -> String {
 
 pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
     match action {
+        PageAction::Attribution(action) => return crate::page_attribution::run(action, events),
         PageAction::Add {
             package,
             size,

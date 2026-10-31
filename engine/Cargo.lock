@@ -578,6 +578,7 @@ name = "carto-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "carto-catalog",
  "carto-core",
  "carto-data",
  "carto-session",

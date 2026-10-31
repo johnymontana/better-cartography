@@ -3630,3 +3630,6 @@ mod art_group;
 
 // Clipping groups of page artwork, as JSON text (#879).
 mod art_clip;
+
+// Attribution blocks on pages, as JSON text (#884).
+mod page_attribution;

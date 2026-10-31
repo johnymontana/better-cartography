@@ -59,6 +59,9 @@ mod model;
 mod offline;
 pub(crate) mod output;
 mod page;
+mod page_attribution;
+#[cfg(test)]
+mod page_attribution_tests;
 mod page_export;
 mod policy;
 mod proposal;
@@ -116,4 +119,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_group::HANDLERS,
     art_frame_override::HANDLERS,
     art_clip::HANDLERS,
+    page_attribution::HANDLERS,
 ];
