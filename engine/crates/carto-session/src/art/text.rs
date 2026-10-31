@@ -157,7 +157,8 @@ fn check_frame_target(frame: &TextFrame, items: &[ArtNode]) -> Result<(), Sessio
     let TextFrame::OnPath { path, .. } = frame else {
         return Ok(());
     };
-    match items.iter().find(|n| n.id == *path) {
+    // Anywhere in the page's tree, a group's children included (#855).
+    match carto_core::art::group::find_placed(items, *path).map(|(n, _)| n) {
         Some(ArtNode {
             kind: ArtKind::Path { .. },
             ..
@@ -203,7 +204,7 @@ impl Session {
                     .project
                     .pages
                     .iter()
-                    .flat_map(|p| &p.items)
+                    .flat_map(|p| carto_core::art::group::all_nodes(&p.items))
                     .filter(|n| matches!(n.kind, ArtKind::Text { .. }))
                     .count();
                 name_from(&spec.content, texts + 1)
@@ -245,7 +246,8 @@ impl Session {
     pub fn text_get(&self, art_id: &str) -> Result<TextRecord, SessionError> {
         let record = self.art_get(art_id)?;
         let items = self.items_of_page(record.page_id);
-        let Some(layout) = art_text::layout(&record.node, items) else {
+        let placed = self.at_page(record.node.id, &record.node);
+        let Some(layout) = art_text::layout(&placed, items) else {
             return Err(problem(
                 "/art_id",
                 "type",
@@ -281,7 +283,11 @@ impl Session {
         if next == *node {
             return Ok(false);
         }
-        check_shaped_reach(&next, self.page_items_of(id), "/font/size_pt")?;
+        check_shaped_reach(
+            &self.at_page(id, &next),
+            self.page_items_of(id),
+            "/font/size_pt",
+        )?;
         self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
         Ok(true)
     }
@@ -317,7 +323,7 @@ impl Session {
         if let Some(frame) = &patch.frame {
             check_frame_target(frame, items)?;
         }
-        check_shaped_reach(&next, items, "/frame")?;
+        check_shaped_reach(&self.at_page(id, &next), items, "/frame")?;
         self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
         Ok(true)
     }

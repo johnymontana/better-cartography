@@ -31,15 +31,21 @@
 //!   code. Overset lines stay in the content and are not drawn.
 //! - **Path** text is one [`TextItem`] whose [`TextItem::path`] is the path
 //!   artwork's outline, mapped into the text's own space (the text's
-//!   inverse transform after the path's transform), from `[offset, 0]`; the
+//!   inverse page transform after the path's page transform; either may be
+//!   inside a group, #855), from `[offset, 0]`; the
 //!   node's `align` says which end of the text is at the offset. A glyph
 //!   whose middle is off the path is not drawn (`crate::text::on_path`) and
 //!   makes the text overset. A path that is not on the page leaves the text
 //!   undrawn and overset; [`overset_warning`] says so.
 //!
+//! Every function here takes the text node at its page transform (a node
+//! inside a group placed through its groups, #855) and its page's top-level
+//! items, in whose tree the path is found.
+//!
 //! The text's colour does not change where it goes, so [`layout`] sets a
 //! black item and the page compiler one in the node's fill.
 
+use carto_core::art::group::find_placed;
 use carto_core::art::path::to_ir_path;
 use carto_core::art::text::text_item;
 use carto_core::art::transform::{compose, invert};
@@ -291,11 +297,13 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
         }
         TextFrame::OnPath { path, offset } => {
             let straight = item([*offset, 0.0]);
-            let target = items.iter().find_map(|n| match &n.kind {
+            // The path anywhere in the page's tree, at its page transform
+            // (#855); `node` is at its own page transform.
+            let target = find_placed(items, *path).and_then(|(n, t)| match &n.kind {
                 ArtKind::Path {
                     subpaths,
                     fill_rule,
-                } if n.id == *path => Some((n, subpaths, fill_rule)),
+                } => Some((t, subpaths, fill_rule)),
                 _ => None,
             });
             let into_text = invert(&node.transform);
@@ -314,7 +322,7 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
             };
             let outline = to_ir_path(subpaths, *fill_rule);
             let on_path = TextItem {
-                path: Some(map_path(&outline, &compose(&into_text, &target.transform))),
+                path: Some(map_path(&outline, &compose(&into_text, &target))),
                 ..straight
             };
             let fit = text::path_fit(&on_path).expect("a text on a path");

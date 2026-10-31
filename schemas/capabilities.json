@@ -2485,7 +2485,7 @@
       "version": 1,
       "domain": "art",
       "kind": "inspect",
-      "summary": "The visible, unlocked artwork of a page at a page point, topmost first, each with the part it hit: its stroke within tolerance_pt of the stroke's band on the page, else its fill (a text's fill is the box the label shaper sets its glyphs in). Tested through each node's inverse transform; returns stable artwork ids.",
+      "summary": "The visible, unlocked artwork of a page at a page point, topmost first, each with the part it hit: its stroke within tolerance_pt of the stroke's band on the page, else its fill (a text's fill is the box the label shaper sets its glyphs in). Tested through each node's inverse transform; returns stable artwork ids. A group is hit through its visible children and reported by its own id; within scopes the test to one group's children (isolation, #855), and include_locked reports locked nodes too.",
       "arguments": [
         {
           "name": "page_id",
@@ -2510,6 +2510,20 @@
           "unit": "points",
           "required": true,
           "doc": "How far outside a stroke's band still hits, in page points (at zoom z, a screen tolerance divided by z); finite, not negative."
+        },
+        {
+          "name": "within",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "A group's id on the page: test its children only and report their ids (#855); the page's top level when omitted."
+        },
+        {
+          "name": "include_locked",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Report locked nodes too (false when omitted), so a press on one can be refused with its reason."
         }
       ],
       "result": {
@@ -2532,10 +2546,12 @@
       ],
       "bindings": {
         "session": [
-          "Session.art_hit"
+          "Session.art_hit",
+          "Session.art_hit_scoped"
         ],
         "ffi": [
-          "Engine.art_hit"
+          "Engine.art_hit",
+          "Engine.art_hit_scoped"
         ],
         "cli": [
           "art hit"
@@ -3612,11 +3628,71 @@
       }
     },
     {
+      "id": "art.tree.group",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Put artwork nodes that share one parent (the top level of one page, or one group) into a new group with the identity transform, at the place of the topmost of them and keeping their order, as one undo step; returns the group's record. Nothing moves on the page. Refused, with nothing changed, when a node is missing, locked or in a locked group (the message names the locked node), the nodes do not share a parent, or groups would nest more than 64 deep.",
+      "arguments": [
+        {
+          "name": "art_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The nodes' ids, as art.tree.list reports them, all with one parent_id on one page; a repeated id counts once."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The group's name, 1–256 bytes of printable text; Group <n> when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#855",
+      "tests": [
+        "art_group_adapters_match_session_and_one_history_step",
+        "art_group_rows_refuse_bad_input_cycles_and_locks_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_group"
+        ],
+        "ffi": [
+          "Engine.art_group"
+        ],
+        "cli": [
+          "art group"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.groupSelection",
+          "MapWindowController.groupLayoutItems"
+        ]
+      }
+    },
+    {
       "id": "art.tree.list",
       "version": 1,
       "domain": "art",
       "kind": "inspect",
-      "summary": "The artwork of one page, bottom first, or of every page in page order: each node (id, name, visibility, lock, transform, fill and stroke, kind and geometry) with its page id, page index and index on the page.",
+      "summary": "The artwork of one page, bottom first, or of every page in page order: each node (id, name, visibility, lock, transform, fill and stroke, kind and geometry) with its page id, page index and index among its siblings; a group's children follow it, depth first, each with its group's parent_id (#855).",
       "arguments": [
         {
           "name": "page_id",
@@ -3660,11 +3736,74 @@
       }
     },
     {
+      "id": "art.tree.move",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Move an artwork node into a group, to its page's top level, or among its siblings, at an index among its new siblings, keeping where it is on the page, as one undo step; returns its record. No step when it is already there. Refused, with nothing changed, when a node is missing, the node or the destination is locked or in a locked group, the destination is not a group, is the node or inside it, is on another page, or groups would nest more than 64 deep.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The node's id, as art.tree.list reports it."
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The group to move into, on the node's page; the page's top level when omitted."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based position among the new siblings (counted without the node), bottom first; on top when omitted, clamped to the end."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#855",
+      "tests": [
+        "art_group_adapters_match_session_and_one_history_step",
+        "art_group_rows_refuse_bad_input_cycles_and_locks_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_reparent"
+        ],
+        "ffi": [
+          "Engine.art_reparent"
+        ],
+        "cli": [
+          "art reparent"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.dropItem"
+        ]
+      }
+    },
+    {
       "id": "art.tree.remove",
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Remove artwork nodes, from any pages, as one undo step; returns how many. Nothing is removed when any is missing or locked.",
+      "summary": "Remove artwork nodes, from any pages, as one undo step; returns how many. A group goes with what is in it. Nothing is removed when any is missing or locked, is in a locked group or is a group holding a locked node.",
       "arguments": [
         {
           "name": "art_ids",
@@ -3707,6 +3846,59 @@
         ],
         "native": [
           "LayoutWorkspaceModel.deleteSelection"
+        ]
+      }
+    },
+    {
+      "id": "art.tree.ungroup",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Put a group's children in its place, each keeping where it is on the page (its transform becomes the group's composed with its own; the children of a hidden group stay hidden), as one undo step; returns their records, bottom first. Undo restores the identical tree. Refused, with nothing changed, when the node is missing, not a group, locked, in a locked group or holds a locked child.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The group's id, as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ArtRecord"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#855",
+      "tests": [
+        "art_group_adapters_match_session_and_one_history_step",
+        "art_group_rows_refuse_bad_input_cycles_and_locks_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_ungroup"
+        ],
+        "ffi": [
+          "Engine.art_ungroup"
+        ],
+        "cli": [
+          "art ungroup"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.ungroupSelection",
+          "MapWindowController.ungroupLayoutItems"
         ]
       }
     },

@@ -13,7 +13,9 @@ fn hit(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let page = a.str("page_id")?;
     let point = a.get::<[f64; 2]>("point_pt")?;
     let tolerance = a.f64("tolerance_pt")?;
-    let hits = s.art_hit(&page, point, tolerance)?;
+    let within = a.opt_str("within")?;
+    let include_locked = a.opt_bool("include_locked")?.unwrap_or(false);
+    let hits = s.art_hit_scoped(&page, point, tolerance, within.as_deref(), include_locked)?;
     let summary = format!("{} artwork item(s) at the point", hits.hits.len());
     Ok(Reply::value(result_json(&hits)?, summary))
 }

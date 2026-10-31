@@ -15,8 +15,13 @@
 //! text's shaped glyph box). Hit tests go through each
 //! node's inverse transform and resolve stable [`ArtId`]s
 //! (`carto_core::art::hit`).
+//!
+//! Inside groups (#855) every op is still in page space: a nested node's
+//! new page transform is the op applied to its old one (`parent · node`),
+//! and its own becomes `parent⁻¹ · that`, so it moves on the page exactly
+//! as a top-level node would. A node in a locked group is locked.
 
-use carto_core::art::hit::{ArtHit, hit_page_shaped};
+use carto_core::art::hit::ArtHit;
 use carto_core::art::transform::{
     self, Affine, ReflectAxis, about, compose, invert, reflection, rotation, scaling, translation,
 };
@@ -27,8 +32,7 @@ use carto_core::command::{ArtOrder, ArtPatch, ReorderArt, SetArt, SetArtAppearan
 use serde::{Deserialize, Serialize};
 
 use crate::art::{
-    check_shaped_reach, path_text_motion_only, path_text_motion_refusal, shaped_local_bounds,
-    shaped_page_bounds,
+    check_shaped_reach, path_text_motion_only, path_text_motion_refusal, shaped_bounds_in,
 };
 use crate::{ArtRecord, Session, SessionError, ValidationProblem};
 
@@ -396,9 +400,10 @@ fn keep_stroke(
             patch.subpaths = Some(baked);
             [0.0, 0.0]
         }
-        // A text takes no stroke, so this is not reached for one; refuse
-        // rather than bake a scale into glyphs.
-        ArtKind::Text { .. } => {
+        // A text takes no stroke, so this is not reached for one, nor for a
+        // group, which has no appearance slot of its own; refuse rather than
+        // bake a scale into glyphs or children.
+        ArtKind::Text { .. } | ArtKind::Group { .. } => {
             return Err(range(
                 "/op/keep_stroke_width",
                 format!(
@@ -445,6 +450,13 @@ fn transform_refusal(op: &TransformOp, error: ArtError) -> SessionError {
 }
 
 impl Session {
+    /// A selected node's records' `bounds_pt`: on the page, through the
+    /// groups it is in (#855).
+    fn page_bounds_of(&self, id: ArtId) -> [f64; 4] {
+        let parent = self.project.parent_transform(id).unwrap_or(IDENTITY);
+        shaped_bounds_in(self.node(id), &parent, self.page_items_of(id))
+    }
+
     /// The visible, unlocked nodes of a page at `point_pt`, topmost first,
     /// each with the part it hit: its stroke within `tolerance_pt` page
     /// points (a canvas at zoom `z` passes its screen tolerance divided by
@@ -455,26 +467,13 @@ impl Session {
         point_pt: [f64; 2],
         tolerance_pt: f64,
     ) -> Result<ArtHits, SessionError> {
-        let id = self.existing_page(page_id)?;
-        if !point_pt.iter().all(|v| v.is_finite()) {
-            return Err(range("/point_pt", "the point must be finite"));
-        }
-        if !(tolerance_pt.is_finite() && tolerance_pt >= 0.0) {
-            return Err(range(
-                "/tolerance_pt",
-                format!("the tolerance must be finite and not negative, not {tolerance_pt}"),
-            ));
-        }
-        let page = self.project.page(id).expect("checked above");
-        Ok(ArtHits {
-            hits: hit_page_shaped(page, point_pt, tolerance_pt, |n| {
-                shaped_local_bounds(n, &page.items)
-            }),
-        })
+        // A group is hit through its children and reported by its id (#855).
+        self.art_hit_scoped(page_id, point_pt, tolerance_pt, None, false)
     }
 
     /// The distinct ids of `art_ids`, in order, each existing and unlocked,
-    /// all on one page, and that page. Any missing or locked id refuses.
+    /// all on one page, and that page; a node inside a group that is also
+    /// given is left out (#855). Any missing or locked id refuses.
     fn selection(&self, art_ids: &[String]) -> Result<(PageId, Vec<ArtId>), SessionError> {
         if art_ids.is_empty() {
             return Err(range("/art_ids", "give at least one artwork id"));
@@ -484,12 +483,9 @@ impl Session {
         for art_id in art_ids {
             let record = self.art_get(art_id)?;
             let node = &record.node;
-            if node.locked {
-                return Err(SessionError::Locked(format!(
-                    "artwork “{}” is locked",
-                    node.name
-                )));
-            }
+            // A node in a locked group is locked; the message names the
+            // group (#855).
+            self.check_art_unlocked(node.id)?;
             match page {
                 None => page = Some(record.page_id),
                 Some(p) if p != record.page_id => {
@@ -501,11 +497,45 @@ impl Session {
                 ids.push(node.id);
             }
         }
-        Ok((page.expect("one id at least"), ids))
+        // A node inside a selected group moves with it (#855): only the
+        // outermost selected nodes are edited, so none moves twice.
+        let outermost: Vec<ArtId> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.project
+                    .art_location(*id)
+                    .is_none_or(|at| !at.parents.iter().any(|p| ids.contains(p)))
+            })
+            .collect();
+        Ok((page.expect("one id at least"), outermost))
     }
 
     fn node(&self, id: ArtId) -> &ArtNode {
         self.project.art(id).expect("a selected node exists")
+    }
+
+    /// The selected node `id` as if it were at the page's top level: its
+    /// transform its page transform (#855), and the transform that takes a
+    /// page transform back to its own (`parent⁻¹`).
+    fn placed(&self, id: ArtId) -> Result<(ArtNode, Affine), SessionError> {
+        let node = self.node(id);
+        let parent = self.project.parent_transform(id).unwrap_or(IDENTITY);
+        let back = invert(&parent)
+            .ok_or_else(|| range("/art_ids", "the group's transform cannot be inverted"))?;
+        let mut placed = node.clone();
+        placed.transform = compose(&parent, &node.transform);
+        Ok((placed, back))
+    }
+
+    /// `patch`, computed for `placed` (the node at its page transform), as
+    /// the patch of the node in its own group: its transform taken back by
+    /// `back` (#855). A top-level node's `back` is the identity.
+    fn local_patch(mut patch: ArtPatch, back: &Affine) -> ArtPatch {
+        if *back != IDENTITY {
+            patch.transform = patch.transform.map(|t| compose(back, &t));
+        }
+        patch
     }
 
     /// Apply `patches` to their nodes as one undo step labelled `label`,
@@ -612,25 +642,28 @@ impl Session {
         }
         let (_, ids) = self.selection(&art_ids)?;
         let origin = origin_pt.unwrap_or_else(|| {
-            let [x0, y0, x1, y1] = union(
-                ids.iter()
-                    .map(|id| shaped_page_bounds(self.node(*id), self.page_items_of(*id))),
-            );
+            let [x0, y0, x1, y1] = union(ids.iter().map(|id| self.page_bounds_of(*id)));
             [(x0 + x1) / 2.0, (y0 + y1) / 2.0]
         });
         let mut patches = Vec::with_capacity(ids.len());
         for id in &ids {
-            let node = self.node(*id);
-            let (patch, appearance) = transform_patch(node, &op, origin)?;
+            // In page space, through the groups the node is in (#855).
+            let (placed, back) = self.placed(*id)?;
+            let (patch, appearance) = transform_patch(&placed, &op, origin)?;
             let mut next = patch
-                .apply_to(node, &self.project.swatches)
+                .apply_to(&placed, &self.project.swatches)
                 .map_err(|e| transform_refusal(&op, e))?;
             if let Some(appearance) = &appearance {
                 next.appearance = appearance.clone();
                 next.validate().map_err(|e| transform_refusal(&op, e))?;
             }
-            // A text's glyphs, scaled or turned, stay within the extent bound.
+            // A text's glyphs, scaled or turned, stay within the extent bound
+            // (`next` is at its page transform, as the layout takes it).
             check_shaped_reach(&next, self.page_items_of(*id), transform_path(&op))?;
+            let patch = Self::local_patch(patch, &back);
+            let next = patch
+                .apply_to(self.node(*id), &self.project.swatches)
+                .map_err(|e| transform_refusal(&op, e))?;
             // A fitted map frame's resize keeps its scale in range (#850).
             self.check_frame_scale(&next)
                 .map_err(|e| transform_refusal(&op, e))?;
@@ -659,10 +692,7 @@ impl Session {
         let page = self.project.page(page_id).expect("the selection's page");
         let [w, h] = page.size_pt;
         let [top, right, bottom, left] = page.margins_pt;
-        let bounds: Vec<[f64; 4]> = ids
-            .iter()
-            .map(|id| shaped_page_bounds(self.node(*id), self.page_items_of(*id)))
-            .collect();
+        let bounds: Vec<[f64; 4]> = ids.iter().map(|id| self.page_bounds_of(*id)).collect();
         let reference = match request.to {
             AlignTo::Selection => union(bounds.iter().copied()),
             AlignTo::Page => [0.0, 0.0, w, h],
@@ -705,14 +735,20 @@ impl Session {
                 } else {
                     (0.0, delta)
                 };
+                // A page-space move, through the groups the node is in (#855).
+                let (placed, back) = self.placed(*id)?;
                 let patch = ArtPatch {
-                    transform: Some(transform::translate(&self.node(*id).transform, dx, dy)),
+                    transform: Some(transform::translate(&placed.transform, dx, dy)),
                     ..ArtPatch::default()
                 };
                 let next = patch
-                    .apply_to(self.node(*id), &self.project.swatches)
+                    .apply_to(&placed, &self.project.swatches)
                     .map_err(|e| range("/edge", e.message))?;
                 check_shaped_reach(&next, self.page_items_of(*id), "/edge")?;
+                let patch = Self::local_patch(patch, &back);
+                patch
+                    .apply_to(self.node(*id), &self.project.swatches)
+                    .map_err(|e| range("/edge", e.message))?;
                 Ok((*id, patch, None))
             })
             .collect::<Result<Vec<_>, SessionError>>()?;
@@ -735,8 +771,23 @@ impl Session {
         order: ArtOrder,
     ) -> Result<Vec<ArtRecord>, SessionError> {
         let (page_id, ids) = self.selection(art_ids)?;
+        // Siblings only: the page's items, or one group's children (#855).
+        let parent = self.project.art_location(ids[0]).and_then(|at| at.parent());
+        if ids
+            .iter()
+            .any(|id| self.project.art_location(*id).and_then(|at| at.parent()) != parent)
+        {
+            return Err(range(
+                "/art_ids",
+                "the artwork to reorder must share one parent: all at the top level of the page, \
+                 or all in one group",
+            ));
+        }
         let page = self.project.page(page_id).expect("the selection's page");
-        let current: Vec<ArtId> = page.items.iter().map(|n| n.id).collect();
+        let current: Vec<ArtId> = page
+            .siblings(parent)
+            .map(|s| s.iter().map(|n| n.id).collect())
+            .unwrap_or_default();
         if order.apply(&current, &ids) != current {
             self.history.execute(
                 &mut self.project,

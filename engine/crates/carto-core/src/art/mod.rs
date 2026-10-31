@@ -38,7 +38,8 @@
 //! [`ArtKind::check_appearance`] and [`ArtNode::page_bounds`], so a slice
 //! adding a kind (`Group`) adds one arm to each. `Rect` (#837), `Path`
 //! (#842), point `Text` (#845, [`text`]) and the map frame `Frame`
-//! ([`frame`], #844) are the kinds so far. The enum is
+//! ([`frame`], #844) are the kinds so far, and `Group` (#855, [`group`]):
+//! child nodes placed in the group's own space. The enum is
 //! internally tagged by `"type"` with no catch-all variant: a build that
 //! meets a kind it does not know fails to read the file and never rewrites
 //! it. Every artwork object also refuses fields it does not know, for the
@@ -65,6 +66,7 @@
 
 mod appearance;
 pub mod frame;
+pub mod group;
 pub mod hit;
 pub mod path;
 mod rect;
@@ -83,6 +85,7 @@ pub use appearance::{
     StrokeAlign,
 };
 pub use frame::{FRAME_ROTATION_ISSUE, FrameScale, FrameView};
+pub use group::{ArtLocation, MAX_GROUP_DEPTH};
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign, TextFrame, VAlign};
 
@@ -355,6 +358,10 @@ pub enum ArtKind {
         #[serde(default = "clip_by_default")]
         clip: bool,
     },
+    /// A group ([`group`], #855): child nodes, bottom first, each placed in
+    /// the group's own space by its transform. It has no fill or stroke of
+    /// its own (#866 adds that); hiding or locking it hides or locks them.
+    Group { children: Vec<ArtNode> },
 }
 
 fn clip_by_default() -> bool {
@@ -434,6 +441,9 @@ pub enum ArtField {
     SlotAlign,
     SlotEnabled,
     SlotKind,
+    /// A group's children (#855): too deep, a duplicate id or an invalid
+    /// child.
+    Children,
 }
 
 impl ArtField {
@@ -497,6 +507,7 @@ impl ArtField {
             ArtField::SlotAlign => "align",
             ArtField::SlotEnabled => "enabled",
             ArtField::SlotKind => "kind",
+            ArtField::Children => "children",
         }
     }
 }
@@ -659,22 +670,19 @@ impl Page {
                 format!("page “{name}” guide positions must be finite"),
             );
         }
-        if self.items.len() > MAX_ITEMS_PER_PAGE {
+        // Children of groups count (#855).
+        if group::count(&self.items) > MAX_ITEMS_PER_PAGE {
             return fail(
                 ArtField::Items,
                 format!("page “{name}” has more than {MAX_ITEMS_PER_PAGE} items"),
             );
         }
-        let mut ids = HashSet::with_capacity(self.items.len());
         for node in &self.items {
             node.validate()
                 .map_err(|e| ArtError::new(ArtField::Items, e.message))?;
-            if !ids.insert(node.id) {
-                return fail(
-                    ArtField::Items,
-                    format!("artwork id {} is used twice", node.id),
-                );
-            }
+        }
+        if let Some(id) = group::collect_ids(&self.items, &mut HashSet::new()) {
+            return fail(ArtField::Items, format!("artwork id {id} is used twice"));
         }
         Ok(())
     }
@@ -710,27 +718,7 @@ impl ArtNode {
         check_name("artwork", &self.name)?;
         let name = &self.name;
         let transform = |message: String| Err(ArtError::new(ArtField::Transform, message));
-        if self.transform.iter().any(|v| !v.is_finite()) {
-            return transform(format!("artwork “{name}” transform must be finite"));
-        }
-        let [a, b, c, d, e, f] = self.transform;
-        let det = a * d - b * c;
-        if !det.is_finite() || det == 0.0 {
-            return transform(format!(
-                "artwork “{name}” transform must not be singular (its determinant is {det})"
-            ));
-        }
-        if e.abs() > MAX_ART_EXTENT_PT || f.abs() > MAX_ART_EXTENT_PT {
-            return transform(format!(
-                "artwork “{name}” translation {e}, {f} pt must be within ±{MAX_ART_EXTENT_PT} pt"
-            ));
-        }
-        if [a, b, c, d].iter().any(|v| v.abs() > MAX_ART_EXTENT_PT) {
-            return transform(format!(
-                "artwork “{name}” transform scales by more than {MAX_ART_EXTENT_PT}: \
-                 a, b, c and d must be within ±{MAX_ART_EXTENT_PT}"
-            ));
-        }
+        check_transform(name, &self.transform)?;
         let context = |e: ArtError| ArtError {
             message: format!("artwork “{name}”: {e}"),
             ..e
@@ -742,6 +730,10 @@ impl ArtNode {
         self.kind.validate().map_err(context)?;
         if let ArtKind::Frame { .. } = self.kind {
             frame::validate_transform(&self.transform).map_err(context)?;
+        }
+        // Each child's page transform is bounded as a node's own (#855).
+        if let ArtKind::Group { children } = &self.kind {
+            group::check_nested(children, &self.transform).map_err(context)?;
         }
         let reach = self
             .page_bounds()
@@ -768,16 +760,57 @@ impl ArtNode {
     /// stroke's width. A text's is its anchor's page position, an area
     /// text's its box: its glyphs take the shaper (`carto_render::art_text`).
     pub fn page_bounds(&self) -> [f64; 4] {
+        self.bounds_through(&self.transform)
+    }
+
+    /// [`page_bounds`](Self::page_bounds) of the node inside a group whose
+    /// transform to the page is `parent` (#855): its geometry through
+    /// `parent · transform`.
+    pub fn bounds_in(&self, parent: &[f64; 6]) -> [f64; 4] {
+        self.bounds_through(&transform::compose(parent, &self.transform))
+    }
+
+    /// The geometry's bounds through `t`, the node's whole transform to the
+    /// space they are in. A group's are its children's, through `t`.
+    pub fn bounds_through(&self, t: &[f64; 6]) -> [f64; 4] {
         match &self.kind {
             ArtKind::Rect { w, h, .. } | ArtKind::Frame { w, h, .. } => {
-                transformed_box(&self.transform, [0.0, 0.0, *w, *h])
+                transformed_box(t, [0.0, 0.0, *w, *h])
             }
-            ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &self.transform),
-            ArtKind::Text { anchor, frame, .. } => {
-                transformed_box(&self.transform, text::bounds(*anchor, frame))
-            }
+            ArtKind::Path { subpaths, .. } => path::bounds(subpaths, t),
+            ArtKind::Text { anchor, frame, .. } => transformed_box(t, text::bounds(*anchor, frame)),
+            ArtKind::Group { children } => group::bounds(children, t),
         }
     }
+}
+
+/// A node transform's own bounds (ADR 0015, #840): finite, not singular,
+/// translation and linear part each within ±[`MAX_ART_EXTENT_PT`]. `name`
+/// is the node's, for the message.
+pub(crate) fn check_transform(name: &str, t: &[f64; 6]) -> Result<(), ArtError> {
+    let transform = |message: String| Err(ArtError::new(ArtField::Transform, message));
+    if t.iter().any(|v| !v.is_finite()) {
+        return transform(format!("artwork “{name}” transform must be finite"));
+    }
+    let [a, b, c, d, e, f] = *t;
+    let det = a * d - b * c;
+    if !det.is_finite() || det == 0.0 {
+        return transform(format!(
+            "artwork “{name}” transform must not be singular (its determinant is {det})"
+        ));
+    }
+    if e.abs() > MAX_ART_EXTENT_PT || f.abs() > MAX_ART_EXTENT_PT {
+        return transform(format!(
+            "artwork “{name}” translation {e}, {f} pt must be within ±{MAX_ART_EXTENT_PT} pt"
+        ));
+    }
+    if [a, b, c, d].iter().any(|v| v.abs() > MAX_ART_EXTENT_PT) {
+        return transform(format!(
+            "artwork “{name}” transform scales by more than {MAX_ART_EXTENT_PT}: \
+             a, b, c and d must be within ±{MAX_ART_EXTENT_PT}"
+        ));
+    }
+    Ok(())
 }
 
 /// `[min_x, min_y, max_x, max_y]` of box `b`'s four corners mapped through
@@ -811,6 +844,7 @@ impl ArtKind {
             ArtKind::Path { .. } => "path",
             ArtKind::Text { .. } => "text",
             ArtKind::Frame { .. } => "frame",
+            ArtKind::Group { .. } => "group",
         }
     }
 
@@ -821,6 +855,7 @@ impl ArtKind {
             ArtKind::Path { .. } => "path",
             ArtKind::Text { .. } => "text",
             ArtKind::Frame { .. } => "map frame",
+            ArtKind::Group { .. } => "group",
         }
     }
 
@@ -838,17 +873,30 @@ impl ArtKind {
             } => text::validate(content, font, *tracking_pt, *anchor)
                 .and_then(|()| text::validate_frame(frame)),
             ArtKind::Frame { w, h, view, .. } => frame::validate(*w, *h, view),
+            ArtKind::Group { children } => group::validate(children),
         }
     }
 
-    /// Whether the kind takes `appearance`: every kind but text takes any
-    /// valid stack of fill and stroke slots; text refuses a stroke
-    /// ([`text`]) and takes at most one plain fill (#866).
+    /// Whether the kind takes `appearance`: every kind but text and group
+    /// takes any valid stack of fill and stroke slots; text refuses a stroke
+    /// ([`text`]) and takes at most one plain fill (#866); a group takes no
+    /// slot of its own (#855): its items carry their own.
     pub fn check_appearance(&self, appearance: &Appearance) -> Result<(), ArtError> {
         match self {
             ArtKind::Rect { .. } | ArtKind::Path { .. } | ArtKind::Frame { .. } => Ok(()),
             ArtKind::Text { .. } => {
                 text::check_appearance(appearance).and_then(|()| appearance.check_one_plain_fill())
+            }
+            ArtKind::Group { .. } => {
+                let field = match (appearance.fill_paint(), appearance.stroke()) {
+                    (None, None) => return Ok(()),
+                    (Some(_), _) => ArtField::Fill,
+                    (None, Some(_)) => ArtField::Stroke,
+                };
+                Err(ArtError::new(
+                    field,
+                    "a group has no fill or stroke of its own; give them to the items in it",
+                ))
             }
         }
     }
@@ -859,6 +907,7 @@ impl ArtKind {
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &IDENTITY),
             ArtKind::Text { anchor, frame, .. } => text::bounds(*anchor, frame),
             ArtKind::Frame { w, h, .. } => rect::bounds(*w, *h),
+            ArtKind::Group { children } => group::bounds(children, &IDENTITY),
         }
     }
 
@@ -869,7 +918,10 @@ impl ArtKind {
     /// transform. Empty when nothing is drawn. Call it on a node that passed
     /// [`ArtNode::validate`], whose geometry is then finite as `f32`. A map
     /// frame's items are its fill and neatline only: its map needs the
-    /// project's data, which the page compiler draws between them.
+    /// project's data, which the page compiler draws between them. A
+    /// group's are its visible children's, each a display-list group under
+    /// its own transform, so a map frame inside one draws as just said
+    /// (`carto_render::page` compiles groups itself, maps included).
     pub fn to_items(&self, appearance: &Appearance) -> Vec<crate::display_list::Item> {
         match self {
             ArtKind::Rect { w, h, corner } => rect::to_items(*w, *h, *corner, appearance),
@@ -894,12 +946,27 @@ impl ArtKind {
                 appearance,
             ),
             ArtKind::Frame { w, h, .. } => frame::to_items(*w, *h, appearance),
+            ArtKind::Group { children } => children
+                .iter()
+                .filter(|c| c.visible)
+                .filter_map(|c| {
+                    let items = c.kind.to_items(&c.appearance);
+                    (!items.is_empty()).then(|| {
+                        crate::display_list::Item::Group(crate::display_list::Group {
+                            name: Some(c.name.clone()),
+                            transform: c.transform.map(|v| v as f32),
+                            items,
+                            ..crate::display_list::Group::default()
+                        })
+                    })
+                })
+                .collect(),
         }
     }
 }
 
 /// Check every page ([`Page::validate`]), and that page ids are unique and
-/// artwork ids unique across all pages.
+/// artwork ids unique across all pages, children of groups included.
 pub fn validate_pages(pages: &[Page]) -> Result<(), String> {
     let mut page_ids = HashSet::with_capacity(pages.len());
     let mut art_ids = HashSet::new();
@@ -908,10 +975,8 @@ pub fn validate_pages(pages: &[Page]) -> Result<(), String> {
         if !page_ids.insert(page.id) {
             return Err(format!("page id {} is used twice", page.id));
         }
-        for node in &page.items {
-            if !art_ids.insert(node.id) {
-                return Err(format!("artwork id {} is used on two pages", node.id));
-            }
+        if let Some(id) = group::collect_ids(&page.items, &mut art_ids) {
+            return Err(format!("artwork id {id} is used on two pages"));
         }
     }
     Ok(())
@@ -931,23 +996,20 @@ impl Project {
         self.pages.iter().position(|p| p.id == id)
     }
 
-    /// The page artwork `id` is on and its index among the page's items.
+    /// The page artwork `id` is on and its index among its siblings: the
+    /// page's items, or the children of the group it is in (#855;
+    /// [`art_location`](Self::art_location) names the groups).
     pub fn locate_art(&self, id: ArtId) -> Option<(PageId, usize)> {
-        self.pages
-            .iter()
-            .find_map(|p| p.item_index(id).map(|i| (p.id, i)))
+        self.art_location(id).map(|l| (l.page, l.index))
     }
 
+    /// Artwork `id`, at the top level of a page or inside a group.
     pub fn art(&self, id: ArtId) -> Option<&ArtNode> {
-        self.pages
-            .iter()
-            .find_map(|p| p.items.iter().find(|n| n.id == id))
+        self.pages.iter().find_map(|p| p.art(id))
     }
 
     pub fn art_mut(&mut self, id: ArtId) -> Option<&mut ArtNode> {
-        self.pages
-            .iter_mut()
-            .find_map(|p| p.items.iter_mut().find(|n| n.id == id))
+        self.pages.iter_mut().find_map(|p| p.art_mut(id))
     }
 }
 

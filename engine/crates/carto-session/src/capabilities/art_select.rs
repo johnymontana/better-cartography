@@ -31,7 +31,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Inspect,
-        summary: "The visible, unlocked artwork of a page at a page point, topmost first, each with the part it hit: its stroke within tolerance_pt of the stroke's band on the page, else its fill (a text's fill is the box the label shaper sets its glyphs in). Tested through each node's inverse transform; returns stable artwork ids.",
+        summary: "The visible, unlocked artwork of a page at a page point, topmost first, each with the part it hit: its stroke within tolerance_pt of the stroke's band on the page, else its fill (a text's fill is the box the label shaper sets its glyphs in). Tested through each node's inverse transform; returns stable artwork ids. A group is hit through its visible children and reported by its own id; within scopes the test to one group's children (isolation, #855), and include_locked reports locked nodes too.",
         arguments: &[
             arg(
                 "page_id",
@@ -53,6 +53,18 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::Points,
                 "How far outside a stroke's band still hits, in page points (at zoom z, a screen tolerance divided by z); finite, not negative.",
             ),
+            opt(
+                "within",
+                ValueType::String,
+                Unit::None,
+                "A group's id on the page: test its children only and report their ids (#855); the page's top level when omitted.",
+            ),
+            opt(
+                "include_locked",
+                ValueType::Boolean,
+                Unit::None,
+                "Report locked nodes too (false when omitted), so a press on one can be refused with its reason.",
+            ),
         ],
         result: ValueType::Json {
             schema: "art-select.schema.json#/$defs/ArtHits",
@@ -65,8 +77,8 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#846",
         tests: BINDING_TESTS,
         bindings: Bindings {
-            session: &["Session.art_hit"],
-            ffi: &["Engine.art_hit"],
+            session: &["Session.art_hit", "Session.art_hit_scoped"],
+            ffi: &["Engine.art_hit", "Engine.art_hit_scoped"],
             cli: &["art hit"],
             native: &[
                 "LayoutWorkspaceModel.select",

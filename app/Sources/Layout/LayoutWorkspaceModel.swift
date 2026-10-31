@@ -43,6 +43,10 @@ final class LayoutWorkspaceModel {
     /// The item a press landed on inside a multiple selection: a click that
     /// does not move selects just it when the button comes up.
     @ObservationIgnored var pressedItemID: String?
+    /// The group the canvas is isolated in (#855): a double-click on a
+    /// group enters it, Escape leaves it. Clicks, the marquee and Select
+    /// All then take only its children. Presentation only.
+    var isolatedGroupID: String?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var cachedPages: [LayoutPageSummary] = []
@@ -85,6 +89,7 @@ final class LayoutWorkspaceModel {
             pasteboard = .fit
             // The page item selection is of one page (#849).
             drag = nil
+            isolatedGroupID = nil
             if !document.state.selectedArtIDs.isEmpty { document.state.selectedArtIDs = [] }
         }
         selectedPageID = id

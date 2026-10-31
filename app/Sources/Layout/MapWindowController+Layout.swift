@@ -106,3 +106,16 @@ extension MapWindowController {
         layoutWorkspace?.model.addMapFrame()
     }
 }
+
+/// Layout ▸ Group (⌘G) and Ungroup (⇧⌘G) (#855), through
+/// `LayoutWorkspaceModel.groupSelection` and `ungroupSelection`; enabled by
+/// `validateMenuItem` for a selection that can be grouped or one group.
+extension MapWindowController {
+    @IBAction func groupLayoutItems(_ sender: Any?) {
+        guard isLayoutVisible, layoutWorkspace?.model.groupSelection() == true else { NSSound.beep(); return }
+    }
+
+    @IBAction func ungroupLayoutItems(_ sender: Any?) {
+        guard isLayoutVisible, layoutWorkspace?.model.ungroupSelection() == true else { NSSound.beep(); return }
+    }
+}

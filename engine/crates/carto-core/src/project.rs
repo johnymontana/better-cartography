@@ -19,6 +19,39 @@ use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument, 
 /// another bump.
 pub const SCHEMA_VERSION: u32 = 6;
 
+/// The deepest JSON nesting [`Project::from_json`] reads: room for the
+/// deepest artwork groups (`art::MAX_GROUP_DEPTH`, three levels each) with
+/// what surrounds and fills them, and a bound on the parser's recursion.
+pub const MAX_PROJECT_JSON_DEPTH: usize = 320;
+
+/// How deep `json`'s arrays and objects nest, brackets inside strings not
+/// counted. Malformed text is the parser's to refuse.
+fn json_depth(json: &str) -> usize {
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    let (mut in_string, mut escaped) = (false, false);
+    for byte in json.bytes() {
+        if in_string {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
+}
+
 #[derive(
     Debug,
     Clone,
@@ -391,8 +424,26 @@ impl Project {
         serde_json::to_string_pretty(self)
     }
 
+    /// Read a project from its JSON (`project.json`): the one gate every
+    /// package load, document replacement and native read goes through.
+    ///
+    /// Artwork groups nest up to `MAX_GROUP_DEPTH` deep (#855) and each
+    /// level is three JSON levels (`node`, `kind`, `children`), so a valid
+    /// project nests deeper than serde_json's default guard of 128. The text
+    /// is scanned first and refused past [`MAX_PROJECT_JSON_DEPTH`]; only
+    /// then is the guard lifted, so the recursion stays bounded.
     pub fn from_json(json: &str) -> serde_json::Result<Self> {
-        serde_json::from_str(json)
+        let depth = json_depth(json);
+        if depth > MAX_PROJECT_JSON_DEPTH {
+            return Err(serde::de::Error::custom(format!(
+                "project JSON nests {depth} levels deep; at most {MAX_PROJECT_JSON_DEPTH} are read"
+            )));
+        }
+        let mut deserializer = serde_json::Deserializer::from_str(json);
+        deserializer.disable_recursion_limit();
+        let project = Project::deserialize(&mut deserializer)?;
+        deserializer.end()?;
+        Ok(project)
     }
 
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {

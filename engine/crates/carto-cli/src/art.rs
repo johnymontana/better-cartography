@@ -61,7 +61,9 @@ pub(crate) enum ArtAction {
     /// `text “<first line>”[ +<n> lines] font “<family>” <size> pt[ <weight>][ italic] <align>`
     /// for text and
     /// `size <w>×<h> mm centre <x>,<y> scale 1:<n>[ unclipped]` for a map
-    /// frame.
+    /// frame and `children <n> bounds <x0>,<y0>–<x1>,<y1> mm` for a group
+    /// (#855), whose children follow it, each line ending `in <group id>`
+    /// and numbered among the group's children.
     List {
         package: PathBuf,
         /// A 1-based page number or a page id.
@@ -191,6 +193,9 @@ pub(crate) enum ArtAction {
     /// `hit`, `move`, `scale`, `rotate`, `reflect`, `transform`, `align` and `order` (#846).
     #[command(flatten)]
     Select(crate::art_transform::TransformAction),
+    /// `group`, `ungroup` and `reparent` (#855).
+    #[command(flatten)]
+    Group(crate::art_group::GroupAction),
 }
 
 #[derive(Subcommand, Debug)]
@@ -401,6 +406,7 @@ fn art_line(r: &ArtRecord) -> String {
             g
         }
         ArtKind::Frame { w, h, view, clip } => crate::art_frame::geometry(*w, *h, view, *clip),
+        ArtKind::Group { children } => crate::art_group::geometry(children.len(), &r.bounds_pt),
     };
     let fill = node
         .appearance
@@ -431,6 +437,10 @@ fn art_line(r: &ArtRecord) -> String {
     }
     if node.locked {
         line.push_str(" locked");
+    }
+    // Inside a group (#855): its index is among the group's children.
+    if let Some(parent) = r.parent_id {
+        line.push_str(&format!(" in {parent}"));
     }
     line
 }
@@ -467,6 +477,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         ArtAction::Appearance { action } => {
             return crate::art_appearance::run(action, events);
         }
+        ArtAction::Group(action) => return crate::art_group::run(action, events),
         ArtAction::Add {
             package,
             kind:
@@ -653,11 +664,17 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             }
             let path = match r.node.kind {
                 ArtKind::Path { .. } => Some(s.path_get(&art_id).context("reading the path")?),
-                ArtKind::Rect { .. } | ArtKind::Text { .. } | ArtKind::Frame { .. } => None,
+                ArtKind::Rect { .. }
+                | ArtKind::Text { .. }
+                | ArtKind::Frame { .. }
+                | ArtKind::Group { .. } => None,
             };
             let text = match r.node.kind {
                 ArtKind::Text { .. } => Some(s.text_get(&art_id).context("reading the text")?),
-                ArtKind::Rect { .. } | ArtKind::Path { .. } | ArtKind::Frame { .. } => None,
+                ArtKind::Rect { .. }
+                | ArtKind::Path { .. }
+                | ArtKind::Frame { .. }
+                | ArtKind::Group { .. } => None,
             };
             match (json, path, text) {
                 (true, Some(path), _) => println!("{}", serde_json::to_string(&path)?),

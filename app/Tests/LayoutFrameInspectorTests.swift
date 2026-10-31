@@ -182,7 +182,8 @@ struct LayoutFrameInspectorTests {
         // Two items selected: no frame inspector.
         model.selectItems([frame, items[1].id])
         #expect(model.selectedFrameItem == nil)
-        #expect(LayoutArtKind.frame.symbol == "map" && LayoutArtKind(rawValue: "group") == nil)
+        #expect(LayoutArtKind.frame.symbol == "map" && LayoutArtKind(rawValue: "group") == .group)
+        #expect(LayoutArtKind(rawValue: "ellipse") == nil, "a kind this build does not know")
     }
 
     @Test func aTypedScaleIsADraftThatSaveFlushes() throws {

@@ -3623,3 +3623,5 @@ mod color;
 
 // A node's appearance stack, as JSON text (#866).
 mod art_appearance;
+// Group, ungroup and move page artwork into and out of groups (#855).
+mod art_group;

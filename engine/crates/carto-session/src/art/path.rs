@@ -142,7 +142,7 @@ impl Session {
                     .project
                     .pages
                     .iter()
-                    .flat_map(|p| &p.items)
+                    .flat_map(|p| carto_core::art::group::all_nodes(&p.items))
                     .filter(|n| matches!(n.kind, ArtKind::Path { .. }))
                     .count();
                 format!("Path {}", paths + 1)

@@ -3512,3 +3512,6 @@ pub use color::{AddSwatch, PaintSlot, RemoveSwatch, SetSwatch, SwatchPatch};
 // A node's appearance stack of fill and stroke slots (#866).
 mod art_appearance;
 pub use art_appearance::SetArtAppearance;
+// Groups of page artwork (#855): group, ungroup and move into or out of one.
+mod art_group;
+pub use art_group::{GroupArt, ReparentArt, UngroupArt};
