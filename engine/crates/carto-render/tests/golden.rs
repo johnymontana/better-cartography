@@ -1124,7 +1124,7 @@ fn has_poppler(test: &str) -> bool {
         .output()
         .is_ok();
     if !found {
-        eprintln!("skipped {test}: no poppler/qpdf");
+        eprintln!("skipped {test}: no poppler");
     }
     found
 }

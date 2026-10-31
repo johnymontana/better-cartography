@@ -713,14 +713,20 @@ impl Writer {
                 mask,
             } => {
                 content.save_state();
-                if alpha.is_some() || mask.is_some() {
+                // A stroke always sets `/ca`: the fill pass before it on the
+                // same item may have left a translucent colour's there.
+                if !fill || alpha.is_some() || mask.is_some() {
                     let alpha = alpha.map(|a| (f32::from(a) / 255.0).to_bits());
                     // A stroke takes `/CA`; poppler strokes a pattern as a
                     // fill clipped to the stroke, under `/ca`. A pattern's
                     // cell does not inherit either, so this pass setting
                     // both draws the stroke once at its alpha everywhere.
                     let gs = self.gstate(GsKey {
-                        fill_alpha: alpha,
+                        fill_alpha: if fill {
+                            alpha
+                        } else {
+                            Some(alpha.unwrap_or(1.0f32.to_bits()))
+                        },
                         stroke_alpha: alpha.filter(|_| !fill),
                         blend: None,
                         soft_mask: mask.map(Ref::get),

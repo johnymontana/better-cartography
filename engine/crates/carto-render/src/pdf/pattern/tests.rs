@@ -5,14 +5,15 @@
 use std::sync::Arc;
 
 use carto_core::display_list::{
-    Group, ImageData, Item, Paint, Path, PathItem, Pattern, PatternOrigin, Stroke,
+    Gradient, GradientStop, Group, ImageData, Item, Paint, Path, PathItem, Pattern, PatternOrigin,
+    Stroke,
 };
 use carto_core::style::Color;
 
 use super::super::PdfPage;
 use super::super::tests::{
-    assert_poppler_matches_raster, filled, list, object, page_content, poppler_and_raster, square,
-    text,
+    assert_poppler_matches_raster, filled, graded, list, object, page_content, pixel,
+    poppler_and_raster, square, text,
 };
 
 /// A 4 × 3 tile: four colours in quarters, one corner pixel transparent
@@ -213,5 +214,57 @@ fn a_scaled_translucent_pattern_in_groups_matches_the_raster() {
         "a_scaled_translucent_pattern_in_groups_matches_the_raster",
         &dl,
         [96, 96],
+    );
+}
+
+/// A translucent colour fill sets `/ca` at the item's level; the opaque
+/// pattern or gradient stroke after it is painted as a fill clipped to the
+/// line by poppler, so its pass resets `/ca` to 1 rather than inherit the
+/// fill's alpha.
+#[test]
+fn a_pattern_stroke_after_a_translucent_fill_is_opaque() {
+    let image = tile();
+    let stroked = |path: Path, paint: Paint| {
+        Item::Path(PathItem {
+            path,
+            fill: Some(Color::rgba(250, 250, 250, 60).into()),
+            stroke: Some(Stroke {
+                paint,
+                ..Stroke::new(Color::BLACK, 6.0)
+            }),
+            feature: None,
+        })
+    };
+    let gradient = Gradient::linear_at_angle(
+        0.0,
+        vec![
+            GradientStop {
+                offset: 0.0,
+                color: Color::rgb(229, 57, 53),
+            },
+            GradientStop {
+                offset: 1.0,
+                color: Color::rgb(57, 73, 171),
+            },
+        ],
+    );
+    let dl = list(vec![
+        base(),
+        filled(rect(0.0, 48.0, 96.0, 20.0), Color::rgb(120, 60, 160)),
+        stroked(rect(8.0, 6.0, 80.0, 30.0), patterned(&image, 2.0, 255)),
+        stroked(rect(8.0, 50.0, 80.0, 30.0), graded(gradient)),
+    ]);
+    let pdf = text(&dl, &PdfPage::trimmed([96.0, 96.0]));
+    assert!(pdf.contains("/ca 1"), "{pdf}");
+    let test = "a_pattern_stroke_after_a_translucent_fill_is_opaque";
+    assert_poppler_matches_raster(test, &dl, [96, 96]);
+    // On the gradient stroke's top edge, over the purple base.
+    let Some((pdf, raster)) = poppler_and_raster(test, &dl, [96, 96]) else {
+        return;
+    };
+    let (p, r) = (pixel(&pdf, 96, 48, 50), pixel(&raster, 96, 48, 50));
+    assert!(
+        p.iter().zip(r).all(|(a, b)| a.abs_diff(b) <= 4),
+        "poppler {p:?}, raster {r:?}"
     );
 }
