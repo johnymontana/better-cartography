@@ -2499,7 +2499,7 @@
           "type": "string",
           "unit": "none",
           "required": false,
-          "doc": "The map frame to locate; the page's first (bottom-most) map frame when omitted."
+          "doc": "The map frame to locate, on this page; the page's first (bottom-most) map frame when omitted."
         }
       ],
       "result": {

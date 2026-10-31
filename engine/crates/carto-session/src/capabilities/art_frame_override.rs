@@ -117,7 +117,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "main_art_id",
                 ValueType::String,
                 Unit::None,
-                "The map frame to locate; the page's first (bottom-most) map frame when omitted.",
+                "The map frame to locate, on this page; the page's first (bottom-most) map frame when omitted.",
             ),
         ],
         result: ValueType::Json {

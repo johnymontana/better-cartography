@@ -276,7 +276,7 @@ impl Session {
     /// `main_art_id` (the page's first frame when `None`) as one undo step
     /// named [`ADD_LOCATOR_FRAME`], and return its record (see the module
     /// documentation for the recipe). Refused at `/main_art_id` when the
-    /// page has no frame or the node is not one.
+    /// page has no frame, or the node is not one or not on the page.
     pub fn add_locator_frame(
         &mut self,
         page_id: &str,
@@ -304,9 +304,13 @@ impl Session {
         let main = match main_art_id {
             Some(art) => {
                 let id = self.existing_art(art)?;
-                self.project
-                    .art(id)
-                    .ok_or_else(|| SessionError::ArtNotFound(art.to_string()))?
+                page.items.iter().find(|n| n.id == id).ok_or_else(|| {
+                    problem(
+                        "/main_art_id",
+                        "range",
+                        format!("artwork {art} is not on page “{}”", page.name),
+                    )
+                })?
             }
             None => page
                 .items
@@ -847,6 +851,45 @@ mod tests {
             s.add_locator_frame(&page, Some(&ArtId::new().to_string())),
             Err(SessionError::ArtNotFound(_))
         ));
+        // A frame on another page is not this page's main frame.
+        let other = s
+            .add_page(PageSpec {
+                name: None,
+                size_pt: PageSize::A5.size_pt(false),
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap()
+            .id
+            .to_string();
+        let elsewhere = s
+            .add_frame(
+                &other,
+                FrameSpec {
+                    name: None,
+                    at_pt: None,
+                    size_pt: None,
+                    center: Some([0.0, 0.0]),
+                    scale_denominator: Some(1e6),
+                    rotation_deg: None,
+                    clip: None,
+                    fill: None,
+                    stroke: None,
+                    stroke_width_pt: None,
+                    index: None,
+                },
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        assert_eq!(
+            refusal(s.add_locator_frame(&page, Some(&elsewhere))).path,
+            "/main_art_id"
+        );
+        s.undo().unwrap();
+        s.undo().unwrap();
         assert_eq!(content(&s), before);
         // No database: no geometry types, so only labels are turned off.
         let mut p: carto_core::Project =
