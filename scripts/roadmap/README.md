@@ -112,8 +112,9 @@ space on the worktrees volume (`diskFloorGb`, default 30), the 5-minute load ave
 nothing while any is out of bounds. Ready slices launch most-blocking first (the number of open
 slices a slice transitively unblocks), then by round. A control file
 (`controlFile`, default `.claude/plans/m5-control.json`, `{"totalSlots": 8, "appSlots": 4,
-"paused": false}`) is read every tick, so the slot counts can be raised or lowered and launches
-paused without restarting the workflow; the `totalSlots`/`appSlots` arguments are the initial
+"paused": false, "loadCeiling": 48}`) is read every tick, so the slot counts and the load ceiling
+can be changed and launches paused without restarting the workflow (with the implementers' builds
+niced, CI alone keeps load5 near 80 on this Mac, so a ceiling below that holds every launch); the `totalSlots`/`appSlots` arguments are the initial
 values, and removing the file keeps the last values read rather than restoring them. A missing
 load or memory probe never holds launches or loses a tick. At most `maxLaunchesPerTick`
 (default 2) slices start per tick, so the load average can catch up after the slot count is
