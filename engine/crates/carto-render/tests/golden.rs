@@ -114,6 +114,18 @@ const GRADIENT_ROADS: &str = r##"{"rules": [{"name": "road", "symbol": {"layers"
    "stops": [{"offset": 0, "color": "#e53935"}, {"offset": 0.5, "color": "#fdd835"},
              {"offset": 1, "color": "#3949ab"}]}}]}}]}"##;
 
+/// The blend scene's polygons (#875): a light blue fill.
+const BLEND_POLYGONS: &str = r##"{"rules": [{"name": "fill", "symbol": {"layers": [
+  {"type": "fill", "color": "#4fc3f7"}]}}]}"##;
+
+/// The blend scene's road: a wide amber line.
+const BLEND_ROADS: &str = r##"{"rules": [{"name": "road", "symbol": {"layers": [
+  {"type": "stroke", "color": "#ffb300", "width": 6}]}}]}"##;
+
+/// The blend scene's trail: a purple line.
+const BLEND_TRAILS: &str = r##"{"rules": [{"name": "trail", "symbol": {"layers": [
+  {"type": "stroke", "color": "#7e57c2", "width": 4}]}}]}"##;
+
 /// A small road network for the rules scene (#9): a motorway, a primary
 /// road and two residential streets. Around the middle of the extent the
 /// motorway, the primary and Elm Street cross each other; Oak Street crosses
@@ -396,7 +408,7 @@ fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 23] = [
+const SCENES: [&str; 24] = [
     "polygons-3857",
     "fills-3857",
     "lines-3857",
@@ -405,6 +417,7 @@ const SCENES: [&str; 23] = [
     "all-8857",
     "ramp-8857",
     "gradients-8857",
+    "blend-8857",
     "rules-3857",
     "markers-3857",
     "svg-markers-3857",
@@ -553,6 +566,41 @@ fn scene(name: &str) -> Project {
                 layer("roads", VectorStyle::from_json(GRADIENT_ROADS).unwrap()),
             ],
         ),
+        // Blend modes and group opacity (#875): over the ramp's districts,
+        // the polygons multiplied, a group at 0.6 opacity of the road
+        // screened and the trail overlaid, the points darkened.
+        "blend-8857" => {
+            let with = |mut layer: Layer, blend: BlendMode| {
+                layer.blend = blend;
+                layer
+            };
+            let mut glaze = Layer::group(
+                "glaze",
+                vec![
+                    with(
+                        layer("roads", VectorStyle::from_json(BLEND_ROADS).unwrap()),
+                        BlendMode::Screen,
+                    ),
+                    with(
+                        layer("trails", VectorStyle::from_json(BLEND_TRAILS).unwrap()),
+                        BlendMode::Overlay,
+                    ),
+                ],
+            );
+            glaze.opacity = 0.6;
+            (
+                EQUAL_EARTH,
+                vec![
+                    districts(),
+                    with(
+                        layer("polygons", VectorStyle::from_json(BLEND_POLYGONS).unwrap()),
+                        BlendMode::Multiply,
+                    ),
+                    glaze,
+                    with(points(), BlendMode::Darken),
+                ],
+            )
+        }
         "rules-3857" => (Crs::WEB_MERCATOR, vec![streets()]),
         // Marker shapes, rotation and placement (#206).
         "markers-3857" => {
@@ -1057,6 +1105,161 @@ fn gradients_8857() {
         "the SQL stop: {svg}"
     );
     assert_eq!(svg.matches("=\"url(#gradient-").count(), 3, "{svg}");
+}
+
+/// Blend modes and group opacity (#875): the ramp's districts under
+/// polygons multiplied, a group at 0.6 opacity whose road is screened and
+/// whose trail is overlaid, and points darkened. In the SVG each blend
+/// mode is a `mix-blend-mode`.
+#[test]
+fn blend_8857() {
+    assert_scene("blend-8857");
+}
+
+/// Whether poppler's `pdftoppm` is installed; prints a skip notice for
+/// `test` when it is not.
+fn has_poppler(test: &str) -> bool {
+    let found = std::process::Command::new("pdftoppm")
+        .arg("-v")
+        .output()
+        .is_ok();
+    if !found {
+        eprintln!("skipped {test}: no poppler/qpdf");
+    }
+    found
+}
+
+/// Scene `name` through the PDF writer (#875) and poppler: its display
+/// list scaled by 72/150 onto a 153.6 × 96 pt page, drawn by
+/// `pdftoppm -r <150 × k>` and averaged over each k × k block of pixels,
+/// so 320 × 200 pixels whatever `k`.
+fn scene_through_pdf(db: &Database, name: &str, k: u32) -> golden::Image {
+    let project = scene(name);
+    let vp = viewport(db, &project);
+    let dl = display_list(db, &project, &vp);
+    let scaled = DisplayList {
+        root: Group {
+            transform: [0.48, 0.0, 0.0, 0.48, 0.0, 0.0],
+            items: vec![Item::Group(dl.root)],
+            ..Group::default()
+        },
+        warnings: Vec::new(),
+    };
+    let pdf = carto_render::pdf::write_pdf_page(
+        &scaled,
+        &carto_render::pdf::PdfPage::trimmed([153.6, 96.0]),
+        &carto_render::pdf::PdfOptions::default(),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("scene.pdf");
+    std::fs::write(&file, &pdf).unwrap();
+    let out = dir.path().join("scene");
+    let status = std::process::Command::new("pdftoppm")
+        .args(["-r", &(150 * k).to_string(), "-png", "-singlefile"])
+        .arg(&file)
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(status.success(), "{name}: pdftoppm failed");
+    let drawn = golden::read_png(&out.with_extension("png")).unwrap();
+    assert_eq!(
+        (drawn.width, drawn.height),
+        (WIDTH * k, HEIGHT * k),
+        "{name}"
+    );
+    let mut rgba = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            for c in 0..4 {
+                let mut sum = 0;
+                for dy in 0..k {
+                    for dx in 0..k {
+                        let i = ((y * k + dy) * drawn.width + x * k + dx) * 4 + c;
+                        sum += u32::from(drawn.rgba[i as usize]);
+                    }
+                }
+                rgba[((y * WIDTH + x) * 4 + c) as usize] = ((sum + k * k / 2) / (k * k)) as u8;
+            }
+        }
+    }
+    golden::Image {
+        width: WIDTH,
+        height: HEIGHT,
+        rgba,
+    }
+}
+
+/// DSSIM of scene `name` through the PDF writer and poppler
+/// ([`scene_through_pdf`]) against its PNG golden.
+fn pdf_against_golden(db: &Database, name: &str, k: u32) -> f64 {
+    let drawn = scene_through_pdf(db, name, k);
+    let reference = golden::read_png(&golden_dir().join(format!("{name}.png"))).unwrap();
+    let score = golden::dssim(&reference.rgba, &drawn.rgba, WIDTH, HEIGHT);
+    eprintln!(
+        "{name} as PDF: pdftoppm -r {} against {name}.png, DSSIM {score:e}",
+        150 * k
+    );
+    score
+}
+
+/// #875's acceptance: scene `name` exported to PDF and rasterized with
+/// `pdftoppm -r 150` matches its PNG golden within the threshold. Skips
+/// without poppler.
+fn assert_pdf_matches_golden(name: &str) {
+    let test = format!("{name} as PDF");
+    if !has_poppler(&test) {
+        return;
+    }
+    let Some(db) = database(&test) else {
+        return;
+    };
+    let score = pdf_against_golden(&db, name, 1);
+    assert!(
+        score < THRESHOLD,
+        "{test}: DSSIM {score} against {name}.png, over the threshold {THRESHOLD}"
+    );
+}
+
+/// #875's acceptance: the gradient golden through the PDF writer and
+/// poppler matches its PNG.
+#[test]
+fn gradients_8857_as_pdf_matches_the_png_golden() {
+    assert_pdf_matches_golden("gradients-8857");
+}
+
+/// #875's acceptance: the blend golden through the PDF writer and poppler
+/// matches its PNG.
+#[test]
+fn blend_8857_as_pdf_matches_the_png_golden() {
+    assert_pdf_matches_golden("blend-8857");
+}
+
+/// The whole golden corpus through the PDF writer and poppler (#875):
+/// every scene whose fixtures are present matches its PNG golden within
+/// the threshold. Poppler's Splash draws a line thinner than a pixel at
+/// least a pixel wide, so at 150 dpi the corpus's hairlines (fills-3857's
+/// 0.5 pt outlines, Natural Earth's borders) score up to 0.05 for that
+/// alone; drawn at 600 dpi and averaged down 4 × 4, as the raster
+/// backend's anti-aliasing averages coverage, every scene scores under
+/// 0.017, images and text included. Skips without poppler.
+#[test]
+fn the_golden_corpus_as_pdf_matches_its_pngs() {
+    let test = "the_golden_corpus_as_pdf_matches_its_pngs";
+    if !has_poppler(test) {
+        return;
+    }
+    let Some(db) = database(test) else {
+        return;
+    };
+    for name in SCENES.into_iter().filter(|name| available(name)) {
+        let score = pdf_against_golden(&db, name, 4);
+        assert!(
+            score < THRESHOLD,
+            "{name} as PDF at 600 dpi: DSSIM {score} against {name}.png, over the threshold \
+             {THRESHOLD}"
+        );
+    }
 }
 
 /// `vp` zoomed by `factor` about its centre: above 1 zooms in.
