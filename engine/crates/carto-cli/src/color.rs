@@ -27,6 +27,12 @@ pub(crate) enum ColorAction {
         #[command(subcommand)]
         action: SwatchAction,
     },
+    /// The document's colour profiles (#860): show them, assign a working
+    /// CMYK profile (values kept) or convert to one (values rewritten).
+    Profile {
+        #[command(subcommand)]
+        action: crate::color_profile::ProfileAction,
+    },
 }
 
 /// A swatch's colour: exactly one of --spot, --cmyk and --rgb.
@@ -236,7 +242,10 @@ fn swatch_line(s: &Swatch) -> String {
 }
 
 pub(crate) fn run(action: ColorAction, events: bool) -> Result<()> {
-    let ColorAction::Swatch { action } = action;
+    let action = match action {
+        ColorAction::Swatch { action } => action,
+        ColorAction::Profile { action } => return crate::color_profile::run(action, events),
+    };
     match action {
         SwatchAction::Add {
             package,

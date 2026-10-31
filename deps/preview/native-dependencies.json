@@ -14,5 +14,8 @@
     "zstd": {"version": "1.5.7_1", "license": "BSD-3-Clause", "notices": ["LICENSE"]},
     "xz": {"version": "5.8.3", "license": "0BSD (liblzma)", "notices": ["COPYING", "COPYING.0BSD", "COPYING.LGPLv2.1"]},
     "webp": {"version": "1.6.0", "license": "BSD-3-Clause", "notices": ["COPYING"]}
+  },
+  "static": {
+    "lcms2": {"version": "2.19", "crate": "lcms2-sys 4.0.7", "license": "MIT", "notices": ["vendor/LICENSE"], "linkage": "compiled from the crate's bundled C source into the engine (lcms2 feature static, #860); no liblcms2.dylib", "notice_collection": "scripts/collect-preview-licenses.py collects the crate's vendor/LICENSE with the carto-ffi dependency closure"}
   }
 }

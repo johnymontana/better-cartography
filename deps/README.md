@@ -14,3 +14,12 @@ Two paths, one manifest:
   dylib and the matching `spatial`, `httpfs`, `parquet` and `json` extension files for
   `osx_arm64` so they can be signed and shipped inside the bundle, with
   `SET extension_directory` pointed at them at startup.
+- **Little CMS 2 (ICC colour, #860):** the engine's ICC transforms use the `lcms2` crate (MIT)
+  with its `static` feature, which compiles the Little CMS 2.19 C source bundled in `lcms2-sys`
+  into the engine and never asks pkg-config, so Homebrew's `little-cms2` is not linked even when
+  it is installed (`otool -L target/debug/carto` and the XCFramework show no `liblcms2`). Its MIT
+  notice is the crate's `vendor/LICENSE`, recorded under `static` in
+  `preview/native-dependencies.json` and collected with the carto-ffi dependency closure by
+  `scripts/collect-preview-licenses.py`. No ICC profile is bundled: which third-party CMYK
+  profiles (FOGRA, GRACoL, SWOP) may be redistributed is the owner's decision (D-1 on #68), so a
+  document's CMYK profile is an ICC file the user adds to the package's assets.
