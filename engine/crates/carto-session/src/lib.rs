@@ -11879,7 +11879,9 @@ pub use art::{
     TextLine, TextPatch, TextRecord, TextSpec,
 };
 pub use art::{LayoutFrame, VAlign};
+pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 pub use carto_core::art::TextFrame;
+pub use carto_render::page::scale_bar::{FrameMeasure, MeasureMethod, ScaleBarLayout};
 mod page_export;
 pub use carto_core::command::{ArtPatch, FontPatch, PagePatch};
 pub use page_export::{

@@ -429,6 +429,11 @@ helpers (fake primitives, per-row conformance tests that a row must list before 
   `unavailable`: a well-formed value of an implemented row that asks for what is not
   implemented yet (a turned map frame), its message naming the owning issue (#895). It is
   a problem code, not the `unavailable` outcome, which stays a row's availability.
+  Since #853 (2026-10-31) a problem may also have the code `linked`: `art.tree.remove` of a
+  map frame that a scale bar not removed with it is linked to, at `/art_ids`; its message
+  names the frame, the bars and the two choices, which the row's optional `linked`
+  argument takes (`"remove"`, or `{"retarget": "<frame id>"}` for another map frame on the
+  bars' page), in the same one undo step.
   A missing or unknown field's path is `/<field>`. The example's message is jsonschema's:
   `"1.5 is greater than the maximum of 1"`.
 - A twelfth outcome `{"outcome": "failed", "message": "…"}` reports an engine error that

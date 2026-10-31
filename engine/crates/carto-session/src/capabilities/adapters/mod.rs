@@ -60,6 +60,9 @@ mod offline;
 pub(crate) mod output;
 mod page;
 mod page_export;
+mod page_furniture;
+#[cfg(test)]
+mod page_furniture_tests;
 mod policy;
 mod proposal;
 mod recipe;
@@ -116,4 +119,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_group::HANDLERS,
     art_frame_override::HANDLERS,
     art_clip::HANDLERS,
+    page_furniture::HANDLERS,
 ];

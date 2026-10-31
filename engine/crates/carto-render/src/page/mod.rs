@@ -33,6 +33,10 @@
 //! overset (#851, [`crate::art_text::overset_warning`]), and a map frame's
 //! scene warnings, named after their frame.
 //!
+//! A scale bar (#853, [`scale_bar`]) is one group too, measured on the map
+//! frame it is linked to each time the page is compiled; one that cannot
+//! be measured is a warning and draws nothing.
+//!
 //! Area and path text (#851) are one group too, holding the one text item
 //! [`crate::art_text::text_item_on_page`] sets: an area text's visible
 //! lines, a path text along its path artwork.
@@ -48,6 +52,7 @@ use crate::SceneOptions;
 
 pub mod frame;
 pub mod mask;
+pub mod scale_bar;
 
 /// How [`compile_page`] lays a page out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -249,6 +254,11 @@ fn compile_node(
                     ..Group::default()
                 })
             }
+        }
+        // A scale bar (#853) is measured on its linked map frame, which is
+        // on its page, in a group or not.
+        ArtKind::ScaleBar { .. } => {
+            scale_bar::scale_bar_group(context.project, node, context.items, warnings)
         }
         ArtKind::Rect { .. } | ArtKind::Path { .. } => node_group(node),
     })

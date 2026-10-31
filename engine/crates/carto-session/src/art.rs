@@ -10,8 +10,8 @@ use carto_core::art::{
 };
 use carto_core::color::PaintRef;
 use carto_core::command::{
-    AddArt, AddPage, ArtPatch, Command, DEFAULT_STROKE_WIDTH_PT, PagePatch, RemoveArt, RemovePage,
-    SetArt, SetArtLock, SetPage,
+    AddArt, AddPage, ArtPatch, Command, DEFAULT_STROKE_WIDTH_PT, PagePatch, RemovePage, SetArt,
+    SetArtLock, SetPage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +39,10 @@ pub use frame_overrides::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
 // Appearance stacks of fill and stroke slots (#866).
 mod appearance;
 pub use appearance::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
+
+// Frame-linked scale bars (#853).
+mod scale_bar;
+pub use scale_bar::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
@@ -333,6 +337,10 @@ struct ArtSchemas {
     frame_overrides: FrameOverrides,
     frame_layer_override: carto_core::art::FrameLayerOverride,
     pages_export: crate::PagesExport,
+    scale_bar_spec: ScaleBarSpec,
+    scale_bar_patch: ScaleBarPatch,
+    scale_bar_record: ScaleBarRecord,
+    linked_art: LinkedArt,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -346,8 +354,10 @@ struct ArtSchemas {
 /// and `ExtentOrNone` (#850), the tagged colour shapes `PaintRef`,
 /// `ColorValue`, `Swatch`, `SwatchSpec` and `SwatchPatch` (#854), and
 /// `TextFrame` and `TextLayout` (#851), `AppearanceRecord`,
-/// `AppearanceSlot`, `SlotSpec`, `SlotPatch` and `DashOrNone` (#866), and
-/// `export.pages.run`'s `PagesExport` (#863).
+/// `AppearanceSlot`, `SlotSpec`, `SlotPatch` and `DashOrNone` (#866),
+/// `export.pages.run`'s `PagesExport` (#863), and `ScaleBarSpec`,
+/// `ScaleBarPatch`, `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt`
+/// (#853).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -378,7 +388,10 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 /// message names the issue. A field of an appearance slot is at
 /// `/slots/<i>/<field>` (#866).
 fn refused(prefix: &str, error: ArtError) -> SessionError {
-    let new_node = matches!(prefix, "/rect" | "/path" | "/text" | "/frame");
+    let new_node = matches!(
+        prefix,
+        "/rect" | "/path" | "/text" | "/frame" | "/scale_bar"
+    );
     let field = match error.field {
         ArtField::Transform if new_node => "at_pt",
         field => field.name(),
@@ -709,6 +722,10 @@ impl Session {
             self.check_frame_crs(crs)?;
         }
         self.check_frame_scale(&next).map_err(|e| refused("", e))?;
+        // A scale bar measures a map frame on its page (#853).
+        if let Some((page, _)) = self.project.locate_art(id) {
+            self.check_scale_bar_link(page, &next)?;
+        }
         self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
         Ok(true)
     }
@@ -725,55 +742,14 @@ impl Session {
     }
 
     /// Remove artwork nodes as one undo step ("Remove artwork") and return
-    /// how many were removed; a repeated id counts once. Nothing is removed
-    /// when any of them is missing or locked, and an empty list records no
-    /// step.
+    /// how many were removed; a repeated id counts once, and a group goes
+    /// with what is in it (#855). Nothing is removed when any of them is
+    /// missing or locked (or holds a locked node), or is a map frame that a
+    /// scale bar not removed with it is linked to (#853, refused with the
+    /// problem code `linked`; [`remove_art_with`](Self::remove_art_with)
+    /// says what to do with them), and an empty list records no step.
     pub fn remove_art(&mut self, art_ids: &[&str]) -> Result<usize, SessionError> {
-        let mut ids = Vec::with_capacity(art_ids.len());
-        for art_id in art_ids {
-            let id = self.existing_art(art_id)?;
-            self.check_art_unlocked(id)?;
-            // A group goes with what is in it, a locked node included (#855).
-            if let Some(node) = self
-                .project
-                .art(id)
-                .and_then(carto_core::art::group::find_locked)
-            {
-                return Err(SessionError::Locked(format!(
-                    "artwork “{}” is locked",
-                    node.name
-                )));
-            }
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
-        // A node inside a group that is removed too goes with it.
-        let project = &self.project;
-        let ids: Vec<ArtId> = ids
-            .iter()
-            .copied()
-            .filter(|id| {
-                project
-                    .art_location(*id)
-                    .is_none_or(|at| !at.parents.iter().any(|p| ids.contains(p)))
-            })
-            .collect();
-        if ids.is_empty() {
-            return Ok(0);
-        }
-        // A clip child goes with its group, or after a release (#879).
-        for id in &ids {
-            self.check_not_clipping(*id, "/art_ids")?;
-        }
-        self.history
-            .transaction(&mut self.project, "Remove artwork", |h, p| {
-                for id in &ids {
-                    h.execute(p, Box::new(RemoveArt::new(*id)))?;
-                }
-                Ok::<_, SessionError>(())
-            })?;
-        Ok(ids.len())
+        self.remove_art_with(art_ids, None)
     }
 }
 

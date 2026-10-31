@@ -108,6 +108,18 @@
     },
     "pages_export": {
       "$ref": "#/$defs/PagesExport"
+    },
+    "scale_bar_spec": {
+      "$ref": "#/$defs/ScaleBarSpec"
+    },
+    "scale_bar_patch": {
+      "$ref": "#/$defs/ScaleBarPatch"
+    },
+    "scale_bar_record": {
+      "$ref": "#/$defs/ScaleBarRecord"
+    },
+    "linked_art": {
+      "$ref": "#/$defs/LinkedArt"
     }
   },
   "required": [
@@ -145,7 +157,11 @@
     "dash_or_none",
     "frame_overrides",
     "frame_layer_override",
-    "pages_export"
+    "pages_export",
+    "scale_bar_spec",
+    "scale_bar_patch",
+    "scale_bar_record",
+    "linked_art"
   ],
   "$defs": {
     "PageSpec": {
@@ -870,6 +886,75 @@
               "type": "null"
             }
           ]
+        },
+        "linked_frame": {
+          "description": "The map frame a scale bar measures, on the same page (#853).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "units": {
+          "description": "A scale bar's units (#853).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScaleUnits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "segments": {
+          "description": "A scale bar's segments, 1 to 10 (#853).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "length_hint_pt": {
+          "description": "The longest a scale bar may be, in points (#853).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "bar_style": {
+          "description": "A scale bar's style (#853).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScaleBarStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label_font": {
+          "description": "A scale bar's label font: the fields given replace its own (#853).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "show_note": {
+          "description": "Whether a scale bar draws the note saying where it measures (#853).",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -1162,6 +1247,22 @@
       "description": "An artwork node's stable identity, unique across every page.",
       "type": "string",
       "format": "uuid"
+    },
+    "ScaleUnits": {
+      "description": "The units a scale bar reads in: metres and kilometres, or feet and\nmiles.",
+      "type": "string",
+      "enum": [
+        "metric",
+        "imperial"
+      ]
+    },
+    "ScaleBarStyle": {
+      "description": "How a scale bar is drawn: blocks alternately filled with its ink and\nwhite, or a line with a tick at each division.",
+      "type": "string",
+      "enum": [
+        "alternating",
+        "ticks"
+      ]
     },
     "ArtRecord": {
       "description": "One artwork node and where it is, as `art.tree.list` and `art.node.get`\nreport it.",
@@ -1872,6 +1973,48 @@
             "type",
             "children"
           ]
+        },
+        {
+          "description": "A scale bar ([`furniture`], #853) measuring the map frame `frame`\non the same page: its units, segments, the longest it may be\n(`length_hint_pt`), its style and its labels. Its lengths and labels\nare derived from the frame when drawn, never stored. Drawn in the\nnode's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "units": {
+              "$ref": "#/$defs/ScaleUnits",
+              "default": "metric"
+            },
+            "segments": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 4
+            },
+            "length_hint_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "style": {
+              "$ref": "#/$defs/ScaleBarStyle",
+              "default": "alternating"
+            },
+            "label_format": {
+              "$ref": "#/$defs/ScaleLabelFormat"
+            },
+            "type": {
+              "type": "string",
+              "const": "scale_bar"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "frame",
+            "length_hint_pt",
+            "label_format"
+          ]
         }
       ]
     },
@@ -1990,6 +2133,24 @@
         }
       },
       "additionalProperties": false
+    },
+    "ScaleLabelFormat": {
+      "description": "How a scale bar's labels are set: their font, and whether the note\nsaying where the bar measures is drawn under it.",
+      "type": "object",
+      "properties": {
+        "font": {
+          "$ref": "#/$defs/FontSpec"
+        },
+        "show_note": {
+          "description": "Draw \"measured at frame centre\" (or \"scale varies; measured at\ncentre\") under the bar; `true` when absent.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "font"
+      ]
     },
     "ColorOrNone": {
       "description": "A paint (a #rrggbb(aa) hex, a CMYK or spot colour object, or {\"swatch\": id}), or null for none.",
@@ -3539,6 +3700,354 @@
         "size_pt",
         "size_mm",
         "layers"
+      ]
+    },
+    "ScaleBarSpec": {
+      "description": "A new scale bar: the map frame it measures and where its top-left corner\ngoes on the page, and optionally its name, units, segments, length\nhint, style, label font, note, ink and position among the page's items.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "\"Scale bar <n>\" when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "frame": {
+          "description": "The id of the map frame it measures, on the same page.",
+          "type": "string"
+        },
+        "at_pt": {
+          "description": "`[x, y]` of the bar's top-left corner (its labels' top) from the trim\nbox's top-left, y down, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "length_hint_pt": {
+          "description": "The longest the bar may be, in points; 50 mm when absent. The bar\nis the largest 1, 2 or 5 × 10ⁿ ground length that fits.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "units": {
+          "description": "`metric` (m and km, when absent) or `imperial` (ft and mi).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScaleUnits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "segments": {
+          "description": "1 to 10; 4 when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
+        },
+        "style": {
+          "description": "`alternating` (blocks, when absent) or `ticks`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScaleBarStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "font": {
+          "description": "The labels' font; Helvetica 8 pt when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "show_note": {
+          "description": "Draw the note saying where the bar measures; `true` when absent.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "fill": {
+          "description": "The ink of the bar and its labels; black when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the page's items (bottom first); on top\nwhen absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "frame",
+        "at_pt"
+      ]
+    },
+    "ScaleBarPatch": {
+      "description": "A change to a scale bar; absent fields are unchanged. Its position,\nname and ink are `art.node.set`'s.",
+      "type": "object",
+      "properties": {
+        "frame": {
+          "description": "Another map frame on the bar's page to measure.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "units": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScaleUnits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "segments": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
+        },
+        "length_hint_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScaleBarStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "font": {
+          "description": "The fields given replace the label font's own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPatch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "show_note": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "ScaleBarRecord": {
+      "description": "A scale bar as `page.scale_bar.get` reports it: its record and what it\nmeasures, derived from its frame now. Without a measurement (its frame\nis gone, or its centre has no place on the globe) the derived fields\nare absent and `warning` says why.",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "page_index": {
+          "description": "Zero-based position of its page among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "Zero-based position among its siblings, bottom first: the page's\nitems, or the children of the group it is in (`parent_id`, #855).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "node": {
+          "$ref": "#/$defs/ArtNode"
+        },
+        "bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn. A group's\nis the union of its children's (#855); a node inside a group is\nmeasured through the group's transform, on the page.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "parent_id": {
+          "description": "The group the node is in; `null` at the page's top level (#855).\n`art.tree.list` lists a group's children after it, depth first.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "frame_id": {
+          "description": "The map frame it measures.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "crs": {
+          "description": "The frame CRS, its own or the project's.",
+          "type": "string"
+        },
+        "center": {
+          "description": "`[x, y]` in `crs` where it is measured: the frame's resolved centre.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "method": {
+          "$ref": "#/$defs/MeasureMethod"
+        },
+        "ground_m_per_pt": {
+          "description": "Ground metres one page point spans there.",
+          "type": "number",
+          "format": "double"
+        },
+        "scale_factor": {
+          "description": "Under `projected`, the projected distance over the geodesic one:\nCRS units per ground metre, the scale factor k for a CRS in metres.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "scale_varies": {
+          "description": "The ground length a page point spans differs over the frame's\nextent by more than [`SCALE_VARIES_THRESHOLD`], or part of the\nextent has no place on the globe.",
+          "type": "boolean"
+        },
+        "ground_length_m": {
+          "description": "The bar's whole ground length, in metres.",
+          "type": "number",
+          "format": "double"
+        },
+        "length_pt": {
+          "description": "The bar's length on the page, in points.",
+          "type": "number",
+          "format": "double"
+        },
+        "unit": {
+          "description": "The unit its labels are in: `m`, `km`, `ft` or `mi`.",
+          "type": "string"
+        },
+        "labels": {
+          "description": "The number at each division, from `0` at the left end to the whole\nlength at the right, in `unit`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "note": {
+          "description": "[`NOTE_AT_CENTRE`] or [`NOTE_SCALE_VARIES`], drawn under the bar\nunless its label format hides it.",
+          "type": "string"
+        },
+        "warning": {
+          "description": "Why there is no measurement; the bar is not drawn.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "page_id",
+        "page_index",
+        "index",
+        "node",
+        "bounds_pt",
+        "frame_id"
+      ]
+    },
+    "MeasureMethod": {
+      "description": "How a frame's ground distance is measured: by the geodesic in a\ngeographic CRS, or by the projected distance and the scale factor k.",
+      "type": "string",
+      "enum": [
+        "geodesic",
+        "projected"
+      ]
+    },
+    "LinkedArt": {
+      "description": "What a removal does with scale bars linked to a map frame it removes\n(#853): `\"remove\"` removes them too; `{\"retarget\": \"<frame id>\"}` links\nthem to another map frame on their page.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "remove"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "retarget": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "retarget"
+          ],
+          "additionalProperties": false
+        }
       ]
     }
   }

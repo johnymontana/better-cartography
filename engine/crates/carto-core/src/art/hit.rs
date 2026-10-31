@@ -50,6 +50,10 @@
 //!   [`hit_group`] tests a group's children in isolation, the clip child on
 //!   its outline only.
 //!
+//! - a **scale bar** (#853) anywhere in its box `(0, 0)–(length_hint_pt,
+//!   height)` in its own space, the longest the bar can be (its measured
+//!   length takes PROJ), when it has a fill: it has no stroke.
+//!
 //! The stroke is drawn over the fill, so a point on both is a stroke hit.
 //! [`hit_page`] skips hidden and locked nodes and lists the rest topmost
 //! first (the page's last item first). The tolerance is in page points: a
@@ -199,6 +203,14 @@ fn hit_through(
         }
         ArtKind::Text { .. } => {
             let [bx0, by0, bx1, by1] = text_box(node)?;
+            if !fill {
+                return None;
+            }
+            let [x, y] = apply_transform(&invert(t)?, p);
+            ((bx0..=bx1).contains(&x) && (by0..=by1).contains(&y)).then_some(HitPart::Fill)
+        }
+        ArtKind::ScaleBar { .. } => {
+            let [bx0, by0, bx1, by1] = node.kind.local_bounds();
             if !fill {
                 return None;
             }
