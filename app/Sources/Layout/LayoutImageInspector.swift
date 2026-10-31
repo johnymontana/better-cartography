@@ -2,12 +2,12 @@
 import SwiftUI
 
 /// The inspector of one selected placed image (#874; board 18's inspector,
-/// callout 8, with the frame inspector's layout, #847): the image's box in
-/// the workspace's unit, its crop in source pixels with Crop Image (crop
-/// mode's handles on the page) and Reset Crop, and what the engine reports
-/// of it: the effective resolution on the page, the pixel size, the asset's
-/// name and sha256, the file it was placed from and the ICC profile it
-/// carries (recorded only: colour management is M5-24's). Each accepted
+/// callout 8, with the frame inspector's layout, #847): the image's box on
+/// the page in the workspace's unit (W and H keep the crop's aspect), its
+/// crop in source pixels with Crop Image (crop mode's handles on the page)
+/// and Reset Crop, and what the engine reports of it: the effective
+/// resolution on the page, the pixel size, the asset's name and sha256, the
+/// file it was placed from and the ICC profile it carries (recorded only: colour management is M5-24's). Each accepted
 /// value is one engine undo step (`art.node.set` for the box,
 /// `art.image.set` for the crop).
 @MainActor
@@ -38,8 +38,8 @@ struct LayoutImageInspector: View {
             Section("Frame") {
                 length("X", image.x, action: "Move Image") { .x($0, of: image) }
                 length("Y", image.y, action: "Move Image") { .y($0, of: image) }
-                length("W", image.width, action: "Resize Image") { .width($0, of: image) }
-                length("H", image.height, action: "Resize Image") { .height($0, of: image) }
+                length("W", image.sizePt.first ?? image.width, action: "Resize Image") { .width($0, of: image) }
+                length("H", image.sizePt.last ?? image.height, action: "Resize Image") { .height($0, of: image) }
             }
             Section {
                 ForEach(Array(["X", "Y", "W", "H"].enumerated()), id: \.offset) { index, title in

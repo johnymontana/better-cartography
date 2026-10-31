@@ -100,15 +100,45 @@ struct LayoutImageTests {
           "kind":{"type":"image","asset":"q.png","sha256":"ab","px":[945,630],"crop_px":[0,0,945,630],
                   "w":113.4,"h":75.5,"source_name":"q.png"}},
          "image":{"asset":"q.png","asset_present":true,"sha256":"ab","px":[945,630],"crop_px":[0,0,945,630],
-                  "size_pt":[226.8,151.2],"effective_ppi":[300.0,299.6],"profile":null,"source_name":"q.png"}}
+                  "size_pt":[226.8,151.2],"effective_ppi":[300.0,299.6],"profile":null,"source_name":"q.png",
+                  "page_transform":[2,0,0,2,10,20]}}
         """#
         let image = try #require(LayoutImageRecord.decode(json))
         #expect(image.ppiText == "300 ppi" && image.pixelsText == "945 × 630 px" && !image.isLowResolution)
         #expect(LayoutImageBoxPatch.x(5, of: image).jsonText == #"{"transform":[2,0,0,2,5,20]}"#)
-        #expect(LayoutImageBoxPatch.width(50, of: image).jsonText == #"{"size_pt":[50,75.5]}"#)
+        // 189 pt wide on the page is 94.5 in the node's space at × 2, and
+        // the crop's 3 : 2 aspect makes it 126 × 84 pt on the page.
+        let size = try #require(LayoutImageBoxPatch.width(189, of: image).size)
+        #expect(abs(size[0] - 94.5) < 1e-9 && abs(size[1] - 63) < 1e-9)
+        let tall = try #require(LayoutImageBoxPatch.height(126, of: image).size)
+        #expect(abs(tall[0] - 94.5) < 1e-9 && abs(tall[1] - 63) < 1e-9)
         let crop = try #require(LayoutCrop(image))
         // Pixel (0, 0) at the box's corner; 113.4 × 2 / 945 points a pixel.
         #expect(crop.origin == CGPoint(x: 10, y: 20) && abs(crop.scaleX - 0.24) < 1e-12)
+    }
+
+    /// In a group scaled by 3 and moved by (30, 40), the image's own
+    /// transform is [1, 0, 0, 1, 10, 20] and its page transform
+    /// [3, 0, 0, 3, 60, 100]: X and Y are on the page, and a page move of
+    /// 30 pt is 10 in the group's space.
+    @Test func boxPatchesOfAnImageInAGroupGoThroughTheGroup() throws {
+        let json = #"""
+        {"page_id":"p","page_index":0,"index":0,"bounds_pt":[60,100,180,160],"parent_id":"g",
+         "node":{"id":"a","name":"Photo","visible":true,"locked":false,"transform":[1,0,0,1,10,20],
+          "kind":{"type":"image","asset":"q.png","sha256":"ab","px":[40,20],"crop_px":[0,0,40,20],
+                  "w":40,"h":20,"source_name":"q.png"}},
+         "image":{"asset":"q.png","asset_present":true,"sha256":"ab","px":[40,20],"crop_px":[0,0,40,20],
+                  "size_pt":[120,60],"effective_ppi":[24,24],"profile":null,"source_name":"q.png",
+                  "page_transform":[3,0,0,3,60,100]}}
+        """#
+        let image = try #require(LayoutImageRecord.decode(json))
+        #expect(image.x == 60 && image.y == 100)
+        #expect(LayoutImageBoxPatch.x(90, of: image).transform == [1, 0, 0, 1, 20, 20])
+        #expect(LayoutImageBoxPatch.y(70, of: image).transform == [1, 0, 0, 1, 10, 10])
+        #expect(LayoutImageBoxPatch.width(60, of: image).size == [20, 10])
+        let crop = try #require(LayoutCrop(image))
+        #expect(crop.origin == CGPoint(x: 60, y: 100) && crop.scaleX == 3 && crop.scaleY == 3)
+        #expect(crop.sourceRect == CGRect(x: 60, y: 100, width: 120, height: 60))
     }
 
     // MARK: Through the engine
@@ -227,6 +257,49 @@ struct LayoutImageTests {
         #expect(f.model.errorMessage != nil)
         step(f) { #expect(f.model.resetCrop(id)) }
         #expect(f.model.imageRecord(id)?.cropPx == [0, 0, 40, 20] && f.manager.undoActionName == "Reset Crop")
+    }
+
+    /// An image in a moved and scaled group: the inspector reads its size
+    /// and resolution on the page, and crop handles sit on its pixels
+    /// there, with a drag measured at the group's scale.
+    @Test func anImageInAScaledGroupIsCroppedWhereThePageShowsIt() throws {
+        let f = try fixture("group")
+        defer { close(f) }
+        let file = try png("photo.png", in: f.directory)
+        let id = try #require(step(f) { f.model.placeImages([file], at: CGPoint(x: 100, y: 100)) }.first)
+        var group = ""
+        step(f) {
+            #expect(f.document.performEngineEdit("Group") { engine in
+                let record = try engine.artGroup(artIds: [id], name: nil)
+                group = (try? JSONDecoder().decode(LayoutArtItem.self, from: Data(record.utf8)))?.id ?? ""
+                return true
+            })
+        }
+        let scaled = #"{"transform":[2,0,0,2,10,20]}"#
+        step(f) { #expect(f.document.performEngineEdit("Scale") { try $0.artSet(artId: group, patchJson: scaled) }) }
+        // 40 × 20 px, 40 × 20 pt in the group, × 2 on the page at (210, 220).
+        let image = try #require(f.model.imageRecord(id))
+        #expect(image.x == 210 && image.y == 220 && image.sizePt == [80, 40])
+        #expect(image.effectivePpi == [36, 36])
+        f.model.selectItems([id])
+        #expect(f.model.enterCrop(id))
+        #expect(f.model.overlayDrawing(f.geometry).source
+                == f.geometry.viewRect(CGRect(x: 210, y: 220, width: 80, height: 40)))
+        // The left handle 40 pt right on the page: 20 source pixels.
+        f.model.pointerDown(at: f.geometry.viewPoint(CGPoint(x: 210, y: 240)), extend: false)
+        #expect(f.model.crop?.gesture?.handle == .left)
+        f.model.pointerDragged(to: f.geometry.viewPoint(CGPoint(x: 250, y: 240)), constrained: false)
+        #expect(f.model.crop?.draft == [20, 0, 20, 20])
+        step(f) { #expect(f.model.pointerUp()) }
+        let cropped = try #require(f.model.imageRecord(id))
+        #expect(cropped.cropPx == [20, 0, 20, 20] && cropped.x == 250 && cropped.sizePt == [40, 40])
+        // X and W are page values: the box goes to x 300, 100 pt wide.
+        step(f) { #expect(f.model.setImageBox(id, .x(300, of: cropped), actionName: "Move Image")) }
+        let moved = try #require(f.model.imageRecord(id))
+        #expect(moved.x == 300 && moved.y == 220)
+        step(f) { #expect(f.model.setImageBox(id, .width(100, of: moved), actionName: "Resize Image")) }
+        let resized = try #require(f.model.imageRecord(id))
+        #expect(resized.sizePt == [100, 100] && resized.effectivePpi == [14.4, 14.4])
     }
 
     @Test func aRotatedOrLockedImageHasNoCropHandles() throws {

@@ -120,8 +120,9 @@ extension LayoutWorkspaceModel {
     }
 
     /// Move or resize the image's box through `art.node.set`: X and Y keep
-    /// the transform's rotation and scale, W and H set `size_pt` (the crop
-    /// is stretched to it). One undo step named `actionName`.
+    /// the transform's rotation and scale, W and H set `size_pt` keeping the
+    /// crop's aspect, so its pixels stay square on the page (as the CLI's
+    /// `--width` does). One undo step named `actionName`.
     @discardableResult
     func setImageBox(_ artID: String, _ patch: LayoutImageBoxPatch, actionName: String) -> Bool {
         guard let json = patch.jsonText else { return true }
@@ -286,8 +287,13 @@ struct LayoutImageRecord: Decodable, Equatable, Sendable {
     let id: String
     let name: String
     let locked: Bool
-    /// `[a, b, c, d, e, f]`, the node's space to the page.
+    /// `[a, b, c, d, e, f]`, the node's own transform: to the group it is
+    /// in (#855), or to the page at the top level.
     let transform: [Double]
+    /// `[a, b, c, d, e, f]` from the node's space to the page, through the
+    /// groups it is in (`ImageDetails.page_transform`): what crop handles
+    /// and the inspector's X and Y use.
+    let pageTransform: [Double]
     /// The box in the node's own space, in points.
     let width: Double
     let height: Double
@@ -305,13 +311,15 @@ struct LayoutImageRecord: Decodable, Equatable, Sendable {
     let profile: String?
     let sourceName: String
 
-    var x: Double { transform.count == 6 ? transform[4] : 0 }
-    var y: Double { transform.count == 6 ? transform[5] : 0 }
+    /// The box's top-left corner on the page, in points.
+    var x: Double { pageTransform.count == 6 ? pageTransform[4] : 0 }
+    var y: Double { pageTransform.count == 6 ? pageTransform[5] : 0 }
 
-    /// Whether the box lies along the page's axes, unflipped: what crop
-    /// handles need.
+    /// Whether the box lies along the page's axes, unflipped, through the
+    /// groups it is in: what crop handles need.
     var isAxisAligned: Bool {
-        transform.count == 6 && transform[1] == 0 && transform[2] == 0 && transform[0] > 0 && transform[3] > 0
+        let t = pageTransform
+        return t.count == 6 && t[1] == 0 && t[2] == 0 && t[0] > 0 && t[3] > 0
     }
 
     /// The resolution below which a print is visibly soft: 150 ppi, half
@@ -338,7 +346,7 @@ struct LayoutImageRecord: Decodable, Equatable, Sendable {
     private enum ImageKeys: String, CodingKey {
         case asset, sha256, px, profile
         case assetPresent = "asset_present", cropPx = "crop_px", sizePt = "size_pt"
-        case effectivePpi = "effective_ppi", sourceName = "source_name"
+        case effectivePpi = "effective_ppi", sourceName = "source_name", pageTransform = "page_transform"
     }
 
     init(from decoder: any Decoder) throws {
@@ -361,6 +369,7 @@ struct LayoutImageRecord: Decodable, Equatable, Sendable {
         effectivePpi = try image.decode([Double].self, forKey: .effectivePpi)
         profile = try image.decodeIfPresent(String.self, forKey: .profile)
         sourceName = try image.decode(String.self, forKey: .sourceName)
+        pageTransform = try image.decode([Double].self, forKey: .pageTransform)
     }
 
     static func decode(_ json: String) -> LayoutImageRecord? {
@@ -401,7 +410,7 @@ struct LayoutCrop: Equatable, Sendable {
     init?(_ image: LayoutImageRecord) {
         guard image.isAxisAligned, image.px.count == 2, image.cropPx.count == 4,
               image.cropPx[2] > 0, image.cropPx[3] > 0 else { return nil }
-        let t = image.transform
+        let t = image.pageTransform
         let sx = image.width * t[0] / image.cropPx[2], sy = image.height * t[3] / image.cropPx[3]
         guard sx.isFinite, sy.isFinite, sx > 0, sy > 0 else { return nil }
         artID = image.id
@@ -460,19 +469,52 @@ struct LayoutCrop: Equatable, Sendable {
 }
 
 /// A change to an image's box through `art.node.set` (`ArtPatch`): its
-/// top-left corner (`transform` with its linear part kept) or `size_pt`.
+/// top-left corner on the page (`transform` with its linear part kept) or
+/// its size on the page (`size_pt`, keeping the crop's aspect). Values are
+/// page points; the patch is in the node's own space, through the groups
+/// it is in (#855).
 struct LayoutImageBoxPatch: Equatable, Sendable {
     var transform: [Double]?
     var size: [Double]?
 
     static func x(_ x: Double, of i: LayoutImageRecord) -> LayoutImageBoxPatch { .init(transform: moved(i, x: x, y: i.y)) }
     static func y(_ y: Double, of i: LayoutImageRecord) -> LayoutImageBoxPatch { .init(transform: moved(i, x: i.x, y: y)) }
-    static func width(_ w: Double, of i: LayoutImageRecord) -> LayoutImageBoxPatch { .init(size: [w, i.height]) }
-    static func height(_ h: Double, of i: LayoutImageRecord) -> LayoutImageBoxPatch { .init(size: [i.width, h]) }
 
+    /// `w` points wide on the page; the height follows the crop's aspect.
+    static func width(_ w: Double, of i: LayoutImageRecord) -> LayoutImageBoxPatch {
+        guard let (sx, sy) = pageScale(i), i.cropPx.count == 4, i.cropPx[2] > 0 else { return .init() }
+        return .init(size: [w / sx, w * i.cropPx[3] / i.cropPx[2] / sy])
+    }
+
+    /// `h` points high on the page; the width follows the crop's aspect.
+    static func height(_ h: Double, of i: LayoutImageRecord) -> LayoutImageBoxPatch {
+        guard let (sx, sy) = pageScale(i), i.cropPx.count == 4, i.cropPx[3] > 0 else { return .init() }
+        return .init(size: [h * i.cropPx[2] / i.cropPx[3] / sx, h / sy])
+    }
+
+    /// Page points per point of the node's box, across and down.
+    private static func pageScale(_ i: LayoutImageRecord) -> (Double, Double)? {
+        let t = i.pageTransform
+        guard t.count == 6 else { return nil }
+        let sx = hypot(t[0], t[1]), sy = hypot(t[2], t[3])
+        guard sx.isFinite, sy.isFinite, sx > 0, sy > 0 else { return nil }
+        return (sx, sy)
+    }
+
+    /// The node's transform with its corner at page point (`x`, `y`): the
+    /// page offset taken back through the groups' linear part,
+    /// `L · W⁻¹ · d` for the node's own `L` and page `W`.
     private static func moved(_ i: LayoutImageRecord, x: Double, y: Double) -> [Double]? {
-        guard i.transform.count == 6 else { return nil }
-        return Array(i.transform[0..<4]) + [x, y]
+        let l = i.transform, w = i.pageTransform
+        guard l.count == 6, w.count == 6 else { return nil }
+        let dx = x - w[4], dy = y - w[5]
+        if l == w { return Array(l[0..<4]) + [x, y] }
+        let det = w[0] * w[3] - w[2] * w[1]
+        guard det != 0, det.isFinite else { return nil }
+        // W⁻¹ · d, then L · that.
+        let ux = (w[3] * dx - w[2] * dy) / det, uy = (-w[1] * dx + w[0] * dy) / det
+        let lx = l[0] * ux + l[2] * uy, ly = l[1] * ux + l[3] * uy
+        return Array(l[0..<4]) + [l[4] + lx, l[5] + ly]
     }
 
     var jsonText: String? {
