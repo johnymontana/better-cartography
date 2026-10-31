@@ -24,14 +24,17 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use carto_core::ArtKind;
+use carto_core::art::Paint;
 use carto_core::art::{FillRule, FontSpec, Subpath, TextAlign};
+use carto_core::color::PaintRef;
 use carto_core::command::FontPatch;
-use carto_core::{ArtKind, Color};
 use carto_session::{
     ArtPatch, ArtRecord, PathNodes, PathSpec, RectSpec, Session, TextLayout, TextPatch, TextSpec,
 };
 use clap::{ArgGroup, Subcommand};
 
+use crate::color::parse_paint_ref;
 use crate::page::{mm, parse_length, parse_length_pair, resolve_page};
 use crate::{open_cli_session, save_cli_session};
 
@@ -46,6 +49,8 @@ pub(crate) enum ArtAction {
     /// The artwork of every page in page order, or of one page, bottom
     /// first, one line each:
     /// `<page>.<n> <id> <kind> “<name>” at <x>,<y> mm <geometry> fill <c>|none stroke <c> <w> mm|none [hidden] [locked]`,
+    /// a colour `<c>` being `#rrggbb[aa]`, `cmyk(c,m,y,k)[@<profile>]` or
+    /// `spot “<ink>” <tint>%`, then ` swatch:<id>` when linked to a swatch;
     /// the geometry being `size <w>×<h> mm` for a rectangle,
     /// `nodes <n> open|closed[,…] bounds <x0>,<y0>–<x1>,<y1> mm` (exact, on
     /// the page) for a path and
@@ -114,7 +119,8 @@ pub(crate) enum ArtAction {
         /// A path's fill rule: `nonzero` or `evenodd`.
         #[arg(long, value_parser = parse_fill_rule)]
         fill_rule: Option<FillRule>,
-        /// A colour (`#rgb`, `#rrggbb`, `#rrggbbaa`) or `none`.
+        /// A colour (`#rrggbb[aa]`, `cmyk:c,m,y,k[@profile]`,
+        /// `spot:<ink>@<alternate>[:<tint>]`, `swatch:<id>`) or `none`.
         #[arg(long, value_parser = parse_color_or_none)]
         fill: Option<ColorOrNone>,
         /// A colour or `none`.
@@ -185,11 +191,12 @@ pub(crate) enum ArtAddKind {
         /// "Rectangle <n>" when omitted.
         #[arg(long)]
         name: Option<String>,
-        /// A colour: `#rgb`, `#rrggbb` or `#rrggbbaa`.
-        #[arg(long, value_parser = parse_color)]
-        fill: Option<Color>,
-        #[arg(long, value_parser = parse_color)]
-        stroke: Option<Color>,
+        /// A colour: `#rrggbb[aa]`, `cmyk:c,m,y,k[@profile]`,
+        /// `spot:<ink>@<alternate>[:<tint>]` or `swatch:<id>`.
+        #[arg(long, value_parser = parse_paint_ref)]
+        fill: Option<PaintRef>,
+        #[arg(long, value_parser = parse_paint_ref)]
+        stroke: Option<PaintRef>,
         /// 1 pt when --stroke is given without it.
         #[arg(long, value_parser = parse_length, requires = "stroke")]
         stroke_width: Option<f64>,
@@ -223,10 +230,10 @@ pub(crate) enum ArtAddKind {
         /// "Path <n>" when omitted.
         #[arg(long)]
         name: Option<String>,
-        #[arg(long, value_parser = parse_color)]
-        fill: Option<Color>,
-        #[arg(long, value_parser = parse_color)]
-        stroke: Option<Color>,
+        #[arg(long, value_parser = parse_paint_ref)]
+        fill: Option<PaintRef>,
+        #[arg(long, value_parser = parse_paint_ref)]
+        stroke: Option<PaintRef>,
         /// 1 pt when --stroke is given without it.
         #[arg(long, value_parser = parse_length, requires = "stroke")]
         stroke_width: Option<f64>,
@@ -269,9 +276,9 @@ pub(crate) enum ArtAddKind {
         /// The content's first line when omitted.
         #[arg(long)]
         name: Option<String>,
-        /// The glyphs' colour; black when omitted.
-        #[arg(long, value_parser = parse_color)]
-        fill: Option<Color>,
+        /// The glyphs' colour (as `art add rect --fill`); black when omitted.
+        #[arg(long, value_parser = parse_paint_ref)]
+        fill: Option<PaintRef>,
         /// Print the new node's `ArtRecord` JSON instead.
         #[arg(long)]
         json: bool,
@@ -282,19 +289,25 @@ pub(crate) enum ArtAddKind {
     Frame(crate::art_frame::AddFrame),
 }
 
-/// A colour, or `none` to remove one.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ColorOrNone(Option<Color>);
-
-fn parse_color(text: &str) -> Result<Color, String> {
-    Color::from_hex(text).map_err(|e| e.to_string())
-}
+/// A paint, or `none` to remove one.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ColorOrNone(Option<PaintRef>);
 
 fn parse_color_or_none(text: &str) -> Result<ColorOrNone, String> {
     if text.trim().eq_ignore_ascii_case("none") {
         Ok(ColorOrNone(None))
     } else {
-        parse_color(text).map(|c| ColorOrNone(Some(c)))
+        parse_paint_ref(text).map(|c| ColorOrNone(Some(c)))
+    }
+}
+
+/// A paint as `art list` prints it: its colour (`#cc3333`,
+/// `cmyk(100,72,0,6)`, `spot “Reflex Blue” 100%`) and ` swatch:<id>` when
+/// it is linked to a swatch.
+fn paint_text(p: &Paint) -> String {
+    match p.swatch() {
+        Some(id) => format!("{} swatch:{id}", p.value()),
+        None => p.value().to_string(),
     }
 }
 
@@ -367,9 +380,9 @@ fn art_line(r: &ArtRecord) -> String {
     let fill = node
         .appearance
         .fill_paint()
-        .map_or("none".to_string(), |p| p.color().to_hex());
+        .map_or("none".to_string(), paint_text);
     let stroke = node.appearance.stroke().map_or("none".to_string(), |s| {
-        format!("{} {} mm", s.paint().color().to_hex(), mm(s.width_pt()))
+        format!("{} {} mm", paint_text(s.paint()), mm(s.width_pt()))
     });
     let mut line = format!(
         "{}.{} {} {} “{}” at {},{} mm {geometry} fill {fill} stroke {stroke}",
@@ -762,13 +775,20 @@ mod tests {
     }
 
     #[test]
-    fn colours_read_hex_or_none() {
+    fn colours_read_paints_or_none() {
+        use carto_core::Color;
         assert_eq!(
             parse_color_or_none("#c33"),
-            Ok(ColorOrNone(Some(Color::rgb(0xcc, 0x33, 0x33))))
+            Ok(ColorOrNone(Some(Color::rgb(0xcc, 0x33, 0x33).into())))
+        );
+        assert_eq!(
+            parse_color_or_none("cmyk:100,72,0,6"),
+            Ok(ColorOrNone(Some(
+                carto_core::color::ColorValue::cmyk(100.0, 72.0, 0.0, 6.0).into()
+            )))
         );
         assert_eq!(parse_color_or_none("None"), Ok(ColorOrNone(None)));
         assert!(parse_color_or_none("red").is_err());
-        assert!(parse_color("none").is_err());
+        assert!(parse_paint_ref("none").is_err());
     }
 }

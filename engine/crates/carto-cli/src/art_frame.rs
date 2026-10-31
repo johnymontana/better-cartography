@@ -12,8 +12,8 @@
 //! rotation option.
 
 use anyhow::{Context, Result};
-use carto_core::Color;
 use carto_core::art::FrameView;
+use carto_core::color::PaintRef;
 use carto_session::{ArtRecord, FramePatch, FrameRecord, FrameScalePolicy, FrameSpec, Session};
 use clap::Args;
 
@@ -45,12 +45,13 @@ pub(crate) struct AddFrame {
     /// "Map <n>" when omitted.
     #[arg(long)]
     pub name: Option<String>,
-    /// Under the map: `#rgb`, `#rrggbb` or `#rrggbbaa`.
-    #[arg(long, value_parser = parse_color)]
-    pub fill: Option<Color>,
+    /// Under the map: `#rrggbb[aa]`, `cmyk:c,m,y,k[@profile]`,
+    /// `spot:<ink>@<alternate>[:<tint>]` or `swatch:<id>`.
+    #[arg(long, value_parser = crate::color::parse_paint_ref)]
+    pub fill: Option<PaintRef>,
     /// The neatline, over the map.
-    #[arg(long, value_parser = parse_color)]
-    pub stroke: Option<Color>,
+    #[arg(long, value_parser = crate::color::parse_paint_ref)]
+    pub stroke: Option<PaintRef>,
     /// 1 pt when --stroke is given without it.
     #[arg(long, value_parser = parse_length, requires = "stroke")]
     pub stroke_width: Option<f64>,
@@ -84,10 +85,6 @@ pub(crate) struct SetFrame {
     /// returns to a fixed scale.
     #[arg(long, value_parser = parse_extent, allow_hyphen_values = true, conflicts_with = "center")]
     pub fit_extent: Option<[f64; 4]>,
-}
-
-fn parse_color(text: &str) -> Result<Color, String> {
-    Color::from_hex(text).map_err(|e| e.to_string())
 }
 
 /// `x0,y0,x1,y1`, four finite numbers.

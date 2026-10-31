@@ -1,8 +1,8 @@
 //! `art.*` (#837): each handler adapts its arguments to one `Session`
 //! artwork method.
 
-use carto_core::Color;
 use carto_core::art::FillRule;
+use carto_core::color::PaintRef;
 
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
 use crate::{ArtPatch, RectSpec, Session, SessionError};
@@ -28,8 +28,8 @@ fn rect(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         size_pt: a.get("size_pt")?,
         corner_pt: a.opt_f64("corner_pt")?,
         name: a.opt_str("name")?,
-        fill: a.opt::<Color>("fill")?,
-        stroke: a.opt::<Color>("stroke")?,
+        fill: a.opt::<PaintRef>("fill")?,
+        stroke: a.opt::<PaintRef>("stroke")?,
         stroke_width_pt: a.opt_f64("stroke_width_pt")?,
         index: a.opt::<usize>("index")?,
     };
@@ -45,8 +45,8 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         visible: a.opt_bool("visible")?,
         transform: a.opt::<[f64; 6]>("transform")?,
         // Absent: unchanged; null: removed.
-        fill: a.opt::<Option<Color>>("fill")?,
-        stroke: a.opt::<Option<Color>>("stroke")?,
+        fill: a.opt::<Option<PaintRef>>("fill")?,
+        stroke: a.opt::<Option<PaintRef>>("stroke")?,
         stroke_width_pt: a.opt_f64("stroke_width_pt")?,
         size_pt: a.opt::<[f64; 2]>("size_pt")?,
         corner_pt: a.opt_f64("corner_pt")?,

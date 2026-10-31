@@ -236,6 +236,8 @@ impl Key {
             terrain_presets: _,
             // Pages never change the map scene (#837).
             pages: _,
+            // Neither do the swatches artwork is painted from (#854).
+            swatches: _,
         } = &self.project;
         self.data_version == other.data_version
             && self.terrain_compatibility == other.terrain_compatibility
@@ -262,6 +264,8 @@ fn same_project(a: &Project, b: &Project) -> bool {
         terrain_presets,
         // Pages never change the map scene (#837).
         pages: _,
+        // Neither do the swatches artwork is painted from (#854).
+        swatches: _,
     } = a;
     *schema_version == b.schema_version
         && *name == b.name

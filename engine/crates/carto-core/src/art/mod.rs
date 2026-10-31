@@ -397,6 +397,8 @@ pub enum ArtField {
     Crs,
     /// A map frame's extent to fit (#850).
     FitExtent,
+    /// A node's fill colour (#854).
+    Fill,
 }
 
 impl ArtField {
@@ -437,6 +439,7 @@ impl ArtField {
             ArtField::Clip => "clip",
             ArtField::Crs => "crs",
             ArtField::FitExtent => "fit_extent",
+            ArtField::Fill => "fill",
         }
     }
 }

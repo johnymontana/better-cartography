@@ -1,7 +1,7 @@
 //! `art.frame.*` (#844, #850): each handler adapts its arguments to one `Session`
 //! map-frame method.
 
-use carto_core::Color;
+use carto_core::color::PaintRef;
 
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
 use crate::{FramePatch, FrameSpec, Session, SessionError};
@@ -16,8 +16,8 @@ fn add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         rotation_deg: a.opt_f64("rotation_deg")?,
         clip: a.opt_bool("clip")?,
         name: a.opt_str("name")?,
-        fill: a.opt::<Color>("fill")?,
-        stroke: a.opt::<Color>("stroke")?,
+        fill: a.opt::<PaintRef>("fill")?,
+        stroke: a.opt::<PaintRef>("stroke")?,
         stroke_width_pt: a.opt_f64("stroke_width_pt")?,
         index: a.opt::<usize>("index")?,
     };

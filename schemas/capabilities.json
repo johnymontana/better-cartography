@@ -2235,7 +2235,7 @@
           "schema": "art.schema.json#/$defs/ColorOrNone",
           "unit": "none",
           "required": false,
-          "doc": "Solid fill colour (#rrggbb or #rrggbbaa), or null for no fill."
+          "doc": "Solid fill: a #rrggbb(aa) hex (sRGB), a CMYK or spot colour object, or {\"swatch\": id} of color.swatch.list (linked when the swatch is global); null for no fill."
         },
         {
           "name": "stroke",
@@ -2243,7 +2243,7 @@
           "schema": "art.schema.json#/$defs/ColorOrNone",
           "unit": "none",
           "required": false,
-          "doc": "Solid stroke colour, or null for no stroke; a new stroke is 1 pt wide unless stroke_width_pt says."
+          "doc": "Solid stroke, given as fill is, or null for no stroke; a new stroke is 1 pt wide unless stroke_width_pt says; a width change keeps the stroke's colour and swatch link."
         },
         {
           "name": "stroke_width_pt",
@@ -2671,17 +2671,19 @@
         },
         {
           "name": "fill",
-          "type": "color",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/PaintRef",
           "unit": "none",
           "required": false,
-          "doc": "Solid fill colour; no fill when omitted."
+          "doc": "Solid fill: a #rrggbb(aa) hex (sRGB), a CMYK or spot colour object, or {\"swatch\": id} of color.swatch.list; no fill when omitted."
         },
         {
           "name": "stroke",
-          "type": "color",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/PaintRef",
           "unit": "none",
           "required": false,
-          "doc": "Solid stroke colour; no stroke when omitted."
+          "doc": "Solid stroke, given as fill is; no stroke when omitted."
         },
         {
           "name": "stroke_width_pt",
@@ -3399,7 +3401,8 @@
             "capability",
             "catalog",
             "page",
-            "art"
+            "art",
+            "color"
           ],
           "unit": "none",
           "required": false,
@@ -5421,6 +5424,219 @@
         "native": [
           "CatalogStacScenePicker"
         ]
+      }
+    },
+    {
+      "id": "color.swatch.add",
+      "version": 1,
+      "domain": "color",
+      "kind": "action",
+      "summary": "Add a named colour swatch: sRGB, CMYK (percent, with an optional profile reference) or a spot ink with a tint and an sRGB or CMYK alternate. A spot swatch is always global and one ink has one swatch. Give a fill or stroke {\"swatch\": id} to paint from it.",
+      "arguments": [
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The swatch's name; leading and trailing spaces are dropped."
+        },
+        {
+          "name": "value",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ColorValue",
+          "unit": "none",
+          "required": true,
+          "doc": "The colour."
+        },
+        {
+          "name": "global",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Whether paints applied from it stay linked, so editing the swatch repaints them; true when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/Swatch"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#854",
+      "tests": [
+        "color_adapters_match_session_and_one_history_step",
+        "color_rows_report_missing_swatches_and_bad_values"
+      ],
+      "bindings": {
+        "session": [
+          "Session.swatch_add"
+        ],
+        "ffi": [
+          "Engine.swatch_add"
+        ],
+        "cli": [
+          "color swatch add"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "color.swatch.list",
+      "version": 1,
+      "domain": "color",
+      "kind": "inspect",
+      "summary": "The document's colour swatches, in order: each with its id, name, value (a #rrggbb hex for sRGB, or a CMYK or spot-ink object) and whether paints applied from it stay linked to it (global).",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "art.schema.json#/$defs/Swatch"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#854",
+      "tests": [
+        "color_swatch_list_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.swatch_list"
+        ],
+        "ffi": [
+          "Engine.swatch_list"
+        ],
+        "cli": [
+          "color swatch list"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "color.swatch.remove",
+      "version": 1,
+      "domain": "color",
+      "kind": "action",
+      "summary": "Remove a swatch as one undo step. Fills and strokes linked to it keep their colour and are unlinked; Undo relinks them.",
+      "arguments": [
+        {
+          "name": "swatch_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The swatch's id (a UUID), as color.swatch.list reports it."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "staged_destructive_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#854",
+      "tests": [
+        "color_adapters_match_session_and_one_history_step",
+        "color_rows_report_missing_swatches_and_bad_values"
+      ],
+      "bindings": {
+        "session": [
+          "Session.swatch_remove"
+        ],
+        "ffi": [
+          "Engine.swatch_remove"
+        ],
+        "cli": [
+          "color swatch remove"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "color.swatch.set",
+      "version": 1,
+      "domain": "color",
+      "kind": "action",
+      "summary": "Edit a swatch's name, value or global flag as one undo step: every fill and stroke linked to it takes the new value in the same step (or is unlinked, keeping its colour, when the swatch stops being global). Unchanged when nothing changes.",
+      "arguments": [
+        {
+          "name": "swatch_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The swatch's id (a UUID), as color.swatch.list reports it."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The new name; leading and trailing spaces are dropped."
+        },
+        {
+          "name": "value",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ColorValue",
+          "unit": "none",
+          "required": false,
+          "doc": "The new colour."
+        },
+        {
+          "name": "global",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Whether paints stay linked to it; a spot swatch is always global."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#854",
+      "tests": [
+        "color_adapters_match_session_and_one_history_step",
+        "color_rows_report_missing_swatches_and_bad_values"
+      ],
+      "bindings": {
+        "session": [
+          "Session.swatch_set"
+        ],
+        "ffi": [
+          "Engine.swatch_set"
+        ],
+        "cli": [
+          "color swatch set"
+        ],
+        "native": []
       }
     },
     {

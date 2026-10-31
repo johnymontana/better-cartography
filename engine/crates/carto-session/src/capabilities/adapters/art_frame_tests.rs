@@ -53,7 +53,7 @@ fn spec() -> FrameSpec {
         rotation_deg: None,
         clip: None,
         fill: None,
-        stroke: Some(Color::BLACK),
+        stroke: Some(Color::BLACK.into()),
         stroke_width_pt: None,
         index: None,
     }
@@ -133,7 +133,7 @@ fn art_frame_adapters_match_session_and_one_history_step() {
                 scale_denominator: Some(250_000.0),
                 rotation_deg: Some(0.0),
                 clip: Some(false),
-                fill: Some(Color::WHITE),
+                fill: Some(Color::WHITE.into()),
                 stroke_width_pt: Some(0.5),
                 index: Some(0),
                 ..spec()
