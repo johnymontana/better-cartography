@@ -92,10 +92,9 @@ const dependents = new Map()
 for (const s of schedule) for (const d of s.deps) { if (!dependents.has(d)) dependents.set(d, []); dependents.get(d).push(s.number) }
 function blocks(n, seen = new Set()) { for (const c of dependents.get(n) || []) if (!seen.has(c)) { seen.add(c); blocks(c, seen) } return seen.size }
 let totalSlots = TOTAL_SLOTS, appSlots = APP_SLOTS, paused = false
-// Parked entries (finished loops awaiting merge) hold no slot unless a repair is building for
-// them. Only running loops are raced in the tick's wait: a parked entry's promise is resolved.
+// Parked entries (finished loops awaiting merge) hold no slot. Only running loops are raced in
+// the tick's wait: a parked entry's promise is resolved.
 function active() { return [...inFlight.values()].filter(f => !f.awaitingMerge) }
-function building() { return [...inFlight.values()].filter(f => !f.awaitingMerge || f.repairing) }
 // Implementer slots: repairs are bounded separately (MAX_CONCURRENT_REPAIRS) and do not consume them.
 function slots() {
   const a = active()
@@ -155,9 +154,9 @@ while (done.size < schedule.length) {
     : memFree !== null && memFree < MEM_FLOOR ? `free memory ${memFree}% is under the ${MEM_FLOOR}% floor`
     : null
   // A PR the queue refused (conflict with main, or a red CI run) gets a repair child: rebase
-  // onto main, rerun the gates, push, clear the label. Never a second implementation. A repair
-  // builds, so it takes a slot and obeys the hold conditions; after MAX_REPAIRS attempts on one
-  // pull request it needs a human.
+  // onto main, rerun the gates, push, clear the label. Never a second implementation. Repairs
+  // obey the disk and memory floors and the pause, run at most MAX_CONCURRENT_REPAIRS at once,
+  // and after MAX_REPAIRS attempts on one pull request the pull request needs a human.
   for (const p of (state ? state.inFlightPrs : [])) {
     if (!['CI_FAILED', 'CONFLICT'].includes(p.state) || !byNumber.has(p.issue)) continue
     const f = inFlight.get(p.issue)
