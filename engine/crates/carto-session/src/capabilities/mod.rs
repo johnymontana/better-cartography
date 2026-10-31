@@ -41,8 +41,8 @@ mod art;
 mod art_appearance;
 mod art_frame;
 // Groups of page artwork (#855).
-mod art_group;
 mod art_frame_override;
+mod art_group;
 mod art_path;
 mod art_select;
 mod art_text;

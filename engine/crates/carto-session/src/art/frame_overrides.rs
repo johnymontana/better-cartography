@@ -26,6 +26,7 @@
 use std::collections::BTreeMap;
 
 use carto_core::art::frame_overrides::{layer_has_labels, style_has_labels};
+use carto_core::art::group;
 use carto_core::art::{
     ArtId, ArtKind, ArtNode, FrameLayerOverride, FrameView, IDENTITY, Paint, Stroke,
     frame as core_frame,
@@ -304,17 +305,20 @@ impl Session {
         let main = match main_art_id {
             Some(art) => {
                 let id = self.existing_art(art)?;
-                page.items.iter().find(|n| n.id == id).ok_or_else(|| {
-                    problem(
-                        "/main_art_id",
-                        "range",
-                        format!("artwork {art} is not on page “{}”", page.name),
-                    )
-                })?
+                // At the top of the page or inside a group (#855).
+                group::all_nodes(&page.items)
+                    .into_iter()
+                    .find(|n| n.id == id)
+                    .ok_or_else(|| {
+                        problem(
+                            "/main_art_id",
+                            "range",
+                            format!("artwork {art} is not on page “{}”", page.name),
+                        )
+                    })?
             }
-            None => page
-                .items
-                .iter()
+            None => group::all_nodes(&page.items)
+                .into_iter()
                 .find(|n| matches!(n.kind, ArtKind::Frame { .. }))
                 .ok_or_else(|| {
                     problem(
@@ -929,6 +933,54 @@ mod tests {
             panic!()
         };
         assert_eq!(view.overrides.get(&layer).copied(), no_labels());
+    }
+
+    #[test]
+    fn a_locator_finds_a_main_frame_inside_a_group() {
+        // #855 lists grouped frames on the page, so the app offers Add
+        // Locator Frame for them; the engine must find them too.
+        let mut s = Session::new("Grouped");
+        let page = s
+            .add_page(PageSpec {
+                name: None,
+                size_pt: PageSize::A4.size_pt(false),
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap()
+            .id
+            .to_string();
+        let frame = s
+            .add_frame(
+                &page,
+                FrameSpec {
+                    name: None,
+                    at_pt: None,
+                    size_pt: None,
+                    center: Some([0.0, 0.0]),
+                    scale_denominator: Some(1e6),
+                    rotation_deg: None,
+                    clip: None,
+                    fill: None,
+                    stroke: None,
+                    stroke_width_pt: None,
+                    index: None,
+                },
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        s.art_group(std::slice::from_ref(&frame), None).unwrap();
+        for main in [None, Some(frame.as_str())] {
+            let locator = s.add_locator_frame(&page, main).unwrap();
+            let ArtKind::Frame { view, .. } = &locator.node.kind else {
+                panic!()
+            };
+            assert_eq!(view.scale_denominator, 1e7, "{main:?}");
+            s.undo().unwrap();
+        }
     }
 
     #[test]

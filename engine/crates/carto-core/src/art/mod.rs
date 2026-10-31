@@ -66,8 +66,8 @@
 
 mod appearance;
 pub mod frame;
-pub mod group;
 pub mod frame_overrides;
+pub mod group;
 pub mod hit;
 pub mod path;
 mod rect;
@@ -86,8 +86,8 @@ pub use appearance::{
     StrokeAlign,
 };
 pub use frame::{FRAME_ROTATION_ISSUE, FrameScale, FrameView};
-pub use group::{ArtLocation, MAX_GROUP_DEPTH};
 pub use frame_overrides::FrameLayerOverride;
+pub use group::{ArtLocation, MAX_GROUP_DEPTH};
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign, TextFrame, VAlign};
 
