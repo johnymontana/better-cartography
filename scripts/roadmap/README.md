@@ -132,7 +132,7 @@ running loop rebases in its own fix round. A repair unblocks the merge stage, th
 of the pipeline, so it waits for neither an implementer slot nor the load ceiling (eight
 implementers keep load above it for hours); it obeys the disk and memory floors and the pause,
 and at most `maxConcurrentRepairs` (default 1) repairs build at once, over the slot count. The first repair of a pull request runs light gates (format, clippy, schema
-and capability checks, the tests of the crates the rebase touched) and lets the hosted CI run
+and capability checks, the tests of the crates the merge touched) and lets the hosted CI run
 the rest; a repair after a red run reruns every gate. After
 `maxRepairs` (default 2) attempts on one pull request the scheduler logs that it needs a human.
 Every builder shares the Mac with the CI runners: `worktree-cache.py seed` writes a gitignored
