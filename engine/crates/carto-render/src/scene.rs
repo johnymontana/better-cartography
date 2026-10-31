@@ -29,6 +29,8 @@
 
 mod export_assets;
 mod export_geometry;
+mod feature_overrides;
+pub use feature_overrides::{RuleSymbol, rule_symbol};
 
 use crate::export_admission::ExportSceneAdmission;
 use std::borrow::Cow;
@@ -992,6 +994,9 @@ fn build_fragment_with(
         view_bbox: vp.extent,
         window: carto_data::layer_window(query_rect(&vp.extent), &source_crs, &target_crs),
     };
+    // Per-feature overrides (#876), by rowid; none read for a layer without.
+    let overrides =
+        feature_overrides::by_rowid(db, layer, table, tile_filter.is_some(), &mut warnings)?;
     // One query per rule in its scale range, in rule order, so later rules
     // draw on top; none for the others. Every rule's features are read
     // before any is drawn, so that the vertex budget goes to those in view
@@ -1112,44 +1117,58 @@ fn build_fragment_with(
                 layer: layer.id,
                 feature_id: feature.id,
             };
-            let symbol = template.resolve(&feature.values);
+            // A hidden feature draws neither its symbol nor its label; a
+            // recoloured one its rule's symbol in the override's colours,
+            // moved by its offset (#876).
+            let over = overrides.get(&feature.id).copied();
+            if over.is_some_and(|o| o.hidden) {
+                continue;
+            }
+            let offset = feature_overrides::offset_of(over);
+            let symbol = feature_overrides::recolour(template.resolve(&feature.values), over);
             if style.symbol_levels {
                 if levels.len() < symbol.layers.len() {
                     levels.resize_with(symbol.layers.len(), Group::default);
                 }
                 for (level, resolved) in levels.iter_mut().zip(&symbol.layers) {
+                    feature_overrides::push_moved(level, offset, |level| {
+                        if let Some((admission, _)) = &export {
+                            export_geometry::push(
+                                level,
+                                &feature.geom,
+                                std::slice::from_ref(resolved),
+                                vp,
+                                fref,
+                                admission,
+                            )?;
+                        } else {
+                            push_geometry(
+                                level,
+                                &feature.geom,
+                                std::slice::from_ref(resolved),
+                                vp,
+                                fref,
+                            );
+                        }
+                        Ok(())
+                    })?;
+                }
+            } else {
+                feature_overrides::push_moved(&mut group, offset, |group| {
                     if let Some((admission, _)) = &export {
                         export_geometry::push(
-                            level,
+                            group,
                             &feature.geom,
-                            std::slice::from_ref(resolved),
+                            &symbol.layers,
                             vp,
                             fref,
                             admission,
                         )?;
                     } else {
-                        push_geometry(
-                            level,
-                            &feature.geom,
-                            std::slice::from_ref(resolved),
-                            vp,
-                            fref,
-                        );
+                        push_geometry(group, &feature.geom, &symbol.layers, vp, fref);
                     }
-                }
-            } else {
-                if let Some((admission, _)) = &export {
-                    export_geometry::push(
-                        &mut group,
-                        &feature.geom,
-                        &symbol.layers,
-                        vp,
-                        fref,
-                        admission,
-                    )?;
-                } else {
-                    push_geometry(&mut group, &feature.geom, &symbol.layers, vp, fref);
-                }
+                    Ok(())
+                })?;
             }
             collect_label(
                 &mut labels,
