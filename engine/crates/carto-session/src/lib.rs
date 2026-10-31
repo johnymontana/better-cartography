@@ -11874,9 +11874,11 @@ pub use tile_table::{
 mod art;
 pub use art::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
 pub use art::{
-    ArtRecord, DEFAULT_TEXT_FILL, FramePatch, FrameRecord, FrameScalePolicy, FrameSpec, PageSize,
-    PageSpec, PageSummary, PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout,
-    TextLine, TextPatch, TextRecord, TextSpec,
+    ArtRecord, AttributionCode, AttributionDiagnostic, AttributionPatch, AttributionRecord,
+    AttributionRegeneration, AttributionSource, AttributionSpec, CreditOrigin, DEFAULT_TEXT_FILL,
+    FramePatch, FrameRecord, FrameScalePolicy, FrameSpec, PageSize, PageSpec, PageSummary,
+    PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout, TextLine, TextPatch,
+    TextRecord, TextSpec,
 };
 pub use art::{LayoutFrame, VAlign};
 pub use carto_core::art::TextFrame;

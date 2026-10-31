@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
 use crate::art::{
-    ArtError, ArtField, ArtId, ArtKind, ArtNode, FillRule, Guide, MAX_ITEMS_PER_PAGE, Page, PageId,
-    Paint, Stroke, Subpath, TextAlign, TextFrame, validate_pages,
+    ArtError, ArtField, ArtId, ArtKind, ArtNode, AttributionScope, FillRule, Guide,
+    MAX_ITEMS_PER_PAGE, Page, PageId, Paint, Stroke, Subpath, TextAlign, TextFrame, validate_pages,
 };
 use crate::color::{PaintRef, Swatch};
 use crate::geo::Crs;
@@ -165,6 +165,22 @@ pub struct ArtPatch {
     /// A text's frame, replacing it: point, area or on a path (#851).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<TextFrame>,
+    /// An attribution block's scope: the page, or one map frame (#884).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<AttributionScope>,
+    /// An attribution block's separator between credits (#884).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub separator: Option<String>,
+    /// An attribution block's text before the credits (#884).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    /// An attribution block's text after the credits (#884).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suffix: Option<String>,
+    /// An attribution block's credit lines, replacing all of them: what
+    /// regeneration writes (#884).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credits: Option<Vec<String>>,
 }
 
 /// A change to a text's font; absent fields are left as they are.
@@ -187,6 +203,22 @@ impl FontPatch {
     pub fn is_empty(&self) -> bool {
         *self == FontPatch::default()
     }
+
+    /// Replace `font`'s fields with the ones given.
+    pub fn apply(&self, font: &mut crate::art::FontSpec) {
+        if let Some(family) = &self.family {
+            font.family.clone_from(family);
+        }
+        if let Some(size) = self.size_pt {
+            font.size_pt = size;
+        }
+        if let Some(weight) = self.weight {
+            font.weight = weight;
+        }
+        if let Some(italic) = self.italic {
+            font.italic = italic;
+        }
+    }
 }
 
 impl ArtPatch {
@@ -195,7 +227,9 @@ impl ArtPatch {
     /// or corner for a path, subpaths or a fill rule for a rectangle, text
     /// fields for any kind but text, geometry for a text, a frame's view or
     /// clip for any kind but a frame, a corner, subpaths or a fill rule for
-    /// a frame), are refused with that field. A fill or stroke given by
+    /// a frame, an attribution block's fields for any other kind, content or
+    /// geometry for a block), are refused with that field. A block takes
+    /// `font`, `align` and `tracking_pt` as text does. A fill or stroke given by
     /// swatch takes the swatch's value from `swatches` ([`Paint::resolve`]),
     /// linked when the swatch is global; an unknown swatch or an invalid
     /// colour is refused at the fill or stroke.
@@ -259,13 +293,27 @@ impl ArtPatch {
             ))
         };
         let is_text = matches!(next.kind, ArtKind::Text { .. });
-        if !is_text {
+        let is_attribution = matches!(next.kind, ArtKind::Attribution { .. });
+        if !is_text && !is_attribution {
             for (given, field) in [
                 (self.content.is_some(), ArtField::Content),
                 (self.font.is_some(), ArtField::Font),
                 (self.align.is_some(), ArtField::Align),
                 (self.tracking_pt.is_some(), ArtField::TrackingPt),
                 (self.frame.is_some(), ArtField::TextFrame),
+            ] {
+                if given {
+                    return not_for(field);
+                }
+            }
+        }
+        if !is_attribution {
+            for (given, field) in [
+                (self.scope.is_some(), ArtField::Scope),
+                (self.separator.is_some(), ArtField::Separator),
+                (self.prefix.is_some(), ArtField::Prefix),
+                (self.suffix.is_some(), ArtField::Suffix),
+                (self.credits.is_some(), ArtField::Credits),
             ] {
                 if given {
                     return not_for(field);
@@ -345,18 +393,7 @@ impl ArtPatch {
                     content.clone_from(new);
                 }
                 if let Some(patch) = &self.font {
-                    if let Some(family) = &patch.family {
-                        font.family.clone_from(family);
-                    }
-                    if let Some(size) = patch.size_pt {
-                        font.size_pt = size;
-                    }
-                    if let Some(weight) = patch.weight {
-                        font.weight = weight;
-                    }
-                    if let Some(italic) = patch.italic {
-                        font.italic = italic;
-                    }
+                    patch.apply(font);
                 }
                 if let Some(new) = self.align {
                     *align = new;
@@ -448,6 +485,56 @@ impl ArtPatch {
                 }
                 if let Some(c) = self.clip {
                     *clip = c;
+                }
+            }
+            ArtKind::Attribution {
+                scope,
+                text_style,
+                separator,
+                prefix,
+                suffix,
+                credits,
+                ..
+            } => {
+                // A block is point text whose content is its credits.
+                for (given, field) in [
+                    (self.content.is_some(), ArtField::Content),
+                    (self.frame.is_some(), ArtField::TextFrame),
+                    (self.size_pt.is_some(), ArtField::SizePt),
+                    (self.corner_pt.is_some(), ArtField::CornerPt),
+                    (self.subpaths.is_some(), ArtField::Subpaths),
+                    (self.fill_rule.is_some(), ArtField::FillRule),
+                ] {
+                    if given {
+                        return not_for(field);
+                    }
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
+                }
+                if let Some(patch) = &self.font {
+                    patch.apply(&mut text_style.font);
+                }
+                if let Some(new) = self.align {
+                    text_style.align = new;
+                }
+                if let Some(new) = self.tracking_pt {
+                    text_style.tracking_pt = new;
+                }
+                if let Some(new) = self.scope {
+                    *scope = new;
+                }
+                if let Some(new) = &self.separator {
+                    separator.clone_from(new);
+                }
+                if let Some(new) = &self.prefix {
+                    prefix.clone_from(new);
+                }
+                if let Some(new) = &self.suffix {
+                    suffix.clone_from(new);
+                }
+                if let Some(new) = &self.credits {
+                    credits.clone_from(new);
                 }
             }
         }
@@ -1070,6 +1157,11 @@ mod tests {
             crs: None,
             fit_extent: None,
             frame: None,
+            scope: None,
+            separator: None,
+            prefix: None,
+            suffix: None,
+            credits: None,
         };
         let mut edit = SetArt::new(a, patch.clone());
         edit.apply(&mut p.clone()).unwrap();

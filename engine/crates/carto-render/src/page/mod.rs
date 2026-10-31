@@ -250,6 +250,17 @@ fn compile_node(
                 })
             }
         }
+        // An attribution block (#884) is the point text of its credits:
+        // drawn as point text is, its substituted font reported the same way.
+        ArtKind::Attribution { .. } => {
+            let mut at_page = node.clone();
+            at_page.transform = compose(parent, &node.transform);
+            warnings.extend(crate::art_text::substitution_warning(
+                &at_page,
+                context.items,
+            ));
+            node_group(node)
+        }
         ArtKind::Rect { .. } | ArtKind::Path { .. } => node_group(node),
     })
 }

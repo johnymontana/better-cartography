@@ -400,10 +400,11 @@ fn keep_stroke(
             patch.subpaths = Some(baked);
             [0.0, 0.0]
         }
-        // A text takes no stroke, so this is not reached for one, nor for a
-        // group, which has no appearance slot of its own; refuse rather than
-        // bake a scale into glyphs or children.
-        ArtKind::Text { .. } | ArtKind::Group { .. } => {
+        // A text, or an attribution block (#884), takes no stroke, so this
+        // is not reached for one, nor for a group, which has no appearance
+        // slot of its own; refuse rather than bake a scale into glyphs or
+        // children.
+        ArtKind::Text { .. } | ArtKind::Attribution { .. } | ArtKind::Group { .. } => {
             return Err(range(
                 "/op/keep_stroke_width",
                 format!(
