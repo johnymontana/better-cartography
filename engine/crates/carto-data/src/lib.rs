@@ -8,6 +8,7 @@ pub mod crs_catalog;
 pub mod db;
 pub mod derived_vector;
 mod domain;
+mod feature_keys;
 pub mod generalization;
 // GML pages of a WFS GetFeature, read through DuckDB spatial's GDAL (#349).
 pub mod gml;

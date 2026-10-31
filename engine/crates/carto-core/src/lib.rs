@@ -12,6 +12,7 @@ pub mod command;
 pub mod derived_terrain;
 pub mod display_list;
 pub mod eval;
+pub mod feature_override;
 pub mod geo;
 pub mod layer_source;
 pub mod library;
@@ -25,6 +26,7 @@ pub mod terrain;
 
 pub use art::{Appearance, ArtId, ArtKind, ArtNode, Guide, GuideAxis, Page, PageId, Paint, Stroke};
 pub use assets::{Asset, AssetError, Assets};
+pub use feature_override::{FeatureOverride, FeatureOverrides};
 pub use geo::{Bbox, Crs};
 pub use layer_source::LayerSource;
 pub use project::{

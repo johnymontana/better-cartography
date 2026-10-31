@@ -3519,3 +3519,7 @@ pub use art_group::{GroupArt, ReparentArt, UngroupArt};
 // one map frame, one exact, revertible step.
 mod frame_override;
 pub use frame_override::SetFrameOverride;
+
+// One feature's fill, stroke, hidden and offset override (#876).
+mod feature_override;
+pub use feature_override::SetFeatureOverride;
