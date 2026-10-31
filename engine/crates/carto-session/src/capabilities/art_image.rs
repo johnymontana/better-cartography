@@ -1,5 +1,5 @@
 //! Placed images on pages (#874): put a PNG, JPEG or TIFF on a page as a
-//! package asset (identical bytes share one asset, named by its sha256),
+//! package asset (identical bytes share one asset; the node records its sha256),
 //! read it with its effective resolution, and crop it. Positions and sizes
 //! are page points, y down; crops are source pixels from the image's
 //! top-left. Colour management of the image's ICC profile is M5-24's: the
@@ -129,7 +129,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Inspect,
-        summary: "One placed image: its record (box, transform, appearance, page and index, page bounds) and its image details: the asset's name, whether the package holds it, its sha256, the source's pixel size, the crop, the box's size on the page, the effective resolution in pixels per inch (the crop over the box's page size), the ICC profile name and the file name it was placed from.",
+        summary: "One placed image: its record (box, transform, appearance, page and index, page bounds) and its image details: the asset's name, whether the package holds it, its sha256, the source's pixel size, the crop, the box's size on the page and its transform to the page (through the groups it is in), the effective resolution in pixels per inch (the crop over the box's page size), the ICC profile name and the file name it was placed from.",
         arguments: &[arg(
             "art_id",
             ValueType::String,

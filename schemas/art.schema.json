@@ -3867,7 +3867,7 @@
           "maxItems": 4
         },
         "size_pt": {
-          "description": "`[width, height]` of the box on the page in points, through the\nnode's transform.",
+          "description": "`[width, height]` of the box on the page in points, through\n`page_transform`.",
           "type": "array",
           "items": {
             "type": "number",
@@ -3885,6 +3885,16 @@
           },
           "minItems": 2,
           "maxItems": 2
+        },
+        "page_transform": {
+          "description": "`[a, b, c, d, e, f]` from the node's own space to the page: its\ntransform composed with those of the groups it is in (#855), the\nnode's own transform at the page's top level.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
         },
         "profile": {
           "description": "The name of the ICC profile the source carries; recorded only, the\npixels are drawn without colour management (M5-24).",
@@ -3906,6 +3916,7 @@
         "crop_px",
         "size_pt",
         "effective_ppi",
+        "page_transform",
         "source_name"
       ]
     }

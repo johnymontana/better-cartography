@@ -163,9 +163,20 @@ impl Assets {
     /// name order, or `None`: identical content placed twice shares one
     /// asset (#874). The content hash narrows the search; the bytes decide.
     pub fn find_identical(&self, bytes: &[u8]) -> Option<&str> {
+        self.find_identical_where(bytes, |_| true)
+    }
+
+    /// [`find_identical`](Self::find_identical) among the assets whose
+    /// name `accept` takes: every identical copy is considered, so one
+    /// under an accepted name is found when another sorts first.
+    pub fn find_identical_where(
+        &self,
+        bytes: &[u8],
+        accept: impl Fn(&str) -> bool,
+    ) -> Option<&str> {
         let hash = content_hash(bytes);
         self.iter()
-            .find(|(_, a)| a.hash == hash && *a.bytes == *bytes)
+            .find(|(name, a)| a.hash == hash && *a.bytes == *bytes && accept(name))
             .map(|(name, _)| name)
     }
 
@@ -301,6 +312,17 @@ mod tests {
         assert_eq!(a.find_identical(b"other"), Some("a.png"));
         assert_eq!(a.find_identical(b"photO"), None);
         assert_eq!(a.find_identical(b""), None);
+        // A predicate looks past an identical copy it does not take.
+        a.add("a-tile", b"photo".to_vec()).unwrap();
+        assert_eq!(a.find_identical(b"photo"), Some("a-tile"));
+        assert_eq!(
+            a.find_identical_where(b"photo", |n| n.ends_with(".png")),
+            Some("b.png")
+        );
+        assert_eq!(
+            a.find_identical_where(b"photo", |n| n.ends_with(".tif")),
+            None
+        );
     }
 
     #[test]

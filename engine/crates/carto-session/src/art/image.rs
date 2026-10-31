@@ -10,7 +10,8 @@
 //! 100 megapixels), so nothing is added for a file that cannot be placed.
 //! Its bytes become a package asset ([`Session::add_asset`], as File ▸
 //! Import Symbol… adds one): identical bytes placed twice share one asset
-//! (`Assets::find_identical`), and the node records the asset's sha256.
+//! (`Assets::find_identical_where`, among assets with an image's name),
+//! and the node records the asset's sha256.
 //! Adding the asset is not an undo step, as an imported symbol's is not;
 //! undoing the placement removes the node and leaves the asset, which no
 //! node then draws (relinking, replacing and collecting unused assets are
@@ -25,7 +26,9 @@
 use std::path::Path;
 
 use carto_core::Appearance;
-use carto_core::art::{ArtKind, ArtNode, IDENTITY, MAX_ART_EXTENT_PT, Stroke, image as core_image};
+use carto_core::art::{
+    ArtKind, ArtNode, IDENTITY, MAX_ART_EXTENT_PT, MAX_ITEMS_PER_PAGE, Stroke, image as core_image,
+};
 use carto_core::assets::Asset;
 use carto_core::color::PaintRef;
 use carto_core::command::{AddArt, ArtPatch, DEFAULT_STROKE_WIDTH_PT, SetArt};
@@ -120,12 +123,16 @@ pub struct ImageDetails {
     pub px: [u32; 2],
     /// `[x, y, w, h]` of the source pixels shown.
     pub crop_px: [f64; 4],
-    /// `[width, height]` of the box on the page in points, through the
-    /// node's transform.
+    /// `[width, height]` of the box on the page in points, through
+    /// `page_transform`.
     pub size_pt: [f64; 2],
     /// `[x, y]` source pixels per inch on the page: the crop over the
     /// box's page size (300 for 945 pixels across 80 mm).
     pub effective_ppi: [f64; 2],
+    /// `[a, b, c, d, e, f]` from the node's own space to the page: its
+    /// transform composed with those of the groups it is in (#855), the
+    /// node's own transform at the page's top level.
+    pub page_transform: [f64; 6],
     /// The name of the ICC profile the source carries; recorded only, the
     /// pixels are drawn without colour management (M5-24).
     pub profile: Option<String>,
@@ -226,8 +233,9 @@ impl Session {
         // same bytes imported as a symbol under another name are not).
         let existing = self
             .assets
-            .find_identical(&bytes)
-            .filter(|name| core_image::IMAGE_ASSET_KINDS.contains(&Asset::kind(name)))
+            .find_identical_where(&bytes, |name| {
+                core_image::IMAGE_ASSET_KINDS.contains(&Asset::kind(name))
+            })
             .map(str::to_string);
         let asset = existing
             .clone()
@@ -263,6 +271,15 @@ impl Session {
             .project
             .page(page)
             .ok_or_else(|| SessionError::PageNotFound(page_id.to_string()))?;
+        // `AddArt` refuses a full page; refuse it here, before the asset
+        // is added (and, in a package, written), so nothing is.
+        if p.items.len() >= MAX_ITEMS_PER_PAGE {
+            return Err(problem(
+                "/page_id",
+                "range",
+                format!("page “{}” already has {MAX_ITEMS_PER_PAGE} items", p.name),
+            ));
+        }
         let (margin_at, margin_size) = {
             let [top, right, bottom, left] = p.margins_pt;
             let [pw, ph] = p.size_pt;
@@ -397,15 +414,20 @@ impl Session {
                 ),
             ));
         };
-        let t = &record.node.transform;
+        // On the page: through the groups the node is in, as `bounds_pt`.
+        let t = self
+            .project
+            .world_transform(record.node.id)
+            .unwrap_or(record.node.transform);
         let image = ImageDetails {
             asset: asset.clone(),
             asset_present: self.assets.contains(asset),
             sha256: sha256.clone(),
             px: *px,
             crop_px: *crop_px,
-            size_pt: core_image::page_size(t, *w, *h),
-            effective_ppi: core_image::effective_ppi(t, *crop_px, *w, *h),
+            size_pt: core_image::page_size(&t, *w, *h),
+            effective_ppi: core_image::effective_ppi(&t, *crop_px, *w, *h),
+            page_transform: t,
             profile: profile.clone(),
             source_name: source_name.clone(),
         };
@@ -626,6 +648,93 @@ mod tests {
         let image = s.image_get(&r.node.id.to_string()).unwrap().image;
         assert_eq!(image.asset, "q.png");
         assert_eq!(s.list_assets().len(), 2);
+        // A symbol-named copy that sorts first does not hide the
+        // image-named one: `a-tile` comes before `photo.png`, and the
+        // placement reuses `photo.png` rather than adding a third copy.
+        let (mut s, page) = session();
+        s.add_asset("a-tile", a.clone()).unwrap();
+        s.add_asset("photo.png", a.clone()).unwrap();
+        let r = s.add_image(&page, spec(&first)).unwrap();
+        let image = s.image_get(&r.node.id.to_string()).unwrap().image;
+        assert_eq!(image.asset, "photo.png");
+        assert_eq!(s.list_assets().len(), 2);
+    }
+
+    /// An image in a group is measured on the page: scaling the group by
+    /// two doubles the box's page size and halves its resolution, and
+    /// `page_transform` is the group's composed with the image's.
+    #[test]
+    fn an_image_in_a_scaled_group_reports_its_size_and_resolution_on_the_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let jpeg = quadrants("JPEG", 945, 630, &["QUALITY=90"]);
+        let path = write(dir.path(), "photo.jpg", &jpeg);
+        let (mut s, page) = session();
+        let id = s
+            .add_image(
+                &page,
+                ImageSpec {
+                    width_pt: Some(80.0 * PT_PER_MM),
+                    ..spec(&path)
+                },
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let before = s.image_get(&id).unwrap().image;
+        assert!((before.effective_ppi[0] - 300.0).abs() < 0.1, "{before:?}");
+        let group = s
+            .art_group(std::slice::from_ref(&id), None)
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let scaled = [2.0, 0.0, 0.0, 2.0, 10.0, 20.0];
+        s.set_art(
+            &group,
+            ArtPatch {
+                transform: Some(scaled),
+                ..ArtPatch::default()
+            },
+        )
+        .unwrap();
+        let r = s.image_get(&id).unwrap();
+        assert_eq!(r.record.parent_id.map(|g| g.to_string()), Some(group));
+        let [x, y] = r.image.effective_ppi;
+        assert!((x - 150.0).abs() < 0.1 && (y - 150.0).abs() < 0.1, "{r:?}");
+        assert!((r.image.size_pt[0] / PT_PER_MM - 160.0).abs() < 1e-9);
+        let local = r.record.node.transform;
+        assert_eq!(
+            r.image.page_transform,
+            carto_core::art::transform::compose(&scaled, &local)
+        );
+        // The page bounds agree with the page transform.
+        let t = r.image.page_transform;
+        assert!((r.record.bounds_pt[0] - t[4]).abs() < 1e-9);
+        assert!((r.record.bounds_pt[1] - t[5]).abs() < 1e-9);
+    }
+
+    /// A full page is refused before the asset is added: nothing reaches
+    /// the package's assets.
+    #[test]
+    fn a_full_page_is_refused_before_the_asset_is_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "q.png", &quadrants("PNG", 8, 4, &[]));
+        let (mut s, page) = session();
+        let items = &mut s.project.pages[0].items;
+        items.extend((0..MAX_ITEMS_PER_PAGE).map(|_| {
+            ArtNode::new(
+                "r",
+                ArtKind::Rect {
+                    w: 1.0,
+                    h: 1.0,
+                    corner: 0.0,
+                },
+            )
+        }));
+        let p = refusal(s.add_image(&page, spec(&path)));
+        assert_eq!((p.path.as_str(), p.code.as_str()), ("/page_id", "range"));
+        assert!(s.list_assets().is_empty(), "no orphan asset");
     }
 
     /// A file that is not a placeable image is refused at `/path` with its

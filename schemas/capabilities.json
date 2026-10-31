@@ -2995,7 +2995,7 @@
       "version": 1,
       "domain": "art",
       "kind": "inspect",
-      "summary": "One placed image: its record (box, transform, appearance, page and index, page bounds) and its image details: the asset's name, whether the package holds it, its sha256, the source's pixel size, the crop, the box's size on the page, the effective resolution in pixels per inch (the crop over the box's page size), the ICC profile name and the file name it was placed from.",
+      "summary": "One placed image: its record (box, transform, appearance, page and index, page bounds) and its image details: the asset's name, whether the package holds it, its sha256, the source's pixel size, the crop, the box's size on the page and its transform to the page (through the groups it is in), the effective resolution in pixels per inch (the crop over the box's page size), the ICC profile name and the file name it was placed from.",
       "arguments": [
         {
           "name": "art_id",
