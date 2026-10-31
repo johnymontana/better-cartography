@@ -26,6 +26,7 @@ use std::path::Path;
 
 use carto_core::Appearance;
 use carto_core::art::{ArtKind, ArtNode, IDENTITY, MAX_ART_EXTENT_PT, Stroke, image as core_image};
+use carto_core::assets::Asset;
 use carto_core::color::PaintRef;
 use carto_core::command::{AddArt, ArtPatch, DEFAULT_STROKE_WIDTH_PT, SetArt};
 use carto_data::placed_image::{PlacedImageInfo, extension, probe_placed_image};
@@ -163,7 +164,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// `photo.jpg`, `image.jpg` for a JPEG without a usable name).
 fn asset_name(source_name: &str, format: &str) -> String {
     let plain = carto_core::assets::is_plain_name(source_name);
-    if plain && carto_core::assets::Asset::kind(source_name) == format {
+    if plain && Asset::kind(source_name) == format {
         return source_name.to_string();
     }
     let stem = source_name
@@ -221,7 +222,13 @@ impl Session {
     ) -> Result<ArtRecord, SessionError> {
         let info = probe_placed_image(&bytes)
             .map_err(|e| problem("/path", e.code(), format!("{source_name}: {e}")))?;
-        let existing = self.assets.find_identical(&bytes).map(str::to_string);
+        // An identical asset is reused when its name is an image's (the
+        // same bytes imported as a symbol under another name are not).
+        let existing = self
+            .assets
+            .find_identical(&bytes)
+            .filter(|name| core_image::IMAGE_ASSET_KINDS.contains(&Asset::kind(name)))
+            .map(str::to_string);
         let asset = existing
             .clone()
             .unwrap_or_else(|| self.assets.free_name(&asset_name(source_name, info.format)));
@@ -611,6 +618,14 @@ mod tests {
         assert_ne!(get(&r3).sha256, get(&r1).sha256);
         let names: Vec<String> = s.list_assets().into_iter().map(|a| a.name).collect();
         assert_eq!(names, ["q-2.png", "q.png"]);
+        // The same bytes kept under a name that is no image's (a symbol
+        // imported as `tile`) are not reused: the image gets its own.
+        let (mut s, page) = session();
+        s.add_asset("tile", a.clone()).unwrap();
+        let r = s.add_image(&page, spec(&first)).unwrap();
+        let image = s.image_get(&r.node.id.to_string()).unwrap().image;
+        assert_eq!(image.asset, "q.png");
+        assert_eq!(s.list_assets().len(), 2);
     }
 
     /// A file that is not a placeable image is refused at `/path` with its
