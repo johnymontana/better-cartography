@@ -27,6 +27,9 @@ mod art_frame_tests;
 mod art_group;
 #[cfg(test)]
 mod art_group_tests;
+mod art_image;
+#[cfg(test)]
+mod art_image_tests;
 mod art_path;
 #[cfg(test)]
 mod art_path_tests;
@@ -116,4 +119,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_group::HANDLERS,
     art_frame_override::HANDLERS,
     art_clip::HANDLERS,
+    art_image::HANDLERS,
 ];

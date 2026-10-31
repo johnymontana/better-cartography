@@ -26,12 +26,16 @@
 //! and clipped to its box, then its neatline. The scene is built in points,
 //! so the list is the same at every DPI.
 //!
+//! A placed image (#874, [`image`]) is one group too: its fill, its asset's
+//! pixels with the crop on its box, clipped to the box, then its stroke.
+//!
 //! The list's [`DisplayList::warnings`] name what was drawn differently from
 //! what was asked, in page order: text whose font is not installed and is
 //! set in the fallback face instead (#845,
 //! [`crate::art_text::substitution_warning`]), area or path text that is
-//! overset (#851, [`crate::art_text::overset_warning`]), and a map frame's
-//! scene warnings, named after their frame.
+//! overset (#851, [`crate::art_text::overset_warning`]), a map frame's
+//! scene warnings, named after their frame, and an image whose asset is
+//! missing or does not decode (#874).
 //!
 //! Area and path text (#851) are one group too, holding the one text item
 //! [`crate::art_text::text_item_on_page`] sets: an area text's visible
@@ -47,6 +51,7 @@ use carto_core::display_list::{DisplayList, Group, Item};
 use crate::SceneOptions;
 
 pub mod frame;
+pub mod image;
 pub mod mask;
 
 /// How [`compile_page`] lays a page out.
@@ -137,7 +142,8 @@ pub fn compile_page(
 }
 
 /// [`compile_page`] whose map frames build their scenes with `scene`: the
-/// package's assets (SVG markers) and disk caches, as a map export does.
+/// package's assets (SVG markers, and the pixels of placed images, #874)
+/// and disk caches, as a map export does.
 pub fn compile_page_with(
     project: &Project,
     db: Option<&carto_data::Database>,
@@ -249,6 +255,26 @@ fn compile_node(
                     ..Group::default()
                 })
             }
+        }
+        // A placed image (#874): its asset's pixels between its fill and
+        // stroke, clipped to its box.
+        ArtKind::Image {
+            asset,
+            px,
+            crop_px,
+            w,
+            h,
+            ..
+        } => {
+            let f = image::ImageNode {
+                node,
+                asset,
+                px: *px,
+                crop_px: *crop_px,
+                w: *w,
+                h: *h,
+            };
+            Some(image::image_group(&f, &context.scene.assets, warnings))
         }
         ArtKind::Rect { .. } | ArtKind::Path { .. } => node_group(node),
     })

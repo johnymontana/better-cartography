@@ -68,6 +68,8 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         fit_extent: None,
         // A text's frame is art.text.set_frame's (#851).
         frame: None,
+        // An image's crop is art.image.set's (#874).
+        crop_px: None,
     };
     Ok(Reply::value(s.set_art(&id, patch)?, "Artwork edited"))
 }

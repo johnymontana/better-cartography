@@ -5023,6 +5023,76 @@
             "type",
             "children"
           ]
+        },
+        {
+          "description": "A placed image ([`image`], #874): the `crop_px` rectangle `[x, y, w,\nh]` of the package asset `asset`'s `px` source pixels drawn into a\n`w` × `h` point box spanning `(0, 0)–(w, h)` in the node's space.\nIts fill draws under the pixels and its stroke over them.",
+          "type": "object",
+          "properties": {
+            "asset": {
+              "description": "The asset's plain name under `assets/`.",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "The asset's sha256, 64 lowercase hex digits.",
+              "type": "string"
+            },
+            "px": {
+              "description": "`[width, height]` of the source, in pixels.",
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "crop_px": {
+              "description": "`[x, y, w, h]` of the source pixels shown, from its top-left.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 4,
+              "maxItems": 4
+            },
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "profile": {
+              "description": "The name of the ICC profile the source carries, recorded only;\ndrawn without colour management until M5-24.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "source_name": {
+              "description": "The file name the image was placed from.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "image"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "asset",
+            "sha256",
+            "px",
+            "crop_px",
+            "w",
+            "h",
+            "source_name"
+          ]
         }
       ]
     },

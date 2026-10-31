@@ -184,7 +184,9 @@ fn hit_through(
             }
             None
         }
-        ArtKind::Frame { w, h, .. } => {
+        // A placed image (#874) draws its pixels over its whole box, as a
+        // frame draws its map.
+        ArtKind::Frame { w, h, .. } | ArtKind::Image { w, h, .. } => {
             if *w <= 0.0 || *h <= 0.0 {
                 return None;
             }
@@ -791,6 +793,31 @@ mod tests {
         assert_eq!(hit_node(&n, [50.2, 110.0], 0.0), Some(HitPart::Stroke));
         assert_eq!(hit_node(&n, [49.2, 110.0], 0.5), Some(HitPart::Stroke));
         assert_eq!(hit_node(&n, [150.0, 110.0], 0.0), Some(HitPart::Fill));
+    }
+
+    /// #874: a placed image is hit anywhere in its box, with or without a
+    /// fill (its pixels draw there), and through a rotation.
+    #[test]
+    fn a_placed_image_is_a_fill_hit_anywhere_in_its_box() {
+        let mut n = ArtNode::new(
+            "Photo",
+            ArtKind::Image {
+                asset: "photo.png".into(),
+                sha256: "0".repeat(64),
+                px: [100, 50],
+                crop_px: [0.0, 0.0, 100.0, 50.0],
+                w: 100.0,
+                h: 50.0,
+                profile: None,
+                source_name: "photo.png".into(),
+            },
+        );
+        n.transform = [1.0, 0.0, 0.0, 1.0, 10.0, 10.0];
+        assert_eq!(hit_node(&n, [60.0, 30.0], 0.0), Some(HitPart::Fill));
+        assert_eq!(hit_node(&n, [111.0, 30.0], 0.0), None);
+        n.transform = [0.0, 1.0, -1.0, 0.0, 60.0, 10.0];
+        assert_eq!(hit_node(&n, [40.0, 60.0], 0.0), Some(HitPart::Fill));
+        assert_eq!(hit_node(&n, [5.0, 60.0], 0.0), None);
     }
 
     #[test]

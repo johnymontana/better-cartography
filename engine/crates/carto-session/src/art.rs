@@ -40,6 +40,12 @@ pub use frame_overrides::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
 mod appearance;
 pub use appearance::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
 
+// Placed images (#874).
+mod image;
+pub use image::{
+    DEFAULT_IMAGE_PPI, ImageDetails, ImagePatch, ImageRecord, ImageSpec, MAX_IMAGE_FILE_BYTES,
+};
+
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -333,6 +339,9 @@ struct ArtSchemas {
     frame_overrides: FrameOverrides,
     frame_layer_override: carto_core::art::FrameLayerOverride,
     pages_export: crate::PagesExport,
+    image_spec: ImageSpec,
+    image_patch: ImagePatch,
+    image_record: ImageRecord,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -346,8 +355,9 @@ struct ArtSchemas {
 /// and `ExtentOrNone` (#850), the tagged colour shapes `PaintRef`,
 /// `ColorValue`, `Swatch`, `SwatchSpec` and `SwatchPatch` (#854), and
 /// `TextFrame` and `TextLayout` (#851), `AppearanceRecord`,
-/// `AppearanceSlot`, `SlotSpec`, `SlotPatch` and `DashOrNone` (#866), and
-/// `export.pages.run`'s `PagesExport` (#863).
+/// `AppearanceSlot`, `SlotSpec`, `SlotPatch` and `DashOrNone` (#866),
+/// `export.pages.run`'s `PagesExport` (#863), and `ImageSpec`, `ImagePatch`
+/// and `ImageRecord` (#874).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -378,7 +388,7 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 /// message names the issue. A field of an appearance slot is at
 /// `/slots/<i>/<field>` (#866).
 fn refused(prefix: &str, error: ArtError) -> SessionError {
-    let new_node = matches!(prefix, "/rect" | "/path" | "/text" | "/frame");
+    let new_node = matches!(prefix, "/rect" | "/path" | "/text" | "/frame" | "/image");
     let field = match error.field {
         ArtField::Transform if new_node => "at_pt",
         field => field.name(),

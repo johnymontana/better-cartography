@@ -165,6 +165,9 @@ pub struct ArtPatch {
     /// A text's frame, replacing it: point, area or on a path (#851).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<TextFrame>,
+    /// A placed image's crop `[x, y, w, h]` in source pixels (#874).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crop_px: Option<[f64; 4]>,
 }
 
 /// A change to a text's font; absent fields are left as they are.
@@ -195,7 +198,8 @@ impl ArtPatch {
     /// or corner for a path, subpaths or a fill rule for a rectangle, text
     /// fields for any kind but text, geometry for a text, a frame's view or
     /// clip for any kind but a frame, a corner, subpaths or a fill rule for
-    /// a frame), are refused with that field. A fill or stroke given by
+    /// a frame or an image, a crop for any kind but an image), are refused
+    /// with that field. A fill or stroke given by
     /// swatch takes the swatch's value from `swatches` ([`Paint::resolve`]),
     /// linked when the swatch is global; an unknown swatch or an invalid
     /// colour is refused at the fill or stroke.
@@ -282,6 +286,9 @@ impl ArtPatch {
         ]
         .into_iter()
         .find_map(|(given, field)| given.then_some(field));
+        if self.crop_px.is_some() && !matches!(next.kind, ArtKind::Image { .. }) {
+            return not_for(ArtField::CropPx);
+        }
         match &mut next.kind {
             ArtKind::Rect { w, h, corner } => {
                 if self.subpaths.is_some() {
@@ -448,6 +455,26 @@ impl ArtPatch {
                 }
                 if let Some(c) = self.clip {
                     *clip = c;
+                }
+            }
+            ArtKind::Image { w, h, crop_px, .. } => {
+                for (given, field) in [
+                    (self.corner_pt.is_some(), ArtField::CornerPt),
+                    (self.subpaths.is_some(), ArtField::Subpaths),
+                    (self.fill_rule.is_some(), ArtField::FillRule),
+                ] {
+                    if given {
+                        return not_for(field);
+                    }
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
+                }
+                if let Some([new_w, new_h]) = self.size_pt {
+                    (*w, *h) = (new_w, new_h);
+                }
+                if let Some(crop) = self.crop_px {
+                    *crop_px = crop;
                 }
             }
         }
@@ -1070,6 +1097,7 @@ mod tests {
             crs: None,
             fit_extent: None,
             frame: None,
+            crop_px: None,
         };
         let mut edit = SetArt::new(a, patch.clone());
         edit.apply(&mut p.clone()).unwrap();
@@ -1516,5 +1544,67 @@ mod tests {
         assert_eq!(json.fit_extent, Some(Some([0.0, 0.0, 1.0, 2.0])));
         let none: ArtPatch = serde_json::from_str("{}").unwrap();
         assert_eq!((none.crs, none.fit_extent), (None, None));
+    }
+
+    /// #874: an image's crop and size edit in one step and undo exactly; a
+    /// crop on a rectangle and a corner on an image are refused with their
+    /// field; a crop outside the pixels changes nothing.
+    #[test]
+    fn image_patches_apply_revert_and_refuse_other_kinds_fields() {
+        let (mut p, one, _, rect_id, _) = sample();
+        let image = ArtNode::new(
+            "Photo",
+            ArtKind::Image {
+                asset: "photo.png".into(),
+                sha256: "0".repeat(64),
+                px: [100, 50],
+                crop_px: [0.0, 0.0, 100.0, 50.0],
+                w: 200.0,
+                h: 100.0,
+                profile: Some("sRGB IEC61966-2.1".into()),
+                source_name: "photo.png".into(),
+            },
+        );
+        let id = image.id;
+        let add = AddArt {
+            page: one,
+            node: image,
+            index: None,
+        };
+        assert_eq!(add.label(), "Add image “Photo”");
+        round_trip(&mut p, Box::new(add));
+        let patch = ArtPatch {
+            crop_px: Some([10.0, 5.0, 50.0, 25.0]),
+            size_pt: Some([100.0, 50.0]),
+            ..ArtPatch::default()
+        };
+        let after = round_trip(&mut p, Box::new(SetArt::new(id, patch)));
+        let ArtKind::Image { crop_px, w, h, .. } = &after.art(id).unwrap().kind else {
+            panic!()
+        };
+        assert_eq!((*crop_px, *w, *h), ([10.0, 5.0, 50.0, 25.0], 100.0, 50.0));
+        let before = p.clone();
+        let refused = |p: &mut Project, target: ArtId, patch: ArtPatch| {
+            let mut cmd = SetArt::new(target, patch);
+            let error = cmd.apply(p).unwrap_err().to_string();
+            assert_eq!(*p, before);
+            error
+        };
+        let crop = |c: [f64; 4]| ArtPatch {
+            crop_px: Some(c),
+            ..ArtPatch::default()
+        };
+        assert!(refused(&mut p, rect_id, crop([0.0, 0.0, 1.0, 1.0])).contains("crop_px"));
+        assert!(refused(&mut p, id, crop([60.0, 0.0, 50.0, 50.0])).contains("crop"));
+        let corner = ArtPatch {
+            corner_pt: Some(1.0),
+            ..ArtPatch::default()
+        };
+        assert!(refused(&mut p, id, corner).contains("corner_pt"));
+        let clip = ArtPatch {
+            clip: Some(false),
+            ..ArtPatch::default()
+        };
+        assert!(refused(&mut p, id, clip).contains("clip"));
     }
 }
