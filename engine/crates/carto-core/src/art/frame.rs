@@ -332,17 +332,15 @@ pub(super) fn to_items(w: f64, h: f64, appearance: &Appearance) -> Vec<Item> {
     items
 }
 
-/// The frame's fill alone: what the map draws over.
+/// The frame's fill slots alone (#866): what the map draws over.
 pub fn background_items(w: f64, h: f64, appearance: &Appearance) -> Vec<Item> {
-    let fill_only = Appearance::none().with_fill(appearance.fill_paint().cloned());
-    super::rect::to_items(w, h, 0.0, &fill_only)
+    super::rect::to_items(w, h, 0.0, &appearance.fills_only())
 }
 
-/// The frame's stroke alone: its neatline, over the map and not clipped
-/// with it.
+/// The frame's stroke slots alone (#866): its neatline, over the map and
+/// not clipped with it.
 pub fn neatline_items(w: f64, h: f64, appearance: &Appearance) -> Vec<Item> {
-    let stroke_only = Appearance::none().with_stroke(appearance.stroke().cloned());
-    super::rect::to_items(w, h, 0.0, &stroke_only)
+    super::rect::to_items(w, h, 0.0, &appearance.strokes_only())
 }
 
 #[cfg(test)]

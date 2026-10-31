@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use carto_core::art::{Page, Paint};
+use carto_core::art::Page;
 use carto_core::display_list::DisplayList;
 use carto_render::pdf::{PdfError, PdfOptions, PdfPage, check, write_pdf_page};
 
@@ -33,12 +33,15 @@ pub(super) fn refuse_unsupported(dl: &DisplayList) -> Result<(), SessionError> {
 /// Refuse a page with a visible CMYK or spot-ink fill or stroke, before any
 /// job or file: the display list and the PDF writer are sRGB only, so the
 /// PDF would carry the naive display colour as DeviceRGB without a word
-/// (#854). A validation problem at `/format`, code `unsupported`; PNG and
+/// (#854). A disabled slot draws nothing, so its paint does not count
+/// (#866). A validation problem at `/format`, code `unsupported`; PNG and
 /// SVG draw the display colour.
 pub(super) fn refuse_tagged(page: &Page) -> Result<(), SessionError> {
     let tagged = page.items.iter().filter(|n| n.visible).find(|n| {
-        n.appearance.fill_paint().is_some_and(Paint::is_tagged)
-            || n.appearance.stroke().is_some_and(|s| s.paint().is_tagged())
+        n.appearance
+            .slots()
+            .iter()
+            .any(|slot| slot.enabled && slot.paint.is_tagged())
     });
     match tagged {
         Some(node) => Err(SessionError::Validation(vec![ValidationProblem {

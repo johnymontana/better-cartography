@@ -86,7 +86,7 @@ impl Session {
     /// The page's display list as the canvas draws it: the trim box at the
     /// origin, as [`prepare_page_export`](Self::prepare_page_export)
     /// compiles it without bleed.
-    fn compile_canvas_page(
+    pub(crate) fn compile_canvas_page(
         &self,
         page_id: &str,
     ) -> Result<(PageId, Arc<DisplayList>), SessionError> {

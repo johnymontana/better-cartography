@@ -63,8 +63,9 @@ pub(crate) enum TransformAction {
         /// One factor for both axes, or `sx,sy`; `150%` is 1.5.
         #[arg(long, value_parser = parse_factors, allow_hyphen_values = true)]
         factor: [f64; 2],
-        /// Keep stroke widths on the page: a uniform scale divides them, a
-        /// non-uniform one is baked into an unrotated node's size or nodes.
+        /// Keep every stroke slot's width and dash on the page: a uniform
+        /// scale divides them, a non-uniform one is baked into an unrotated
+        /// node's size or nodes.
         #[arg(long)]
         keep_stroke_width: bool,
         /// The fixed point, `x,y`.

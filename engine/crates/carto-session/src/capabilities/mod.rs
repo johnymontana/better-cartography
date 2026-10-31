@@ -38,6 +38,7 @@ pub(crate) use adapters::{
     RenderInput, complete_render_output, prepare_registry_target, prepare_render_input,
 };
 mod art;
+mod art_appearance;
 mod art_frame;
 mod art_path;
 mod art_select;
@@ -570,6 +571,7 @@ pub fn manifest() -> &'static [Capability] {
             art_select::ROWS,
             art_text::ROWS,
             color::ROWS,
+            art_appearance::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

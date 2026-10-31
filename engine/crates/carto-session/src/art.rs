@@ -33,6 +33,10 @@ pub use text::{
 mod frame;
 pub use frame::{FramePatch, FrameRecord, FrameScalePolicy, FrameSpec};
 
+// Appearance stacks of fill and stroke slots (#866).
+mod appearance;
+pub use appearance::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
+
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -220,6 +224,24 @@ impl schemars::JsonSchema for ExtentOrNone {
     }
 }
 
+/// Dash and gap lengths, or `null` for a solid line:
+/// `art.appearance.set`'s `dash` (#866).
+struct DashOrNone;
+
+impl schemars::JsonSchema for DashOrNone {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "DashOrNone".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "Dash and gap lengths in points, an even number of them, or null for a solid line.",
+            "type": ["array", "null"],
+            "items": {"type": "number"},
+        })
+    }
+}
+
 /// The `$defs` of `schemas/art.schema.json`.
 #[derive(schemars::JsonSchema)]
 #[allow(dead_code)]
@@ -251,6 +273,11 @@ struct ArtSchemas {
     swatch_patch: crate::SwatchPatch,
     text_frame: carto_core::art::TextFrame,
     text_layout: TextLayout,
+    appearance_record: AppearanceRecord,
+    appearance_slot: carto_core::art::AppearanceSlot,
+    slot_spec: SlotSpec,
+    slot_patch: SlotPatch,
+    dash_or_none: DashOrNone,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -263,7 +290,8 @@ struct ArtSchemas {
 /// `FramePatch` and `FrameRecord` (#844), `art.frame.set`'s `CrsOrNone`
 /// and `ExtentOrNone` (#850), the tagged colour shapes `PaintRef`,
 /// `ColorValue`, `Swatch`, `SwatchSpec` and `SwatchPatch` (#854), and
-/// `TextFrame` and `TextLayout` (#851).
+/// `TextFrame` and `TextLayout` (#851), and `AppearanceRecord`,
+/// `AppearanceSlot`, `SlotSpec`, `SlotPatch` and `DashOrNone` (#866).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -291,7 +319,8 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 /// map frame's translation is its `/at_pt` (prefix `"/rect"`, `"/path"`,
 /// `"/text"` or `"/frame"`). A value that asks for what is not implemented
 /// yet (a turned map frame, #895) is `unavailable` rather than `range`; its
-/// message names the issue.
+/// message names the issue. A field of an appearance slot is at
+/// `/slots/<i>/<field>` (#866).
 fn refused(prefix: &str, error: ArtError) -> SessionError {
     let new_node = matches!(prefix, "/rect" | "/path" | "/text" | "/frame");
     let field = match error.field {
@@ -303,8 +332,10 @@ fn refused(prefix: &str, error: ArtError) -> SessionError {
         Some(_) => "unavailable",
         None => "range",
     };
+    // A field of an appearance slot is under the slot (#866).
+    let slot = error.slot.map_or(String::new(), |i| format!("/slots/{i}"));
     SessionError::Validation(vec![crate::ValidationProblem {
-        path: format!("{prefix}/{field}"),
+        path: format!("{prefix}{slot}/{field}"),
         code: code.into(),
         message: error.message,
     }])
@@ -932,7 +963,7 @@ mod tests {
             .unwrap();
         assert_eq!((bottom.index, bottom.page_index), (0, 1));
         assert_eq!(
-            bottom.node.appearance.stroke().map(Stroke::width_pt),
+            bottom.node.appearance.stroke().map(|s| s.width_pt()),
             Some(DEFAULT_STROKE_WIDTH_PT)
         );
         assert_eq!(s.art_get(&top.node.id.to_string()).unwrap().index, 1);

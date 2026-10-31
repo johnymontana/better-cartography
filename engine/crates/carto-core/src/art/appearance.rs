@@ -1,20 +1,41 @@
-//! How artwork is painted: an optional fill and an optional stroke.
+//! How artwork is painted: an ordered stack of fill and stroke slots
+//! (#866), bottom first, each with its paint, opacity, blend mode and an
+//! enabled flag.
 //!
 //! Build these through their constructors and read them through their
-//! accessors only. The fields are private so that the appearance stack
-//! (#866) can change the layout without breaking callers; the JSON today is
+//! accessors only. The common case, at most one fill under at most one
+//! stroke with the defaults, keeps the JSON every appearance had before
+//! #866, byte for byte:
 //! `{"fill": {"type": "solid", "color": "#cc3333"} | null,
 //!   "stroke": {"paint": {…}, "width_pt": 0.5} | null}`.
+//! Those slots have the fixed ids [`SlotId::LEGACY_FILL`] and
+//! [`SlotId::LEGACY_STROKE`], so they keep them across a save and reopen.
+//! Any other stack is `{"slots": [AppearanceSlot, …]}`, bottom first.
+//!
+//! [`Appearance::fill_paint`] and [`Appearance::stroke`] read the first fill
+//! and the first stroke slot, and [`Appearance::with_fill`] and
+//! [`Appearance::with_stroke`] edit them: what `art.node.set`'s `fill`,
+//! `stroke` and `stroke_width_pt` mean on a stack.
+//!
+//! Slots compile in order ([`layer_items`]): a fill slot directly under a
+//! stroke slot, both opaque with the normal blend, is one path item (as a
+//! node's fill and stroke always were); every other slot is a path item of
+//! its own, in a display-list group with its opacity and blend mode when
+//! they are not the defaults. A disabled slot draws nothing.
 //!
 //! A paint's `color` is a [`ColorValue`] (#854): the bare hex an sRGB
 //! colour always was, or a CMYK or spot object. A paint applied from a
 //! global swatch also carries `"swatch": "<id>"`; the value is still in the
 //! paint, so a reader that ignores swatches draws the same colour.
 
-use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
-use super::{ArtError, ArtField, MAX_ART_EXTENT_PT};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use uuid::Uuid;
+
+use super::{ArtError, ArtField, MAX_ART_EXTENT_PT, SlotId};
 use crate::color::{ColorError, ColorValue, PaintRef, Swatch, SwatchId};
+use crate::display_list::{self as dl, BlendMode, Group, Item, LineCap, LineJoin};
 use crate::style::Color;
 
 /// What fills an area or a stroke: a solid colour, perhaps linked to a
@@ -170,14 +191,212 @@ impl Stroke {
     }
 }
 
-/// A node's fill and stroke; either may be absent.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+/// The most slots one appearance holds.
+pub const MAX_APPEARANCE_SLOTS: usize = 64;
+
+/// The most lengths one stroke slot's dash pattern holds.
+pub const MAX_DASH_LENGTHS: usize = 64;
+
+impl SlotId {
+    /// The id of the fill slot an appearance written as `{"fill", "stroke"}`
+    /// reads with, and [`Appearance::with_fill`] gives a new first fill.
+    pub const LEGACY_FILL: SlotId =
+        SlotId(Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0001));
+    /// The id of the stroke slot of `{"fill", "stroke"}`, and the one
+    /// [`Appearance::with_stroke`] gives a new first stroke.
+    pub const LEGACY_STROKE: SlotId =
+        SlotId(Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0002));
+}
+
+/// Where a stroke slot's line sits on the outline: centred on it. Inside
+/// and outside alignment arrive with #894; nothing that cannot be drawn is
+/// stored.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum StrokeAlign {
+    #[default]
+    Center,
+}
+
+fn butt() -> LineCap {
+    LineCap::Butt
+}
+
+fn miter() -> LineJoin {
+    LineJoin::Miter
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// What a slot paints: the area (`{"type": "fill"}`) or a line along the
+/// outline (`{"type": "stroke", "width_pt": …}`), whose caps, joins and
+/// alignment default to butt, miter and centre (SVG's defaults, as art
+/// strokes always were) and which is solid without a `dash`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SlotKind {
+    Fill,
+    Stroke {
+        /// 0 to [`MAX_ART_EXTENT_PT`]; 0 draws nothing.
+        width_pt: f64,
+        #[serde(default = "butt")]
+        cap: LineCap,
+        #[serde(default = "miter")]
+        join: LineJoin,
+        /// Dash and gap lengths in points, an even number of them, each 0
+        /// to [`MAX_ART_EXTENT_PT`] and not all 0; solid when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dash: Option<Vec<f64>>,
+        #[serde(default)]
+        align: StrokeAlign,
+    },
+}
+
+impl SlotKind {
+    /// A plain stroke `width_pt` wide: butt caps, miter joins, solid,
+    /// centred.
+    pub fn stroke(width_pt: f64) -> SlotKind {
+        SlotKind::Stroke {
+            width_pt,
+            cap: LineCap::Butt,
+            join: LineJoin::Miter,
+            dash: None,
+            align: StrokeAlign::Center,
+        }
+    }
+
+    /// `"fill"` or `"stroke"`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            SlotKind::Fill => "fill",
+            SlotKind::Stroke { .. } => "stroke",
+        }
+    }
+
+    pub fn is_fill(&self) -> bool {
+        matches!(self, SlotKind::Fill)
+    }
+}
+
+/// One layer of an appearance: what it paints, with which paint, how opaque
+/// and blended, and whether it is drawn at all.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct AppearanceSlot {
+    /// Stable within its appearance.
+    pub id: SlotId,
+    pub kind: SlotKind,
+    pub paint: Paint,
+    /// 0 to 1; 1 when absent.
+    #[serde(default = "one")]
+    pub opacity: f64,
+    /// How the slot composites with what is under it; normal when absent.
+    #[serde(default)]
+    pub blend: BlendMode,
+    /// A disabled slot is kept but draws nothing; enabled when absent.
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+impl AppearanceSlot {
+    /// An enabled, opaque, normal slot.
+    pub fn new(id: SlotId, kind: SlotKind, paint: Paint) -> AppearanceSlot {
+        AppearanceSlot {
+            id,
+            kind,
+            paint,
+            opacity: 1.0,
+            blend: BlendMode::Normal,
+            enabled: true,
+        }
+    }
+
+    /// Opaque, normal and enabled: what a fill or stroke was before #866.
+    fn is_plain(&self) -> bool {
+        self.opacity == 1.0 && self.blend == BlendMode::Normal && self.enabled
+    }
+
+    /// A valid paint ([`ColorValue::validate`]), an opacity 0 to 1, and for
+    /// a stroke a width 0 to [`MAX_ART_EXTENT_PT`] and a dash of an even
+    /// number (at most [`MAX_DASH_LENGTHS`]) of lengths 0 to
+    /// [`MAX_ART_EXTENT_PT`], not all 0, all finite. The error names the
+    /// slot's field; [`Appearance::validate`] adds the slot's index.
+    pub fn validate(&self) -> Result<(), ArtError> {
+        let what = self.kind.name();
+        self.paint
+            .value()
+            .validate()
+            .map_err(|e| ArtError::new(ArtField::SlotPaint, format!("{what}: {e}")))?;
+        if !(self.opacity.is_finite() && (0.0..=1.0).contains(&self.opacity)) {
+            return Err(ArtError::new(
+                ArtField::SlotOpacity,
+                format!("{what} opacity must be 0 to 1, not {}", self.opacity),
+            ));
+        }
+        let SlotKind::Stroke { width_pt, dash, .. } = &self.kind else {
+            return Ok(());
+        };
+        if !(width_pt.is_finite() && (0.0..=MAX_ART_EXTENT_PT).contains(width_pt)) {
+            return Err(ArtError::new(
+                ArtField::SlotWidthPt,
+                format!("stroke width must be 0 to {MAX_ART_EXTENT_PT} pt, not {width_pt}"),
+            ));
+        }
+        if let Some(dash) = dash {
+            let lengths_ok = dash
+                .iter()
+                .all(|v| v.is_finite() && (0.0..=MAX_ART_EXTENT_PT).contains(v));
+            if dash.is_empty()
+                || dash.len() > MAX_DASH_LENGTHS
+                || !dash.len().is_multiple_of(2)
+                || !lengths_ok
+                || dash.iter().all(|v| *v == 0.0)
+            {
+                return Err(ArtError::new(
+                    ArtField::SlotDash,
+                    format!(
+                        "a dash is an even number (2 to {MAX_DASH_LENGTHS}) of dash and gap \
+                         lengths, each 0 to {MAX_ART_EXTENT_PT} pt and not all 0, not {dash:?}"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The display-list stroke of a stroke slot that draws a line.
+    fn ir_stroke(&self) -> Option<dl::Stroke> {
+        match &self.kind {
+            SlotKind::Stroke {
+                width_pt,
+                cap,
+                join,
+                dash,
+                align: StrokeAlign::Center,
+            } if *width_pt > 0.0 => Some(dl::Stroke {
+                paint: self.paint.color().into(),
+                width: *width_pt as f32,
+                cap: *cap,
+                join: *join,
+                dash: dash.as_ref().map(|d| d.iter().map(|v| *v as f32).collect()),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// A node's fill and stroke slots, bottom first; none draws nothing.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Appearance {
-    #[serde(default)]
-    fill: Option<Paint>,
-    #[serde(default)]
-    stroke: Option<Stroke>,
+    slots: Vec<AppearanceSlot>,
 }
 
 impl Appearance {
@@ -191,52 +410,423 @@ impl Appearance {
         Appearance::none().with_fill(Some(paint))
     }
 
-    pub fn with_fill(self, fill: Option<Paint>) -> Appearance {
-        Appearance { fill, ..self }
+    /// `slots`, bottom first, as given (not checked).
+    pub fn from_slots(slots: Vec<AppearanceSlot>) -> Appearance {
+        Appearance { slots }
     }
 
-    pub fn with_stroke(self, stroke: Option<Stroke>) -> Appearance {
-        Appearance { stroke, ..self }
-    }
-
-    pub fn fill_paint(&self) -> Option<&Paint> {
-        self.fill.as_ref()
-    }
-
-    pub fn stroke(&self) -> Option<&Stroke> {
-        self.stroke.as_ref()
-    }
-
-    /// Valid fill and stroke colours ([`ColorValue::validate`]) and a
-    /// stroke width finite, 0 to [`MAX_ART_EXTENT_PT`].
-    pub fn validate(&self) -> Result<(), ArtError> {
-        if let Some(fill) = &self.fill {
-            fill.value()
-                .validate()
-                .map_err(|e| ArtError::new(ArtField::Fill, format!("fill: {e}")))?;
-        }
-        if let Some(stroke) = &self.stroke {
-            stroke
-                .paint
-                .value()
-                .validate()
-                .map_err(|e| ArtError::new(ArtField::Stroke, format!("stroke: {e}")))?;
-        }
-        match &self.stroke {
-            Some(s)
-                if !(s.width_pt.is_finite() && (0.0..=MAX_ART_EXTENT_PT).contains(&s.width_pt)) =>
-            {
-                Err(ArtError::new(
-                    ArtField::StrokeWidthPt,
-                    format!(
-                        "stroke width must be 0 to {MAX_ART_EXTENT_PT} pt, not {}",
-                        s.width_pt
-                    ),
-                ))
+    /// The first fill slot painted with `fill`, or removed when `None`. A
+    /// new first fill goes at the bottom, with id [`SlotId::LEGACY_FILL`]
+    /// when no slot has it.
+    pub fn with_fill(mut self, fill: Option<Paint>) -> Appearance {
+        let at = self.slots.iter().position(|s| s.kind.is_fill());
+        match (at, fill) {
+            (Some(i), Some(paint)) => self.slots[i].paint = paint,
+            (Some(i), None) => {
+                self.slots.remove(i);
             }
-            _ => Ok(()),
+            (None, Some(paint)) => {
+                let id = self.unused(SlotId::LEGACY_FILL);
+                self.slots
+                    .insert(0, AppearanceSlot::new(id, SlotKind::Fill, paint));
+            }
+            (None, None) => {}
+        }
+        self
+    }
+
+    /// The first stroke slot given `stroke`'s paint and width (keeping its
+    /// caps, joins, dash, opacity and blend), or removed when `None`. A new
+    /// first stroke goes on top, with id [`SlotId::LEGACY_STROKE`] when no
+    /// slot has it, butt caps and miter joins.
+    pub fn with_stroke(mut self, stroke: Option<Stroke>) -> Appearance {
+        let at = self.slots.iter().position(|s| !s.kind.is_fill());
+        match (at, stroke) {
+            (Some(i), Some(stroke)) => {
+                let slot = &mut self.slots[i];
+                slot.paint = stroke.paint;
+                if let SlotKind::Stroke { width_pt, .. } = &mut slot.kind {
+                    *width_pt = stroke.width_pt;
+                }
+            }
+            (Some(i), None) => {
+                self.slots.remove(i);
+            }
+            (None, Some(stroke)) => {
+                let id = self.unused(SlotId::LEGACY_STROKE);
+                self.slots.push(AppearanceSlot::new(
+                    id,
+                    SlotKind::stroke(stroke.width_pt),
+                    stroke.paint,
+                ));
+            }
+            (None, None) => {}
+        }
+        self
+    }
+
+    /// `id`, unless a slot has it already: then a fresh one.
+    fn unused(&self, id: SlotId) -> SlotId {
+        if self.slots.iter().any(|s| s.id == id) {
+            SlotId::new()
+        } else {
+            id
         }
     }
+
+    /// The first fill slot's paint.
+    pub fn fill_paint(&self) -> Option<&Paint> {
+        self.slots
+            .iter()
+            .find(|s| s.kind.is_fill())
+            .map(|s| &s.paint)
+    }
+
+    /// The first stroke slot's paint and width.
+    pub fn stroke(&self) -> Option<Stroke> {
+        self.slots.iter().find_map(|s| match &s.kind {
+            SlotKind::Stroke { width_pt, .. } => Some(Stroke::new(s.paint.clone(), *width_pt)),
+            SlotKind::Fill => None,
+        })
+    }
+
+    /// Every slot, bottom first.
+    pub fn slots(&self) -> &[AppearanceSlot] {
+        &self.slots
+    }
+
+    /// The slot `id`.
+    pub fn slot(&self, id: SlotId) -> Option<&AppearanceSlot> {
+        self.slots.iter().find(|s| s.id == id)
+    }
+
+    /// Every slot's paint, bottom first, disabled slots' too.
+    pub fn paints(&self) -> impl Iterator<Item = &Paint> {
+        self.slots.iter().map(|s| &s.paint)
+    }
+
+    /// Give slot `id` `paint`; `false` when there is no such slot.
+    pub fn set_slot_paint(&mut self, id: SlotId, paint: Paint) -> bool {
+        match self.slots.iter_mut().find(|s| s.id == id) {
+            Some(slot) => {
+                slot.paint = paint;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The fill slots alone, in order: what a map frame draws under its map.
+    pub fn fills_only(&self) -> Appearance {
+        Appearance::from_slots(
+            self.slots
+                .iter()
+                .filter(|s| s.kind.is_fill())
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// The stroke slots alone, in order: a map frame's neatline.
+    pub fn strokes_only(&self) -> Appearance {
+        Appearance::from_slots(
+            self.slots
+                .iter()
+                .filter(|s| !s.kind.is_fill())
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// Whether any stroke slot, enabled or not, has a width or a dash that
+    /// a transform's scale would change on the page.
+    pub fn has_scalable_stroke(&self) -> bool {
+        self.slots.iter().any(|s| {
+            matches!(&s.kind, SlotKind::Stroke { width_pt, dash, .. }
+                if *width_pt > 0.0 || dash.is_some())
+        })
+    }
+
+    /// This stack with every stroke slot's width and dash lengths, enabled
+    /// or not, multiplied by `factor`: what keeps a whole stack's lines as
+    /// wide on the page when a uniform scale by `1 / factor` is applied to
+    /// its node (a casing stays a casing).
+    pub fn with_strokes_scaled(&self, factor: f64) -> Appearance {
+        let mut next = self.clone();
+        for slot in &mut next.slots {
+            if let SlotKind::Stroke { width_pt, dash, .. } = &mut slot.kind {
+                *width_pt *= factor;
+                if let Some(dash) = dash {
+                    for v in dash.iter_mut() {
+                        *v *= factor;
+                    }
+                }
+            }
+        }
+        next
+    }
+
+    /// The widest line an enabled stroke slot draws, in points; `None`
+    /// when none draws one.
+    pub fn widest_enabled_stroke_pt(&self) -> Option<f64> {
+        self.slots
+            .iter()
+            .filter(|s| s.enabled)
+            .filter_map(|s| match s.kind {
+                SlotKind::Stroke { width_pt, .. } if width_pt > 0.0 => Some(width_pt),
+                _ => None,
+            })
+            .reduce(f64::max)
+    }
+
+    /// The first fill and the first stroke when the stack is at most one
+    /// plain fill with id [`SlotId::LEGACY_FILL`] under at most one plain,
+    /// solid, centred, butt-capped and miter-joined stroke with id
+    /// [`SlotId::LEGACY_STROKE`]: the appearances `{"fill", "stroke"}`
+    /// writes. `None` for any other stack.
+    fn legacy(&self) -> Option<(Option<&Paint>, Option<Stroke>)> {
+        let mut rest = self.slots.as_slice();
+        let mut fill = None;
+        if let [first, tail @ ..] = rest
+            && first.id == SlotId::LEGACY_FILL
+            && first.kind.is_fill()
+            && first.is_plain()
+        {
+            fill = Some(&first.paint);
+            rest = tail;
+        }
+        let mut stroke = None;
+        if let [first, tail @ ..] = rest
+            && first.id == SlotId::LEGACY_STROKE
+            && first.is_plain()
+            && let SlotKind::Stroke {
+                width_pt,
+                cap: LineCap::Butt,
+                join: LineJoin::Miter,
+                dash: None,
+                align: StrokeAlign::Center,
+            } = &first.kind
+        {
+            stroke = Some(Stroke::new(first.paint.clone(), *width_pt));
+            rest = tail;
+        }
+        rest.is_empty().then_some((fill, stroke))
+    }
+
+    /// At most [`MAX_APPEARANCE_SLOTS`] slots with unique ids, each valid
+    /// ([`AppearanceSlot::validate`]). A slot's error carries its index,
+    /// except in the `{"fill", "stroke"}` form, whose errors are at
+    /// [`ArtField::Fill`], [`ArtField::Stroke`] and
+    /// [`ArtField::StrokeWidthPt`] as they were before #866.
+    pub fn validate(&self) -> Result<(), ArtError> {
+        if self.slots.len() > MAX_APPEARANCE_SLOTS {
+            return Err(ArtError::new(
+                ArtField::Slots,
+                format!(
+                    "an appearance holds at most {MAX_APPEARANCE_SLOTS} slots, not {}",
+                    self.slots.len()
+                ),
+            ));
+        }
+        let legacy = self.legacy().is_some();
+        let mut ids = HashSet::with_capacity(self.slots.len());
+        for (i, slot) in self.slots.iter().enumerate() {
+            slot.validate().map_err(|e| {
+                if !legacy {
+                    return ArtError { slot: Some(i), ..e };
+                }
+                let field = match (e.field, &slot.kind) {
+                    (ArtField::SlotPaint, SlotKind::Fill) => ArtField::Fill,
+                    (ArtField::SlotPaint, SlotKind::Stroke { .. }) => ArtField::Stroke,
+                    (ArtField::SlotWidthPt, _) => ArtField::StrokeWidthPt,
+                    (field, _) => field,
+                };
+                ArtError { field, ..e }
+            })?;
+            if !ids.insert(slot.id) {
+                return Err(ArtError::in_slot(
+                    i,
+                    ArtField::SlotId,
+                    format!("slot id {} is used twice", slot.id),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// At most one fill slot, opaque, normal and enabled, and no stroke:
+    /// what text draws, its glyphs coloured with one fill (#845). The
+    /// error is at the slot that asks for more.
+    pub(super) fn check_one_plain_fill(&self) -> Result<(), ArtError> {
+        for (i, slot) in self.slots.iter().enumerate() {
+            let refused = |field, what: &str| {
+                Err(ArtError::in_slot(
+                    i,
+                    field,
+                    format!("text takes one fill colour, {what}"),
+                ))
+            };
+            if !slot.kind.is_fill() {
+                return refused(ArtField::SlotKind, "and no stroke");
+            }
+            if i > 0 {
+                return refused(ArtField::SlotKind, "not several");
+            }
+            if slot.opacity != 1.0 {
+                return refused(ArtField::SlotOpacity, "fully opaque");
+            }
+            if slot.blend != BlendMode::Normal {
+                return refused(ArtField::SlotBlend, "with the normal blend");
+            }
+            if !slot.enabled {
+                return refused(ArtField::SlotEnabled, "enabled");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Exactly as it reads: `{"fill", "stroke"}` for the stacks it can hold
+/// ([`Appearance::legacy`]), byte for byte as before #866, and
+/// `{"slots": […]}` otherwise.
+impl Serialize for Appearance {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Legacy<'a> {
+            fill: Option<&'a Paint>,
+            stroke: Option<Stroke>,
+        }
+        #[derive(Serialize)]
+        struct Slots<'a> {
+            slots: &'a [AppearanceSlot],
+        }
+        match self.legacy() {
+            Some((fill, stroke)) => Legacy { fill, stroke }.serialize(serializer),
+            None => Slots { slots: &self.slots }.serialize(serializer),
+        }
+    }
+}
+
+/// `Some(value)` for a field that is present, `null` included.
+fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+/// Either form: `{"fill", "stroke"}` (each optional, `null` for none), its
+/// slots given the legacy ids, or `{"slots": […]}`; not both.
+impl<'de> Deserialize<'de> for Appearance {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            #[serde(default, deserialize_with = "present")]
+            fill: Option<Option<Paint>>,
+            #[serde(default, deserialize_with = "present")]
+            stroke: Option<Option<Stroke>>,
+            #[serde(default)]
+            slots: Option<Vec<AppearanceSlot>>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        match wire.slots {
+            Some(_) if wire.fill.is_some() || wire.stroke.is_some() => Err(
+                serde::de::Error::custom("an appearance gives slots, or fill and stroke, not both"),
+            ),
+            Some(slots) => Ok(Appearance::from_slots(slots)),
+            None => Ok(Appearance::none()
+                .with_fill(wire.fill.flatten())
+                .with_stroke(wire.stroke.flatten())),
+        }
+    }
+}
+
+impl schemars::JsonSchema for Appearance {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Appearance".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let paint = generator.subschema_for::<Paint>();
+        let stroke = generator.subschema_for::<Stroke>();
+        let slot = generator.subschema_for::<AppearanceSlot>();
+        schemars::json_schema!({
+            "description": "How a node is painted: at most one fill under at most one stroke as {fill, stroke} (each optional, null for none), or any stack of fill and stroke slots as {slots: [...]}, bottom first (#866).",
+            "anyOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "fill": {"anyOf": [paint, {"type": "null"}], "default": null},
+                        "stroke": {"anyOf": [stroke, {"type": "null"}], "default": null},
+                    },
+                    "additionalProperties": false,
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "slots": {
+                            "type": "array",
+                            "items": slot,
+                            "maxItems": MAX_APPEARANCE_SLOTS,
+                        },
+                    },
+                    "required": ["slots"],
+                    "additionalProperties": false,
+                },
+            ],
+        })
+    }
+}
+
+/// The display-list items of `appearance`'s slots, bottom first: `make`
+/// draws the kind's geometry with a fill, a stroke or both, as
+/// [`ArtKind::to_items`](super::ArtKind::to_items) always did for a fill
+/// and a stroke. A disabled slot and a stroke 0 wide draw nothing. A fill
+/// slot directly under a stroke slot (among those drawn), both opaque with
+/// the normal blend, is one `make(fill, stroke)` call; every other slot is
+/// one call of its own, wrapped in a [`Group`] with its opacity and blend
+/// mode when they are not the defaults, so it composites as a whole (every
+/// backend isolates such a group).
+pub(super) fn layer_items(
+    appearance: &Appearance,
+    make: impl Fn(Option<dl::Paint>, Option<dl::Stroke>) -> Vec<Item>,
+) -> Vec<Item> {
+    let drawn: Vec<&AppearanceSlot> = appearance
+        .slots
+        .iter()
+        .filter(|s| s.enabled && (s.kind.is_fill() || s.ir_stroke().is_some()))
+        .collect();
+    let mut items = Vec::new();
+    let mut i = 0;
+    while i < drawn.len() {
+        let slot = drawn[i];
+        let fill = slot.kind.is_fill().then(|| slot.paint.color().into());
+        if fill.is_some()
+            && slot.is_plain()
+            && let Some(next) = drawn.get(i + 1)
+            && next.is_plain()
+            && let Some(stroke) = next.ir_stroke()
+        {
+            items.extend(make(fill, Some(stroke)));
+            i += 2;
+            continue;
+        }
+        let own = make(fill, slot.ir_stroke());
+        if slot.is_plain() {
+            items.extend(own);
+        } else if !own.is_empty() {
+            items.push(Item::Group(Group {
+                opacity: slot.opacity as f32,
+                blend: slot.blend,
+                items: own,
+                ..Group::default()
+            }));
+        }
+        i += 1;
+    }
+    items
 }
 
 #[cfg(test)]
@@ -328,5 +918,342 @@ mod tests {
         );
         let bad = PaintRef::Value(ColorValue::cmyk(-1.0, 0.0, 0.0, 0.0));
         assert_eq!(Paint::resolve(&bad, &swatches).unwrap_err().field, "c");
+    }
+
+    fn slot(kind: SlotKind, color: Color) -> AppearanceSlot {
+        AppearanceSlot::new(SlotId::new(), kind, Paint::solid(color))
+    }
+
+    /// Five slots: a fill, a dashed round-capped stroke at half opacity, a
+    /// multiplied fill, a disabled stroke and a plain stroke on top.
+    fn five() -> Appearance {
+        Appearance::from_slots(vec![
+            slot(SlotKind::Fill, Color::rgb(0x44, 0xaa, 0x77)),
+            AppearanceSlot {
+                opacity: 0.5,
+                ..slot(
+                    SlotKind::Stroke {
+                        width_pt: 4.0,
+                        cap: LineCap::Round,
+                        join: LineJoin::Bevel,
+                        dash: Some(vec![6.0, 2.0]),
+                        align: StrokeAlign::Center,
+                    },
+                    Color::WHITE,
+                )
+            },
+            AppearanceSlot {
+                blend: BlendMode::Multiply,
+                ..slot(SlotKind::Fill, Color::rgb(0xcc, 0x33, 0x33))
+            },
+            AppearanceSlot {
+                enabled: false,
+                ..slot(SlotKind::stroke(8.0), Color::BLACK)
+            },
+            slot(SlotKind::stroke(2.0), Color::rgb(0x33, 0x33, 0x33)),
+        ])
+    }
+
+    #[test]
+    fn legacy_appearances_keep_their_json_and_their_slot_ids() {
+        for json in [
+            r#"{"fill":null,"stroke":null}"#,
+            r##"{"fill":{"type":"solid","color":"#cc3333"},"stroke":null}"##,
+            r##"{"fill":null,"stroke":{"paint":{"type":"solid","color":"#000000"},"width_pt":0.5}}"##,
+            r##"{"fill":{"type":"solid","color":"#cc3333"},"stroke":{"paint":{"type":"solid","color":"#000000"},"width_pt":0.0}}"##,
+        ] {
+            let appearance: Appearance = serde_json::from_str(json).unwrap();
+            assert_eq!(serde_json::to_string(&appearance).unwrap(), json);
+        }
+        // Absent fields read as none; the fill is below the stroke.
+        let read: Appearance = serde_json::from_str(
+            r##"{"stroke":{"paint":{"type":"solid","color":"#000000"},"width_pt":1.0},"fill":{"type":"solid","color":"#ffffff"}}"##,
+        )
+        .unwrap();
+        let ids: Vec<SlotId> = read.slots().iter().map(|s| s.id).collect();
+        assert_eq!(ids, [SlotId::LEGACY_FILL, SlotId::LEGACY_STROKE]);
+        assert_eq!(
+            SlotId::LEGACY_FILL.to_string(),
+            "00000000-0000-4000-8000-000000000001"
+        );
+        assert_eq!(
+            SlotId::LEGACY_STROKE.to_string(),
+            "00000000-0000-4000-8000-000000000002"
+        );
+        assert_eq!(
+            read.slots()[1].kind,
+            SlotKind::stroke(1.0),
+            "butt caps and miter joins, as art strokes always drew"
+        );
+        assert_eq!(
+            serde_json::from_str::<Appearance>("{}").unwrap(),
+            Appearance::none()
+        );
+        // The constructors make the same stack.
+        assert_eq!(
+            Appearance::fill(Paint::solid(Color::WHITE))
+                .with_stroke(Some(Stroke::solid(Color::BLACK, 1.0))),
+            read
+        );
+    }
+
+    #[test]
+    fn a_stack_writes_its_slots_and_reads_back_exactly() {
+        let five = five();
+        five.validate().unwrap();
+        let json = serde_json::to_value(&five).unwrap();
+        assert_eq!(json.as_object().unwrap().len(), 1, "{json}");
+        assert_eq!(json["slots"].as_array().unwrap().len(), 5);
+        assert_eq!(
+            json["slots"][1]["kind"],
+            serde_json::json!({"type": "stroke", "width_pt": 4.0, "cap": "round",
+                "join": "bevel", "dash": [6.0, 2.0], "align": "center"})
+        );
+        assert_eq!(
+            json["slots"][4]["kind"],
+            serde_json::json!({"type": "stroke", "width_pt": 2.0, "cap": "butt",
+                "join": "miter", "align": "center"})
+        );
+        assert_eq!(json["slots"][2]["blend"], "multiply");
+        assert_eq!(json["slots"][3]["enabled"], false);
+        assert_eq!(json["slots"][0]["opacity"], 1.0);
+        let back: Appearance = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(back, five);
+        assert_eq!(serde_json::to_value(&back).unwrap(), json);
+        // The accessors read the first fill and the first stroke.
+        assert_eq!(five.fill_paint(), Some(&five.slots()[0].paint));
+        assert_eq!(five.stroke(), Some(Stroke::solid(Color::WHITE, 4.0)));
+        assert_eq!(five.paints().count(), 5);
+        assert_eq!(five.widest_enabled_stroke_pt(), Some(4.0));
+        assert_eq!(five.fills_only().slots().len(), 2);
+        assert_eq!(five.strokes_only().slots().len(), 3);
+        // Optional slot fields default on read; a stack of legacy-looking
+        // slots that is not the legacy stack keeps the slots form.
+        let short: Appearance = serde_json::from_str(&format!(
+            r##"{{"slots":[{{"id":"{}","kind":{{"type":"stroke","width_pt":1}},"paint":{{"type":"solid","color":"#000000"}}}}]}}"##,
+            SlotId::LEGACY_FILL
+        ))
+        .unwrap();
+        assert_eq!(short.slots()[0].kind, SlotKind::stroke(1.0));
+        assert!((short.slots()[0].enabled, short.slots()[0].opacity) == (true, 1.0));
+        assert!(
+            serde_json::to_string(&short)
+                .unwrap()
+                .starts_with(r#"{"slots":"#)
+        );
+        // A legacy stack given as slots is written in the legacy form.
+        let legacy = Appearance::fill(Paint::solid(Color::WHITE));
+        let as_slots = serde_json::json!({"slots": serde_json::to_value(legacy.slots()).unwrap()});
+        let read: Appearance = serde_json::from_value(as_slots).unwrap();
+        assert_eq!(
+            serde_json::to_string(&read).unwrap(),
+            r##"{"fill":{"type":"solid","color":"#ffffff"},"stroke":null}"##
+        );
+    }
+
+    #[test]
+    fn both_forms_or_unknown_fields_are_refused() {
+        for bad in [
+            r#"{"fill":null,"slots":[]}"#,
+            r#"{"stack":[]}"#,
+            r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"fill"},"paint":{"type":"solid","color":"#000000"},"glow":1}]}"##,
+            r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"stroke","width_pt":1,"align":"inside"},"paint":{"type":"solid","color":"#000000"}}]}"##,
+            r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"hatch"},"paint":{"type":"solid","color":"#000000"}}]}"##,
+        ] {
+            assert!(serde_json::from_str::<Appearance>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn with_fill_and_with_stroke_edit_the_first_fill_and_stroke() {
+        let five = five();
+        let red = Paint::solid(Color::rgb(0xff, 0, 0));
+        let edited = five
+            .clone()
+            .with_fill(Some(red.clone()))
+            .with_stroke(Some(Stroke::new(red.clone(), 3.0)));
+        assert_eq!(edited.slots().len(), 5);
+        assert_eq!(edited.slots()[0].paint, red);
+        assert_eq!(edited.slots()[1].paint, red);
+        let SlotKind::Stroke {
+            width_pt,
+            cap,
+            dash,
+            ..
+        } = &edited.slots()[1].kind
+        else {
+            panic!("a stroke");
+        };
+        assert_eq!(
+            (*width_pt, *cap, dash.is_some()),
+            (3.0, LineCap::Round, true)
+        );
+        assert_eq!(edited.slots()[1].opacity, 0.5, "the slot keeps its look");
+        assert_eq!(edited.slots()[2..], five.slots()[2..]);
+        // None removes the first fill and the first stroke only.
+        let fewer = five.clone().with_fill(None).with_stroke(None);
+        assert_eq!(fewer.slots(), &five.slots()[2..]);
+        // A new first stroke goes on top, a new first fill at the bottom.
+        let only_fills = five.fills_only();
+        let stroked = only_fills
+            .clone()
+            .with_stroke(Some(Stroke::solid(Color::BLACK, 1.0)));
+        assert_eq!(stroked.slots().last().unwrap().id, SlotId::LEGACY_STROKE);
+        let filled = five.strokes_only().with_fill(Some(red));
+        assert_eq!(filled.slots()[0].id, SlotId::LEGACY_FILL);
+    }
+
+    #[test]
+    fn invalid_slots_are_refused_at_their_index_and_field() {
+        let refused = |appearance: &Appearance| {
+            let e = appearance.validate().unwrap_err();
+            (e.slot, e.field)
+        };
+        let mut slots = five().slots().to_vec();
+        slots[2].opacity = 1.5;
+        assert_eq!(
+            refused(&Appearance::from_slots(slots)),
+            (Some(2), ArtField::SlotOpacity)
+        );
+        for dash in [
+            vec![],
+            vec![1.0],
+            vec![0.0, 0.0],
+            vec![1.0, -1.0],
+            vec![f64::NAN, 1.0],
+        ] {
+            let mut slots = five().slots().to_vec();
+            if let SlotKind::Stroke { dash: d, .. } = &mut slots[1].kind {
+                *d = Some(dash.clone());
+            }
+            assert_eq!(
+                refused(&Appearance::from_slots(slots)),
+                (Some(1), ArtField::SlotDash),
+                "{dash:?}"
+            );
+        }
+        let mut slots = five().slots().to_vec();
+        slots[4].kind = SlotKind::stroke(-1.0);
+        assert_eq!(
+            refused(&Appearance::from_slots(slots)),
+            (Some(4), ArtField::SlotWidthPt)
+        );
+        let mut slots = five().slots().to_vec();
+        slots[3].paint = Paint::from_value(ColorValue::cmyk(0.0, 0.0, 0.0, 101.0));
+        assert_eq!(
+            refused(&Appearance::from_slots(slots)),
+            (Some(3), ArtField::SlotPaint)
+        );
+        let mut slots = five().slots().to_vec();
+        slots[4].id = slots[0].id;
+        assert_eq!(
+            refused(&Appearance::from_slots(slots)),
+            (Some(4), ArtField::SlotId)
+        );
+        let many = vec![slot(SlotKind::Fill, Color::BLACK); MAX_APPEARANCE_SLOTS + 1];
+        assert_eq!(
+            refused(&Appearance::from_slots(many)),
+            (None, ArtField::Slots)
+        );
+        // The legacy form reports at the fields it always did.
+        let wide = Appearance::none().with_stroke(Some(Stroke::solid(Color::BLACK, -1.0)));
+        assert_eq!(refused(&wide), (None, ArtField::StrokeWidthPt));
+    }
+
+    /// A path item's fill colour, and its stroke's width and colour.
+    type Drawn = (Option<Color>, Option<(f32, Color)>);
+
+    fn paths(items: &[Item]) -> Vec<Drawn> {
+        items
+            .iter()
+            .map(|i| match i {
+                Item::Path(p) => (
+                    p.fill.as_ref().map(|f| f.color),
+                    p.stroke.as_ref().map(|s| (s.width, s.paint.color)),
+                ),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    fn square(fill: Option<dl::Paint>, stroke: Option<dl::Stroke>) -> Vec<Item> {
+        vec![Item::Path(dl::PathItem {
+            path: dl::Path::new(),
+            fill,
+            stroke,
+            feature: None,
+        })]
+    }
+
+    #[test]
+    fn slots_compile_in_order_and_a_plain_fill_and_stroke_coalesce() {
+        let legacy = Appearance::fill(Paint::solid(Color::WHITE))
+            .with_stroke(Some(Stroke::solid(Color::BLACK, 1.0)));
+        assert_eq!(
+            paths(&layer_items(&legacy, square)),
+            [(Some(Color::WHITE), Some((1.0, Color::BLACK)))]
+        );
+        // A cased line: the wide white stroke under the narrow grey one.
+        let grey = Color::rgb(0x33, 0x33, 0x33);
+        let cased = Appearance::from_slots(vec![
+            slot(SlotKind::stroke(4.0), Color::WHITE),
+            slot(SlotKind::stroke(2.0), grey),
+        ]);
+        assert_eq!(
+            paths(&layer_items(&cased, square)),
+            [(None, Some((4.0, Color::WHITE))), (None, Some((2.0, grey)))]
+        );
+        // The five: the fill and the half-opaque stroke apart, the latter
+        // in a group; the multiplied fill in a group; the disabled stroke
+        // absent; the top stroke last.
+        let items = layer_items(&five(), square);
+        assert_eq!(items.len(), 4, "{items:?}");
+        assert_eq!(
+            paths(&items[..1]),
+            [(Some(Color::rgb(0x44, 0xaa, 0x77)), None)]
+        );
+        let Item::Group(half) = &items[1] else {
+            panic!("{:?}", items[1]);
+        };
+        assert_eq!((half.opacity, half.blend), (0.5, BlendMode::Normal));
+        assert_eq!(paths(&half.items), [(None, Some((4.0, Color::WHITE)))]);
+        let Item::Path(dashed) = &half.items[0] else {
+            unreachable!()
+        };
+        let stroke = dashed.stroke.as_ref().unwrap();
+        assert_eq!(
+            (stroke.cap, stroke.join, stroke.dash.clone()),
+            (LineCap::Round, LineJoin::Bevel, Some(vec![6.0, 2.0]))
+        );
+        let Item::Group(multiplied) = &items[2] else {
+            panic!("{:?}", items[2]);
+        };
+        assert_eq!(
+            (multiplied.opacity, multiplied.blend),
+            (1.0, BlendMode::Multiply)
+        );
+        assert_eq!(paths(&items[3..]), [(None, Some((2.0, grey)))]);
+        // A disabled slot is absent, and enabling it brings it back.
+        let all_off = Appearance::from_slots(
+            five()
+                .slots()
+                .iter()
+                .map(|s| AppearanceSlot {
+                    enabled: false,
+                    ..s.clone()
+                })
+                .collect(),
+        );
+        assert!(layer_items(&all_off, square).is_empty());
+        assert_eq!(all_off.widest_enabled_stroke_pt(), None);
+        // A fill under a disabled stroke under a plain stroke coalesces
+        // with the plain one: they draw in that order either way.
+        let mut skip = five().slots().to_vec();
+        skip.drain(1..3);
+        let skip = Appearance::from_slots(skip);
+        assert_eq!(
+            paths(&layer_items(&skip, square)),
+            [(Some(Color::rgb(0x44, 0xaa, 0x77)), Some((2.0, grey)))]
+        );
     }
 }

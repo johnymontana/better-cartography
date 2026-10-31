@@ -1,7 +1,8 @@
 //! The rectangle kind: `(0, 0)–(w, h)` in the node's own space.
 
+use super::appearance::layer_items;
 use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT};
-use crate::display_list::{Item, LineCap, LineJoin, Path, PathItem, Stroke};
+use crate::display_list::{Item, Path, PathItem};
 
 /// Width, height and corner radius finite, 0 to [`MAX_ART_EXTENT_PT`]. A
 /// zero-sized rectangle is allowed (it draws nothing).
@@ -26,33 +27,28 @@ pub(super) fn bounds(w: f64, h: f64) -> [f64; 4] {
     [0.0, 0.0, w, h]
 }
 
-/// The rectangle as one path item: `(0, 0)–(w, h)`, its corners rounded by
+/// The rectangle as path items: `(0, 0)–(w, h)`, its corners rounded by
 /// `corner` (at most half the shorter side, as SVG's `rx` is) with the
 /// four-cubic quarter circles of `Path::circle`, filled and stroked as
-/// `appearance` says. The stroke is centred on the outline with miter joins
-/// and butt caps, SVG's defaults. Nothing when the rectangle has no area or
-/// nothing paints it.
+/// `appearance`'s slots say, one after another
+/// ([`layer_items`](super::appearance::layer_items), #866): one item for a
+/// plain fill under a plain stroke. A stroke is centred on the outline with
+/// the slot's caps and joins (miter joins and butt caps, SVG's defaults,
+/// unless it says). Nothing when the rectangle has no area or nothing
+/// paints it.
 pub(super) fn to_items(w: f64, h: f64, corner: f64, appearance: &Appearance) -> Vec<Item> {
-    let fill = appearance.fill_paint().map(|p| p.color().into());
-    let stroke = appearance
-        .stroke()
-        .filter(|s| s.width_pt() > 0.0)
-        .map(|s| Stroke {
-            paint: s.paint().color().into(),
-            width: s.width_pt() as f32,
-            cap: LineCap::Butt,
-            join: LineJoin::Miter,
-            dash: None,
-        });
-    if w <= 0.0 || h <= 0.0 || (fill.is_none() && stroke.is_none()) {
+    if w <= 0.0 || h <= 0.0 {
         return Vec::new();
     }
-    vec![Item::Path(PathItem {
-        path: outline(w as f32, h as f32, corner.min(w.min(h) / 2.0) as f32),
-        fill,
-        stroke,
-        feature: None,
-    })]
+    let path = outline(w as f32, h as f32, corner.min(w.min(h) / 2.0) as f32);
+    layer_items(appearance, |fill, stroke| {
+        vec![Item::Path(PathItem {
+            path: path.clone(),
+            fill,
+            stroke,
+            feature: None,
+        })]
+    })
 }
 
 /// Clockwise from the top-left corner (y down), closed.
@@ -85,7 +81,7 @@ fn outline(w: f32, h: f32, r: f32) -> Path {
 mod tests {
     use super::*;
     use crate::art::{Paint, Stroke as ArtStroke};
-    use crate::display_list::PathCmd;
+    use crate::display_list::{LineCap, LineJoin, PathCmd};
     use crate::style::Color;
 
     #[test]

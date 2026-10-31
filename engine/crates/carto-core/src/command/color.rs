@@ -13,16 +13,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
-use crate::art::{ArtId, ArtNode, Page, Paint, Stroke};
+use crate::art::{ArtId, ArtNode, Page, Paint, SlotId};
 use crate::color::{ColorValue, Swatch, SwatchId, validate_links, validate_swatches};
 use crate::project::Project;
 
-/// Which of a node's paints: its fill or its stroke.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PaintSlot {
-    Fill,
-    Stroke,
-}
+/// Which of a node's paints: the appearance slot that holds it (#866).
+pub type PaintSlot = SlotId;
 
 /// A change to a swatch; absent fields are left as they are.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -76,22 +72,19 @@ fn node_mut(pages: &mut [Page], id: ArtId) -> Option<&mut ArtNode> {
 
 /// The paint in `slot` of `node`, if it has one.
 fn paint_of(node: &ArtNode, slot: PaintSlot) -> Option<&Paint> {
-    match slot {
-        PaintSlot::Fill => node.appearance.fill_paint(),
-        PaintSlot::Stroke => node.appearance.stroke().map(Stroke::paint),
-    }
+    node.appearance.slot(slot).map(|s| &s.paint)
 }
 
-/// Put `paint` in `slot` of `node`; a stroke keeps its width.
-fn set_paint(node: &mut ArtNode, slot: PaintSlot, paint: Paint) {
-    let appearance = std::mem::take(&mut node.appearance);
-    node.appearance = match slot {
-        PaintSlot::Fill => appearance.with_fill(Some(paint)),
-        PaintSlot::Stroke => {
-            let width = appearance.stroke().map_or(0.0, Stroke::width_pt);
-            appearance.with_stroke(Some(Stroke::new(paint, width)))
-        }
-    };
+/// Put `paint` in `slot` of `node`; the slot keeps everything else.
+fn set_paint(node: &mut ArtNode, slot: PaintSlot, paint: Paint) -> Result<(), CommandError> {
+    if node.appearance.set_slot_paint(slot, paint) {
+        Ok(())
+    } else {
+        Err(CommandError::Other(format!(
+            "artwork {} has no appearance slot {slot}",
+            node.id
+        )))
+    }
 }
 
 /// Replace each paint linked to `id` with `make(paint)` in a copy of
@@ -109,7 +102,7 @@ fn rewrite_linked(
         let current = paint_of(node, slot)
             .cloned()
             .ok_or_else(|| CommandError::Other(format!("artwork {art} lost its paint")))?;
-        set_paint(node, slot, make(&current));
+        set_paint(node, slot, make(&current))?;
         displaced.push((art, slot, current));
     }
     Ok((pages, displaced))
@@ -121,7 +114,7 @@ fn restore_paints(project: &mut Project, displaced: Displaced) -> Result<(), Com
         let node = project
             .art_mut(art)
             .ok_or_else(|| CommandError::Other(format!("artwork not found: {art}")))?;
-        set_paint(node, slot, paint);
+        set_paint(node, slot, paint)?;
     }
     Ok(())
 }
@@ -301,7 +294,7 @@ impl Command for RemoveSwatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::art::{Appearance, ArtKind};
+    use crate::art::{Appearance, ArtKind, Stroke};
     use crate::command::History;
     use crate::style::Color;
 

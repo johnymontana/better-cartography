@@ -218,7 +218,7 @@ impl ArtPatch {
                 .map_err(|e| ArtError::new(ArtField::Fill, format!("fill: {e}")))?;
             appearance = appearance.with_fill(paint);
         }
-        let mut stroke = appearance.stroke().cloned();
+        let mut stroke = appearance.stroke();
         if let Some(given) = &self.stroke {
             let paint = given
                 .as_ref()
@@ -446,11 +446,11 @@ fn page_not_found(id: PageId) -> CommandError {
     CommandError::Other(format!("page not found: {id}"))
 }
 
-fn art_not_found(id: ArtId) -> CommandError {
+pub(super) fn art_not_found(id: ArtId) -> CommandError {
     CommandError::Other(format!("artwork not found: {id}"))
 }
 
-fn locked(node: &ArtNode) -> CommandError {
+pub(super) fn locked(node: &ArtNode) -> CommandError {
     CommandError::Other(format!("artwork “{}” is locked", node.name))
 }
 

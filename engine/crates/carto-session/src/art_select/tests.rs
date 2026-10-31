@@ -1154,3 +1154,99 @@ fn a_map_frame_without_a_stroke_is_resized() {
         s.undo().unwrap();
     }
 }
+
+/// Every stroke width and dash of a node's stack, bottom first.
+fn stroke_slots(s: &Session, id: &str) -> Vec<(f64, Option<Vec<f64>>)> {
+    s.art_get(id)
+        .unwrap()
+        .node
+        .appearance
+        .slots()
+        .iter()
+        .filter_map(|slot| match &slot.kind {
+            carto_core::art::SlotKind::Stroke { width_pt, dash, .. } => {
+                Some((*width_pt, dash.clone()))
+            }
+            carto_core::art::SlotKind::Fill => None,
+        })
+        .collect()
+}
+
+#[test]
+fn keep_stroke_width_keeps_every_stroke_slot_of_a_cased_line() {
+    let mut s = Session::new("Cased");
+    let page = a4(&mut s);
+    let line = |s: &mut Session, at: [f64; 2], width: f64| {
+        s.add_path(
+            &page,
+            PathSpec {
+                name: None,
+                subpaths: None,
+                svg_d: Some("M0 0 L100 0".into()),
+                at_pt: Some(at),
+                fill_rule: None,
+                fill: None,
+                stroke: Some(Color::WHITE.into()),
+                stroke_width_pt: Some(width),
+                index: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string()
+    };
+    // A 4 pt white casing under a dashed 2 pt dark core.
+    let cased = line(&mut s, [100.0, 100.0], 4.0);
+    let mut core = crate::SlotSpec::new(
+        crate::SlotKindName::Stroke,
+        Color::rgb(0x33, 0x33, 0x33).into(),
+    );
+    core.width_pt = Some(2.0);
+    core.dash = Some(vec![6.0, 2.0]);
+    s.art_appearance_add(&cased, core).unwrap();
+    // A hairline first stroke under a 3 pt one, which is switched off.
+    let hairline = line(&mut s, [100.0, 300.0], 0.0);
+    let mut wide = crate::SlotSpec::new(crate::SlotKindName::Stroke, Color::BLACK.into());
+    wide.width_pt = Some(3.0);
+    wide.enabled = Some(false);
+    s.art_appearance_add(&hairline, wide).unwrap();
+    let original = page_of(&s);
+    let scale = |sx: f64, sy: f64| TransformRequest {
+        art_ids: vec![cased.clone(), hairline.clone()],
+        op: TransformOp::Scale {
+            sx,
+            sy,
+            keep_stroke_width: true,
+        },
+        origin_pt: Some([0.0, 0.0]),
+    };
+    // Uniform: every slot's width and dash divide, so the page widths and
+    // the casing stay; one undo step.
+    s.art_transform(scale(2.0, 2.0)).unwrap();
+    assert_eq!(
+        stroke_slots(&s, &cased),
+        [(2.0, None), (1.0, Some(vec![3.0, 1.0]))]
+    );
+    assert_eq!(stroke_slots(&s, &hairline), [(0.0, None), (1.5, None)]);
+    assert_eq!(s.art_get(&cased).unwrap().node.transform[0], 2.0);
+    assert_eq!(s.undo_label(), Some("Scale artwork"));
+    s.undo().unwrap();
+    assert_eq!(page_of(&s), original);
+    s.redo().unwrap();
+    assert_eq!(stroke_slots(&s, &hairline), [(0.0, None), (1.5, None)]);
+    s.undo().unwrap();
+    // Non-uniform: baked into the geometry, every slot as it was.
+    s.art_transform(scale(2.0, 0.5)).unwrap();
+    assert_eq!(
+        stroke_slots(&s, &cased),
+        [(4.0, None), (2.0, Some(vec![6.0, 2.0]))]
+    );
+    assert_eq!(stroke_slots(&s, &hairline), [(0.0, None), (3.0, None)]);
+    assert_eq!(
+        s.art_get(&hairline).unwrap().node.transform[..4],
+        [1.0, 0.0, 0.0, 1.0]
+    );
+    s.undo().unwrap();
+    assert_eq!(page_of(&s), original);
+}

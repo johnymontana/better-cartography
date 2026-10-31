@@ -50,9 +50,11 @@ pub(crate) enum ArtAction {
     },
     /// The artwork of every page in page order, or of one page, bottom
     /// first, one line each:
-    /// `<page>.<n> <id> <kind> “<name>” at <x>,<y> mm <geometry> fill <c>|none stroke <c> <w> mm|none [hidden] [locked]`,
+    /// `<page>.<n> <id> <kind> “<name>” at <x>,<y> mm <geometry> fill <c>|none stroke <c> <w> mm|none [+<n> slots] [hidden] [locked]`,
     /// a colour `<c>` being `#rrggbb[aa]`, `cmyk(c,m,y,k)[@<profile>]` or
     /// `spot “<ink>” <tint>%`, then ` swatch:<id>` when linked to a swatch;
+    /// `+<n> slots` counts the appearance slots beyond the first fill and
+    /// stroke shown (`art appearance get` lists them, #866);
     /// the geometry being `size <w>×<h> mm` for a rectangle,
     /// `nodes <n> open|closed[,…] bounds <x0>,<y0>–<x1>,<y1> mm` (exact, on
     /// the page) for a path and
@@ -180,6 +182,11 @@ pub(crate) enum ArtAction {
         package: PathBuf,
         #[arg(required = true)]
         art_ids: Vec<String>,
+    },
+    /// A node's fill and stroke slots (#866).
+    Appearance {
+        #[command(subcommand)]
+        action: crate::art_appearance::AppearanceAction,
     },
     /// `hit`, `move`, `scale`, `rotate`, `reflect`, `transform`, `align` and `order` (#846).
     #[command(flatten)]
@@ -320,7 +327,7 @@ fn parse_color_or_none(text: &str) -> Result<ColorOrNone, String> {
 /// A paint as `art list` prints it: its colour (`#cc3333`,
 /// `cmyk(100,72,0,6)`, `spot “Reflex Blue” 100%`) and ` swatch:<id>` when
 /// it is linked to a swatch.
-fn paint_text(p: &Paint) -> String {
+pub(crate) fn paint_text(p: &Paint) -> String {
     match p.swatch() {
         Some(id) => format!("{} swatch:{id}", p.value()),
         None => p.value().to_string(),
@@ -412,6 +419,13 @@ fn art_line(r: &ArtRecord) -> String {
         mm(x),
         mm(y)
     );
+    // More slots than the first fill and stroke shown (#866).
+    let shown = usize::from(node.appearance.fill_paint().is_some())
+        + usize::from(node.appearance.stroke().is_some());
+    let slots = node.appearance.slots().len();
+    if slots > shown {
+        line.push_str(&format!(" +{} slots", slots - shown));
+    }
     if !node.visible {
         line.push_str(" hidden");
     }
@@ -450,6 +464,9 @@ fn record(s: &Session, id: &str) -> Result<ArtRecord> {
 pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
     match action {
         ArtAction::Select(action) => return crate::art_transform::run(action, events),
+        ArtAction::Appearance { action } => {
+            return crate::art_appearance::run(action, events);
+        }
         ArtAction::Add {
             package,
             kind:

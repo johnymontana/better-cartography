@@ -53,8 +53,9 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::appearance::layer_items;
 use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT, apply_transform};
-use crate::display_list::{self, Item, LineCap, LineJoin, PathItem};
+use crate::display_list::{self, Item, PathItem};
 
 /// The most nodes one path holds, over all its subpaths.
 pub const MAX_PATH_NODES: usize = 100_000;
@@ -356,28 +357,17 @@ pub fn to_ir_path(subpaths: &[Subpath], fill_rule: FillRule) -> display_list::Pa
 
 /// The display-list items of a path with `appearance`, in the node's own
 /// space (y down); the page compiler (`carto_render::page`, #840) puts them
-/// under the node's transform, as it does a rectangle's. The fill paints
-/// the closed subpaths only: an open subpath is a line, never an area. The
-/// stroke outlines every subpath, centred, with miter joins and butt caps
-/// (SVG's defaults, as a rectangle's). One path item when every subpath is
-/// closed or none is; with both, the fill of the closed ones under the
+/// under the node's transform, as it does a rectangle's. Its slots draw one
+/// after another ([`layer_items`](super::appearance::layer_items), #866),
+/// each as a node's fill and stroke always did: a fill paints the closed
+/// subpaths only (an open subpath is a line, never an area); a stroke
+/// outlines every subpath, centred, with the slot's caps and joins (miter
+/// joins and butt caps, SVG's defaults, as a rectangle's, unless it says).
+/// One path item for a plain fill under a plain stroke when every subpath
+/// is closed or none is; with both, the fill of the closed ones under the
 /// stroke of all, bottom first. Nothing when nothing paints it.
 pub fn to_items(subpaths: &[Subpath], fill_rule: FillRule, appearance: &Appearance) -> Vec<Item> {
     let closed: Vec<Subpath> = subpaths.iter().filter(|s| s.closed).cloned().collect();
-    let fill = appearance
-        .fill_paint()
-        .filter(|_| !closed.is_empty())
-        .map(|p| p.color().into());
-    let stroke = appearance
-        .stroke()
-        .filter(|s| s.width_pt() > 0.0)
-        .map(|s| display_list::Stroke {
-            paint: s.paint().color().into(),
-            width: s.width_pt() as f32,
-            cap: LineCap::Butt,
-            join: LineJoin::Miter,
-            dash: None,
-        });
     let item = |subpaths: &[Subpath], fill, stroke| {
         Item::Path(PathItem {
             path: to_ir_path(subpaths, fill_rule),
@@ -386,18 +376,21 @@ pub fn to_items(subpaths: &[Subpath], fill_rule: FillRule, appearance: &Appearan
             feature: None,
         })
     };
-    if fill.is_none() && stroke.is_none() {
-        return Vec::new();
-    }
-    // `fill` is only set when a subpath is closed.
-    if fill.is_some() && closed.len() < subpaths.len() {
-        let mut items = vec![item(&closed, fill, None)];
-        if stroke.is_some() {
-            items.push(item(subpaths, None, stroke));
+    layer_items(appearance, |fill, stroke| {
+        let fill = fill.filter(|_| !closed.is_empty());
+        if fill.is_none() && stroke.is_none() {
+            return Vec::new();
         }
-        return items;
-    }
-    vec![item(subpaths, fill, stroke)]
+        // `fill` is only set when a subpath is closed.
+        if fill.is_some() && closed.len() < subpaths.len() {
+            let mut items = vec![item(&closed, fill, None)];
+            if stroke.is_some() {
+                items.push(item(subpaths, None, stroke));
+            }
+            return items;
+        }
+        vec![item(subpaths, fill, stroke)]
+    })
 }
 
 // --- SVG path data ------------------------------------------------------------
