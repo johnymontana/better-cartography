@@ -17,6 +17,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 mod art;
 mod art_appearance;
 mod art_frame;
+mod art_frame_override;
 mod art_text;
 mod art_transform;
 // `carto art group|ungroup|reparent` (#855).

@@ -22,12 +22,20 @@
 //! node whose transform turns, scales or reflects its box (ADR 0015 makes a
 //! frame's transform rigid; turning it is a rotation of the map), are
 //! refused as unavailable, naming #895.
+//!
+//! A frame's [`FrameView::overrides`] (#859) hide layers or their labels in
+//! that frame only ([`super::frame_overrides`]); a frame without any is
+//! written exactly as before.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::frame_overrides::FrameLayerOverride;
 use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT};
 use crate::display_list::Item;
 use crate::geo::{Bbox, Crs};
+use crate::project::LayerId;
 
 /// The issue that owns frame rotation, which every refusal of a turned
 /// frame names.
@@ -73,6 +81,11 @@ pub struct FrameView {
     /// (#850): the frame's scale policy is then a fit, not `scale_denominator`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit_extent: Option<[f64; 4]>,
+    /// Per-layer differences from the shared layers in this frame only
+    /// (#859): hidden layers and suppressed labels, keyed by layer id.
+    /// Not written when empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub overrides: BTreeMap<LayerId, FrameLayerOverride>,
 }
 
 /// A frame's scale policy (#850): a fixed scale denominator, or an extent
@@ -93,6 +106,7 @@ impl FrameView {
             rotation_deg: 0.0,
             crs: None,
             fit_extent: None,
+            overrides: BTreeMap::new(),
         }
     }
 

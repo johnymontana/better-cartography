@@ -14,6 +14,9 @@ mod art_appearance;
 #[cfg(test)]
 mod art_appearance_tests;
 mod art_frame;
+mod art_frame_override;
+#[cfg(test)]
+mod art_frame_override_tests;
 #[cfg(test)]
 mod art_frame_tests;
 // Groups of page artwork (#855).
@@ -107,4 +110,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     color::HANDLERS,
     art_appearance::HANDLERS,
     art_group::HANDLERS,
+    art_frame_override::HANDLERS,
 ];

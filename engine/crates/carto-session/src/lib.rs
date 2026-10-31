@@ -11889,6 +11889,8 @@ pub use page_export::{
 // The Layout canvas draws a page's display list (#843).
 mod page_canvas;
 pub use page_canvas::{MAX_PAGE_CANVAS_ZOOM, PageScene};
+// Frame overrides and the locator frame (#859).
+pub use art::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
 // Hit-test, transform, align and order page artwork (#846).
 mod art_select;
 pub use art_select::{AlignEdge, AlignRequest, AlignTo, ArtHits, TransformOp, TransformRequest};

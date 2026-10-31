@@ -99,6 +99,12 @@
     },
     "dash_or_none": {
       "$ref": "#/$defs/DashOrNone"
+    },
+    "frame_overrides": {
+      "$ref": "#/$defs/FrameOverrides"
+    },
+    "frame_layer_override": {
+      "$ref": "#/$defs/FrameLayerOverride"
     }
   },
   "required": [
@@ -133,7 +139,9 @@
     "appearance_slot",
     "slot_spec",
     "slot_patch",
-    "dash_or_none"
+    "dash_or_none",
+    "frame_overrides",
+    "frame_layer_override"
   ],
   "$defs": {
     "PageSpec": {
@@ -1933,6 +1941,13 @@
           },
           "minItems": 4,
           "maxItems": 4
+        },
+        "overrides": {
+          "description": "Per-layer differences from the shared layers in this frame only\n(#859): hidden layers and suppressed labels, keyed by layer id.\nNot written when empty.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FrameLayerOverride"
+          }
         }
       },
       "additionalProperties": false,
@@ -1940,6 +1955,27 @@
         "center",
         "scale_denominator"
       ]
+    },
+    "FrameLayerOverride": {
+      "description": "How one layer differs in one frame from the shared layers; absent\nfields follow the shared layer.",
+      "type": "object",
+      "properties": {
+        "visible": {
+          "description": "Show (`true`) or hide (`false`) the layer in this frame whatever its\nshared visibility; a hidden group hides the layers inside it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "labels": {
+          "description": "`false` places none of the layer's labels in this frame (and none of\nthe labels of the layers inside a group); `true` keeps the style's\nlabels, which wins over a group's `false`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "ColorOrNone": {
       "description": "A paint (a #rrggbb(aa) hex, a CMYK or spot colour object, or {\"swatch\": id}), or null for none.",
@@ -3302,6 +3338,107 @@
       "items": {
         "type": "number"
       }
+    },
+    "FrameOverrides": {
+      "description": "A map frame's overrides, as `art.frame_override.list` reports them.",
+      "type": "object",
+      "properties": {
+        "art_id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "name": {
+          "description": "The frame's name.",
+          "type": "string"
+        },
+        "layers": {
+          "description": "One row per layer, in the layer tree's order (each group followed\nby its layers).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FrameOverrideRow"
+          }
+        },
+        "missing_layers": {
+          "description": "Overrides whose layer is no longer in the project: skipped when the\nframe is drawn, and cleared by `art.frame_override.set` with\n`override` null.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "required": [
+        "art_id",
+        "name",
+        "layers"
+      ]
+    },
+    "FrameOverrideRow": {
+      "description": "How one layer shows in one map frame, as `art.frame_override.list`\nreports it.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`vector`, `raster`, `terrain` or `group`.",
+          "type": "string"
+        },
+        "depth": {
+          "description": "0 at the top level, one more inside each group.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "labels_available": {
+          "description": "Whether the layer places labels (a vector layer whose style has a\nlabel, or a group holding one), so a labels override does anything.",
+          "type": "boolean"
+        },
+        "shared_visible": {
+          "description": "The layer's own visibility in the shared layers.",
+          "type": "boolean"
+        },
+        "frame_visible": {
+          "description": "The layer's own visibility in this frame: the override's, else the\nshared one. A layer in a hidden group is not drawn either way.",
+          "type": "boolean"
+        },
+        "frame_labels": {
+          "description": "Whether this frame places the layer's labels: its own labels\noverride, else the nearest group's, else yes; `false` when it has\nnone.",
+          "type": "boolean"
+        },
+        "overridden": {
+          "description": "Whether the frame has an override for this layer.",
+          "type": "boolean"
+        },
+        "visible": {
+          "description": "The override's `visible`, when it sets one.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "labels": {
+          "description": "The override's `labels`, when it sets one.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "layer_id",
+        "name",
+        "kind",
+        "depth",
+        "labels_available",
+        "shared_visible",
+        "frame_visible",
+        "frame_labels",
+        "overridden"
+      ]
     }
   }
 }
