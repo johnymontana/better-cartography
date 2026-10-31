@@ -238,6 +238,8 @@ impl Key {
             pages: _,
             // Neither do the swatches artwork is painted from (#854).
             swatches: _,
+            // Nor the document's colour profiles, which only pages use (#860).
+            color: _,
         } = &self.project;
         self.data_version == other.data_version
             && self.terrain_compatibility == other.terrain_compatibility
@@ -266,6 +268,8 @@ fn same_project(a: &Project, b: &Project) -> bool {
         pages: _,
         // Neither do the swatches artwork is painted from (#854).
         swatches: _,
+        // Nor the document's colour profiles, which only pages use (#860).
+        color: _,
     } = a;
     *schema_version == b.schema_version
         && *name == b.name

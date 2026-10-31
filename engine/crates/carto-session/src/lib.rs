@@ -11906,3 +11906,9 @@ pub use color::SwatchSpec;
 mod art_group;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// The document's colour profiles: inspect, assign and convert with ICC (#860).
+mod color_profile;
+pub use color_profile::{
+    ColorProfileInfo, ProfileChange, ProfileOperation, ProfileReport, ProfileRequest, ProfileSkip,
+    ProfileState, ProfileStatus,
+};
