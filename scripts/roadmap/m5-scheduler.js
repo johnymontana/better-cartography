@@ -32,7 +32,7 @@ const STATE_SCHEMA = {
   type: 'object',
   properties: {
     merged: { type: 'array', items: { type: 'integer' } },
-    inFlightPrs: { type: 'array', items: { type: 'object', properties: { issue: { type: 'integer' }, pr: { type: 'integer' }, state: { type: 'string' } }, required: ['issue', 'pr', 'state'] } },
+    inFlightPrs: { type: 'array', items: { type: 'object', properties: { issue: { type: 'integer' }, pr: { type: 'integer' }, state: { type: 'string' }, approved: { type: 'boolean' } }, required: ['issue', 'pr', 'state'] } },
     freeGb: { type: 'number' },
     load5: { type: 'number' },
     memFreePct: { type: 'number' },
@@ -44,9 +44,12 @@ const STATE_SCHEMA = {
 const HINTS_SCHEMA = { type: 'object', properties: { hints: { type: 'string' }, slug: { type: 'string' } }, required: ['hints', 'slug'] }
 
 function statePrompt(numbers) {
-  return `Report the merge state of these GitHub issues of ${REPO} and the free disk on this Mac. Do not modify anything.
+  return `Report the merge state of these GitHub issues of ${REPO} and the state of this Mac. Do not modify anything.
 Issues: ${numbers.join(', ')}.
-For each: run 'gh issue view N --repo ${REPO} --json state,closedAt' and, if open, 'gh pr list --repo ${REPO} --search "Closes #N in:body" --state all --json number,state,mergedAt,labels,mergeable --limit 5' (also try --head issue-N-); an issue is MERGED when it is closed OR a PR that closes it has state MERGED. List every open PR that references one of these issues under inFlightPrs with its state: 'OPEN' normally, 'CI_FAILED' when it carries the ci-failed label, 'CONFLICT' when gh reports mergeable CONFLICTING.
+Run exactly these three commands and derive everything from their JSON. Never attribute a pull request to an issue by searching for '#N' in text: a colour such as '#888' or a line number in a code sample is not an issue reference.
+1. 'gh issue list --repo ${REPO} --milestone "M5 Illustration and layout" --state closed --limit 200 --json number': every listed number that is in Issues is MERGED.
+2. 'gh pr list --repo ${REPO} --state open --limit 100 --json number,labels,mergeable,headRefName,closingIssuesReferences': a pull request belongs to issue N exactly when closingIssuesReferences contains an entry with number N, or headRefName starts with 'issue-N-'. For each such pull request with N in Issues add {issue: N, pr: <number>, state, approved} to inFlightPrs, where state is 'CI_FAILED' when a label is named ci-failed, else 'CONFLICT' when mergeable is CONFLICTING, else 'OPEN', and approved is true when a label is named approved.
+3. 'gh pr list --repo ${REPO} --state merged --limit 60 --json number,headRefName,closingIssuesReferences': an issue in Issues with a merged pull request, by the same rule, is MERGED too.
 Free disk on the volume that holds the worktrees: 'df -g ${WORKTREES} | tail -1 | awk "{print \\$4}"' (gigabytes). Load: 'sysctl -n vm.loadavg' (the second number is load5). Free memory: 'memory_pressure -Q | grep -o "[0-9]*%" | tr -d %' (memFreePct). Control file: 'cat ${CONTROL}' if it exists (JSON with totalSlots, appSlots, paused; return it as control, or omit control when the file is absent or invalid). Return merged (the issue numbers that are merged), inFlightPrs, freeGb, load5, memFreePct, control and a one-line notes.`
 }
 
@@ -88,17 +91,22 @@ const dependents = new Map()
 for (const s of schedule) for (const d of s.deps) { if (!dependents.has(d)) dependents.set(d, []); dependents.get(d).push(s.number) }
 function blocks(n, seen = new Set()) { for (const c of dependents.get(n) || []) if (!seen.has(c)) { seen.add(c); blocks(c, seen) } return seen.size }
 let totalSlots = TOTAL_SLOTS, appSlots = APP_SLOTS, paused = false
+// Parked entries (finished loops awaiting merge) hold no slot unless a repair is building for
+// them. Only running loops are raced in the tick's wait: a parked entry's promise is resolved.
+function active() { return [...inFlight.values()].filter(f => !f.awaitingMerge) }
+function building() { return [...inFlight.values()].filter(f => !f.awaitingMerge || f.repairing) }
 function slots() {
-  const app = [...inFlight.values()].filter(f => f.buildsApp).length
-  return { total: totalSlots - inFlight.size, app: appSlots - app }
+  const b = building()
+  return { total: totalSlots - b.length, app: appSlots - b.filter(f => f.buildsApp).length }
 }
+const MAX_REPAIRS = args.maxRepairs || 2   // per pull request; then it needs a human
 
 async function launch(slice) {
   const mergedDeps = slice.deps.filter(d => byNumber.has(d)).map(d => ({ number: d, title: byNumber.get(d).title, pr: byNumber.get(d).pr }))
   const inFlightTitles = [...inFlight.values()].map(f => `#${f.slice.number} ${f.slice.title} (lane ${f.slice.lane})`)
   const h = await agent(hintsPrompt(slice, mergedDeps), { label: `hints:#${slice.number}`, phase: 'Schedule', model: 'opus', schema: HINTS_SCHEMA })
   if (!h) { log(`#${slice.number}: no hints produced; skipping this tick`); return }
-  log(`launch #${slice.number} ${slice.title} (round ${slice.round}, lane ${slice.lane}); in flight: ${inFlight.size + 1}`)
+  log(`launch #${slice.number} ${slice.title} (round ${slice.round}, lane ${slice.lane}); building: ${building().length + 1}/${totalSlots}`)
   const entry = { slice, promise: null, buildsApp: slice.buildsApp, settled: false, external: false }
   entry.promise = workflow({ scriptPath: ROUND_SCRIPT }, roundArgs(slice, h.hints, h.slug, inFlightTitles))
     .then(r => ({ slice, result: Array.isArray(r) ? r[0] : r }))
@@ -114,7 +122,7 @@ while (done.size < schedule.length) {
   const pending = schedule.filter(s => !done.has(s.number)).map(s => s.number)
   const state = await agent(statePrompt(pending), { label: `state:tick-${tick}`, phase: 'Schedule', model: 'haiku', schema: STATE_SCHEMA })
   if (state) {
-    for (const n of state.merged) if (byNumber.has(n) && !done.has(n)) { done.add(n); log(`merged #${n}`); if (inFlight.has(n)) { const f = inFlight.get(n); if (!f.external) results.push(await f.promise); inFlight.delete(n) } }
+    for (const n of state.merged) if (byNumber.has(n) && !done.has(n)) { done.add(n); log(`merged #${n}`); if (inFlight.has(n)) { const f = inFlight.get(n); if (!f.external && !f.reported) { results.push(await f.promise); f.reported = true } inFlight.delete(n) } }
     for (const p of state.inFlightPrs) if (byNumber.has(p.issue)) byNumber.get(p.issue).pr = p.pr
   }
   // 2. collect finished children whose PR is not merged yet (review failed or blocked): keep their result, free the slot.
@@ -122,39 +130,12 @@ while (done.size < schedule.length) {
   //    (the queue finishes it) or after externalTicks ticks without one (its loop died): it is then
   //    relaunched here like any other ready slice, with fresh hints.
   const openPrIssues = new Set((state ? state.inFlightPrs : []).filter(p => ['OPEN', 'CI_FAILED', 'CONFLICT'].includes(p.state)).map(p => p.issue))
-  // A PR the queue refused (conflict with main, or a red CI run) gets one repair child: rebase
-  // onto main, rerun the gates, push, clear the label. Never a second implementation.
-  for (const p of (state ? state.inFlightPrs : [])) {
-    if (!['CI_FAILED', 'CONFLICT'].includes(p.state) || !byNumber.has(p.issue)) continue
-    const f = inFlight.get(p.issue)
-    if (f && f.repairing) continue
-    const slice = byNumber.get(p.issue)
-    log(`#${p.issue}: PR #${p.pr} is ${p.state}; launching a repair (rebase, gates, push, clear label)`)
-    const repair = agent(`Repair pull request #${p.pr} (issue #${p.issue} "${slice.title}") of ${REPO}, which the merge queue labelled ci-failed (${p.state === 'CONFLICT' ? 'it does not merge cleanly into main' : 'its CI run failed'}). Work in a temporary worktree: 'cd ${MAIN} && git fetch origin && git worktree add -B repair-${p.issue} ${WORKTREES}/repair-${p.issue} origin/$(gh pr view ${p.pr} --repo ${REPO} --json headRefName -q .headRefName) && cd ${WORKTREES}/repair-${p.issue}'. Never touch the main checkout except to read. 'git rebase origin/main', resolving conflicts by keeping both sides whole and regenerating schemas/*.json with 'cargo run -p carto-core --example schemas' and 'cargo run -p carto-session --example capabilities' (never hand-merge them). If CI failed, read the run: 'gh run list --repo ${REPO} --branch <branch> --limit 3 --json databaseId,conclusion' then 'gh run view <id> --repo ${REPO} --json jobs' and the ::error annotations ('gh api repos/${REPO}/check-runs/<jobId>/annotations'), and fix the cause with a test. Seed the cache first ('python3 scripts/worktree-cache.py seed "$PWD"'; cold is acceptable) and copy testdata/natural-earth from ${MAIN} if absent; 'df -h .' first (the worktrees volume) and stop with 'blocked: disk' under ${DISK_FLOOR} GB. Gates from engine/: cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; cargo nextest run --workspace --retries 1; schemas and capabilities --check; and from the root 'make bindings && make app' (BUILD SUCCEEDED) and 'make app-test' if app/ or carto-ffi changed on either side. Then 'git push --force-with-lease origin HEAD:<branch>', post a PR comment naming the conflicts/cause and what you did, and 'gh pr edit ${p.pr} --repo ${REPO} --remove-label ci-failed' (leave approved). Finally 'cd ${MAIN} && git worktree remove --force ${WORKTREES}/repair-${p.issue}'. Return the new head SHA and the gate results, or 'blocked: <reason>'.`, { label: `repair:#${p.issue}`, phase: 'Slices', model: 'opus' })
-    if (f) { f.repairing = true; f.repair = repair } else inFlight.set(p.issue, { slice, promise: repair.then(r => ({ slice, result: { approved: true, pr: p.pr, repaired: String(r).slice(0, 200) } })), buildsApp: slice.buildsApp, settled: false, external: false, repairing: true })
-    repair.then(() => { const g = inFlight.get(p.issue); if (g) g.repairing = false })
-  }
-  for (const [n, f] of [...inFlight]) {
-    if (f.external) {
-      f.ticks = (f.ticks || 0) + 1
-      if (openPrIssues.has(n)) { f.awaitingMerge = true; continue }
-      if (f.ticks > (args.externalTicks || 3) && !f.awaitingMerge) { inFlight.delete(n); log(`#${n}: external loop left no PR after ${f.ticks} ticks; slot freed, will relaunch`) }
-      continue
-    }
-    if (!f.settled) continue
-    const r = f.external ? { slice: f.slice, result: null } : await f.promise
-    results.push(r); inFlight.delete(n)
-    log(`#${n} finished its loop (${r.error ? 'error: ' + r.error.slice(0, 120) : (r.result && r.result.approved ? 'approved, awaiting merge' : 'not approved or external')}); slot freed`)
-  }
-  // 3. launch ready slices into free slots, most blocking first, respecting the disk, load and
-  //    memory floors and the control file (slot counts and pause can change between ticks).
   if (state && state.control) {
     const c = state.control
     if (Number.isInteger(c.totalSlots) && c.totalSlots > 0 && c.totalSlots !== totalSlots) { log(`control: totalSlots ${totalSlots} -> ${c.totalSlots}`); totalSlots = c.totalSlots }
     if (Number.isInteger(c.appSlots) && c.appSlots > 0 && c.appSlots !== appSlots) { log(`control: appSlots ${appSlots} -> ${c.appSlots}`); appSlots = c.appSlots }
     if (typeof c.paused === 'boolean' && c.paused !== paused) { log(`control: paused ${paused} -> ${c.paused}`); paused = c.paused }
   }
-  const free = slots()
   const freeGb = state ? state.freeGb : 0
   // load5 and memFreePct are optional in the schema so a failed probe cannot lose the tick's
   // merge data; a missing value is treated as unknown and does not hold launches.
@@ -166,7 +147,65 @@ while (done.size < schedule.length) {
     : load5 !== null && load5 > LOAD_CEILING ? `load5 ${load5} is above the ${LOAD_CEILING} ceiling`
     : memFree !== null && memFree < MEM_FLOOR ? `free memory ${memFree}% is under the ${MEM_FLOOR}% floor`
     : null
-  if (hold) log(`${hold}; launching nothing this tick (in flight: ${inFlight.size}/${totalSlots})`)
+  // A PR the queue refused (conflict with main, or a red CI run) gets a repair child: rebase
+  // onto main, rerun the gates, push, clear the label. Never a second implementation. A repair
+  // builds, so it takes a slot and obeys the hold conditions; after MAX_REPAIRS attempts on one
+  // pull request it needs a human.
+  for (const p of (state ? state.inFlightPrs : [])) {
+    if (!['CI_FAILED', 'CONFLICT'].includes(p.state) || !byNumber.has(p.issue)) continue
+    const f = inFlight.get(p.issue)
+    if (f && f.repairing) continue
+    // A loop that is still running rebases in its own fix round; only a finished loop's pull
+    // request needs a repair, and a conflicting one only once it is approved (the queue
+    // labels ci-failed only approved pull requests, so CI_FAILED implies approved).
+    if (f && !f.external && !f.settled) continue
+    if (p.state === 'CONFLICT' && p.approved !== true) { log(`#${p.issue}: PR #${p.pr} conflicts with main but is not approved; its review round will rebase it`); continue }
+    const attempts = (f && f.repairs) || 0
+    if (attempts >= MAX_REPAIRS) { if (!(f && f.gaveUp)) { log(`#${p.issue}: PR #${p.pr} is still ${p.state} after ${attempts} repairs; needs a human`); if (f) f.gaveUp = true } continue }
+    if (hold) { log(`#${p.issue}: PR #${p.pr} is ${p.state}; repair waits (${hold})`); continue }
+    if (slots().total <= 0 || slots().app <= 0) { log(`#${p.issue}: PR #${p.pr} is ${p.state}; repair waits for a free slot`); continue }
+    const slice = byNumber.get(p.issue)
+    log(`#${p.issue}: PR #${p.pr} is ${p.state}; launching repair ${attempts + 1} of ${MAX_REPAIRS} (rebase, gates, push, clear label)`)
+    const repair = agent(`Repair pull request #${p.pr} (issue #${p.issue} "${slice.title}") of ${REPO}, which the merge queue labelled ci-failed (${p.state === 'CONFLICT' ? 'it does not merge cleanly into main' : 'its CI run failed'}). Work in a temporary worktree: 'cd ${MAIN} && git fetch origin && git worktree add -B repair-${p.issue} ${WORKTREES}/repair-${p.issue} origin/$(gh pr view ${p.pr} --repo ${REPO} --json headRefName -q .headRefName) && cd ${WORKTREES}/repair-${p.issue}'. Never touch the main checkout except to read. 'git rebase origin/main', resolving conflicts by keeping both sides whole and regenerating schemas/*.json with 'cargo run -p carto-core --example schemas' and 'cargo run -p carto-session --example capabilities' (never hand-merge them). If CI failed, read the run: 'gh run list --repo ${REPO} --branch <branch> --limit 3 --json databaseId,conclusion' then 'gh run view <id> --repo ${REPO} --json jobs' and the ::error annotations ('gh api repos/${REPO}/check-runs/<jobId>/annotations'), and fix the cause with a test. Seed the cache first ('python3 scripts/worktree-cache.py seed "$PWD"'; cold is acceptable) and copy testdata/natural-earth from ${MAIN} if absent; 'df -h .' first (the worktrees volume) and stop with 'blocked: disk' under ${DISK_FLOOR} GB. Gates from engine/: cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; cargo nextest run --workspace --retries 1; schemas and capabilities --check; and from the root 'make bindings && make app' (BUILD SUCCEEDED) and 'make app-test' if app/ or carto-ffi changed on either side. Then 'git push --force-with-lease origin HEAD:<branch>', post a PR comment naming the conflicts/cause and what you did, and 'gh pr edit ${p.pr} --repo ${REPO} --remove-label ci-failed' (leave approved). Finally 'cd ${MAIN} && git worktree remove --force ${WORKTREES}/repair-${p.issue}'. Return the new head SHA and the gate results, or 'blocked: <reason>'.`, { label: `repair:#${p.issue}`, phase: 'Slices', model: 'opus' })
+    // A repair of a pull request this run did not launch is parked as awaiting merge: the slice
+    // cannot be relaunched, and the merge releases it.
+    const entry = f || { slice, promise: Promise.resolve({ slice, result: { approved: true, pr: p.pr, repaired: 'repair of a pull request this run did not launch' } }), buildsApp: slice.buildsApp, settled: true, external: false, awaitingMerge: true, reported: true }
+    entry.repairing = true; entry.repairs = attempts + 1
+    entry.buildsApp = true   // every repair runs make app
+    if (!f) inFlight.set(p.issue, entry)
+    const clear = (r) => { entry.repairing = false; log(`#${p.issue}: repair ${entry.repairs} finished: ${String(r && r.message || r).slice(0, 160)}`) }
+    repair.then(clear, clear)
+  }
+  // Park and release decisions need a successful probe: a failed one reports no open pull
+  // requests, and acting on that would release every parked slice and relaunch it.
+  for (const [n, f] of state ? [...inFlight] : []) {
+    if (f.external) {
+      f.ticks = (f.ticks || 0) + 1
+      if (openPrIssues.has(n)) { f.awaitingMerge = true; continue }
+      if (f.ticks > (args.externalTicks || 3) && !f.awaitingMerge) { inFlight.delete(n); log(`#${n}: external loop left no PR after ${f.ticks} ticks; slot freed, will relaunch`) }
+      continue
+    }
+    if (!f.settled) continue
+    // A finished loop whose pull request is still open stays in flight, parked as awaiting
+    // merge: it holds no slot, the slice cannot be relaunched, and the merge (step 1) releases
+    // it. A pull request absent for two consecutive successful ticks (closed without merging)
+    // frees the slice to relaunch; one absent tick may be a partial probe.
+    if (f.awaitingMerge) {
+      f.absent = openPrIssues.has(n) ? 0 : (f.absent || 0) + 1
+      if (f.absent >= 2 && !f.repairing) { inFlight.delete(n); log(`#${n}: its pull request has been gone for ${f.absent} ticks and the issue is not merged; will relaunch`) }
+      continue
+    }
+    const r = await f.promise
+    if (!f.reported) { results.push(r); f.reported = true }
+    const outcome = r.error ? 'error: ' + r.error.slice(0, 120) : (r.result && r.result.approved ? 'approved' : 'NOT approved')
+    if (openPrIssues.has(n)) { f.awaitingMerge = true; f.absent = 0; log(`#${n} finished its loop (${outcome}); PR open, parked until it merges${outcome.startsWith('NOT') ? ' (needs a human: not approved)' : ''}`); continue }
+    inFlight.delete(n)
+    log(`#${n} finished its loop (${outcome}) with no open pull request; slot freed, will relaunch`)
+  }
+  // 3. launch ready slices into free slots, most blocking first, respecting the disk, load and
+  //    memory floors and the control file (slot counts and pause can change between ticks).
+  const free = slots()
+  if (hold) log(`${hold}; launching nothing this tick (building: ${building().length}/${totalSlots}, parked: ${inFlight.size - active().length})`)
   else {
     const candidates = schedule.filter(ready).sort((a, b) => blocks(b.number) - blocks(a.number) || a.round - b.round || a.number - b.number)
     let total = Math.min(free.total, MAX_LAUNCHES), app = free.app
@@ -175,16 +214,16 @@ while (done.size < schedule.length) {
       if (s.buildsApp && app <= 0) continue
       await launch(s); total--; if (s.buildsApp) app--
     }
-    log(`tick ${tick}: in flight ${inFlight.size}/${totalSlots} (app ${[...inFlight.values()].filter(f => f.buildsApp).length}/${appSlots}); disk ${freeGb} GB, load5 ${load5 ?? '?'}, mem free ${memFree ?? '?'}%; ready ${schedule.filter(ready).length}`)
+    log(`tick ${tick}: building ${building().length}/${totalSlots} (app ${building().filter(f => f.buildsApp).length}/${appSlots}), parked ${inFlight.size - active().length}; disk ${freeGb} GB, load5 ${load5 ?? '?'}, mem free ${memFree ?? '?'}%; ready ${schedule.filter(ready).length}`)
   }
   if (done.size >= schedule.length) break
-  if (inFlight.size === 0 && schedule.filter(ready).length === 0 && !paused) {
+  if (active().length === 0 && schedule.filter(ready).length === 0 && !paused) {
     const blocked = schedule.filter(s => !done.has(s.number)).map(s => `#${s.number} waits for ${s.deps.filter(d => !done.has(d)).map(d => '#' + d).join(',')}`)
     log(`nothing in flight and nothing ready; waiting on merges or human steps: ${blocked.slice(0, 6).join('; ')}`)
   }
   // 4. wait for the poll interval, or for any child to finish, whichever comes first.
   //    The sleep is a real wall-clock wait; a child finishing early cuts it short.
-  const children = [...inFlight.values()].filter(f => !f.external).map(f => f.promise)
+  const children = active().filter(f => !f.external && !f.settled).map(f => f.promise)
   const sleep = agent(`Wait ${POLL_MIN} minutes for CI and the merge queue: run exactly 'sleep ${POLL_MIN * 60}' and then return the single word 'woke'.`, { label: `wait:tick-${tick}`, phase: 'Schedule', model: 'haiku' })
   await Promise.race([...children, sleep])
   if (tick > (args.maxTicks || 400)) { log('tick limit reached; stopping the scheduler (resume to continue)'); break }
