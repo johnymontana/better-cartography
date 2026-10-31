@@ -1102,3 +1102,43 @@ fn the_refuse_policy_refuses_substitutions_and_missing_glyphs() {
     assert_eq!(issue.code(), "missing_glyphs");
     assert!(check_with(&dl, FontPolicy::Embed).is_ok());
 }
+
+/// #862: a map frame's label is refused with its frame and layer, and a
+/// remedy for a label (its layer's label style), not for artwork text.
+#[test]
+fn the_refuse_policy_names_a_map_label_with_its_frame_and_layer() {
+    let mut label = TextItem::new("Larkspur Range", [10.0, 40.0], 12.0, Color::BLACK);
+    label.font.family = Some("Aventa Next".into());
+    let mut layer = Group::named("Roads");
+    layer.id = Some("roads-labels".into());
+    layer.push(Item::Text(label.clone()));
+    let mut labels = Group::named("labels");
+    labels.push(Item::Group(layer));
+    let mut map = Group::named("map");
+    map.push(Item::Group(labels));
+    let mut frame = Group::named("Main map");
+    frame.push(Item::Group(map));
+    let Err(PdfError::FontPolicy(issue)) =
+        check_with(&list(vec![Item::Group(frame)]), FontPolicy::Refuse)
+    else {
+        panic!("a substituted label is written");
+    };
+    assert_eq!(issue.code(), "font_substituted");
+    let message = issue.message();
+    assert!(
+        message.starts_with(
+            "map labels of layer “roads” in map frame “Main map” ask for the font “Aventa Next”"
+        ),
+        "{message}"
+    );
+    assert!(message.contains("layer.style.set_patch"), "{message}");
+    assert!(!message.contains("art.text.set_family"), "{message}");
+    // The same text as artwork: the artwork remedy.
+    let Err(PdfError::FontPolicy(issue)) =
+        check_with(&list(vec![Item::Text(label)]), FontPolicy::Refuse)
+    else {
+        panic!("a substituted text is written");
+    };
+    assert_eq!(issue.map_text, None);
+    assert!(issue.message().contains("art.text.set_family"));
+}

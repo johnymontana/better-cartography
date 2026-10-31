@@ -20,7 +20,15 @@
 //!   the text hidden and kept, as one undo step ("Outline text"). The path
 //!   has the text's transform and fill, so it draws what the text drew,
 //!   without a font; a text inside a group (#855) is outlined in that
-//!   group. One compound path per text, not a group of glyph paths.
+//!   group. One compound path per text, not a group of glyph paths. A
+//!   text with glyphs in a face that has no outlines (colour emoji) is
+//!   refused: its outline would leave them out.
+//!
+//! The report lists artwork text only. A map frame's labels ask for their
+//! font through their layer's label style (`font.family`), which
+//! `art.text.set_family` does not change; a PDF exported with the `refuse`
+//! font policy names a label's frame and layer and points at the layer's
+//! style instead (`carto_render::font_report::MapText`).
 
 use carto_core::art::group::{all_nodes, visible_nodes};
 use carto_core::art::path::MAX_PATH_NODES;
@@ -99,8 +107,9 @@ pub struct FontReport {
     /// Fonts left out to keep the report within [`MAX_REPORT_BYTES`]:
     /// the last ones, those set best.
     pub truncated_fonts: usize,
-    /// How many text nodes were read: the visible, filled text of every
-    /// page (hidden text draws nothing and needs no font).
+    /// How many text nodes were read: the visible, filled artwork text of
+    /// every page (hidden text draws nothing and needs no font; map
+    /// frames' labels are not listed).
     pub text_count: usize,
 }
 
@@ -416,8 +425,9 @@ impl Session {
     /// the text, all as one undo step ("Outline text"); see the module
     /// documentation. A repeated id counts once. Nothing changes when any
     /// id is missing, locked, hidden, not text, draws nothing (no fill, no
-    /// glyph with an outline) or outlines to more than `MAX_PATH_NODES`
-    /// nodes; an empty list changes nothing.
+    /// glyph with an outline), draws a glyph of a face without outlines
+    /// (colour emoji, which the outline would leave out) or outlines to
+    /// more than `MAX_PATH_NODES` nodes; an empty list changes nothing.
     pub fn outline_text(&mut self, art_ids: &[&str]) -> Result<TextOutlines, SessionError> {
         let mut planned: Vec<(ArtId, ArtNode)> = Vec::new();
         for art_id in art_ids {
@@ -456,6 +466,30 @@ impl Session {
             // out along its path through it.
             let placed = self.at_page(node.id, node);
             let items = self.page_items_of(node.id);
+            // A colour (emoji) or bitmap face has no outlines: outlining
+            // would leave its glyphs out and hide them with the text.
+            if let Some(fonts) = node_fonts(&placed, items)
+                && let Some(face) = (fonts.faces.iter())
+                    .find(|f| f.glyphs > 0 && f.embeddable == Embeddability::NoOutlines)
+            {
+                let partly = if (fonts.faces.iter())
+                    .any(|f| f.glyphs > 0 && f.embeddable != Embeddability::NoOutlines)
+                {
+                    " partly"
+                } else {
+                    ""
+                };
+                return Err(problem(
+                    "/art_ids",
+                    "range",
+                    format!(
+                        "text “{}” is set{partly} in “{}”, whose glyphs are colour images with \
+                         no outlines, which outlining would leave out; remove those characters \
+                         ({}) or set the text in another font",
+                        node.name, face.family, face.characters
+                    ),
+                ));
+            }
             // `None` only for another kind, which is refused above.
             let subpaths =
                 carto_render::text_outline::text_outline(&placed, items).unwrap_or_default();

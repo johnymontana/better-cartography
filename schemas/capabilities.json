@@ -2291,7 +2291,7 @@
       "version": 1,
       "domain": "art",
       "kind": "inspect",
-      "summary": "The fonts of the document's drawn text (visible, filled text on every page), one entry per requested font (family, weight, italic), worst first: its status (substituted: the family is not installed and the text is set in another; missing_glyphs: characters no installed font has, which print as placeholder boxes; fallback: the family is installed and characters it lacks are set in another installed face, which is not a substitution; ok), the faces its glyphs are set in (family, PostScript name, role, the characters each sets, whether a PDF can embed it), the text nodes using it and the missing characters. Lists are capped (16 nodes, 8 faces a font, fonts past about 7 KB of JSON) and say how many were left out.",
+      "summary": "The fonts of the document's drawn artwork text (visible, filled text on every page; map frames' labels, whose font is their layer's label style, are not listed), one entry per requested font (family, weight, italic), worst first: its status (substituted: the family is not installed and the text is set in another; missing_glyphs: characters no installed font has, which print as placeholder boxes; fallback: the family is installed and characters it lacks are set in another installed face, which is not a substitution; ok), the faces its glyphs are set in (family, PostScript name, role, the characters each sets, whether a PDF can embed it), the text nodes using it and the missing characters. Lists are capped (16 nodes, 8 faces a font, fonts past about 7 KB of JSON) and say how many were left out.",
       "arguments": [],
       "result": {
         "type": "json",
@@ -3956,7 +3956,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Outline text: each text becomes one compound path of its glyph outlines (non-zero fill rule, what it draws: an area text's overset lines and a path text's glyphs off its path are left out) with its transform and fill, placed directly above it, and the text is hidden and kept, all as one undo step. One compound path per text, not a group of glyph paths (art.tree.group groups outlines); a text inside a group is outlined in that group. Refused, changing nothing, for a node that is not text, a locked or hidden text, a text with no fill or no glyph with an outline, and a text of more than 100000 path nodes.",
+      "summary": "Outline text: each text becomes one compound path of its glyph outlines (non-zero fill rule, what it draws: an area text's overset lines and a path text's glyphs off its path are left out) with its transform and fill, placed directly above it, and the text is hidden and kept, all as one undo step. One compound path per text, not a group of glyph paths (art.tree.group groups outlines); a text inside a group is outlined in that group. Refused, changing nothing, for a node that is not text, a locked or hidden text, a text with no fill or no glyph with an outline, a text with glyphs in a face without outlines (colour emoji, which the outline would leave out), and a text of more than 100000 path nodes.",
       "arguments": [
         {
           "name": "art_ids",

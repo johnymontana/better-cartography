@@ -228,9 +228,19 @@ pub fn node_fonts(node: &ArtNode, items: &[ArtNode]) -> Option<TextFonts> {
 }
 
 /// What a PDF exported with [`crate::pdf::FontPolicy::Refuse`] refuses
-/// (#862): text not set as asked.
+/// (#862): text not set as asked, and where it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FontIssue {
+pub struct FontIssue {
+    pub problem: FontProblem,
+    /// `Some` when the text is a map frame's (its labels), whose font is
+    /// the layer's label style, not an artwork text's font: the remedy
+    /// differs.
+    pub map_text: Option<MapText>,
+}
+
+/// How a text is not set as asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FontProblem {
     /// A requested family is not installed; the text would be set in
     /// `resolved` instead.
     Substituted {
@@ -245,66 +255,125 @@ pub enum FontIssue {
     },
 }
 
+/// Text drawn in a map frame: the frame's name and the labelled layer's id,
+/// each when the display list says it (`page::frame` names the frame's
+/// group, `labels` gives each layer's labels the id `"<layer id>-labels"`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MapText {
+    pub frame: Option<String>,
+    pub layer_id: Option<String>,
+}
+
+impl MapText {
+    /// "map labels of layer “roads” in map frame “Main map”".
+    fn describe(&self) -> String {
+        let mut s = String::from("map labels");
+        if let Some(layer) = &self.layer_id {
+            s.push_str(&format!(" of layer “{layer}”"));
+        }
+        if let Some(frame) = &self.frame {
+            s.push_str(&format!(" in map frame “{frame}”"));
+        }
+        s
+    }
+}
+
 impl FontIssue {
-    /// The text's first issue: its substitution, then its missing glyphs.
+    /// An artwork text's first issue: its substitution, then its missing
+    /// glyphs.
     pub fn of(fonts: &TextFonts) -> Option<FontIssue> {
-        if fonts.substituted {
-            return Some(FontIssue::Substituted {
+        let problem = if fonts.substituted {
+            FontProblem::Substituted {
                 requested: fonts.requested_family.clone().unwrap_or_default(),
                 resolved: fonts.resolved_family.clone(),
-            });
-        }
-        (fonts.missing_glyphs > 0).then(|| FontIssue::MissingGlyphs {
-            family: fonts.requested_family.clone(),
-            count: fonts.missing_glyphs,
-            characters: fonts.missing_characters.clone(),
+            }
+        } else if fonts.missing_glyphs > 0 {
+            FontProblem::MissingGlyphs {
+                family: fonts.requested_family.clone(),
+                count: fonts.missing_glyphs,
+                characters: fonts.missing_characters.clone(),
+            }
+        } else {
+            return None;
+        };
+        Some(FontIssue {
+            problem,
+            map_text: None,
         })
     }
 
     /// The validation code: `font_substituted` or `missing_glyphs`.
     pub fn code(&self) -> &'static str {
-        match self {
-            FontIssue::Substituted { .. } => "font_substituted",
-            FontIssue::MissingGlyphs { .. } => "missing_glyphs",
+        match self.problem {
+            FontProblem::Substituted { .. } => "font_substituted",
+            FontProblem::MissingGlyphs { .. } => "missing_glyphs",
         }
     }
 
-    /// In words, with the remedy.
+    /// In words, with the remedy: an artwork text's font is replaced with
+    /// `art.text.set_family`; a map label's is its layer's label style.
     pub fn message(&self) -> String {
-        match self {
-            FontIssue::Substituted {
-                requested,
-                resolved,
-            } => {
+        match (&self.problem, &self.map_text) {
+            (
+                FontProblem::Substituted {
+                    requested,
+                    resolved,
+                },
+                map,
+            ) => {
                 let instead = match resolved {
                     Some(family) => format!("it would be set in “{family}” instead"),
                     None => "no installed face can set it".into(),
                 };
-                format!(
-                    "the font “{requested}” is not installed and the export refuses \
-                     substitutions: {instead}; install it, replace it (art.text.set_family, \
-                     carto fonts replace) or export with --fonts embed"
-                )
+                match map {
+                    None => format!(
+                        "the font “{requested}” is not installed and the export refuses \
+                         substitutions: {instead}; install it, replace it (art.text.set_family, \
+                         carto fonts replace) or export with --fonts embed"
+                    ),
+                    Some(map) => format!(
+                        "{} ask for the font “{requested}”, which is not installed, and the \
+                         export refuses substitutions: {instead}; install it, change the layer's \
+                         label font (layer.style.set_patch, carto style set --json) or export \
+                         with --fonts embed",
+                        map.describe()
+                    ),
+                }
             }
-            FontIssue::MissingGlyphs {
-                family,
-                count,
-                characters,
-            } => {
-                let font = match family {
-                    Some(family) => format!("text in “{family}”"),
-                    None => "text".into(),
-                };
+            (
+                FontProblem::MissingGlyphs {
+                    family,
+                    count,
+                    characters,
+                },
+                map,
+            ) => {
                 // Code points: the characters themselves may show nothing.
                 let characters: Vec<String> = (characters.chars())
                     .map(|c| format!("U+{:04X}", u32::from(c)))
                     .collect();
                 let characters = characters.join(" ");
-                format!(
-                    "{font} has {count} character(s) no installed font can draw ({characters}), \
-                     which would print as placeholder boxes; remove them or choose a font that \
-                     has them"
-                )
+                match map {
+                    None => {
+                        let font = match family {
+                            Some(family) => format!("text in “{family}”"),
+                            None => "text".into(),
+                        };
+                        format!(
+                            "{font} has {count} character(s) no installed font can draw \
+                             ({characters}), which would print as placeholder boxes; remove \
+                             them or choose a font that has them"
+                        )
+                    }
+                    Some(map) => format!(
+                        "{} have {count} character(s) no installed font can draw \
+                         ({characters}), which would print as placeholder boxes; reword those \
+                         labels (label.override.set, carto label set --text) or give the layer \
+                         a label font that has them (layer.style.set_patch, carto style set \
+                         --json)",
+                        map.describe()
+                    ),
+                }
             }
         }
     }

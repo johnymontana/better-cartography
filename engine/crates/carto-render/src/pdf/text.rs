@@ -199,18 +199,44 @@ pub(super) fn font_refusal(
 
 /// The first text, depth first, that is not set as asked: a substituted
 /// family or a character no installed font has (`FontPolicy::Refuse`,
-/// #862).
+/// #862). Text in a map frame's `"map"` group (its labels) says so, with
+/// the frame's name and the labelled layer's id, since its font is the
+/// layer's label style ([`crate::font_report::MapText`]).
 pub(super) fn font_issue(g: &Group) -> Option<crate::font_report::FontIssue> {
-    let mut stack = vec![g];
-    while let Some(group) = stack.pop() {
+    use crate::font_report::{FontIssue, MapText};
+    let mut stack: Vec<(&Group, Option<MapText>)> = vec![(g, None)];
+    while let Some((group, map)) = stack.pop() {
         let mut children = Vec::new();
         for item in &group.items {
             match item {
-                Item::Group(child) => children.push(child),
+                Item::Group(child) => {
+                    let child_map = match &map {
+                        // A labelled layer's labels: `"<layer id>-labels"`.
+                        Some(map) => Some(
+                            match (child.id.as_deref()).and_then(|id| id.strip_suffix("-labels")) {
+                                Some(layer) => MapText {
+                                    layer_id: Some(layer.to_string()),
+                                    ..map.clone()
+                                },
+                                None => map.clone(),
+                            },
+                        ),
+                        // A map frame's group holds its `"map"` group.
+                        None if child.name.as_deref() == Some("map") => Some(MapText {
+                            frame: group.name.clone(),
+                            layer_id: None,
+                        }),
+                        None => None,
+                    };
+                    children.push((child, child_map));
+                }
                 Item::Text(t) => {
                     let fonts = crate::font_report::item_fonts(t);
-                    if let Some(issue) = crate::font_report::FontIssue::of(&fonts) {
-                        return Some(issue);
+                    if let Some(issue) = FontIssue::of(&fonts) {
+                        return Some(FontIssue {
+                            map_text: map,
+                            ..issue
+                        });
                     }
                 }
                 Item::Path(_) | Item::Image(_) => {}

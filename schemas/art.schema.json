@@ -3574,7 +3574,7 @@
           "minimum": 0
         },
         "text_count": {
-          "description": "How many text nodes were read: the visible, filled text of every\npage (hidden text draws nothing and needs no font).",
+          "description": "How many text nodes were read: the visible, filled artwork text of\nevery page (hidden text draws nothing and needs no font; map\nframes' labels are not listed).",
           "type": "integer",
           "format": "uint",
           "minimum": 0

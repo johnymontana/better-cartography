@@ -230,7 +230,7 @@ pub enum PdfError {
     Font(FontRefusal),
     /// Text [`FontPolicy::Refuse`] refuses (#862).
     #[error("{}", .0.message())]
-    FontPolicy(crate::font_report::FontIssue),
+    FontPolicy(Box<crate::font_report::FontIssue>),
     #[error("a PDF page needs a finite, positive size, not {0:?}")]
     Page([f64; 2]),
     #[error("a PDF needs at least one page")]
@@ -290,7 +290,7 @@ pub fn check_with(dl: &DisplayList, fonts: FontPolicy) -> Result<(), PdfError> {
     if fonts == FontPolicy::Refuse
         && let Some(issue) = text::font_issue(&dl.root)
     {
-        return Err(PdfError::FontPolicy(issue));
+        return Err(PdfError::FontPolicy(Box::new(issue)));
     }
     Ok(())
 }

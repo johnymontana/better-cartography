@@ -525,3 +525,56 @@ fn text_in_a_group_is_reported_replaced_and_outlined_in_its_group() {
         Err(SessionError::Locked(_))
     ));
 }
+
+/// A text with an emoji is refused: its colour glyphs have no outlines, so
+/// the outline would leave them out while the text is hidden.
+#[test]
+fn outlining_refuses_text_with_colour_glyphs_without_a_change() {
+    let test = "outlining_refuses_text_with_colour_glyphs_without_a_change";
+    let Some((mut s, _)) = fixture(test) else {
+        return;
+    };
+    s.set_art(
+        FALLBACK,
+        carto_core::command::ArtPatch {
+            content: Some("Summit \u{1F600}".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let node = s.art_get(FALLBACK).unwrap().node;
+    let fonts = carto_render::font_report::node_fonts(&node, &[]).unwrap();
+    let Some(emoji) =
+        (fonts.faces.iter()).find(|f| f.glyphs > 0 && f.embeddable == Embeddability::NoOutlines)
+    else {
+        eprintln!("skipped {test}: no colour emoji face is installed");
+        return;
+    };
+    let before = content(&s);
+    let revision = s.revision();
+    let Err(SessionError::Validation(problems)) = s.outline_text(&[FALLBACK]) else {
+        panic!("the emoji is outlined to nothing");
+    };
+    assert_eq!(
+        (problems[0].path.as_str(), problems[0].code.as_str()),
+        ("/art_ids", "range")
+    );
+    let message = &problems[0].message;
+    assert!(
+        message.contains(&format!("is set partly in “{}”", emoji.family)),
+        "{message}"
+    );
+    assert!(message.contains("no outlines"), "{message}");
+    assert_eq!(s.revision(), revision);
+    assert_eq!(content(&s), before);
+    // Without the emoji it outlines.
+    s.set_art(
+        FALLBACK,
+        carto_core::command::ArtPatch {
+            content: Some("Summit".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(s.outline_text(&[FALLBACK]).unwrap().outlined.len(), 1);
+}
