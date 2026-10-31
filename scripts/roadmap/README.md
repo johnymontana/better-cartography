@@ -126,8 +126,10 @@ pull request is still open stays in flight *parked*: it holds no slot, the slice
 relaunched, and the merge releases it; a pull request closed without merging frees the slice.
 A repair runs for a refused pull request whose loop is not running in this scheduler (a
 finished, external or never-launched loop), for a conflicting one only once it is approved; a
-running loop rebases in its own fix round. A repair builds, so it takes a slot and obeys the
-disk, load and memory holds; after `maxRepairs` (default 2) attempts on one pull request the
-scheduler logs that it needs a human. Park and release decisions are skipped on a tick whose
+running loop rebases in its own fix round. A repair unblocks the merge stage, the serial part
+of the pipeline, so it waits for neither an implementer slot nor the load ceiling (eight
+implementers keep load above it for hours); it obeys the disk and memory floors and the pause,
+and at most `maxConcurrentRepairs` (default 1) repairs build at once, over the slot count. After
+`maxRepairs` (default 2) attempts on one pull request the scheduler logs that it needs a human. Park and release decisions are skipped on a tick whose
 state probe failed, and a parked slice is released only after its pull request has been absent
 for two consecutive successful ticks.
