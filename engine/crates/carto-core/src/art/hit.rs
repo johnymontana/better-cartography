@@ -325,7 +325,10 @@ fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
             subpaths,
             fill_rule,
         } => path_contains(subpaths, *fill_rule, t, p),
-        ArtKind::Text { .. } | ArtKind::Frame { .. } | ArtKind::Group { .. } => false,
+        ArtKind::Text { .. }
+        | ArtKind::Frame { .. }
+        | ArtKind::Group { .. }
+        | ArtKind::Image { .. } => false,
     }
 }
 
@@ -335,7 +338,10 @@ fn outline_of(node: &ArtNode) -> Vec<Segment> {
     match &node.kind {
         ArtKind::Rect { w, h, corner } => rect_outline(*w, *h, corner.min(w.min(*h) / 2.0)),
         ArtKind::Path { subpaths, .. } => subpaths.iter().flat_map(Subpath::segments).collect(),
-        ArtKind::Text { .. } | ArtKind::Frame { .. } | ArtKind::Group { .. } => Vec::new(),
+        ArtKind::Text { .. }
+        | ArtKind::Frame { .. }
+        | ArtKind::Group { .. }
+        | ArtKind::Image { .. } => Vec::new(),
     }
 }
 
