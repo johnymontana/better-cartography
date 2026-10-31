@@ -134,7 +134,7 @@ while (done.size < schedule.length) {
       // The merged slice's worktree is only disk now. scripts/merge-queue.sh tries to remove it but
       // runs from launchd, which macOS keeps off the removable volume the worktrees live on; an
       // agent of this session has access.
-      agent(`Remove the merged git worktree of issue #${n} of ${REPO}, and nothing else. Run exactly: 'cd ${MAIN} && for w in ${WORKTREES}/issue-${n}-*; do [ -d "$w" ] || continue; b=$(basename "$w"); if pgrep -qf "$b"; then echo "busy $b"; continue; fi; git worktree remove --force "$w" && git branch -D "$b"; echo "removed $b"; done; git worktree prune'. Return its output.`, { label: `cleanup:#${n}`, phase: 'Schedule', model: 'haiku' }).then(r => log(`cleanup #${n}: ${String(r).slice(0, 120)}`), e => log(`cleanup #${n} failed: ${String(e).slice(0, 120)}`))
+      agent(`Remove the merged git worktree of issue #${n} of ${REPO}, and nothing else. Run exactly: bash -c 'cd ${MAIN} && for w in ${WORKTREES}/issue-${n}-*; do [ -d "$w" ] || continue; b=$(basename "$w"); if pgrep -qf "$b"; then echo "busy $b"; continue; fi; git worktree remove --force "$w" && git branch -D "$b" && echo "removed $b"; done; git worktree prune; echo done'. Return its output.`, { label: `cleanup:#${n}`, phase: 'Schedule', model: 'haiku' }).then(r => log(`cleanup #${n}: ${String(r).slice(0, 120)}`), e => log(`cleanup #${n} failed: ${String(e).slice(0, 120)}`))
     }
     for (const p of state.inFlightPrs) if (byNumber.has(p.issue)) byNumber.get(p.issue).pr = p.pr
   }

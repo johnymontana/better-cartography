@@ -138,6 +138,7 @@ Every builder shares the Mac with the CI runners: `worktree-cache.py seed` write
 implementer, fix and repair prompts run builds under `nice -n 10`, so CI builds win the CPU.
 When a slice merges, the scheduler removes its worktree with a small agent: `scripts/merge-queue.sh`
 also tries, but it runs from launchd, which macOS keeps off the removable volume the worktrees
-live on, so its attempt fails and is logged. Park and release decisions are skipped on a tick whose
+live on, so its attempt fails and is logged (it checks registration with `git worktree list`,
+since a directory test is false there too). Park and release decisions are skipped on a tick whose
 state probe failed, and a parked slice is released only after its pull request has been absent
 for two consecutive successful ticks.
