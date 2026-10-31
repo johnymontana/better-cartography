@@ -11886,6 +11886,10 @@ pub use page_export::{
     MAX_PAGE_EXPORT_DPI, MAX_PAGE_EXPORT_SIDE_PX, PageExport, PageExportFormat, PageExportJob,
     PageExportOptions,
 };
+// Several pages into one PDF (#863).
+pub use page_export::{
+    ExportedPage, PAGE_TERRAIN_DPI, PagesExport, PagesExportJob, PagesExportOptions,
+};
 // The Layout canvas draws a page's display list (#843).
 mod page_canvas;
 pub use page_canvas::{MAX_PAGE_CANVAS_ZOOM, PageScene};

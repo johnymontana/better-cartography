@@ -236,3 +236,131 @@ fn export_page_run_refuses_a_missing_page_and_bad_arguments() {
     assert!(!path.exists());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+/// The A4 page of [`session`] and an A5 landscape page after it: (session,
+/// [A4 id, A5 id]).
+fn two_pages() -> (Session, [String; 2]) {
+    let (mut s, a4) = session();
+    let a5 = s
+        .add_page(PageSpec {
+            name: Some("Back".into()),
+            size_pt: PageSize::A5.size_pt(true),
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    (s, [a4, a5])
+}
+
+/// `export.pages.run` (#863): through `invoke` it writes the bytes
+/// `Session::export_pages` writes, as one `export.pages.run` job staged
+/// for approval as a file overwrite; every page when `page_ids` is absent,
+/// those listed in their order otherwise; and it reads every argument.
+#[test]
+fn export_pages_run_matches_session_and_reads_every_argument() {
+    let (mut s, [a4, a5]) = two_pages();
+    let dir = tempfile::tempdir().unwrap();
+    let invoked = dir.path().join("invoked.pdf");
+    let args = json!({"path": invoked.to_str().unwrap(), "include_bleed": true});
+    let staged = s.invoke(InvokeRequest::new("export.pages.run", args.clone()));
+    assert!(
+        matches!(&staged, Outcome::NeedsApproval { .. }),
+        "{}",
+        staged.to_json()
+    );
+    assert!(!invoked.exists());
+    let result = successful(invoke_approved(
+        &mut s,
+        InvokeRequest::new("export.pages.run", args),
+    ));
+    assert_eq!(result["format"], json!("pdf"));
+    assert_eq!(result["include_bleed"], json!(true));
+    let ids: Vec<&str> = (result["pages"].as_array().unwrap().iter())
+        .map(|p| p["page_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [a4.as_str(), a5.as_str()]);
+    assert_eq!(result["pages"][1]["name"], json!("Back"));
+    let job = s.job_record(result["job_id"].as_str().unwrap()).unwrap();
+    assert_eq!(job.state, JobState::Completed);
+    assert_eq!(job.operation_id.as_deref(), Some("export.pages.run"));
+    // The bytes the direct call writes.
+    let direct = dir.path().join("direct.pdf");
+    assert!(matches!(
+        s.export_pages(
+            None,
+            &direct,
+            &crate::PagesExportOptions {
+                include_bleed: true
+            },
+            JobRequest::default(),
+            &mut |_| true
+        )
+        .unwrap(),
+        Started::New(_)
+    ));
+    assert_eq!(
+        std::fs::read(&invoked).unwrap(),
+        std::fs::read(&direct).unwrap()
+    );
+    // An export is no document edit.
+    assert_eq!(s.undo_label(), Some("Add page “Back”"));
+    let path = dir.path().join("every.pdf");
+    let args = json!({
+        "path": path.to_str().unwrap(),
+        "page_ids": [a5, a4],
+        "include_bleed": false,
+    });
+    assert_reads_every_argument(&mut s, "export.pages.run", args);
+    assert!(path.exists());
+}
+
+/// A page that does not exist is `missing_target` at its place in
+/// `page_ids`; an empty list or a page listed twice is `range` at
+/// `/page_ids`; a relative path or one that is not a PDF is refused at
+/// `/path`; nothing is written and no job registered.
+#[test]
+fn export_pages_run_refuses_missing_pages_and_bad_arguments() {
+    let (mut s, [a4, _]) = two_pages();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.pdf");
+    let call = |s: &mut Session, args: Value| {
+        invoke_approved(s, InvokeRequest::new("export.pages.run", args))
+    };
+    let problem = |outcome: Outcome| match outcome {
+        Outcome::ValidationError { errors } => (errors[0].path.clone(), errors[0].code.clone()),
+        other => panic!("{}", other.to_json()),
+    };
+    let jobs = s.jobs().list().len();
+    let missing = carto_core::art::PageId::new().to_string();
+    let p = path.to_str().unwrap();
+    assert_eq!(
+        problem(call(&mut s, json!({"path": p, "page_ids": [a4, missing]}))),
+        ("/page_ids/1".into(), "missing_target".into())
+    );
+    assert_eq!(
+        problem(call(&mut s, json!({"path": p, "page_ids": []}))),
+        ("/page_ids".into(), "range".into())
+    );
+    assert_eq!(
+        problem(call(&mut s, json!({"path": p, "page_ids": [a4, a4]}))),
+        ("/page_ids".into(), "range".into())
+    );
+    assert_eq!(
+        problem(call(&mut s, json!({"path": "relative.pdf"}))),
+        ("/path".into(), "destination".into())
+    );
+    let png = dir.path().join("p.png");
+    assert_eq!(
+        problem(call(&mut s, json!({"path": png.to_str().unwrap()}))),
+        ("/path".into(), "format".into())
+    );
+    assert_eq!(
+        s.jobs().list().len(),
+        jobs,
+        "a refused export registers no job"
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}

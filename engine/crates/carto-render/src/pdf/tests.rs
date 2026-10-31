@@ -310,7 +310,7 @@ fn the_same_list_writes_the_same_bytes() {
 }
 
 #[test]
-fn images_gradients_and_patterns_are_refused_naming_their_slice() {
+fn gradients_and_patterns_are_refused_naming_their_slice() {
     let refused = |dl: &DisplayList| {
         let found = unsupported(dl).expect("refused");
         let Err(PdfError::Unsupported(u)) =
@@ -321,13 +321,14 @@ fn images_gradients_and_patterns_are_refused_naming_their_slice() {
         assert_eq!(u, found);
         (u.kind, u.slice, u.message())
     };
+    // Images are written (#863): text and an image in a group are not
+    // refused.
     let image = Item::Image(ImageItem {
         width: 1,
         height: 1,
         rgba: std::sync::Arc::new(vec![0u8; 4]).into(),
         dest: [0.0, 0.0, 1.0, 1.0],
     });
-    // Text is written (#857); an image after it, in a group, is refused.
     let mut nested = Group::default();
     nested.push(Item::Text(TextItem::new(
         "A",
@@ -336,25 +337,7 @@ fn images_gradients_and_patterns_are_refused_naming_their_slice() {
         Color::BLACK,
     )));
     nested.push(image.clone());
-    assert_eq!(
-        refused(&list(vec![
-            filled(square(1.0), Color::BLACK),
-            Item::Group(nested)
-        ])),
-        (
-            UnsupportedKind::Image,
-            "#863",
-            "images in PDF arrive with #863".into()
-        )
-    );
-    assert_eq!(
-        refused(&list(vec![image])),
-        (
-            UnsupportedKind::Image,
-            "#863",
-            "images in PDF arrive with #863".into()
-        )
-    );
+    assert_eq!(unsupported(&list(vec![Item::Group(nested), image])), None);
     let gradient = Paint {
         color: Color::BLACK,
         gradient: Some(Gradient::linear_at_angle(

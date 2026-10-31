@@ -722,7 +722,7 @@ fn multilingual_text_and_a_substituted_font_export_truthfully() {
 
 /// Whether poppler (`pdftoppm`, `pdfinfo`) and `qpdf` are installed; a
 /// skip notice for `test` when they are not.
-fn pdf_tools(test: &str) -> bool {
+pub(super) fn pdf_tools(test: &str) -> bool {
     let runs = |tool: &str, arg: &str| std::process::Command::new(tool).arg(arg).output().is_ok();
     let found = runs("pdftoppm", "-v") && runs("pdfinfo", "-v") && runs("qpdf", "--version");
     if !found {
@@ -751,7 +751,7 @@ fn pdf_box(pdf: &Path, name: &str) -> String {
     line.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn qpdf_check(pdf: &Path) {
+pub(super) fn qpdf_check(pdf: &Path) {
     let out = std::process::Command::new("qpdf")
         .arg("--check")
         .arg(pdf)
@@ -1012,15 +1012,17 @@ fn a_page_with_text_exports_to_pdf_with_selectable_text_in_embedded_subset_fonts
     assert!(rows.iter().any(|r| r[0].ends_with("+Helvetica")), "{fonts}");
 }
 
-/// A page with an image (a raster layer in a map frame) still refuses
-/// PDF, naming #863, before any job or file; the same page exports as SVG.
+/// A page with an image (a raster layer in a map frame) exports to PDF
+/// (#863): the raster an image XObject, the frame's layer an optional
+/// content group named after the frame; through poppler as the PNG export
+/// draws it, where installed. The same page still exports as SVG.
 #[test]
-fn a_page_with_an_image_refuses_pdf_and_writes_nothing() {
+fn a_page_with_a_raster_layer_exports_to_pdf_with_its_image_and_layers() {
     let dir = tempfile::tempdir().unwrap();
     let raster = dir.path().join("rgb.tif");
     carto_data::raster::test_rasters::write_rgb(&raster);
     let mut s = Session::new("Image");
-    s.import_raster(&raster, None).unwrap();
+    s.import_raster(&raster, Some("Imagery")).unwrap();
     let id = s
         .add_page(PageSpec {
             name: None,
@@ -1035,7 +1037,7 @@ fn a_page_with_an_image_refuses_pdf_and_writes_nothing() {
     s.add_frame(
         &id,
         crate::FrameSpec {
-            name: None,
+            name: Some("Map".into()),
             at_pt: Some([20.0, 20.0]),
             size_pt: Some([200.0, 200.0]),
             center: Some([16.0, 16.0]),
@@ -1051,33 +1053,15 @@ fn a_page_with_an_image_refuses_pdf_and_writes_nothing() {
     .unwrap();
     let out = tempfile::tempdir().unwrap();
     let path = out.path().join("t.pdf");
-    let jobs = s.jobs().list().len();
-    let Err(SessionError::Validation(problems)) = s.export_page(
-        &id,
-        &path,
-        &png(PageExportFormat::Pdf, 150.0),
-        JobRequest::default(),
-        &mut |_| true,
-    ) else {
-        panic!("a page with an image exported as PDF");
-    };
-    assert_eq!(
-        problems,
-        [ValidationProblem {
-            path: "/format".into(),
-            code: "unsupported".into(),
-            message: "images in PDF arrive with #863".into(),
-        }]
-    );
-    assert!(matches!(
-        s.prepare_page_export(&id, &png(PageExportFormat::Pdf, 150.0)),
-        Err(SessionError::Validation(_))
-    ));
-    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
-    assert_eq!(
-        s.jobs().list().len(),
-        jobs,
-        "a refused export registers no job"
+    let done = export(&s, &id, &path, &png(PageExportFormat::Pdf, 150.0));
+    assert_eq!(done.format, PageExportFormat::Pdf);
+    let bytes = std::fs::read(&path).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("/Subtype /Image"), "the raster is an image");
+    assert_eq!(text.matches("/Type /OCG").count(), 1);
+    assert!(
+        text.contains("/Name (Map / Imagery)"),
+        "named after the frame"
     );
     export(
         &s,
@@ -1085,6 +1069,13 @@ fn a_page_with_an_image_refuses_pdf_and_writes_nothing() {
         &out.path().join("t.svg"),
         &png(PageExportFormat::Svg, 150.0),
     );
+    if pdf_tools("a_page_with_a_raster_layer_exports_to_pdf_with_its_image_and_layers") {
+        qpdf_check(&path);
+        // Through Cairo, which filters the upsampled raster as Skia does
+        // (0.004 DSSIM); Splash resamples it its own way, just over the
+        // bound (0.021).
+        assert_pdf_matches_png_with("pdftocairo", &s, &id, out.path(), "raster");
+    }
 }
 
 /// #851's fixture page `page.text-frames-a4` in a session, with only the

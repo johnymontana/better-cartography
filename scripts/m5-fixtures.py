@@ -187,6 +187,17 @@ FRAMES = [
      "center_lonlat": (0.0, 0.0), "scale_denominator": 300000000},
 ]
 
+# The two-page recipe (#863): the A2 poster, then an A4 page with one frame
+# over the committed 8 x 8 DEM of the catalog fixture pack (EPSG:3857, 250 m
+# cells, feet), centred on the DEM: (1114000, 6449000) in Web Mercator.
+CATALOG_MANIFEST = ROOT / "testdata" / "catalog-fixtures" / "manifest.json"
+CATALOG_DEM = "raster/dem-3857-ft.tif"
+CATALOG_DEM_SHA256 = "2aec49c6936979d649f8811949a25bbe57ac725810922ead74d5bf445e8e14aa"
+RELIEF_FRAME = {"name": "Relief map", "at_mm": (15, 15), "size_mm": (180, 180),
+                "center_lonlat": (10.007232265091469, 50.01572742723426),
+                "scale_denominator": 50000}
+RELIEF_SCALE = 50000
+
 # --- Writers --------------------------------------------------------------------
 
 
@@ -386,6 +397,63 @@ def two_frame_a2():
     })
 
 
+def two_page_a2_a4():
+    margin = mm(A2_MARGIN_MM)
+    steps = [
+        {"op": "document.project.open_blank", "args": {"name": "Two pages", "crs": "EPSG:8857"}},
+        {"op": "data.vector.import", "args": {"path": "$input:countries", "name": "Countries"}},
+        {"op": "terrain.layer.import", "args": {
+            "sources": [{"location": {"type": "linked_file", "path": "$input:dem"},
+                         "band": 1, "vertical_unit": "international_feet"}],
+            "copy_into_map": True, "processing_crs": "EPSG:3857", "resolution": 250.0,
+            "map_scale_denominator": RELIEF_SCALE, "name": "Relief"}},
+        {"op": "page.tree.add", "args": {
+            "name": "Poster", "size": "A2", "margins_pt": [margin] * 4, "bleed_pt": mm(A2_BLEED_MM)}},
+    ]
+    pages = [("$page:1", frame) for frame in FRAMES]
+    pages.append(None)
+    pages.append(("$page:2", RELIEF_FRAME))
+    for entry in pages:
+        if entry is None:
+            steps.append({"op": "page.tree.add", "args": {
+                "name": "Relief", "size": "A4", "margins_pt": [margin] * 4, "bleed_pt": 0.0}})
+            continue
+        page_id, frame = entry
+        steps.append({"op": "art.frame.create", "args": {
+            "page_id": page_id,
+            "name": frame["name"],
+            "at_pt": [mm(v) for v in frame["at_mm"]],
+            "size_pt": [mm(v) for v in frame["size_mm"]],
+            "center_lonlat": list(frame["center_lonlat"]),
+            "scale_denominator": frame["scale_denominator"],
+        }})
+    steps.append({"op": "export.pages.run", "args": {
+        "path": "$output:pdf", "page_ids": ["$page:1", "$page:2"], "include_bleed": False}})
+    return dumps({
+        "recipe": "two-page-a2-a4",
+        "description": "The A2 poster of two-frame-a2 and an A4 page with a relief frame over a "
+                       "small committed DEM, exported as one PDF with a layer per frame layer.",
+        "inputs": {
+            "countries": {
+                "path": f"testdata/natural-earth/{NATURAL_EARTH_COUNTRIES}",
+                "sha256": NATURAL_EARTH_COUNTRIES_SHA256,
+                "fetched_by": "testdata/fetch.sh",
+                "licence": "public domain (Natural Earth)",
+            },
+            "dem": {
+                "path": f"testdata/catalog-fixtures/{CATALOG_DEM}",
+                "sha256": CATALOG_DEM_SHA256,
+                "fetched_by": "committed (scripts/catalog-fixtures.py)",
+                "licence": "CC0-1.0 (synthetic)",
+            },
+        },
+        "placeholders": {"$input:<name>": "the absolute path of an input",
+                         "$page:<n>": "the id of the recipe's n-th page (1-based)",
+                         "$output:pdf": "the absolute path of the PDF to write"},
+        "steps": steps,
+    })
+
+
 def malformed_negative_size():
     p = page(BLANK_A4_PAGE_ID, "Negative width", A4_MM)
     p["size_pt"][0] = -p["size_pt"][0]
@@ -417,6 +485,7 @@ def outputs():
         "pages/blank-a4.json": blank_a4(),
         "geometry/analytic-shapes.json": analytic_shapes(),
         "recipes/two-frame-a2.json": two_frame_a2(),
+        "recipes/two-page-a2-a4.json": two_page_a2_a4(),
         "pages/malformed-negative-size.json": malformed_negative_size(),
         "pages/malformed-duplicate-art-id.json": malformed_duplicate_art_id(),
         "pages/malformed-unknown-kind.json": malformed_unknown_kind(),
@@ -668,6 +737,46 @@ SPEC = {
         "sha256": "e1c2303c4169c87e727842c4376cc980cef05518286b9a5ee7790a453804f626",
         "inputs": [],
         "expected": {"outcome": REFUSED, "defect": "invalid_json"},
+    },
+    "recipe.two-page-a2-a4": {
+        "path": "recipes/two-page-a2-a4.json",
+        "kind": "recipe",
+        "recipe": "two_page_a2_a4(): two-frame-a2's Equal Earth poster with the Natural Earth "
+                  "countries, plus a terrain layer from the committed 8 x 8 DEM of the catalog "
+                  "fixture pack and an A4 page with 15 mm margins holding a 180 x 180 mm relief "
+                  "frame at 1:50,000 centred on the DEM; both pages exported as one PDF (#863)",
+        "sha256": "6aa8a6b7b0e32135f17c4c1ef99a6b5b899e953f7e34fe10b8bbcccfb6b9f40c",
+        "inputs": [
+            {
+                "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+                "sha256": NATURAL_EARTH_COUNTRIES_SHA256,
+                "fetched_by": "testdata/fetch.sh",
+            },
+            {
+                "path": "testdata/catalog-fixtures/raster/dem-3857-ft.tif",
+                "sha256": CATALOG_DEM_SHA256,
+                "fetched_by": "committed (scripts/catalog-fixtures.py)",
+            },
+        ],
+        "expected": {
+            "outcome": "exports",
+            "pages": [
+                {"name": "Poster", "size": "A2", "size_pt": [1190.5511811023623, 1683.7795275590554],
+                 "frames": ["Main map", "Locator"]},
+                {"name": "Relief", "size": "A4", "size_pt": [595.2755905511812, 841.8897637795277],
+                 "frames": ["Relief map"]},
+            ],
+            # One optional content group per frame per drawn layer, in
+            # document order: what the PDF's Layers panel lists.
+            "pdf_layers": [
+                "Main map / Countries", "Main map / Relief",
+                "Locator / Countries", "Locator / Relief",
+                "Relief map / Countries", "Relief map / Relief",
+            ],
+            # The relief page rasterized by poppler against its PNG export.
+            "tolerance": "raster_dssim",
+            "qualified_after": "#844",
+        },
     },
 }
 
@@ -965,10 +1074,20 @@ def natural_earth_pins():
     return dict(zip(record[1::2], record[0::2]))
 
 
+def catalog_pins():
+    outputs = json.loads(CATALOG_MANIFEST.read_text())["outputs"]
+    return {f"testdata/catalog-fixtures/{path}": entry["sha256"] for path, entry in outputs.items()}
+
+
 def check_inputs(name, inputs):
-    """Every fetched input is pinned by testdata/natural-earth.sha256."""
+    """Every fetched input is pinned by testdata/natural-earth.sha256, every
+    committed catalog fixture by testdata/catalog-fixtures/manifest.json."""
     pinned = natural_earth_pins()
     for entry in inputs:
+        if entry["path"].startswith("testdata/catalog-fixtures/"):
+            require(catalog_pins().get(entry["path"]) == entry["sha256"], name,
+                    f"input {entry['path']} sha256 is not the catalog fixture manifest's")
+            continue
         file = entry["path"].rsplit("/", 1)[-1]
         require(entry["path"].startswith("testdata/natural-earth/"), name,
                 f"input {entry['path']} is not a fetched Natural Earth file")
@@ -978,6 +1097,8 @@ def check_inputs(name, inputs):
 
 def check_recipe(name, data, expected, inputs):
     doc = json.loads(data)
+    if doc["recipe"] == "two-page-a2-a4":
+        return check_two_page_recipe(name, doc, expected, inputs)
     pages = [s for s in doc["steps"] if s["op"] == "page.tree.add"]
     frames = [s["args"] for s in doc["steps"] if s["op"] == "art.frame.create"]
     require(len(pages) == 1 and pages[0]["args"]["size"] == "A2", name, "one A2 page")
@@ -994,6 +1115,52 @@ def check_recipe(name, data, expected, inputs):
                 and y + h <= size[1] - margin + 1e-9, name, f"{want['name']} inside the margins")
     a, b = frames[0], frames[1]
     require(b["at_pt"][1] >= a["at_pt"][1] + a["size_pt"][1], name, "frames do not overlap")
+    check_inputs(name, list(doc["inputs"].values()))
+    listed = sorted((e["path"], e["sha256"]) for e in doc["inputs"].values())
+    require(listed == sorted((e["path"], e["sha256"]) for e in inputs), name,
+            "the recipe's inputs and SPEC's inputs differ")
+
+
+def check_two_page_recipe(name, doc, expected, inputs):
+    """The two-page recipe (#863): its pages and their frames as SPEC says,
+    every frame inside its page's margins, the poster's frames those of
+    two-frame-a2, one optional content layer per frame per layer, and the
+    export naming both pages."""
+    steps = doc["steps"]
+    pages = [s["args"] for s in steps if s["op"] == "page.tree.add"]
+    want = expected["pages"]
+    require([p["name"] for p in pages] == [p["name"] for p in want], name, "page names")
+    require([p["size"] for p in pages] == [p["size"] for p in want], name, "page sizes")
+    sizes = {"A2": A2_MM, "A4": A4_MM}
+    for page in want:
+        require(close([mm(v) for v in sizes[page["size"]]], page["size_pt"]), name,
+                f"{page['name']} in points")
+    frames = [s["args"] for s in steps if s["op"] == "art.frame.create"]
+    by_page = {}
+    for frame in frames:
+        by_page.setdefault(frame["page_id"], []).append(frame)
+    for n, page in enumerate(want, start=1):
+        on_page = by_page.get(f"$page:{n}", [])
+        require([f["name"] for f in on_page] == page["frames"], name, f"frames of page {n}")
+        margin = pages[n - 1]["margins_pt"][0]
+        for f in on_page:
+            x, y = f["at_pt"]
+            w, h = f["size_pt"]
+            size = page["size_pt"]
+            require(x >= margin - 1e-9 and y >= margin - 1e-9 and x + w <= size[0] - margin + 1e-9
+                    and y + h <= size[1] - margin + 1e-9, name, f"{f['name']} inside the margins")
+    poster = json.loads(two_frame_a2())
+    require(by_page["$page:1"] == [s["args"] for s in poster["steps"]
+                                    if s["op"] == "art.frame.create"], name,
+            "the poster's frames are two-frame-a2's")
+    layers = [s["args"]["name"] for s in steps
+              if s["op"] in ("data.vector.import", "terrain.layer.import")]
+    require(expected["pdf_layers"] == [f"{f} / {layer}" for p in want for f in p["frames"]
+                                       for layer in layers], name,
+            "one optional content layer per frame per layer, in order")
+    export = steps[-1]
+    require(export["op"] == "export.pages.run" and export["args"]["page_ids"] == [
+        f"$page:{n}" for n in range(1, len(want) + 1)], name, "the export names every page")
     check_inputs(name, list(doc["inputs"].values()))
     listed = sorted((e["path"], e["sha256"]) for e in doc["inputs"].values())
     require(listed == sorted((e["path"], e["sha256"]) for e in inputs), name,

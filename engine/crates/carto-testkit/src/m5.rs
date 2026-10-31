@@ -532,6 +532,7 @@ mod tests {
                 "page.text-a4",
                 "page.text-frames-a4",
                 "recipe.two-frame-a2",
+                "recipe.two-page-a2-a4",
             ]
         );
         for fixture in manifest.fixtures.values() {

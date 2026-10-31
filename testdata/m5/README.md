@@ -14,6 +14,8 @@ testdata/fetch.sh --m5                   # fetch the recipe inputs, then --check
 **Licence and source.** Synthetic, generated, CC0-1.0. The two-frame recipe
 reads the fetched Natural Earth countries (public domain), pinned by the
 sha256 in `testdata/natural-earth.sha256`; nothing else is fetched. The
+two-page recipe also reads a committed DEM of the catalog fixture pack, pinned
+by the sha256 in `testdata/catalog-fixtures/manifest.json`. The
 permissioned real-file corpus #365 asks for (customer files, AI/EPS samples,
 commercial fonts) is the owner's decision D-3 and is never committed here. No
 customer acceptance is claimed from these fixtures.
@@ -49,6 +51,7 @@ tolerances, the analytic values recomputed in Rust).
 | `page.blank-a4` | `pages/blank-a4.json` | An ISO A4 portrait page as `carto_core::art::Page` serializes it (#837): 210 × 297 mm, no margins, bleed, guides or items. | loads; 595.2756 × 841.8898 pt |
 | `geometry.analytic-shapes` | `geometry/analytic-shapes.json` | A four-cubic circle (r 50 pt), a ring (r 60 and 25 pt, opposite windings), a square with a same-direction hole and an open cubic S-curve, as `M`/`L`/`C`/`Z` commands in page points. | exact bounds, areas, lengths and inside/outside points per fill rule |
 | `recipe.two-frame-a2` | `recipes/two-frame-a2.json` | Capability steps for an A2 poster with a main map (1:15,000,000) and a locator (1:300,000,000) over the Natural Earth countries. | renders two independent frames; unqualified until the map-frame rows of #844 exist |
+| `recipe.two-page-a2-a4` | `recipes/two-page-a2-a4.json` | The A2 poster of `recipe.two-frame-a2`, a terrain layer from the committed 8 × 8 DEM of the catalog fixture pack, and an A4 page with a 180 × 180 mm relief frame at 1:50,000 over it, exported as one PDF (#863). | two pages of their own sizes; one optional content layer per frame per layer; the relief page in poppler within `raster_dssim` of its PNG |
 | `page.malformed-negative-size` | `pages/malformed-negative-size.json` | Blank A4 with a negative width. | refused at `/size_pt/0` |
 | `page.malformed-duplicate-art-id` | `pages/malformed-duplicate-art-id.json` | Two rectangles sharing one id. | refused at `/items/1/id` |
 | `page.malformed-unknown-kind` | `pages/malformed-unknown-kind.json` | An item of the unknown kind `hexagon`. | refused at `/items/0/kind/type` |

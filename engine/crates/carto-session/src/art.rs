@@ -324,6 +324,7 @@ struct ArtSchemas {
     dash_or_none: DashOrNone,
     frame_overrides: FrameOverrides,
     frame_layer_override: carto_core::art::FrameLayerOverride,
+    pages_export: crate::PagesExport,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -336,8 +337,9 @@ struct ArtSchemas {
 /// `FramePatch` and `FrameRecord` (#844), `art.frame.set`'s `CrsOrNone`
 /// and `ExtentOrNone` (#850), the tagged colour shapes `PaintRef`,
 /// `ColorValue`, `Swatch`, `SwatchSpec` and `SwatchPatch` (#854), and
-/// `TextFrame` and `TextLayout` (#851), and `AppearanceRecord`,
-/// `AppearanceSlot`, `SlotSpec`, `SlotPatch` and `DashOrNone` (#866).
+/// `TextFrame` and `TextLayout` (#851), `AppearanceRecord`,
+/// `AppearanceSlot`, `SlotSpec`, `SlotPatch` and `DashOrNone` (#866), and
+/// `export.pages.run`'s `PagesExport` (#863).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
