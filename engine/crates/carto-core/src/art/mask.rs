@@ -115,7 +115,11 @@ pub fn clip_outline(node: &ArtNode) -> Option<display_list::Path> {
             let closed: Vec<_> = subpaths.iter().filter(|s| s.closed).cloned().collect();
             path::to_ir_path(&closed, *fill_rule)
         }
-        ArtKind::Text { .. } | ArtKind::Frame { .. } | ArtKind::Group { .. } => return None,
+        // A scale bar is not a clip shape (#853).
+        ArtKind::Text { .. }
+        | ArtKind::Frame { .. }
+        | ArtKind::Group { .. }
+        | ArtKind::ScaleBar { .. } => return None,
     };
     Some(map_path(&own, &node.transform))
 }
