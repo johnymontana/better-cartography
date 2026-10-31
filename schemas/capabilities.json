@@ -3161,7 +3161,10 @@
         "cli": [
           "art add path"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.commitPen",
+          "LayoutPenOverlay"
+        ]
       }
     },
     {

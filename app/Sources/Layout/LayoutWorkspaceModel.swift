@@ -14,7 +14,10 @@ import Observation
 final class LayoutWorkspaceModel {
     let document: MapDocument
     /// The page the inspector edits; the first page when `nil` or removed.
-    var selectedPageID: String?
+    /// Another page discards the pen's draft (#858).
+    var selectedPageID: String? {
+        didSet { if let draft = penDraft, draft.pageID != selectedPage?.id { penDraft = nil } }
+    }
     /// How lengths are shown and typed; points are stored either way.
     /// Presentation only: saved in the user's defaults, not the document.
     var unit: LayoutLengthUnit {
@@ -47,6 +50,13 @@ final class LayoutWorkspaceModel {
     /// group enters it, Escape leaves it. Clicks, the marquee and Select
     /// All then take only its children. Presentation only.
     var isolatedGroupID: String?
+    /// The canvas's tool (#858, `ToolPalette`); presentation only.
+    var tool: LayoutTool = .select {
+        didSet { toolChanged(from: oldValue) }
+    }
+    /// The path the pen is drawing (#858, `PenTool`): drawn by the pen
+    /// overlay, sent to the engine only when it is finished.
+    var penDraft: LayoutPenDraft?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var cachedPages: [LayoutPageSummary] = []

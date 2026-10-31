@@ -62,7 +62,7 @@ extension LayoutWorkspaceModel {
         return pasteboard.geometry(page, in: canvasSize)
     }
 
-    private func setSelection(_ ids: [String]) {
+    func setSelection(_ ids: [String]) {
         if ids != document.state.selectedArtIDs { document.state.selectedArtIDs = ids }
     }
 
