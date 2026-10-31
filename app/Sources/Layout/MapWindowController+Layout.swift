@@ -120,8 +120,8 @@ extension MapWindowController {
     }
 }
 
-/// Layout ▸ Add Locator Frame (#859): a locator for the selected (or the
-/// page's first) map frame, through `LayoutWorkspaceModel.addLocatorFrame`.
+/// Layout ▸ Add Locator Frame (#859): a locator for the page's main (first)
+/// map frame, through `LayoutWorkspaceModel.addLocatorFrame`.
 extension MapWindowController {
     /// Enabled while the Layout workspace shows a page with a map frame.
     var canAddLocatorFrame: Bool { isLayoutVisible && layoutWorkspace?.model.canAddLocatorFrame == true }
