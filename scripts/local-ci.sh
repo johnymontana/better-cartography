@@ -61,7 +61,7 @@ done
 # and app/build stay warm between runs; seed only from the immutable published snapshot.
 if [ ! -d "$WT" ]; then
   git worktree add -q --detach "$WT" "$base"
-  python3 "$CACHE_TOOL" seed "$WT"
+  CARTO_WORKTREE_CARGO_JOBS=all python3 "$CACHE_TOOL" seed "$WT"
 fi
 cd "$WT"
 git merge --abort 2>/dev/null || true

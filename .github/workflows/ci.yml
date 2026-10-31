@@ -130,9 +130,9 @@ jobs:
           rm -rf engine/target && ln -s "$keep/engine-target" engine/target
           # Incremental state is per branch (one directory per crate per feature set) and
           # grew to 22 GB within a day of pull requests; a run only reuses the entries of
-          # its own branch. Keep the newest few per crate and drop the rest; dependency
+          # its own branch. Keep the newest set per crate and drop the rest; dependency
           # artifacts in deps/ stay, which is what makes the second run fast.
-          python3 scripts/prune-incremental.py "$keep/engine-target" --keep 2
+          python3 scripts/prune-incremental.py "$keep/engine-target" --keep 1
           df -h / | tail -1
       - name: Build cache helper
         run: python3 -m unittest discover -s scripts/tests -v
@@ -447,7 +447,7 @@ jobs:
           ln -s "$keep/engine-target" engine/target
           ln -s "$keep/app-build" app/build
           ln -s "$keep/downloads" testdata/downloads
-          python3 scripts/prune-incremental.py "$keep/engine-target" --keep 2
+          python3 scripts/prune-incremental.py "$keep/engine-target" --keep 1
           df -h / | tail -1
       # Xcode 27.0, as in the Engine job (.github/actions/select-xcode).
       - uses: ./.github/actions/select-xcode

@@ -42,6 +42,19 @@ class CacheTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
+    def test_seed_caps_cargo_jobs_for_the_worktree(self):
+        with patch.object(cache, "CARGO_JOBS", "6"):
+            cache.seed(self.target)
+        config = self.target / ".cargo/config.toml"
+        self.assertIn("[build]\njobs = 6\n", config.read_text())
+        config.write_text("[build]\njobs = 2\n")
+        with patch.object(cache, "CARGO_JOBS", "6"):
+            cache.seed(self.target)
+        self.assertEqual(config.read_text(), "[build]\njobs = 2\n")
+        with patch.object(cache, "CARGO_JOBS", "all"):
+            cache.seed(self.root / "other")
+        self.assertFalse((self.root / "other/.cargo").exists())
+
     def test_missing_snapshot_leaves_destination_cold(self):
         cache.seed(self.target)
         self.assertFalse((self.target / "engine/target").exists())

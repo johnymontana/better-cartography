@@ -129,7 +129,16 @@ finished, external or never-launched loop), for a conflicting one only once it i
 running loop rebases in its own fix round. A repair unblocks the merge stage, the serial part
 of the pipeline, so it waits for neither an implementer slot nor the load ceiling (eight
 implementers keep load above it for hours); it obeys the disk and memory floors and the pause,
-and at most `maxConcurrentRepairs` (default 1) repairs build at once, over the slot count. After
-`maxRepairs` (default 2) attempts on one pull request the scheduler logs that it needs a human. Park and release decisions are skipped on a tick whose
+and at most `maxConcurrentRepairs` (default 1) repairs build at once, over the slot count. The first repair of a pull request runs light gates (format, clippy, schema
+and capability checks, the tests of the crates the rebase touched) and lets the hosted CI run
+the rest; a repair after a red run reruns every gate. After
+`maxRepairs` (default 2) attempts on one pull request the scheduler logs that it needs a human.
+Every builder shares the Mac with the CI runners: `worktree-cache.py seed` writes a gitignored
+`.cargo/config.toml` capping cargo at 6 jobs per worktree (`CARTO_WORKTREE_CARGO_JOBS`), and the
+implementer, fix and repair prompts run builds under `nice -n 10`, so CI builds win the CPU.
+When a slice merges, the scheduler removes its worktree with a small agent: `scripts/merge-queue.sh`
+also tries, but it runs from launchd, which macOS keeps off the removable volume the worktrees
+live on, so its attempt fails and is logged (it checks registration with `git worktree list`,
+since a directory test is false there too). Park and release decisions are skipped on a tick whose
 state probe failed, and a parked slice is released only after its pull request has been absent
 for two consecutive successful ticks.
