@@ -40,6 +40,7 @@ fn plain() -> PdfOptions {
     PdfOptions {
         title: None,
         compress: false,
+        fonts: FontPolicy::Embed,
     }
 }
 
@@ -94,6 +95,7 @@ fn a_title_is_the_document_title() {
         &PdfOptions {
             title: Some("Sheet 1".into()),
             compress: false,
+            fonts: FontPolicy::Embed,
         },
     )
     .unwrap();
@@ -301,6 +303,7 @@ fn the_same_list_writes_the_same_bytes() {
     let opts = PdfOptions {
         title: Some("Same".into()),
         compress: true,
+        fonts: FontPolicy::Embed,
     };
     let a = write_pdf_page(&dl, &page, &opts).unwrap();
     let b = write_pdf_page(&dl, &page, &opts).unwrap();
@@ -703,6 +706,7 @@ fn text_in_an_isolated_group_has_its_font_in_the_form_resources_and_is_determini
     let opts = PdfOptions {
         title: None,
         compress: true,
+        fonts: FontPolicy::Embed,
     };
     let page = PdfPage::trimmed([100.0, 100.0]);
     assert_eq!(
@@ -813,7 +817,7 @@ fn a_restricted_font_and_a_colour_font_are_refused_naming_them() {
         assert_eq!(
             refusal.message(),
             "the font “Ayuthaya” cannot be embedded in a PDF: its licence does not permit \
-             embedding; outlining arrives with #862"
+             embedding; export with --fonts outline or outline the text (art.text_outline.add)"
         );
         assert!(matches!(check(&dl), Err(PdfError::Font(_))));
     }
@@ -957,4 +961,144 @@ fn the_text_page_is_written_the_same_way_twice() {
     let a = write_pdf_page(&dl, &PdfPage::trimmed(size), &opts).unwrap();
     let b = write_pdf_page(&dl, &PdfPage::trimmed(size), &opts).unwrap();
     assert_eq!(a, b);
+}
+
+/// `pdf` rendered by poppler's Cairo backend (`pdftocairo`) at `dpi` as
+/// RGBA rows, or `None` (and a skip notice) when it is not installed.
+fn cairo(test: &str, pdf: &[u8], dpi: u32) -> Option<carto_testkit::golden::Image> {
+    if Command::new("pdftocairo").arg("-v").output().is_err() {
+        eprintln!("skipped {test}: no poppler/qpdf");
+        return None;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("p.pdf");
+    std::fs::write(&file, pdf).unwrap();
+    let out = dir.path().join("p");
+    let status = Command::new("pdftocairo")
+        .args(["-png", "-singlefile", "-r", &dpi.to_string()])
+        .arg(&file)
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    Some(carto_testkit::golden::read_png(&out.with_extension("png")).unwrap())
+}
+
+fn with_fonts(fonts: FontPolicy) -> PdfOptions {
+    PdfOptions { fonts, ..plain() }
+}
+
+/// #862: under `OutlineAll` the text page has no font, only the glyphs'
+/// outlines filled in the text's colour, and Cairo draws it as it draws
+/// the page with its fonts embedded, within 0.02 DSSIM.
+#[test]
+fn outlined_text_has_no_font_and_draws_as_the_embedded_text_does() {
+    let test = "outlined_text_has_no_font_and_draws_as_the_embedded_text_does";
+    if installed(test, "Georgia", 400, "L").is_none()
+        || installed(test, "Helvetica", 400, "L").is_none()
+    {
+        return;
+    }
+    let (dl, size) = text_page();
+    let page = PdfPage::trimmed(size);
+    let outlined = write_pdf_page(&dl, &page, &with_fonts(FontPolicy::OutlineAll)).unwrap();
+    let embedded = write_pdf_page(&dl, &page, &with_fonts(FontPolicy::Embed)).unwrap();
+    let text = String::from_utf8_lossy(&outlined);
+    for absent in ["/Font", "/FontFile", "BT", "Tj"] {
+        assert!(!text.contains(absent), "{absent} in the outlined PDF");
+    }
+    // The glyphs are filled paths, one a glyph run (a face of a text).
+    assert!(
+        page_content(&text).matches("\nh\nf\n").count() >= 3,
+        "{text}"
+    );
+    assert!(String::from_utf8_lossy(&embedded).contains("/FontFile"));
+    // The same bytes each time.
+    assert_eq!(
+        outlined,
+        write_pdf_page(&dl, &page, &with_fonts(FontPolicy::OutlineAll)).unwrap()
+    );
+    let (Some(a), Some(b)) = (cairo(test, &embedded, 150), cairo(test, &outlined, 150)) else {
+        return;
+    };
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let d = carto_testkit::golden::dssim(&a.rgba, &b.rgba, a.width, a.height);
+    eprintln!("outlined against embedded, pdftocairo at 150 dpi: DSSIM {d:e}");
+    assert!(d <= 0.02, "outlined against embedded: DSSIM {d}");
+    // Something is drawn: the page is not blank.
+    assert!(b.rgba.chunks_exact(4).any(|p| p[0] < 128), "a blank page");
+}
+
+/// #862: a font whose licence forbids embedding exports under
+/// `OutlineAll`, and a face without outlines (emoji) is still refused.
+#[test]
+fn outlining_exports_a_restricted_font_but_not_colour_glyphs() {
+    let test = "outlining_exports_a_restricted_font_but_not_colour_glyphs";
+    if let Some(t) = installed(test, "Ayuthaya", 400, "Bangkok") {
+        let dl = list(vec![Item::Text(t)]);
+        let page = PdfPage::trimmed([200.0, 100.0]);
+        assert!(matches!(
+            write_pdf_page(&dl, &page, &with_fonts(FontPolicy::Embed)),
+            Err(PdfError::Font(_))
+        ));
+        assert!(check_with(&dl, FontPolicy::OutlineAll).is_ok());
+        let pdf = write_pdf_page(&dl, &page, &with_fonts(FontPolicy::OutlineAll)).unwrap();
+        assert!(!String::from_utf8_lossy(&pdf).contains("/Font"));
+        // Refuse refuses it as Embed does.
+        assert!(matches!(
+            check_with(&dl, FontPolicy::Refuse),
+            Err(PdfError::Font(_))
+        ));
+    }
+    if let Some(t) = installed(test, "Apple Color Emoji", 400, "\u{1F600}") {
+        let Err(PdfError::Font(refusal)) =
+            check_with(&list(vec![Item::Text(t)]), FontPolicy::OutlineAll)
+        else {
+            panic!("colour glyphs are outlined to nothing");
+        };
+        assert_eq!(refusal.reason, FontRefusalReason::NoOutlines);
+    }
+}
+
+/// #862: `Refuse` refuses a substituted family and a character no font
+/// has before anything is written; `Embed` writes both.
+#[test]
+fn the_refuse_policy_refuses_substitutions_and_missing_glyphs() {
+    let mut aventa = TextItem::new("Larkspur Range", [10.0, 40.0], 24.0, Color::BLACK);
+    aventa.font.family = Some("Aventa Next".into());
+    let dl = list(vec![filled(square(1.0), Color::BLACK), Item::Text(aventa)]);
+    let page = PdfPage::trimmed([300.0, 100.0]);
+    let Err(PdfError::FontPolicy(issue)) =
+        write_pdf_page(&dl, &page, &with_fonts(FontPolicy::Refuse))
+    else {
+        panic!("a substitution is written");
+    };
+    assert_eq!(issue.code(), "font_substituted");
+    assert!(
+        issue.message().contains("“Aventa Next”"),
+        "{}",
+        issue.message()
+    );
+    assert!(write_pdf_page(&dl, &page, &with_fonts(FontPolicy::Embed)).is_ok());
+    // Nested in a group, as a map frame's labels are.
+    let Some(peak) = installed(
+        "the_refuse_policy_refuses_substitutions_and_missing_glyphs",
+        "Helvetica",
+        400,
+        "Peak",
+    ) else {
+        return;
+    };
+    let missing = TextItem {
+        text: "Peak \u{10FFFD}".into(),
+        ..peak
+    };
+    let mut group = Group::default();
+    group.push(Item::Text(missing));
+    let dl = list(vec![Item::Group(group)]);
+    let Err(PdfError::FontPolicy(issue)) = check_with(&dl, FontPolicy::Refuse) else {
+        panic!("a missing glyph is written");
+    };
+    assert_eq!(issue.code(), "missing_glyphs");
+    assert!(check_with(&dl, FontPolicy::Embed).is_ok());
 }

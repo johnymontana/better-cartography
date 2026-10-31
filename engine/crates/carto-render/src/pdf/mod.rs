@@ -49,8 +49,19 @@
 //! the slice that adds it ([`unsupported`]): gradients and patterns
 //! (#875); and a font whose licence forbids embedding, or whose
 //! glyphs are colour images (emoji), is refused naming the font
-//! ([`check`], [`FontRefusal`]; outlining a restricted font arrives with
-//! #862, and no slice plans colour glyphs yet).
+//! ([`check`], [`FontRefusal`]; no slice plans colour glyphs yet).
+//!
+//! # Font policy (#862)
+//!
+//! [`PdfOptions::fonts`] says what happens to text: [`FontPolicy::Embed`]
+//! (the default) embeds its fonts as above; [`FontPolicy::OutlineAll`]
+//! fills every glyph's outline as a path instead, so the PDF has no font
+//! at all and a font whose licence forbids embedding is no obstacle (map
+//! labels in frames included; colour glyphs, which have no outlines, are
+//! still refused); [`FontPolicy::Refuse`] refuses, before anything is
+//! written, text whose requested family is not installed, characters no
+//! installed font has ([`crate::font_report`]) and fonts that cannot be
+//! embedded ([`check_with`], [`PdfError::FontPolicy`]).
 //!
 //! The bytes depend only on the input: no creation date, no file
 //! identifier; the producer is "Better Cartography" and the title the
@@ -73,7 +84,43 @@ mod ocg;
 mod text;
 
 pub use ocg::{PdfFrame, PdfPageLayers, optional_content_names};
+pub(crate) use text::embeddability;
 pub use text::{FontRefusal, FontRefusalReason};
+
+/// What a PDF does with text's fonts (#862; see the module documentation).
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FontPolicy {
+    /// Embed subsets of the fonts, the text searchable and copyable.
+    #[default]
+    Embed,
+    /// Fill the glyphs' outlines as paths: no font in the file.
+    OutlineAll,
+    /// Refuse text that is not set as asked: a substituted family, a
+    /// character no installed font has, or a font that cannot be embedded.
+    Refuse,
+}
+
+impl FontPolicy {
+    /// `embed`, `outline_all` or `refuse`.
+    pub fn name(self) -> &'static str {
+        match self {
+            FontPolicy::Embed => "embed",
+            FontPolicy::OutlineAll => "outline_all",
+            FontPolicy::Refuse => "refuse",
+        }
+    }
+}
 
 /// The page a display list is written on, all in the list's y-down page
 /// space whose origin is the exported box's top-left corner.
@@ -124,6 +171,8 @@ pub struct PdfOptions {
     pub title: Option<String>,
     /// Deflate the content streams (`/FlateDecode`); `true` by default.
     pub compress: bool,
+    /// What text's fonts become (#862); embedded by default.
+    pub fonts: FontPolicy,
 }
 
 impl Default for PdfOptions {
@@ -131,6 +180,7 @@ impl Default for PdfOptions {
         PdfOptions {
             title: None,
             compress: true,
+            fonts: FontPolicy::Embed,
         }
     }
 }
@@ -178,6 +228,9 @@ pub enum PdfError {
     /// A font the PDF cannot embed (#857).
     #[error("{}", .0.message())]
     Font(FontRefusal),
+    /// Text [`FontPolicy::Refuse`] refuses (#862).
+    #[error("{}", .0.message())]
+    FontPolicy(crate::font_report::FontIssue),
     #[error("a PDF page needs a finite, positive size, not {0:?}")]
     Page([f64; 2]),
     #[error("a PDF needs at least one page")]
@@ -211,18 +264,35 @@ fn paint_unsupported(paint: &Paint) -> Option<Unsupported> {
     }
 }
 
-/// Whether [`write_pdf_document`] can write `dl`: what [`unsupported`] finds,
-/// then the first font its text is set in that cannot be embedded
-/// ([`FontRefusal`]). Shapes the text, as writing does; the page size is
-/// not checked.
+/// Whether [`write_pdf_document`] can write `dl` with its fonts embedded:
+/// [`check_with`] under [`FontPolicy::Embed`].
 pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
+    check_with(dl, FontPolicy::Embed)
+}
+
+/// Whether [`write_pdf_document`] can write `dl` under `fonts`: what
+/// [`unsupported`] finds, then the first font its text is set in that
+/// cannot be embedded ([`FontRefusal`]; under [`FontPolicy::OutlineAll`]
+/// only one without outlines), then under [`FontPolicy::Refuse`] the first
+/// text that is not set as asked ([`crate::font_report::FontIssue`]).
+/// Shapes the text, as writing does; the page size is not checked.
+pub fn check_with(dl: &DisplayList, fonts: FontPolicy) -> Result<(), PdfError> {
     if let Some(u) = unsupported(dl) {
         return Err(PdfError::Unsupported(u));
     }
-    match text::font_refusal(&dl.root) {
-        Some(refusal) => Err(PdfError::Font(refusal)),
-        None => Ok(()),
+    // Outlines need no font: only a face without outlines stays refused.
+    let refused = |reason: FontRefusalReason| {
+        fonts != FontPolicy::OutlineAll || reason == FontRefusalReason::NoOutlines
+    };
+    if let Some(refusal) = text::font_refusal(&dl.root, &refused) {
+        return Err(PdfError::Font(refusal));
     }
+    if fonts == FontPolicy::Refuse
+        && let Some(issue) = text::font_issue(&dl.root)
+    {
+        return Err(PdfError::FontPolicy(issue));
+    }
+    Ok(())
 }
 
 /// `dl` as a one-page PDF without optional content: the one-page
@@ -238,7 +308,8 @@ pub fn write_pdf_page(
 /// `pages` as one PDF, a page each, in order (see the module
 /// documentation): each display list on its page, with an optional
 /// content group per layer of the map frames its [`PdfPageLayers`] names.
-/// Refuses what [`check`] finds on any page, a page size that is not
+/// Refuses what [`check_with`] finds on any page under
+/// [`PdfOptions::fonts`], a page size that is not
 /// finite and positive, and no pages; nothing is written then.
 pub fn write_pdf_document(
     pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
@@ -248,7 +319,7 @@ pub fn write_pdf_document(
         return Err(PdfError::NoPages);
     }
     for (dl, page, _) in pages {
-        check(dl)?;
+        check_with(dl, opts.fonts)?;
         let [w, h] = page.size_pt;
         if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
             return Err(PdfError::Page(page.size_pt));
@@ -264,6 +335,7 @@ pub fn write_pdf_document(
         images: BTreeMap::new(),
         ocgs: Vec::new(),
         wraps: HashMap::new(),
+        outline_text: opts.fonts == FontPolicy::OutlineAll,
     };
     let (catalog, tree) = (Ref::new(1), Ref::new(2));
     let page_refs: Vec<(Ref, Ref)> = (0..count)
@@ -456,6 +528,8 @@ struct Writer {
     /// The current page's groups wrapped in optional content
     /// ([`ocg::Plan::wraps`]).
     wraps: HashMap<*const Group, Vec<usize>>,
+    /// Text is filled outlines, not fonts ([`FontPolicy::OutlineAll`]).
+    outline_text: bool,
 }
 
 impl Writer {
