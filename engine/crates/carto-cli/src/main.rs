@@ -15,6 +15,7 @@ use carto_session::{
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
 mod art;
+mod art_appearance;
 mod art_frame;
 mod art_text;
 mod art_transform;

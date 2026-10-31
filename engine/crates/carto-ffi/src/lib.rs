@@ -3620,3 +3620,6 @@ mod art_select;
 
 // Document swatches: tagged sRGB, CMYK and spot colours, as JSON text (#854).
 mod color;
+
+// A node's appearance stack, as JSON text (#866).
+mod art_appearance;

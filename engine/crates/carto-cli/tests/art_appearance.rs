@@ -1,0 +1,289 @@
+//! #866's acceptance through the real binary: two strokes on one path, a
+//! 4 pt white one under a 2 pt dark one, give a cased line in the PNG and
+//! two stroke elements in that order in the SVG; reorder swaps them,
+//! disabling a slot removes it from both exports, an opacity and blend slot
+//! exports to SVG and PDF, `art get --json` is stable across processes and
+//! a plain fill and stroke keep their pre-#866 JSON.
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+
+fn run(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_carto"))
+        .env("CARTO_JOB_JOURNAL_DIR", "")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn carto(args: &[&str]) -> Vec<String> {
+    let output = run(args);
+    assert!(
+        output.status.success(),
+        "carto {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn path(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+/// The RGB of pixel (x, y) of a PNG.
+fn pixel(file: &Path, x: u32, y: u32) -> [u8; 3] {
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(file).unwrap()));
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    let channels = info.color_type.samples();
+    let at = (y as usize * info.width as usize + x as usize) * channels;
+    [buf[at], buf[at + 1], buf[at + 2]]
+}
+
+/// Word `n` of a line (an id).
+fn word(line: &str, n: usize) -> String {
+    line.split_whitespace().nth(n).unwrap().to_string()
+}
+
+const GROUND: [u8; 3] = [0x33, 0x66, 0x99];
+
+#[test]
+fn two_strokes_make_a_cased_line_that_reorders_disables_and_blends() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("a.bcarto");
+    let p = path(&package);
+    carto(&["new", p]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    // A coloured ground, so the white casing shows.
+    let ground = carto(&[
+        "art",
+        "add",
+        p,
+        "rect",
+        "--page",
+        "1",
+        "--at",
+        "0,0",
+        "--size",
+        "210mm,297mm",
+        "--fill",
+        "#336699",
+    ]);
+    let ground = word(&ground[0], 2);
+    let line = carto(&[
+        "art",
+        "add",
+        p,
+        "path",
+        "--page",
+        "1",
+        "--svg-d",
+        "M20 100 L180 100",
+    ]);
+    let id = word(&line[0], 2);
+    let white = carto(&[
+        "art",
+        "appearance",
+        "add",
+        p,
+        &id,
+        "--stroke",
+        "4pt",
+        "#fff",
+    ]);
+    assert!(
+        white[0].ends_with("stroke #ffffff 4 pt cap butt join miter solid align center"),
+        "{white:?}"
+    );
+    assert!(white[0].starts_with("added slot "), "{white:?}");
+    let white = word(&white[0], 2);
+    let dark = carto(&[
+        "art",
+        "appearance",
+        "add",
+        p,
+        &id,
+        "--stroke",
+        "2pt",
+        "#333",
+    ]);
+    let dark = word(&dark[0], 2);
+    assert_eq!(
+        carto(&["art", "appearance", "get", p, &id]),
+        [
+            format!("0 {white} stroke #ffffff 4 pt cap butt join miter solid align center"),
+            format!("1 {dark} stroke #333333 2 pt cap butt join miter solid align center"),
+        ]
+    );
+
+    // At 72 dpi one pixel is one point: the 2 pt band is y 99–101, the
+    // 4 pt band 98–102.
+    let png = dir.path().join("cased.png");
+    let svg = dir.path().join("cased.svg");
+    let export = |out: &Path| {
+        let mut args = vec!["page", "export", p, "--page", "1", "--out", path(out)];
+        if out.extension().is_some_and(|e| e == "png") {
+            args.extend(["--dpi", "72"]);
+        }
+        carto(&args);
+    };
+    export(&png);
+    assert_eq!(pixel(&png, 100, 100), [0x33, 0x33, 0x33]);
+    assert_eq!(pixel(&png, 100, 98), [255, 255, 255]);
+    assert_eq!(pixel(&png, 100, 96), GROUND);
+    export(&svg);
+    let text = std::fs::read_to_string(&svg).unwrap();
+    let casing = r##"stroke="#ffffff" stroke-width="4""##;
+    let core = r##"stroke="#333333" stroke-width="2""##;
+    assert_eq!(text.matches(casing).count(), 1, "{text}");
+    assert_eq!(text.matches(core).count(), 1, "{text}");
+    assert!(text.find(casing) < text.find(core), "{text}");
+
+    // Reorder puts the dark stroke under the white one.
+    assert_eq!(
+        carto(&["art", "appearance", "reorder", p, &id, &dark, &white]),
+        ["reordered 2 slots"]
+    );
+    assert_eq!(
+        carto(&["art", "appearance", "reorder", p, &id, &dark, &white]),
+        ["unchanged"]
+    );
+    let got = carto(&["art", "appearance", "get", p, &id]);
+    assert!(
+        got[0].starts_with(&format!("0 {dark} stroke #333333")),
+        "{got:?}"
+    );
+    assert!(
+        got[1].starts_with(&format!("1 {white} stroke #ffffff")),
+        "{got:?}"
+    );
+    export(&png);
+    assert_eq!(pixel(&png, 100, 100), [255, 255, 255]);
+    carto(&["art", "appearance", "reorder", p, &id, &white, &dark]);
+
+    // A disabled slot is kept but drawn nowhere.
+    assert_eq!(
+        carto(&["art", "appearance", "set", p, &id, &white, "--disable"]),
+        [format!("edited slot {white}")]
+    );
+    assert_eq!(
+        carto(&["art", "appearance", "set", p, &id, &white, "--disable"]),
+        ["unchanged"]
+    );
+    let got = carto(&["art", "appearance", "get", p, &id]);
+    assert!(got[0].ends_with(" disabled"), "{got:?}");
+    export(&png);
+    assert_eq!(pixel(&png, 100, 98), GROUND);
+    assert_eq!(pixel(&png, 100, 100), [0x33, 0x33, 0x33]);
+    export(&svg);
+    let text = std::fs::read_to_string(&svg).unwrap();
+    assert!(!text.contains(r##"stroke="#ffffff""##), "{text}");
+    assert_eq!(text.matches(core).count(), 1, "{text}");
+    carto(&["art", "appearance", "set", p, &id, &white, "--enable"]);
+
+    // An opacity and blend slot is a transparency group in SVG and PDF.
+    carto(&[
+        "art",
+        "appearance",
+        "set",
+        p,
+        &id,
+        &dark,
+        "--opacity",
+        "0.5",
+        "--blend",
+        "multiply",
+    ]);
+    let got = carto(&["art", "appearance", "get", p, &id]);
+    assert!(got[1].ends_with(" opacity 0.5 blend multiply"), "{got:?}");
+    export(&svg);
+    let text = std::fs::read_to_string(&svg).unwrap();
+    assert!(text.contains(r#"opacity="0.5""#), "{text}");
+    assert!(text.contains("mix-blend-mode:multiply"), "{text}");
+    let pdf = dir.path().join("cased.pdf");
+    carto(&["page", "export", p, "--page", "1", "--out", path(&pdf)]);
+    let bytes = std::fs::read(&pdf).unwrap();
+    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    assert!(has(b"/BM /Multiply"), "the PDF lost the blend mode");
+    assert!(has(b"/ca 0.5"), "the PDF lost the opacity");
+
+    // Refusals name the argument; nothing is saved.
+    let before = std::fs::read(package.join("project.json")).unwrap();
+    for (args, at) in [
+        (vec!["--opacity", "2"], "/opacity"),
+        (vec!["--align", "inside"], "/align"),
+        (vec!["--width=-1"], "/width_pt"),
+    ] {
+        let mut all = vec!["art", "appearance", "set", p, &id, &dark];
+        all.extend(args);
+        let out = run(&all);
+        assert!(!out.status.success(), "{all:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(at), "{stderr}");
+    }
+    let out = run(&["art", "appearance", "remove", p, &id, "nope"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("/slot_id"));
+    let out = run(&["art", "appearance", "reorder", p, &id, &dark]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("/slot_ids"));
+    assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
+
+    // Two fresh processes print the same bytes.
+    let first = run(&["art", "get", p, &id, "--json"]);
+    let second = run(&["art", "get", p, &id, "--json"]);
+    assert!(first.status.success());
+    assert_eq!(first.stdout, second.stdout, "art get --json is not stable");
+    let record: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(
+        record["node"]["appearance"]["slots"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Removing both slots leaves the line bare.
+    assert_eq!(
+        carto(&["art", "appearance", "remove", p, &id, &white]),
+        [format!("removed slot {white}")]
+    );
+    carto(&["art", "appearance", "remove", p, &id, &dark]);
+    assert!(carto(&["art", "appearance", "get", p, &id]).is_empty());
+
+    // A plain fill and stroke keep their pre-#866 form.
+    carto(&[
+        "art",
+        "set",
+        p,
+        &ground,
+        "--stroke",
+        "#000",
+        "--stroke-width",
+        "1pt",
+    ]);
+    let record: Value =
+        serde_json::from_slice(&run(&["art", "get", p, &ground, "--json"]).stdout).unwrap();
+    let appearance = record["node"]["appearance"].as_object().unwrap();
+    assert_eq!(
+        appearance.keys().collect::<Vec<_>>(),
+        ["fill", "stroke"],
+        "{appearance:?}"
+    );
+    assert_eq!(appearance["fill"]["color"], "#336699");
+    assert_eq!(appearance["stroke"]["width_pt"], 1.0);
+    let got = carto(&["art", "appearance", "get", p, &ground, "--json"]);
+    let got: Value = serde_json::from_str(&got[0]).unwrap();
+    assert_eq!(
+        got["slots"][0]["id"],
+        "00000000-0000-4000-8000-000000000001"
+    );
+    assert_eq!(
+        got["slots"][1]["id"],
+        "00000000-0000-4000-8000-000000000002"
+    );
+}

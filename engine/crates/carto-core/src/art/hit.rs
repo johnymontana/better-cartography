@@ -21,11 +21,12 @@
 //!   the drawn stroke, and every drawn point passes the first. Along the
 //!   transform's axes (an axis-aligned scale, or any uniform scale and
 //!   rotation) the reach is exact: half the drawn width plus the tolerance
-//!   on every side. A stroke of width 0 is not drawn and not hit;
+//!   on every side. A stroke of width 0 is not drawn and not hit. With
+//!   several stroke slots (#866) the width is the widest enabled one's;
 //! - otherwise its **fill** where the point is inside: a rectangle's
 //!   rounded box, tested in the node's own space through the inverse
 //!   transform; a path's closed subpaths by its fill rule (the winding
-//!   number of the page-space outline). No fill paint means no fill hit,
+//!   number of the page-space outline). No enabled fill slot means no fill hit,
 //!   and an open subpath is a line, never an area.
 //!
 //! - a **text**'s fill where the point is inside the box its glyphs are set
@@ -94,11 +95,13 @@ pub fn hit_node_shaped(
     let t = &node.transform;
     let band = node
         .appearance
-        .stroke()
-        .map(|s| s.width_pt())
-        .filter(|w| *w > 0.0)
+        .widest_enabled_stroke_pt()
         .map(|w| StrokeBand::new(t, w, tolerance_pt));
-    let fill = node.appearance.fill_paint().is_some();
+    let fill = node
+        .appearance
+        .slots()
+        .iter()
+        .any(|s| s.enabled && s.kind.is_fill());
     // Nothing hit lies further than the bounds plus the widest reach.
     let reach = band.as_ref().map_or(0.0, |b| b.reach);
     let [x0, y0, x1, y1] = match &node.kind {

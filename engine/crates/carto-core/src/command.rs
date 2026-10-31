@@ -3508,3 +3508,7 @@ pub use art_order::{ArtOrder, ReorderArt};
 // Document swatches and the paints linked to them (#854).
 mod color;
 pub use color::{AddSwatch, PaintSlot, RemoveSwatch, SetSwatch, SwatchPatch};
+
+// A node's appearance stack of fill and stroke slots (#866).
+mod art_appearance;
+pub use art_appearance::SetArtAppearance;

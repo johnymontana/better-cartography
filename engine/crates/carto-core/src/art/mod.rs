@@ -78,7 +78,10 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub use appearance::{Appearance, Paint, Stroke};
+pub use appearance::{
+    Appearance, AppearanceSlot, MAX_APPEARANCE_SLOTS, MAX_DASH_LENGTHS, Paint, SlotKind, Stroke,
+    StrokeAlign,
+};
 pub use frame::{FRAME_ROTATION_ISSUE, FrameScale, FrameView};
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign, TextFrame, VAlign};
@@ -155,6 +158,11 @@ uuid_id!(
 uuid_id!(
     /// An artwork node's stable identity, unique across every page.
     ArtId
+);
+uuid_id!(
+    /// An appearance slot's stable identity, unique within its appearance
+    /// (#866).
+    SlotId
 );
 
 /// A named paper size. ISO sizes are defined in millimetres, US sizes in
@@ -412,6 +420,20 @@ pub enum ArtField {
     /// A path text's path and offset (#851).
     TextFramePath,
     TextFrameOffset,
+    /// An appearance's slots as a whole (#866).
+    Slots,
+    /// One appearance slot's fields (#866), reported under `/slots/<i>`.
+    SlotId,
+    SlotPaint,
+    SlotOpacity,
+    SlotBlend,
+    SlotWidthPt,
+    SlotCap,
+    SlotJoin,
+    SlotDash,
+    SlotAlign,
+    SlotEnabled,
+    SlotKind,
 }
 
 impl ArtField {
@@ -423,7 +445,10 @@ impl ArtField {
     /// `"fit_extent"` or `"frame"`; a font's own fields are the JSON pointer
     /// below `font`: `"font/family"`, `"font/size_pt"`, `"font/weight"`, a
     /// text frame's below `frame`: `"frame/w"`, `"frame/h"`,
-    /// `"frame/inset"`, `"frame/path"`, `"frame/offset"`.
+    /// `"frame/inset"`, `"frame/path"`, `"frame/offset"`; an appearance's
+    /// `"slots"`, and a slot's own fields (#866) as the slot spells them:
+    /// `"id"`, `"paint"`, `"opacity"`, `"blend"`, `"width_pt"`, `"cap"`,
+    /// `"join"`, `"dash"`, `"align"`, `"enabled"`, `"kind"`.
     pub const fn name(self) -> &'static str {
         match self {
             ArtField::Name => "name",
@@ -460,6 +485,18 @@ impl ArtField {
             ArtField::TextFrameInset => "frame/inset",
             ArtField::TextFramePath => "frame/path",
             ArtField::TextFrameOffset => "frame/offset",
+            ArtField::Slots => "slots",
+            ArtField::SlotId => "id",
+            ArtField::SlotPaint => "paint",
+            ArtField::SlotOpacity => "opacity",
+            ArtField::SlotBlend => "blend",
+            ArtField::SlotWidthPt => "width_pt",
+            ArtField::SlotCap => "cap",
+            ArtField::SlotJoin => "join",
+            ArtField::SlotDash => "dash",
+            ArtField::SlotAlign => "align",
+            ArtField::SlotEnabled => "enabled",
+            ArtField::SlotKind => "kind",
         }
     }
 }
@@ -473,6 +510,9 @@ pub struct ArtError {
     /// implemented yet: the issue that owns it (`"#895"` for a turned map
     /// frame). Callers report it as unavailable rather than out of range.
     pub unavailable_until: Option<&'static str>,
+    /// The appearance slot the value is in, by index, for a slot's field
+    /// (#866): reported at `/slots/<i>/<field>`.
+    pub slot: Option<usize>,
 }
 
 impl ArtError {
@@ -481,6 +521,15 @@ impl ArtError {
             field,
             message: message.into(),
             unavailable_until: None,
+            slot: None,
+        }
+    }
+
+    /// A value refused in field `field` of appearance slot `index` (#866).
+    pub fn in_slot(index: usize, field: ArtField, message: impl Into<String>) -> ArtError {
+        ArtError {
+            slot: Some(index),
+            ..ArtError::new(field, message)
         }
     }
 
@@ -793,11 +842,14 @@ impl ArtKind {
     }
 
     /// Whether the kind takes `appearance`: every kind but text takes any
-    /// valid fill and stroke; text refuses a stroke ([`text`]).
+    /// valid stack of fill and stroke slots; text refuses a stroke
+    /// ([`text`]) and takes at most one plain fill (#866).
     pub fn check_appearance(&self, appearance: &Appearance) -> Result<(), ArtError> {
         match self {
             ArtKind::Rect { .. } | ArtKind::Path { .. } | ArtKind::Frame { .. } => Ok(()),
-            ArtKind::Text { .. } => text::check_appearance(appearance),
+            ArtKind::Text { .. } => {
+                text::check_appearance(appearance).and_then(|()| appearance.check_one_plain_fill())
+            }
         }
     }
 
@@ -811,7 +863,8 @@ impl ArtKind {
     }
 
     /// The display-list items that draw the kind with `appearance`, in the
-    /// node's own space (`f32` points, y down), bottom first; the page
+    /// node's own space (`f32` points, y down), bottom first, one slot after
+    /// another (`appearance::layer_items`, #866); the page
     /// compiler (`carto_render::page`, #840) puts them under the node's
     /// transform. Empty when nothing is drawn. Call it on a node that passed
     /// [`ArtNode::validate`], whose geometry is then finite as `f32`. A map

@@ -10,6 +10,9 @@ pub(crate) use render::{RenderInput, complete_render_output, prepare_render_inpu
 
 mod agent;
 mod art;
+mod art_appearance;
+#[cfg(test)]
+mod art_appearance_tests;
 mod art_frame;
 #[cfg(test)]
 mod art_frame_tests;
@@ -98,4 +101,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_select::HANDLERS,
     art_text::HANDLERS,
     color::HANDLERS,
+    art_appearance::HANDLERS,
 ];

@@ -36,10 +36,11 @@ pub(super) fn refuse_unsupported(dl: &DisplayList) -> Result<(), SessionError> {
 /// (#854). A validation problem at `/format`, code `unsupported`; PNG and
 /// SVG draw the display colour.
 pub(super) fn refuse_tagged(page: &Page) -> Result<(), SessionError> {
-    let tagged = page.items.iter().filter(|n| n.visible).find(|n| {
-        n.appearance.fill_paint().is_some_and(Paint::is_tagged)
-            || n.appearance.stroke().is_some_and(|s| s.paint().is_tagged())
-    });
+    let tagged = page
+        .items
+        .iter()
+        .filter(|n| n.visible)
+        .find(|n| n.appearance.paints().any(Paint::is_tagged));
     match tagged {
         Some(node) => Err(SessionError::Validation(vec![ValidationProblem {
             path: "/format".into(),

@@ -1,0 +1,878 @@
+//! A node's appearance stack (#866): read its fill and stroke slots, add
+//! one, edit one, remove one and put them in a new order. Each edit is one
+//! undo step through `carto_core::command::SetArtAppearance`, labelled
+//! `Edit appearance of “<name>”`; the CLI (`carto art appearance`), the FFI
+//! (`Engine.art_appearance_*`) and the `art.appearance.*` rows call these.
+//!
+//! Slots are bottom first. A refused value of the slot being added or
+//! edited is reported at the argument that holds it (`/width_pt`,
+//! `/opacity`, `/dash`, `/paint`, …); one of another slot at
+//! `/slots/<i>/<field>`. Inside and outside stroke alignment arrive with
+//! #894 and are refused as `unavailable`; text takes one plain fill and no
+//! stroke (#845).
+
+use carto_core::Appearance;
+use carto_core::art::{
+    AppearanceSlot, ArtError, ArtField, ArtId, Paint, SlotId, SlotKind, StrokeAlign,
+};
+use carto_core::color::PaintRef;
+use carto_core::command::{DEFAULT_STROKE_WIDTH_PT, SetArtAppearance};
+use carto_core::display_list::{BlendMode, LineCap, LineJoin};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use super::{invalid, refused};
+use crate::{Session, SessionError, ValidationProblem};
+
+/// What a new slot paints: the area or a line along the outline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SlotKindName {
+    Fill,
+    Stroke,
+}
+
+/// Where a stroke sits on the outline, as asked: only `center` draws today;
+/// `inside` and `outside` are refused as unavailable until #894.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StrokeAlignRequest {
+    Center,
+    Inside,
+    Outside,
+}
+
+/// A new appearance slot: its kind and paint, a stroke's width, caps,
+/// joins, dash and alignment, and optionally its opacity, blend mode,
+/// whether it is enabled and its position in the stack.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SlotSpec {
+    pub kind: SlotKindName,
+    /// A colour (a hex, or a CMYK or spot object) or a document swatch
+    /// (#854).
+    pub paint: PaintRef,
+    /// A stroke's width in points; 1 when absent. A fill has none.
+    #[serde(default)]
+    pub width_pt: Option<f64>,
+    /// A stroke's caps; butt when absent.
+    #[serde(default)]
+    pub cap: Option<LineCap>,
+    /// A stroke's joins; miter when absent.
+    #[serde(default)]
+    pub join: Option<LineJoin>,
+    /// A stroke's dash and gap lengths in points, an even number of them;
+    /// solid when absent.
+    #[serde(default)]
+    pub dash: Option<Vec<f64>>,
+    /// A stroke's alignment; center when absent.
+    #[serde(default)]
+    pub align: Option<StrokeAlignRequest>,
+    /// 0 to 1; 1 when absent.
+    #[serde(default)]
+    pub opacity: Option<f64>,
+    /// Normal when absent.
+    #[serde(default)]
+    pub blend: Option<BlendMode>,
+    /// True when absent.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// Zero-based position in the stack, bottom first, clamped to the top;
+    /// on top when absent.
+    #[serde(default)]
+    pub index: Option<usize>,
+}
+
+impl SlotSpec {
+    /// A slot of `kind` painted with `paint`, every option absent.
+    pub fn new(kind: SlotKindName, paint: PaintRef) -> SlotSpec {
+        SlotSpec {
+            kind,
+            paint,
+            width_pt: None,
+            cap: None,
+            join: None,
+            dash: None,
+            align: None,
+            opacity: None,
+            blend: None,
+            enabled: None,
+            index: None,
+        }
+    }
+}
+
+/// `Some(None)` for an explicit JSON `null`, `None` for an absent field.
+fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+/// A change to one slot; absent fields are left as they are. The stroke
+/// fields (`width_pt`, `cap`, `join`, `dash`, `align`) are refused for a
+/// fill slot.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct SlotPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paint: Option<PaintRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width_pt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cap: Option<LineCap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join: Option<LineJoin>,
+    /// Dash and gap lengths, or `null` for a solid line.
+    #[serde(
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub dash: Option<Option<Vec<f64>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<StrokeAlignRequest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blend: Option<BlendMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// A node's appearance as `art.appearance.get` reports it: whose it is and
+/// its slots, bottom first (always this shape, whatever form the project
+/// file holds it in).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AppearanceRecord {
+    pub art_id: ArtId,
+    pub name: String,
+    pub slots: Vec<AppearanceSlot>,
+}
+
+fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
+    SessionError::Validation(vec![ValidationProblem {
+        path: path.into(),
+        code: code.into(),
+        message: message.into(),
+    }])
+}
+
+fn missing_slot(slot_id: &str) -> SessionError {
+    problem(
+        "/slot_id",
+        "missing_target",
+        format!("the appearance has no slot with the id {slot_id}"),
+    )
+}
+
+/// The alignment a stroke may be stored with: centred; inside and outside
+/// are refused as unavailable until #894.
+fn align_of(align: StrokeAlignRequest) -> Result<StrokeAlign, SessionError> {
+    match align {
+        StrokeAlignRequest::Center => Ok(StrokeAlign::Center),
+        StrokeAlignRequest::Inside | StrokeAlignRequest::Outside => Err(refused(
+            "",
+            ArtError::unavailable(
+                ArtField::SlotAlign,
+                "#894",
+                "stroke alignment inside or outside the outline arrives with #894; \
+                 give center",
+            ),
+        )),
+    }
+}
+
+/// Refuse the stroke fields given for a fill slot, at the first one.
+fn no_stroke_fields(given: [(bool, &str); 5]) -> Result<(), SessionError> {
+    match given.into_iter().find(|(given, _)| *given) {
+        Some((_, field)) => Err(invalid(
+            &format!("/{field}"),
+            format!("a fill slot has no {field}; it is for a stroke slot"),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// A refused appearance value: at `/<field>` when it is in the slot at
+/// `edited` (the one being added or edited) or in no slot, at
+/// `/slots/<i>/<field>` in another slot. Text refusing a stroke is the
+/// slot's `kind`.
+fn slot_refusal(e: ArtError, edited: Option<usize>) -> SessionError {
+    let field = match e.field {
+        ArtField::Stroke => ArtField::SlotKind,
+        field => field,
+    };
+    let slot = e.slot.filter(|i| Some(*i) != edited);
+    refused("", ArtError { field, slot, ..e })
+}
+
+impl Session {
+    /// The appearance of artwork `art_id`: its slots, bottom first.
+    pub fn art_appearance_get(&self, art_id: &str) -> Result<AppearanceRecord, SessionError> {
+        let id = self.existing_art(art_id)?;
+        let node = self.project.art(id).expect("checked above");
+        Ok(AppearanceRecord {
+            art_id: id,
+            name: node.name.clone(),
+            slots: node.appearance.slots().to_vec(),
+        })
+    }
+
+    /// Add a slot to artwork `art_id`'s appearance as one undo step, and
+    /// return it with its new id. Refused for a locked node.
+    pub fn art_appearance_add(
+        &mut self,
+        art_id: &str,
+        spec: SlotSpec,
+    ) -> Result<AppearanceSlot, SessionError> {
+        let id = self.existing_art(art_id)?;
+        self.check_art_unlocked(id)?;
+        let kind = match spec.kind {
+            SlotKindName::Fill => {
+                no_stroke_fields([
+                    (spec.width_pt.is_some(), "width_pt"),
+                    (spec.cap.is_some(), "cap"),
+                    (spec.join.is_some(), "join"),
+                    (spec.dash.is_some(), "dash"),
+                    (spec.align.is_some(), "align"),
+                ])?;
+                SlotKind::Fill
+            }
+            SlotKindName::Stroke => SlotKind::Stroke {
+                width_pt: spec.width_pt.unwrap_or(DEFAULT_STROKE_WIDTH_PT),
+                cap: spec.cap.unwrap_or(LineCap::Butt),
+                join: spec.join.unwrap_or(LineJoin::Miter),
+                dash: spec.dash,
+                align: spec.align.map_or(Ok(StrokeAlign::Center), align_of)?,
+            },
+        };
+        let slot = AppearanceSlot {
+            id: SlotId::new(),
+            kind,
+            paint: self.slot_paint(&spec.paint)?,
+            opacity: spec.opacity.unwrap_or(1.0),
+            blend: spec.blend.unwrap_or_default(),
+            enabled: spec.enabled.unwrap_or(true),
+        };
+        slot.validate().map_err(|e| refused("", e))?;
+        let before = self.appearance_of(id);
+        let mut slots = before.slots().to_vec();
+        let index = spec.index.map_or(slots.len(), |i| i.min(slots.len()));
+        slots.insert(index, slot.clone());
+        self.commit_appearance(id, before, Appearance::from_slots(slots), Some(index))?;
+        Ok(slot)
+    }
+
+    /// Edit slot `slot_id` of artwork `art_id`'s appearance as one undo
+    /// step; `false`, and no step, when the patch changes nothing. Refused
+    /// for a locked node.
+    pub fn art_appearance_set(
+        &mut self,
+        art_id: &str,
+        slot_id: &str,
+        patch: SlotPatch,
+    ) -> Result<bool, SessionError> {
+        let id = self.existing_art(art_id)?;
+        self.check_art_unlocked(id)?;
+        let before = self.appearance_of(id);
+        let index = slot_index(&before, slot_id)?;
+        let mut slot = before.slots()[index].clone();
+        match &mut slot.kind {
+            SlotKind::Fill => no_stroke_fields([
+                (patch.width_pt.is_some(), "width_pt"),
+                (patch.cap.is_some(), "cap"),
+                (patch.join.is_some(), "join"),
+                (patch.dash.is_some(), "dash"),
+                (patch.align.is_some(), "align"),
+            ])?,
+            SlotKind::Stroke {
+                width_pt,
+                cap,
+                join,
+                dash,
+                align,
+            } => {
+                if let Some(v) = patch.width_pt {
+                    *width_pt = v;
+                }
+                if let Some(v) = patch.cap {
+                    *cap = v;
+                }
+                if let Some(v) = patch.join {
+                    *join = v;
+                }
+                if let Some(v) = &patch.dash {
+                    dash.clone_from(v);
+                }
+                if let Some(v) = patch.align {
+                    *align = align_of(v)?;
+                }
+            }
+        }
+        if let Some(paint) = &patch.paint {
+            slot.paint = self.slot_paint(paint)?;
+        }
+        if let Some(v) = patch.opacity {
+            slot.opacity = v;
+        }
+        if let Some(v) = patch.blend {
+            slot.blend = v;
+        }
+        if let Some(v) = patch.enabled {
+            slot.enabled = v;
+        }
+        slot.validate().map_err(|e| refused("", e))?;
+        let mut slots = before.slots().to_vec();
+        slots[index] = slot;
+        self.commit_appearance(id, before, Appearance::from_slots(slots), Some(index))
+    }
+
+    /// Remove slot `slot_id` from artwork `art_id`'s appearance as one undo
+    /// step. Refused for a locked node.
+    pub fn art_appearance_remove(
+        &mut self,
+        art_id: &str,
+        slot_id: &str,
+    ) -> Result<bool, SessionError> {
+        let id = self.existing_art(art_id)?;
+        self.check_art_unlocked(id)?;
+        let before = self.appearance_of(id);
+        let index = slot_index(&before, slot_id)?;
+        let mut slots = before.slots().to_vec();
+        slots.remove(index);
+        self.commit_appearance(id, before, Appearance::from_slots(slots), None)
+    }
+
+    /// Put artwork `art_id`'s slots in the order `slot_ids` gives, bottom
+    /// first, as one undo step: every slot id exactly once, or it is
+    /// refused at `/slot_ids`. `false`, and no step, when the order is
+    /// unchanged. Refused for a locked node.
+    pub fn art_appearance_reorder(
+        &mut self,
+        art_id: &str,
+        slot_ids: &[&str],
+    ) -> Result<bool, SessionError> {
+        let id = self.existing_art(art_id)?;
+        self.check_art_unlocked(id)?;
+        let before = self.appearance_of(id);
+        let not_a_permutation = || {
+            invalid(
+                "/slot_ids",
+                format!(
+                    "give each of the appearance's {} slot ids exactly once, in the new order",
+                    before.slots().len()
+                ),
+            )
+        };
+        if slot_ids.len() != before.slots().len() {
+            return Err(not_a_permutation());
+        }
+        let mut slots = Vec::with_capacity(slot_ids.len());
+        for text in slot_ids {
+            let slot = text
+                .trim()
+                .parse::<SlotId>()
+                .ok()
+                .and_then(|slot| before.slot(slot))
+                .ok_or_else(not_a_permutation)?;
+            if slots.iter().any(|s: &AppearanceSlot| s.id == slot.id) {
+                return Err(not_a_permutation());
+            }
+            slots.push(slot.clone());
+        }
+        self.commit_appearance(id, before, Appearance::from_slots(slots), None)
+    }
+
+    fn appearance_of(&self, id: ArtId) -> Appearance {
+        self.project
+            .art(id)
+            .map(|n| n.appearance.clone())
+            .unwrap_or_default()
+    }
+
+    /// The paint `r` gives with the document's swatches, refused at
+    /// `/paint`.
+    fn slot_paint(&self, r: &PaintRef) -> Result<Paint, SessionError> {
+        Paint::resolve(r, &self.project.swatches).map_err(|e| {
+            refused(
+                "",
+                ArtError::new(ArtField::SlotPaint, format!("paint: {e}")),
+            )
+        })
+    }
+
+    /// Check `after` (the slot at `edited` reported at its own fields) and
+    /// that the node's kind takes it, then replace `before` with it as one
+    /// undo step; `false`, and no step, when it is `before`.
+    fn commit_appearance(
+        &mut self,
+        id: ArtId,
+        before: Appearance,
+        after: Appearance,
+        edited: Option<usize>,
+    ) -> Result<bool, SessionError> {
+        let node = self
+            .project
+            .art(id)
+            .ok_or_else(|| SessionError::ArtNotFound(id.to_string()))?;
+        after.validate().map_err(|e| slot_refusal(e, edited))?;
+        node.kind
+            .check_appearance(&after)
+            .map_err(|e| slot_refusal(e, edited))?;
+        if after == before {
+            return Ok(false);
+        }
+        self.execute_art_command(Box::new(SetArtAppearance::new(id, before, after)))?;
+        Ok(true)
+    }
+}
+
+/// The index of slot `slot_id` in `appearance`, or `missing_target` at
+/// `/slot_id`.
+fn slot_index(appearance: &Appearance, slot_id: &str) -> Result<usize, SessionError> {
+    let slot = slot_id
+        .trim()
+        .parse::<SlotId>()
+        .map_err(|_| missing_slot(slot_id))?;
+    appearance
+        .slots()
+        .iter()
+        .position(|s| s.id == slot)
+        .ok_or_else(|| missing_slot(slot_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use carto_core::art::{PT_PER_MM, PageSize};
+    use carto_core::color::ColorValue;
+    use carto_core::display_list::Item;
+
+    use super::*;
+    use crate::{
+        Color, JobRequest, PageExportFormat, PageExportOptions, PageSpec, RectSpec, TextSpec,
+    };
+
+    fn session() -> (Session, String) {
+        let mut s = Session::new("Appearance");
+        let page = s
+            .add_page(PageSpec {
+                name: None,
+                size_pt: PageSize::A4.size_pt(false),
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap();
+        (s, page.id.to_string())
+    }
+
+    /// A 50 × 30 mm rectangle at (20 mm, 20 mm) filled `fill`.
+    fn rect(s: &mut Session, page: &str, fill: Color) -> String {
+        s.add_rect(
+            page,
+            RectSpec {
+                name: Some("Box".into()),
+                at_pt: [20.0 * PT_PER_MM, 20.0 * PT_PER_MM],
+                size_pt: [50.0 * PT_PER_MM, 30.0 * PT_PER_MM],
+                corner_pt: None,
+                fill: Some(fill.into()),
+                stroke: None,
+                stroke_width_pt: None,
+                index: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string()
+    }
+
+    fn slots(s: &Session, art: &str) -> Vec<AppearanceSlot> {
+        s.art_appearance_get(art).unwrap().slots
+    }
+
+    fn stroke(width_pt: f64, color: Color) -> SlotSpec {
+        SlotSpec {
+            width_pt: Some(width_pt),
+            ..SlotSpec::new(SlotKindName::Stroke, color.into())
+        }
+    }
+
+    fn refused_at(error: SessionError) -> (String, String) {
+        match error {
+            SessionError::Validation(problems) => {
+                (problems[0].path.clone(), problems[0].code.clone())
+            }
+            other => panic!("not a validation error: {other:?}"),
+        }
+    }
+
+    /// Five slots: the rectangle's fill, a dashed half-opaque stroke, a
+    /// multiplied fill, a disabled stroke and a CMYK stroke on top.
+    fn five(s: &mut Session, art: &str) {
+        s.art_appearance_add(
+            art,
+            SlotSpec {
+                cap: Some(LineCap::Round),
+                join: Some(LineJoin::Bevel),
+                dash: Some(vec![6.0, 2.0]),
+                opacity: Some(0.5),
+                ..stroke(4.0, Color::WHITE)
+            },
+        )
+        .unwrap();
+        s.art_appearance_add(
+            art,
+            SlotSpec {
+                blend: Some(BlendMode::Multiply),
+                ..SlotSpec::new(SlotKindName::Fill, Color::rgb(0x44, 0xaa, 0x77).into())
+            },
+        )
+        .unwrap();
+        s.art_appearance_add(
+            art,
+            SlotSpec {
+                enabled: Some(false),
+                ..stroke(8.0, Color::BLACK)
+            },
+        )
+        .unwrap();
+        s.art_appearance_add(
+            art,
+            SlotSpec {
+                width_pt: Some(2.0),
+                ..SlotSpec::new(
+                    SlotKindName::Stroke,
+                    ColorValue::cmyk(100.0, 72.0, 0.0, 6.0).into(),
+                )
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn five_slots_survive_saving_and_reopening_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("a.bcarto");
+        let (mut s, page) = session();
+        let art = rect(&mut s, &page, Color::rgb(0xcc, 0x33, 0x33));
+        five(&mut s, &art);
+        let before = s.art_appearance_get(&art).unwrap();
+        assert_eq!(before.slots.len(), 5);
+        assert_eq!(before.slots[0].id, SlotId::LEGACY_FILL);
+        s.save_package(&package).unwrap();
+        let reopened = Session::open_package(&package).unwrap();
+        assert_eq!(reopened.art_appearance_get(&art).unwrap(), before);
+        assert_eq!(
+            crate::revision::content_json(&reopened.project_json().unwrap()),
+            crate::revision::content_json(&s.project_json().unwrap())
+        );
+    }
+
+    #[test]
+    fn add_remove_and_reorder_are_each_one_step_that_undo_restores_exactly() {
+        let (mut s, page) = session();
+        let art = rect(&mut s, &page, Color::rgb(0xcc, 0x33, 0x33));
+        let original = slots(&s, &art);
+        let wide = s
+            .art_appearance_add(&art, stroke(4.0, Color::WHITE))
+            .unwrap();
+        let narrow = s
+            .art_appearance_add(&art, stroke(2.0, Color::rgb(0x33, 0x33, 0x33)))
+            .unwrap();
+        let three = slots(&s, &art);
+        assert_eq!(three.len(), 3);
+        assert_eq!(s.undo_label(), Some("Edit appearance of “Box”"));
+        // Reorder: one step, undone exactly.
+        let order = [
+            narrow.id.to_string(),
+            three[0].id.to_string(),
+            wide.id.to_string(),
+        ];
+        let order: Vec<&str> = order.iter().map(String::as_str).collect();
+        let revision = s.revision();
+        assert!(s.art_appearance_reorder(&art, &order).unwrap());
+        assert_eq!(s.revision(), revision + 1);
+        assert_eq!(
+            slots(&s, &art).iter().map(|s| s.id).collect::<Vec<_>>(),
+            [narrow.id, three[0].id, wide.id]
+        );
+        s.undo().unwrap();
+        assert_eq!(slots(&s, &art), three);
+        // The same order again records nothing.
+        let same: Vec<String> = three.iter().map(|s| s.id.to_string()).collect();
+        let same: Vec<&str> = same.iter().map(String::as_str).collect();
+        let unchanged = s.revision();
+        assert!(!s.art_appearance_reorder(&art, &same).unwrap());
+        assert_eq!(s.revision(), unchanged);
+        // Remove, and undo.
+        assert!(s.art_appearance_remove(&art, &wide.id.to_string()).unwrap());
+        assert_eq!(slots(&s, &art).len(), 2);
+        s.undo().unwrap();
+        assert_eq!(slots(&s, &art), three);
+        // Adds undo one at a time, back to the original.
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert_eq!(slots(&s, &art), original);
+        // An add at the bottom, and an index past the top clamps.
+        let under = s
+            .art_appearance_add(
+                &art,
+                SlotSpec {
+                    index: Some(0),
+                    ..stroke(9.0, Color::BLACK)
+                },
+            )
+            .unwrap();
+        assert_eq!(slots(&s, &art)[0], under);
+        let over = s
+            .art_appearance_add(
+                &art,
+                SlotSpec {
+                    index: Some(99),
+                    ..stroke(1.0, Color::BLACK)
+                },
+            )
+            .unwrap();
+        assert_eq!(slots(&s, &art).last(), Some(&over));
+    }
+
+    #[test]
+    fn bad_slots_locks_and_text_are_refused_without_a_change() {
+        let (mut s, page) = session();
+        let art = rect(&mut s, &page, Color::rgb(0xcc, 0x33, 0x33));
+        let fill = slots(&s, &art)[0].id.to_string();
+        let revision = s.revision();
+        let e = s
+            .art_appearance_add(
+                &art,
+                SlotSpec {
+                    align: Some(StrokeAlignRequest::Outside),
+                    ..stroke(1.0, Color::BLACK)
+                },
+            )
+            .unwrap_err();
+        assert_eq!(refused_at(e), ("/align".into(), "unavailable".into()));
+        let e = s
+            .art_appearance_set(
+                &art,
+                &fill,
+                SlotPatch {
+                    cap: Some(LineCap::Round),
+                    ..SlotPatch::default()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(refused_at(e), ("/cap".into(), "range".into()));
+        let e = s
+            .art_appearance_set(&art, &SlotId::new().to_string(), SlotPatch::default())
+            .unwrap_err();
+        assert_eq!(refused_at(e), ("/slot_id".into(), "missing_target".into()));
+        let e = s.art_appearance_reorder(&art, &[]).unwrap_err();
+        assert_eq!(refused_at(e), ("/slot_ids".into(), "range".into()));
+        assert!(matches!(
+            s.art_appearance_get(&SlotId::new().to_string()),
+            Err(SessionError::ArtNotFound(_))
+        ));
+        assert_eq!(s.revision(), revision, "nothing was committed");
+        // Locked: every edit refused, the reading allowed.
+        s.set_art_locked(&art, true).unwrap();
+        let locked = s.revision();
+        assert!(matches!(
+            s.art_appearance_remove(&art, &fill),
+            Err(SessionError::Locked(_))
+        ));
+        assert_eq!(s.revision(), locked);
+        s.set_art_locked(&art, false).unwrap();
+        // Text takes one plain fill and no stroke.
+        let text = s
+            .add_text(
+                &page,
+                TextSpec {
+                    name: Some("Title".into()),
+                    at_pt: [72.0, 72.0],
+                    content: "Larkspur".into(),
+                    font: carto_core::art::FontSpec::new("Helvetica", 24.0),
+                    align: None,
+                    tracking_pt: None,
+                    fill: None,
+                    index: None,
+                    frame: None,
+                },
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let before = s.revision();
+        let e = s
+            .art_appearance_add(&text, stroke(1.0, Color::WHITE))
+            .unwrap_err();
+        assert_eq!(refused_at(e), ("/kind".into(), "range".into()));
+        let e = s
+            .art_appearance_add(
+                &text,
+                SlotSpec::new(SlotKindName::Fill, Color::WHITE.into()),
+            )
+            .unwrap_err();
+        assert_eq!(refused_at(e), ("/kind".into(), "range".into()));
+        let glyphs = slots(&s, &text)[0].id.to_string();
+        let e = s
+            .art_appearance_set(
+                &text,
+                &glyphs,
+                SlotPatch {
+                    opacity: Some(0.5),
+                    ..SlotPatch::default()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(refused_at(e), ("/opacity".into(), "range".into()));
+        assert_eq!(s.revision(), before);
+    }
+
+    fn options(format: PageExportFormat) -> PageExportOptions {
+        PageExportOptions {
+            format,
+            dpi: 72.0,
+            ..PageExportOptions::default()
+        }
+    }
+
+    /// The RGB at page point (x, y) of a 72-dpi PNG.
+    fn pixel(png_path: &std::path::Path, [x, y]: [f64; 2]) -> [u8; 3] {
+        let decoder = png::Decoder::new(std::io::BufReader::new(
+            std::fs::File::open(png_path).unwrap(),
+        ));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let channels = info.color_type.samples();
+        let at = (y.round() as usize * info.width as usize + x.round() as usize) * channels;
+        [buf[at], buf[at + 1], buf[at + 2]]
+    }
+
+    /// The fill and stroke colours of every path the canvas draws for
+    /// `page`, groups included.
+    fn canvas_colors(s: &Session, page: &str) -> Vec<Color> {
+        fn walk(items: &[Item], out: &mut Vec<Color>) {
+            for item in items {
+                match item {
+                    Item::Group(g) => walk(&g.items, out),
+                    Item::Path(p) => {
+                        out.extend(p.fill.iter().map(|f| f.color));
+                        out.extend(p.stroke.iter().map(|s| s.paint.color));
+                    }
+                    Item::Text(_) | Item::Image(_) => {}
+                }
+            }
+        }
+        let (_, dl) = s.compile_canvas_page(page).unwrap();
+        let mut out = Vec::new();
+        walk(&dl.root.items, &mut out);
+        out
+    }
+
+    #[test]
+    fn a_disabled_slot_draws_nothing_and_cmyk_in_any_slot_refuses_pdf() {
+        let (mut s, page) = session();
+        let red = Color::rgb(0xcc, 0x33, 0x33);
+        let art = rect(&mut s, &page, red);
+        let blue = s
+            .art_appearance_add(
+                &art,
+                SlotSpec {
+                    enabled: Some(false),
+                    ..SlotSpec::new(SlotKindName::Fill, Color::rgb(0, 0, 0xff).into())
+                },
+            )
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let centre = [45.0 * PT_PER_MM, 35.0 * PT_PER_MM];
+        let export = |s: &Session, name: &str, format| {
+            let path = dir.path().join(name);
+            s.export_page(
+                &page,
+                &path,
+                &options(format),
+                JobRequest::default(),
+                &mut |_| true,
+            )
+            .unwrap();
+            path
+        };
+        let off = export(&s, "off.png", PageExportFormat::Png);
+        assert_eq!(pixel(&off, centre), [0xcc, 0x33, 0x33]);
+        let svg = std::fs::read_to_string(export(&s, "off.svg", PageExportFormat::Svg)).unwrap();
+        assert!(!svg.contains("#0000ff"), "{svg}");
+        export(&s, "off.pdf", PageExportFormat::Pdf);
+        let canvas = canvas_colors(&s, &page);
+        assert!(canvas.contains(&red), "{canvas:?}");
+        assert!(!canvas.contains(&Color::rgb(0, 0, 0xff)), "{canvas:?}");
+        // Enabled, it covers the red fill in every output.
+        let enable = SlotPatch {
+            enabled: Some(true),
+            ..SlotPatch::default()
+        };
+        assert!(
+            s.art_appearance_set(&art, &blue.id.to_string(), enable)
+                .unwrap()
+        );
+        let on = export(&s, "on.png", PageExportFormat::Png);
+        assert_eq!(pixel(&on, centre), [0, 0, 0xff]);
+        let svg = std::fs::read_to_string(export(&s, "on.svg", PageExportFormat::Svg)).unwrap();
+        assert!(svg.contains("#0000ff"), "{svg}");
+        assert!(canvas_colors(&s, &page).contains(&Color::rgb(0, 0, 0xff)));
+        // An opacity and blend slot is a transparency group the PDF keeps
+        // (an ExtGState with /ca and /BM), not a refusal or a drop.
+        let translucent = SlotPatch {
+            opacity: Some(0.5),
+            blend: Some(BlendMode::Multiply),
+            ..SlotPatch::default()
+        };
+        assert!(
+            s.art_appearance_set(&art, &blue.id.to_string(), translucent)
+                .unwrap()
+        );
+        let pdf = std::fs::read(export(&s, "blend.pdf", PageExportFormat::Pdf)).unwrap();
+        let has = |needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+        assert!(
+            has(b"/BM /Multiply") && has(b"/ca 0.5"),
+            "the PDF lost the group"
+        );
+        // A CMYK paint in the third slot, disabled even, refuses PDF.
+        s.art_appearance_add(&art, stroke(1.0, Color::BLACK))
+            .unwrap();
+        s.art_appearance_add(
+            &art,
+            SlotSpec {
+                enabled: Some(false),
+                index: Some(2),
+                ..SlotSpec::new(
+                    SlotKindName::Stroke,
+                    ColorValue::cmyk(100.0, 72.0, 0.0, 6.0).into(),
+                )
+            },
+        )
+        .unwrap();
+        assert!(slots(&s, &art)[2].paint.is_tagged());
+        let pdf = dir.path().join("cmyk.pdf");
+        let Err(SessionError::Validation(problems)) = s.export_page(
+            &page,
+            &pdf,
+            &options(PageExportFormat::Pdf),
+            JobRequest::default(),
+            &mut |_| true,
+        ) else {
+            panic!("a page with a CMYK slot exported as PDF");
+        };
+        assert_eq!(problems[0].code, "unsupported");
+        assert!(
+            problems[0].message.contains("#868"),
+            "{}",
+            problems[0].message
+        );
+        assert!(!pdf.exists());
+    }
+}

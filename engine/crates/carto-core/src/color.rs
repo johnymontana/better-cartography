@@ -698,9 +698,7 @@ pub fn validate_swatches(swatches: &[Swatch]) -> Result<(), String> {
 /// is global.
 pub fn validate_links(pages: &[Page], swatches: &[Swatch]) -> Result<(), String> {
     for node in pages.iter().flat_map(|p| &p.items) {
-        let fill = node.appearance.fill_paint();
-        let stroke = node.appearance.stroke().map(|s| s.paint());
-        for paint in [fill, stroke].into_iter().flatten() {
+        for paint in node.appearance.paints() {
             let Some(id) = paint.swatch() else { continue };
             match swatches.iter().find(|s| s.id == id) {
                 Some(s) if s.global => {}
@@ -727,15 +725,15 @@ impl Project {
         self.swatches.iter().find(|s| s.id == id)
     }
 
-    /// The fills and strokes linked to swatch `id`, in page and item order.
+    /// The appearance slots, fills and strokes, linked to swatch `id`
+    /// (#866: every slot, disabled ones too), in page, item and slot order.
     pub fn paints_linked_to(&self, id: SwatchId) -> Vec<(ArtId, PaintSlot)> {
         let mut out = Vec::new();
         for node in self.pages.iter().flat_map(|p| &p.items) {
-            if node.appearance.fill_paint().and_then(|p| p.swatch()) == Some(id) {
-                out.push((node.id, PaintSlot::Fill));
-            }
-            if node.appearance.stroke().and_then(|s| s.paint().swatch()) == Some(id) {
-                out.push((node.id, PaintSlot::Stroke));
+            for slot in node.appearance.slots() {
+                if slot.paint.swatch() == Some(id) {
+                    out.push((node.id, slot.id));
+                }
             }
         }
         out

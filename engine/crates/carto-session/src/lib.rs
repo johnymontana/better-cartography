@@ -11872,6 +11872,7 @@ pub use tile_table::{
 
 // Pages and their artwork (#837).
 mod art;
+pub use art::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
 pub use art::{
     ArtRecord, DEFAULT_TEXT_FILL, FramePatch, FrameRecord, FrameScalePolicy, FrameSpec, PageSize,
     PageSpec, PageSummary, PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout,

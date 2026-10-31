@@ -84,6 +84,21 @@
     },
     "text_layout": {
       "$ref": "#/$defs/TextLayout"
+    },
+    "appearance_record": {
+      "$ref": "#/$defs/AppearanceRecord"
+    },
+    "appearance_slot": {
+      "$ref": "#/$defs/AppearanceSlot"
+    },
+    "slot_spec": {
+      "$ref": "#/$defs/SlotSpec"
+    },
+    "slot_patch": {
+      "$ref": "#/$defs/SlotPatch"
+    },
+    "dash_or_none": {
+      "$ref": "#/$defs/DashOrNone"
     }
   },
   "required": [
@@ -113,7 +128,12 @@
     "swatch_spec",
     "swatch_patch",
     "text_frame",
-    "text_layout"
+    "text_layout",
+    "appearance_record",
+    "appearance_slot",
+    "slot_spec",
+    "slot_patch",
+    "dash_or_none"
   ],
   "$defs": {
     "PageSpec": {
@@ -1219,33 +1239,53 @@
       ]
     },
     "Appearance": {
-      "description": "A node's fill and stroke; either may be absent.",
-      "type": "object",
-      "properties": {
-        "fill": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Paint"
+      "description": "How a node is painted: at most one fill under at most one stroke as {fill, stroke} (each optional, null for none), or any stack of fill and stroke slots as {slots: [...]}, bottom first (#866).",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Paint"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
-            {
-              "type": "null"
+            "stroke": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Stroke"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
-          ],
-          "default": null
+          },
+          "additionalProperties": false
         },
-        "stroke": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Stroke"
-            },
-            {
-              "type": "null"
+        {
+          "type": "object",
+          "properties": {
+            "slots": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AppearanceSlot"
+              },
+              "maxItems": 64
             }
+          },
+          "required": [
+            "slots"
           ],
-          "default": null
+          "additionalProperties": false
         }
-      },
-      "additionalProperties": false
+      ]
     },
     "Paint": {
       "description": "What fills an area or a stroke: `{\"type\": \"solid\", \"color\": …}`.",
@@ -1496,6 +1536,147 @@
       "required": [
         "paint",
         "width_pt"
+      ]
+    },
+    "AppearanceSlot": {
+      "description": "One layer of an appearance: what it paints, with which paint, how opaque\nand blended, and whether it is drawn at all.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable within its appearance.",
+          "$ref": "#/$defs/SlotId"
+        },
+        "kind": {
+          "$ref": "#/$defs/SlotKind"
+        },
+        "paint": {
+          "$ref": "#/$defs/Paint"
+        },
+        "opacity": {
+          "description": "0 to 1; 1 when absent.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "blend": {
+          "description": "How the slot composites with what is under it; normal when absent.",
+          "$ref": "#/$defs/BlendMode",
+          "default": "normal"
+        },
+        "enabled": {
+          "description": "A disabled slot is kept but draws nothing; enabled when absent.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "paint"
+      ]
+    },
+    "SlotId": {
+      "description": "An appearance slot's stable identity, unique within its appearance\n(#866).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "SlotKind": {
+      "description": "What a slot paints: the area (`{\"type\": \"fill\"}`) or a line along the\noutline (`{\"type\": \"stroke\", \"width_pt\": …}`), whose caps, joins and\nalignment default to butt, miter and centre (SVG's defaults, as art\nstrokes always were) and which is solid without a `dash`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "fill"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "width_pt": {
+              "description": "0 to [`MAX_ART_EXTENT_PT`]; 0 draws nothing.",
+              "type": "number",
+              "format": "double"
+            },
+            "cap": {
+              "$ref": "#/$defs/LineCap",
+              "default": "butt"
+            },
+            "join": {
+              "$ref": "#/$defs/LineJoin",
+              "default": "miter"
+            },
+            "dash": {
+              "description": "Dash and gap lengths in points, an even number of them, each 0\nto [`MAX_ART_EXTENT_PT`] and not all 0; solid when absent.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "align": {
+              "$ref": "#/$defs/StrokeAlign",
+              "default": "center"
+            },
+            "type": {
+              "type": "string",
+              "const": "stroke"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "width_pt"
+          ]
+        }
+      ]
+    },
+    "LineCap": {
+      "description": "How a stroke's open ends (and its dashes) end: `\"butt\"`, `\"round\"`\nor `\"square\"`, as styles write them.",
+      "type": "string",
+      "enum": [
+        "butt",
+        "round",
+        "square"
+      ]
+    },
+    "LineJoin": {
+      "description": "How a stroke's corners are drawn: `\"miter\"`, `\"round\"` or `\"bevel\"`,\nas styles write them.",
+      "type": "string",
+      "enum": [
+        "miter",
+        "round",
+        "bevel"
+      ]
+    },
+    "StrokeAlign": {
+      "description": "Where a stroke slot's line sits on the outline: centred on it. Inside\nand outside alignment arrive with #894; nothing that cannot be drawn is\nstored.",
+      "type": "string",
+      "enum": [
+        "center"
+      ]
+    },
+    "BlendMode": {
+      "type": "string",
+      "enum": [
+        "normal",
+        "multiply",
+        "screen",
+        "overlay",
+        "darken",
+        "lighten",
+        "soft_light",
+        "hard_light"
       ]
     },
     "ArtKind": {
@@ -2800,6 +2981,258 @@
         }
       },
       "additionalProperties": false
+    },
+    "AppearanceRecord": {
+      "description": "A node's appearance as `art.appearance.get` reports it: whose it is and\nits slots, bottom first (always this shape, whatever form the project\nfile holds it in).",
+      "type": "object",
+      "properties": {
+        "art_id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AppearanceSlot"
+          }
+        }
+      },
+      "required": [
+        "art_id",
+        "name",
+        "slots"
+      ]
+    },
+    "SlotSpec": {
+      "description": "A new appearance slot: its kind and paint, a stroke's width, caps,\njoins, dash and alignment, and optionally its opacity, blend mode,\nwhether it is enabled and its position in the stack.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/SlotKindName"
+        },
+        "paint": {
+          "description": "A colour (a hex, or a CMYK or spot object) or a document swatch\n(#854).",
+          "$ref": "#/$defs/PaintRef"
+        },
+        "width_pt": {
+          "description": "A stroke's width in points; 1 when absent. A fill has none.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "cap": {
+          "description": "A stroke's caps; butt when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineCap"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "join": {
+          "description": "A stroke's joins; miter when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineJoin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dash": {
+          "description": "A stroke's dash and gap lengths in points, an even number of them;\nsolid when absent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "default": null
+        },
+        "align": {
+          "description": "A stroke's alignment; center when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeAlignRequest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "opacity": {
+          "description": "0 to 1; 1 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "blend": {
+          "description": "Normal when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlendMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "enabled": {
+          "description": "True when absent.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position in the stack, bottom first, clamped to the top;\non top when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "paint"
+      ]
+    },
+    "SlotKindName": {
+      "description": "What a new slot paints: the area or a line along the outline.",
+      "type": "string",
+      "enum": [
+        "fill",
+        "stroke"
+      ]
+    },
+    "StrokeAlignRequest": {
+      "description": "Where a stroke sits on the outline, as asked: only `center` draws today;\n`inside` and `outside` are refused as unavailable until #894.",
+      "type": "string",
+      "enum": [
+        "center",
+        "inside",
+        "outside"
+      ]
+    },
+    "SlotPatch": {
+      "description": "A change to one slot; absent fields are left as they are. The stroke\nfields (`width_pt`, `cap`, `join`, `dash`, `align`) are refused for a\nfill slot.",
+      "type": "object",
+      "properties": {
+        "paint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "cap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineCap"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "join": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineJoin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dash": {
+          "description": "Dash and gap lengths, or `null` for a solid line.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeAlignRequest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "blend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlendMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "DashOrNone": {
+      "description": "Dash and gap lengths in points, an even number of them, or null for a solid line.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "number"
+      }
     }
   }
 }
