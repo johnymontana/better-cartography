@@ -844,12 +844,62 @@ fn a_restricted_font_and_a_colour_font_are_refused_naming_them() {
             panic!("an emoji face is not refused");
         };
         assert_eq!(refusal.reason, FontRefusalReason::NoOutlines);
+        let message = refusal.message();
         assert!(
-            refusal.message().contains("colour images"),
-            "{}",
-            refusal.message()
+            message.starts_with(
+                "the font “Apple Color Emoji” cannot be embedded in a PDF: its glyphs are \
+                 colour images"
+            ) && message.contains("such as emoji")
+                && !message.contains("#862"),
+            "{message}"
         );
     }
+}
+
+/// A cluster whose glyphs are reordered (the Devanagari i-matra is drawn
+/// before its consonant) is extracted as its text: one glyph cannot map
+/// to "नि" in one label and "न" in another, so the cluster carries
+/// `/ActualText`, and `pdftotext` prints both labels exactly.
+#[test]
+fn a_reordered_cluster_is_extracted_as_its_text() {
+    let test = "a_reordered_cluster_is_extracted_as_its_text";
+    let (Some(mut river), Some(mut city)) = (
+        installed(test, "Kohinoor Devanagari", 400, "नदी"),
+        installed(test, "Kohinoor Devanagari", 400, "दिल्ली"),
+    ) else {
+        return;
+    };
+    river.origin = [20.0, 40.0];
+    city.origin = [20.0, 100.0];
+    let dl = list(vec![Item::Text(river), Item::Text(city)]);
+    let page = PdfPage::trimmed([200.0, 140.0]);
+    let pdf = text(&dl, &page);
+    assert!(
+        pdf.contains("/Span <<\n  /ActualText <FEFF0926093F>"),
+        "{pdf}"
+    );
+    assert_eq!(pdf.matches(" BDC\n").count(), pdf.matches("EMC\n").count());
+    if Command::new("pdftotext").arg("-v").output().is_err() {
+        eprintln!("skipped {test}: no poppler/qpdf");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("p.pdf");
+    std::fs::write(&file, write_pdf_page(&dl, &page, &plain()).unwrap()).unwrap();
+    let out = Command::new("pdftotext")
+        .arg(&file)
+        .arg("-")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let lines: Vec<String> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    assert_eq!(lines, ["नदी", "दिल्ली"]);
 }
 
 /// The text fixture's page (#845) compiled: (list, page size).

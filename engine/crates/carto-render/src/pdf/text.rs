@@ -17,8 +17,10 @@
 //! - Each face is one Type0 font (Identity-H) whose CIDs are the glyphs of
 //!   a subset, numbered in the order they are first shown; `/CIDToGIDMap
 //!   /Identity`, a `/W` array of the advances, a font descriptor and a
-//!   ToUnicode CMap mapping each glyph to the text of the first cluster it
-//!   starts. A static TrueType face is subset by `subsetter` into a
+//!   ToUnicode CMap mapping each glyph to the text of the first cluster of
+//!   that one glyph it shows. A cluster the map cannot say (several
+//!   glyphs, reordered as a Devanagari i-matra is, or a glyph mapped to
+//!   other text) is marked content with `/ActualText` its text. A static TrueType face is subset by `subsetter` into a
 //!   CIDFontType2 (`/FontFile2`), a static CFF face into a CIDFontType0
 //!   (`/FontFile3 /OpenType`); any other face (variable, CFF2, Apple's
 //!   `hvgl`, which PingFang is) becomes a TrueType font built from Skia's
@@ -35,7 +37,7 @@ use carto_core::display_list::{Group, Item, LineCap, LineJoin, PathItem, Stroke,
 use pdf_writer::types::{
     CidFontType, FontFlags, LineJoinStyle, SystemInfo, TextRenderingMode, UnicodeCmap,
 };
-use pdf_writer::{Content, Filter, Finish, Name, Rect, Ref, Str};
+use pdf_writer::{Content, Filter, Finish, Name, Rect, Ref, Str, TextStr};
 use skia_safe::{Font, FontHinting, Matrix, Typeface};
 use subsetter::GlyphRemapper;
 
@@ -63,14 +65,22 @@ pub struct FontRefusal {
 
 impl FontRefusal {
     /// "the font “Ayuthaya” cannot be embedded in a PDF: its licence does
-    /// not permit embedding; outlining arrives with #862".
+    /// not permit embedding; outlining arrives with #862". Outlining does
+    /// not draw colour glyphs, and no slice plans them yet, so a colour
+    /// face's message asks for other text or another font instead.
     pub fn message(&self) -> String {
         let why = match self.reason {
-            FontRefusalReason::Restricted => "its licence does not permit embedding",
-            FontRefusalReason::NoOutlines => "its glyphs are colour images, not outlines",
+            FontRefusalReason::Restricted => {
+                "its licence does not permit embedding; outlining arrives with #862"
+            }
+            FontRefusalReason::NoOutlines => {
+                "its glyphs are colour images, not outlines, which PDF export does not \
+                 draw yet; remove the characters set in it (such as emoji) or choose a \
+                 font that has them as outlines"
+            }
         };
         format!(
-            "the font “{}” cannot be embedded in a PDF: {why}; outlining arrives with #862",
+            "the font “{}” cannot be embedded in a PDF: {why}",
             self.family
         )
     }
@@ -180,7 +190,8 @@ struct FontEntry {
     subset: bool,
     /// Original glyph ids to CIDs, in the order first shown.
     glyphs: GlyphRemapper,
-    /// The text each CID shows: its first cluster's.
+    /// The text each CID shows: that of the first cluster of one glyph it
+    /// is ([`cluster_spans`]).
     text: BTreeMap<u16, String>,
 }
 
@@ -284,6 +295,97 @@ fn subset_tag(name: &str, typeface: &Typeface, glyphs: &GlyphRemapper) -> String
         .collect()
 }
 
+/// The glyphs of one cluster of a run, and the text a reader extracts
+/// from them when the ToUnicode map cannot say it.
+#[derive(Debug, PartialEq, Eq)]
+struct Span {
+    /// Indices of the run's glyphs.
+    glyphs: std::ops::Range<usize>,
+    /// The cluster's text, as `/ActualText`, or `None` when each glyph's
+    /// ToUnicode entry is its text.
+    actual_text: Option<String>,
+}
+
+/// A run's glyphs as [`cluster_spans`] reads them.
+struct Shown<'a> {
+    /// Each glyph's cluster ([`crate::text::GlyphRun::clusters`]).
+    clusters: &'a [std::ops::Range<usize>],
+    /// The face's glyph ids.
+    glyphs: &'a [u16],
+    /// Their CIDs.
+    cids: &'a [u16],
+    /// The item's text.
+    text: &'a str,
+}
+
+/// A run's glyphs grouped into their clusters (consecutive glyphs with
+/// one cluster start), adding to `to_unicode` (CID to text, the first
+/// mapping a CID gets wins) what each glyph shows.
+///
+/// The ToUnicode map is one text a glyph for the whole font, so it can
+/// only say a cluster of one glyph whose entry is that cluster's text. A
+/// cluster of several glyphs (a base and its marks, a Devanagari i-matra
+/// shaped before its consonant) or one glyph whose entry another cluster
+/// set (a glyph that shows "न" here and "नि" elsewhere) is marked
+/// content with `/ActualText` its text, which readers that honour it
+/// (poppler, Acrobat) extract instead of the glyphs' entries. For those
+/// that do not (PDFKit), each glyph of such a cluster that has no entry
+/// yet maps to the cluster's character whose `nominal` glyph it is, and
+/// the first glyph left over to the characters left over, so no
+/// character is lost, though a reordered one is read in glyph order.
+fn cluster_spans(
+    run: &Shown,
+    nominal: &dyn Fn(char) -> u16,
+    to_unicode: &mut BTreeMap<u16, String>,
+) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < run.cids.len() {
+        let start = run.clusters.get(i).map_or(usize::MAX, |c| c.start);
+        let mut end = i + 1;
+        while end < run.cids.len() && run.clusters.get(end).map(|c| c.start) == Some(start) {
+            end += 1;
+        }
+        let shown = (run.clusters.get(i))
+            .and_then(|c| run.text.get(c.clone()))
+            .unwrap_or("");
+        let actual_text = if end - i == 1 {
+            if !shown.is_empty() {
+                (to_unicode.entry(run.cids[i])).or_insert_with(|| shown.to_string());
+            }
+            let mapped = to_unicode.get(&run.cids[i]).map_or("", String::as_str);
+            (!shown.is_empty() && mapped != shown).then(|| shown.to_string())
+        } else if shown.is_empty() {
+            None
+        } else {
+            let mut left: Vec<char> = shown.chars().collect();
+            let mut unmatched = None;
+            for k in i..end {
+                let glyph = run.glyphs.get(k).copied().unwrap_or(0);
+                match left.iter().position(|&c| nominal(c) == glyph && glyph != 0) {
+                    Some(at) => {
+                        let c = left.remove(at);
+                        (to_unicode.entry(run.cids[k])).or_insert_with(|| c.to_string());
+                    }
+                    None => {
+                        unmatched.get_or_insert(k);
+                    }
+                }
+            }
+            if let Some(k) = unmatched.filter(|_| !left.is_empty()) {
+                (to_unicode.entry(run.cids[k])).or_insert_with(|| left.into_iter().collect());
+            }
+            Some(shown.to_string())
+        };
+        spans.push(Span {
+            glyphs: i..end,
+            actual_text,
+        });
+        i = end;
+    }
+    spans
+}
+
 /// `typeface` at `size` with nothing synthetic, unhinted: what metrics and
 /// outlines are read from.
 fn plain(typeface: &Typeface, size: f32) -> Font {
@@ -340,15 +442,17 @@ impl Writer {
             let name = res.font(entry.font);
             let size = run.font.size();
             content.set_font(Name(name.as_bytes()), size);
-            let cids: Vec<u16> = (run.glyphs.iter().zip(&run.clusters))
-                .map(|(&g, cluster)| {
-                    let cid = entry.glyphs.remap(g);
-                    if let Some(text) = t.text.get(cluster.clone()).filter(|s| !s.is_empty()) {
-                        entry.text.entry(cid).or_insert_with(|| text.to_string());
-                    }
-                    cid
-                })
-                .collect();
+            let cids: Vec<u16> = run.glyphs.iter().map(|&g| entry.glyphs.remap(g)).collect();
+            let spans = cluster_spans(
+                &Shown {
+                    clusters: &run.clusters,
+                    glyphs: &run.glyphs,
+                    cids: &cids,
+                    text: &t.text,
+                },
+                &|c| typeface.unichar_to_glyph(c as i32),
+                &mut entry.text,
+            );
             if run.font.is_embolden() != fake_bold {
                 fake_bold = run.font.is_embolden();
                 if fake_bold {
@@ -361,9 +465,20 @@ impl Writer {
                     content.set_text_rendering_mode(TextRenderingMode::Fill);
                 }
             }
-            for (cid, m) in cids.into_iter().zip(&run.matrices) {
-                content.set_text_matrix(text_matrix(m, &run.font));
-                content.show(Str(&cid.to_be_bytes()));
+            for span in spans {
+                if let Some(actual) = &span.actual_text {
+                    content
+                        .begin_marked_content_with_properties(Name(b"Span"))
+                        .properties()
+                        .actual_text(TextStr(actual));
+                }
+                for i in span.glyphs.clone() {
+                    content.set_text_matrix(text_matrix(&run.matrices[i], &run.font));
+                    content.show(Str(&cids[i].to_be_bytes()));
+                }
+                if span.actual_text.is_some() {
+                    content.end_marked_content();
+                }
             }
         }
         content.end_text();
@@ -542,4 +657,81 @@ fn outline_font(typeface: &Typeface, originals: &[u16], name: &str) -> Vec<u8> {
             fixed_pitch: typeface.is_fixed_pitch(),
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spans(
+        clusters: &[std::ops::Range<usize>],
+        glyphs: &[u16],
+        cids: &[u16],
+        text: &str,
+        map: &mut BTreeMap<u16, String>,
+    ) -> Vec<Span> {
+        // Each character's nominal glyph: its code point's low byte.
+        let nominal = |c: char| (c as u32 & 0xFF) as u16;
+        let run = Shown {
+            clusters,
+            glyphs,
+            cids,
+            text,
+        };
+        cluster_spans(&run, &nominal, map)
+    }
+
+    #[test]
+    fn a_cluster_of_several_glyphs_or_a_glyph_mapped_elsewhere_has_actual_text() {
+        let mut map = BTreeMap::new();
+        // "नि" shaped as the i-matra (U+093F, glyph 0x3F, CID 1) before न
+        // (U+0928, glyph 0x28, CID 2), one cluster; then "न" alone.
+        let text = "निन";
+        let got = spans(
+            &[0..6, 0..0, 6..9],
+            &[0x3F, 0x28, 0x28],
+            &[1, 2, 2],
+            text,
+            &mut map,
+        );
+        assert_eq!(
+            got,
+            [
+                Span {
+                    glyphs: 0..2,
+                    actual_text: Some("नि".into())
+                },
+                Span {
+                    glyphs: 2..3,
+                    actual_text: None
+                }
+            ]
+        );
+        // Each glyph of the cluster maps to its own character.
+        assert_eq!(
+            map,
+            BTreeMap::from([(1, "\u{93F}".to_string()), (2, "न".to_string())])
+        );
+        // A ligature is one glyph whose entry is its cluster's text; the
+        // same glyph showing other text later is marked.
+        let got = spans(
+            &[0..2, 2..3, 3..5],
+            &[0x90, 0x78, 0x90],
+            &[3, 4, 3],
+            "fixfj",
+            &mut map,
+        );
+        assert_eq!(
+            got.iter()
+                .map(|s| s.actual_text.as_deref())
+                .collect::<Vec<_>>(),
+            [None, None, Some("fj")]
+        );
+        assert_eq!((map[&3].as_str(), map[&4].as_str()), ("fi", "x"));
+        // A cluster's glyph that is no character's nominal glyph (a
+        // substituted mark) takes the characters left over.
+        let got = spans(&[0..3, 0..0], &[0x65, 0x99], &[5, 6], "e\u{301}", &mut map);
+        assert_eq!(got[0].actual_text.as_deref(), Some("e\u{301}"));
+        assert_eq!((map[&5].as_str(), map[&6].as_str()), ("e", "\u{301}"));
+    }
 }

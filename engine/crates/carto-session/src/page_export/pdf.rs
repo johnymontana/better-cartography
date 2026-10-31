@@ -14,8 +14,8 @@ use crate::{ExportProgress, SessionError, ValidationProblem};
 /// validation problem at `/format`, code `unsupported` naming the slice
 /// that adds what it cannot encode yet ("images in PDF arrive with #863"),
 /// or code `font_not_embeddable` naming a font whose licence forbids
-/// embedding or whose glyphs are colour images (#857; outlining arrives
-/// with #862). Shapes the page's text to find its fonts.
+/// embedding (outlining arrives with #862) or whose glyphs are colour
+/// images, such as emoji (#857). Shapes the page's text to find its fonts.
 pub(super) fn refuse_unsupported(dl: &DisplayList) -> Result<(), SessionError> {
     let (code, message) = match check(dl) {
         Ok(()) => return Ok(()),

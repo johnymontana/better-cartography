@@ -38,8 +38,9 @@
 //! What it cannot encode yet is refused before anything is written, naming
 //! the slice that adds it ([`unsupported`]): images (#863), gradients and
 //! patterns (#875); and a font whose licence forbids embedding, or whose
-//! glyphs are colour images, is refused naming the font ([`check`],
-//! [`FontRefusal`]; outlining arrives with #862).
+//! glyphs are colour images (emoji), is refused naming the font
+//! ([`check`], [`FontRefusal`]; outlining a restricted font arrives with
+//! #862, and no slice plans colour glyphs yet).
 //!
 //! The bytes depend only on the input: no creation date, no file
 //! identifier; the producer is "Better Cartography" and the title the
