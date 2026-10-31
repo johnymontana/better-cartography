@@ -45,6 +45,9 @@ mod data;
 mod document;
 mod elevation;
 mod eval;
+mod feature_override;
+#[cfg(test)]
+mod feature_override_tests;
 mod host;
 mod jobs;
 mod label;
@@ -111,4 +114,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_appearance::HANDLERS,
     art_group::HANDLERS,
     art_frame_override::HANDLERS,
+    feature_override::HANDLERS,
 ];

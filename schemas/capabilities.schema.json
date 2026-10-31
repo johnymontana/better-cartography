@@ -272,6 +272,11 @@
           "description": "Tagged colour and document swatches (#854).",
           "type": "string",
           "const": "color"
+        },
+        {
+          "description": "Per-feature overrides of vector layers (#876).",
+          "type": "string",
+          "const": "feature"
         }
       ]
     },

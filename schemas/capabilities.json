@@ -9239,6 +9239,286 @@
       }
     },
     {
+      "id": "feature.override.get",
+      "version": 1,
+      "domain": "feature",
+      "kind": "inspect",
+      "summary": "One feature's effective fill, stroke, hidden and offset_pt, each with its origin (frame, layer or rule), in the layer-wide scope or in one map frame; with its key column, rowid, the rule that draws it and the scale that rule was resolved at, and warnings (a rowid key, a key that names no feature now).",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The feature's key: the value, as text, of the layer's feature key column (feature.override.get reports it as key_column), or its rowid when the layer has none."
+        },
+        {
+          "name": "frame_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "A map frame's artwork id (a UUID): the override applies in that frame only, over the layer-wide one. Layer-wide when omitted."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "FeatureOverrideReport: layer_id, key, key_column, scope (layer or frame:<id>), rowid, rule, scale_denominator, fields {fill, stroke, hidden, offset_pt: {value, origin}}, warnings."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#876",
+      "tests": [
+        "feature_override_get_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_override_get"
+        ],
+        "ffi": [
+          "Engine.feature_override_get"
+        ],
+        "cli": [
+          "feature override get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "feature.override.list",
+      "version": 1,
+      "domain": "feature",
+      "kind": "inspect",
+      "summary": "A vector layer's stored feature overrides, layer-wide first and then each map frame's, in key order, with the key column they are keyed by.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "FeatureOverrideList: layer_id, key_column, overrides [{scope, key, override}]."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#876",
+      "tests": [
+        "feature_override_list_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_override_list"
+        ],
+        "ffi": [
+          "Engine.feature_override_list"
+        ],
+        "cli": [
+          "feature override list"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "feature.override.remove",
+      "version": 1,
+      "domain": "feature",
+      "kind": "action",
+      "summary": "Remove one feature's override in the layer-wide scope or one map frame, as one undo step: it draws with its rule's colours again (in a frame, under the layer-wide override). Unchanged when it has none.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The feature's key: the value, as text, of the layer's feature key column (feature.override.get reports it as key_column), or its rowid when the layer has none."
+        },
+        {
+          "name": "frame_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "A map frame's artwork id (a UUID): the override applies in that frame only, over the layer-wide one. Layer-wide when omitted."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "FeatureOverrideEdit: changed, layer_id, key, key_column, scope, override (null), warnings."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "vector_layer",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#876",
+      "tests": [
+        "feature_override_adapters_match_session_and_one_history_step",
+        "feature_override_rows_report_missing_targets_locks_and_bad_keys"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_override_remove"
+        ],
+        "ffi": [
+          "Engine.feature_override_remove"
+        ],
+        "cli": [
+          "feature override remove"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "feature.override.set",
+      "version": 1,
+      "domain": "feature",
+      "kind": "action",
+      "summary": "Recolour one feature, hide it or move its symbol (not its label) by offset_pt, layer-wide or in one map frame, as one undo step, after its rule is resolved; its source row and geometry are unchanged. Given fields are set, those in clear go back to the rule's, the rest are kept. The key must name exactly one feature; tile layers have no keys. Unchanged when nothing changes.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The feature's key: the value, as text, of the layer's feature key column (feature.override.get reports it as key_column), or its rowid when the layer has none."
+        },
+        {
+          "name": "frame_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "A map frame's artwork id (a UUID): the override applies in that frame only, over the layer-wide one. Layer-wide when omitted."
+        },
+        {
+          "name": "fill",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "The colour of the feature's fills, hatches and marker fills."
+        },
+        {
+          "name": "stroke",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "The colour of its strokes and marker outlines."
+        },
+        {
+          "name": "hidden",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Draw neither its symbol nor its label."
+        },
+        {
+          "name": "offset_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": false,
+          "doc": "[dx, dy]: move its symbol by dx points right and dy points down, each at most 14400 in magnitude."
+        },
+        {
+          "name": "clear",
+          "type": "array",
+          "of": {
+            "type": "enum",
+            "values": [
+              "fill",
+              "stroke",
+              "hidden",
+              "offset_pt"
+            ]
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "Fields to put back to the rule's value."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "FeatureOverrideEdit: changed, layer_id, key, key_column, scope, override (null when none), warnings."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "vector_layer",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#876",
+      "tests": [
+        "feature_override_adapters_match_session_and_one_history_step",
+        "feature_override_rows_report_missing_targets_locks_and_bad_keys"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_override_set"
+        ],
+        "ffi": [
+          "Engine.feature_override_set"
+        ],
+        "cli": [
+          "feature override set"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "host.canvas.render",
       "version": 1,
       "domain": "host",

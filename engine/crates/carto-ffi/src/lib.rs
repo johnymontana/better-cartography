@@ -3627,3 +3627,6 @@ mod color;
 mod art_appearance;
 // Group, ungroup and move page artwork into and out of groups (#855).
 mod art_group;
+
+// Per-feature fill, stroke, hidden and offset overrides, as JSON text (#876).
+mod feature_override;

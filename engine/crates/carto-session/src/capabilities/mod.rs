@@ -62,6 +62,7 @@ mod eval;
 mod export;
 #[cfg(test)]
 pub(crate) mod fake;
+mod feature_override;
 mod host;
 mod label;
 mod layer;
@@ -152,6 +153,8 @@ pub enum Domain {
     Art,
     /// Tagged colour and document swatches (#854).
     Color,
+    /// Per-feature overrides of vector layers (#876).
+    Feature,
 }
 
 impl Domain {
@@ -180,6 +183,7 @@ impl Domain {
             Domain::Page => "page",
             Domain::Art => "art",
             Domain::Color => "color",
+            Domain::Feature => "feature",
         }
     }
 }
@@ -577,6 +581,7 @@ pub fn manifest() -> &'static [Capability] {
             art_appearance::ROWS,
             art_group::ROWS,
             art_frame_override::ROWS,
+            feature_override::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

@@ -17,7 +17,7 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
     public var domains: Set<String> {
         switch self {
         case .documentData: ["document", "layer", "view", "projection", "data", "table", "asset", "tile", "catalog"]
-        case .styleLabels: ["style", "label"]
+        case .styleLabels: ["style", "label", "feature"]
         case .terrain: ["terrain"]
         case .output: ["render", "export", "job", "page", "art", "color"]
         case .control: ["capability", "host", "model", "agent"]
