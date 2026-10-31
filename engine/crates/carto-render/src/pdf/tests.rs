@@ -310,7 +310,7 @@ fn the_same_list_writes_the_same_bytes() {
 }
 
 #[test]
-fn text_images_gradients_and_patterns_are_refused_naming_their_slice() {
+fn images_gradients_and_patterns_are_refused_naming_their_slice() {
     let refused = |dl: &DisplayList| {
         let found = unsupported(dl).expect("refused");
         let Err(PdfError::Unsupported(u)) =
@@ -321,6 +321,13 @@ fn text_images_gradients_and_patterns_are_refused_naming_their_slice() {
         assert_eq!(u, found);
         (u.kind, u.slice, u.message())
     };
+    let image = Item::Image(ImageItem {
+        width: 1,
+        height: 1,
+        rgba: std::sync::Arc::new(vec![0u8; 4]).into(),
+        dest: [0.0, 0.0, 1.0, 1.0],
+    });
+    // Text is written (#857); an image after it, in a group, is refused.
     let mut nested = Group::default();
     nested.push(Item::Text(TextItem::new(
         "A",
@@ -328,23 +335,18 @@ fn text_images_gradients_and_patterns_are_refused_naming_their_slice() {
         12.0,
         Color::BLACK,
     )));
+    nested.push(image.clone());
     assert_eq!(
         refused(&list(vec![
             filled(square(1.0), Color::BLACK),
             Item::Group(nested)
         ])),
         (
-            UnsupportedKind::Text,
-            "#857",
-            "text in PDF arrives with #857".into()
+            UnsupportedKind::Image,
+            "#863",
+            "images in PDF arrive with #863".into()
         )
     );
-    let image = Item::Image(ImageItem {
-        width: 1,
-        height: 1,
-        rgba: std::sync::Arc::new(vec![0u8; 4]).into(),
-        dest: [0.0, 0.0, 1.0, 1.0],
-    });
     assert_eq!(
         refused(&list(vec![image])),
         (
@@ -389,6 +391,10 @@ fn text_images_gradients_and_patterns_are_refused_naming_their_slice() {
             "gradients and patterns in PDF arrive with #875".into()
         )
     );
+    // Text painted with a gradient is refused as a path is.
+    let mut graded = TextItem::new("A", [0.0, 0.0], 12.0, Color::BLACK);
+    graded.paint = gradient.clone();
+    assert_eq!(refused(&list(vec![Item::Text(graded)])).1, "#875");
     // A stroke that draws nothing paints no gradient.
     assert_eq!(unsupported(&list(vec![stroked(gradient, 0.0)])), None);
     assert_eq!(
@@ -487,4 +493,485 @@ fn a_clipped_group_is_isolated() {
         near(clipped, [128, 128, 128, 255]),
         "inside the clip the grey has nothing to multiply, got {clipped:?}"
     );
+}
+
+/// The glyph origins a content stream shows, in the page's y-down points:
+/// each `Tj`'s text matrix translation under the `cm`s in force (the
+/// writer shows one glyph a `Tj`). Forms are not entered.
+fn shown_origins(content: &str) -> Vec<[f64; 2]> {
+    let mul = |m: [f64; 6], n: [f64; 6]| {
+        // m then n: x' = n(m(x)).
+        [
+            m[0] * n[0] + m[1] * n[2],
+            m[0] * n[1] + m[1] * n[3],
+            m[2] * n[0] + m[3] * n[2],
+            m[2] * n[1] + m[3] * n[3],
+            m[4] * n[0] + m[5] * n[2] + n[4],
+            m[4] * n[1] + m[5] * n[3] + n[5],
+        ]
+    };
+    let mut ctm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut stack = Vec::new();
+    let mut tm = [0.0; 6];
+    let mut out = Vec::new();
+    for line in content.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let nums = || -> [f64; 6] {
+            let v: Vec<f64> = words[..6].iter().map(|w| w.parse().unwrap()).collect();
+            [v[0], v[1], v[2], v[3], v[4], v[5]]
+        };
+        match words.last().copied() {
+            Some("q") => stack.push(ctm),
+            Some("Q") => ctm = stack.pop().unwrap(),
+            Some("cm") => ctm = mul(nums(), ctm),
+            Some("Tm") => tm = nums(),
+            Some("Tj") => {
+                let m = mul(tm, ctm);
+                out.push([m[4], m[5]]);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The page content stream (object 4) of an uncompressed PDF.
+fn page_content(pdf: &str) -> &str {
+    let obj = &pdf[pdf.find("\n4 0 obj").unwrap()..];
+    let start = obj.find("stream\n").unwrap() + "stream\n".len();
+    &obj[start..obj.find("\nendstream").unwrap()]
+}
+
+/// Glyph origins of every `<text>` in `svg` as usvg lays them out, in
+/// document order: the translation of each positioned glyph's transform,
+/// with the PostScript name of the face usvg set it in.
+fn usvg_origins(svg: &str) -> Vec<([f64; 2], String)> {
+    let mut options = usvg::Options::default();
+    options.fontdb_mut().load_system_fonts();
+    let tree = usvg::Tree::from_str(svg, &options).unwrap();
+    let mut out = Vec::new();
+    let mut stack = vec![tree.root()];
+    while let Some(g) = stack.pop() {
+        for node in g.children().iter().rev() {
+            match node {
+                usvg::Node::Group(child) => stack.push(child),
+                usvg::Node::Text(t) => {
+                    let abs = t.abs_transform();
+                    for span in t.layouted() {
+                        for glyph in &span.positioned_glyphs {
+                            let m = abs.pre_concat(glyph.transform());
+                            let face = (tree.fontdb().face(glyph.font))
+                                .map(|f| f.post_script_name.clone())
+                                .unwrap_or_default();
+                            out.push(([f64::from(m.tx), f64::from(m.ty)], face));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// `family` at `size`, or `None` (and a skip notice for `test`) when the
+/// shaper sets `sample` in another face.
+fn installed(test: &str, family: &str, weight: u16, sample: &str) -> Option<TextItem> {
+    let mut t = TextItem::new(sample, [20.0, 60.0], 24.0, Color::rgb(0x1a, 0x2b, 0x3c));
+    t.font.family = Some(family.into());
+    t.font.weight = weight;
+    let shaped = crate::text::shape(&t);
+    if shaped.is_empty()
+        || shaped
+            .iter()
+            .any(|r| r.font.typeface().family_name() != family)
+    {
+        eprintln!("skipped {test}: {family} is not installed");
+        return None;
+    }
+    Some(t)
+}
+
+/// The uncompressed object `n` of `pdf`, up to its `endobj`.
+fn object(pdf: &str, n: i32) -> &str {
+    let obj = &pdf[pdf.find(&format!("\n{n} 0 obj")).unwrap()..];
+    &obj[..obj.find("endobj").unwrap()]
+}
+
+#[test]
+fn text_is_shown_glyph_by_glyph_in_an_embedded_subset_font_with_to_unicode() {
+    let test = "text_is_shown_glyph_by_glyph_in_an_embedded_subset_font_with_to_unicode";
+    let Some(t) = installed(test, "Georgia", 400, "Larkspur") else {
+        return;
+    };
+    let pdf = text(
+        &list(vec![Item::Text(t)]),
+        &PdfPage::trimmed([300.0, 100.0]),
+    );
+    let content = page_content(&pdf);
+    // One text object, the colour, the font at its size and each glyph
+    // under its own matrix, flipped back up: 8 glyphs, two-byte CIDs 1 to
+    // 7 (L a r k s p u r: the second r is CID 3 again).
+    assert!(
+        content.starts_with(
+            "1 0 0 -1 0 100 cm\nq\n0.101960786 0.16862746 0.23529412 rg\nBT\n/F5 24 Tf\n1 0 0 \
+             -1 20 60 Tm\n(\\000\\001) Tj\n1 0 0 -1 "
+        ),
+        "{content}"
+    );
+    assert_eq!(content.matches(" Tj\n").count(), 8, "{content}");
+    assert!(content.ends_with("(\\000\\003) Tj\nET\nQ"), "{content}");
+    // Type0 font 5: Identity-H over a CIDFontType2 with its subset as
+    // FontFile2, a W array and a ToUnicode CMap.
+    let type0 = object(&pdf, 5);
+    assert!(type0.contains("/Subtype /Type0"), "{type0}");
+    assert!(type0.contains("/Encoding /Identity-H"), "{type0}");
+    let base = type0
+        .split("/BaseFont /")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let (tag, name) = base.split_once('+').unwrap();
+    assert_eq!(name, "Georgia");
+    assert!(
+        tag.len() == 6 && tag.chars().all(|c| c.is_ascii_uppercase()),
+        "{tag}"
+    );
+    assert!(pdf.contains("/Subtype /CIDFontType2"), "{pdf}");
+    assert!(pdf.contains("/CIDToGIDMap /Identity"), "{pdf}");
+    assert!(pdf.contains("/Ordering (Identity)"), "{pdf}");
+    assert!(pdf.contains("/W [0 ["), "{pdf}");
+    assert!(pdf.contains("/FontFile2 "), "{pdf}");
+    assert!(pdf.contains("/Length1 "), "{pdf}");
+    assert!(pdf.contains("/Type /FontDescriptor"), "{pdf}");
+    assert!(
+        pdf.contains("/Resources <<\n    /Font <<\n      /F5 5 0 R"),
+        "{pdf}"
+    );
+    // ToUnicode: L a r k s p u.
+    for (cid, unicode) in [
+        (1, 'L'),
+        (2, 'a'),
+        (3, 'r'),
+        (4, 'k'),
+        (5, 's'),
+        (6, 'p'),
+        (7, 'u'),
+    ] {
+        let pair = format!("<{cid:04X}> <{:04X}>", unicode as u32);
+        assert!(pdf.contains(&pair), "{pair} in {pdf}");
+    }
+    assert!(pdf.contains("7 beginbfchar"), "{pdf}");
+    // The info dictionary is still last.
+    let info = pdf.rfind("/Producer").unwrap();
+    assert!(pdf[..info].contains("/FontFile2"), "{pdf}");
+}
+
+/// A ligature's glyph maps to every character it joins; a glyph shown
+/// again keeps its first mapping.
+#[test]
+fn a_ligature_maps_to_the_characters_it_joins() {
+    let Some(t) = installed(
+        "a_ligature_maps_to_the_characters_it_joins",
+        "Helvetica",
+        400,
+        "fi ffi",
+    ) else {
+        return;
+    };
+    let glyphs: usize = crate::text::shape(&t).iter().map(|r| r.glyphs.len()).sum();
+    if glyphs == 6 {
+        eprintln!(
+            "skipped a_ligature_maps_to_the_characters_it_joins: Helvetica sets no fi ligature"
+        );
+        return;
+    }
+    let pdf = text(&list(vec![Item::Text(t)]), &PdfPage::trimmed([100.0, 50.0]));
+    // fi, space, f, fi again: three CIDs.
+    assert!(pdf.contains("<0001> <00660069>"), "{pdf}");
+    assert!(pdf.contains("<0002> <0020>"), "{pdf}");
+    assert!(pdf.contains("<0003> <0066>"), "{pdf}");
+    assert!(pdf.contains("3 beginbfchar"), "{pdf}");
+}
+
+#[test]
+fn text_in_an_isolated_group_has_its_font_in_the_form_resources_and_is_deterministic() {
+    let test = "text_in_an_isolated_group_has_its_font_in_the_form_resources_and_is_deterministic";
+    let Some(mut t) = installed(test, "Georgia", 400, "Ab") else {
+        return;
+    };
+    t.paint = Color::rgba(0, 0, 0, 128).into();
+    let mut g = Group {
+        opacity: 0.5,
+        clip: Some(square(100.0)),
+        ..Default::default()
+    };
+    g.push(Item::Text(t));
+    let dl = list(vec![Item::Group(g)]);
+    let pdf = text(&dl, &PdfPage::trimmed([100.0, 100.0]));
+    let form = object(&pdf, 5);
+    assert!(form.contains("/Subtype /Form"), "{pdf}");
+    // The form's font and the text's alpha are the form's resources.
+    assert!(form.contains("/Font <<\n      /F8 8 0 R"), "{form}");
+    assert!(form.contains("/GS7 7 0 R"), "{form}");
+    assert!(!object(&pdf, 3).contains("/Font"), "{pdf}");
+    let opts = PdfOptions {
+        title: None,
+        compress: true,
+    };
+    let page = PdfPage::trimmed([100.0, 100.0]);
+    assert_eq!(
+        write_pdf_page(&dl, &page, &opts).unwrap(),
+        write_pdf_page(&dl, &page, &opts).unwrap()
+    );
+}
+
+#[test]
+fn a_halo_is_stroked_outlines_under_the_text_and_text_on_a_path_turns_each_glyph() {
+    let test = "a_halo_is_stroked_outlines_under_the_text_and_text_on_a_path_turns_each_glyph";
+    let Some(mut t) = installed(test, "Georgia", 400, "Ab") else {
+        return;
+    };
+    t.halo = Some(carto_core::display_list::Halo {
+        color: Color::WHITE,
+        width: 1.5,
+    });
+    let pdf = text(
+        &list(vec![Item::Text(t.clone())]),
+        &PdfPage::trimmed([100.0, 100.0]),
+    );
+    let content = page_content(&pdf);
+    // The halo: the outlines stroked 3 pt wide with round joins, then the
+    // text, shown once.
+    let halo = content
+        .find("q\n3 w\n0 J\n1 j\n4 M\n1 1 1 RG\n")
+        .expect(content);
+    assert!(halo < content.find("BT").unwrap(), "{content}");
+    assert_eq!(content.matches(" Tj\n").count(), 2, "{content}");
+    assert_eq!(pdf.matches("/Subtype /Type0").count(), 1, "{pdf}");
+
+    // Along a path going down: each glyph's matrix turns it a quarter.
+    t.halo = None;
+    t.path = Some(Path::polyline(&[[50.0, 0.0], [50.0, 100.0]]));
+    t.origin = [10.0, 0.0];
+    let pdf = text(
+        &list(vec![Item::Text(t)]),
+        &PdfPage::trimmed([100.0, 100.0]),
+    );
+    let origins = shown_origins(page_content(&pdf));
+    assert_eq!(origins.len(), 2);
+    let tm = page_content(&pdf)
+        .lines()
+        .find(|l| l.ends_with(" Tm"))
+        .unwrap()
+        .to_string();
+    let m: Vec<f32> = tm
+        .split_whitespace()
+        .take(6)
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert!(m[0].abs() < 1e-5 && (m[1] - 1.0).abs() < 1e-5, "{tm}");
+    assert!((m[2] - 1.0).abs() < 1e-5 && m[3].abs() < 1e-5, "{tm}");
+    assert!((m[4] - 50.0).abs() < 1e-3, "on the path: {tm}");
+}
+
+#[test]
+fn a_synthetic_bold_is_filled_and_stroked() {
+    // Georgia has no face at 900: Skia emboldens its bold.
+    let Some(t) = installed(
+        "a_synthetic_bold_is_filled_and_stroked",
+        "Georgia",
+        900,
+        "A",
+    ) else {
+        return;
+    };
+    if !crate::text::shape(&t)[0].font.is_embolden() {
+        eprintln!("skipped a_synthetic_bold_is_filled_and_stroked: Georgia has a face at 900");
+        return;
+    }
+    let content = text(&list(vec![Item::Text(t)]), &PdfPage::trimmed([50.0, 50.0]));
+    // 24 pt: 1/24 at 9 pt to 1/32 at 36 pt, linear between.
+    let width = 24.0 * (1.0 / 24.0 + (1.0 / 32.0 - 1.0 / 24.0) * (24.0 - 9.0) / 27.0);
+    assert!(content.contains("2 Tr\n"), "{content}");
+    let w = content
+        .lines()
+        .find(|l| l.ends_with(" w"))
+        .and_then(|l| l.split_whitespace().next()?.parse::<f32>().ok())
+        .unwrap();
+    assert!((w - width).abs() < 1e-4, "{w} {width}");
+}
+
+#[test]
+fn a_restricted_font_and_a_colour_font_are_refused_naming_them() {
+    // Ayuthaya's fsType is 2, restricted licence embedding.
+    if let Some(t) = installed(
+        "a_restricted_font_and_a_colour_font_are_refused_naming_them",
+        "Ayuthaya",
+        400,
+        "Bangkok",
+    ) {
+        let dl = list(vec![filled(square(1.0), Color::BLACK), Item::Text(t)]);
+        assert_eq!(unsupported(&dl), None);
+        let Err(PdfError::Font(refusal)) =
+            write_pdf_page(&dl, &PdfPage::trimmed([10.0, 10.0]), &plain())
+        else {
+            panic!("written");
+        };
+        assert_eq!(
+            refusal,
+            FontRefusal {
+                family: "Ayuthaya".into(),
+                reason: FontRefusalReason::Restricted
+            }
+        );
+        assert_eq!(
+            refusal.message(),
+            "the font “Ayuthaya” cannot be embedded in a PDF: its licence does not permit \
+             embedding; outlining arrives with #862"
+        );
+        assert!(matches!(check(&dl), Err(PdfError::Font(_))));
+    }
+    if let Some(t) = installed(
+        "a_restricted_font_and_a_colour_font_are_refused_naming_them",
+        "Apple Color Emoji",
+        400,
+        "\u{1F600}",
+    ) {
+        let Err(PdfError::Font(refusal)) = check(&list(vec![Item::Text(t)])) else {
+            panic!("an emoji face is not refused");
+        };
+        assert_eq!(refusal.reason, FontRefusalReason::NoOutlines);
+        let message = refusal.message();
+        assert!(
+            message.starts_with(
+                "the font “Apple Color Emoji” cannot be embedded in a PDF: its glyphs are \
+                 colour images"
+            ) && message.contains("such as emoji")
+                && !message.contains("#862"),
+            "{message}"
+        );
+    }
+}
+
+/// A cluster whose glyphs are reordered (the Devanagari i-matra is drawn
+/// before its consonant) is extracted as its text: one glyph cannot map
+/// to "नि" in one label and "न" in another, so the cluster carries
+/// `/ActualText`, and `pdftotext` prints both labels exactly.
+#[test]
+fn a_reordered_cluster_is_extracted_as_its_text() {
+    let test = "a_reordered_cluster_is_extracted_as_its_text";
+    let (Some(mut river), Some(mut city)) = (
+        installed(test, "Kohinoor Devanagari", 400, "नदी"),
+        installed(test, "Kohinoor Devanagari", 400, "दिल्ली"),
+    ) else {
+        return;
+    };
+    river.origin = [20.0, 40.0];
+    city.origin = [20.0, 100.0];
+    let dl = list(vec![Item::Text(river), Item::Text(city)]);
+    let page = PdfPage::trimmed([200.0, 140.0]);
+    let pdf = text(&dl, &page);
+    assert!(
+        pdf.contains("/Span <<\n  /ActualText <FEFF0926093F>"),
+        "{pdf}"
+    );
+    assert_eq!(pdf.matches(" BDC\n").count(), pdf.matches("EMC\n").count());
+    if Command::new("pdftotext").arg("-v").output().is_err() {
+        eprintln!("skipped {test}: no poppler/qpdf");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("p.pdf");
+    std::fs::write(&file, write_pdf_page(&dl, &page, &plain()).unwrap()).unwrap();
+    let out = Command::new("pdftotext")
+        .arg(&file)
+        .arg("-")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let lines: Vec<String> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    assert_eq!(lines, ["नदी", "दिल्ली"]);
+}
+
+/// The text fixture's page (#845) compiled: (list, page size).
+fn text_page() -> (DisplayList, [f64; 2]) {
+    let (_, bytes) = carto_testkit::m5::read("page.text-a4");
+    let page: carto_core::art::Page = serde_json::from_slice(&bytes).unwrap();
+    let id = page.id;
+    let mut project = carto_core::Project::new("Text");
+    project.pages.push(page);
+    let dl = crate::page::compile_page(&project, None, id, &Default::default()).unwrap();
+    let size = crate::page::output_size(project.page(id).unwrap(), false);
+    (dl, size)
+}
+
+/// #857's acceptance: the glyph origins the PDF shows are where usvg lays
+/// out the SVG export's `<text>`, within #839's 0.1 pt. usvg resolves a
+/// family by itself: a glyph the family the SVG names lacks may fall back
+/// to another face than Skia's (槍 to Arial Unicode MS where Skia takes
+/// PingFang), so the glyphs usvg sets in the named faces are compared, and
+/// those are all the Latin and Greek ones.
+#[test]
+fn glyph_positions_match_the_svg_export_within_a_tenth_of_a_point() {
+    let test = "glyph_positions_match_the_svg_export_within_a_tenth_of_a_point";
+    if installed(test, "Georgia", 400, "L").is_none()
+        || installed(test, "Helvetica", 400, "L").is_none()
+    {
+        return;
+    }
+    let (dl, size) = text_page();
+    let pdf = text(&dl, &PdfPage::trimmed(size));
+    let shown: Vec<[f64; 2]> = shown_origins(page_content(&pdf))
+        .into_iter()
+        .map(|[x, y]| [x, size[1] - y])
+        .collect();
+    // In CSS px, one a point, so usvg's coordinates are the page's points.
+    let svg = crate::svg::write_svg_page(
+        &dl,
+        size,
+        None,
+        &crate::SvgOptions {
+            unit: crate::SvgUnit::Px,
+            precision: 6,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .svg;
+    let laid_out = usvg_origins(&svg);
+    assert_eq!(
+        shown.len(),
+        laid_out.len(),
+        "one origin a glyph: {laid_out:?}"
+    );
+    let (expected, actual): (Vec<[f64; 2]>, Vec<[f64; 2]>) = (laid_out.iter().zip(&shown))
+        .filter(|((_, face), _)| face == "Georgia" || face == "Helvetica")
+        .map(|((svg, _), pdf)| (*svg, *pdf))
+        .unzip();
+    // "Larkspur Range" and "Ålesund · Ὄλυμπος".
+    assert!(expected.len() >= 14 + 15, "{laid_out:?}");
+    carto_testkit::tolerance::text_positions(&expected, &actual)
+        .assert("PDF glyph origins against the SVG export's");
+}
+
+#[test]
+fn the_text_page_is_written_the_same_way_twice() {
+    let test = "the_text_page_is_written_the_same_way_twice";
+    if installed(test, "Georgia", 400, "L").is_none() {
+        return;
+    }
+    let (dl, size) = text_page();
+    let opts = PdfOptions::default();
+    let a = write_pdf_page(&dl, &PdfPage::trimmed(size), &opts).unwrap();
+    let b = write_pdf_page(&dl, &PdfPage::trimmed(size), &opts).unwrap();
+    assert_eq!(a, b);
 }

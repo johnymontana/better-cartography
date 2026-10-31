@@ -33,6 +33,10 @@ thiserror = { workspace = true }
 # content streams.
 pdf-writer = "0.15"
 miniz_oxide = "0.8"
+# Subsets the fonts PDF text embeds (`pdf::text`, #857; D-4): MIT/Apache-2.0,
+# typst's. Without `variable-fonts`, which would pull a second skrifa; a
+# variable face is embedded from Skia's outlines of its instance instead.
+subsetter = { version = "0.2.6", default-features = false }
 # Reads SVG assets into marker paths (`svg_symbol`); MPL-2.0. The features
 # resvg (a dev-dependency) builds it with: `<text>` becomes glyph outlines.
 usvg = { version = "0.48", default-features = false, features = ["text", "system-fonts"] }

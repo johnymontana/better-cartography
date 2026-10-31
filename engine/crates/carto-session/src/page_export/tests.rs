@@ -766,14 +766,19 @@ fn qpdf_check(pdf: &Path) {
     );
 }
 
-/// `pdf` rasterized by `pdftoppm` to exactly `width` × `height` pixels: at
-/// a resolution alone poppler rounds A4 at 150 dpi to 1241 pixels, the
+/// `pdf` rasterized by poppler's `tool`, `pdftoppm` (Splash) or
+/// `pdftocairo` (Cairo), to exactly `width` × `height` pixels: at a
+/// resolution alone poppler rounds A4 at 150 dpi to 1241 pixels, the
 /// export's rule (`pixels`) to 1240.
-fn poppler_png(pdf: &Path, (width, height): (u32, u32)) -> carto_testkit::golden::Image {
-    // `pdftoppm -singlefile` writes `<root>.png`.
+fn poppler_png_with(
+    tool: &str,
+    pdf: &Path,
+    (width, height): (u32, u32),
+) -> carto_testkit::golden::Image {
+    // `-singlefile` writes `<root>.png`.
     let stem = pdf.file_stem().unwrap().to_str().unwrap();
     let out = pdf.with_file_name(format!("{stem}-poppler"));
-    let status = std::process::Command::new("pdftoppm")
+    let status = std::process::Command::new(tool)
         .args(["-png", "-singlefile", "-scale-to-x"])
         .arg(width.to_string())
         .arg("-scale-to-y")
@@ -792,6 +797,11 @@ fn poppler_png(pdf: &Path, (width, height): (u32, u32)) -> carto_testkit::golden
 /// The PDF of `page` against its PNG export at 150 dpi: poppler's raster
 /// within the golden DSSIM (0.02).
 fn assert_pdf_matches_png(s: &Session, page: &str, dir: &Path, name: &str) {
+    assert_pdf_matches_png_with("pdftoppm", s, page, dir, name);
+}
+
+/// [`assert_pdf_matches_png`] rasterized by poppler's `tool`.
+fn assert_pdf_matches_png_with(tool: &str, s: &Session, page: &str, dir: &Path, name: &str) {
     let png_path = dir.join(format!("{name}.png"));
     let done = export(s, page, &png_path, &png(PageExportFormat::Png, 150.0));
     let size = (done.width_px.unwrap(), done.height_px.unwrap());
@@ -802,7 +812,7 @@ fn assert_pdf_matches_png(s: &Session, page: &str, dir: &Path, name: &str) {
     assert_eq!(pdf.size_pt, done.size_pt);
     qpdf_check(&pdf_path);
     let reference = carto_testkit::golden::read_png(&png_path).unwrap();
-    let actual = poppler_png(&pdf_path, size);
+    let actual = poppler_png_with(tool, &pdf_path, size);
     let score = carto_testkit::golden::dssim(&reference.rgba, &actual.rgba, size.0, size.1);
     let bound = tolerance::Tolerance::RasterDssim.bound();
     let differing = (reference.rgba.chunks_exact(4))
@@ -810,7 +820,7 @@ fn assert_pdf_matches_png(s: &Session, page: &str, dir: &Path, name: &str) {
         .filter(|(a, b)| a != b)
         .count();
     eprintln!(
-        "{name}: pdftoppm vs PNG at 150 dpi, {differing} pixels differ, DSSIM {score:e} (bound \
+        "{name}: {tool} vs PNG at 150 dpi, {differing} pixels differ, DSSIM {score:e} (bound \
          {bound})"
     );
     assert!(
@@ -895,15 +905,153 @@ fn the_pdf_matches_the_png_export_and_has_its_boxes() {
     assert_pdf_matches_png(&s, &id, dir.path(), "paths");
 }
 
-#[test]
-fn a_page_with_text_refuses_pdf_and_writes_nothing() {
+/// Whether `pdftotext`, `pdffonts` and `pdftocairo` are installed, beside
+/// [`pdf_tools`]'s; a skip notice for `test` when any is not.
+fn pdf_text_tools(test: &str) -> bool {
+    let runs = |tool: &str| std::process::Command::new(tool).arg("-v").output().is_ok();
+    pdf_tools(test) && {
+        let found = runs("pdftotext") && runs("pdffonts") && runs("pdftocairo");
+        if !found {
+            eprintln!("skipped {test}: no poppler/qpdf");
+        }
+        found
+    }
+}
+
+fn tool_stdout(tool: &str, args: &[&std::ffi::OsStr]) -> String {
+    let out = std::process::Command::new(tool)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{tool}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// The text fixture's page (#845) in a fresh session: (session, page id),
+/// or `None` with a skip notice when Georgia or Helvetica is not installed.
+fn text_fixture(test: &str) -> Option<(Session, String)> {
     let (_, bytes) = carto_testkit::m5::read("page.text-a4");
     let page: carto_core::art::Page = serde_json::from_slice(&bytes).unwrap();
     let id = page.id.to_string();
+    let items: Vec<String> = page.items.iter().map(|n| n.id.to_string()).collect();
     let mut s = Session::new("Text");
     s.project.pages.push(page);
+    for item in items {
+        if s.text_get(&item).unwrap().layout.substituted {
+            eprintln!("skipped {test}: Georgia or Helvetica is not installed");
+            return None;
+        }
+    }
+    Some((s, id))
+}
+
+/// #857's acceptance on the session: the text fixture exported as PDF
+/// passes `qpdf --check`; `pdftotext` prints the title, the Greek line and
+/// the Japanese line exactly; `pdffonts` lists every font embedded as a
+/// subset (`XXXXXX+` names) with a ToUnicode map; and poppler draws it as
+/// the PNG export does, within the golden DSSIM.
+#[test]
+fn a_page_with_text_exports_to_pdf_with_selectable_text_in_embedded_subset_fonts() {
+    let test = "a_page_with_text_exports_to_pdf_with_selectable_text_in_embedded_subset_fonts";
+    if !pdf_text_tools(test) {
+        return;
+    }
+    let Some((s, id)) = text_fixture(test) else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("t.pdf");
+    // Through Cairo: Splash (`pdftoppm`) sets text through its own glyph
+    // cache, snapping each glyph's origin to its grid, so it draws this
+    // page's text about 0.05 DSSIM from the same glyphs drawn as filled
+    // outlines; Cairo draws both within 0.001 of each other, and the text
+    // within the golden bound of Skia's PNG.
+    assert_pdf_matches_png_with("pdftocairo", &s, &id, dir.path(), "text");
+    let pdf = dir.path().join("text.pdf");
+    let text = tool_stdout("pdftotext", &[pdf.as_os_str(), "-".as_ref()]);
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    // Exactly the content, unnormalized: the fixture's Å and Ὄ are
+    // decomposed, and each glyph maps to the characters of its cluster as
+    // the content has them.
+    assert_eq!(
+        lines,
+        [
+            "Larkspur Range",
+            "A\u{30A}lesund · Ο\u{313}\u{301}λυμπος",
+            "槍ヶ岳"
+        ],
+        "{text}"
+    );
+
+    let fonts = tool_stdout("pdffonts", &[pdf.as_os_str()]);
+    let rows: Vec<Vec<&str>> = (fonts.lines().skip(2))
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert!(rows.len() >= 2, "{fonts}");
+    for row in &rows {
+        let name = row[0];
+        let (tag, _) = name
+            .split_once('+')
+            .unwrap_or_else(|| panic!("{name}: {fonts}"));
+        assert!(
+            tag.len() == 6 && tag.chars().all(|c| c.is_ascii_uppercase()),
+            "{fonts}"
+        );
+        let n = row.len();
+        // … emb sub uni object ID
+        assert_eq!(row[n - 5..n - 2], ["yes", "yes", "yes"], "{fonts}");
+    }
+    assert!(rows.iter().any(|r| r[0].ends_with("+Georgia")), "{fonts}");
+    assert!(rows.iter().any(|r| r[0].ends_with("+Helvetica")), "{fonts}");
+}
+
+/// A page with an image (a raster layer in a map frame) still refuses
+/// PDF, naming #863, before any job or file; the same page exports as SVG.
+#[test]
+fn a_page_with_an_image_refuses_pdf_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let raster = dir.path().join("rgb.tif");
+    carto_data::raster::test_rasters::write_rgb(&raster);
+    let mut s = Session::new("Image");
+    s.import_raster(&raster, None).unwrap();
+    let id = s
+        .add_page(PageSpec {
+            name: None,
+            size_pt: PageSize::A4.size_pt(false),
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    s.add_frame(
+        &id,
+        crate::FrameSpec {
+            name: None,
+            at_pt: Some([20.0, 20.0]),
+            size_pt: Some([200.0, 200.0]),
+            center: Some([16.0, 16.0]),
+            scale_denominator: Some(50_000_000.0),
+            rotation_deg: None,
+            clip: None,
+            fill: None,
+            stroke: None,
+            stroke_width_pt: None,
+            index: None,
+        },
+    )
+    .unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let path = out.path().join("t.pdf");
+    let jobs = s.jobs().list().len();
     let Err(SessionError::Validation(problems)) = s.export_page(
         &id,
         &path,
@@ -911,30 +1059,30 @@ fn a_page_with_text_refuses_pdf_and_writes_nothing() {
         JobRequest::default(),
         &mut |_| true,
     ) else {
-        panic!("a page with text exported as PDF");
+        panic!("a page with an image exported as PDF");
     };
     assert_eq!(
         problems,
         [ValidationProblem {
             path: "/format".into(),
             code: "unsupported".into(),
-            message: "text in PDF arrives with #857".into(),
+            message: "images in PDF arrive with #863".into(),
         }]
     );
     assert!(matches!(
         s.prepare_page_export(&id, &png(PageExportFormat::Pdf, 150.0)),
         Err(SessionError::Validation(_))
     ));
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-    assert!(
-        s.jobs().list().is_empty(),
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+    assert_eq!(
+        s.jobs().list().len(),
+        jobs,
         "a refused export registers no job"
     );
-    // The same page still exports as SVG.
     export(
         &s,
         &id,
-        &dir.path().join("t.svg"),
+        &out.path().join("t.svg"),
         &png(PageExportFormat::Svg, 150.0),
     );
 }
@@ -1122,4 +1270,54 @@ fn the_text_frames_fixture_wraps_flags_overset_and_sets_rtl() {
         "the visible line"
     );
     assert!(!svg.contains("kept in full"), "overset words are not drawn");
+}
+
+/// Text in a font whose licence forbids embedding (Ayuthaya's `fsType` is
+/// restricted) refuses PDF at `/format` with code `font_not_embeddable`,
+/// naming the font and #862, before any job or file.
+#[test]
+fn a_font_that_forbids_embedding_refuses_pdf_naming_it() {
+    let test = "a_font_that_forbids_embedding_refuses_pdf_naming_it";
+    let (mut s, page, art) = a4_with_title("Ayuthaya");
+    if s.text_get(&art).unwrap().layout.substituted {
+        eprintln!("skipped {test}: Ayuthaya is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.pdf");
+    let Err(SessionError::Validation(problems)) = s.export_page(
+        &page,
+        &path,
+        &png(PageExportFormat::Pdf, 150.0),
+        JobRequest::default(),
+        &mut |_| true,
+    ) else {
+        panic!("a restricted font was embedded");
+    };
+    assert_eq!(
+        problems,
+        [ValidationProblem {
+            path: "/format".into(),
+            code: "font_not_embeddable".into(),
+            message: "the font “Ayuthaya” cannot be embedded in a PDF: its licence does not \
+                      permit embedding; outlining arrives with #862"
+                .into(),
+        }]
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert!(s.jobs().list().is_empty());
+    // In Georgia it exports.
+    s.set_text(
+        &art,
+        crate::TextPatch {
+            font: Some(crate::FontPatch {
+                family: Some("Georgia".into()),
+                ..Default::default()
+            }),
+            ..crate::TextPatch::default()
+        },
+    )
+    .unwrap();
+    export(&s, &page, &path, &png(PageExportFormat::Pdf, 150.0));
+    assert!(path.exists());
 }

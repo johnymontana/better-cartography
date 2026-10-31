@@ -5,23 +5,29 @@ use std::path::Path;
 
 use carto_core::art::{Page, Paint};
 use carto_core::display_list::DisplayList;
-use carto_render::pdf::{PdfOptions, PdfPage, unsupported, write_pdf_page};
+use carto_render::pdf::{PdfError, PdfOptions, PdfPage, check, write_pdf_page};
 
 use super::PageExportJob;
 use crate::{ExportProgress, SessionError, ValidationProblem};
 
-/// Refuse a page the PDF writer cannot encode yet, before any job or file:
-/// a validation problem at `/format`, code `unsupported`, whose message
-/// names the slice that adds it ("text in PDF arrives with #857").
+/// Refuse a page the PDF writer cannot write, before any job or file: a
+/// validation problem at `/format`, code `unsupported` naming the slice
+/// that adds what it cannot encode yet ("images in PDF arrive with #863"),
+/// or code `font_not_embeddable` naming a font whose licence forbids
+/// embedding (outlining arrives with #862) or whose glyphs are colour
+/// images, such as emoji (#857). Shapes the page's text to find its fonts.
 pub(super) fn refuse_unsupported(dl: &DisplayList) -> Result<(), SessionError> {
-    match unsupported(dl) {
-        Some(u) => Err(SessionError::Validation(vec![ValidationProblem {
-            path: "/format".into(),
-            code: "unsupported".into(),
-            message: u.message(),
-        }])),
-        None => Ok(()),
-    }
+    let (code, message) = match check(dl) {
+        Ok(()) => return Ok(()),
+        Err(PdfError::Unsupported(u)) => ("unsupported", u.message()),
+        Err(PdfError::Font(refusal)) => ("font_not_embeddable", refusal.message()),
+        Err(e) => ("unsupported", e.to_string()),
+    };
+    Err(SessionError::Validation(vec![ValidationProblem {
+        path: "/format".into(),
+        code: code.into(),
+        message,
+    }]))
 }
 
 /// Refuse a page with a visible CMYK or spot-ink fill or stroke, before any

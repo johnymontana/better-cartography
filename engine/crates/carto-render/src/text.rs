@@ -8,7 +8,9 @@
 //! draws with any paint; the halo is that blob stroked before it is filled.
 //! The SVG writer sets the same text as `<text>` from the same layout
 //! ([`lines`], [`family`]), so a viewer draws it where the raster does, or
-//! writes the same glyphs as outlines ([`glyph_paths`]).
+//! writes the same glyphs as outlines ([`glyph_paths`]). The PDF writer
+//! sets the same glyphs, each under its own matrix and with the text it
+//! shows ([`pdf_runs`], #857), so nothing is shaped twice.
 
 use std::ops::Range;
 
@@ -45,6 +47,22 @@ pub(crate) struct GlyphRun {
     pub font: Font,
     pub glyphs: Vec<GlyphId>,
     pub positions: Vec<Point>,
+    /// Each glyph's cluster: the byte range of the item's text it shows
+    /// (from Skia's UTF-8 cluster starts), empty for every glyph of a
+    /// cluster after its first.
+    pub clusters: Vec<Range<usize>>,
+}
+
+/// One glyph run as the PDF writer sets it (#857): each glyph with the
+/// matrix from glyph space (the font's units at its size, y down) to
+/// output, placed as [`glyph_paths`] places it, straight or along the
+/// item's path, and the text it shows.
+pub(crate) struct PdfRun {
+    pub font: Font,
+    pub glyphs: Vec<GlyphId>,
+    pub matrices: Vec<Matrix>,
+    /// Byte ranges of the item's text ([`GlyphRun::clusters`]).
+    pub clusters: Vec<Range<usize>>,
 }
 
 /// The item laid out in output coordinates, or `None` when nothing would be
@@ -73,20 +91,29 @@ pub(crate) fn glyph_paths_admitted(
     admit: &mut dyn FnMut(u64) -> Result<(), crate::RenderError>,
 ) -> Result<Vec<SkPath>, crate::RenderError> {
     admit(t.text.len() as u64 * 512 + 4096)?;
-    let placed = placed_glyphs(t);
+    run_outlines(&pdf_runs(t), admit)
+}
+
+/// The outlines of placed runs ([`pdf_runs`]), one path per run that has
+/// any, as [`glyph_paths_admitted`] returns them.
+pub(crate) fn run_outlines(
+    placed: &[PdfRun],
+    admit: &mut dyn FnMut(u64) -> Result<(), crate::RenderError>,
+) -> Result<Vec<SkPath>, crate::RenderError> {
     let mut output = Vec::new();
     output
         .try_reserve_exact(placed.len())
         .map_err(|e| crate::RenderError::Build(e.to_string()))?;
-    for (font, glyphs) in placed {
+    for run in placed {
+        let font = &run.font;
         let mut builder = PathBuilder::new();
-        for (glyph, matrix) in glyphs {
+        for (&glyph, matrix) in run.glyphs.iter().zip(&run.matrices) {
             admit(0)?;
             if let Some(outline) = font.get_path(glyph) {
                 // A conic converts to at most four quads in SVG; allow path
                 // builder growth, conversion and XML/escaped copies together.
                 admit((outline.count_verbs() as u64 + outline.count_points() as u64) * 1024 + 256)?;
-                builder.add_path_with_transform(&outline, &matrix, None);
+                builder.add_path_with_transform(&outline, matrix, None);
             }
         }
         let path = builder.detach();
@@ -102,28 +129,72 @@ pub(crate) fn glyph_paths_admitted(
 /// origin on the baseline maps to the glyph's origin). What
 /// [`glyph_paths`] outlines and the raster backend draws.
 pub(crate) fn placed_glyphs(t: &TextItem) -> Vec<(Font, Vec<(GlyphId, Matrix)>)> {
+    (pdf_runs(t).into_iter())
+        .map(|run| (run.font, run.glyphs.into_iter().zip(run.matrices).collect()))
+        .collect()
+}
+
+/// The glyphs of `t` placed as [`text_blob`] places them (straight, or
+/// along the item's path), one run per shaped run that keeps a glyph, in
+/// drawing order: what [`glyph_paths`] outlines and the PDF writer sets.
+pub(crate) fn pdf_runs(t: &TextItem) -> Vec<PdfRun> {
     let runs = shape(t);
     match &t.path {
         None => {
             let [ox, oy] = t.origin;
             (runs.into_iter())
-                .map(|run| {
-                    let glyphs = (run.glyphs.iter().zip(&run.positions))
-                        .map(|(&g, p)| (g, Matrix::translate((ox + p.x, oy + p.y))))
-                        .collect();
-                    (run.font, glyphs)
+                .map(|run| PdfRun {
+                    matrices: (run.positions.iter())
+                        .map(|p| Matrix::translate((ox + p.x, oy + p.y)))
+                        .collect(),
+                    font: run.font,
+                    glyphs: run.glyphs,
+                    clusters: run.clusters,
                 })
                 .collect()
         }
         Some(path) => (on_path(&runs, &sk_path(path), t.origin).into_iter())
-            .map(|run| {
-                let glyphs = (run.glyphs.iter().zip(&run.xforms))
-                    .map(|(&g, x)| (g, rsxform_matrix(x)))
-                    .collect();
-                (run.font, glyphs)
+            .map(|run| PdfRun {
+                matrices: run.xforms.iter().map(rsxform_matrix).collect(),
+                font: run.font,
+                glyphs: run.glyphs,
+                clusters: run.clusters,
             })
             .collect(),
     }
+}
+
+/// Each glyph's cluster from Skia's `utf8_starts` (one start a glyph and
+/// the run's end, byte offsets into `text`): from the glyph's start to the
+/// next greater start, so a ligature shows every character it joins, and
+/// empty for a glyph whose cluster an earlier glyph of the run shows.
+fn clusters(starts: &[u32], text: &str) -> Vec<Range<usize>> {
+    let count = starts.len().saturating_sub(1);
+    let mut bounds: Vec<usize> = (starts.iter())
+        .map(|&s| s as usize)
+        .filter(|&s| s <= text.len() && text.is_char_boundary(s))
+        .collect();
+    bounds.sort_unstable();
+    bounds.dedup();
+    let mut seen = std::collections::HashSet::new();
+    (starts.iter().take(count))
+        .map(|&start| {
+            let start = start as usize;
+            if !seen.insert(start) || !text.is_char_boundary(start) {
+                return start..start;
+            }
+            // The run's end is one of the starts; past every start, the
+            // cluster still shows its character.
+            let next = bounds.partition_point(|&b| b <= start);
+            let end = bounds.get(next).copied().unwrap_or_else(|| {
+                text[start..]
+                    .chars()
+                    .next()
+                    .map_or(start, |c| start + c.len_utf8())
+            });
+            start..end
+        })
+        .collect()
 }
 
 /// The matrix Skia applies for an [`RSXform`]: rotate and scale by
@@ -357,6 +428,7 @@ fn layout(t: &TextItem) -> Layout {
         }
         runs.push(GlyphRun {
             font,
+            clusters: clusters(info.utf8_starts(), &t.text),
             glyphs: info.glyphs().to_vec(),
             positions: info
                 .positions()
@@ -579,6 +651,8 @@ pub(crate) struct PlacedRun {
     pub font: Font,
     pub glyphs: Vec<GlyphId>,
     pub xforms: Vec<RSXform>,
+    /// [`GlyphRun::clusters`] of the glyphs kept.
+    pub clusters: Vec<Range<usize>>,
 }
 
 /// Place shaped glyphs along `path`: the anchor at distance `origin[0]`, the
@@ -593,11 +667,13 @@ pub(crate) fn on_path(runs: &[GlyphRun], path: &SkPath, origin: [f32; 2]) -> Vec
         run.font.get_widths(&run.glyphs, &mut widths);
         let mut glyphs = Vec::new();
         let mut xforms = Vec::new();
-        for ((&glyph, p), half) in run
+        let mut kept = Vec::new();
+        for (((&glyph, p), half), cluster) in run
             .glyphs
             .iter()
             .zip(&run.positions)
             .zip(widths.iter().map(|w| w / 2.0))
+            .zip(&run.clusters)
         {
             let Some((at, tangent)) = pos_tan(&contours, origin[0] + p.x + half) else {
                 continue;
@@ -607,6 +683,7 @@ pub(crate) fn on_path(runs: &[GlyphRun], path: &SkPath, origin: [f32; 2]) -> Vec
             // path runs left to right.
             let y = p.y + origin[1];
             glyphs.push(glyph);
+            kept.push(cluster.clone());
             xforms.push(RSXform::new(
                 tangent.x,
                 tangent.y,
@@ -621,6 +698,7 @@ pub(crate) fn on_path(runs: &[GlyphRun], path: &SkPath, origin: [f32; 2]) -> Vec
                 font: run.font.clone(),
                 glyphs,
                 xforms,
+                clusters: kept,
             });
         }
     }
@@ -698,6 +776,44 @@ mod tests {
             ..t.clone()
         };
         -xs(&shape(&end))[0]
+    }
+
+    #[test]
+    fn clusters_run_to_the_next_start_and_later_glyphs_of_a_cluster_are_empty() {
+        // "fi ffi" set as fi, space, f, fi.
+        assert_eq!(
+            clusters(&[0, 2, 3, 4, 6], "fi ffi"),
+            [0..2, 2..3, 3..4, 4..6]
+        );
+        // A base and its mark as two glyphs of one cluster; a right-to-left
+        // run's starts descend.
+        assert_eq!(clusters(&[0, 0, 3], "e\u{301}x"), [0..3, 0..0]);
+        assert_eq!(clusters(&[2, 1, 0, 3], "abc"), [2..3, 1..2, 0..1]);
+        // A start inside a character shows nothing.
+        assert_eq!(clusters(&[1, 2], "é"), vec![Range { start: 1, end: 1 }]);
+        let runs = shape(&item("Sea"));
+        let shown: Vec<&str> = (runs.iter())
+            .flat_map(|r| r.clusters.iter().map(|c| &"Sea"[c.clone()]))
+            .collect();
+        assert_eq!(shown, ["S", "e", "a"]);
+    }
+
+    #[test]
+    fn pdf_runs_place_glyphs_as_the_outlines_are_placed() {
+        let mut t = item(SEA);
+        t.origin = [10.0, 20.0];
+        let runs = pdf_runs(&t);
+        let straight = shape(&t);
+        let m = &runs[0].matrices[1];
+        assert_eq!(
+            (m.translate_x(), m.translate_y()),
+            (10.0 + straight[0].positions[1].x, 20.0)
+        );
+        t.path = Some(Path::polyline(&[[0.0, 0.0], [400.0, 0.0]]));
+        let placed = pdf_runs(&t);
+        let count: usize = placed.iter().map(|r| r.glyphs.len()).sum();
+        assert_eq!(count, SEA.chars().count());
+        assert!(placed.iter().all(|r| r.clusters.len() == r.glyphs.len()));
     }
 
     #[test]

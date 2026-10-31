@@ -3,8 +3,8 @@
 //! physical size (pHYs) and the rectangle is in the same place; the SVG is
 //! in mm with a viewBox in points; a page that does not exist fails and
 //! writes nothing. #848: the same page as a PDF passes `qpdf --check`, has
-//! its boxes and rasterizes as the PNG does; a page with text refuses PDF
-//! naming #857 and writes nothing.
+//! its boxes and rasterizes as the PNG does; #857: a page with a title, a
+//! Greek and a Japanese line exports to PDF, and `pdftotext` reads them.
 use std::path::Path;
 use std::process::Command;
 
@@ -280,29 +280,46 @@ fn a_page_exports_as_pdf_from_the_cli() {
         eprintln!("skipped a_page_exports_as_pdf_from_the_cli: no poppler/qpdf");
     }
 
-    // Text is refused, naming its slice, and nothing is written.
-    carto(&[
-        "art",
-        "add",
-        p,
-        "text",
-        "--page",
-        "1",
-        "--at",
-        "30mm,25mm",
-        "--text",
-        "Larkspur Range",
-        "--font",
-        "Georgia",
-        "--size",
-        "48pt",
-    ]);
+    // Text (#857): the title, a Greek and a Japanese line, written with
+    // their fonts embedded, and the text comes back out.
+    for (at, text, font, size, align) in [
+        ("30mm,25mm", "Larkspur Range", "Georgia", "48pt", "left"),
+        (
+            "105mm,60mm",
+            "Ålesund · Ὄλυμπος",
+            "Helvetica",
+            "18pt",
+            "center",
+        ),
+        ("105mm,70mm", "槍ヶ岳", "Helvetica", "18pt", "center"),
+    ] {
+        carto(&[
+            "art", "add", p, "text", "--page", "1", "--at", at, "--text", text, "--font", font,
+            "--size", size, "--align", align,
+        ]);
+    }
     let refused = dir.path().join("t.pdf");
-    let output = run(&["page", "export", p, "--page", "1", "--out", path(&refused)]);
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("text in PDF arrives with #857"), "{stderr}");
-    assert!(!refused.exists());
+    let lines = carto(&["page", "export", p, "--page", "1", "--out", path(&refused)]);
+    assert_eq!(lines, [format!("wrote {} (210×297 mm)", refused.display())]);
+    if has("pdftotext", "-v") && has("pdffonts", "-v") {
+        let text = Command::new("pdftotext")
+            .arg(&refused)
+            .arg("-")
+            .output()
+            .unwrap();
+        let text = String::from_utf8(text.stdout).unwrap();
+        for line in ["Larkspur Range", "Ålesund · Ὄλυμπος", "槍ヶ岳"] {
+            assert!(text.contains(line), "{line:?} in {text:?}");
+        }
+        let fonts = Command::new("pdffonts").arg(&refused).output().unwrap();
+        let fonts = String::from_utf8(fonts.stdout).unwrap();
+        assert!(fonts.contains("+Georgia"), "{fonts}");
+    } else {
+        eprintln!(
+            "skipped the PDF text check in a_page_exports_as_pdf_from_the_cli: no poppler/qpdf"
+        );
+    }
+    std::fs::remove_file(&refused).unwrap();
     let output = run(&[
         "page",
         "export",
