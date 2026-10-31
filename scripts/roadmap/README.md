@@ -118,3 +118,11 @@ values, and removing the file keeps the last values read rather than restoring t
 load or memory probe never holds launches or loses a tick. At most `maxLaunchesPerTick`
 (default 2) slices start per tick, so the load average can catch up after the slot count is
 raised. Implementers measure free disk with `df -h .` from their worktree, not `df -h /`.
+
+The state probe attributes pull requests to issues only through GitHub's
+`closingIssuesReferences` or an `issue-N-` branch name, never by searching for `#N` in text
+(a colour such as `#888` in a code sample once spawned a phantom repair). A finished loop whose
+pull request is still open stays in flight *parked*: it holds no slot, the slice cannot be
+relaunched, and the merge releases it; a pull request closed without merging frees the slice.
+A repair runs only for a finished loop's pull request, and for a conflicting one only once it
+is approved; a running loop rebases in its own fix round.
