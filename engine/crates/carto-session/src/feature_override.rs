@@ -507,7 +507,7 @@ impl Session {
                 else {
                     return Err(SessionError::ArtNotFound(art.to_string()));
                 };
-                let project = carto_render::page::frame::in_frame_crs(&self.project, view);
+                let (project, _) = carto_render::page::frame::frame_project(&self.project, view);
                 let degrees =
                     carto_data::geographic_degrees_per_unit(&project.crs.to_auth_string());
                 let vp = carto_render::page::frame::frame_viewport(view, *w, *h, degrees);
