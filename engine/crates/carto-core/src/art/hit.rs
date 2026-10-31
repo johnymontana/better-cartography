@@ -281,7 +281,7 @@ pub fn hit_group(
         return hit_scope(children, world, p, tolerance_pt, include_locked, text_box);
     };
     let shaped = |n: &ArtNode| match n.kind {
-        ArtKind::Text { .. } => text_box(n),
+        ArtKind::Text { .. } | ArtKind::Attribution { .. } => text_box(n),
         _ => None,
     };
     let inside = inside_clip(by, &compose(world, &by.transform), p);

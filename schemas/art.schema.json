@@ -4117,6 +4117,11 @@
           "description": "The block's frame scope names a frame that is hidden, or in a hidden\ngroup, so it draws nothing and is not credited.",
           "type": "string",
           "const": "frame_hidden"
+        },
+        {
+          "description": "The source's credit text holds a control character a block cannot\ndraw (tab, line feed and carriage return aside), so it is not\nlisted.",
+          "type": "string",
+          "const": "unusable_credit"
         }
       ]
     },

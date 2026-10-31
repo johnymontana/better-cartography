@@ -144,7 +144,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Page,
         kind: Kind::Inspect,
-        summary: "One attribution block: its record (scope, typography, separator, prefix, suffix and the credits it stores), its layout by the label shaper (none while it has nothing to say), the credits its scope gives now and whether the stored ones are stale, every credit's layer, dataset and origin, and the diagnostics preflight reads: licence_check, licence_varies, restricted, unreadable_source, missing_credit, frame_missing and frame_hidden.",
+        summary: "One attribution block: its record (scope, typography, separator, prefix, suffix and the credits it stores), its layout by the label shaper (none while it has nothing to say), the credits its scope gives now and whether the stored ones are stale, every credit's layer, dataset and origin, and the diagnostics preflight reads: licence_check, licence_varies, restricted, unreadable_source, missing_credit, frame_missing, frame_hidden and unusable_credit.",
         arguments: &[ART],
         result: ValueType::Json {
             schema: "art.schema.json#/$defs/AttributionRecord",

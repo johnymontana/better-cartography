@@ -148,8 +148,16 @@ fn allowed(c: char) -> bool {
     !c.is_control() || matches!(c, '\t' | '\n' | '\r')
 }
 
+/// The first character of `text` a credit, separator, prefix or suffix
+/// must not hold: a control character but tab, line feed and carriage
+/// return. The session skips a source's credit that holds one, with a
+/// diagnostic, rather than refusing the whole block.
+pub fn disallowed_char(text: &str) -> Option<char> {
+    text.chars().find(|c| !allowed(*c))
+}
+
 fn check_chars(field: ArtField, what: &str, value: &str) -> Result<(), ArtError> {
-    match value.chars().find(|c| !allowed(*c)) {
+    match disallowed_char(value) {
         Some(c) => Err(ArtError::new(
             field,
             format!(

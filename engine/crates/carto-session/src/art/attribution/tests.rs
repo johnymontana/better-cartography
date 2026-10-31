@@ -1222,3 +1222,150 @@ fn a_block_in_a_clipping_group_is_credited_and_drawn_inside_the_clip_but_never_c
         "the credits draw inside the clip: {text}"
     );
 }
+
+/// A block clipped by a rectangle that cuts it in half is hit where it
+/// shows: within the clipping group (the canvas's isolation mode), and
+/// through a plain group nested in it, on its glyphs inside the clip and
+/// nowhere outside it.
+#[test]
+fn a_block_in_a_clipping_group_is_hit_inside_the_clip_only() {
+    let (mut s, dir, page, _frame) = session();
+    catalog_layer(&mut s, dir.path(), "Roads", "overture.transportation");
+    let art = s
+        .add_attribution(&page, spec())
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let b = s
+        .attribution_get(&art)
+        .unwrap()
+        .layout
+        .and_then(|l| l.page_bounds_pt)
+        .expect("the credits are drawn");
+    let mid_x = (b[0] + b[2]) / 2.0;
+    let mid_y = (b[1] + b[3]) / 2.0;
+    let inside = [(b[0] + mid_x) / 2.0, mid_y];
+    let outside = [(mid_x + b[2]) / 2.0, mid_y];
+    let rect_spec = |name: &str| RectSpec {
+        name: Some(name.into()),
+        at_pt: [b[0] - 20.0, b[1] - 20.0],
+        size_pt: [mid_x - (b[0] - 20.0), (b[3] - b[1]) + 40.0],
+        corner_pt: None,
+        fill: None,
+        stroke: None,
+        stroke_width_pt: None,
+        index: None,
+    };
+    let rect = s
+        .add_rect(&page, rect_spec("Half"))
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let group = s
+        .art_group(&[art.clone(), rect.clone()], Some("Credits panel"))
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    s.art_clip_make(&group, Some(&rect)).unwrap();
+    let scoped = |s: &Session, p, within: &str| -> Vec<String> {
+        s.art_hit_scoped(&page, p, 0.0, Some(within), false)
+            .unwrap()
+            .hits
+            .iter()
+            .map(|h| h.art_id.to_string())
+            .collect()
+    };
+    assert_eq!(scoped(&s, inside, &group), [art.as_str()]);
+    assert!(scoped(&s, outside, &group).is_empty());
+    // On the page, the clipping group is hit where the block shows.
+    let top = |s: &Session, p| -> Vec<String> {
+        s.art_hit(&page, p, 0.0)
+            .unwrap()
+            .hits
+            .iter()
+            .map(|h| h.art_id.to_string())
+            .collect()
+    };
+    assert_eq!(top(&s, inside), [group.as_str()]);
+    assert!(top(&s, outside).is_empty());
+
+    // Through a plain group nested in the clipping group.
+    s.art_clip_release(&group).unwrap();
+    s.art_ungroup(&group).unwrap();
+    let inner = s
+        .art_group(std::slice::from_ref(&art), Some("Credits"))
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let outer = s
+        .art_group(&[inner.clone(), rect.clone()], Some("Credits panel"))
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    s.art_clip_make(&outer, Some(&rect)).unwrap();
+    assert_eq!(scoped(&s, inside, &outer), [inner.as_str()]);
+    assert!(scoped(&s, outside, &outer).is_empty());
+    assert_eq!(scoped(&s, inside, &inner), [art.as_str()]);
+}
+
+/// A source's credit text holding a control character a block cannot
+/// draw (a TileJSON's or a connection's attribution is not checked where it
+/// is read) is skipped with a diagnostic naming its layer: adding and
+/// regenerating the block still work and list the other credits.
+#[test]
+fn a_credit_with_a_control_character_is_skipped_and_named() {
+    let (mut s, dir, page, _) = session();
+    catalog_layer(
+        &mut s,
+        dir.path(),
+        "Countries",
+        "natural-earth.ne_110m_admin_0_countries",
+    );
+    let art = s
+        .add_attribution(&page, spec())
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    assert!(s.attribution_get(&art).unwrap().diagnostics.is_empty());
+    let bad = catalog_layer(
+        &mut s,
+        dir.path(),
+        "Bell",
+        "natural-earth.ne_110m_admin_0_countries",
+    );
+    {
+        let layer = s.project.layer_mut(bad.parse().unwrap()).unwrap();
+        let Some(LayerSource::Catalog { snapshot }) = &mut layer.source else {
+            unreachable!()
+        };
+        snapshot["attribution"] = "Ring \u{7} the bell".into();
+    }
+    let check = |d: &[AttributionDiagnostic]| {
+        assert_eq!(codes(d), [AttributionCode::UnusableCredit]);
+        assert_eq!(d[0].layer_id.as_deref(), Some(bad.as_str()));
+        assert_eq!(d[0].layer_name.as_deref(), Some("Bell"));
+        assert!(d[0].message.contains("U+0007"), "{}", d[0].message);
+    };
+    let regenerated = s.regenerate_attribution(&art).unwrap();
+    assert!(!regenerated.changed);
+    assert_eq!(regenerated.after, [NATURAL_EARTH]);
+    check(&regenerated.diagnostics);
+    let record = s.attribution_get(&art).unwrap();
+    assert_eq!(record.current, [NATURAL_EARTH]);
+    assert!(!record.stale);
+    check(&record.diagnostics);
+    // A new block on the page is added rather than refused.
+    let second = s
+        .add_attribution(&page, spec())
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    assert_eq!(credits(&s, &second), [NATURAL_EARTH]);
+}

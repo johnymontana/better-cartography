@@ -44,7 +44,9 @@
 //! (`restricted`, Overture's ODbL share-alike), a source record this build
 //! cannot read (`unreadable_source`), a source that must be credited but
 //! has no text (`missing_credit`), a frame scope whose frame is gone
-//! (`frame_missing`) and one whose frame is hidden (`frame_hidden`).
+//! (`frame_missing`), one whose frame is hidden (`frame_hidden`) and a
+//! credit text holding a control character a block cannot draw, which is
+//! not listed (`unusable_credit`).
 
 use std::borrow::Cow;
 
@@ -148,6 +150,10 @@ pub enum AttributionCode {
     /// The block's frame scope names a frame that is hidden, or in a hidden
     /// group, so it draws nothing and is not credited.
     FrameHidden,
+    /// The source's credit text holds a control character a block cannot
+    /// draw (tab, line feed and carriage return aside), so it is not
+    /// listed.
+    UnusableCredit,
 }
 
 /// Something about the credits a person has to look at: for preflight
@@ -238,6 +244,24 @@ impl Collected {
     ) {
         let text = text.trim();
         if text.is_empty() {
+            return;
+        }
+        // A source's text (a TileJSON's or a connection's attribution, a
+        // provenance) is not checked where it is read; one the block could
+        // not store would refuse the whole block, so it is skipped and
+        // named instead.
+        if let Some(c) = carto_core::art::attribution::disallowed_char(text) {
+            self.about_layer(
+                layer,
+                dataset_id,
+                AttributionCode::UnusableCredit,
+                format!(
+                    "layer “{}”: its credit holds the control character U+{:04X}, which a \
+                     block cannot draw; the credit is not listed",
+                    layer.name,
+                    u32::from(c)
+                ),
+            );
             return;
         }
         self.sources.push(AttributionSource {
