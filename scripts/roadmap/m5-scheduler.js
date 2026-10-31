@@ -163,7 +163,7 @@ while (done.size < schedule.length) {
     const attempts = (f && f.repairs) || 0
     if (attempts >= MAX_REPAIRS) { if (!(f && f.gaveUp)) { log(`#${p.issue}: PR #${p.pr} is still ${p.state} after ${attempts} repairs; needs a human`); if (f) f.gaveUp = true } continue }
     if (hold) { log(`#${p.issue}: PR #${p.pr} is ${p.state}; repair waits (${hold})`); continue }
-    if (slots().total <= 0) { log(`#${p.issue}: PR #${p.pr} is ${p.state}; repair waits for a free slot`); continue }
+    if (slots().total <= 0 || slots().app <= 0) { log(`#${p.issue}: PR #${p.pr} is ${p.state}; repair waits for a free slot`); continue }
     const slice = byNumber.get(p.issue)
     log(`#${p.issue}: PR #${p.pr} is ${p.state}; launching repair ${attempts + 1} of ${MAX_REPAIRS} (rebase, gates, push, clear label)`)
     const repair = agent(`Repair pull request #${p.pr} (issue #${p.issue} "${slice.title}") of ${REPO}, which the merge queue labelled ci-failed (${p.state === 'CONFLICT' ? 'it does not merge cleanly into main' : 'its CI run failed'}). Work in a temporary worktree: 'cd ${MAIN} && git fetch origin && git worktree add -B repair-${p.issue} ${WORKTREES}/repair-${p.issue} origin/$(gh pr view ${p.pr} --repo ${REPO} --json headRefName -q .headRefName) && cd ${WORKTREES}/repair-${p.issue}'. Never touch the main checkout except to read. 'git rebase origin/main', resolving conflicts by keeping both sides whole and regenerating schemas/*.json with 'cargo run -p carto-core --example schemas' and 'cargo run -p carto-session --example capabilities' (never hand-merge them). If CI failed, read the run: 'gh run list --repo ${REPO} --branch <branch> --limit 3 --json databaseId,conclusion' then 'gh run view <id> --repo ${REPO} --json jobs' and the ::error annotations ('gh api repos/${REPO}/check-runs/<jobId>/annotations'), and fix the cause with a test. Seed the cache first ('python3 scripts/worktree-cache.py seed "$PWD"'; cold is acceptable) and copy testdata/natural-earth from ${MAIN} if absent; 'df -h .' first (the worktrees volume) and stop with 'blocked: disk' under ${DISK_FLOOR} GB. Gates from engine/: cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; cargo nextest run --workspace --retries 1; schemas and capabilities --check; and from the root 'make bindings && make app' (BUILD SUCCEEDED) and 'make app-test' if app/ or carto-ffi changed on either side. Then 'git push --force-with-lease origin HEAD:<branch>', post a PR comment naming the conflicts/cause and what you did, and 'gh pr edit ${p.pr} --repo ${REPO} --remove-label ci-failed' (leave approved). Finally 'cd ${MAIN} && git worktree remove --force ${WORKTREES}/repair-${p.issue}'. Return the new head SHA and the gate results, or 'blocked: <reason>'.`, { label: `repair:#${p.issue}`, phase: 'Slices', model: 'opus' })
@@ -171,6 +171,7 @@ while (done.size < schedule.length) {
     // cannot be relaunched, and the merge releases it.
     const entry = f || { slice, promise: Promise.resolve({ slice, result: { approved: true, pr: p.pr, repaired: 'repair of a pull request this run did not launch' } }), buildsApp: slice.buildsApp, settled: true, external: false, awaitingMerge: true, reported: true }
     entry.repairing = true; entry.repairs = attempts + 1
+    entry.buildsApp = true   // every repair runs make app
     if (!f) inFlight.set(p.issue, entry)
     const clear = (r) => { entry.repairing = false; log(`#${p.issue}: repair ${entry.repairs} finished: ${String(r && r.message || r).slice(0, 160)}`) }
     repair.then(clear, clear)
@@ -222,7 +223,7 @@ while (done.size < schedule.length) {
   }
   // 4. wait for the poll interval, or for any child to finish, whichever comes first.
   //    The sleep is a real wall-clock wait; a child finishing early cuts it short.
-  const children = active().filter(f => !f.external).map(f => f.promise)
+  const children = active().filter(f => !f.external && !f.settled).map(f => f.promise)
   const sleep = agent(`Wait ${POLL_MIN} minutes for CI and the merge queue: run exactly 'sleep ${POLL_MIN * 60}' and then return the single word 'woke'.`, { label: `wait:tick-${tick}`, phase: 'Schedule', model: 'haiku' })
   await Promise.race([...children, sleep])
   if (tick > (args.maxTicks || 400)) { log('tick limit reached; stopping the scheduler (resume to continue)'); break }
