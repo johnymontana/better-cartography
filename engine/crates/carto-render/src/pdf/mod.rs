@@ -21,14 +21,19 @@
 //! What is drawn as the raster backend draws it (`raster::draw_group_with`):
 //! a group with an opacity below 1, a blend mode other than normal or a
 //! clip is isolated, so it is a form XObject with an isolated transparency
-//! group (`/I true`), placed under an ExtGState with its opacity (`/ca`,
+//! group (`/I true`; on a page with CMYK or spot paint a form whose groups
+//! all blend normally is `/I false`, which draws the same and lets an
+//! overprint inside it keep the inks under it, #868), placed under an
+//! ExtGState with its opacity (`/ca`,
 //! `/CA`) and blend mode (`/BM`); its transform and then its clip (`W n`)
 //! open the form. A PDF clip alone does not isolate, which is why a clipped
 //! group needs the form (`Group::clip`). Paths are `m`/`l`/`c` (a quadratic
 //! is raised to the cubic it equals) and `h`, filled by their fill rule;
 //! strokes always set `w`, `J`, `j` and Skia's miter limit `4 M`, and `d`
-//! for a dash Skia draws. Colours are untagged DeviceRGB (ICC and CMYK are
-//! #868), a colour's alpha an ExtGState `/ca` or `/CA`. A fill and stroke
+//! for a dash Skia draws. Untagged colours are DeviceRGB; CMYK is
+//! ICCBased or DeviceCMYK and a spot ink a Separation, with overprint
+//! through an ExtGState (#868, [`color`](self::color)); a colour's alpha is
+//! an ExtGState `/ca` or `/CA`. A fill and stroke
 //! with any alpha are painted in two passes, because `B` would composite
 //! them as one object, and Skia composites them separately.
 //!
@@ -54,10 +59,14 @@
 //! page's, or the form's in a form XObject, not the current transform, so
 //! the writer tracks the transform from that space to the items' (`ctm`)
 //! and puts it in each pattern's matrix. Text is painted in its colour, as
-//! the raster backend paints it.
+//! the raster backend paints it. A gradient or a pattern is drawn in RGB;
+//! only a paint's own colour is printed in its CMYK or spot ink.
 //!
-//! A font whose licence forbids embedding, or whose glyphs are colour
-//! images (emoji), is refused before anything is written, naming the font
+//! A spot ink under a gradient, a pattern or a blend mode other than
+//! normal, or named as a PDF colorant (All, None or a process ink), is
+//! refused for good ([`spot_refusal`]); and a font whose licence forbids
+//! embedding, or whose glyphs are colour images (emoji), is refused before
+//! anything is written, naming the font
 //! ([`check`], [`FontRefusal`]; no slice plans colour glyphs yet).
 //!
 //! # Font policy (#862)
@@ -89,6 +98,7 @@ use pdf_writer::types::{
 use pdf_writer::writers::Resources;
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, TextStr};
 
+mod color;
 mod glyf;
 mod images;
 mod ocg;
@@ -96,6 +106,10 @@ mod pattern;
 mod shading;
 mod text;
 
+pub use color::{
+    IccProfiles, SpotReason, SpotRefusal, has_tagged, overprint_warnings, spot_alternate_warnings,
+    spot_refusal,
+};
 pub use ocg::{PdfFrame, PdfPageLayers, optional_content_names};
 pub(crate) use text::embeddability;
 pub use text::{FontRefusal, FontRefusalReason};
@@ -201,6 +215,9 @@ impl Default for PdfOptions {
 /// Why [`write_pdf_document`] wrote nothing.
 #[derive(Debug, thiserror::Error)]
 pub enum PdfError {
+    /// A spot ink that cannot be a Separation (#868).
+    #[error("{}", .0.message())]
+    Spot(SpotRefusal),
     /// A font the PDF cannot embed (#857).
     #[error("{}", .0.message())]
     Font(FontRefusal),
@@ -219,13 +236,16 @@ pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
     check_with(dl, FontPolicy::Embed)
 }
 
-/// Whether [`write_pdf_document`] can write `dl` under `fonts`: the first
-/// font its text is set in that cannot be embedded ([`FontRefusal`]; under
-/// [`FontPolicy::OutlineAll`] only one without outlines), then under
-/// [`FontPolicy::Refuse`] the first text that is not set as asked
-/// ([`crate::font_report::FontIssue`]).
+/// Whether [`write_pdf_document`] can write `dl` under `fonts`: what
+/// [`spot_refusal`] finds, then the first font its text is set in that
+/// cannot be embedded ([`FontRefusal`]; under [`FontPolicy::OutlineAll`]
+/// only one without outlines), then under [`FontPolicy::Refuse`] the first
+/// text that is not set as asked ([`crate::font_report::FontIssue`]).
 /// Shapes the text, as writing does; the page size is not checked.
 pub fn check_with(dl: &DisplayList, fonts: FontPolicy) -> Result<(), PdfError> {
+    if let Some(refusal) = spot_refusal(dl) {
+        return Err(PdfError::Spot(refusal));
+    }
     // Outlines need no font: only a face without outlines stays refused.
     let refused = |reason: FontRefusalReason| {
         fonts != FontPolicy::OutlineAll || reason == FontRefusalReason::NoOutlines
@@ -261,6 +281,17 @@ pub fn write_pdf_document(
     pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
     opts: &PdfOptions,
 ) -> Result<Vec<u8>, PdfError> {
+    write_pdf_document_with(pages, opts, &IccProfiles::default())
+}
+
+/// [`write_pdf_document`] with the ICC profiles tagged CMYK is read in
+/// (#868, [`IccProfiles::of_lists`]): CMYK whose profile is among them is
+/// ICCBased, other CMYK DeviceCMYK.
+pub fn write_pdf_document_with(
+    pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
+    opts: &PdfOptions,
+    profiles: &IccProfiles,
+) -> Result<Vec<u8>, PdfError> {
     if pages.is_empty() {
         return Err(PdfError::NoPages);
     }
@@ -286,6 +317,7 @@ pub fn write_pdf_document(
         shadings: BTreeMap::new(),
         patterns: BTreeMap::new(),
         masks: BTreeMap::new(),
+        colors: color::Spaces::new(profiles.clone()),
     };
     let (catalog, tree) = (Ref::new(1), Ref::new(2));
     let page_refs: Vec<(Ref, Ref)> = (0..count)
@@ -340,6 +372,9 @@ impl Writer {
         content.transform(flip);
         self.ctm = flip;
         let mut res = Res::default();
+        // Tagged paint blends in CMYK (#868).
+        self.colors.cmyk_groups = has_tagged(&dl.root);
+        let cmyk = self.colors.cmyk_groups;
         self.write_group(&dl.root, &mut content, &mut res);
         let bytes = self.encode(&content.finish());
 
@@ -354,11 +389,7 @@ impl Writer {
                 .trim_box(pdf_rect(page.trim_box))
                 .contents(contents);
             res.write(p.resources());
-            p.group()
-                .transparency()
-                .isolated(true)
-                .color_space()
-                .device_rgb();
+            group_space(p.group().transparency().isolated(true).color_space(), cmyk);
         }
         let mut stream = self.pdf.stream(contents, &bytes);
         if self.compress {
@@ -372,14 +403,16 @@ impl Writer {
 /// a validated node cannot reach beyond it (ADR 0015).
 const FORM_EXTENT: f32 = carto_core::art::MAX_ART_EXTENT_PT as f32;
 
-/// An ExtGState's entries: `/ca`, `/CA` (as `f32` bits), `/BM` and a
-/// luminosity `/SMask` (the object number of its group, #875).
+/// An ExtGState's entries: `/ca`, `/CA` (as `f32` bits), `/BM`, a
+/// luminosity `/SMask` (the object number of its group, #875), and the
+/// fill's and stroke's overprint (`/op`, `/OP`, with `/OPM 1`; #868).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct GsKey {
     fill_alpha: Option<u32>,
     stroke_alpha: Option<u32>,
     blend: Option<u8>,
     soft_mask: Option<i32>,
+    overprint: Option<(bool, bool)>,
 }
 
 /// The resources one content stream uses, in the order it met them.
@@ -397,6 +430,8 @@ struct Res {
     patterns: Vec<Ref>,
     /// Shadings painted by `sh` (#875), `/Sh<n>`.
     shadings: Vec<Ref>,
+    /// ICCBased and Separation colour spaces (#868), `/CS<n>`.
+    color_spaces: Vec<Ref>,
 }
 
 impl Res {
@@ -426,6 +461,13 @@ impl Res {
             self.images.push(r);
         }
         format!("Im{}", r.get())
+    }
+
+    fn color_space(&mut self, r: Ref) -> String {
+        if !self.color_spaces.contains(&r) {
+            self.color_spaces.push(r);
+        }
+        format!("CS{}", r.get())
     }
 
     fn pattern(&mut self, r: Ref) -> String {
@@ -482,6 +524,13 @@ impl Res {
                 dict.pair(Name(name.as_bytes()), *r);
             }
         }
+        if !self.color_spaces.is_empty() {
+            let mut dict = res.color_spaces();
+            for r in &self.color_spaces {
+                let name = format!("CS{}", r.get());
+                dict.pair(Name(name.as_bytes()), *r);
+            }
+        }
         if !self.patterns.is_empty() {
             let mut dict = res.patterns();
             for r in &self.patterns {
@@ -528,6 +577,8 @@ struct Writer {
     patterns: BTreeMap<PatternKey, Ref>,
     /// Every soft mask group written for a gradient's stop alphas (#875).
     masks: BTreeMap<shading::MaskKey, Ref>,
+    /// CMYK and spot colour spaces (#868).
+    colors: color::Spaces,
 }
 
 /// What a pattern is shared by (#875): what it paints and its matrix (as
@@ -596,6 +647,11 @@ impl Writer {
                 .subtype(MaskType::Luminosity)
                 .group(Ref::new(group));
         }
+        if let Some((fill, stroke)) = key.overprint {
+            gs.overprint(stroke)
+                .overprint_fill(fill)
+                .overprint_mode(pdf_writer::types::OverprintMode::IgnoreZeroChannel);
+        }
         gs.finish();
         self.gstates.insert(key, r);
         r
@@ -623,9 +679,8 @@ impl Writer {
         if g.clip.as_ref().is_some_and(Path::is_empty) {
             return;
         }
-        // The rule `raster::draw_group_with` draws a layer by.
         let outer_ctm = self.ctm;
-        if !(g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some()) {
+        if !is_form(g) {
             if g.is_transformed() {
                 content.save_state();
                 content.transform(g.transform);
@@ -645,6 +700,7 @@ impl Writer {
             stroke_alpha: Some(alpha),
             blend: Some(blend_index(g.blend)),
             soft_mask: None,
+            overprint: None,
         });
         let mut inner = Content::new();
         let mut inner_res = Res::default();
@@ -676,12 +732,20 @@ impl Writer {
         if self.compress {
             xobject.filter(Filter::FlateDecode);
         }
-        xobject
-            .group()
-            .transparency()
-            .isolated(true)
-            .color_space()
-            .device_rgb();
+        // On a page with tagged paint a form whose groups all blend
+        // normally is non-isolated, so an overprint inside it keeps the
+        // inks under the form (#868): for normal blending the result is
+        // the same. A form with another blend mode stays isolated, and
+        // `overprint_warnings` says its overprint is knocked out.
+        let isolated = !self.colors.cmyk_groups || color::first_blend(g).is_some();
+        group_space(
+            xobject
+                .group()
+                .transparency()
+                .isolated(isolated)
+                .color_space(),
+            self.colors.cmyk_groups,
+        );
         inner_res.write(xobject.resources());
         xobject.finish();
         let gs = res.gstate(gs);
@@ -714,12 +778,26 @@ impl Writer {
         if let Some(s) = stroke {
             stroke_state(content, s);
         }
-        match (fill_ink, stroke_ink) {
+        // Only a paint's own colour overprints: a gradient or a pattern is
+        // drawn in RGB (#868).
+        let own = |ink: Option<Ink>| matches!(ink, Some(Ink::Own));
+        self.overprint(
+            fill.filter(|_| own(fill_ink)),
+            stroke.map(|s| &s.paint).filter(|_| own(stroke_ink)),
+            content,
+            res,
+        );
+        let opaque = |ink: Ink, paint: &Paint| match ink {
+            Ink::Colour(c) => c.a == 255,
+            Ink::Own => paint.color.a == 255,
+            Ink::Pattern { .. } | Ink::Nothing => false,
+        };
+        match (fill.zip(fill_ink), stroke.zip(stroke_ink)) {
             // `B` composites the fill and stroke as one object, which only
             // looks as Skia's two draws do when both are opaque colours.
-            (Some(Ink::Colour(f)), Some(Ink::Colour(s))) if f.a == 255 && s.a == 255 => {
-                set_rgb(content, f, true);
-                set_rgb(content, s, false);
+            (Some((f, fi)), Some((s, si))) if opaque(fi, f) && opaque(si, &s.paint) => {
+                self.set_ink_color(fi, f, true, content, res);
+                self.set_ink_color(si, &s.paint, false, content, res);
                 path_ops(content, &item.path);
                 match item.path.fill_rule {
                     FillRule::NonZero => content.fill_nonzero_and_stroke(),
@@ -727,8 +805,8 @@ impl Writer {
                 };
             }
             (fill_ink, stroke_ink) => {
-                if let Some(ink) = fill_ink {
-                    self.paint_with(ink, true, content, res, &mut |content| {
+                if let Some((f, ink)) = fill_ink {
+                    self.paint_with(ink, f, true, content, res, &mut |content| {
                         path_ops(content, &item.path);
                         match item.path.fill_rule {
                             FillRule::NonZero => content.fill_nonzero(),
@@ -736,8 +814,8 @@ impl Writer {
                         };
                     });
                 }
-                if let Some(ink) = stroke_ink {
-                    self.paint_with(ink, false, content, res, &mut |content| {
+                if let Some((s, ink)) = stroke_ink {
+                    self.paint_with(ink, &s.paint, false, content, res, &mut |content| {
                         path_ops(content, &item.path);
                         content.stroke();
                     });
@@ -749,8 +827,9 @@ impl Writer {
 
     /// What `paint` draws an item whose path has `bounds` with, as
     /// `raster::set_paint` chooses it: its pattern, else its gradient where
-    /// it applies, else its colour. `stroke_width` is the stroke's, or 0
-    /// for a fill: how far the paint reaches beyond the bounds.
+    /// it applies, else its own colour ([`Ink::Own`]). `stroke_width` is the
+    /// stroke's, or 0 for a fill: how far the paint reaches beyond the
+    /// bounds.
     fn ink(&mut self, paint: &Paint, bounds: Option<[f32; 4]>, stroke_width: f32) -> Ink {
         if let Some(pattern) = &paint.pattern
             && let Some(ink) = self.tiling_ink(pattern, paint.color)
@@ -760,17 +839,18 @@ impl Writer {
         match paint.gradient_for(bounds) {
             Some(g) => self
                 .gradient_ink(g, bounds, stroke_width)
-                .unwrap_or(Ink::Colour(paint.color)),
-            None => Ink::Colour(paint.color),
+                .unwrap_or(Ink::Own),
+            None => Ink::Own,
         }
     }
 
-    /// Paint with `ink` (the fill when `fill`) what `draw` writes. A
-    /// pattern is set in its own `q … Q`, so that its ExtGState (a soft
-    /// mask, an alpha) is not left for the next pass.
+    /// Paint with `ink` of `paint` (the fill when `fill`) what `draw`
+    /// writes. A pattern is set in its own `q … Q`, so that its ExtGState
+    /// (a soft mask, an alpha) is not left for the next pass.
     fn paint_with(
         &mut self,
         ink: Ink,
+        paint: &Paint,
         fill: bool,
         content: &mut Content,
         res: &mut Res,
@@ -778,8 +858,9 @@ impl Writer {
     ) {
         match ink {
             Ink::Nothing => {}
-            Ink::Colour(c) => {
-                self.colour(c, fill, content, res);
+            Ink::Colour(_) | Ink::Own => {
+                self.set_ink_color(ink, paint, fill, content, res);
+                self.alpha(ink_alpha(ink, paint), fill, content, res);
                 draw(content);
             }
             Ink::Pattern {
@@ -805,6 +886,7 @@ impl Writer {
                         stroke_alpha: alpha.filter(|_| !fill),
                         blend: None,
                         soft_mask: mask.map(Ref::get),
+                        overprint: None,
                     });
                     let name = res.gstate(gs);
                     content.set_parameters(Name(name.as_bytes()));
@@ -823,12 +905,35 @@ impl Writer {
         }
     }
 
-    /// Set the fill (`fill`) or stroke colour, its alpha through an
-    /// ExtGState.
-    fn colour(&mut self, c: Color, fill: bool, content: &mut Content, res: &mut Res) {
-        set_rgb(content, c, fill);
-        if c.a < 255 {
-            let alpha = Some((f32::from(c.a) / 255.0).to_bits());
+    /// Set the fill (`fill`) or stroke colour of `p` (in its CMYK or spot
+    /// colour space when tagged, #868), its alpha through an ExtGState.
+    fn colour(&mut self, p: &Paint, fill: bool, content: &mut Content, res: &mut Res) {
+        self.set_color(p, fill, content, res);
+        self.alpha(p.color.a, fill, content, res);
+    }
+
+    /// Set the colour `ink` paints `p` with: `p`'s own (tagged) colour, or
+    /// a gradient's solid colour in sRGB.
+    fn set_ink_color(
+        &mut self,
+        ink: Ink,
+        p: &Paint,
+        fill: bool,
+        content: &mut Content,
+        res: &mut Res,
+    ) {
+        match ink {
+            Ink::Colour(c) => set_rgb(content, c, fill),
+            Ink::Own => self.set_color(p, fill, content, res),
+            Ink::Pattern { .. } | Ink::Nothing => {}
+        }
+    }
+
+    /// Set the fill (`fill`) or stroke alpha `a` through an ExtGState,
+    /// when it is below 255.
+    fn alpha(&mut self, a: u8, fill: bool, content: &mut Content, res: &mut Res) {
+        if a < 255 {
+            let alpha = Some((f32::from(a) / 255.0).to_bits());
             let key = if fill {
                 GsKey {
                     fill_alpha: alpha,
@@ -850,7 +955,10 @@ impl Writer {
 /// What a fill or a stroke is painted with (#875).
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Ink {
-    /// A solid colour, its alpha an ExtGState's.
+    /// The paint's own colour, in its CMYK or spot colour space when it is
+    /// tagged (#868), its alpha an ExtGState's.
+    Own,
+    /// A solid colour of a gradient, in sRGB, its alpha an ExtGState's.
     Colour(Color),
     /// A shading or tiling pattern, with a pattern paint's alpha or a
     /// gradient's stop alphas as a soft mask (its group).
@@ -861,6 +969,30 @@ enum Ink {
     },
     /// Nothing, as Skia draws a pattern it cannot sample.
     Nothing,
+}
+
+/// The alpha a solid `ink` paints `paint` at.
+fn ink_alpha(ink: Ink, paint: &Paint) -> u8 {
+    match ink {
+        Ink::Colour(c) => c.a,
+        _ => paint.color.a,
+    }
+}
+
+/// Whether `g` is written as a form XObject (a transparency group): the
+/// rule `raster::draw_group_with` draws a layer by.
+fn is_form(g: &Group) -> bool {
+    g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some()
+}
+
+/// A transparency group's blending space: DeviceCMYK on a page with tagged
+/// paint (#868), DeviceRGB otherwise.
+fn group_space(space: pdf_writer::writers::ColorSpace<'_>, cmyk: bool) {
+    if cmyk {
+        space.device_cmyk();
+    } else {
+        space.device_rgb();
+    }
 }
 
 /// The item's stroke when it draws a line ([`Stroke::is_drawn`]).

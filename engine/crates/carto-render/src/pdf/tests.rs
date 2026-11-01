@@ -329,6 +329,8 @@ fn two_stops(from: Color, to: Color) -> Vec<GradientStop> {
 /// A paint of `gradient` over a black fallback.
 pub(super) fn graded(gradient: Gradient) -> Paint {
     Paint {
+        tagged: None,
+        overprint: false,
         color: Color::BLACK,
         gradient: Some(gradient),
         pattern: None,
@@ -356,6 +358,8 @@ fn gradients_and_patterns_are_shadings_and_tiling_patterns_written_once() {
         rgba: std::sync::Arc::new(vec![255; 16]),
     };
     let patterned = Paint {
+        tagged: None,
+        overprint: false,
         color: Color::WHITE,
         gradient: None,
         pattern: Some(carto_core::display_list::Pattern {

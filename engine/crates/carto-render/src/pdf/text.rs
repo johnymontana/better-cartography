@@ -498,7 +498,8 @@ impl Writer {
             let outlines = crate::text::run_outlines(&runs, &mut |_| Ok(()))
                 .expect("unlimited glyph path admission");
             content.save_state();
-            self.colour(t.paint.color, true, content, res);
+            self.overprint(Some(&t.paint), None, content, res);
+            self.colour(&t.paint, true, content, res);
             for outline in outlines {
                 super::path_ops(content, &crate::svg::display_path(&outline));
                 content.fill_nonzero();
@@ -507,7 +508,8 @@ impl Writer {
             return;
         }
         content.save_state();
-        self.colour(t.paint.color, true, content, res);
+        self.overprint(Some(&t.paint), Some(&t.paint), content, res);
+        self.colour(&t.paint, true, content, res);
         content.begin_text();
         let mut fake_bold = false;
         for run in runs.iter().filter(|r| !r.glyphs.is_empty()) {
@@ -535,7 +537,7 @@ impl Writer {
             if run.font.is_embolden() != fake_bold {
                 fake_bold = run.font.is_embolden();
                 if fake_bold {
-                    self.colour(t.paint.color, false, content, res);
+                    self.colour(&t.paint, false, content, res);
                     content.set_line_width(fake_bold_width(size));
                     content.set_line_join(LineJoinStyle::MiterJoin);
                     content.set_miter_limit(4.0);

@@ -141,6 +141,8 @@ impl ExportAssets {
                     stroke: m.stroke.as_ref().and_then(|e| e.constant().copied()),
                 }),
                 SymbolLayer::Pattern(p) => ResolvedLayer::Pattern(Ok(Paint {
+                    tagged: None,
+                    overprint: false,
                     color: Color::WHITE.with_alpha((p.opacity * 255.0).round() as u8),
                     gradient: None,
                     pattern: Some(carto_core::display_list::Pattern {

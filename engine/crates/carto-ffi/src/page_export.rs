@@ -88,6 +88,99 @@ impl Engine {
     }
 }
 
+/// Several pages into one PDF (#901), from `Engine.prepare_pages_export`:
+/// the pages compiled under the engine lock and nothing of the engine.
+#[derive(uniffi::Object)]
+pub struct PagesExportJob {
+    job: carto_session::PagesExportJob,
+    /// Resolved when `run` starts, as for `PageExportJob`.
+    jobs: jobs::CurrentRegistry,
+}
+
+#[uniffi::export]
+impl PagesExportJob {
+    /// Write the PDF to `path` as an `export.pages.run` job, reporting two
+    /// steps to `listener` (1: the document is built, 2: the staged file
+    /// is written), either of which can cancel: nothing is then written
+    /// and an existing file is untouched. Building the document is not
+    /// interrupted; Cancel takes effect at the next step. While #325's
+    /// admission holds the job, `cancel_requested` cancels it at once.
+    /// Blocks until done; call it off the main thread. Returns
+    /// `PagesExport` as JSON (`schemas/art.schema.json`).
+    pub fn run(
+        &self,
+        path: String,
+        listener: Option<Arc<dyn ExportListener>>,
+    ) -> Result<String, EngineError> {
+        let mut progress = |p: carto_session::ExportProgress| {
+            listener
+                .as_ref()
+                .is_none_or(|l| l.progress(p.done_rows, p.total_rows))
+        };
+        let cancelled = || listener.as_ref().is_some_and(|l| l.cancel_requested());
+        let done = self
+            .job
+            .run_registered_unless_cancelled(
+                &self.jobs.get(),
+                JobRequest::default(),
+                Path::new(&path),
+                &mut progress,
+                &cancelled,
+            )?
+            .into_new()?;
+        serde_json::to_string(&done).map_err(|e| EngineError::from(SessionError::from(e)))
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    /// The ids of the pages `pages` names, in that order: `all` (every
+    /// page, in page order), or comma-separated 1-based numbers, ranges
+    /// (`1-2`, `1–2`, `3-1`) and page ids, as `carto page export --pages`
+    /// reads them. A number out of range or an empty item fails at
+    /// `/pages`; an unknown id is a missing page.
+    pub fn resolve_page_range(&self, pages: String) -> Result<Vec<String>, EngineError> {
+        self.with(|s| {
+            Ok(match s.resolve_page_range(&pages)? {
+                Some(ids) => ids,
+                None => s
+                    .page_list()
+                    .into_iter()
+                    .map(|p| p.id.to_string())
+                    .collect(),
+            })
+        })
+    }
+
+    /// Compile the pages `pages` names (see `resolve_page_range`) for one
+    /// PDF, each at its trim box or with `include_bleed` its media box,
+    /// under the engine lock (map frames and their terrain are built here,
+    /// so the engine is busy until this returns). A page listed twice, no
+    /// pages, or what the PDF cannot encode on any page fails here, naming
+    /// the page, before any job or file.
+    pub fn prepare_pages_export(
+        &self,
+        pages: String,
+        include_bleed: bool,
+    ) -> Result<Arc<PagesExportJob>, EngineError> {
+        // `..Default` keeps every other option (the font policy of #862)
+        // at the engine's default.
+        #[allow(clippy::needless_update)]
+        let options = carto_session::PagesExportOptions {
+            include_bleed,
+            ..Default::default()
+        };
+        let job = self.with(|s| {
+            let ids = s.resolve_page_range(&pages)?;
+            s.prepare_pages_export(ids.as_deref(), &options)
+        })?;
+        Ok(Arc::new(PagesExportJob {
+            job,
+            jobs: self.jobs.clone(),
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -148,5 +241,80 @@ mod tests {
             .err()
             .expect("a missing page");
         assert!(error.to_string().contains(&missing), "{error}");
+    }
+
+    /// Says no to the first step: the export is cancelled between steps.
+    struct Refuse;
+
+    impl crate::ExportListener for Refuse {
+        fn progress(&self, _done: u32, _total: u32) -> bool {
+            false
+        }
+
+        fn cancel_requested(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn pages_export_runs_off_the_engine_and_cancel_keeps_an_existing_pdf_byte_identical() {
+        let engine = Engine::new();
+        for (name, size) in [("A", [144.0, 72.0]), ("B", [72.0, 144.0])] {
+            engine
+                .page_add(json!({"size_pt": size, "name": name}).to_string())
+                .unwrap();
+        }
+        let ids = engine.resolve_page_range("all".into()).unwrap();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(
+            engine.resolve_page_range("2–1".into()).unwrap(),
+            [ids[1].clone(), ids[0].clone()]
+        );
+        let refused = engine.resolve_page_range("3".into()).unwrap_err();
+        assert!(refused.to_string().contains("no page 3"), "{refused}");
+        let twice = engine.prepare_pages_export("1,1".into(), false).err();
+        assert!(
+            twice.expect("refused").to_string().contains("listed twice"),
+            "a page listed twice is refused in prepare"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.pdf");
+        let job = engine.prepare_pages_export("1–2".into(), true).unwrap();
+        // The job holds nothing of the engine: it runs on another thread
+        // while the engine answers.
+        let worker = {
+            let job = Arc::clone(&job);
+            let path = path.to_str().unwrap().to_string();
+            std::thread::spawn(move || job.run(path, None))
+        };
+        assert_eq!(engine.page_list().matches("\"id\"").count(), 2);
+        let done: Value = serde_json::from_str(&worker.join().unwrap().unwrap()).unwrap();
+        assert_eq!(done["format"], "pdf");
+        assert_eq!(done["include_bleed"], true);
+        let pages = done["pages"].as_array().unwrap();
+        assert_eq!(
+            pages
+                .iter()
+                .map(|p| p["page_id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            [ids[0].as_str(), ids[1].as_str()]
+        );
+        assert!(std::fs::read(&path).unwrap().starts_with(b"%PDF-"));
+
+        std::fs::write(&path, b"older").unwrap();
+        let again = engine.prepare_pages_export("all".into(), false).unwrap();
+        let cancelled = again.run(path.to_str().unwrap().into(), Some(Arc::new(Refuse)));
+        assert!(cancelled.is_err(), "cancelled");
+        assert_eq!(std::fs::read(&path).unwrap(), b"older");
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            left,
+            [std::ffi::OsString::from("out.pdf")],
+            "no staging left"
+        );
     }
 }

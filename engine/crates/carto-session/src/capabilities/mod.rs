@@ -39,6 +39,8 @@ pub(crate) use adapters::{
 };
 mod art;
 mod art_appearance;
+// Compound paths and path booleans (#873).
+mod art_boolean;
 // Clipping groups of page artwork (#879).
 mod art_clip;
 mod art_frame;
@@ -74,6 +76,7 @@ mod meta;
 mod model;
 mod offline;
 mod page;
+mod page_attribution;
 mod page_export;
 mod page_furniture;
 mod proposal;
@@ -584,8 +587,10 @@ pub fn manifest() -> &'static [Capability] {
             art_frame_override::ROWS,
             art_clip::ROWS,
             fonts::ROWS,
+            page_attribution::ROWS,
             art_image::ROWS,
             page_furniture::ROWS,
+            art_boolean::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

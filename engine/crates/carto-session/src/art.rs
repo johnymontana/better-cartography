@@ -40,6 +40,16 @@ pub use frame_overrides::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
 mod appearance;
 pub use appearance::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
 
+// Attribution blocks (#884).
+mod attribution;
+/// The attribution tests' synthetic sessions and source records (D-3), for
+/// the `page.attribution.*` conformance tests.
+#[cfg(test)]
+pub(crate) use attribution::tests as attribution_tests;
+pub use attribution::{
+    AttributionCode, AttributionDiagnostic, AttributionPatch, AttributionRecord,
+    AttributionRegeneration, AttributionSource, AttributionSpec, CreditOrigin,
+};
 // Placed images (#874).
 mod image;
 pub use image::{
@@ -174,9 +184,12 @@ impl ArtRecord {
 pub(crate) fn shaped_bounds_in(node: &ArtNode, parent: &[f64; 6], items: &[ArtNode]) -> [f64; 4] {
     let t = carto_core::art::transform::compose(parent, &node.transform);
     match &node.kind {
-        ArtKind::Text { .. } => carto_render::art_text::layout(&with_transform(node, t), items)
-            .and_then(|l| l.page_bounds_pt)
-            .unwrap_or_else(|| node.bounds_through(&t)),
+        // An attribution block is set as point text (#884).
+        ArtKind::Text { .. } | ArtKind::Attribution { .. } => {
+            carto_render::art_text::layout(&with_transform(node, t), items)
+                .and_then(|l| l.page_bounds_pt)
+                .unwrap_or_else(|| node.bounds_through(&t))
+        }
         // A clipping group's bounds are its clip's (#879).
         ArtKind::Group { children, clip } if clip.is_some() => {
             match carto_core::art::mask::clip_child(children, *clip) {
@@ -350,6 +363,10 @@ struct ArtSchemas {
     color_profile_info: crate::ColorProfileInfo,
     profile_request: crate::ProfileRequest,
     profile_report: crate::ProfileReport,
+    attribution_spec: AttributionSpec,
+    attribution_patch: AttributionPatch,
+    attribution_record: AttributionRecord,
+    attribution_regeneration: AttributionRegeneration,
     image_spec: ImageSpec,
     image_patch: ImagePatch,
     image_record: ImageRecord,
@@ -368,15 +385,16 @@ struct ArtSchemas {
 /// `TextSpec`, `TextPatch` and `TextRecord` (#845), `FrameSpec`,
 /// `FramePatch` and `FrameRecord` (#844), `art.frame.set`'s `CrsOrNone`
 /// and `ExtentOrNone` (#850), the tagged colour shapes `PaintRef`,
-/// `ColorValue`, `Swatch`, `SwatchSpec` and `SwatchPatch` (#854), and
+/// `ColorValue`, `Swatch`, `SwatchSpec` and `SwatchPatch` (#854),
 /// `TextFrame` and `TextLayout` (#851), `AppearanceRecord`,
 /// `AppearanceSlot`, `SlotSpec`, `SlotPatch` and `DashOrNone` (#866),
 /// `export.pages.run`'s `PagesExport` (#863), the colour profile shapes
 /// `DocumentColor`, `ColorProfileInfo`, `ProfileRequest` and `ProfileReport`
 /// (#860), `FontReport`, `FontReplaceSpec`, `FontReplacement` and
-/// `TextOutlines` (#862), `ImageSpec`, `ImagePatch` and `ImageRecord` (#874),
-/// and `ScaleBarSpec`, `ScaleBarPatch`, `ScaleBarRecord` and
-/// `art.tree.remove`'s `LinkedArt` (#853).
+/// `TextOutlines` (#862), `AttributionSpec`, `AttributionPatch`,
+/// `AttributionRecord` and `AttributionRegeneration` (#884), `ImageSpec`,
+/// `ImagePatch` and `ImageRecord` (#874), and `ScaleBarSpec`,
+/// `ScaleBarPatch`, `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt` (#853).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -400,16 +418,16 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 
 /// A refused page or artwork value at the argument that holds it: `/<field>`
 /// under `prefix` (`""` for top-level arguments, `"/patch"` for
-/// `page.setup.set`'s), except that a new rectangle's, path's, text's or
-/// map frame's translation is its `/at_pt` (prefix `"/rect"`, `"/path"`,
-/// `"/text"` or `"/frame"`). A value that asks for what is not implemented
+/// `page.setup.set`'s), except that a new rectangle's, path's, text's,
+/// map frame's or attribution block's translation is its `/at_pt` (prefix
+/// `"/rect"`, `"/path"`, `"/text"`, `"/frame"` or `"/attribution"`). A value that asks for what is not implemented
 /// yet (a turned map frame, #895) is `unavailable` rather than `range`; its
 /// message names the issue. A field of an appearance slot is at
 /// `/slots/<i>/<field>` (#866).
 fn refused(prefix: &str, error: ArtError) -> SessionError {
     let new_node = matches!(
         prefix,
-        "/rect" | "/path" | "/text" | "/frame" | "/image" | "/scale_bar"
+        "/rect" | "/path" | "/text" | "/frame" | "/image" | "/scale_bar" | "/attribution"
     );
     let field = match error.field {
         ArtField::Transform if new_node => "at_pt",
@@ -716,6 +734,7 @@ impl Session {
             name: patch.name.map(|n| n.trim().to_string()),
             ..patch
         };
+        attribution::refuse_block_fields(&patch)?;
         let node = self.project.art(id).expect("checked above");
         let next = patch
             .apply_to(node, &self.project.swatches)
