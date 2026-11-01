@@ -3637,6 +3637,8 @@ mod art_clip;
 mod art_boolean;
 // The document's colour profiles: inspect, assign and convert, as JSON text (#860).
 mod color_profile;
+// Per-feature fill, stroke, hidden and offset overrides, as JSON text (#876).
+mod feature_override;
 
 // Attribution blocks on pages, as JSON text (#884).
 mod page_attribution;
