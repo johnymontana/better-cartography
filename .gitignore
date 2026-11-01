@@ -104,6 +104,7 @@ __pycache__/
 # Per-worktree cargo jobs cap written by scripts/worktree-cache.py seed
 /.cargo/
 .claude/cache/
+.claude/merge-queue-held/
 # Private headless eval runs (prompts, tool results, local conversations/packages).
 .claude/evals/
 
