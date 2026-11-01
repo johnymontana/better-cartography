@@ -11885,6 +11885,11 @@ pub use art::{
 };
 pub use art::{LayoutFrame, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
+// Paragraph and character styles (#867).
+pub use art::{
+    ResolvedStyle, TextRunRecord, TextStyleLink, TextStyleProps, TextStyleRecord, TextStyleSpec,
+    TextStyleUpdate,
+};
 pub use carto_core::art::TextFrame;
 pub use carto_render::page::scale_bar::{FrameMeasure, MeasureMethod, ScaleBarLayout};
 mod page_export;

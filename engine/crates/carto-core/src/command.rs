@@ -3528,3 +3528,6 @@ pub use art_boolean::CombineArt;
 // The document's colour profiles: assign and convert (#860).
 mod color_profile;
 pub use color_profile::{AssignProfile, ColorRewrite, ConvertProfile};
+// Paragraph and character styles and the text that uses them (#867).
+mod text_style;
+pub use text_style::{AddTextStyle, RemoveTextStyle, SetTextStyle, TextStylePatch, restyled_by};

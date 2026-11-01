@@ -64,6 +64,21 @@
 //!  "align": "left", "tracking_pt": 0.0, "anchor": [0.0, 0.0]}
 //! ```
 //!
+//! # Styles (#867)
+//!
+//! A text may be set in a paragraph style and divided into style runs
+//! ([`super::text_style`]): `paragraph_style`, `overrides` and `runs`,
+//! with the paragraph values `leading_pt` (baseline to baseline; the
+//! font's own spacing when absent), `space_before_pt` and `space_after_pt`
+//! (between paragraphs, that is between the lines a hard break ends and
+//! starts) and `indent_pt` (the left indent of every line). The text's
+//! own fields hold its effective values. All are absent from a file that
+//! uses none of them, so unstyled text reads and writes unchanged, and is
+//! drawn by [`to_items`] exactly as before; styled text ([`is_styled`])
+//! takes the shaper's paragraph layout (`carto_render::art_text_runs`).
+//! Path text takes no runs or paragraph spacing yet: refused as
+//! unavailable rather than drawn wrong.
+//!
 //! `align`, `tracking_pt` and `anchor` are `left`, `0` and `[0, 0]` when
 //! absent, a font's `weight` and `italic` 400 and `false`. Area and path
 //! text add `"frame": {"type": "area", "w": 240.0, "h": 120.0, "inset": 6.0,
@@ -312,6 +327,84 @@ pub(super) fn validate_frame(frame: &TextFrame) -> Result<(), ArtError> {
     }
 }
 
+/// Whether a stored paragraph value is its default, 0, and is left out of
+/// the file (#867).
+#[allow(clippy::trivially_copy_pass_by_ref)]
+pub(super) fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// Whether text `kind` needs the paragraph layout (#867): it has style runs,
+/// leading, paragraph spacing or an indent. `false` for another kind.
+pub fn is_styled(kind: &super::ArtKind) -> bool {
+    match kind {
+        super::ArtKind::Text {
+            runs,
+            leading_pt,
+            space_before_pt,
+            space_after_pt,
+            indent_pt,
+            ..
+        } => {
+            !runs.is_empty()
+                || leading_pt.is_some()
+                || *space_before_pt != 0.0
+                || *space_after_pt != 0.0
+                || *indent_pt != 0.0
+        }
+        _ => false,
+    }
+}
+
+/// A text's styling (#867): its paragraph values in range, its overrides
+/// each once, its runs valid for its content
+/// ([`super::text_style::validate_runs`]), and none of it on path text,
+/// which the paragraph layout does not set yet.
+pub(super) fn validate_styling(kind: &super::ArtKind) -> Result<(), ArtError> {
+    use super::text_style::{ParaProps, check_overrides, check_para, validate_runs};
+    let super::ArtKind::Text {
+        content,
+        frame,
+        overrides,
+        runs,
+        leading_pt,
+        space_before_pt,
+        space_after_pt,
+        indent_pt,
+        ..
+    } = kind
+    else {
+        return Ok(());
+    };
+    check_para(&ParaProps {
+        leading_pt: *leading_pt,
+        align: None,
+        space_before_pt: Some(*space_before_pt),
+        space_after_pt: Some(*space_after_pt),
+        indent_pt: Some(*indent_pt),
+    })
+    .map_err(|e| {
+        let field = match e.prop {
+            super::TextProp::LeadingPt => ArtField::LeadingPt,
+            super::TextProp::SpaceBeforePt => ArtField::SpaceBeforePt,
+            super::TextProp::SpaceAfterPt => ArtField::SpaceAfterPt,
+            _ => ArtField::IndentPt,
+        };
+        ArtError::new(field, e.message)
+    })?;
+    check_overrides(overrides, false)?;
+    validate_runs(content, runs)?;
+    if matches!(frame, TextFrame::OnPath { .. }) && is_styled(kind) {
+        return Err(ArtError::unavailable(
+            ArtField::Runs,
+            "#731",
+            "path text takes no style runs, leading, paragraph spacing or indent yet: the \
+             paragraph layout sets point and area text only (noted on #731)",
+        ));
+    }
+    Ok(())
+}
+
 /// Whether `c` may be in text content: anything but a control character
 /// other than tab, line feed and carriage return.
 fn allowed(c: char) -> bool {
@@ -490,6 +583,13 @@ mod tests {
             tracking_pt: 0.0,
             anchor: [0.0, 0.0],
             frame: TextFrame::Point,
+            paragraph_style: None,
+            overrides: Vec::new(),
+            runs: Vec::new(),
+            leading_pt: None,
+            space_before_pt: 0.0,
+            space_after_pt: 0.0,
+            indent_pt: 0.0,
         }
     }
 
@@ -517,6 +617,13 @@ mod tests {
                 tracking_pt: 0.0,
                 anchor: [0.0, 0.0],
                 frame: TextFrame::Point,
+                paragraph_style: None,
+                overrides: Vec::new(),
+                runs: Vec::new(),
+                leading_pt: None,
+                space_before_pt: 0.0,
+                space_after_pt: 0.0,
+                indent_pt: 0.0,
             }
         );
         // A field this build does not know is refused, not dropped; a frame
@@ -675,6 +782,13 @@ mod tests {
             tracking_pt,
             anchor,
             frame,
+            paragraph_style: None,
+            overrides: Vec::new(),
+            runs: Vec::new(),
+            leading_pt: None,
+            space_before_pt: 0.0,
+            space_after_pt: 0.0,
+            indent_pt: 0.0,
         }
     }
 

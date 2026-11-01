@@ -58,6 +58,12 @@ pub use image::{
 // Frame-linked scale bars (#853).
 mod scale_bar;
 pub use scale_bar::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
+// Paragraph and character styles (#867).
+mod text_style;
+pub use text_style::{
+    ResolvedStyle, TextRunRecord, TextStyleLink, TextStyleProps, TextStyleRecord, TextStyleSpec,
+    TextStyleUpdate,
+};
 
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
@@ -370,6 +376,13 @@ struct ArtSchemas {
     scale_bar_patch: ScaleBarPatch,
     scale_bar_record: ScaleBarRecord,
     linked_art: LinkedArt,
+    text_style: carto_core::art::TextStyle,
+    text_style_spec: TextStyleSpec,
+    text_style_update: TextStyleUpdate,
+    text_style_props: TextStyleProps,
+    text_style_record: TextStyleRecord,
+    text_run: carto_core::art::TextRun,
+    text_prop: carto_core::art::TextProp,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -389,7 +402,9 @@ struct ArtSchemas {
 /// (#860), `AttributionSpec`, `AttributionPatch`, `AttributionRecord` and
 /// `AttributionRegeneration` (#884), `ImageSpec`, `ImagePatch` and
 /// `ImageRecord` (#874), and `ScaleBarSpec`, `ScaleBarPatch`,
-/// `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt` (#853).
+/// `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt` (#853), and
+/// `TextStyle`, `TextStyleSpec`, `TextStyleUpdate`, `TextStyleProps`,
+/// `TextStyleRecord`, `TextRun` and `TextProp` (#867).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -730,6 +745,7 @@ impl Session {
             ..patch
         };
         attribution::refuse_block_fields(&patch)?;
+        text_style::refuse_style_fields(&patch)?;
         let node = self.project.art(id).expect("checked above");
         let next = patch
             .apply_to(node, &self.project.swatches)

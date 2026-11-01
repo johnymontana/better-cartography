@@ -152,20 +152,34 @@ pub struct TextLayout {
 }
 
 /// What [`drawn_item`] sets: the item drawn (if any) and the counts that
-/// tell overset text from text that fits.
-struct Drawn {
-    item: Option<TextItem>,
+/// tell overset text from text that fits. Styled text (#867,
+/// [`crate::art_text_runs`]) is drawn as `segments` instead of one `item`.
+pub(crate) struct Drawn {
+    pub(crate) item: Option<TextItem>,
     /// The item's origin, exactly (the item holds it as `f32`).
-    origin: [f64; 2],
-    frame: LayoutFrame,
-    line_count: usize,
-    visible_line_count: usize,
-    glyph_count: usize,
-    visible_glyph_count: usize,
+    pub(crate) origin: [f64; 2],
+    pub(crate) frame: LayoutFrame,
+    pub(crate) line_count: usize,
+    pub(crate) visible_line_count: usize,
+    pub(crate) glyph_count: usize,
+    pub(crate) visible_glyph_count: usize,
     /// The box of area text.
-    area: Option<[f64; 4]>,
+    pub(crate) area: Option<[f64; 4]>,
     /// The path id of path text whose path is not on the page.
-    missing_path: Option<ArtId>,
+    pub(crate) missing_path: Option<ArtId>,
+    /// Styled text's pieces, one per line and run (#867); empty otherwise.
+    pub(crate) segments: Vec<Segment>,
+    /// Styled text's drawn lines (#867); `None` when they are `item`'s.
+    pub(crate) lines: Option<Vec<TextLine>>,
+}
+
+/// One piece of styled text (#867): a left-aligned item in the text's own
+/// space, filled with the run's colour when it sets one.
+pub(crate) struct Segment {
+    pub(crate) item: TextItem,
+    /// The item's origin, exactly.
+    pub(crate) origin: [f64; 2],
+    pub(crate) fill: Option<carto_core::color::ColorValue>,
 }
 
 impl Drawn {
@@ -211,6 +225,11 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
     if matches!(node.kind, ArtKind::Attribution { .. }) {
         return drawn_item(&as_point_text(node)?, items, color);
     }
+    // Style runs, leading, spacing or an indent take the paragraph layout
+    // (#867); everything else is set exactly as before.
+    if carto_core::art::text::is_styled(&node.kind) {
+        return crate::art_text_runs::drawn(node, color);
+    }
     let ArtKind::Text {
         content,
         font,
@@ -218,6 +237,7 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
         tracking_pt,
         anchor,
         frame,
+        ..
     } = &node.kind
     else {
         return None;
@@ -238,6 +258,8 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
                 visible_glyph_count: count,
                 area: None,
                 missing_path: None,
+                segments: Vec::new(),
+                lines: None,
             })
         }
         TextFrame::Area {
@@ -298,6 +320,8 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
                 item: drawn,
                 area: Some([ax, ay, ax + w, ay + h]),
                 missing_path: None,
+                segments: Vec::new(),
+                lines: None,
             })
         }
         TextFrame::OnPath { path, offset } => {
@@ -323,6 +347,8 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
                     item: None,
                     area: None,
                     missing_path: Some(*path),
+                    segments: Vec::new(),
+                    lines: None,
                 });
             };
             let outline = to_ir_path(subpaths, *fill_rule);
@@ -341,6 +367,8 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
                 item: (fit.placed > 0).then_some(on_path),
                 area: None,
                 missing_path: None,
+                segments: Vec::new(),
+                lines: None,
             })
         }
     }
@@ -355,6 +383,35 @@ pub fn text_item_on_page(node: &ArtNode, items: &[ArtNode]) -> Option<TextItem> 
     let fill = node.appearance.fill_ir_paint()?;
     // The paint tagged with a CMYK or spot value for PDF (#868).
     (drawn_item(node, items, fill.color)?.item).map(|t| TextItem { paint: fill, ..t })
+}
+
+/// Every display-list text item that draws `node` among the page's
+/// `items`, in the node's own space: [`text_item_on_page`]'s one item, or
+/// styled text's pieces (#867), each filled with its run's colour (tagged
+/// for PDF as the text's fill is, #868) or the text's. Empty when nothing
+/// is drawn or the text has no fill.
+pub fn text_items_on_page(node: &ArtNode, items: &[ArtNode]) -> Vec<TextItem> {
+    let Some(fill) = node.appearance.fill_ir_paint() else {
+        return Vec::new();
+    };
+    let Some(drawn) = drawn_item(node, items, fill.color) else {
+        return Vec::new();
+    };
+    let one = drawn.item.map(|t| TextItem {
+        paint: fill.clone(),
+        ..t
+    });
+    let pieces = drawn.segments.into_iter().map(|s| TextItem {
+        paint: match &s.fill {
+            Some(value) => carto_core::display_list::Paint {
+                overprint: fill.overprint,
+                ..carto_core::display_list::Paint::tagged(Color::from(value), value)
+            },
+            None => fill.clone(),
+        },
+        ..s.item
+    });
+    one.into_iter().chain(pieces).collect()
 }
 
 /// The layout of `node` among the page's `items` (a path text's path is
@@ -377,11 +434,19 @@ pub fn layout(node: &ArtNode, items: &[ArtNode]) -> Option<TextLayout> {
         .as_deref()
         .is_none_or(|family| !family.eq_ignore_ascii_case(font.family.trim()));
     let overset = drawn.overset();
-    let glyph_runs = drawn
+    let mut glyph_runs = drawn
         .item
         .as_ref()
         .map_or_else(Vec::new, |item| glyph_runs(item, &node.transform));
+    for s in &drawn.segments {
+        glyph_runs.extend(self::glyph_runs(&s.item, &node.transform));
+    }
     let (lines, glyph_box, ink) = match &drawn.item {
+        // Styled text (#867): the pieces' boxes and ink together.
+        None if drawn.lines.is_some() => {
+            let (glyph_box, ink) = segment_bounds(&drawn.segments, &node.transform);
+            (drawn.lines.clone().unwrap_or_default(), glyph_box, ink)
+        }
         None => (Vec::new(), None, None),
         Some(item) => {
             // Point and area text's baselines in the node's space; path
@@ -447,6 +512,44 @@ pub fn layout(node: &ArtNode, items: &[ArtNode]) -> Option<TextLayout> {
     })
 }
 
+/// The union of `segments`' boxes in the text's own space (each measured
+/// as [`layout`] measures one item, about its origin) and of their ink on
+/// the page through `transform` (#867).
+fn segment_bounds(
+    segments: &[Segment],
+    transform: &[f64; 6],
+) -> (Option<[f64; 4]>, Option<[f64; 4]>) {
+    let union = |a: Option<[f64; 4]>, b: [f64; 4]| {
+        Some(match a {
+            None => b,
+            Some(a) => [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ],
+        })
+    };
+    let mut glyph_box = None;
+    let mut ink = None;
+    for s in segments {
+        if let Some(b) = text::measure(&s.item) {
+            let [ox, oy] = s.origin;
+            let b = [
+                ox + f64::from(b[0]),
+                oy + f64::from(b[1]),
+                ox + f64::from(b[2]),
+                oy + f64::from(b[3]),
+            ];
+            glyph_box = union(glyph_box, b);
+        }
+        if let Some(b) = text::ink_bounds(&s.item) {
+            ink = union(ink, transformed_box(transform, b.map(f64::from)));
+        }
+    }
+    (glyph_box.filter(|b| b.iter().all(|v| v.is_finite())), ink)
+}
+
 /// The glyphs `item` draws, mapped onto the page through `transform`.
 fn glyph_runs(item: &TextItem, transform: &[f64; 6]) -> Vec<GlyphRun> {
     let [a, b, c, d, ..] = *transform;
@@ -481,15 +584,46 @@ fn glyph_runs(item: &TextItem, transform: &[f64; 6]) -> Vec<GlyphRun> {
 pub fn substitution_warning(node: &ArtNode, items: &[ArtNode]) -> Option<String> {
     node.appearance.fill_paint()?;
     let layout = layout(node, items)?;
+    // A style run's family (#867) is reported too, never silently.
+    let runs: Vec<String> = crate::art_text_runs::run_families(node)
+        .into_iter()
+        .filter(|family| {
+            let probe = text_item(
+                "x",
+                &carto_core::art::FontSpec::new(family.clone(), 12.0),
+                TextAlign::Left,
+                0.0,
+                [0.0, 0.0],
+                Color::BLACK,
+            );
+            text::family(&probe).is_none_or(|f| !f.eq_ignore_ascii_case(family.trim()))
+        })
+        .map(|family| format!("“{family}”"))
+        .collect();
+    let in_runs = match runs.as_slice() {
+        [] => String::new(),
+        _ => format!(
+            "; its style runs ask for {}, which {} not installed and {} set in the fallback face",
+            runs.join(", "),
+            if runs.len() == 1 { "is" } else { "are" },
+            if runs.len() == 1 { "is" } else { "are" },
+        ),
+    };
     if !layout.substituted {
-        return None;
+        if in_runs.is_empty() {
+            return None;
+        }
+        return Some(format!(
+            "artwork “{}” ({}) is set in “{}”{in_runs}",
+            node.name, node.id, layout.requested_family
+        ));
     }
     let instead = match &layout.resolved_family {
         Some(family) => format!("it is set in “{family}” instead"),
         None => "no installed face can set it".to_string(),
     };
     Some(format!(
-        "artwork “{}” ({}) asks for the font “{}”, which is not installed; {instead}",
+        "artwork “{}” ({}) asks for the font “{}”, which is not installed; {instead}{in_runs}",
         node.name, node.id, layout.requested_family
     ))
 }
@@ -540,6 +674,13 @@ mod tests {
                 tracking_pt: 0.0,
                 anchor: [0.0, 0.0],
                 frame: TextFrame::Point,
+                paragraph_style: None,
+                overrides: Vec::new(),
+                runs: Vec::new(),
+                leading_pt: None,
+                space_before_pt: 0.0,
+                space_after_pt: 0.0,
+                indent_pt: 0.0,
             },
         );
         node.transform = [1.0, 0.0, 0.0, 1.0, 85.0, 71.0];

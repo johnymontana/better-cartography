@@ -247,6 +247,9 @@ pub(crate) enum ArtAction {
     /// `boolean` and `compound make|release` (#873).
     #[command(flatten)]
     Boolean(crate::art_boolean::BooleanAction),
+    /// Paragraph and character styles and the text that uses them (#867).
+    #[command(subcommand)]
+    TextStyle(crate::art_text_style::TextStyleAction),
 }
 
 #[derive(Subcommand, Debug)]
@@ -569,6 +572,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         }
         ArtAction::Clip { action } => return crate::art_clip::run(action, events),
         ArtAction::Boolean(action) => return crate::art_boolean::run(action, events),
+        ArtAction::TextStyle(action) => return crate::art_text_style::run(action, events),
         ArtAction::Add {
             package,
             kind:

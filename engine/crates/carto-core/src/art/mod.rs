@@ -81,6 +81,8 @@ pub mod mask;
 pub mod path;
 mod rect;
 pub mod text;
+// Paragraph and character styles and style runs (#867).
+pub mod text_style;
 pub mod transform;
 
 use std::collections::HashSet;
@@ -103,6 +105,9 @@ pub use image::{MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE_PX};
 pub use mask::MAX_CLIP_DEPTH;
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign, TextFrame, VAlign};
+pub use text_style::{
+    CharProps, MAX_TEXT_RUNS, TextProp, TextRun, TextStyle, TextStyleId, TextStyleKind,
+};
 
 use crate::project::Project;
 
@@ -361,6 +366,31 @@ pub enum ArtKind {
         /// Point, area or path text (#851); point when absent.
         #[serde(default, skip_serializing_if = "TextFrame::is_point")]
         frame: TextFrame,
+        /// The paragraph style the text is set in (#867, [`text_style`]):
+        /// its values are in the text's own fields, but for `overrides`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paragraph_style: Option<TextStyleId>,
+        /// The properties set on the text itself on purpose, kept when its
+        /// paragraph style changes (#867).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        overrides: Vec<TextProp>,
+        /// Style runs over byte ranges of `content` (#867): character
+        /// styles and values for part of the text.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        runs: Vec<TextRun>,
+        /// Baseline to baseline, in points; the font's own line spacing when
+        /// absent (#867).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leading_pt: Option<f64>,
+        /// Extra space above and below each paragraph after the first and
+        /// before the last, in points (#867).
+        #[serde(default, skip_serializing_if = "text::is_zero")]
+        space_before_pt: f64,
+        #[serde(default, skip_serializing_if = "text::is_zero")]
+        space_after_pt: f64,
+        /// The left indent of every line, in points (#867).
+        #[serde(default, skip_serializing_if = "text::is_zero")]
+        indent_pt: f64,
     },
     /// A map frame ([`frame`], #844): a `w` × `h` box spanning `(0, 0)–(w,
     /// h)` in the node's space that shows the project's layers as `view`
@@ -561,6 +591,17 @@ pub enum ArtField {
     BarStyle,
     /// Whether a scale bar draws its note (#853).
     ShowNote,
+    /// A text's paragraph style, overrides, style runs and a run's range
+    /// (#867).
+    ParagraphStyle,
+    Overrides,
+    Runs,
+    RunsRange,
+    /// A text's leading, paragraph spacing and indent (#867).
+    LeadingPt,
+    SpaceBeforePt,
+    SpaceAfterPt,
+    IndentPt,
 }
 
 impl ArtField {
@@ -649,6 +690,14 @@ impl ArtField {
             ArtField::LengthHintPt => "length_hint_pt",
             ArtField::BarStyle => "style",
             ArtField::ShowNote => "label_format/show_note",
+            ArtField::ParagraphStyle => "paragraph_style",
+            ArtField::Overrides => "overrides",
+            ArtField::Runs => "runs",
+            ArtField::RunsRange => "runs/range",
+            ArtField::LeadingPt => "leading_pt",
+            ArtField::SpaceBeforePt => "space_before_pt",
+            ArtField::SpaceAfterPt => "space_after_pt",
+            ArtField::IndentPt => "indent_pt",
         }
     }
 }
@@ -1027,7 +1076,8 @@ impl ArtKind {
                 frame,
                 ..
             } => text::validate(content, font, *tracking_pt, *anchor)
-                .and_then(|()| text::validate_frame(frame)),
+                .and_then(|()| text::validate_frame(frame))
+                .and_then(|()| text::validate_styling(self)),
             ArtKind::Frame { w, h, view, .. } => frame::validate(*w, *h, view),
             ArtKind::Attribution {
                 text_style,
@@ -1145,15 +1195,23 @@ impl ArtKind {
                 tracking_pt,
                 anchor,
                 frame,
-            } => text::to_items(
-                content,
-                font,
-                *align,
-                *tracking_pt,
-                *anchor,
-                frame,
-                appearance,
-            ),
+                ..
+            } => {
+                // Styled text (#867) takes the shaper's paragraph layout,
+                // which `carto_render::art_text` draws.
+                if text::is_styled(self) {
+                    return Vec::new();
+                }
+                text::to_items(
+                    content,
+                    font,
+                    *align,
+                    *tracking_pt,
+                    *anchor,
+                    frame,
+                    appearance,
+                )
+            }
             ArtKind::Frame { w, h, .. } => frame::to_items(*w, *h, appearance),
             ArtKind::Group { children, clip } => {
                 let items: Vec<crate::display_list::Item> = children

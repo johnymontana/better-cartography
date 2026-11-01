@@ -45,6 +45,10 @@ mod art_tests;
 mod art_text;
 #[cfg(test)]
 mod art_text_tests;
+// Paragraph and character styles (#867).
+mod art_text_style;
+#[cfg(test)]
+mod art_text_style_tests;
 mod catalog;
 mod catalog_compare;
 mod catalog_proposal;
@@ -127,6 +131,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page_export::HANDLERS,
     art_select::HANDLERS,
     art_text::HANDLERS,
+    art_text_style::HANDLERS,
     color::HANDLERS,
     art_appearance::HANDLERS,
     art_group::HANDLERS,

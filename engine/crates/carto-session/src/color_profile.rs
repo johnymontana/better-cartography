@@ -228,6 +228,8 @@ fn what(project: &Project, location: ColorLocation) -> String {
             .art(art)
             .and_then(|n| n.appearance.slot(slot))
             .map_or("paint", |s| s.kind.name()),
+        ColorLocation::TextStyle { .. } => "text style",
+        ColorLocation::TextRun { .. } => "text run",
     }
     .to_string()
 }

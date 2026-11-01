@@ -51,6 +51,8 @@ mod art_image;
 mod art_path;
 mod art_select;
 mod art_text;
+// Paragraph and character styles (#867).
+mod art_text_style;
 mod asset;
 mod catalog;
 mod catalog_compare;
@@ -580,6 +582,7 @@ pub fn manifest() -> &'static [Capability] {
             page_export::ROWS,
             art_select::ROWS,
             art_text::ROWS,
+            art_text_style::ROWS,
             color::ROWS,
             art_appearance::ROWS,
             art_group::ROWS,
