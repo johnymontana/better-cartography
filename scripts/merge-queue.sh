@@ -7,6 +7,8 @@
 #   - hosted CI (.github/workflows/ci.yml) has passed on its head commit, or
 #   - it changes only paths hosted CI ignores (scripts/local_ci_plan.py CI_IGNORED), so
 #     no run exists and none is needed.
+# Newer green pull requests wait while the oldest approved one's CI result is not in yet, or
+# for up to REPAIR_WINDOW_MIN (90) minutes while it is labelled ci-failed and being repaired.
 # Ready pull requests merge in number order with a merge commit, pinned to the head commit
 # the checks ran on, and the branch is deleted. A pull request whose checks failed, or that
 # does not merge cleanly, gets the `ci-failed` label and a comment saying why; remove the
@@ -43,14 +45,37 @@ prs=$(gh pr list --repo "$REPO" --label approved --state open --limit 50 \
 # about a day if it never leaves the queue), the pull request is labelled ci-failed and
 # holds nothing. A run that passed but lacks a required job does not hold either: it may
 # never resolve on its own. Pull requests that need no CI wait like the others.
+# The same for the oldest approved pull request while it is labelled ci-failed: it is being
+# repaired (merged with main), and a newer merge in the meantime would conflict it again,
+# which is how #948 was repaired five times. The window is REPAIR_WINDOW_MIN minutes from the
+# moment this queue first saw the label; after that newer pull requests may pass it.
+REPAIR_WINDOW_MIN=${REPAIR_WINDOW_MIN:-90}
+HELD=$ROOT/.claude/merge-queue-held
+mkdir -p "$HELD"
+# A stamp outlives its pull request only until the next pass: one for a pull request that is
+# no longer listed (merged, closed, unapproved) would cut a later repair window short.
+for stamp in "$HELD"/*; do
+  [ -e "$stamp" ] || continue
+  grep -qx "${stamp##*/}" <<<"$prs" || rm -f "$stamp"
+done
 hold=
 for pr in $prs; do
   view=$(gh pr view "$pr" --repo "$REPO" \
     --json number,isDraft,mergeable,headRefOid,labels,files,title)
   if [ "$(jq -r .isDraft <<<"$view")" = true ]; then say "#$pr: draft; skipped"; continue; fi
   if jq -e '.labels[] | select(.name == "ci-failed")' <<<"$view" >/dev/null; then
-    say "#$pr: labelled ci-failed; skipped until the label is removed"; continue
+    stamp=$HELD/$pr
+    [[ $(cat "$stamp" 2>/dev/null) =~ ^[0-9]+$ ]] || date +%s > "$stamp"
+    age=$(( ($(date +%s) - $(cat "$stamp")) / 60 ))
+    if [ -z "$hold" ] && [ "$age" -lt "$REPAIR_WINDOW_MIN" ]; then
+      hold=$pr
+      say "#$pr: labelled ci-failed; skipped until the label is removed (newer pull requests wait for its repair, $((REPAIR_WINDOW_MIN - age)) min left)"
+    else
+      say "#$pr: labelled ci-failed; skipped until the label is removed"
+    fi
+    continue
   fi
+  rm -f "$HELD/$pr"
   head=$(jq -r .headRefOid <<<"$view")
   case "$(jq -r .mergeable <<<"$view")" in
     CONFLICTING)
@@ -112,7 +137,7 @@ for pr in $prs; do
     why="CI passed on $head ($(echo "$passed" | paste -sd, -))"
   fi
 
-  if [ -n "$hold" ]; then say "#$pr: green, but waits for the older #$hold whose CI result is not in yet; next pass"; continue; fi
+  if [ -n "$hold" ]; then say "#$pr: green, but waits for the older #$hold (CI result not in yet, or being repaired); next pass"; continue; fi
   say "#$pr: merging ($why)"
   branch=$(gh pr view "$pr" --repo "$REPO" --json headRefName --jq .headRefName)
   if act gh pr merge "$pr" --repo "$REPO" --merge --delete-branch --match-head-commit "$head"; then

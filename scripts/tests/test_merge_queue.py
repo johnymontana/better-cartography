@@ -25,10 +25,11 @@ def jobs(app="success"):
 
 
 class MergeQueueTests(unittest.TestCase):
-    def queue(self, runs, selected=None, app_needed=False, older=None):
+    def queue(self, runs, selected=None, app_needed=False, older=None, env=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / ".git").mkdir()
+            (root / ".claude").mkdir()
             scripts = root / "scripts"
             scripts.mkdir()
             shutil.copy2(SCRIPT, scripts / SCRIPT.name)
@@ -59,8 +60,9 @@ if args[:2] == ["pr", "list"]:
     print(756)
 elif args[:2] == ["pr", "view"]:
     if args[2] == "700":
+        labels = [{"name": n} for n in (older.get("labels") or ["approved"])]
         print(json.dumps({"number":700,"isDraft":False,"mergeable":"MERGEABLE",
-            "headRefOid":"b"*40,"labels":[{"name":"approved"}],"files":[{"path":"engine/src/lib.rs"}]}))
+            "headRefOid":"b"*40,"labels":labels,"files":[{"path":"engine/src/lib.rs"}]}))
     else:
         print(json.dumps({"number":756,"isDraft":False,"mergeable":"MERGEABLE",
             "headRefOid":"a"*40,"labels":[{"name":"approved"}],"files":[{"path":"engine/src/lib.rs"}]}))
@@ -75,7 +77,7 @@ elif args[:2] == ["run", "list"]:
         assert args[args.index("--event")+1] == "pull_request"
         print(json.dumps(fixture["runs"]))
 elif args[:2] == ["run", "view"]:
-    if older and int(args[2]) == older["selected"]["databaseId"]:
+    if older and older.get("selected") and int(args[2]) == older["selected"]["databaseId"]:
         print(json.dumps(older["selected"]))
     else:
         assert int(args[2]) == fixture["selected"]["databaseId"]
@@ -88,10 +90,19 @@ else:
             gh.chmod(0o755)
             result = subprocess.run(["bash", str(scripts / SCRIPT.name)], text=True,
                 capture_output=True, env={**os.environ, "QUEUE_TEST_ROOT": str(root),
-                "PATH": str(binary) + os.pathsep + os.environ["PATH"]})
+                "PATH": str(binary) + os.pathsep + os.environ["PATH"], **(env or {})})
             calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return calls
+
+    def test_green_pull_request_waits_for_an_older_ci_failed_one_within_its_repair_window(self):
+        green = run_record(1); green["jobs"] = jobs()
+        calls = self.queue([green], selected=green, older={"labels": ["approved", "ci-failed"], "runs": [], "selected": None})
+        self.assert_not_merged(calls)
+        # After the window the older one no longer holds the queue.
+        calls = self.queue([green], selected=green, older={"labels": ["approved", "ci-failed"], "runs": [], "selected": None},
+                           env={"REPAIR_WINDOW_MIN": "0"})
+        self.assertTrue(any(call[:3] == ["pr", "merge", "756"] for call in calls), calls)
 
     def test_green_pull_request_waits_for_an_older_one_whose_ci_is_pending(self):
         green = run_record(1); green["jobs"] = jobs()
