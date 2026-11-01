@@ -136,6 +136,9 @@ pub(super) fn frame_group(
                     node.name
                 )
             }));
+            // The frame's own feature overrides (#876) over the layer-wide ones;
+            // cloned only when the frame has some.
+            let project = carto_core::feature_override::for_frame(project, node.id);
             let degrees = carto_data::geographic_degrees_per_unit(&project.crs.to_auth_string());
             let vp = frame_viewport(view, w, h, degrees);
             let dl = build_scene_with(db, &project, &vp, scene.clone()).map_err(|e| {

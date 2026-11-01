@@ -4546,7 +4546,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Remove artwork nodes, from any pages, as one undo step; returns how many. A group goes with what is in it. Nothing is removed when any is missing or locked, is in a locked group or is a group holding a locked node. Removing a map frame that a scale bar not removed with it is linked to (#853) is refused with the problem code linked, naming the bars and the choices; linked says what to do with them in the same step.",
+      "summary": "Remove artwork nodes, from any pages, as one undo step; returns how many. A group goes with what is in it. Nothing is removed when any is missing or locked, is in a locked group or is a group holding a locked node. Removing a map frame that a scale bar (#853) or a north arrow (#865) not removed with it is linked to is refused with the problem code linked, naming them and the choices; linked says what to do with them in the same step.",
       "arguments": [
         {
           "name": "art_ids",
@@ -4564,7 +4564,7 @@
           "schema": "art.schema.json#/$defs/LinkedArt",
           "unit": "none",
           "required": false,
-          "doc": "What to do with scale bars linked to a removed map frame (#853): \"remove\" removes them too; {\"retarget\": \"<frame id>\"} links them to another map frame on their page. Not used when nothing is linked."
+          "doc": "What to do with scale bars (#853) and north arrows (#865) linked to a removed map frame: \"remove\" removes them too; {\"retarget\": \"<frame id>\"} links them to another map frame on their page. Not used when nothing is linked."
         }
       ],
       "result": {
@@ -4585,7 +4585,8 @@
         "art_adapters_match_session_and_one_history_step",
         "page_and_art_rows_report_missing_targets_and_locks",
         "art_tree_remove_refuses_a_linked_frame_and_takes_a_choice",
-        "removing_a_linked_frame_offers_remove_or_retarget"
+        "removing_a_linked_frame_offers_remove_or_retarget",
+        "page_north_arrow_rows_refuse_bad_links_and_values_without_a_change"
       ],
       "bindings": {
         "session": [
@@ -4911,7 +4912,8 @@
             "catalog",
             "page",
             "art",
-            "color"
+            "color",
+            "feature"
           ],
           "unit": "none",
           "required": false,
@@ -10044,6 +10046,286 @@
       }
     },
     {
+      "id": "feature.override.get",
+      "version": 1,
+      "domain": "feature",
+      "kind": "inspect",
+      "summary": "One feature's effective fill, stroke, hidden and offset_pt, each with its origin (frame, layer or rule), in the layer-wide scope or in one map frame; with its key column, rowid, the rule that draws it and the scale that rule was resolved at, and warnings (a rowid key, a key that names no feature now).",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The feature's key: the value, as text, of the layer's feature key column (feature.override.get reports it as key_column), or its rowid when the layer has none."
+        },
+        {
+          "name": "frame_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "A map frame's artwork id (a UUID): the override applies in that frame only, over the layer-wide one. Layer-wide when omitted."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "FeatureOverrideReport: layer_id, key, key_column, scope (layer or frame:<id>), rowid, rule, scale_denominator, fields {fill, stroke, hidden, offset_pt: {value, origin}}, warnings."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#876",
+      "tests": [
+        "feature_override_get_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_override_get"
+        ],
+        "ffi": [
+          "Engine.feature_override_get"
+        ],
+        "cli": [
+          "feature override get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "feature.override.list",
+      "version": 1,
+      "domain": "feature",
+      "kind": "inspect",
+      "summary": "A vector layer's stored feature overrides, layer-wide first and then each map frame's, in key order, with the key column they are keyed by.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "FeatureOverrideList: layer_id, key_column, overrides [{scope, key, override}]."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#876",
+      "tests": [
+        "feature_override_list_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_override_list"
+        ],
+        "ffi": [
+          "Engine.feature_override_list"
+        ],
+        "cli": [
+          "feature override list"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "feature.override.remove",
+      "version": 1,
+      "domain": "feature",
+      "kind": "action",
+      "summary": "Remove one feature's override in the layer-wide scope or one map frame, as one undo step: it draws with its rule's colours again (in a frame, under the layer-wide override). A stored override can be removed after its frame is deleted or its key column has left the table. A locked layer or frame refuses. Unchanged when it has none.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The feature's key: the value, as text, of the layer's feature key column (feature.override.get reports it as key_column), or its rowid when the layer has none."
+        },
+        {
+          "name": "frame_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "A map frame's artwork id (a UUID): the override applies in that frame only, over the layer-wide one. Layer-wide when omitted."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "FeatureOverrideEdit: changed, layer_id, key, key_column, scope, override (null), warnings."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "vector_layer",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#876",
+      "tests": [
+        "feature_override_adapters_match_session_and_one_history_step",
+        "feature_override_rows_report_missing_targets_locks_and_bad_keys"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_override_remove"
+        ],
+        "ffi": [
+          "Engine.feature_override_remove"
+        ],
+        "cli": [
+          "feature override remove"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "feature.override.set",
+      "version": 1,
+      "domain": "feature",
+      "kind": "action",
+      "summary": "Recolour one feature, hide it or move its symbol (not its label) by offset_pt, layer-wide or in one map frame, as one undo step, after its rule is resolved; its source row and geometry are unchanged. Given fields are set, those in clear go back to the rule's, the rest are kept. The key must name exactly one feature; tile layers have no keys; a layer holds at most 10000 overrides over every scope; a locked layer or frame refuses. Unchanged when nothing changes.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The feature's key: the value, as text, of the layer's feature key column (feature.override.get reports it as key_column), or its rowid when the layer has none."
+        },
+        {
+          "name": "frame_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "A map frame's artwork id (a UUID): the override applies in that frame only, over the layer-wide one. Layer-wide when omitted."
+        },
+        {
+          "name": "fill",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "The colour of the feature's fills, hatches and marker fills."
+        },
+        {
+          "name": "stroke",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "The colour of its strokes and marker outlines."
+        },
+        {
+          "name": "hidden",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Draw neither its symbol nor its label."
+        },
+        {
+          "name": "offset_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": false,
+          "doc": "[dx, dy]: move its symbol by dx points right and dy points down, each at most 14400 in magnitude."
+        },
+        {
+          "name": "clear",
+          "type": "array",
+          "of": {
+            "type": "enum",
+            "values": [
+              "fill",
+              "stroke",
+              "hidden",
+              "offset_pt"
+            ]
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "Fields to put back to the rule's value."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "FeatureOverrideEdit: changed, layer_id, key, key_column, scope, override (null when none), warnings."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "vector_layer",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#876",
+      "tests": [
+        "feature_override_adapters_match_session_and_one_history_step",
+        "feature_override_rows_report_missing_targets_locks_and_bad_keys"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_override_set"
+        ],
+        "ffi": [
+          "Engine.feature_override_set"
+        ],
+        "cli": [
+          "feature override set"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "host.canvas.render",
       "version": 1,
       "domain": "host",
@@ -13502,6 +13784,294 @@
         ],
         "cli": [
           "art grid"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.north_arrow.add",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Put a north arrow on a page, linked to a map frame on the same page, as one undo step, and return what it measures. It points to true or grid north of the frame at its reference (the frame's centre or a geo-anchored point): the meridian convergence γ there is the angle from the grid's y axis to a small geodesic step due north, positive when grid north is east of true north, 0 in a geographic CRS. Grid north on the page is the frame's rotation plus its view's, true north is grid north − γ, and the arrow is drawn turned by the north it shows less its own rotation, with an \"N\" over its tip, in its fill. Its direction is derived from the frame whenever it is drawn, never stored. A frame that is not a map frame on the page is refused at frame; a reference off the globe or at a pole is a warning and draws nothing.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "frame",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The id of the map frame it points for, on the same page, as art.tree.list reports it."
+        },
+        {
+          "name": "at_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "[x, y] of the top-left corner of the square the arrow turns in, from the trim box's top-left, y down."
+        },
+        {
+          "name": "mode",
+          "type": "enum",
+          "values": [
+            "true",
+            "grid"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "true (the meridian through the reference) or grid (the frame CRS's y axis); true when a new arrow omits it. Magnetic north is not offered."
+        },
+        {
+          "name": "reference",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/NorthReferenceSpec",
+          "unit": "none",
+          "required": false,
+          "doc": "Where north is taken: \"frame_centre\" (the frame's resolved centre, when a new arrow omits it) or {\"point\": {\"x\", \"y\", \"crs\"?}}, a place in crs (\"EPSG:4326\", …; the frame's CRS when omitted), kept in that CRS and reprojected to the frame's whenever it is read."
+        },
+        {
+          "name": "style",
+          "type": "enum",
+          "values": [
+            "arrow",
+            "split"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "arrow (a needle in the ink) or split (half in the ink, half white, outlined); arrow when a new arrow omits it."
+        },
+        {
+          "name": "size_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "The side of the square the arrow turns in, more than 0 and at most 57600, and at least twice the label size; 15 mm (42.52 pt) when a new arrow omits it."
+        },
+        {
+          "name": "font",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/FontSpec",
+          "unit": "none",
+          "required": false,
+          "doc": "The \"N\"'s {family, size_pt, weight?, italic?}; Helvetica 10 pt when omitted, at most half the size. A family that is not installed is kept and reported when the page is exported."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The node's name; \"North arrow <n>\" when omitted."
+        },
+        {
+          "name": "fill",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "The ink of the arrow and its \"N\"; black when omitted. A north arrow takes no stroke."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based position among the page's items, bottom first; on top when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/NorthArrowRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#865",
+      "tests": [
+        "page_north_arrow_adapters_match_session_and_one_history_step",
+        "page_north_arrow_rows_refuse_bad_links_and_values_without_a_change",
+        "an_arrow_reports_the_frames_convergence_at_its_reference",
+        "true_to_grid_changes_only_the_arrow_and_undo_restores_it",
+        "a_utm_frame_converges_by_e12_east_of_its_central_meridian",
+        "a_geographic_frame_has_no_convergence",
+        "a_north_arrow_is_added_read_and_switched_to_grid_from_the_cli"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_north_arrow"
+        ],
+        "ffi": [
+          "Engine.page_north_arrow_add"
+        ],
+        "cli": [
+          "art add north-arrow"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.north_arrow.get",
+      "version": 1,
+      "domain": "page",
+      "kind": "inspect",
+      "summary": "One north arrow: its record (frame, mode, reference, style, size, font, transform, fill, page and index, page bounds) and what it measures on its frame now: the mode, the frame CRS, the reference in it and in longitude and latitude, the convergence γ in degrees (positive when grid north is east of true north), and grid north, true north and the angle it is drawn at, in degrees clockwise from page up. Without a measurement (its frame is gone, or its reference has no place on the globe or is at a pole) warning says why and the measured fields are absent.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The north arrow's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/NorthArrowRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#865",
+      "tests": [
+        "page_north_arrow_adapters_match_session_and_one_history_step",
+        "page_north_arrow_rows_refuse_bad_links_and_values_without_a_change",
+        "an_arrow_reports_the_frames_convergence_at_its_reference",
+        "true_to_grid_changes_only_the_arrow_and_undo_restores_it",
+        "a_utm_frame_converges_by_e12_east_of_its_central_meridian",
+        "a_geographic_frame_has_no_convergence",
+        "a_north_arrow_is_added_read_and_switched_to_grid_from_the_cli"
+      ],
+      "bindings": {
+        "session": [
+          "Session.north_arrow_get"
+        ],
+        "ffi": [
+          "Engine.page_north_arrow_get"
+        ],
+        "cli": [
+          "art get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.north_arrow.set",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Change a north arrow's frame, mode, reference, style, size or label font as one undo step; its position, name and ink are art.node.set's. A north arrow may be moved and turned but not scaled (art.transform.apply refuses a scale): its size_pt resizes it, and turning it never changes where it points. A frame that is not a map frame on its page, or a value out of range, is refused with nothing changed. Unchanged when nothing changes; refused while the node is locked and for a node that is not a north arrow.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The north arrow's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "frame",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Another map frame on the arrow's page to point for."
+        },
+        {
+          "name": "mode",
+          "type": "enum",
+          "values": [
+            "true",
+            "grid"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "true or grid. Magnetic north is not offered."
+        },
+        {
+          "name": "reference",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/NorthReferenceSpec",
+          "unit": "none",
+          "required": false,
+          "doc": "\"frame_centre\" or {\"point\": {\"x\", \"y\", \"crs\"?}} (the frame's CRS when crs is omitted)."
+        },
+        {
+          "name": "style",
+          "type": "enum",
+          "values": [
+            "arrow",
+            "split"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "arrow or split."
+        },
+        {
+          "name": "size_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "The side of the square the arrow turns in, more than 0 and at most 57600, and at least twice the label size."
+        },
+        {
+          "name": "font",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/FontPatch",
+          "unit": "none",
+          "required": false,
+          "doc": "{family?, size_pt?, weight?, italic?}: the fields given replace the \"N\"'s font's own."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#865",
+      "tests": [
+        "page_north_arrow_adapters_match_session_and_one_history_step",
+        "page_north_arrow_rows_refuse_bad_links_and_values_without_a_change",
+        "an_arrow_reports_the_frames_convergence_at_its_reference",
+        "true_to_grid_changes_only_the_arrow_and_undo_restores_it",
+        "a_utm_frame_converges_by_e12_east_of_its_central_meridian",
+        "a_geographic_frame_has_no_convergence",
+        "a_north_arrow_is_added_read_and_switched_to_grid_from_the_cli"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_north_arrow"
+        ],
+        "ffi": [
+          "Engine.page_north_arrow_set"
+        ],
+        "cli": [
+          "art set"
         ],
         "native": []
       }

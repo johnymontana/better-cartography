@@ -286,7 +286,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Remove artwork nodes, from any pages, as one undo step; returns how many. A group goes with what is in it. Nothing is removed when any is missing or locked, is in a locked group or is a group holding a locked node. Removing a map frame that a scale bar not removed with it is linked to (#853) is refused with the problem code linked, naming the bars and the choices; linked says what to do with them in the same step.",
+        summary: "Remove artwork nodes, from any pages, as one undo step; returns how many. A group goes with what is in it. Nothing is removed when any is missing or locked, is in a locked group or is a group holding a locked node. Removing a map frame that a scale bar (#853) or a north arrow (#865) not removed with it is linked to is refused with the problem code linked, naming them and the choices; linked says what to do with them in the same step.",
         arguments: &[
             arg(
                 "art_ids",
@@ -302,7 +302,7 @@ pub(super) const ROWS: &[Capability] = &[
                     schema: "art.schema.json#/$defs/LinkedArt",
                 },
                 Unit::None,
-                "What to do with scale bars linked to a removed map frame (#853): \"remove\" removes them too; {\"retarget\": \"<frame id>\"} links them to another map frame on their page. Not used when nothing is linked.",
+                "What to do with scale bars (#853) and north arrows (#865) linked to a removed map frame: \"remove\" removes them too; {\"retarget\": \"<frame id>\"} links them to another map frame on their page. Not used when nothing is linked.",
             ),
         ],
         result: ValueType::Integer,
@@ -317,6 +317,7 @@ pub(super) const ROWS: &[Capability] = &[
             "page_and_art_rows_report_missing_targets_and_locks",
             "art_tree_remove_refuses_a_linked_frame_and_takes_a_choice",
             "removing_a_linked_frame_offers_remove_or_retarget",
+            "page_north_arrow_rows_refuse_bad_links_and_values_without_a_change",
         ],
         bindings: Bindings {
             session: &["Session.remove_art", "Session.remove_art_with"],

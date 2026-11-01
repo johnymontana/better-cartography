@@ -3531,3 +3531,7 @@ pub use art_boolean::CombineArt;
 // The document's colour profiles: assign and convert (#860).
 mod color_profile;
 pub use color_profile::{AssignProfile, ColorRewrite, ConvertProfile};
+
+// One feature's fill, stroke, hidden and offset override (#876).
+mod feature_override;
+pub use feature_override::SetFeatureOverride;

@@ -1158,7 +1158,14 @@ struct FragmentKey {
 
 impl FragmentKey {
     fn new(layer: &Layer, project: &Project, vp: &Viewport, data_version: u64) -> Self {
-        let content = serde_json::to_string(&(&layer.name, &layer.kind)).unwrap_or_default();
+        // The layer-wide feature overrides (#876) draw in the map view; a
+        // frame's own do not, so they are not part of the key.
+        let overrides = (
+            &layer.feature_overrides.key_column,
+            &layer.feature_overrides.layer,
+        );
+        let content =
+            serde_json::to_string(&(&layer.name, &layer.kind, overrides)).unwrap_or_default();
         let e = &vp.extent;
         FragmentKey {
             layer: layer.id,
