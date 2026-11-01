@@ -44,6 +44,8 @@ struct Ids {
     credits: String,
     /// The image file `photo` was placed from.
     image: String,
+    /// An SVG file of one path, for the import rows (#907).
+    svg: String,
     /// The first appearance slot of `card`.
     slot: String,
     /// All of `card`'s slots, bottom first.
@@ -74,11 +76,17 @@ fn add(s: &mut Session, id: &str, args: Value) -> String {
 /// A session with one imported layer and a page holding every kind of
 /// artwork, the host context selecting all of it with the title's first
 /// eight characters on that page; the directory holding the layer's source
-/// and the image, and the ids.
+/// the image and the SVG, and the ids.
 fn fixture() -> (Session, tempfile::TempDir, Ids) {
     let (mut s, dir, layer) = session_with_layer();
     let image = dir.path().join("q.png");
     std::fs::write(&image, quadrants("PNG", 8, 4, &[])).unwrap();
+    let svg = dir.path().join("icon.svg");
+    std::fs::write(
+        &svg,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2 L22 2 L12 22 Z" fill="#336699"/></svg>"##,
+    )
+    .unwrap();
     let page = ok(invoke_approved(
         &mut s,
         InvokeRequest::new("page.tree.add", json!({"name": "Poster", "size": "A4"})),
@@ -257,6 +265,7 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         stamp: by_name("Stamp"),
         credits: by_name("Credits"),
         image: image.to_string_lossy().into_owned(),
+        svg: svg.to_string_lossy().into_owned(),
         slot: slots[0].clone(),
         slots,
         arrow,
@@ -426,6 +435,11 @@ const TABLE: &[(&str, Template)] = &[
     (
         "art.image.set",
         |i| json!({"art_id": i.photo, "crop_px": [0.0, 0.0, 4.0, 4.0]}),
+    ),
+    ("art.svg.preview", |i| json!({"path": i.svg})),
+    (
+        "art.svg.import",
+        |i| json!({"page_id": i.page, "path": i.svg, "at_pt": [10.0, 10.0]}),
     ),
     ("art.appearance.get", |i| json!({"art_id": i.card})),
     (
