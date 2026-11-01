@@ -49,6 +49,8 @@ mod art_frame_override;
 mod art_group;
 mod art_image;
 mod art_path;
+// Node editing of page paths (#861).
+mod art_path_edit;
 mod art_select;
 mod art_text;
 mod asset;
@@ -595,6 +597,7 @@ pub fn manifest() -> &'static [Capability] {
             page_furniture::ROWS,
             page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
+            art_path_edit::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

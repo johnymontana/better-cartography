@@ -2814,6 +2814,13 @@
           "items": {
             "type": "boolean"
           }
+        },
+        "page_nodes": {
+          "description": "Every node on the page, subpath by subpath (#861): what the Layout\npath bar shows, `carto art get` prints and `art.path_node.move`\ntakes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PageNode"
+          }
         }
       },
       "required": [
@@ -2825,7 +2832,69 @@
         "svg_d",
         "local_bounds_pt",
         "node_count",
-        "closed"
+        "closed",
+        "page_nodes"
+      ]
+    },
+    "PageNode": {
+      "description": "A path node on the page (#861): its anchor and handles through the\npath's transform to the page (its groups' and its own), in page points,\ny down. A pen-drawn path at the page's origin has the identity\ntransform, so these are its nodes as stored; a moved, rotated or\nscaled path's differ.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "subpath": {
+          "description": "Zero-based index of its subpath.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "mode": {
+          "$ref": "#/$defs/NodeMode"
+        },
+        "p": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "in": {
+          "description": "The handle towards the previous node; absent when it has none.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "out": {
+          "description": "The handle towards the next node; absent when it has none.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "id",
+        "subpath",
+        "mode",
+        "p"
       ]
     },
     "PageExport": {

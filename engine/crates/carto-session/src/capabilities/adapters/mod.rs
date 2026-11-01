@@ -37,6 +37,10 @@ mod art_image_tests;
 mod art_path;
 #[cfg(test)]
 mod art_path_tests;
+// Node editing of page paths (#861).
+mod art_path_edit;
+#[cfg(test)]
+mod art_path_edit_tests;
 mod art_select;
 #[cfg(test)]
 mod art_select_tests;
@@ -143,4 +147,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page_attribution::HANDLERS,
     art_image::HANDLERS,
     page_furniture::HANDLERS,
+    art_path_edit::HANDLERS,
 ];
