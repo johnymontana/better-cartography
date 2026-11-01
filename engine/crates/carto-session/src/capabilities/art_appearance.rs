@@ -158,6 +158,12 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::None,
                 "Zero-based position in the stack, bottom first; on top when omitted.",
             ),
+            opt(
+                "overprint",
+                ValueType::Boolean,
+                Unit::None,
+                "Overprint the inks under the slot in print instead of knocking them out (#868): a CMYK or spot paint's op/OP with OPM 1 in PDF; an sRGB paint is knocked out with a warning. False when omitted.",
+            ),
         ],
         result: ValueType::Json {
             schema: "art.schema.json#/$defs/AppearanceSlot",
@@ -220,6 +226,12 @@ pub(super) const ROWS: &[Capability] = &[
                 ValueType::Boolean,
                 Unit::None,
                 "Whether the slot draws.",
+            ),
+            opt(
+                "overprint",
+                ValueType::Boolean,
+                Unit::None,
+                "Whether the slot overprints the inks under it in print (#868): CMYK and spot paints only.",
             ),
         ],
         result: ValueType::Boolean,

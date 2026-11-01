@@ -456,19 +456,38 @@ fn a_refused_page_names_itself_and_cancel_leaves_no_file() {
     assert!(done.include_bleed);
     std::fs::remove_file(&bleed).unwrap();
     let jobs = s.jobs().list().len();
-    // A CMYK rectangle on the relief page: refused at /format, naming the
-    // page, before any job or file.
-    s.add_rect(
-        &relief,
-        RectSpec {
-            name: Some("Ink".into()),
-            at_pt: [20.0, 700.0],
-            size_pt: [50.0, 30.0],
-            corner_pt: None,
-            fill: Some(ColorValue::cmyk(100.0, 0.0, 0.0, 0.0).into()),
-            stroke: None,
-            stroke_width_pt: None,
-            index: None,
+    // A spot ink multiplied over the relief page: refused at /format, naming
+    // the page, the artwork and the ink, before any job or file (#868).
+    let ink = s
+        .add_rect(
+            &relief,
+            RectSpec {
+                name: Some("Ink".into()),
+                at_pt: [20.0, 700.0],
+                size_pt: [50.0, 30.0],
+                corner_pt: None,
+                fill: Some(
+                    ColorValue::spot(
+                        "Reflex Blue",
+                        100.0,
+                        ColorValue::cmyk(100.0, 73.0, 0.0, 2.0),
+                    )
+                    .into(),
+                ),
+                stroke: None,
+                stroke_width_pt: None,
+                index: None,
+            },
+        )
+        .unwrap();
+    let ink = ink.node.id.to_string();
+    let fill = s.art_appearance_get(&ink).unwrap().slots[0].id.to_string();
+    s.art_appearance_set(
+        &ink,
+        &fill,
+        crate::SlotPatch {
+            blend: Some(carto_core::display_list::BlendMode::Multiply),
+            ..crate::SlotPatch::default()
         },
     )
     .unwrap();
@@ -480,7 +499,7 @@ fn a_refused_page_names_itself_and_cancel_leaves_no_file() {
     assert!(
         problems[0]
             .message
-            .starts_with("page 2 “Relief”: artwork “Ink”"),
+            .starts_with("page 2 “Relief”: artwork “Ink” paints the spot ink “Reflex Blue” inside the multiply blend mode"),
         "{problems:?}"
     );
     assert_eq!(
@@ -680,6 +699,43 @@ fn terrain_in_a_frame_with_its_own_crs_is_left_out_with_a_warning() {
                 the map's CRS, and the frame has a CRS of its own"),
         "{:?}",
         list.warnings
+    );
+}
+
+/// A spot ink painted with one alternate on one page and another on the
+/// next is a warning of the export, naming both (#868).
+#[test]
+fn a_spot_ink_with_two_alternates_across_pages_is_a_warning() {
+    let mut s = Session::new("Inks");
+    for (name, alternate) in [
+        ("Front", ColorValue::cmyk(100.0, 73.0, 0.0, 2.0)),
+        ("Back", ColorValue::cmyk(100.0, 80.0, 0.0, 0.0)),
+    ] {
+        let id = page(&mut s, name, PageSize::A4);
+        s.add_rect(
+            &id,
+            RectSpec {
+                name: Some(format!("{name} ink")),
+                at_pt: [20.0, 20.0],
+                size_pt: [50.0, 30.0],
+                corner_pt: None,
+                fill: Some(ColorValue::spot("Reflex Blue", 100.0, alternate).into()),
+                stroke: None,
+                stroke_width_pt: None,
+                index: None,
+            },
+        )
+        .unwrap();
+    }
+    s.prepare_pages_export(None, &PagesExportOptions::default())
+        .unwrap();
+    let warnings = s.last_render_warnings();
+    assert!(
+        warnings.iter().any(|w| w
+            == "the spot ink “Reflex Blue” has two alternates: artwork “Front ink” shows it \
+                as cmyk(100,73,0,2), artwork “Back ink” as cmyk(100,80,0,0); both print on \
+                the one “Reflex Blue” plate, so check which is meant"),
+        "{warnings:?}"
     );
 }
 

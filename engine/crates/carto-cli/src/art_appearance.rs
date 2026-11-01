@@ -31,8 +31,9 @@ pub(crate) enum AppearanceAction {
     /// A node's slots, bottom first, one line each:
     /// `<i> <slot_id> fill <paint>` or
     /// `<i> <slot_id> stroke <paint> <w> pt cap <cap> join <join> solid|dash <a,b,…> align center`,
-    /// then ` opacity <o>` when below 1, ` blend <mode>` when not normal and
-    /// ` disabled` when disabled; `<i>` counts from 0 at the bottom.
+    /// then ` opacity <o>` when below 1, ` blend <mode>` when not normal,
+    /// ` disabled` when disabled and ` overprint` when it overprints;
+    /// `<i>` counts from 0 at the bottom.
     Get {
         package: PathBuf,
         art_id: String,
@@ -76,6 +77,10 @@ pub(crate) enum AppearanceAction {
         /// Add the slot switched off: kept, but drawing nothing.
         #[arg(long)]
         disabled: bool,
+        /// Overprint the inks under the slot in print (#868): a CMYK or
+        /// spot paint's op/OP in PDF; an sRGB paint is knocked out.
+        #[arg(long)]
+        overprint: bool,
         /// Its zero-based position, bottom first; on top when omitted.
         #[arg(long)]
         index: Option<usize>,
@@ -88,6 +93,7 @@ pub(crate) enum AppearanceAction {
     /// a fill slot.
     #[command(group(ArgGroup::new("dash_or_solid").args(["dash", "solid"])))]
     #[command(group(ArgGroup::new("on_off").args(["enable", "disable"])))]
+    #[command(group(ArgGroup::new("overprint_or_not").args(["overprint", "no_overprint"])))]
     Set {
         package: PathBuf,
         art_id: String,
@@ -121,6 +127,12 @@ pub(crate) enum AppearanceAction {
         /// Switch the slot off: kept, but drawing nothing.
         #[arg(long)]
         disable: bool,
+        /// Overprint the inks under the slot in print (#868).
+        #[arg(long)]
+        overprint: bool,
+        /// Knock out the inks under the slot again.
+        #[arg(long)]
+        no_overprint: bool,
     },
     /// Remove one slot, as one undo step; print `removed slot <slot_id>`.
     Remove {
@@ -246,6 +258,9 @@ fn slot_line(slot: &AppearanceSlot) -> String {
     if !slot.enabled {
         line.push_str(" disabled");
     }
+    if slot.overprint {
+        line.push_str(" overprint");
+    }
     line
 }
 
@@ -294,6 +309,7 @@ pub(crate) fn run(action: AppearanceAction, events: bool) -> Result<()> {
             opacity,
             blend,
             disabled,
+            overprint,
             index,
             json,
         } => {
@@ -319,6 +335,7 @@ pub(crate) fn run(action: AppearanceAction, events: bool) -> Result<()> {
             spec.opacity = opacity;
             spec.blend = blend;
             spec.enabled = disabled.then_some(false);
+            spec.overprint = overprint.then_some(true);
             spec.index = index;
             let mut s = open_cli_session(&package)?;
             let slot = s
@@ -347,6 +364,8 @@ pub(crate) fn run(action: AppearanceAction, events: bool) -> Result<()> {
             blend,
             enable,
             disable,
+            overprint,
+            no_overprint,
         } => {
             let patch = SlotPatch {
                 paint,
@@ -358,6 +377,7 @@ pub(crate) fn run(action: AppearanceAction, events: bool) -> Result<()> {
                 opacity,
                 blend,
                 enabled: (enable || disable).then_some(enable),
+                overprint: (overprint || no_overprint).then_some(overprint),
             };
             let mut s = open_cli_session(&package)?;
             let changed = s
