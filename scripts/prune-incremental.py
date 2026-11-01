@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Keep the newest N incremental-compilation directories and workspace artifact sets per crate in a Cargo target.
+"""Keep the newest N incremental-compilation directories, workspace artifact sets per crate and
+test or binary executables per name in a Cargo target.
 
 Cargo names them <crate>-<hash>, one per (branch, feature set, profile) that ever built
 there; only the current branch's are reused. On a persistent CI runner they were 22 GB of
-a 53 GB cache after one day (#832 follow-up). Usage: prune-incremental.py TARGET --keep N
+a 53 GB cache after one day (#832 follow-up), and the integration-test binaries with their
+object files another 45 GB of 77 a week later. Usage: prune-incremental.py TARGET --keep N
 """
 import argparse
 import shutil
@@ -31,8 +33,11 @@ def executable_sets(deps: Path) -> dict[str, dict[str, list[Path]]]:
         match = HASHED.match(entry.name)
         if not match or WORKSPACE.match(entry.name):
             continue
-        name, digest, suffix = match.groups()
+        name, digest, _ = match.groups()
         executable = deps / f"{name}-{digest}"
+        # Only whole sets with their executable: a companion whose executable is already
+        # gone, or the .rmeta and .d that clippy leaves for a test target, is small and is
+        # left alone rather than risk a dependency's file.
         if not (executable.is_file() and executable.stat().st_mode & 0o111):
             continue
         sets.setdefault(name, {}).setdefault(digest, []).append(entry)

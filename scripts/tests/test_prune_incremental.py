@@ -1,4 +1,4 @@
-"""The prune keeps the newest artifact set per workspace crate and per executable name."""
+"""The prune keeps the newest N incremental directories, artifact sets per crate and executables per name."""
 import importlib.util
 import os
 from pathlib import Path
@@ -14,43 +14,90 @@ SPEC.loader.exec_module(prune)
 
 
 class PruneTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.deps = Path(self.temp.name) / "debug/deps"
-        self.deps.mkdir(parents=True)
+    def test_keeps_newest_per_crate_and_leaves_deps(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            inc = target / "debug/incremental"
+            inc.mkdir(parents=True)
+            (target / "debug/deps").mkdir()
+            (target / "debug/deps/libx.rlib").write_text("keep")
+            now = time.time()
+            for i in range(5):
+                d = inc / f"carto_session-{i}"
+                d.mkdir()
+                os.utime(d, (now - i, now - i))
+            (inc / "carto_data-0").mkdir()
+            removed = prune.prune(target, keep=3)
+            kept = sorted(p.name for p in inc.iterdir())
+            self.assertEqual(kept, ["carto_data-0", "carto_session-0", "carto_session-1", "carto_session-2"])
+            self.assertEqual(len(removed), 2)
+            self.assertTrue((target / "debug/deps/libx.rlib").exists())
 
-    def executable(self, name, digest, age):
-        path = self.deps / f"{name}-{digest}"
-        path.write_bytes(b"\x00")
-        path.chmod(0o755)
-        (self.deps / f"{name}-{digest}.d").write_text("")
+    def test_workspace_artifact_sets_are_pruned_and_external_deps_kept(self):
+        with tempfile.TemporaryDirectory() as temp:
+            deps = Path(temp) / "debug/deps"
+            deps.mkdir(parents=True)
+            now = time.time()
+            for i, h in enumerate(["a" * 16, "b" * 16, "c" * 16]):
+                for name in (f"libcarto_session-{h}.rlib", f"carto_session-{h}", f"carto_session-{h}.d", f"carto_session-{h}.carto_session.0.rcgu.o"):
+                    p = deps / name
+                    p.write_text("x")
+                    os.utime(p, (now - i, now - i))
+            (deps / "libserde-0123456789abcdef.rlib").write_text("external")
+            removed = prune.prune(Path(temp), keep=2)
+            names = sorted(p.name for p in deps.iterdir())
+            self.assertNotIn(f"libcarto_session-{'c' * 16}.rlib", names)
+            self.assertIn(f"libcarto_session-{'a' * 16}.rlib", names)
+            self.assertIn("libserde-0123456789abcdef.rlib", names)
+            self.assertEqual(len(removed), 4)
+
+    def test_missing_target_is_a_noop(self):
+        self.assertEqual(prune.prune(Path("/nonexistent/target"), keep=3), [])
+
+    def executable_set(self, deps, name, digest, age):
+        """An integration-test binary with the companions Cargo keeps beside it."""
+        binary = deps / f"{name}-{digest}"
+        binary.write_bytes(b"\x00")
+        binary.chmod(0o755)
+        companions = [deps / f"{name}-{digest}.d", deps / f"{name}-{digest}.{name}.a1b2c3-cgu.0.rcgu.o"]
+        for c in companions:
+            c.write_text("")
+        dsym = deps / f"{name}-{digest}.dSYM"
+        dsym.mkdir()
+        (dsym / "Contents").write_text("")
         when = time.time() - age
-        for p in (path, self.deps / f"{name}-{digest}.d"):
+        for p in (binary, dsym, *companions):
             os.utime(p, (when, when))
-        return path
+        return [binary, dsym, *companions]
 
-    def test_keeps_the_newest_executable_per_name_and_leaves_dependencies(self):
-        old = self.executable("tetons_map", "a" * 16, age=7200)
-        new = self.executable("tetons_map", "b" * 16, age=10)
-        other = self.executable("map_export", "c" * 16, age=3600)
-        rlib = self.deps / "libduckdb-1111111111111111.rlib"
-        rlib.write_bytes(b"\x00")
-        removed = prune.prune(Path(self.temp.name), keep=1)
-        self.assertFalse(old.exists())
-        self.assertFalse((self.deps / f"tetons_map-{'a' * 16}.d").exists())
-        self.assertTrue(new.exists())
-        self.assertTrue(other.exists())
-        self.assertTrue(rlib.exists())
-        self.assertEqual(sorted(p.name for p in removed), sorted([old.name, old.name + ".d"]))
+    def test_keeps_the_newest_executable_per_name_with_its_companions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            deps = Path(temp) / "debug/deps"
+            deps.mkdir(parents=True)
+            old = self.executable_set(deps, "tetons_map", "a" * 16, age=7200)
+            new = self.executable_set(deps, "tetons_map", "b" * 16, age=10)
+            other = self.executable_set(deps, "map_export", "c" * 16, age=3600)
+            rlib = deps / "libduckdb-1111111111111111.rlib"
+            rlib.write_bytes(b"\x00")
+            orphan = deps / f"gone-{'d' * 16}.d"   # its executable was deleted elsewhere: left alone
+            orphan.write_text("")
+            removed = prune.prune(Path(temp), keep=1)
+            for p in old:
+                self.assertFalse(p.exists(), p)
+            for p in new + other:
+                self.assertTrue(p.exists(), p)
+            self.assertTrue(rlib.exists())
+            self.assertTrue(orphan.exists())
+            self.assertEqual(sorted(p.name for p in removed), sorted(p.name for p in old))
 
-    def test_workspace_crate_sets_are_still_pruned_by_crate(self):
-        old = self.deps / f"libcarto_core-{'a' * 16}.rlib"; old.write_bytes(b"\x00")
-        os.utime(old, (time.time() - 7200,) * 2)
-        new = self.deps / f"libcarto_core-{'b' * 16}.rlib"; new.write_bytes(b"\x00")
-        prune.prune(Path(self.temp.name), keep=1)
-        self.assertFalse(old.exists())
-        self.assertTrue(new.exists())
+    def test_crate_unit_test_binaries_stay_under_the_crate_rule(self):
+        with tempfile.TemporaryDirectory() as temp:
+            deps = Path(temp) / "debug/deps"
+            deps.mkdir(parents=True)
+            binary = deps / f"carto_core-{'a' * 16}"
+            binary.write_bytes(b"\x00")
+            binary.chmod(0o755)
+            self.assertEqual(prune.executable_sets(deps), {})
 
 
 if __name__ == "__main__":
