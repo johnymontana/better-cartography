@@ -2,7 +2,8 @@
 //! `Session::add_page`, `page_list` and `set_page`; `carto page export`
 //! (#840, #848) writes one to PNG, SVG or PDF through `Session::export_page`,
 //! and several into one PDF with `--pages` (#863) through
-//! `Session::export_pages`.
+//! `Session::export_pages`; `--pdfx x4` writes the PDF as PDF/X-4 (#899)
+//! through `Session::export_page_pdfx` and `export_pages_pdfx`.
 //! Lengths are `<number>(mm|in|pt)`, a bare number meaning points; `--json`
 //! prints the engine's JSON exactly (`PageSummary`, as `Engine.page_*` and
 //! the `page.*` rows return it).
@@ -13,7 +14,7 @@ use anyhow::{Context, Result, bail};
 use carto_core::art::{PT_PER_IN, PT_PER_MM, PageSize};
 use carto_session::{
     FontPolicy, JobRequest, PageExportFormat, PageExportOptions, PagePatch, PageSpec, PageSummary,
-    PagesExport, PagesExportOptions, Session, Started, SvgUnit,
+    PagesExport, PagesExportOptions, PdfxReport, PdfxRequest, Session, Started, SvgUnit,
 };
 use clap::{Subcommand, ValueEnum};
 
@@ -90,6 +91,9 @@ pub(crate) enum PageAction {
     /// With `--pages`, several pages go into one PDF, an `export.pages.run`
     /// job, each page its own size: it prints `wrote <path> (<n> pages)`
     /// and a line `page <n> <name> <w>×<h> mm <k> layers` for each page.
+    /// With `--pdfx x4` the PDF is PDF/X-4 (#899) for the output intent
+    /// `--output-intent` names, or the document's working CMYK profile, and
+    /// the line ends `as PDF/X-4 for “<condition>” (<profile>)`.
     /// Nothing is written when it fails.
     Export {
         package: PathBuf,
@@ -114,6 +118,18 @@ pub(crate) enum PageAction {
         /// SVG: the unit of the file's width and height.
         #[arg(long, value_enum, default_value_t = SvgSizeUnit::Mm)]
         svg_unit: SvgSizeUnit,
+        /// PDF: write PDF/X-4 (`x4`, ISO 15930-7:2010) with the output
+        /// intent's ICC profile embedded; a plain PDF by default. Refused,
+        /// writing nothing, without an output intent that is a press's
+        /// ('prtr') CMYK or RGB profile, or when a spot ink or DeviceCMYK
+        /// meets an RGB output intent.
+        #[arg(long, value_enum)]
+        pdfx: Option<PdfxLevel>,
+        /// With `--pdfx x4`: the output intent's profile, `asset:<name>.icc`
+        /// (add it with `carto asset add`); the document's working CMYK
+        /// profile by default.
+        #[arg(long, requires = "pdfx")]
+        output_intent: Option<String>,
         /// PDF: what the text's fonts become (#862): `embed` subsets of
         /// them (the default), `outline` every glyph as a filled path (no
         /// font in the file; a font that forbids embedding exports), or
@@ -132,6 +148,26 @@ pub(crate) enum PageAction {
     /// Attribution blocks (#884): the credits of the sources on the page.
     #[command(subcommand)]
     Attribution(crate::page_attribution::AttributionAction),
+}
+
+/// The PDF/X standard of `page export --pdfx`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum PdfxLevel {
+    /// A plain PDF.
+    None,
+    /// PDF/X-4 (ISO 15930-7:2010).
+    X4,
+}
+
+/// ` as PDF/X-4 for “<condition>” (<profile>)` after a PDF/X export.
+fn pdfx_note(pdfx: Option<&PdfxReport>) -> String {
+    pdfx.map(|p| {
+        format!(
+            " as {} for “{}” ({})",
+            p.version, p.output_condition, p.output_intent
+        )
+    })
+    .unwrap_or_default()
 }
 
 /// `page export --fonts`.
@@ -262,10 +298,11 @@ fn print_pages_export(done: &PagesExport, json: bool) -> Result<()> {
         return Ok(());
     }
     println!(
-        "wrote {} ({} page{})",
+        "wrote {} ({} page{}){}",
         done.file.display(),
         done.pages.len(),
-        if done.pages.len() == 1 { "" } else { "s" }
+        if done.pages.len() == 1 { "" } else { "s" },
+        pdfx_note(done.pdfx.as_ref()),
     );
     for (i, page) in done.pages.iter().enumerate() {
         println!(
@@ -403,12 +440,24 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
             dpi,
             bleed,
             svg_unit,
+            pdfx,
+            output_intent,
             fonts,
             idempotency_key,
             json,
         } => {
             let Some(format) = PageExportFormat::from_path(&out) else {
                 bail!("--out {} must end in .png, .svg or .pdf", out.display());
+            };
+            let pdfx = match pdfx {
+                Some(PdfxLevel::X4) => Some(PdfxRequest {
+                    output_intent,
+                    ..PdfxRequest::x4()
+                }),
+                Some(PdfxLevel::None) | None if output_intent.is_some() => {
+                    bail!("--output-intent is the output intent of a PDF/X export: give --pdfx x4")
+                }
+                Some(PdfxLevel::None) | None => None,
             };
             if format != PageExportFormat::Png && dpi.is_some() {
                 bail!("--dpi applies to a PNG; an SVG or a PDF has its physical size without one");
@@ -431,19 +480,22 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
                     idempotency_key,
                     label: None,
                 };
-                let done = match s
-                    .export_pages(
+                let options = PagesExportOptions {
+                    include_bleed: bleed,
+                    fonts: font_policy(fonts),
+                };
+                let started = match &pdfx {
+                    Some(pdfx) => s.export_pages_pdfx(
                         ids.as_deref(),
                         &out,
-                        &PagesExportOptions {
-                            include_bleed: bleed,
-                            fonts: font_policy(fonts),
-                        },
+                        &options,
+                        pdfx,
                         request,
                         &mut |_| true,
-                    )
-                    .context("exporting the pages")?
-                {
+                    ),
+                    None => s.export_pages(ids.as_deref(), &out, &options, request, &mut |_| true),
+                };
+                let done = match started.context("exporting the pages")? {
                     Started::New(done) => done,
                     Started::Existing(record) => return crate::jobs::existing_export(&record),
                 };
@@ -468,10 +520,11 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
                 idempotency_key,
                 label: None,
             };
-            let done = match s
-                .export_page(&id, &out, &options, request, &mut |_| true)
-                .context("exporting the page")?
-            {
+            let started = match &pdfx {
+                Some(pdfx) => s.export_page_pdfx(&id, &out, &options, pdfx, request, &mut |_| true),
+                None => s.export_page(&id, &out, &options, request, &mut |_| true),
+            };
+            let done = match started.context("exporting the page")? {
                 Started::New(done) => done,
                 Started::Existing(record) => return crate::jobs::existing_export(&record),
             };
@@ -490,7 +543,11 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
                         out.display(),
                         options.dpi
                     ),
-                    _ => println!("wrote {} ({size})", out.display()),
+                    _ => println!(
+                        "wrote {} ({size}){}",
+                        out.display(),
+                        pdfx_note(done.pdfx.as_ref())
+                    ),
                 }
             }
         }

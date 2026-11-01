@@ -101,6 +101,10 @@ impl Writer {
         let mask = alpha.iter().any(|a| *a < 255).then(|| self.alloc());
         let data = deflate(&rgb);
         drop(rgb);
+        // PDF/X (#899): the pixels are sRGB, ICCBased, and not
+        // interpolated.
+        let srgb = self.srgb_stream();
+        let interpolate = interpolate && srgb.is_none();
         let mut xobject = self.pdf.image_xobject(image, &data);
         xobject
             .width(width)
@@ -108,7 +112,10 @@ impl Writer {
             .bits_per_component(8)
             .interpolate(interpolate);
         xobject.filter(Filter::FlateDecode);
-        xobject.color_space().device_rgb();
+        match srgb {
+            Some(stream) => xobject.color_space().icc_based(stream),
+            None => xobject.color_space().device_rgb(),
+        }
         if let Some(mask) = mask {
             xobject.s_mask(mask);
         }
