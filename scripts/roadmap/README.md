@@ -125,6 +125,9 @@ The state probe attributes pull requests to issues only through GitHub's
 (a colour such as `#888` in a code sample once spawned a phantom repair). A finished loop whose
 pull request is still open stays in flight *parked*: it holds no slot, the slice cannot be
 relaunched, and the merge releases it; a pull request closed without merging frees the slice.
+A red run on a pull request that still merges cleanly is treated as a probable timing flake
+first: the scheduler re-runs its failed jobs once (`maxReruns`, default 1) and clears the
+`ci-failed` label; the queue re-labels it if the re-run fails, and only then does a repair run.
 A repair merges main into the pull request branch and pushes normally; it never rebases,
 because the permission classifier refuses force-pushes. It runs for a refused pull request whose loop is not running in this scheduler (a
 finished, external or never-launched loop), for a conflicting one only once it is approved; a
