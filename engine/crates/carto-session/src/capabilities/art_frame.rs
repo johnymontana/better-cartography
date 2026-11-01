@@ -225,7 +225,15 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.set_frame"],
             ffi: &["Engine.art_frame_set"],
             cli: &["art set"],
-            native: &["LayoutWorkspaceModel.setFrame", "LayoutFrameInspector"],
+            native: &[
+                "LayoutWorkspaceModel.setFrame",
+                "LayoutFrameInspector",
+                "LayoutFrameContents",
+                "LayoutWorkspaceModel.commitContentsPan",
+                "LayoutWorkspaceModel.commitContentsZoom",
+                "LayoutWorkspaceModel.panContents",
+                "MapWindowController.editMapContents",
+            ],
         },
     },
 ];

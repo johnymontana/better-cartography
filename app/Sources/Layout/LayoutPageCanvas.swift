@@ -89,17 +89,27 @@ struct LayoutPageCanvas: View {
                     .accessibilityValue(Self.spokenSummary(page, unit: model.unit)
                         + (model.selectedScene.map { ", \($0.spokenItems)" } ?? "")
                         + (model.selection.isEmpty ? "" : "; " + model.selection.spokenSummary(unit: model.unit))
-                        + (model.activeCrop == nil ? "" : "; cropping, drag a crop handle or press Escape to finish"))
+                        + (model.activeCrop == nil ? "" : "; cropping, drag a crop handle or press Escape to finish")
+                        + (model.activeFrameContents.map { LayoutWorkspaceModel.frameContentsSpoken($0.name) } ?? ""))
                     .accessibilityAddTraits(.isImage)
                     .accessibilityAction(named: "Select All Items") { model.selectAll() }
                     .accessibilityAction(named: "Delete Selected Items") { model.deleteSelection() }
                     .accessibilityAction(named: "Place Image") { PlaceImage.choose(into: model) }
+                    // #852: the selected frame's map contents, or back to the frame.
+                    .accessibilityAction(named: "Edit Map Contents") { model.toggleFrameContents() }
                     .onAppear { model.canvasSize = proxy.size; model.pruneSelection() }
                     .onChange(of: proxy.size) { _, size in model.canvasSize = size }
                     .onChange(of: model.document.state.pageGeneration) { _, _ in
-                        model.pruneSelection(); model.refreshCrop()
+                        model.pruneSelection(); model.refreshCrop(); model.refreshFrameContents()
                     }
-                    .onChange(of: page.id) { _, _ in model.cancelDrag(); model.exitCrop(); model.pruneSelection() }
+                    .onChange(of: page.id) { _, _ in
+                        model.cancelDrag(); model.exitCrop(); model.exitFrameContents(); model.pruneSelection()
+                    }
+                    .overlay(alignment: .top) {
+                        if let contents = model.activeFrameContents {
+                            LayoutFrameContentsBadge(contents: contents).padding(.top, 16)
+                        }
+                    }
                     .overlay(alignment: .bottomTrailing) {
                         HStack(spacing: 8) {
                             LayoutZoomControl(model: model, page: page, size: proxy.size)
@@ -232,5 +242,32 @@ struct LayoutZoomControl: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 8).padding(.vertical, 4)
         .cartoFloatingSurface(in: Capsule())
+    }
+}
+
+/// Board 19's contents-mode badge (#852), top centre over the canvas: a
+/// glass capsule tinted with the accent colour, "Editing contents of Main
+/// Map — drag pans the map, Escape returns", and while a drag or pinch runs
+/// the centre and scale it would send (the map itself redraws on release).
+@MainActor
+struct LayoutFrameContentsBadge: View {
+    let contents: LayoutFrameContents
+
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 8) {
+                Image(systemName: "map").accessibilityHidden(true)
+                Text(LayoutWorkspaceModel.frameContentsBadge(contents.name))
+            }
+            .font(.callout)
+            if let readout = contents.readout {
+                Text(readout).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Color.accentColor.opacity(0.18), in: Capsule())
+        .cartoFloatingSurface(in: Capsule())
+        .accessibilityElement(children: .combine)
+        .allowsHitTesting(false)
     }
 }
