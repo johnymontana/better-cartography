@@ -261,6 +261,10 @@ pub(crate) enum ArtAction {
     /// Paragraph and character styles and the text that uses them (#867).
     #[command(subcommand)]
     TextStyle(crate::art_text_style::TextStyleAction),
+    /// Import an SVG file's paths and groups onto a page as one group, one
+    /// undo step, and print what was imported, simplified or left out and
+    /// the external references (never read) (#907).
+    ImportSvg(crate::art_svg::ImportSvg),
 }
 
 #[derive(Subcommand, Debug)]
@@ -589,6 +593,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         ArtAction::Clip { action } => return crate::art_clip::run(action, events),
         ArtAction::Boolean(action) => return crate::art_boolean::run(action, events),
         ArtAction::TextStyle(action) => return crate::art_text_style::run(action, events),
+        ArtAction::ImportSvg(a) => return crate::art_svg::run(a, events),
         ArtAction::Add {
             package,
             kind:

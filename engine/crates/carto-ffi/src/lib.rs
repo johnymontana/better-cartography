@@ -3651,3 +3651,6 @@ mod art_text_style;
 
 // Frame-linked north arrows on pages, as JSON text (#865).
 mod page_north_arrow;
+
+// Editable SVG import with a compatibility report, as JSON text (#907).
+mod art_svg;

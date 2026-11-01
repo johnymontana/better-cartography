@@ -11940,3 +11940,9 @@ pub use color_profile::{
     ColorProfileInfo, ProfileChange, ProfileOperation, ProfileReport, ProfileRequest, ProfileSkip,
     ProfileState, ProfileStatus,
 };
+// Editable SVG import: paths, groups and a compatibility report (#907).
+mod svg_import;
+pub use svg_import::{
+    MAX_SVG_BYTES, PreparedSvg, SvgExternalRef, SvgImportReport, SvgImportResult, SvgImportSpec,
+    SvgReportEntry, SvgStatus,
+};
