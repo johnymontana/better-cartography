@@ -66,6 +66,13 @@ final class DocumentState {
     /// the order they were selected. Pushed to the engine as host context
     /// (`selected_art_ids`); the Layout canvas prunes ids whose node is gone.
     var selectedArtIDs: [String] = []
+    /// The page the Layout workspace shows (#911), as a page id; `nil` while
+    /// another workspace is shown. Pushed as host context (`active_page_id`).
+    var activePageID: String?
+    /// The characters selected in a text node (#911), pushed as
+    /// `selected_text_range`. Stays `nil` until the Layout text tool (#864)
+    /// sets it.
+    var selectedTextRange: HostContextPayload.TextRange?
 
     /// The one selected layer, which the inspectors edit; `nil` when none or
     /// several are selected.

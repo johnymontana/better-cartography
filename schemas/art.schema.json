@@ -109,6 +109,18 @@
     "pages_export": {
       "$ref": "#/$defs/PagesExport"
     },
+    "font_report": {
+      "$ref": "#/$defs/FontReport"
+    },
+    "font_replace_spec": {
+      "$ref": "#/$defs/FontReplaceSpec"
+    },
+    "font_replacement": {
+      "$ref": "#/$defs/FontReplacement"
+    },
+    "text_outlines": {
+      "$ref": "#/$defs/TextOutlines"
+    },
     "document_color": {
       "$ref": "#/$defs/DocumentColor"
     },
@@ -203,6 +215,10 @@
     "frame_overrides",
     "frame_layer_override",
     "pages_export",
+    "font_report",
+    "font_replace_spec",
+    "font_replacement",
+    "text_outlines",
     "document_color",
     "color_profile_info",
     "profile_request",
@@ -4163,6 +4179,398 @@
         "size_pt",
         "size_mm",
         "layers"
+      ]
+    },
+    "FontReport": {
+      "description": "[`Session::font_report`]: every requested font of the document's drawn\ntext, worst first.",
+      "type": "object",
+      "properties": {
+        "fonts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FontUse"
+          }
+        },
+        "truncated_fonts": {
+          "description": "Fonts left out to keep the report within [`MAX_REPORT_BYTES`]:\nthe last ones, those set best.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "text_count": {
+          "description": "How many text nodes were read: the visible, filled artwork text of\nevery page (hidden text draws nothing and needs no font; map\nframes' labels are not listed).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "fonts",
+        "truncated_fonts",
+        "text_count"
+      ]
+    },
+    "FontUse": {
+      "description": "One requested font of the document and how it is set.",
+      "type": "object",
+      "properties": {
+        "requested": {
+          "$ref": "#/$defs/RequestedFont"
+        },
+        "status": {
+          "description": "Its worst case over the texts using it; `substituted` and\n`missing_glyphs` say each on its own.",
+          "$ref": "#/$defs/FontStatus"
+        },
+        "resolved_family": {
+          "description": "The family the text is set in: the requested one, or the system's\nfallback when it is not installed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "substituted": {
+          "type": "boolean"
+        },
+        "resolved": {
+          "description": "The faces glyphs are set in (family and PostScript name), with the\ncharacters each sets: at most [`MAX_REPORT_FACES`].",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FaceUse"
+          }
+        },
+        "truncated_faces": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "objects": {
+          "description": "The text nodes asking for it: at most [`MAX_REPORT_OBJECTS`].",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtId"
+          }
+        },
+        "truncated_objects": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "missing_glyphs": {
+          "description": "Glyphs no installed font has, over every text using it.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "missing_characters": {
+          "description": "Their distinct characters (at most 24).",
+          "type": "string"
+        },
+        "embeddable": {
+          "description": "Whether a PDF can embed every face it is set in.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "requested",
+        "status",
+        "substituted",
+        "resolved",
+        "truncated_faces",
+        "objects",
+        "truncated_objects",
+        "missing_glyphs",
+        "missing_characters",
+        "embeddable"
+      ]
+    },
+    "RequestedFont": {
+      "description": "A font as text asks for it.",
+      "type": "object",
+      "properties": {
+        "family": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "family",
+        "weight",
+        "italic"
+      ]
+    },
+    "FontStatus": {
+      "description": "How a requested font is set, worst first.",
+      "oneOf": [
+        {
+          "description": "The family is not installed: the text is set in another family.",
+          "type": "string",
+          "const": "substituted"
+        },
+        {
+          "description": "Some characters no installed font has; they print as placeholders.",
+          "type": "string",
+          "const": "missing_glyphs"
+        },
+        {
+          "description": "The family is installed; characters it lacks are set in another\ninstalled face (not a substitution).",
+          "type": "string",
+          "const": "fallback"
+        },
+        {
+          "description": "Every glyph is in the requested family.",
+          "type": "string",
+          "const": "ok"
+        }
+      ]
+    },
+    "FaceUse": {
+      "description": "One face a text's glyphs are set in.",
+      "type": "object",
+      "properties": {
+        "family": {
+          "description": "The face's family name, as the system names it.",
+          "type": "string"
+        },
+        "postscript_name": {
+          "description": "Its PostScript name (the face within the family); empty when it has\nnone.",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/FaceRole"
+        },
+        "embeddable": {
+          "$ref": "#/$defs/Embeddability"
+        },
+        "glyphs": {
+          "description": "How many glyphs are set in it.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "characters": {
+          "description": "The distinct characters it sets, in order of first use, at most\n[`MAX_SAMPLE_CHARS`], whitespace left out.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "family",
+        "postscript_name",
+        "role",
+        "embeddable",
+        "glyphs",
+        "characters"
+      ]
+    },
+    "FaceRole": {
+      "description": "What a face does for a text (see the module documentation).",
+      "oneOf": [
+        {
+          "description": "The requested family, installed.",
+          "type": "string",
+          "const": "requested"
+        },
+        {
+          "description": "The face set instead of a requested family that is not installed.",
+          "type": "string",
+          "const": "substitute"
+        },
+        {
+          "description": "A face characters the main face lacks are drawn from.",
+          "type": "string",
+          "const": "fallback"
+        },
+        {
+          "description": "The system's last-resort face: characters no installed face has,\ndrawn as placeholders.",
+          "type": "string",
+          "const": "last_resort"
+        }
+      ]
+    },
+    "Embeddability": {
+      "description": "Whether a PDF can embed a face (#857's test, `pdf::text::classify`).",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "embeddable"
+          ]
+        },
+        {
+          "description": "Its licence (OS/2 `fsType`) forbids embedding: export with the\nfonts outlined, or outline the text.",
+          "type": "string",
+          "const": "restricted"
+        },
+        {
+          "description": "Its glyphs are colour images (emoji) or it has no outlines.",
+          "type": "string",
+          "const": "no_outlines"
+        }
+      ]
+    },
+    "FontReplaceSpec": {
+      "description": "`art.text.set_family`'s request: replace one family with another.",
+      "type": "object",
+      "properties": {
+        "from_family": {
+          "description": "The family to replace, compared ignoring ASCII case and surrounding\nwhitespace.",
+          "type": "string"
+        },
+        "to_family": {
+          "description": "The family to set instead, as the system names it.",
+          "type": "string"
+        },
+        "page_id": {
+          "description": "Only the texts of this page (an id); every page when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "preview": {
+          "description": "Report what would change without changing anything.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from_family",
+        "to_family"
+      ]
+    },
+    "FontReplacement": {
+      "description": "What [`Session::replace_font`] changed, or with `preview` would change.",
+      "type": "object",
+      "properties": {
+        "preview": {
+          "type": "boolean"
+        },
+        "committed": {
+          "description": "Whether the change was committed (one undo step); never with\n`preview`, nor when no text changes.",
+          "type": "boolean"
+        },
+        "from_family": {
+          "type": "string"
+        },
+        "to_family": {
+          "type": "string"
+        },
+        "texts": {
+          "description": "At most [`MAX_REPLACEMENT_TEXTS`].",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReplacedText"
+          }
+        },
+        "truncated_texts": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "locked": {
+          "description": "Texts in the family that are locked and left as they are: at most\n[`MAX_REPLACEMENT_TEXTS`].",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtId"
+          }
+        },
+        "truncated_locked": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "preview",
+        "committed",
+        "from_family",
+        "to_family",
+        "texts",
+        "truncated_texts",
+        "locked",
+        "truncated_locked"
+      ]
+    },
+    "ReplacedText": {
+      "description": "One text a font replacement changes (or would change).",
+      "type": "object",
+      "properties": {
+        "art_id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "resolved_family": {
+          "description": "The family it is set in after the replacement.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "substituted": {
+          "description": "Whether the new family is substituted (not installed).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "art_id",
+        "name",
+        "substituted"
+      ]
+    },
+    "TextOutlines": {
+      "description": "[`Session::outline_text`]'s result.",
+      "type": "object",
+      "properties": {
+        "outlined": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutlinedText"
+          }
+        }
+      },
+      "required": [
+        "outlined"
+      ]
+    },
+    "OutlinedText": {
+      "description": "One text [`Session::outline_text`] outlined.",
+      "type": "object",
+      "properties": {
+        "text_id": {
+          "description": "The text, now hidden.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "outline_id": {
+          "description": "The compound path directly above it.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "subpath_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "node_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "text_id",
+        "outline_id",
+        "subpath_count",
+        "node_count"
       ]
     },
     "DocumentColor": {

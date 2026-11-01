@@ -55,10 +55,13 @@ mod catalog_proposal;
 mod changeset;
 mod color;
 mod color_profile;
+// Every page/art row reachable from the context's selection (#911).
 #[cfg(test)]
 mod color_profile_tests;
 #[cfg(test)]
 mod color_tests;
+#[cfg(test)]
+mod context_page_tests;
 mod data;
 mod document;
 mod elevation;
@@ -66,6 +69,9 @@ mod eval;
 mod feature_override;
 #[cfg(test)]
 mod feature_override_tests;
+mod fonts;
+#[cfg(test)]
+mod fonts_tests;
 mod host;
 mod jobs;
 mod label;
@@ -141,6 +147,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_group::HANDLERS,
     art_frame_override::HANDLERS,
     art_clip::HANDLERS,
+    fonts::HANDLERS,
     art_boolean::HANDLERS,
     art_offset::HANDLERS,
     color_profile::HANDLERS,

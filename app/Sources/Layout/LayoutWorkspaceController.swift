@@ -34,10 +34,14 @@ final class LayoutWorkspaceController {
         for controller in [pages, center, inspector] { controller.view.setAccessibilityElement(false) }
     }
 
-    /// The workspace is being shown.
-    func activate() { model.clearError() }
+    /// The workspace is being shown: its page becomes the active page the
+    /// assistant's context names (#911).
+    func activate() {
+        model.clearError()
+        model.isShown = true
+    }
 
     /// Leaving the workspace: nothing to stop; the page state is the
-    /// engine's.
-    func deactivate() {}
+    /// engine's. No page is active elsewhere (#911).
+    func deactivate() { model.isShown = false }
 }
