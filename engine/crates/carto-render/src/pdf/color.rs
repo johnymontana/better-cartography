@@ -48,7 +48,7 @@ use carto_core::style::Color;
 use pdf_writer::writers::ExponentialFunction;
 use pdf_writer::{Content, Filter, Finish, Name, Ref};
 
-use super::{GsKey, Res, Writer, drawn, set_rgb};
+use super::{GsKey, Res, Writer, drawn};
 
 /// ICC profiles by the reference a tagged CMYK value names
 /// (`asset:<name>.icc`): what [`write_pdf_document_with`](super::write_pdf_document_with)
@@ -219,9 +219,9 @@ pub(super) fn first_blend(g: &Group) -> Option<BlendMode> {
 
 /// What is around a drawn paint.
 #[derive(Debug, Clone, Copy, Default)]
-struct Around<'a> {
+pub(super) struct Around<'a> {
     /// The innermost named group: the artwork.
-    artwork: Option<&'a str>,
+    pub(super) artwork: Option<&'a str>,
     /// The outermost blend mode other than normal.
     blend: Option<BlendMode>,
     /// A blend mode other than normal in a form XObject around the paint,
@@ -232,7 +232,7 @@ struct Around<'a> {
 
 /// Every paint drawn in `g` (fills, drawn strokes and text) with what is
 /// around it, as the writer draws them: nothing in an empty clip.
-fn each_drawn_paint<'a>(
+pub(super) fn each_drawn_paint<'a>(
     g: &'a Group,
     around: Around<'a>,
     f: &mut impl FnMut(Around<'a>, &'a Paint),
@@ -401,7 +401,7 @@ impl Writer {
         res: &mut Res,
     ) {
         match p.tagged.as_deref() {
-            None | Some(ColorValue::Rgb { .. }) => set_rgb(content, p.color, fill),
+            None | Some(ColorValue::Rgb { .. }) => self.set_srgb(p.color, fill, content, res),
             Some(ColorValue::Cmyk {
                 c,
                 m,
@@ -519,6 +519,8 @@ impl Writer {
             }
         };
         let cmyk = matches!(alternate, ColorValue::Cmyk { .. });
+        // An RGB alternate is sRGB: ICCBased in a PDF/X file (#899).
+        let srgb = if cmyk { None } else { self.srgb_stream() };
         let r = self.alloc();
         let mut sep = self.pdf.color_space(r).separation(Name(name.as_bytes()));
         match (icc, cmyk) {
@@ -526,7 +528,10 @@ impl Writer {
                 sep.alternate_color_space_ref(icc);
             }
             (None, true) => sep.alternate_color_space().device_cmyk(),
-            (None, false) => sep.alternate_color_space().device_rgb(),
+            (None, false) => match srgb {
+                Some(stream) => sep.alternate_color_space().icc_based(stream),
+                None => sep.alternate_color_space().device_rgb(),
+            },
         }
         let c0 = if cmyk { 0.0 } else { 1.0 };
         tint(&mut sep.tint_exponential(), c0, &c1);
@@ -536,7 +541,13 @@ impl Writer {
 }
 
 /// Select `space` (a resource of the stream) and set `components` in it.
-fn set_in(content: &mut Content, res: &mut Res, space: Ref, fill: bool, components: &[f32]) {
+pub(super) fn set_in(
+    content: &mut Content,
+    res: &mut Res,
+    space: Ref,
+    fill: bool,
+    components: &[f32],
+) {
     let name = res.color_space(space);
     if fill {
         content.set_fill_color_space(Name(name.as_bytes()));

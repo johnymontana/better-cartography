@@ -63,7 +63,7 @@ offscreen = ["dep:objc2", "dep:objc2-metal"]
 # The `catalog` feature is the #335 loopback fault server the tile loader's
 # delayed-response tests use (#272); see carto-data's dev-dependency for why
 # the feature matters under `cargo test --workspace`.
-carto-testkit = { workspace = true, features = ["catalog"] }
+carto-testkit = { workspace = true, features = ["catalog", "pdfx"] }
 # Reads exported JPEGs and TIFFs back in tests; carto-data's revision.
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
 criterion ={ version = "0.5", default-features = false, features = ["cargo_bench_support"] }

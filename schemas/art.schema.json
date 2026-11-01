@@ -2907,6 +2907,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "pdfx": {
+          "description": "A PDF/X export only (#899): the standard and output intent it was\nwritten to.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PdfxReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2927,6 +2938,51 @@
         "png",
         "svg",
         "pdf"
+      ]
+    },
+    "PdfxReport": {
+      "description": "What a PDF/X export was written to, in its result.",
+      "type": "object",
+      "properties": {
+        "standard": {
+          "$ref": "#/$defs/PdfxStandard"
+        },
+        "version": {
+          "description": "`PDF/X-4`: the file's `GTS_PDFXVersion`.",
+          "type": "string"
+        },
+        "output_intent": {
+          "description": "The output intent's profile reference (`asset:press.icc`).",
+          "type": "string"
+        },
+        "output_condition": {
+          "description": "Its `/OutputConditionIdentifier`: the profile's description, or its\nasset name without one.",
+          "type": "string"
+        },
+        "components": {
+          "description": "4 for a CMYK output intent, 3 for an RGB one.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "standard",
+        "version",
+        "output_intent",
+        "output_condition",
+        "components"
+      ]
+    },
+    "PdfxStandard": {
+      "description": "The PDF/X standard a PDF is written to.",
+      "oneOf": [
+        {
+          "description": "ISO 15930-7:2010 PDF/X-4, the output profile embedded.",
+          "type": "string",
+          "const": "x4"
+        }
       ]
     },
     "PageScene": {
@@ -4114,6 +4170,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "pdfx": {
+          "description": "A PDF/X export only (#899): the standard and output intent it was\nwritten to.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PdfxReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

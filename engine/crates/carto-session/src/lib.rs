@@ -11902,6 +11902,9 @@ pub use page_export::{
 pub use page_export::{
     ExportedPage, PAGE_TERRAIN_DPI, PagesExport, PagesExportJob, PagesExportOptions,
 };
+// PDF/X-4 export options (#899).
+mod export_presets;
+pub use export_presets::{PdfxReport, PdfxRequest, PdfxStandard};
 // The Layout canvas draws a page's display list (#843).
 mod page_canvas;
 pub use page_canvas::{MAX_PAGE_CANVAS_ZOOM, PageScene};
