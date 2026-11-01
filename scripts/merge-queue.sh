@@ -43,14 +43,31 @@ prs=$(gh pr list --repo "$REPO" --label approved --state open --limit 50 \
 # about a day if it never leaves the queue), the pull request is labelled ci-failed and
 # holds nothing. A run that passed but lacks a required job does not hold either: it may
 # never resolve on its own. Pull requests that need no CI wait like the others.
+# The same for the oldest approved pull request while it is labelled ci-failed: it is being
+# repaired (merged with main), and a newer merge in the meantime would conflict it again,
+# which is how #948 was repaired five times. The window is REPAIR_WINDOW_MIN minutes from the
+# moment this queue first saw the label; after that newer pull requests may pass it.
+REPAIR_WINDOW_MIN=${REPAIR_WINDOW_MIN:-90}
+HELD=$ROOT/.claude/merge-queue-held
+mkdir -p "$HELD"
 hold=
 for pr in $prs; do
   view=$(gh pr view "$pr" --repo "$REPO" \
     --json number,isDraft,mergeable,headRefOid,labels,files,title)
   if [ "$(jq -r .isDraft <<<"$view")" = true ]; then say "#$pr: draft; skipped"; continue; fi
   if jq -e '.labels[] | select(.name == "ci-failed")' <<<"$view" >/dev/null; then
-    say "#$pr: labelled ci-failed; skipped until the label is removed"; continue
+    stamp=$HELD/$pr
+    [ -f "$stamp" ] || date +%s > "$stamp"
+    age=$(( ($(date +%s) - $(cat "$stamp")) / 60 ))
+    if [ -z "$hold" ] && [ "$age" -lt "$REPAIR_WINDOW_MIN" ]; then
+      hold=$pr
+      say "#$pr: labelled ci-failed; skipped until the label is removed (newer pull requests wait for its repair, $((REPAIR_WINDOW_MIN - age)) min left)"
+    else
+      say "#$pr: labelled ci-failed; skipped until the label is removed"
+    fi
+    continue
   fi
+  rm -f "$HELD/$pr"
   head=$(jq -r .headRefOid <<<"$view")
   case "$(jq -r .mergeable <<<"$view")" in
     CONFLICTING)
@@ -112,7 +129,7 @@ for pr in $prs; do
     why="CI passed on $head ($(echo "$passed" | paste -sd, -))"
   fi
 
-  if [ -n "$hold" ]; then say "#$pr: green, but waits for the older #$hold whose CI result is not in yet; next pass"; continue; fi
+  if [ -n "$hold" ]; then say "#$pr: green, but waits for the older #$hold (CI result not in yet, or being repaired); next pass"; continue; fi
   say "#$pr: merging ($why)"
   branch=$(gh pr view "$pr" --repo "$REPO" --json headRefName --jq .headRefName)
   if act gh pr merge "$pr" --repo "$REPO" --merge --delete-branch --match-head-commit "$head"; then
