@@ -434,6 +434,8 @@ helpers (fake primitives, per-row conformance tests that a row must list before 
   names the frame, the bars and the two choices, which the row's optional `linked`
   argument takes (`"remove"`, or `{"retarget": "<frame id>"}` for another map frame on the
   bars' page), in the same one undo step.
+  Since #865 (2026-10-31) a north arrow is linked the same way and its frame's removal
+  takes the same `linked` choice.
   A missing or unknown field's path is `/<field>`. The example's message is jsonschema's:
   `"1.5 is greater than the maximum of 1"`.
 - A twelfth outcome `{"outcome": "failed", "message": "…"}` reports an engine error that

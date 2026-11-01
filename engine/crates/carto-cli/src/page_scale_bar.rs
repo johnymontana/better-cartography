@@ -68,7 +68,8 @@ pub(crate) struct AddScaleBar {
 /// `--font-size`, `--weight` and `--italic`/`--upright`.
 #[derive(Args, Debug, Default)]
 pub(crate) struct SetScaleBar {
-    /// Another map frame on the scale bar's page to measure.
+    /// Another map frame on the scale bar's (or north arrow's, #865) page to
+    /// link to.
     #[arg(long = "frame")]
     pub linked_frame: Option<String>,
     /// A scale bar's units: `metric` or `imperial`.
@@ -91,14 +92,16 @@ pub(crate) struct SetScaleBar {
     pub no_note: bool,
 }
 
-/// `carto art remove`'s choice for scale bars linked to a removed frame.
+/// `carto art remove`'s choice for scale bars (#853) and north arrows
+/// (#865) linked to a removed frame.
 #[derive(Args, Debug, Default)]
 pub(crate) struct RemoveLinked {
-    /// Remove the scale bars linked to a removed map frame too.
+    /// Remove the scale bars and north arrows linked to a removed map frame
+    /// too.
     #[arg(long, conflicts_with = "retarget")]
     pub remove_linked: bool,
-    /// Link the scale bars of a removed map frame to this map frame on
-    /// their page.
+    /// Link the scale bars and north arrows of a removed map frame to this
+    /// map frame on their page.
     #[arg(long)]
     pub retarget: Option<String>,
 }
@@ -121,8 +124,8 @@ pub(crate) fn linked_hint(e: SessionError) -> anyhow::Error {
         if problems.iter().any(|p| p.code == "linked"));
     if linked {
         anyhow::Error::new(e).context(
-            "give --remove-linked to remove the linked scale bars too, or --retarget <frame id> to \
-             link them to another map frame on their page",
+            "give --remove-linked to remove the linked scale bars and north arrows too, or \
+             --retarget <frame id> to link them to another map frame on their page",
         )
     } else {
         anyhow::Error::new(e)

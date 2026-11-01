@@ -37,11 +37,13 @@ mod changeset;
 mod color;
 mod color_profile;
 mod eval;
+mod feature;
 mod fonts;
 mod jobs;
 mod label_tidy;
 mod page;
 mod page_attribution;
+mod page_north_arrow;
 mod page_scale_bar;
 mod proposal;
 mod terrain;
@@ -347,6 +349,13 @@ enum Command {
     Color {
         #[command(subcommand)]
         action: color::ColorAction,
+    },
+    /// Per-feature overrides (#876): `carto feature override
+    /// set|get|remove|list`, one feature recoloured, hidden or its symbol
+    /// moved, layer-wide or in one map frame, its geometry unchanged.
+    Feature {
+        #[command(subcommand)]
+        action: feature::FeatureAction,
     },
     /// Fonts (#862): `carto fonts report` (what a package's text asks for
     /// and is set in: substituted families, fallback runs, missing glyphs)
@@ -2344,6 +2353,7 @@ fn main() -> Result<()> {
         Command::Page { action } => page::run(action, events)?,
         Command::Art { action } => art::run(action, events)?,
         Command::Color { action } => color::run(action, events)?,
+        Command::Feature { action } => feature::run(action, events)?,
         Command::Fonts { action } => fonts::run(action, events)?,
     }
     Ok(())
