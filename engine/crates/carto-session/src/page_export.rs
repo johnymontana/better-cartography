@@ -31,6 +31,13 @@
 //! the same terrain image. Several pages go into one PDF through
 //! [`Session::prepare_pages_export`] ([`pages`]), an `export.pages.run`
 //! job.
+//!
+//! A PDF can be PDF/X-4 (#899, ADR 0016):
+//! [`Session::prepare_page_export_pdfx`] and
+//! [`Session::prepare_pages_export_pdfx`] resolve a [`PdfxRequest`]
+//! (`crate::export_presets`) before compiling, refuse what its output
+//! intent cannot carry once the pages are compiled, and write through
+//! `carto_render::pdf::write_pdfx_document`; all before any job or file.
 
 use std::path::{Path, PathBuf};
 
@@ -42,6 +49,7 @@ use carto_render::svg::write_svg_page;
 use carto_render::{PngWriter, SvgOptions, SvgUnit, render_tiled};
 use serde::Serialize;
 
+use crate::export_presets::{self, PdfxReport, PdfxRequest, ResolvedPdfx};
 use crate::{
     ExportProgress, JobHandle, JobRegistry, JobRequest, JobSpec, JobTicket, Session, SessionError,
     Started, ValidationProblem, map_export, publication,
@@ -138,6 +146,10 @@ pub struct PageExport {
     /// whose font is not installed, set in the fallback face (#845). Empty
     /// when everything was drawn as asked.
     pub warnings: Vec<String>,
+    /// A PDF/X export only (#899): the standard and output intent it was
+    /// written to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdfx: Option<PdfxReport>,
 }
 
 /// A page export ready to run: the page compiled into a display list, and
@@ -161,6 +173,8 @@ pub struct PageExportJob {
     pdf_layers: carto_render::pdf::PdfPageLayers,
     /// PDF only: the ICC profiles the page's CMYK is read in (#868).
     pdf_profiles: carto_render::pdf::IccProfiles,
+    /// PDF/X only (#899): the resolved output intent.
+    pdfx: Option<ResolvedPdfx>,
 }
 
 fn refuse(path: &str, message: impl Into<String>) -> SessionError {
@@ -210,6 +224,30 @@ impl Session {
         page_id: &str,
         options: &PageExportOptions,
     ) -> Result<PageExportJob, SessionError> {
+        self.prepare_page_export_with(page_id, options, None)
+    }
+
+    /// [`prepare_page_export`](Self::prepare_page_export) as a PDF/X file
+    /// (#899): `pdfx` resolved before the page is compiled, and refused at
+    /// `/pdfx` (see `export_presets`) for a format other than PDF, an
+    /// output intent that does not resolve to a 'prtr' CMYK or RGB profile
+    /// (code `pdfx_output_intent`), or a page whose paint the output intent
+    /// cannot carry (code `pdfx_incompatible`).
+    pub fn prepare_page_export_pdfx(
+        &self,
+        page_id: &str,
+        options: &PageExportOptions,
+        pdfx: &PdfxRequest,
+    ) -> Result<PageExportJob, SessionError> {
+        self.prepare_page_export_with(page_id, options, Some(pdfx))
+    }
+
+    fn prepare_page_export_with(
+        &self,
+        page_id: &str,
+        options: &PageExportOptions,
+        pdfx: Option<&PdfxRequest>,
+    ) -> Result<PageExportJob, SessionError> {
         let id = self.existing_page(page_id)?;
         let page = self.project.page(id).expect("checked above");
         let size_pt = output_size(page, options.include_bleed);
@@ -224,6 +262,13 @@ impl Session {
             PageExportFormat::Svg => None,
             PageExportFormat::Pdf => None,
         };
+        let pdfx = match pdfx {
+            Some(_) if options.format != PageExportFormat::Pdf => {
+                return Err(export_presets::not_pdf(options.format.name()));
+            }
+            Some(request) => Some(self.resolve_pdfx(request)?),
+            None => None,
+        };
         let dl = self.compile_page_for_export(id, options.include_bleed)?;
         let mut pdf_layers = carto_render::pdf::PdfPageLayers::default();
         let mut pdf_profiles = carto_render::pdf::IccProfiles::default();
@@ -232,6 +277,9 @@ impl Session {
             pdf::refuse_unsupported(&dl)?;
             pdf_layers = pdf::page_layers(page);
             pdf_profiles = carto_render::pdf::IccProfiles::of_lists([&dl], &self.assets);
+            if let Some(pdfx) = &pdfx {
+                export_presets::refuse_incompatible(&dl, &pdf_profiles, pdfx)?;
+            }
             // A knocked-out overprint, and a spot ink shown with two
             // alternates, are never silent (#868).
             warnings.extend(carto_render::pdf::overprint_warnings(&dl));
@@ -249,6 +297,7 @@ impl Session {
             pixels,
             pdf_layers,
             pdf_profiles,
+            pdfx,
         })
     }
 
@@ -302,6 +351,25 @@ impl Session {
             return Ok(Started::Existing(record));
         }
         self.prepare_page_export(page_id, options)?
+            .run_registered(&self.jobs, request, path, progress)
+    }
+
+    /// [`export_page`](Self::export_page) as a PDF/X file (#899): what
+    /// [`prepare_page_export_pdfx`](Self::prepare_page_export_pdfx) refuses
+    /// is refused before any job or file.
+    pub fn export_page_pdfx(
+        &self,
+        page_id: &str,
+        path: &Path,
+        options: &PageExportOptions,
+        pdfx: &PdfxRequest,
+        request: JobRequest,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<Started<PageExport>, SessionError> {
+        if let Some(record) = self.existing_job(&request) {
+            return Ok(Started::Existing(record));
+        }
+        self.prepare_page_export_pdfx(page_id, options, pdfx)?
             .run_registered(&self.jobs, request, path, progress)
     }
 }
@@ -377,6 +445,7 @@ impl PageExportJob {
             width_px: self.pixels.map(|p| p.0),
             height_px: self.pixels.map(|p| p.1),
             warnings: self.dl.warnings.clone(),
+            pdfx: self.pdfx.as_ref().map(|p| p.report.clone()),
         }
     }
 
@@ -534,6 +603,8 @@ mod pages;
 #[cfg(test)]
 mod pages_tests;
 mod pdf;
+#[cfg(test)]
+mod pdfx_tests;
 mod terrain;
 #[cfg(test)]
 mod tests;

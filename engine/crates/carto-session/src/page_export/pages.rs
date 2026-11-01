@@ -10,7 +10,9 @@
 //! groups named `"<frame> / <layer>"` (`carto_render::pdf::ocg`). It runs
 //! as an `export.pages.run` job and publishes through the staged export a
 //! page export uses: Cancel or a failure leaves no file and an existing
-//! one untouched.
+//! one untouched. [`Session::prepare_pages_export_pdfx`] writes the PDF as
+//! PDF/X-4 (#899), refusing what its output intent cannot carry on any
+//! page before any job or file, naming the page.
 
 use std::path::{Path, PathBuf};
 
@@ -21,6 +23,7 @@ use carto_render::pdf::{PdfPage, PdfPageLayers, optional_content_names};
 use serde::Serialize;
 
 use super::{PageExportFormat, pdf, refuse, run_export_job};
+use crate::export_presets::{self, PdfxReport, PdfxRequest, ResolvedPdfx};
 use crate::{
     ExportProgress, JobRegistry, JobRequest, JobSpec, Session, SessionError, Started,
     ValidationProblem, publication,
@@ -61,6 +64,10 @@ pub struct PagesExport {
     pub pages: Vec<ExportedPage>,
     /// What was drawn other than as asked, each naming its page.
     pub warnings: Vec<String>,
+    /// A PDF/X export only (#899): the standard and output intent it was
+    /// written to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdfx: Option<PdfxReport>,
 }
 
 /// One compiled page of a [`PagesExportJob`].
@@ -84,6 +91,8 @@ pub struct PagesExportJob {
     warnings: Vec<String>,
     /// The ICC profiles the pages' CMYK is read in (#868).
     profiles: carto_render::pdf::IccProfiles,
+    /// PDF/X only (#899): the resolved output intent.
+    pdfx: Option<ResolvedPdfx>,
 }
 
 /// `problem` about the `n`-th page (1-based), `name`: its message names
@@ -117,6 +126,29 @@ impl Session {
         page_ids: Option<&[String]>,
         options: &PagesExportOptions,
     ) -> Result<PagesExportJob, SessionError> {
+        self.prepare_pages_export_with(page_ids, options, None)
+    }
+
+    /// [`prepare_pages_export`](Self::prepare_pages_export) as a PDF/X
+    /// file (#899): `pdfx` resolved before the pages are compiled, then
+    /// what its output intent cannot carry refused on each page, naming it
+    /// (codes `pdfx_output_intent` and `pdfx_incompatible` at `/pdfx`, as
+    /// [`Session::prepare_page_export_pdfx`] refuses them).
+    pub fn prepare_pages_export_pdfx(
+        &self,
+        page_ids: Option<&[String]>,
+        options: &PagesExportOptions,
+        pdfx: &PdfxRequest,
+    ) -> Result<PagesExportJob, SessionError> {
+        self.prepare_pages_export_with(page_ids, options, Some(pdfx))
+    }
+
+    fn prepare_pages_export_with(
+        &self,
+        page_ids: Option<&[String]>,
+        options: &PagesExportOptions,
+        pdfx: Option<&PdfxRequest>,
+    ) -> Result<PagesExportJob, SessionError> {
         let ids: Vec<PageId> = match page_ids {
             None => self.project.pages.iter().map(|p| p.id).collect(),
             Some(ids) => ids
@@ -141,6 +173,7 @@ impl Session {
                 ));
             }
         }
+        let pdfx = pdfx.map(|r| self.resolve_pdfx(r)).transpose()?;
         let mut pages = Vec::with_capacity(ids.len());
         let mut warnings = Vec::new();
         for (i, id) in ids.iter().enumerate() {
@@ -178,6 +211,12 @@ impl Session {
         self.last_warnings.replace(warnings.clone());
         let profiles =
             carto_render::pdf::IccProfiles::of_lists(pages.iter().map(|p| &p.dl), &self.assets);
+        if let Some(pdfx) = &pdfx {
+            for (i, page) in pages.iter().enumerate() {
+                export_presets::refuse_incompatible(&page.dl, &profiles, pdfx)
+                    .map_err(|e| on_page(i + 1, &page.summary.name, e))?;
+            }
+        }
         Ok(PagesExportJob {
             agent: self.agent_export_binding(),
             pages,
@@ -185,6 +224,7 @@ impl Session {
             title: (!self.project.name.is_empty()).then(|| self.project.name.clone()),
             include_bleed: options.include_bleed,
             warnings,
+            pdfx,
         })
     }
 
@@ -204,6 +244,25 @@ impl Session {
             return Ok(Started::Existing(record));
         }
         self.prepare_pages_export(page_ids, options)?
+            .run_registered(&self.jobs, request, path, progress)
+    }
+
+    /// [`export_pages`](Self::export_pages) as a PDF/X file (#899): what
+    /// [`prepare_pages_export_pdfx`](Self::prepare_pages_export_pdfx)
+    /// refuses is refused before any job or file.
+    pub fn export_pages_pdfx(
+        &self,
+        page_ids: Option<&[String]>,
+        path: &Path,
+        options: &PagesExportOptions,
+        pdfx: &PdfxRequest,
+        request: JobRequest,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<Started<PagesExport>, SessionError> {
+        if let Some(record) = self.existing_job(&request) {
+            return Ok(Started::Existing(record));
+        }
+        self.prepare_pages_export_pdfx(page_ids, options, pdfx)?
             .run_registered(&self.jobs, request, path, progress)
     }
 }
@@ -235,7 +294,14 @@ impl PagesExportJob {
                 let pages: Vec<_> = (self.pages.iter())
                     .map(|p| (&p.dl, p.pdf, p.layers.clone()))
                     .collect();
-                pdf::write_pdf_file(file, &pages, self.title.clone(), &self.profiles, step)
+                pdf::write_pdf_file(
+                    file,
+                    &pages,
+                    self.title.clone(),
+                    &self.profiles,
+                    self.pdfx.as_ref().map(|p| &p.profile),
+                    step,
+                )
             },
             &|handle| PagesExport {
                 job_id: handle.id().as_str().to_owned(),
@@ -244,6 +310,7 @@ impl PagesExportJob {
                 include_bleed: self.include_bleed,
                 pages: self.pages.iter().map(|p| p.summary.clone()).collect(),
                 warnings: self.warnings.clone(),
+                pdfx: self.pdfx.as_ref().map(|p| p.report.clone()),
             },
         )
     }
