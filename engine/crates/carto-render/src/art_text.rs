@@ -414,6 +414,13 @@ pub fn text_items_on_page(node: &ArtNode, items: &[ArtNode]) -> Vec<TextItem> {
     one.into_iter().chain(pieces).collect()
 }
 
+/// The display-list text item `node` draws among the page's `items`, in
+/// its own space, in black whatever its fill: what the font report and
+/// outlining (#862) read. `None` for another kind or when nothing is drawn.
+pub(crate) fn drawn_text(node: &ArtNode, items: &[ArtNode]) -> Option<TextItem> {
+    drawn_item(node, items, Color::BLACK)?.item
+}
+
 /// The layout of `node` among the page's `items` (a path text's path is
 /// one of them) when it is text or an attribution block with something to
 /// say; `None` for another kind.

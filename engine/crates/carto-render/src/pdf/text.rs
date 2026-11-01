@@ -30,6 +30,9 @@
 //!   bitmap only) or whose glyphs are colour images is refused, naming its
 //!   family ([`FontRefusal`]); a face that forbids subsetting is embedded
 //!   whole.
+//! - Under `FontPolicy::OutlineAll` (#862) the glyphs are not text: their
+//!   outlines ([`crate::text::run_outlines`]) are filled in the text's
+//!   colour, and no font is written.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -65,13 +68,15 @@ pub struct FontRefusal {
 
 impl FontRefusal {
     /// "the font “Ayuthaya” cannot be embedded in a PDF: its licence does
-    /// not permit embedding; outlining arrives with #862". Outlining does
-    /// not draw colour glyphs, and no slice plans them yet, so a colour
-    /// face's message asks for other text or another font instead.
+    /// not permit embedding; export with --fonts outline or outline the
+    /// text (art.text_outline.add)". Outlining does not draw colour
+    /// glyphs, and no slice plans them yet, so a colour face's message
+    /// asks for other text or another font instead.
     pub fn message(&self) -> String {
         let why = match self.reason {
             FontRefusalReason::Restricted => {
-                "its licence does not permit embedding; outlining arrives with #862"
+                "its licence does not permit embedding; export with --fonts outline or outline \
+                 the text (art.text_outline.add)"
             }
             FontRefusalReason::NoOutlines => {
                 "its glyphs are colour images, not outlines, which PDF export does not \
@@ -148,9 +153,18 @@ fn classify(typeface: &Typeface) -> Result<(Program, bool), FontRefusalReason> {
     Ok((program, subset))
 }
 
+/// Whether a PDF can embed `typeface`, or why not: the font report's
+/// test (#862), the same one the writer refuses by.
+pub(crate) fn embeddability(typeface: &Typeface) -> Result<(), FontRefusalReason> {
+    classify(typeface).map(|_| ())
+}
+
 /// The first face, depth first, that text in `g` is set in and the PDF
-/// cannot embed.
-pub(super) fn font_refusal(g: &Group) -> Option<FontRefusal> {
+/// cannot embed for a reason `refused` admits.
+pub(super) fn font_refusal(
+    g: &Group,
+    refused: &dyn Fn(FontRefusalReason) -> bool,
+) -> Option<FontRefusal> {
     let mut seen = HashSet::new();
     let mut stack = vec![g];
     while let Some(group) = stack.pop() {
@@ -165,12 +179,64 @@ pub(super) fn font_refusal(g: &Group) -> Option<FontRefusal> {
                         if !seen.insert(typeface.unique_id()) {
                             continue;
                         }
-                        if let Err(reason) = classify(&typeface) {
+                        if let Err(reason) = classify(&typeface)
+                            && refused(reason)
+                        {
                             return Some(FontRefusal {
                                 family: typeface.family_name(),
                                 reason,
                             });
                         }
+                    }
+                }
+                Item::Path(_) | Item::Image(_) => {}
+            }
+        }
+        stack.extend(children.into_iter().rev());
+    }
+    None
+}
+
+/// The first text, depth first, that is not set as asked: a substituted
+/// family or a character no installed font has (`FontPolicy::Refuse`,
+/// #862). Text in a map frame's `"map"` group (its labels) says so, with
+/// the frame's name and the labelled layer's id, since its font is the
+/// layer's label style ([`crate::font_report::MapText`]).
+pub(super) fn font_issue(g: &Group) -> Option<crate::font_report::FontIssue> {
+    use crate::font_report::{FontIssue, MapText};
+    let mut stack: Vec<(&Group, Option<MapText>)> = vec![(g, None)];
+    while let Some((group, map)) = stack.pop() {
+        let mut children = Vec::new();
+        for item in &group.items {
+            match item {
+                Item::Group(child) => {
+                    let child_map = match &map {
+                        // A labelled layer's labels: `"<layer id>-labels"`.
+                        Some(map) => Some(
+                            match (child.id.as_deref()).and_then(|id| id.strip_suffix("-labels")) {
+                                Some(layer) => MapText {
+                                    layer_id: Some(layer.to_string()),
+                                    ..map.clone()
+                                },
+                                None => map.clone(),
+                            },
+                        ),
+                        // A map frame's group holds its `"map"` group.
+                        None if child.name.as_deref() == Some("map") => Some(MapText {
+                            frame: group.name.clone(),
+                            layer_id: None,
+                        }),
+                        None => None,
+                    };
+                    children.push((child, child_map));
+                }
+                Item::Text(t) => {
+                    let fonts = crate::font_report::item_fonts(t);
+                    if let Some(issue) = FontIssue::of(&fonts) {
+                        return Some(FontIssue {
+                            map_text: map,
+                            ..issue
+                        });
                     }
                 }
                 Item::Path(_) | Item::Image(_) => {}
@@ -426,6 +492,20 @@ impl Writer {
                     res,
                 );
             }
+        }
+        if self.outline_text {
+            // The glyphs' outlines filled in the text's colour (#862).
+            let outlines = crate::text::run_outlines(&runs, &mut |_| Ok(()))
+                .expect("unlimited glyph path admission");
+            content.save_state();
+            self.overprint(Some(&t.paint), None, content, res);
+            self.colour(&t.paint, true, content, res);
+            for outline in outlines {
+                super::path_ops(content, &crate::svg::display_path(&outline));
+                content.fill_nonzero();
+            }
+            content.restore_state();
+            return;
         }
         content.save_state();
         self.overprint(Some(&t.paint), Some(&t.paint), content, res);
