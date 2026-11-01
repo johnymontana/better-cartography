@@ -116,10 +116,14 @@ fn export_page_run_matches_session_and_reads_every_argument() {
         "dpi": 300,
         "include_bleed": false,
         "size_attribute_unit": "mm",
+        "pdfx": "none",
+        "output_intent": "asset:press.icc",
     });
-    // The helper approves the staged call, as the host's sheet does.
+    // The helper approves the staged call, as the host's sheet does. An
+    // output intent without PDF/X (#899) is refused once every argument is
+    // read; page_export::pdfx_tests writes PDF/X with them.
     assert_reads_every_argument(&mut s, "export.page.run", args);
-    assert!(path.exists());
+    assert!(!path.exists());
 }
 
 #[test]
@@ -308,10 +312,16 @@ fn export_pages_run_matches_session_and_reads_every_argument() {
     // An export is no document edit.
     assert_eq!(s.undo_label(), Some("Add page “Back”"));
     let path = dir.path().join("every.pdf");
+    // PDF/X-4 (#899) to an RGB press: the pages hold sRGB alone.
+    let mut press = carto_render::pdf::srgb_icc().to_vec();
+    press[12..16].copy_from_slice(b"prtr");
+    s.add_asset("rgb-press.icc", press).unwrap();
     let args = json!({
         "path": path.to_str().unwrap(),
         "page_ids": [a5, a4],
         "include_bleed": false,
+        "pdfx": "x4",
+        "output_intent": "asset:rgb-press.icc",
     });
     assert_reads_every_argument(&mut s, "export.pages.run", args);
     assert!(path.exists());
