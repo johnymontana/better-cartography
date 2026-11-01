@@ -70,6 +70,14 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         frame: None,
         // An image's crop is art.image.set's (#874).
         crop_px: None,
+        // A scale bar's own fields are page.scale_bar.set's (#853).
+        linked_frame: None,
+        units: None,
+        segments: None,
+        length_hint_pt: None,
+        bar_style: None,
+        label_font: None,
+        show_note: None,
     };
     Ok(Reply::value(s.set_art(&id, patch)?, "Artwork edited"))
 }
@@ -90,7 +98,9 @@ fn lock(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 fn remove(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let ids: Vec<String> = a.get("art_ids")?;
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let removed = s.remove_art(&ids)?;
+    // #853: what to do with scale bars linked to a removed frame.
+    let linked = a.opt::<crate::LinkedArt>("linked")?;
+    let removed = s.remove_art_with(&ids, linked)?;
     Ok(Reply::value(
         removed,
         format!("Removed {removed} artwork item(s)"),
