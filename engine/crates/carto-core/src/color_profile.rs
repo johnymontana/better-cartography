@@ -723,6 +723,7 @@ mod tests {
             ArtKind::Group {
                 children: vec![node],
                 clip: None,
+                mask: None,
             },
         );
         let mut p = Project::new("Effects");
@@ -831,6 +832,7 @@ mod tests {
             ArtKind::Group {
                 children: vec![d],
                 clip: None,
+                mask: None,
             },
         );
         let mut page = Page::new("One", [100.0, 100.0]);
@@ -916,6 +918,7 @@ mod tests {
             ArtKind::Group {
                 children: vec![inner, shape],
                 clip: Some(clip),
+                mask: None,
             },
         );
         let mut p = Project::new("Clip");
@@ -929,6 +932,7 @@ mod tests {
         let ArtKind::Group {
             children,
             clip: kept,
+            ..
         } = &mapped.items[0].kind
         else {
             panic!("not a group")

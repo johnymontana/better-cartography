@@ -9,15 +9,42 @@
 //! isolated form clipped by `W n`. A clip without area (a path without a
 //! closed subpath) clips everything away.
 
-use carto_core::art::mask::{clip_child, clip_outline};
-use carto_core::art::{ArtId, ArtNode};
-use carto_core::display_list::Path;
+use carto_core::art::mask::{clip_child, clip_outline, mask_child};
+use carto_core::art::{ArtId, ArtNode, GroupMask};
+use carto_core::display_list::{Group, Item, Mask, Path};
 
 /// The clip of a group whose children are `children` and whose clip is
 /// `clip`: the clip child's outline in the group's space; `None` for a
 /// group without a clip.
 pub fn group_clip(children: &[ArtNode], clip: Option<ArtId>) -> Option<Path> {
     clip_child(children, clip).and_then(clip_outline)
+}
+
+/// The mask of a group whose children are `children` and whose mask is
+/// `mask` (#882): its mask child compiled by `compile`, as it would draw
+/// in the group (a map frame cannot mask, a text is set as on the page, a
+/// group with its own clip and mask), as the [`Mask`]'s one item; no item
+/// when it draws nothing. `None` for a group without a mask.
+///
+/// Raster and Metal draw the group's content into a layer, then the mask
+/// into a second layer composited onto it with `DstIn` through a colour
+/// filter (luminance, inverted on request); SVG writes a `<mask>`; the PDF
+/// writer refuses a mask until #900.
+pub fn group_mask<E>(
+    children: &[ArtNode],
+    mask: Option<&GroupMask>,
+    compile: impl FnOnce(&ArtNode) -> Result<Option<Group>, E>,
+) -> Result<Option<Mask>, E> {
+    let (Some(m), Some(by)) = (mask, mask_child(children, mask)) else {
+        return Ok(None);
+    };
+    let items = compile(by)?.map(Item::Group).into_iter().collect();
+    Ok(Some(Mask {
+        kind: m.kind,
+        invert: m.invert,
+        clip: m.clip,
+        items,
+    }))
 }
 
 #[cfg(test)]

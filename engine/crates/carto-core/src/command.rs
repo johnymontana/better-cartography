@@ -3532,6 +3532,9 @@ pub use color_profile::{AssignProfile, ColorRewrite, ConvertProfile};
 mod text_style;
 pub use text_style::{AddTextStyle, RemoveTextStyle, SetTextStyle, TextStylePatch, restyled_by};
 
+// A group's soft mask (#882): make, change or release a masked group.
+mod art_mask;
+pub use art_mask::SetGroupMask;
 // One feature's fill, stroke, hidden and offset override (#876).
 mod feature_override;
 pub use feature_override::SetFeatureOverride;

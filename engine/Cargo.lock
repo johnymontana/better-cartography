@@ -587,6 +587,7 @@ dependencies = [
  "clap",
  "libc",
  "png",
+ "resvg",
  "roxmltree 0.20.0",
  "serde_json",
  "serde_yaml_ng",

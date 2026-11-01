@@ -174,18 +174,21 @@ fn isolated(group: &Group) -> u64 {
     u64::from(
         group.opacity < 1.
             || group.blend != carto_core::display_list::BlendMode::Normal
-            || group.clip.is_some(),
-    ) + group
-        .items
-        .iter()
-        .map(|item| {
-            if let Item::Group(g) = item {
-                isolated(g)
-            } else {
-                0
-            }
-        })
-        .sum::<u64>()
+            || group.clip.is_some()
+            || group.mask.is_some(),
+    ) + u64::from(group.mask.is_some())
+        + group
+            .items
+            .iter()
+            .chain(group.mask.iter().flat_map(|m| m.items.iter()))
+            .map(|item| {
+                if let Item::Group(g) = item {
+                    isolated(g)
+                } else {
+                    0
+                }
+            })
+            .sum::<u64>()
 }
 
 impl ExportStrips {

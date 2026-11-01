@@ -11957,6 +11957,10 @@ pub use color_profile::{
     ColorProfileInfo, ProfileChange, ProfileOperation, ProfileReport, ProfileRequest, ProfileSkip,
     ProfileState, ProfileStatus,
 };
+
+// Opacity and luminance masks of page artwork (#882).
+mod art_mask;
+
 // Editable SVG import: paths, groups and a compatibility report (#907).
 mod svg_import;
 pub use svg_import::{

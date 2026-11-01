@@ -158,6 +158,7 @@ mod tests {
             ArtKind::Group {
                 children: vec![a, b],
                 clip: None,
+                mask: None,
             },
         );
         group.transform = [1.0, 0.0, 0.0, 1.0, 50.0, 60.0];
