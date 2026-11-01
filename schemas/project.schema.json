@@ -5327,6 +5327,45 @@
             "frame",
             "text_style"
           ]
+        },
+        {
+          "description": "A north arrow ([`north_arrow`], #865) pointing to true or grid north\n(`mode`) of the map frame `frame` on the same page, taken at\n`reference`: the frame's centre or a geo-anchored point. Its\ndirection is derived from the frame when drawn, never stored. It\nturns in the square `(0, 0)–(size_pt, size_pt)`; its \"N\" is set in\n`font`. Drawn in the node's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "mode": {
+              "$ref": "#/$defs/NorthMode",
+              "default": "true"
+            },
+            "reference": {
+              "$ref": "#/$defs/NorthReference",
+              "default": "frame_centre"
+            },
+            "style": {
+              "$ref": "#/$defs/NorthArrowStyle",
+              "default": "arrow"
+            },
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "font": {
+              "$ref": "#/$defs/FontSpec"
+            },
+            "type": {
+              "type": "string",
+              "const": "north_arrow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "frame",
+            "size_pt",
+            "font"
+          ]
         }
       ]
     },
@@ -5761,6 +5800,68 @@
           "type": "string",
           "const": "visible_in_frame"
         }
+      ]
+    },
+    "NorthMode": {
+      "description": "Which north an arrow shows: true north (the meridian through its\nreference) or grid north (the frame CRS's y axis). Never magnetic.",
+      "type": "string",
+      "enum": [
+        "true",
+        "grid"
+      ]
+    },
+    "NorthReference": {
+      "description": "Where a north arrow takes north: the linked frame's resolved centre\n(`carto_core::art::frame::resolve`), or a geo-anchored point.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "frame_centre"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "point": {
+              "$ref": "#/$defs/GeoPoint"
+            }
+          },
+          "required": [
+            "point"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "GeoPoint": {
+      "description": "A place on the map in the CRS it was given in: an ADR 0015 geo-anchor\nwithout an offset. `x` is easting or longitude.",
+      "type": "object",
+      "properties": {
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "crs",
+        "x",
+        "y"
+      ]
+    },
+    "NorthArrowStyle": {
+      "description": "How a north arrow is drawn: a needle filled with its ink, or a needle\nsplit down its axis, one half in its ink and the other white, outlined\nin its ink.",
+      "type": "string",
+      "enum": [
+        "arrow",
+        "split"
       ]
     },
     "Swatch": {

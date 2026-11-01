@@ -207,6 +207,7 @@ pub(crate) enum ArtAction {
         bar: Box<crate::page_scale_bar::SetScaleBar>,
         #[command(flatten)]
         legend: Box<crate::page_legend::SetLegend>,
+        #[command(flatten)]
         arrow: Box<crate::page_north_arrow::SetNorthArrow>,
         #[arg(long)]
         show: bool,

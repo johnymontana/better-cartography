@@ -168,6 +168,15 @@
     },
     "heading_or_none": {
       "$ref": "#/$defs/HeadingOrNone"
+    },
+    "north_arrow_spec": {
+      "$ref": "#/$defs/NorthArrowSpec"
+    },
+    "north_arrow_patch": {
+      "$ref": "#/$defs/NorthArrowPatch"
+    },
+    "north_arrow_record": {
+      "$ref": "#/$defs/NorthArrowRecord"
     }
   },
   "required": [
@@ -225,7 +234,10 @@
     "legend_patch",
     "legend_record",
     "length_or_none",
-    "heading_or_none"
+    "heading_or_none",
+    "north_arrow_spec",
+    "north_arrow_patch",
+    "north_arrow_record"
   ],
   "$defs": {
     "PageSpec": {
@@ -1007,7 +1019,7 @@
           "maxItems": 4
         },
         "linked_frame": {
-          "description": "The map frame a scale bar measures, on the same page (#853).",
+          "description": "The map frame a scale bar (#853) or a north arrow (#865) is linked\nto, on the same page.",
           "anyOf": [
             {
               "$ref": "#/$defs/ArtId"
@@ -1058,7 +1070,7 @@
           ]
         },
         "label_font": {
-          "description": "A scale bar's label font: the fields given replace its own (#853).",
+          "description": "A scale bar's (#853) or a north arrow's (#865) label font: the\nfields given replace its own.",
           "anyOf": [
             {
               "$ref": "#/$defs/FontPatch"
@@ -1085,6 +1097,47 @@
               "type": "null"
             }
           ]
+        },
+        "north_mode": {
+          "description": "Which north a north arrow shows (#865).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "north_reference": {
+          "description": "Where a north arrow takes north (#865).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthReference"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "arrow_style": {
+          "description": "A north arrow's style (#865).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthArrowStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "arrow_size_pt": {
+          "description": "A north arrow's size, in points (#865).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "additionalProperties": false
@@ -1516,6 +1569,68 @@
           "type": "string",
           "const": "visible_in_frame"
         }
+      ]
+    },
+    "NorthMode": {
+      "description": "Which north an arrow shows: true north (the meridian through its\nreference) or grid north (the frame CRS's y axis). Never magnetic.",
+      "type": "string",
+      "enum": [
+        "true",
+        "grid"
+      ]
+    },
+    "NorthReference": {
+      "description": "Where a north arrow takes north: the linked frame's resolved centre\n(`carto_core::art::frame::resolve`), or a geo-anchored point.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "frame_centre"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "point": {
+              "$ref": "#/$defs/GeoPoint"
+            }
+          },
+          "required": [
+            "point"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "GeoPoint": {
+      "description": "A place on the map in the CRS it was given in: an ADR 0015 geo-anchor\nwithout an offset. `x` is easting or longitude.",
+      "type": "object",
+      "properties": {
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "crs",
+        "x",
+        "y"
+      ]
+    },
+    "NorthArrowStyle": {
+      "description": "How a north arrow is drawn: a needle filled with its ink, or a needle\nsplit down its axis, one half in its ink and the other white, outlined\nin its ink.",
+      "type": "string",
+      "enum": [
+        "arrow",
+        "split"
       ]
     },
     "ArtRecord": {
@@ -2445,6 +2560,45 @@
             "type",
             "frame",
             "text_style"
+          ]
+        },
+        {
+          "description": "A north arrow ([`north_arrow`], #865) pointing to true or grid north\n(`mode`) of the map frame `frame` on the same page, taken at\n`reference`: the frame's centre or a geo-anchored point. Its\ndirection is derived from the frame when drawn, never stored. It\nturns in the square `(0, 0)–(size_pt, size_pt)`; its \"N\" is set in\n`font`. Drawn in the node's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "mode": {
+              "$ref": "#/$defs/NorthMode",
+              "default": "true"
+            },
+            "reference": {
+              "$ref": "#/$defs/NorthReference",
+              "default": "frame_centre"
+            },
+            "style": {
+              "$ref": "#/$defs/NorthArrowStyle",
+              "default": "arrow"
+            },
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "font": {
+              "$ref": "#/$defs/FontSpec"
+            },
+            "type": {
+              "type": "string",
+              "const": "north_arrow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "frame",
+            "size_pt",
+            "font"
           ]
         }
       ]
@@ -5625,7 +5779,7 @@
       ]
     },
     "LinkedArt": {
-      "description": "What a removal does with scale bars linked to a map frame it removes\n(#853): `\"remove\"` removes them too; `{\"retarget\": \"<frame id>\"}` links\nthem to another map frame on their page.",
+      "description": "What a removal does with scale bars (#853) and north arrows (#865)\nlinked to a map frame it removes: `\"remove\"` removes them too;\n`{\"retarget\": \"<frame id>\"}` links them to another map frame on their\npage.",
       "oneOf": [
         {
           "type": "string",
@@ -6083,6 +6237,344 @@
       "type": [
         "string",
         "null"
+      ]
+    },
+    "NorthArrowSpec": {
+      "description": "A new north arrow: the map frame it points for and where its box's\ntop-left corner goes on the page, and optionally its name, mode,\nreference, style, size, label font, ink and position among the page's\nitems.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "\"North arrow <n>\" when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "frame": {
+          "description": "The id of the map frame it points for, on the same page.",
+          "type": "string"
+        },
+        "at_pt": {
+          "description": "`[x, y]` of the top-left corner of the square the arrow turns in,\nfrom the trim box's top-left, y down, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "mode": {
+          "description": "`true` (when absent) or `grid`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reference": {
+          "description": "The frame's centre when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthReferenceSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "style": {
+          "description": "`arrow` (when absent) or `split`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthArrowStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "size_pt": {
+          "description": "The side of the square it turns in, in points; 15 mm when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "font": {
+          "description": "The \"N\"'s font; Helvetica 10 pt when absent, at most half the size.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fill": {
+          "description": "The ink of the arrow and its \"N\"; black when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the page's items (bottom first); on top\nwhen absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "frame",
+        "at_pt"
+      ]
+    },
+    "NorthReferenceSpec": {
+      "description": "Where a new or changed north arrow takes north: `\"frame_centre\"` (the\nlinked frame's resolved centre), or `{\"point\": {\"x\", \"y\", \"crs\"?}}`, a\nplace in `crs` (`\"EPSG:4326\"`, …; the frame's CRS when absent), stored\nin that CRS and reprojected to the frame's whenever it is read.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "frame_centre"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "point": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "y": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "crs": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "x",
+                "y"
+              ]
+            }
+          },
+          "required": [
+            "point"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "NorthArrowPatch": {
+      "description": "A change to a north arrow; absent fields are unchanged. Its position,\nname and ink are `art.node.set`'s.",
+      "type": "object",
+      "properties": {
+        "frame": {
+          "description": "Another map frame on the arrow's page to point for.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reference": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthReferenceSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthArrowStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "font": {
+          "description": "The fields given replace the label font's own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPatch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "NorthArrowRecord": {
+      "description": "A north arrow as `page.north_arrow.get` reports it: its record and what\nit measures on its frame now. Without a measurement (its frame is gone,\nor its reference has no place on the globe or is at a pole) the derived\nfields are absent and `warning` says why.",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "page_index": {
+          "description": "Zero-based position of its page among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "Zero-based position among its siblings, bottom first: the page's\nitems, or the children of the group it is in (`parent_id`, #855).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "node": {
+          "$ref": "#/$defs/ArtNode"
+        },
+        "bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn. A group's\nis the union of its children's (#855); a node inside a group is\nmeasured through the group's transform, on the page.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "parent_id": {
+          "description": "The group the node is in; `null` at the page's top level (#855).\n`art.tree.list` lists a group's children after it, depth first.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "frame_id": {
+          "description": "The map frame it points for.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "mode": {
+          "description": "The north the arrow shows.",
+          "$ref": "#/$defs/NorthMode"
+        },
+        "crs": {
+          "description": "The frame CRS, its own or the project's.",
+          "type": "string"
+        },
+        "reference_xy": {
+          "description": "`[x, y]` of the reference in `crs`.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "reference_lonlat": {
+          "description": "`[longitude, latitude]` of the reference in EPSG:4326, degrees.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "convergence_deg": {
+          "description": "The meridian convergence γ of `crs` at the reference, in degrees:\npositive when grid north lies east (clockwise) of true north; 0 in a\ngeographic CRS.",
+          "type": "number",
+          "format": "double"
+        },
+        "grid_north_deg": {
+          "description": "Grid north on the page, degrees clockwise from page up: the frame's\nrotation on the page plus its view's rotation.",
+          "type": "number",
+          "format": "double"
+        },
+        "true_north_deg": {
+          "description": "True north on the page: grid north − γ.",
+          "type": "number",
+          "format": "double"
+        },
+        "drawn_deg": {
+          "description": "What the arrow is turned by in its own space: the north its mode\nshows minus the arrow's own rotation on the page.",
+          "type": "number",
+          "format": "double"
+        },
+        "warning": {
+          "description": "Why there is no measurement; the arrow is not drawn.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "page_id",
+        "page_index",
+        "index",
+        "node",
+        "bounds_pt",
+        "frame_id"
       ]
     }
   }
