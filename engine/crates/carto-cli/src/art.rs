@@ -255,6 +255,11 @@ pub(crate) enum ArtAction {
         #[command(subcommand)]
         action: crate::art_clip::ClipAction,
     },
+    /// A node's drop shadows and blurs (#885).
+    Effect {
+        #[command(subcommand)]
+        action: crate::art_effect::EffectAction,
+    },
     /// Outline texts (#862), as one undo step: each becomes one compound
     /// path of its glyphs directly above it, with its position and fill,
     /// and the text is hidden and kept. Prints
@@ -599,6 +604,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             }
         }
         ArtAction::Clip { action } => return crate::art_clip::run(action, events),
+        ArtAction::Effect { action } => return crate::art_effect::run(action, events),
         ArtAction::Outline {
             package,
             art_ids,

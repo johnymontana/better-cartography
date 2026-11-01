@@ -11891,6 +11891,7 @@ pub use art::{
 pub use art::{
     DEFAULT_IMAGE_PPI, ImageDetails, ImagePatch, ImageRecord, ImageSpec, MAX_IMAGE_FILE_BYTES,
 };
+pub use art::{EffectKindName, EffectPatch, EffectRecord, EffectSpec};
 pub use art::{LayoutFrame, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 pub use art::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
