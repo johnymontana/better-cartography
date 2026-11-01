@@ -107,6 +107,9 @@ struct PhaseRouterTests {
         for (word, ids) in ToolPhase.hints {
             for id in ids { #expect(manifest.row(id: id) != nil, "hint \(word) → \(id)") }
         }
+        for (word, ids) in ToolPhase.rankingHints {
+            for id in ids { #expect(manifest.row(id: id) != nil, "ranking hint \(word) → \(id)") }
+        }
         // Every manifest domain has a phase.
         let unphased = Set(manifest.rows.map(\.domain)).subtracting(ToolPhase.allCases.flatMap(\.domains))
         #expect(unphased.isEmpty, "\(unphased)")
@@ -202,5 +205,24 @@ struct PhaseRouterTests {
         #expect(names.count == PhaseRouter.maximumDomainTools)
         #expect(names.first == "layer_name_set" && names.last == "layer_tree_list")
         #expect(!names.contains("layer_tree_query"), "An unavailable query cannot stand in for an actual ID read")
+    }
+
+    /// #911: "what is selected?" starts in the control phase with the host's
+    /// selection and the project card first, which name the page items, their
+    /// kinds, locks and frames by id; "this page" ranks them first in it too.
+    /// The ranking hints choose no phase: a styling or catalog request that
+    /// names the selection keeps its route.
+    @Test func selectionAndPageQuestionsReadTheSelectionAndTheCard() throws {
+        let bridge = try Self.bridge()
+        for request in [RoutingRequest(text: "What is selected?"), RoutingRequest(text: "Describe my selection"),
+                        RoutingRequest(text: "What is on this page?", previousPhase: .control)] {
+            let text = request.text
+            #expect(bridge.router.initialPhase(for: request) == .control, "\(text)")
+            let names = Self.names(bridge.generationTools(phase: .control, request: request)).dropFirst(5)
+            #expect(Array(names.prefix(2)) == ["host_selection_get", "agent_context_get"], "\(text): \(names)")
+        }
+        #expect(bridge.router.initialPhase(for: RoutingRequest(text: "Make the selected layer blue")) == .styleLabels)
+        #expect(bridge.router.plan(for: "What is on this page?") == [.documentData], "no phase is chosen by a ranking hint")
+        #expect(PhaseRouter.isCatalogDataRequest(.init(text: "Add data: elevation for the selected polygon")))
     }
 }

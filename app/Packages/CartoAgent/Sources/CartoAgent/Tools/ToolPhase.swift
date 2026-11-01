@@ -105,6 +105,18 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
         "hillshade": ["terrain.builtin_preset.apply"], "retouch": ["terrain.retouch.apply"], "contour": ["terrain.contours.run"], "contours": ["terrain.contours.run"],
     ]
 
+    /// Request words that rank operations first among the tools of whichever phase
+    /// presents them, without choosing the phase or the plan order (`hints` do both):
+    /// "what is selected?" and "what is on this page?" read the host's selection and
+    /// the project card, which name the page, its selected artwork and frames by id
+    /// (#911). Not in `hints`, so "make the selected layer blue" still starts styling
+    /// and "Add data: … for the selected polygon" stays a catalog request.
+    static let rankingHints: [String: [String]] = [
+        "selected": ["host.selection.get", "agent.context.get"],
+        "selection": ["host.selection.get", "agent.context.get"],
+        "page": ["host.selection.get", "agent.context.get"],
+    ]
+
     static let colourWords: Set<String> = ["blue", "red", "green", "yellow", "orange", "purple", "brown", "grey",
                                            "gray", "black", "white", "pink"]
 }
