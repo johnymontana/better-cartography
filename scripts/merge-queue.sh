@@ -35,6 +35,15 @@ prs=$(gh pr list --repo "$REPO" --label approved --state open --limit 50 \
   --json number --jq 'sort_by(.number)[].number')
 [ -n "$prs" ] || { say "nothing approved"; exit 0; }
 
+# Oldest first: while an older approved pull request is mergeable and waiting for its CI
+# run, newer ones do not merge ahead of it. Otherwise every merge conflicts the oldest
+# one again (every M5 slice touches the same registration files), its repair and CI
+# take longer than the next merge, and it starves; #948 was repaired four times in a day.
+# The hold always ends: a run that never passes times out (60 min per job once started,
+# about a day if it never leaves the queue), the pull request is labelled ci-failed and
+# holds nothing. A run that passed but lacks a required job does not hold either: it may
+# never resolve on its own. Pull requests that need no CI wait like the others.
+hold=
 for pr in $prs; do
   view=$(gh pr view "$pr" --repo "$REPO" \
     --json number,isDraft,mergeable,headRefOid,labels,files,title)
@@ -50,7 +59,7 @@ for pr in $prs; do
       act gh pr comment "$pr" --repo "$REPO" --body "merge-queue: this pull request conflicts with main. Rebase, push, and remove the \`ci-failed\` label."
       continue;;
     MERGEABLE) ;;
-    *) say "#$pr: mergeability unknown yet; next pass"; continue;;
+    *) say "#$pr: mergeability unknown yet; next pass"; hold=${hold:-$pr}; continue;;
   esac
 
   if [ "$(jq -r '.files[].path' <<<"$view" | python3 "$PLAN_TOOL" ci-needed)" = no ]; then
@@ -64,16 +73,16 @@ for pr in $prs; do
       --commit "$head" --limit 50 --json databaseId,headSha,status,conclusion,url)
     run=$(jq -c --arg head "$head" \
       '[.[] | select(.headSha == $head and .conclusion != "skipped")][0] // empty' <<<"$runs")
-    if [ -z "$run" ]; then say "#$pr: no eligible CI run on $head yet; next pass"; continue; fi
+    if [ -z "$run" ]; then say "#$pr: no eligible CI run on $head yet; next pass"; hold=${hold:-$pr}; continue; fi
     run_id=$(jq -r .databaseId <<<"$run")
     # Re-read status and jobs together: the selected run may have been rerun
     # since listing. A different head or incomplete result cannot authorize merge.
     run=$(gh run view "$run_id" --repo "$REPO" --json headSha,status,conclusion,url,jobs)
     if [ "$(jq -r .headSha <<<"$run")" != "$head" ]; then
-      say "#$pr: CI head does not match $head; next pass"; continue
+      say "#$pr: CI head does not match $head; next pass"; hold=${hold:-$pr}; continue
     fi
     if [ "$(jq -r .status <<<"$run")" != completed ]; then
-      say "#$pr: CI running ($(jq -r .url <<<"$run")); next pass"; continue
+      say "#$pr: CI running ($(jq -r .url <<<"$run")); next pass"; hold=${hold:-$pr}; continue
     fi
     if [ "$(jq -r .conclusion <<<"$run")" != success ]; then
       say "#$pr: CI did not pass on $head ($(jq -r .url <<<"$run")); labelled ci-failed"
@@ -92,7 +101,7 @@ for pr in $prs; do
       act gh pr comment "$pr" --repo "$REPO" --body "$(printf 'merge-queue: hosted CI failed on %s.\n\n%s\n\nFix, push, and remove the `ci-failed` label.' "$head" "$failed")"
       continue
     fi
-    if [ -n "$pending" ]; then say "#$pr: CI running ($(echo "$pending" | paste -sd, -)); next pass"; continue; fi
+    if [ -n "$pending" ]; then say "#$pr: CI running ($(echo "$pending" | paste -sd, -)); next pass"; hold=${hold:-$pr}; continue; fi
     if ! grep -qx 'Guard (Linux)' <<<"$passed" || ! grep -qx 'Engine (Rust)' <<<"$passed" ||
        { [ "$app_needed" = yes ] && ! grep -qx 'App (Xcode)' <<<"$passed"; } ||
        ! jq -e 'any(.[]; .name == "App (Xcode)" and .status == "completed" and
@@ -103,6 +112,7 @@ for pr in $prs; do
     why="CI passed on $head ($(echo "$passed" | paste -sd, -))"
   fi
 
+  if [ -n "$hold" ]; then say "#$pr: green, but waits for the older #$hold whose CI result is not in yet; next pass"; continue; fi
   say "#$pr: merging ($why)"
   branch=$(gh pr view "$pr" --repo "$REPO" --json headRefName --jq .headRefName)
   if act gh pr merge "$pr" --repo "$REPO" --merge --delete-branch --match-head-commit "$head"; then
