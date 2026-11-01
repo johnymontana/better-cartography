@@ -7,8 +7,9 @@
 #   - hosted CI (.github/workflows/ci.yml) has passed on its head commit, or
 #   - it changes only paths hosted CI ignores (scripts/local_ci_plan.py CI_IGNORED), so
 #     no run exists and none is needed.
-# Newer green pull requests wait while the oldest approved one's CI result is not in yet, or
-# for up to REPAIR_WINDOW_MIN (90) minutes while it is labelled ci-failed and being repaired.
+# Newer green slice pull requests (issue-* branches) wait while the oldest approved slice's CI
+# result is not in yet, or for up to REPAIR_WINDOW_MIN (90) minutes while it is labelled
+# ci-failed and being repaired; tooling and documentation pull requests neither wait nor hold.
 # Ready pull requests merge in number order with a merge commit, pinned to the head commit
 # the checks ran on, and the branch is deleted. A pull request whose checks failed, or that
 # does not merge cleanly, gets the `ci-failed` label and a comment saying why; remove the
@@ -44,7 +45,7 @@ prs=$(gh pr list --repo "$REPO" --label approved --state open --limit 50 \
 # The hold always ends: a run that never passes times out (60 min per job once started,
 # about a day if it never leaves the queue), the pull request is labelled ci-failed and
 # holds nothing. A run that passed but lacks a required job does not hold either: it may
-# never resolve on its own. Pull requests that need no CI wait like the others.
+# never resolve on its own. Slices that need no CI wait like the other slices.
 # The same for the oldest approved pull request while it is labelled ci-failed: it is being
 # repaired (merged with main), and a newer merge in the meantime would conflict it again,
 # which is how #948 was repaired five times. The window is REPAIR_WINDOW_MIN minutes from the
@@ -61,13 +62,17 @@ done
 hold=
 for pr in $prs; do
   view=$(gh pr view "$pr" --repo "$REPO" \
-    --json number,isDraft,mergeable,headRefOid,labels,files,title)
+    --json number,isDraft,mergeable,headRefOid,headRefName,labels,files,title)
+  # Only slices (issue-* branches) conflict with each other on the registration files: only
+  # a slice sets the hold, and only a slice waits for it. Tooling and documentation pull
+  # requests merge when green.
+  slice=; [[ $(jq -r .headRefName <<<"$view") == issue-* ]] && slice=1
   if [ "$(jq -r .isDraft <<<"$view")" = true ]; then say "#$pr: draft; skipped"; continue; fi
   if jq -e '.labels[] | select(.name == "ci-failed")' <<<"$view" >/dev/null; then
     stamp=$HELD/$pr
     [[ $(cat "$stamp" 2>/dev/null) =~ ^[0-9]+$ ]] || date +%s > "$stamp"
     age=$(( ($(date +%s) - $(cat "$stamp")) / 60 ))
-    if [ -z "$hold" ] && [ "$age" -lt "$REPAIR_WINDOW_MIN" ]; then
+    if [ -n "$slice" ] && [ -z "$hold" ] && [ "$age" -lt "$REPAIR_WINDOW_MIN" ]; then
       hold=$pr
       say "#$pr: labelled ci-failed; skipped until the label is removed (newer pull requests wait for its repair, $((REPAIR_WINDOW_MIN - age)) min left)"
     else
@@ -84,7 +89,7 @@ for pr in $prs; do
       act gh pr comment "$pr" --repo "$REPO" --body "merge-queue: this pull request conflicts with main. Rebase, push, and remove the \`ci-failed\` label."
       continue;;
     MERGEABLE) ;;
-    *) say "#$pr: mergeability unknown yet; next pass"; hold=${hold:-$pr}; continue;;
+    *) say "#$pr: mergeability unknown yet; next pass"; [ -n "$slice" ] && hold=${hold:-$pr}; continue;;
   esac
 
   if [ "$(jq -r '.files[].path' <<<"$view" | python3 "$PLAN_TOOL" ci-needed)" = no ]; then
@@ -98,16 +103,16 @@ for pr in $prs; do
       --commit "$head" --limit 50 --json databaseId,headSha,status,conclusion,url)
     run=$(jq -c --arg head "$head" \
       '[.[] | select(.headSha == $head and .conclusion != "skipped")][0] // empty' <<<"$runs")
-    if [ -z "$run" ]; then say "#$pr: no eligible CI run on $head yet; next pass"; hold=${hold:-$pr}; continue; fi
+    if [ -z "$run" ]; then say "#$pr: no eligible CI run on $head yet; next pass"; [ -n "$slice" ] && hold=${hold:-$pr}; continue; fi
     run_id=$(jq -r .databaseId <<<"$run")
     # Re-read status and jobs together: the selected run may have been rerun
     # since listing. A different head or incomplete result cannot authorize merge.
     run=$(gh run view "$run_id" --repo "$REPO" --json headSha,status,conclusion,url,jobs)
     if [ "$(jq -r .headSha <<<"$run")" != "$head" ]; then
-      say "#$pr: CI head does not match $head; next pass"; hold=${hold:-$pr}; continue
+      say "#$pr: CI head does not match $head; next pass"; [ -n "$slice" ] && hold=${hold:-$pr}; continue
     fi
     if [ "$(jq -r .status <<<"$run")" != completed ]; then
-      say "#$pr: CI running ($(jq -r .url <<<"$run")); next pass"; hold=${hold:-$pr}; continue
+      say "#$pr: CI running ($(jq -r .url <<<"$run")); next pass"; [ -n "$slice" ] && hold=${hold:-$pr}; continue
     fi
     if [ "$(jq -r .conclusion <<<"$run")" != success ]; then
       say "#$pr: CI did not pass on $head ($(jq -r .url <<<"$run")); labelled ci-failed"
@@ -126,7 +131,7 @@ for pr in $prs; do
       act gh pr comment "$pr" --repo "$REPO" --body "$(printf 'merge-queue: hosted CI failed on %s.\n\n%s\n\nFix, push, and remove the `ci-failed` label.' "$head" "$failed")"
       continue
     fi
-    if [ -n "$pending" ]; then say "#$pr: CI running ($(echo "$pending" | paste -sd, -)); next pass"; hold=${hold:-$pr}; continue; fi
+    if [ -n "$pending" ]; then say "#$pr: CI running ($(echo "$pending" | paste -sd, -)); next pass"; [ -n "$slice" ] && hold=${hold:-$pr}; continue; fi
     if ! grep -qx 'Guard (Linux)' <<<"$passed" || ! grep -qx 'Engine (Rust)' <<<"$passed" ||
        { [ "$app_needed" = yes ] && ! grep -qx 'App (Xcode)' <<<"$passed"; } ||
        ! jq -e 'any(.[]; .name == "App (Xcode)" and .status == "completed" and
@@ -137,9 +142,11 @@ for pr in $prs; do
     why="CI passed on $head ($(echo "$passed" | paste -sd, -))"
   fi
 
-  if [ -n "$hold" ]; then say "#$pr: green, but waits for the older #$hold (CI result not in yet, or being repaired); next pass"; continue; fi
+  if [ -n "$hold" ] && [ -n "$slice" ]; then
+    say "#$pr: green, but waits for the older #$hold (CI result not in yet, or being repaired); next pass"; continue
+  fi
   say "#$pr: merging ($why)"
-  branch=$(gh pr view "$pr" --repo "$REPO" --json headRefName --jq .headRefName)
+  branch=$(jq -r .headRefName <<<"$view")
   if act gh pr merge "$pr" --repo "$REPO" --merge --delete-branch --match-head-commit "$head"; then
     act gh pr comment "$pr" --repo "$REPO" --body "merge-queue: merged $head; $why."
     # The round script keeps one worktree per issue (scripts/roadmap/m4-round.js, under
