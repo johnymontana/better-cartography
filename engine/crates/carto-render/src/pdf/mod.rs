@@ -253,7 +253,7 @@ pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
 }
 
 /// Whether [`write_pdf_document`] can write `dl` under `fonts`: not when a
-/// group has effects ([`PdfError::Effects`], #885), nor an opacity or
+/// group has effects ([`PdfError::Effects`], #885) or an opacity or
 /// luminance mask ([`PdfError::Mask`], #900), then what
 /// [`spot_refusal`] finds, then the first font its text is set in that
 /// cannot be embedded ([`FontRefusal`]; under [`FontPolicy::OutlineAll`]
