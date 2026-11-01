@@ -95,7 +95,7 @@ pub use frame_overrides::FrameLayerOverride;
 pub use furniture::{ScaleBarStyle, ScaleLabelFormat, ScaleUnits};
 pub use group::{ArtLocation, MAX_GROUP_DEPTH};
 pub use image::{MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE_PX};
-pub use mask::MAX_CLIP_DEPTH;
+pub use mask::{GroupMask, MAX_CLIP_DEPTH, MaskKind};
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign, TextFrame, VAlign};
 
@@ -373,11 +373,15 @@ pub enum ArtKind {
     /// its own (#866 adds that); hiding or locking it hides or locks them.
     /// A clipping group (#879, [`mask`]) names in `clip` the child, a
     /// rectangle or path directly in it, whose outline clips the others;
-    /// that child is not drawn while it clips.
+    /// that child is not drawn while it clips. A masked group (#882,
+    /// [`mask`]) names in `mask` the child directly in it whose luminance or
+    /// alpha modulates the others; that child is not drawn while it masks.
     Group {
         children: Vec<ArtNode>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clip: Option<ArtId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mask: Option<GroupMask>,
     },
     /// A placed image ([`image`], #874): the `crop_px` rectangle `[x, y, w,
     /// h]` of the package asset `asset`'s `px` source pixels drawn into a
@@ -527,6 +531,9 @@ pub enum ArtField {
     BarStyle,
     /// Whether a scale bar draws its note (#853).
     ShowNote,
+    /// A group's mask (#882): a child that is not directly in it, a map
+    /// frame, the clip child, or masked groups nested too deep.
+    Mask,
 }
 
 impl ArtField {
@@ -608,6 +615,7 @@ impl ArtField {
             ArtField::LengthHintPt => "length_hint_pt",
             ArtField::BarStyle => "style",
             ArtField::ShowNote => "label_format/show_note",
+            ArtField::Mask => "mask",
         }
     }
 }
@@ -883,7 +891,7 @@ impl ArtNode {
             | ArtKind::Image { w, h, .. } => transformed_box(t, [0.0, 0.0, *w, *h]),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, t),
             ArtKind::Text { anchor, frame, .. } => transformed_box(t, text::bounds(*anchor, frame)),
-            ArtKind::Group { children, clip } => match mask::clip_child(children, *clip) {
+            ArtKind::Group { children, clip, .. } => match mask::clip_child(children, *clip) {
                 Some(by) => by.bounds_in(t),
                 None => group::bounds(children, t),
             },
@@ -985,9 +993,13 @@ impl ArtKind {
             } => text::validate(content, font, *tracking_pt, *anchor)
                 .and_then(|()| text::validate_frame(frame)),
             ArtKind::Frame { w, h, view, .. } => frame::validate(*w, *h, view),
-            ArtKind::Group { children, clip } => {
-                group::validate(children).and_then(|()| mask::validate(children, *clip))
-            }
+            ArtKind::Group {
+                children,
+                clip,
+                mask,
+            } => group::validate(children)
+                .and_then(|()| mask::validate(children, *clip))
+                .and_then(|()| mask::validate_mask(children, *clip, mask.as_ref())),
             ArtKind::Image {
                 asset,
                 sha256,
@@ -1050,7 +1062,7 @@ impl ArtKind {
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &IDENTITY),
             ArtKind::Text { anchor, frame, .. } => text::bounds(*anchor, frame),
             ArtKind::Frame { w, h, .. } => rect::bounds(*w, *h),
-            ArtKind::Group { children, clip } => match mask::clip_child(children, *clip) {
+            ArtKind::Group { children, clip, .. } => match mask::clip_child(children, *clip) {
                 Some(by) => by.bounds_in(&IDENTITY),
                 None => group::bounds(children, &IDENTITY),
             },
@@ -1099,10 +1111,14 @@ impl ArtKind {
                 appearance,
             ),
             ArtKind::Frame { w, h, .. } => frame::to_items(*w, *h, appearance),
-            ArtKind::Group { children, clip } => {
+            ArtKind::Group {
+                children,
+                clip,
+                mask,
+            } => {
                 let items: Vec<crate::display_list::Item> = children
                     .iter()
-                    .filter(|c| c.visible && Some(c.id) != *clip)
+                    .filter(|c| mask::draws_in_group(c, *clip, mask.as_ref()))
                     .filter_map(|c| {
                         let items = c.kind.to_items(&c.appearance);
                         (!items.is_empty()).then(|| {
@@ -1115,19 +1131,21 @@ impl ArtKind {
                         })
                     })
                     .collect();
-                // A clipping group's items draw inside its clip (#879).
-                match mask::clip_child(children, *clip).and_then(mask::clip_outline) {
-                    Some(outline) if !items.is_empty() => {
-                        vec![crate::display_list::Item::Group(
-                            crate::display_list::Group {
-                                clip: Some(outline),
-                                items,
-                                ..crate::display_list::Group::default()
-                            },
-                        )]
-                    }
-                    _ => items,
+                // A clipping group's items draw inside its clip (#879), a
+                // masked group's through its mask (#882).
+                let outline = mask::clip_child(children, *clip).and_then(mask::clip_outline);
+                let soft = mask::mask_items(children, mask.as_ref());
+                if items.is_empty() || (outline.is_none() && soft.is_none()) {
+                    return items;
                 }
+                vec![crate::display_list::Item::Group(
+                    crate::display_list::Group {
+                        clip: outline,
+                        mask: soft,
+                        items,
+                        ..crate::display_list::Group::default()
+                    },
+                )]
             }
             ArtKind::Image { w, h, .. } => image::to_items(*w, *h, appearance),
             // Its lengths take the linked frame's measurement, which needs

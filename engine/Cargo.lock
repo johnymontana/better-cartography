@@ -586,6 +586,7 @@ dependencies = [
  "clap",
  "libc",
  "png",
+ "resvg",
  "serde_json",
  "serde_yaml_ng",
  "tempfile",

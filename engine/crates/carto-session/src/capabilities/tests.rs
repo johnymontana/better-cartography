@@ -916,6 +916,10 @@ const INSPECTED_BY: &[(&str, &str)] = &[
     // A group's clip is its record's `node.kind.clip` (#879).
     ("art.clip.add", "art.node.get"),
     ("art.clip.remove", "art.node.get"),
+    // A group's mask is its record's `node.kind.mask` (#882).
+    ("art.mask.add", "art.node.get"),
+    ("art.mask.remove", "art.node.get"),
+    ("art.mask.set", "art.node.get"),
     ("art.frame_locator.add", "art.tree.list"),
     ("art.lock.set", "art.node.get"),
     ("art.order.set", "art.tree.list"),

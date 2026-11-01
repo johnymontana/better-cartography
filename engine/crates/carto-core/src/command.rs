@@ -3525,3 +3525,7 @@ pub use art_clip::SetGroupClip;
 // The document's colour profiles: assign and convert (#860).
 mod color_profile;
 pub use color_profile::{AssignProfile, ColorRewrite, ConvertProfile};
+
+// A group's soft mask (#882): make, change or release a masked group.
+mod art_mask;
+pub use art_mask::SetGroupMask;

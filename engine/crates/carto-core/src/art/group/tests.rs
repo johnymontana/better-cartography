@@ -25,6 +25,7 @@ fn group(name: &str, transform: Affine, children: Vec<ArtNode>) -> ArtNode {
         ArtKind::Group {
             children,
             clip: None,
+            mask: None,
         },
     );
     node.transform = transform;

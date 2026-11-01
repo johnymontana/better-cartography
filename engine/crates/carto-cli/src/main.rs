@@ -25,6 +25,8 @@ mod art_transform;
 mod art_group;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Opacity and luminance masks of page artwork (#882).
+mod art_mask;
 mod capability;
 mod catalog;
 mod catalog_3dep;

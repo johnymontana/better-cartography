@@ -54,6 +54,11 @@ pub struct Group {
     /// and scale with it, as in SVG. A transform does not isolate the group.
     pub transform: [f32; 6],
     pub items: Vec<Item>,
+    /// A soft mask (#882, [`Mask`]): the luminance or alpha of its items
+    /// modulates the group's composite, as SVG's `mask` on a `<g>` does. In
+    /// the group's own space, after [`transform`](Self::transform), as
+    /// [`clip`](Self::clip) is. A mask isolates the group, as a clip does.
+    pub mask: Option<Mask>,
 }
 
 /// The identity of [`Group::transform`].
@@ -69,6 +74,7 @@ impl Default for Group {
             clip: None,
             transform: IDENTITY_TRANSFORM,
             items: Vec::new(),
+            mask: None,
         }
     }
 }
@@ -178,6 +184,62 @@ impl std::str::FromStr for BlendMode {
                     names.join(", ")
                 )
             })
+    }
+}
+
+/// A group's soft mask (#882): its items are drawn in the group's space,
+/// never on the page, and each pixel of the group's composite is kept by the
+/// mask's value there: for [`MaskKind::Luminance`] the luminance of the
+/// mask's colour times its alpha (SVG's `mask-type: luminance`), for
+/// [`MaskKind::Alpha`] its alpha. With `clip` set (Illustrator's “Clip”,
+/// the default) the mask is drawn on nothing, so where it draws nothing its
+/// value is 0 and it hides what it does not cover; without, it is drawn
+/// over opaque white, so a luminance mask keeps what it does not cover
+/// (an alpha mask would keep everything; the art model refuses it).
+/// `invert` then takes `1 − value`, so an inverted clipping mask hides what
+/// it covers and keeps the rest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mask {
+    pub kind: MaskKind,
+    pub invert: bool,
+    pub clip: bool,
+    pub items: Vec<Item>,
+}
+
+impl Default for Mask {
+    /// A clipping luminance mask of nothing.
+    fn default() -> Self {
+        Mask {
+            kind: MaskKind::Luminance,
+            invert: false,
+            clip: true,
+            items: Vec::new(),
+        }
+    }
+}
+
+/// What of a [`Mask`]'s drawing keeps its group (#882): its luminance, as
+/// Illustrator's opacity masks and SVG's default masks, or its alpha.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskKind {
+    /// The luminance of the mask's colour times its alpha: white keeps,
+    /// black hides.
+    #[default]
+    Luminance,
+    /// The mask's alpha: anything opaque keeps, whatever its colour.
+    Alpha,
+}
+
+impl MaskKind {
+    /// `"luminance"` or `"alpha"`, as the JSON spells it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            MaskKind::Luminance => "luminance",
+            MaskKind::Alpha => "alpha",
+        }
     }
 }
 

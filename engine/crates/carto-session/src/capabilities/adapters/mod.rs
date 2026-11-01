@@ -17,12 +17,16 @@ mod art_appearance_tests;
 mod art_clip;
 #[cfg(test)]
 mod art_clip_tests;
+// Opacity and luminance masks of page artwork (#882).
 mod art_frame;
 mod art_frame_override;
 #[cfg(test)]
 mod art_frame_override_tests;
 #[cfg(test)]
 mod art_frame_tests;
+mod art_mask;
+#[cfg(test)]
+mod art_mask_tests;
 // Groups of page artwork (#855).
 mod art_group;
 #[cfg(test)]
@@ -128,4 +132,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     color_profile::HANDLERS,
     art_image::HANDLERS,
     page_furniture::HANDLERS,
+    art_mask::HANDLERS,
 ];

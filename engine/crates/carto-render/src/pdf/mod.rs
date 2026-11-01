@@ -158,16 +158,33 @@ pub enum PdfError {
     Page([f64; 2]),
     #[error("a PDF needs at least one page")]
     NoPages,
+    /// An opacity or luminance mask (#882), which the PDF writer maps to
+    /// soft masks with #900.
+    #[error("opacity and luminance masks in PDF arrive with #900")]
+    Mask,
 }
 
-/// Whether [`write_pdf_document`] can write `dl`: the first font its text
-/// is set in that cannot be embedded ([`FontRefusal`]). Shapes the text, as
-/// writing does; the page size is not checked.
+/// Whether [`write_pdf_document`] can write `dl`: not when a group has an
+/// opacity or luminance mask ([`PdfError::Mask`], #900), nor when its text
+/// is set in a font that cannot be embedded ([`FontRefusal`]). Shapes the
+/// text, as writing does; the page size is not checked.
 pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
+    if masked(&dl.root) {
+        return Err(PdfError::Mask);
+    }
     match text::font_refusal(&dl.root) {
         Some(refusal) => Err(PdfError::Font(refusal)),
         None => Ok(()),
     }
+}
+
+/// Whether `g` or a group in it has a mask (#882).
+fn masked(g: &Group) -> bool {
+    g.mask.is_some()
+        || g.items.iter().any(|item| match item {
+            Item::Group(child) => masked(child),
+            _ => false,
+        })
 }
 
 /// `dl` as a one-page PDF without optional content: the one-page
@@ -548,9 +565,14 @@ impl Writer {
         if g.clip.as_ref().is_some_and(Path::is_empty) {
             return;
         }
-        // The rule `raster::draw_group_with` draws a layer by.
+        // The rule `raster::draw_group_with` draws a layer by; a mask is
+        // refused before writing (#900), so `g.mask` only isolates here.
         let outer_ctm = self.ctm;
-        if !(g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some()) {
+        if !(g.opacity < 1.0
+            || g.blend != BlendMode::Normal
+            || g.clip.is_some()
+            || g.mask.is_some())
+        {
             if g.is_transformed() {
                 content.save_state();
                 content.transform(g.transform);

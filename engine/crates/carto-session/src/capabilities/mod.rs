@@ -41,7 +41,9 @@ mod art;
 mod art_appearance;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Opacity and luminance masks of page artwork (#882).
 mod art_frame;
+mod art_mask;
 // Groups of page artwork (#855).
 mod art_frame_override;
 mod art_group;
@@ -584,6 +586,7 @@ pub fn manifest() -> &'static [Capability] {
             art_clip::ROWS,
             art_image::ROWS,
             page_furniture::ROWS,
+            art_mask::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));
