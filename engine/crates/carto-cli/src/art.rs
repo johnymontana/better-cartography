@@ -67,9 +67,10 @@ pub(crate) enum ArtAction {
     /// for a placed image (#874) and
     /// `children <n> bounds <x0>,<y0>–<x1>,<y1> mm[ clip <id>]`
     /// for a group (#855; `clip` names the child a clipping group is
-    /// clipped by and the bounds are the clip's, #879), whose children
-    /// follow it, each line ending `in <group id>` and numbered among the
-    /// group's children, and
+    /// clipped by and the bounds are the clip's, #879; `mask <id>
+    /// luminance|alpha[ inverted][ unclipped]` names a masked group's mask,
+    /// #882), whose children follow it, each line ending `in <group id>`
+    /// and numbered among the group's children, and
     /// `frame <id> <units> <n> segments <style> length ≤<l> mm font “<family>” <size> pt[ no note]`
     /// for a scale bar (#853) and
     /// `frame <id> <mode> north at centre|<x>,<y> <crs> <style> size <s> mm font “<family>” <size> pt`
@@ -268,6 +269,12 @@ pub(crate) enum ArtAction {
     Effect {
         #[command(subcommand)]
         action: crate::art_effect::EffectAction,
+    },
+    /// Mask a group by one of its children's luminance or alpha, change the
+    /// mask, or release it (#882).
+    Mask {
+        #[command(subcommand)]
+        action: crate::art_mask::MaskAction,
     },
     /// Outline texts (#862), as one undo step: each becomes one compound
     /// path of its glyphs directly above it, with its position and fill,
@@ -515,9 +522,14 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
             g
         }
         ArtKind::Frame { w, h, view, clip } => crate::art_frame::geometry(*w, *h, view, *clip),
-        ArtKind::Group { children, clip } => {
+        ArtKind::Group {
+            children,
+            clip,
+            mask,
+        } => {
             crate::art_group::geometry(children.len(), &r.bounds_pt)
                 + &crate::art_clip::geometry(*clip)
+                + &crate::art_mask::geometry(mask.as_ref())
         }
         ArtKind::Attribution { .. } => crate::page_attribution::geometry(&node.kind),
         ArtKind::Image {
@@ -619,6 +631,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         }
         ArtAction::Clip { action } => return crate::art_clip::run(action, events),
         ArtAction::Effect { action } => return crate::art_effect::run(action, events),
+        ArtAction::Mask { action } => return crate::art_mask::run(action, events),
         ArtAction::Outline {
             package,
             art_ids,

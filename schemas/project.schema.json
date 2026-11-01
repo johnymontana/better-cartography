@@ -5194,7 +5194,7 @@
           ]
         },
         {
-          "description": "A group ([`group`], #855): child nodes, bottom first, each placed in\nthe group's own space by its transform. It has no fill or stroke of\nits own (#866 adds that); hiding or locking it hides or locks them.\nA clipping group (#879, [`mask`]) names in `clip` the child, a\nrectangle or path directly in it, whose outline clips the others;\nthat child is not drawn while it clips.",
+          "description": "A group ([`group`], #855): child nodes, bottom first, each placed in\nthe group's own space by its transform. It has no fill or stroke of\nits own (#866 adds that); hiding or locking it hides or locks them.\nA clipping group (#879, [`mask`]) names in `clip` the child, a\nrectangle or path directly in it, whose outline clips the others;\nthat child is not drawn while it clips. A masked group (#882,\n[`mask`]) names in `mask` the child directly in it whose luminance or\nalpha modulates the others; that child is not drawn while it masks.",
           "type": "object",
           "properties": {
             "children": {
@@ -5207,6 +5207,16 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/ArtId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mask": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GroupMask"
                 },
                 {
                   "type": "null"
@@ -5391,52 +5401,6 @@
             "frame",
             "length_hint_pt",
             "label_format"
-          ]
-        },
-        {
-          "description": "A legend ([`legend`], #856) listing the style rules of the layers\nthe map frame `frame` on the same page shows, each with a sample of\nits symbol: which entries (`entries_policy`), in how many `columns`,\neach column at most `max_height_pt` tall, under an optional\n`heading`, set in `text_style`. Its entries are derived from the\nframe when drawn, never stored. Labels and heading are drawn in the\nnode's fill; no stroke.",
-          "type": "object",
-          "properties": {
-            "frame": {
-              "$ref": "#/$defs/ArtId"
-            },
-            "entries_policy": {
-              "$ref": "#/$defs/LegendPolicy",
-              "default": "all_rules"
-            },
-            "columns": {
-              "type": "integer",
-              "format": "uint8",
-              "minimum": 0,
-              "maximum": 255,
-              "default": 1
-            },
-            "max_height_pt": {
-              "type": [
-                "number",
-                "null"
-              ],
-              "format": "double"
-            },
-            "heading": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "text_style": {
-              "$ref": "#/$defs/AttributionTextStyle"
-            },
-            "type": {
-              "type": "string",
-              "const": "legend"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "type",
-            "frame",
-            "text_style"
           ]
         },
         {
@@ -5775,13 +5739,6 @@
           "additionalProperties": {
             "$ref": "#/$defs/FrameLayerOverride"
           }
-        },
-        "grids": {
-          "description": "Graticules and projected grids over the map (#872,\n[`super::frame_grid`]), bottom first. Not written when empty.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/FrameGrid"
-          }
         }
       },
       "additionalProperties": false,
@@ -5811,102 +5768,46 @@
       },
       "additionalProperties": false
     },
-    "FrameGrid": {
-      "description": "One grid of a map frame (see the module documentation).",
+    "GroupMask": {
+      "description": "A group's soft mask (#882): the child `by` (directly in the group, not\na map frame) whose `kind` of value, inverted when `invert` is set,\nmodulates the group's other children. `by` is not drawn while it masks.",
       "type": "object",
       "properties": {
+        "by": {
+          "description": "The id of the child that masks.",
+          "$ref": "#/$defs/ArtId"
+        },
         "kind": {
-          "$ref": "#/$defs/GridKind"
+          "description": "Its luminance (the default) or its alpha.",
+          "$ref": "#/$defs/MaskKind",
+          "default": "luminance"
         },
-        "interval": {
-          "description": "`\"auto\"` when absent.",
-          "$ref": "#/$defs/GridInterval",
-          "default": "auto"
+        "invert": {
+          "description": "Take `1 − value`: hide what it covers.",
+          "type": "boolean",
+          "default": false
         },
-        "style": {
-          "description": "Stroke slots only; [`default_style`] when absent.",
-          "$ref": "#/$defs/Appearance",
-          "default": {
-            "fill": null,
-            "stroke": {
-              "paint": {
-                "type": "solid",
-                "color": "#808080"
-              },
-              "width_pt": 0.25
-            }
-          }
+        "clip": {
+          "description": "Clip to the mask (the default, Illustrator's “Clip”): what it does\nnot cover is hidden. Unset, a luminance mask is drawn over white,\nso what it does not cover is kept. Written only when unset, so a\nclipping mask's JSON has no `clip` key.",
+          "type": "boolean",
+          "default": true
         }
       },
-      "additionalProperties": false,
       "required": [
-        "kind"
+        "by"
       ]
     },
-    "GridKind": {
-      "description": "What a grid's lines are.",
+    "MaskKind": {
+      "description": "What of a [`Mask`]'s drawing keeps its group (#882): its luminance, as\nIllustrator's opacity masks and SVG's default masks, or its alpha.",
       "oneOf": [
         {
-          "description": "Meridians and parallels of WGS 84, every `interval` degrees. (A\nstruct variant, so a stray field such as `crs` is refused.)",
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "graticule"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "description": "Lines of constant x and y of `crs` (the frame CRS when absent), every\n`interval` units of it. `crs` must be a projected CRS.",
-          "type": "object",
-          "properties": {
-            "crs": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Crs"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "type": {
-              "type": "string",
-              "const": "projected"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "type"
-          ]
-        }
-      ]
-    },
-    "GridInterval": {
-      "description": "How far apart a grid's lines are: chosen from what the frame shows\n(`\"auto\"`, 3 to 12 lines an axis where the frame's aspect allows), or a\nfixed value (`{\"value\": 30}`): degrees for a graticule, grid-CRS units\nfor a projected grid.",
-      "oneOf": [
-        {
+          "description": "The luminance of the mask's colour times its alpha: white keeps,\nblack hides.",
           "type": "string",
-          "enum": [
-            "auto"
-          ]
+          "const": "luminance"
         },
         {
-          "type": "object",
-          "properties": {
-            "value": {
-              "type": "number",
-              "format": "double"
-            }
-          },
-          "required": [
-            "value"
-          ],
-          "additionalProperties": false
+          "description": "The mask's alpha: anything opaque keeps, whatever its colour.",
+          "type": "string",
+          "const": "alpha"
         }
       ]
     },
@@ -6002,21 +5903,6 @@
       "additionalProperties": false,
       "required": [
         "font"
-      ]
-    },
-    "LegendPolicy": {
-      "description": "Which entries a legend lists.",
-      "oneOf": [
-        {
-          "description": "Every rule of every vector layer of the frame, and every single-band\nraster ramp, whatever its visibility and scale range.",
-          "type": "string",
-          "const": "all_rules"
-        },
-        {
-          "description": "The layers drawn at the frame's scale and visibility, and the rules\nwhose scale range holds the frame's scale.",
-          "type": "string",
-          "const": "visible_in_frame"
-        }
       ]
     },
     "NorthMode": {
