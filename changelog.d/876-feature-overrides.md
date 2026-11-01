@@ -1,0 +1,1 @@
+- Recolour one feature, hide it or nudge its symbol by a distance in points, layer-wide or in one map frame, without changing its geometry: `carto feature override set|get|remove|list`, the `feature.override.*` capabilities and `Engine.feature_override_*`, keyed by the source's feature key (or the rowid, with a warning) (#876).

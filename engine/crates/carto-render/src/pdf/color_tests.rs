@@ -66,6 +66,7 @@ fn plain() -> PdfOptions {
     PdfOptions {
         title: None,
         compress: false,
+        fonts: crate::pdf::FontPolicy::Embed,
     }
 }
 
@@ -206,6 +207,7 @@ fn an_rgb_only_page_writes_the_bytes_it_did_before_868() {
         &PdfOptions {
             title: Some("RGB".into()),
             compress: false,
+            fonts: crate::pdf::FontPolicy::Embed,
         },
         &IccProfiles::default(),
     )
@@ -1090,4 +1092,45 @@ fn ghostscript_tiffsep_overprints_inside_a_translucent_slot() {
         got[0] >= 250 && got[1].abs_diff(184) <= 3 && got[3].abs_diff(231) <= 4,
         "overprint under 90 % opacity: {got:?}"
     );
+}
+
+/// Outlined text (#862) keeps its inks (#868): under `OutlineAll` text in
+/// a CMYK paint is filled in DeviceCMYK, and text in an overprinting spot
+/// ink is filled in its Separation at its tint with `/op`, with no font in
+/// the file.
+#[test]
+fn outlined_text_is_filled_in_its_cmyk_or_spot_ink_and_overprints() {
+    let dl = list(vec![
+        Item::Text(TextItem {
+            paint: tagged(&navy()),
+            ..TextItem::new("Navy", [10.0, 20.0], 12.0, Color::BLACK)
+        }),
+        Item::Text(TextItem {
+            paint: Paint {
+                overprint: true,
+                ..tagged(&reflex_blue(40.0))
+            },
+            ..TextItem::new("Ink", [10.0, 40.0], 12.0, Color::BLACK)
+        }),
+    ]);
+    let bytes = write_pdf_document_with(
+        &[(
+            &dl,
+            PdfPage::trimmed([100.0, 100.0]),
+            PdfPageLayers::default(),
+        )],
+        &PdfOptions {
+            fonts: crate::pdf::FontPolicy::OutlineAll,
+            ..plain()
+        },
+        &IccProfiles::default(),
+    )
+    .unwrap();
+    let pdf = String::from_utf8_lossy(&bytes);
+    assert!(!pdf.contains("/Font") && !pdf.contains("BT"), "{pdf}");
+    assert!(pdf.contains("1 0.72 0 0.06 k"), "{pdf}");
+    assert!(pdf.contains("/Separation /Reflex#20Blue"), "{pdf}");
+    assert!(pdf.contains("cs\n0.4 scn"), "{pdf}");
+    assert!(pdf.contains("/OP false\n  /op true\n  /OPM 1"), "{pdf}");
+    assert!(pdf.contains("\nf\n"), "{pdf}");
 }

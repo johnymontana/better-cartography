@@ -5,7 +5,7 @@ use std::process::Command;
 
 use carto_core::display_list::{DisplayList, Group, ImageItem, ImagePixels, Item};
 
-use super::super::{PdfOptions, PdfPage, write_pdf_page};
+use super::super::{FontPolicy, PdfOptions, PdfPage, write_pdf_page};
 
 fn image(width: u32, height: u32, rgba: Vec<u8>, dest: [f32; 4]) -> ImageItem {
     ImageItem {
@@ -35,6 +35,7 @@ fn written(dl: &DisplayList, size: [f64; 2]) -> String {
         &PdfOptions {
             title: None,
             compress: false,
+            fonts: FontPolicy::Embed,
         },
     )
     .unwrap();

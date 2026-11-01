@@ -50,6 +50,7 @@ fn card(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
 fn list(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let section: ContextSection = args.get("section")?;
     let layer_id = args.opt_layer_id("layer_id")?;
+    let page_id = args.opt_str("page_id")?;
     let page = args.opt_u64("page")?.unwrap_or(1);
     let page_size = args
         .opt_u64("page_size")?
@@ -74,6 +75,7 @@ fn list(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let page = s.context_page(ContextPageQuery {
         section,
         layer_id,
+        page_id,
         page: page as u32,
         page_size: page_size as u32,
     })?;
@@ -843,6 +845,7 @@ mod tests {
             &s.context_page(ContextPageQuery {
                 section: ContextSection::Layers,
                 layer_id: None,
+                page_id: None,
                 page: 2,
                 page_size: 2,
             })
@@ -885,7 +888,8 @@ mod tests {
         conformance::assert_reads_every_argument(
             &mut s,
             "agent.context.list",
-            json!({"section": "features", "layer_id": ids[0], "page": 1, "page_size": 2}),
+            // page_id is read for every section; only art and frames use it.
+            json!({"section": "features", "layer_id": ids[0], "page_id": "p", "page": 1, "page_size": 2}),
         );
         // Changes, after a drained commit.
         s.set_layer_opacity(&ids[1], 0.5).unwrap();

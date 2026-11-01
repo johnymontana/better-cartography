@@ -121,6 +121,33 @@ impl Session {
         Ok(())
     }
 
+    /// An automated feature override (#876) is one feature's, but its
+    /// region is not checked yet: a live `restrict_region` constraint on
+    /// the layer refuses it, as it refuses a layer-wide style edit.
+    pub(crate) fn check_feature_override_constraints(
+        &self,
+        id: &str,
+        intent: EditIntent,
+    ) -> Result<(), SessionError> {
+        if intent == EditIntent::Manual {
+            return Ok(());
+        }
+        let target = Self::parse_id(id)?;
+        for record in self.constraints() {
+            if record.kind == ConstraintKind::RestrictRegion
+                && self.constraint_covers(record, target)
+            {
+                self.constraint_region(record, id)?;
+                return Err(Self::constraint_refusal(
+                    record,
+                    id,
+                    "a feature override is not checked against a region",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Automated Terrain v1 import/generation cannot currently prove regional
     /// confinement. Relevant source, replacement and destination-group scopes
     /// all apply; a new root layer is still covered by document-wide scope.

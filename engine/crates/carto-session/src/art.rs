@@ -59,6 +59,10 @@ pub use image::{
 mod scale_bar;
 pub use scale_bar::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 
+// Frame-linked north arrows (#865).
+mod north_arrow;
+pub use north_arrow::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
+
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -355,6 +359,10 @@ struct ArtSchemas {
     frame_overrides: FrameOverrides,
     frame_layer_override: carto_core::art::FrameLayerOverride,
     pages_export: crate::PagesExport,
+    font_report: crate::FontReport,
+    font_replace_spec: crate::FontReplaceSpec,
+    font_replacement: crate::FontReplacement,
+    text_outlines: crate::TextOutlines,
     document_color: carto_core::color_profile::DocumentColor,
     color_profile_info: crate::ColorProfileInfo,
     profile_request: crate::ProfileRequest,
@@ -370,6 +378,9 @@ struct ArtSchemas {
     scale_bar_patch: ScaleBarPatch,
     scale_bar_record: ScaleBarRecord,
     linked_art: LinkedArt,
+    north_arrow_spec: NorthArrowSpec,
+    north_arrow_patch: NorthArrowPatch,
+    north_arrow_record: NorthArrowRecord,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -386,10 +397,13 @@ struct ArtSchemas {
 /// `AppearanceSlot`, `SlotSpec`, `SlotPatch` and `DashOrNone` (#866),
 /// `export.pages.run`'s `PagesExport` (#863), the colour profile shapes
 /// `DocumentColor`, `ColorProfileInfo`, `ProfileRequest` and `ProfileReport`
-/// (#860), `AttributionSpec`, `AttributionPatch`, `AttributionRecord` and
-/// `AttributionRegeneration` (#884), `ImageSpec`, `ImagePatch` and
-/// `ImageRecord` (#874), and `ScaleBarSpec`, `ScaleBarPatch`,
-/// `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt` (#853).
+/// (#860), `FontReport`, `FontReplaceSpec`, `FontReplacement` and
+/// `TextOutlines` (#862), `AttributionSpec`, `AttributionPatch`,
+/// `AttributionRecord` and `AttributionRegeneration` (#884), `ImageSpec`,
+/// `ImagePatch` and `ImageRecord` (#874), `ScaleBarSpec`, `ScaleBarPatch`,
+/// `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt` (#853), and
+/// `NorthArrowSpec`, `NorthArrowPatch` (with `NorthReferenceSpec`) and
+/// `NorthArrowRecord` (#865).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -422,7 +436,14 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 fn refused(prefix: &str, error: ArtError) -> SessionError {
     let new_node = matches!(
         prefix,
-        "/rect" | "/path" | "/text" | "/frame" | "/image" | "/scale_bar" | "/attribution"
+        "/rect"
+            | "/path"
+            | "/text"
+            | "/frame"
+            | "/image"
+            | "/scale_bar"
+            | "/north_arrow"
+            | "/attribution"
     );
     let field = match error.field {
         ArtField::Transform if new_node => "at_pt",
@@ -755,7 +776,8 @@ impl Session {
             self.check_frame_crs(crs)?;
         }
         self.check_frame_scale(&next).map_err(|e| refused("", e))?;
-        // A scale bar measures a map frame on its page (#853).
+        // A scale bar (#853) or a north arrow (#865) is linked to a map
+        // frame on its page.
         if let Some((page, _)) = self.project.locate_art(id) {
             self.check_scale_bar_link(page, &next)?;
         }

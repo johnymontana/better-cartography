@@ -42,6 +42,11 @@ use serde_json::{Value, json};
 
 use crate::{CellValue, ChangeEvent, Session, SessionError, TableQuery};
 
+// The Layout workspace's page, selected artwork and frames (#911).
+mod page_cards;
+pub use page_cards::{ArtSelectionCard, FrameCard, FrameLink, MAX_CARD_ART, PageCard};
+use page_cards::{page_exists, text_range_fits, text_range_problem};
+
 /// The project card's target in tokens (#323).
 pub const CARD_TOKENS: usize = 1500;
 /// The project card's default budget in characters: [`CARD_TOKENS`] at
@@ -89,11 +94,31 @@ pub struct HostContext {
     /// are dropped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selected_art_ids: Vec<String>,
+    /// The page the Layout workspace shows (#911), as a page id. Absent is
+    /// none and is not written; an id whose page no longer exists is
+    /// dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_page_id: Option<String>,
+    /// The characters selected in a text node (#911). Absent is none and is
+    /// not written; dropped when its node is gone or no longer holds the
+    /// range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_text_range: Option<TextRangeRef>,
     /// The visible extent, in map CRS units.
     pub view_extent: Bbox,
     /// `[width, height]` of the canvas, in points.
     #[schemars(with = "[u32; 2]")]
     pub canvas_size: (u32, u32),
+}
+
+/// A range of a text node's content (#911): `[start, end)` in Unicode
+/// scalar values, `start <= end <= ` the content's length.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextRangeRef {
+    pub art_id: String,
+    pub start: usize,
+    pub end: usize,
 }
 
 /// What a reference names.
@@ -159,6 +184,10 @@ pub struct SelectionCard {
     pub features: Vec<(String, i64)>,
     pub labels: Vec<(String, i64)>,
     pub stale: Vec<StaleRef>,
+    /// The selected page artwork (#911), in the host's order; none is not
+    /// written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub art: Vec<ArtSelectionCard>,
 }
 
 /// A layer the engine refuses to edit, and the layer whose lock holds it.
@@ -217,6 +246,14 @@ pub struct ContextSnapshot {
     pub constraints: Vec<ConstraintRecord>,
     /// Newest last, at most [`RECENT_CHANGES`].
     pub recent_changes: Vec<ChangeEvent>,
+    /// The page the host shows, else the selection's, else the first
+    /// (#911); none, and not written, in a document without pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageCard>,
+    /// The map frames on `page`, in `art.tree.list` order, with what is
+    /// linked to them (#911); none is not written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<FrameCard>,
 }
 
 /// A section the card shortened, and the call that pages the rest.
@@ -231,7 +268,10 @@ pub struct Omitted {
 
 /// The compact project card: deterministic text within a character budget.
 /// Selection, locks, constraints, pending approvals, warnings and jobs are never shortened;
-/// layers, then recent changes, are, each recorded in `omitted`.
+/// layers, then recent changes, are, each recorded in `omitted`. In a
+/// document with pages, the page section (#911) is never shortened either,
+/// but lists at most [`MAX_CARD_ART`] selected items and frames, the rest
+/// recorded in `omitted`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ProjectCard {
     pub document_id: String,
@@ -258,6 +298,10 @@ pub enum ContextSection {
     Constraints,
     Jobs,
     Locks,
+    /// The selected page artwork (#911), optionally of one page.
+    Art,
+    /// The map frames of a page (#911): `page_id`, else the card's page.
+    Frames,
 }
 
 impl ContextSection {
@@ -270,6 +314,8 @@ impl ContextSection {
         "constraints",
         "jobs",
         "locks",
+        "art",
+        "frames",
     ];
 }
 
@@ -278,6 +324,10 @@ pub struct ContextPageQuery {
     pub section: ContextSection,
     /// Required for `features` and `labels`.
     pub layer_id: Option<String>,
+    /// For `art` and `frames` (#911): only that page's. Not `page`, which
+    /// is the page number below.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
     /// From 1.
     pub page: u32,
     /// 1 to [`MAX_PAGE_SIZE`].
@@ -506,6 +556,7 @@ pub(crate) struct ContextSchemas {
     resolution: ReferenceResolution,
     conversation_ref: ConversationRef,
     stale_ref: StaleRef,
+    text_range: TextRangeRef,
 }
 
 /// A problem with a constraint record: a JSON pointer into the record, an
@@ -647,6 +698,20 @@ impl ContextState {
             // Page artwork has no stale list: a removed node simply leaves
             // the selection, as it leaves the Layout canvas's.
             h.selected_art_ids.retain(|id| art_exists(project, id));
+            // So do the active page and a text range whose page or node is
+            // gone (#911).
+            if h.active_page_id
+                .as_deref()
+                .is_some_and(|id| !page_exists(project, id))
+            {
+                h.active_page_id = None;
+            }
+            if h.selected_text_range
+                .as_ref()
+                .is_some_and(|r| !text_range_fits(project, r))
+            {
+                h.selected_text_range = None;
+            }
         }
         for r in removed {
             self.push_stale(r);
@@ -782,6 +847,17 @@ impl Session {
                 "host context is for document {}; this session is document {document}",
                 context.document_id
             )));
+        }
+        if let Some(problem) = context
+            .selected_text_range
+            .as_ref()
+            .and_then(|r| text_range_problem(&self.project, r))
+        {
+            return Err(SessionError::Validation(vec![crate::ValidationProblem {
+                path: "/context/selected_text_range".into(),
+                code: "range".into(),
+                message: problem,
+            }]));
         }
         let mut prepared = self.context.clone();
         let state = &mut prepared;
@@ -919,7 +995,14 @@ impl Session {
                 .map(|h| h.selected_label_ids.clone())
                 .unwrap_or_default(),
             stale: self.stale_selection().to_vec(),
+            art: self.art_selection_cards(host.as_ref(), None),
         };
+        let page = self.page_card(host.as_ref());
+        let frames = page
+            .as_ref()
+            .and_then(|p| p.id.parse().ok())
+            .map(|p| self.frame_cards(p))
+            .unwrap_or_default();
         ContextSnapshot {
             document_id: info.document_id.to_string(),
             parent_document_id: info.parent_document_id.map(|p| p.to_string()),
@@ -937,6 +1020,8 @@ impl Session {
             jobs: self.job_cards(),
             constraints: self.context.constraints.clone(),
             recent_changes: self.context.recent.iter().cloned().collect(),
+            page,
+            frames,
         }
     }
 
@@ -1048,6 +1133,13 @@ impl Session {
             ));
         }
         req.push(sel.join("\n"));
+        // The Layout page, its selected artwork and frames (#911): only in
+        // a document with pages, so a page-less card prints as before.
+        let mut omitted = Vec::new();
+        if let Some((section, shortened)) = self.page_section(&snap) {
+            req.push(section);
+            omitted.extend(shortened);
+        }
         let mut locks = vec![format!("## Locks ({})", snap.locks.len())];
         for l in &snap.locks {
             if l.holder_id == l.id {
@@ -1145,7 +1237,6 @@ impl Session {
         };
         let required = len(&req);
         let over_budget = required > max_chars;
-        let mut omitted = Vec::new();
         let mut parts = req;
 
         // Layers, then recent changes, within what is left. Each section
@@ -1386,6 +1477,29 @@ impl Session {
                     .map(serde_json::to_value)
                     .collect::<Result<_, _>>()?,
             ),
+            ContextSection::Art => {
+                let page = query
+                    .page_id
+                    .as_deref()
+                    .map(|id| self.existing_page(id))
+                    .transpose()?;
+                page_of(
+                    self.art_selection_cards(self.context.host.as_ref(), page)
+                        .iter()
+                        .map(crate::capabilities::registry::result_json)
+                        .collect::<Result<_, _>>()?,
+                )
+            }
+            ContextSection::Frames => {
+                page_of(match self.context_page_id(query.page_id.as_deref())? {
+                    Some(page) => self
+                        .frame_cards(page)
+                        .iter()
+                        .map(crate::capabilities::registry::result_json)
+                        .collect::<Result<_, _>>()?,
+                    None => Vec::new(),
+                })
+            }
             ContextSection::Labels => {
                 let id = layer()?;
                 self.existing_layer_id(&id)?;
@@ -2013,7 +2127,10 @@ impl Session {
 mod tests {
     use serde_json::json;
 
-    use crate::{Bbox, HostContext, PageSpec, RectSpec, Session};
+    use crate::{
+        Bbox, FrameSpec, HostContext, PageSpec, RectSpec, ScaleBarSpec, Session, TextRangeRef,
+        TextSpec,
+    };
 
     /// A session with one page and two named rectangles; their ids.
     fn page_with_two_rects() -> (Session, Vec<String>) {
@@ -2055,6 +2172,8 @@ mod tests {
             selected_feature_ids: Vec::new(),
             selected_label_ids: Vec::new(),
             selected_art_ids: art.to_vec(),
+            active_page_id: None,
+            selected_text_range: None,
             view_extent: Bbox::new(0.0, 0.0, 1.0, 1.0),
             canvas_size: (800, 600),
         }
@@ -2118,5 +2237,346 @@ mod tests {
         let text = s.project_card(crate::DEFAULT_CARD_CHARS).text;
         let line = format!("art: Frame ({}), Panel ({})", ids[0], ids[1]);
         assert!(text.contains(&line), "{line:?} missing:\n{text}");
+    }
+
+    /// #911: a page holding a title text, a frame with a scale bar, a
+    /// group holding a panel and a locked stamp; their ids.
+    struct Layout {
+        s: Session,
+        page: String,
+        title: String,
+        frame: String,
+        bar: String,
+        group: String,
+        panel: String,
+        stamp: String,
+    }
+
+    fn layout() -> Layout {
+        let mut s = Session::new("Layout context");
+        let page = s
+            .add_page(PageSpec {
+                name: Some("Poster".into()),
+                size_pt: [842.0, 595.0],
+                margins_pt: Some([20.0, 20.0, 20.0, 20.0]),
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap()
+            .id
+            .to_string();
+        let rect = |s: &mut Session, name: &str, x: f64| -> String {
+            let spec: RectSpec = serde_json::from_value(json!({
+                "name": name, "at_pt": [x, 500.0], "size_pt": [40.0, 30.0], "fill": "#808080",
+            }))
+            .unwrap();
+            s.add_rect(&page, spec).unwrap().node.id.to_string()
+        };
+        let title: TextSpec = serde_json::from_value(json!({
+            "name": "Title", "at_pt": [40.0, 60.0], "content": "Larkspur Range",
+            "font": {"family": "Helvetica", "size_pt": 24.0},
+        }))
+        .unwrap();
+        let title = s.add_text(&page, title).unwrap().node.id.to_string();
+        let frame: FrameSpec = serde_json::from_value(json!({
+            "name": "Main map", "at_pt": [40.0, 100.0], "size_pt": [400.0, 300.0],
+            "center": [0.0, 0.0], "scale_denominator": 25000.0,
+        }))
+        .unwrap();
+        let frame = s.add_frame(&page, frame).unwrap().node.id.to_string();
+        let bar: ScaleBarSpec = serde_json::from_value(json!({
+            "name": "Scale", "frame": frame, "at_pt": [40.0, 420.0],
+        }))
+        .unwrap();
+        let bar = s
+            .add_scale_bar(&page, bar)
+            .unwrap()
+            .record
+            .node
+            .id
+            .to_string();
+        let panel = rect(&mut s, "Panel", 500.0);
+        let group = s
+            .art_group(std::slice::from_ref(&panel), Some("Panel group"))
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let stamp = rect(&mut s, "Stamp", 600.0);
+        s.set_art_locked(&stamp, true).unwrap();
+        s.take_change_events();
+        Layout {
+            s,
+            page,
+            title,
+            frame,
+            bar,
+            group,
+            panel,
+            stamp,
+        }
+    }
+
+    fn layout_context(
+        s: &Session,
+        art: &[&String],
+        page: Option<&str>,
+        range: Option<(&str, usize, usize)>,
+    ) -> HostContext {
+        HostContext {
+            active_page_id: page.map(str::to_string),
+            selected_text_range: range.map(|(art_id, start, end)| TextRangeRef {
+                art_id: art_id.to_string(),
+                start,
+                end,
+            }),
+            ..context(s, &art.iter().map(|a| (*a).clone()).collect::<Vec<_>>())
+        }
+    }
+
+    /// A document without pages prints its snapshot and card exactly as
+    /// before #911: no page, frames or art keys, no page section.
+    #[test]
+    fn a_page_less_card_is_byte_identical() {
+        let mut s = Session::new("No pages");
+        s.set_host_context(context(&s, &[])).unwrap();
+        let snap = s.context_snapshot();
+        let value = serde_json::to_value(&snap).unwrap();
+        for key in ["page", "frames"] {
+            assert!(value.get(key).is_none(), "{key} in {value}");
+        }
+        assert!(value["selection"].get("art").is_none(), "{value}");
+        for key in ["active_page_id", "selected_text_range", "selected_art_ids"] {
+            assert!(value["host"].get(key).is_none(), "{key} in {value}");
+        }
+        let card = s.project_card(crate::DEFAULT_CARD_CHARS);
+        let expected = format!(
+            "# Document No pages ({}) revision {} crs {}\n## View\nextent {}; canvas 800x600 pt; scale 1:{}\n\
+             ## Selection\nlayers: none\nfeatures: none\nlabels: none\nart: none\n## Locks (0)\n\
+             ## Constraints (0)\n## Pending approvals (0)\n## Warnings (0)\n## Jobs (0 running)\n## Layers (0)",
+            snap.document_id,
+            snap.revision,
+            snap.crs,
+            super::bbox_text(&snap.view.extent),
+            snap.view.scale_denominator.unwrap().round(),
+        );
+        assert_eq!(card.text, expected);
+        assert!(card.omitted.is_empty());
+    }
+
+    /// The selection card names the text by id with its range and content,
+    /// the frame and the bar with the frame's scale, and the inherited
+    /// lock; the page card is the active page.
+    #[test]
+    fn card_names_the_selected_text_range_and_frame_scale() {
+        let mut l = layout();
+        l.s.set_art_locked(&l.group, true).unwrap();
+        l.s.take_change_events();
+        let ctx = layout_context(
+            &l.s,
+            &[&l.title, &l.frame, &l.bar, &l.panel, &l.stamp],
+            Some(&l.page),
+            Some((&l.title, 0, 8)),
+        );
+        l.s.set_host_context(ctx).unwrap();
+        let snap = l.s.context_snapshot();
+        let page = snap.page.as_ref().unwrap();
+        assert_eq!((page.id.as_str(), page.active), (l.page.as_str(), true));
+        assert_eq!((page.index, page.page_count, page.item_count), (0, 1, 5));
+        let title = &snap.selection.art[0];
+        assert_eq!(
+            (title.id.as_str(), title.kind.as_str()),
+            (l.title.as_str(), "text")
+        );
+        assert_eq!(title.selected_text.as_deref(), Some("Larkspur"));
+        assert_eq!(title.content_chars, Some(14));
+        let panel = &snap.selection.art[3];
+        assert!(panel.locked);
+        assert_eq!(panel.lock_holder_id.as_deref(), Some(l.group.as_str()));
+        assert_eq!(panel.parent_id.as_deref(), Some(l.group.as_str()));
+        let stamp = &snap.selection.art[4];
+        assert!(stamp.locked && stamp.lock_holder_id.is_none());
+        assert_eq!(snap.frames.len(), 1);
+        assert_eq!(snap.frames[0].links[0].id, l.bar);
+        assert_eq!(snap.frames[0].scale_denominator, 25000.0);
+
+        let text = l.s.project_card(crate::DEFAULT_CARD_CHARS).text;
+        for line in [
+            format!(
+                "## Page\nactive page Poster ({}) 1 of 1; 842x595 pt; margins [20, 20, 20, 20] pt; bleed 0 pt; 5 items",
+                l.page
+            ),
+            "selected art (5):".to_string(),
+            format!(
+                "- text Title ({}), text range 0..8 \"Larkspur\", content \"Larkspur Range\"",
+                l.title
+            ),
+            format!("- map frame Main map ({}), scale 1:25000", l.frame),
+            format!(
+                "- scale bar Scale ({}), measures Main map ({}) scale 1:25000",
+                l.bar, l.frame
+            ),
+            format!(
+                "- rectangle Panel ({}), locked by group Panel group ({})",
+                l.panel, l.group
+            ),
+            format!("- rectangle Stamp ({}), locked", l.stamp),
+            format!(
+                "frames (1):\n- Main map ({}) scale 1:25000, EPSG:3857; scale bar Scale ({})",
+                l.frame, l.bar
+            ),
+        ] {
+            assert!(text.contains(&line), "{line:?} missing:\n{text}");
+        }
+        // Without an active page the selection's page is shown, not active.
+        let ctx = layout_context(&l.s, &[&l.title], None, None);
+        l.s.set_host_context(ctx).unwrap();
+        let text = l.s.project_card(crate::DEFAULT_CARD_CHARS).text;
+        assert!(text.contains("\npage Poster ("), "{text}");
+        assert!(!text.contains("text range"), "{text}");
+    }
+
+    /// A fit-extent frame's card carries the scale the fit resolves to,
+    /// as `art.frame.get` does.
+    #[test]
+    fn the_frame_card_resolves_a_fit_extent_scale() {
+        let mut l = layout();
+        let patch: crate::FramePatch =
+            serde_json::from_value(json!({"fit_extent": [0.0, 0.0, 200000.0, 100000.0]})).unwrap();
+        l.s.set_frame(&l.frame, patch).unwrap();
+        l.s.take_change_events();
+        let resolved = l.s.frame_get(&l.frame).unwrap();
+        assert_eq!(resolved.scale_policy, crate::FrameScalePolicy::FitExtent);
+        let snap = l.s.context_snapshot();
+        let card = &snap.frames[0];
+        assert_eq!(card.scale_policy, crate::FrameScalePolicy::FitExtent);
+        assert_eq!(card.scale_denominator, resolved.scale_denominator);
+        assert_eq!(card.extent, resolved.extent);
+        assert_ne!(card.scale_denominator, 25000.0);
+        let text = l.s.project_card(crate::DEFAULT_CARD_CHARS).text;
+        let line = format!(
+            "- Main map ({}) scale 1:{} (fit extent), EPSG:3857",
+            l.frame,
+            resolved.scale_denominator.round()
+        );
+        assert!(text.contains(&line), "{line:?} missing:\n{text}");
+    }
+
+    /// A reversed range, one past its text's end or in a node that is not
+    /// a text is refused on push; one whose node goes, or an active page
+    /// that goes, is dropped when the change is drained, as an ungrouped
+    /// group leaves the selection.
+    #[test]
+    fn a_text_range_is_validated_on_push_and_pruned_after() {
+        let mut l = layout();
+        for (art, start, end) in [(&l.title, 5, 2), (&l.title, 0, 15), (&l.panel, 0, 1)] {
+            let ctx = layout_context(&l.s, &[art], None, Some((art, start, end)));
+            let Err(crate::SessionError::Validation(problems)) = l.s.set_host_context(ctx) else {
+                panic!("{start}..{end} in {art} was accepted");
+            };
+            assert_eq!(problems[0].path, "/context/selected_text_range");
+        }
+        assert!(l.s.host_context().is_none(), "a refused push keeps nothing");
+        // The whole content is a range; a missing node's range is dropped.
+        let missing = carto_core::art::ArtId::new().to_string();
+        let ctx = layout_context(&l.s, &[&l.title], Some(&l.page), Some((&missing, 0, 1)));
+        l.s.set_host_context(ctx).unwrap();
+        assert!(l.s.host_context().unwrap().selected_text_range.is_none());
+        let ctx = layout_context(
+            &l.s,
+            &[&l.title, &l.group],
+            Some(&l.page),
+            Some((&l.title, 0, 14)),
+        );
+        l.s.set_host_context(ctx.clone()).unwrap();
+        assert_eq!(l.s.host_context(), Some(&ctx));
+
+        // Ungrouping removes the group node: it leaves the selection.
+        l.s.art_ungroup(&l.group).unwrap();
+        l.s.take_change_events();
+        let host = l.s.host_context().unwrap();
+        assert_eq!(host.selected_art_ids, vec![l.title.clone()]);
+        assert!(host.selected_text_range.is_some());
+        // A shorter text no longer holds the range: it is dropped.
+        let patch: crate::TextPatch = serde_json::from_value(json!({"content": "Lark"})).unwrap();
+        l.s.set_text(&l.title, patch).unwrap();
+        l.s.take_change_events();
+        assert!(l.s.host_context().unwrap().selected_text_range.is_none());
+        // Removing the text and then the page drops both.
+        let ctx = layout_context(&l.s, &[&l.title], Some(&l.page), Some((&l.title, 1, 3)));
+        l.s.set_host_context(ctx).unwrap();
+        l.s.remove_art(&[l.title.as_str()]).unwrap();
+        l.s.take_change_events();
+        let host = l.s.host_context().unwrap();
+        assert!(host.selected_art_ids.is_empty() && host.selected_text_range.is_none());
+        assert_eq!(host.active_page_id.as_deref(), Some(l.page.as_str()));
+        l.s.set_art_locked(&l.stamp, false).unwrap();
+        l.s.remove_page(&l.page).unwrap();
+        l.s.take_change_events();
+        assert!(l.s.host_context().unwrap().active_page_id.is_none());
+        assert!(l.s.context_snapshot().page.is_none());
+    }
+
+    /// More selected items than the card lists are paged, and recorded as
+    /// omitted with the call that pages them.
+    #[test]
+    fn the_card_caps_selected_art_and_pages_the_rest() {
+        let mut l = layout();
+        let mut ids = Vec::new();
+        for i in 0..crate::MAX_CARD_ART + 3 {
+            let spec: RectSpec = serde_json::from_value(json!({
+                "name": format!("Box {i}"), "at_pt": [10.0, 10.0], "size_pt": [5.0, 5.0],
+            }))
+            .unwrap();
+            ids.push(l.s.add_rect(&l.page, spec).unwrap().node.id.to_string());
+        }
+        l.s.take_change_events();
+        let refs: Vec<&String> = ids.iter().collect();
+        let ctx = layout_context(&l.s, &refs, Some(&l.page), None);
+        l.s.set_host_context(ctx).unwrap();
+        let card = l.s.project_card(super::MAX_CARD_CHARS);
+        let next = format!(
+            "agent.context.list section=art page_id={} page=2 page_size={}",
+            l.page,
+            crate::MAX_CARD_ART
+        );
+        assert!(
+            card.text.contains(&format!("... 3 more: {next}")),
+            "{}",
+            card.text
+        );
+        let omitted = card.omitted.iter().find(|o| o.section == "art").unwrap();
+        assert_eq!(
+            (omitted.shown, omitted.total),
+            (crate::MAX_CARD_ART, ids.len())
+        );
+        assert_eq!(omitted.next, next);
+        assert!(card.text.contains(&format!("Box 11 ({})", ids[11])));
+        assert!(
+            !card
+                .text
+                .contains(&format!("- rectangle Box 12 ({})", ids[12]))
+        );
+        let page =
+            l.s.context_page(crate::ContextPageQuery {
+                section: crate::ContextSection::Art,
+                layer_id: None,
+                page_id: Some(l.page.clone()),
+                page: 2,
+                page_size: crate::MAX_CARD_ART as u32,
+            })
+            .unwrap();
+        let paged: Vec<&str> = page
+            .items
+            .iter()
+            .map(|i| i["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            paged,
+            ids[crate::MAX_CARD_ART..]
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        );
     }
 }
