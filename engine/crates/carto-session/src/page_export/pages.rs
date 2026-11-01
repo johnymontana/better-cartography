@@ -82,6 +82,8 @@ pub struct PagesExportJob {
     title: Option<String>,
     include_bleed: bool,
     warnings: Vec<String>,
+    /// The ICC profiles the pages' CMYK is read in (#868).
+    profiles: carto_render::pdf::IccProfiles,
 }
 
 /// `problem` about the `n`-th page (1-based), `name`: its message names
@@ -147,11 +149,15 @@ impl Session {
             let dl = self
                 .compile_page_for_export(*id, options.include_bleed)
                 .map_err(|e| on_page(n, &page.name, e))?;
-            pdf::refuse_tagged(page).map_err(|e| on_page(n, &page.name, e))?;
             pdf::refuse_unsupported(&dl).map_err(|e| on_page(n, &page.name, e))?;
             let layers = pdf::page_layers(page);
             let size_pt = output_size(page, options.include_bleed);
-            warnings.extend((dl.warnings.iter()).map(|w| format!("page {n} “{}”: {w}", page.name)));
+            // An overprinted sRGB colour is knocked out, never silently (#868).
+            let overprints = carto_render::pdf::overprint_warnings(&dl);
+            warnings.extend(
+                (dl.warnings.iter().chain(&overprints))
+                    .map(|w| format!("page {n} “{}”: {w}", page.name)),
+            );
             pages.push(CompiledPage {
                 pdf: pdf::pdf_page(size_pt, page.bleed_pt, options.include_bleed),
                 summary: ExportedPage {
@@ -166,9 +172,12 @@ impl Session {
             });
         }
         self.last_warnings.replace(warnings.clone());
+        let profiles =
+            carto_render::pdf::IccProfiles::of_lists(pages.iter().map(|p| &p.dl), &self.assets);
         Ok(PagesExportJob {
             agent: self.agent_export_binding(),
             pages,
+            profiles,
             title: (!self.project.name.is_empty()).then(|| self.project.name.clone()),
             include_bleed: options.include_bleed,
             warnings,
@@ -222,7 +231,7 @@ impl PagesExportJob {
                 let pages: Vec<_> = (self.pages.iter())
                     .map(|p| (&p.dl, p.pdf, p.layers.clone()))
                     .collect();
-                pdf::write_pdf_file(file, &pages, self.title.clone(), step)
+                pdf::write_pdf_file(file, &pages, self.title.clone(), &self.profiles, step)
             },
             &|handle| PagesExport {
                 job_id: handle.id().as_str().to_owned(),

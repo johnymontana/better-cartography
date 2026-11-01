@@ -339,6 +339,8 @@ fn gradients_and_patterns_are_refused_naming_their_slice() {
     nested.push(image.clone());
     assert_eq!(unsupported(&list(vec![Item::Group(nested), image])), None);
     let gradient = Paint {
+        tagged: None,
+        overprint: false,
         color: Color::BLACK,
         gradient: Some(Gradient::linear_at_angle(
             0.0,

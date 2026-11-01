@@ -27,8 +27,10 @@
 //! group needs the form (`Group::clip`). Paths are `m`/`l`/`c` (a quadratic
 //! is raised to the cubic it equals) and `h`, filled by their fill rule;
 //! strokes always set `w`, `J`, `j` and Skia's miter limit `4 M`, and `d`
-//! for a dash Skia draws. Colours are untagged DeviceRGB (ICC and CMYK are
-//! #868), a colour's alpha an ExtGState `/ca` or `/CA`. A fill and stroke
+//! for a dash Skia draws. Untagged colours are DeviceRGB; CMYK is
+//! ICCBased or DeviceCMYK and a spot ink a Separation, with overprint
+//! through an ExtGState (#868, [`color`](self::color)); a colour's alpha is
+//! an ExtGState `/ca` or `/CA`. A fill and stroke
 //! with any alpha are painted in two passes, because `B` would composite
 //! them as one object, and Skia composites them separately.
 //!
@@ -47,7 +49,8 @@
 //!
 //! What it cannot encode yet is refused before anything is written, naming
 //! the slice that adds it ([`unsupported`]): gradients and patterns
-//! (#875); and a font whose licence forbids embedding, or whose
+//! (#875); a spot ink under a gradient, a pattern or a blend mode other
+//! than normal is refused for good ([`spot_refusal`]); and a font whose licence forbids embedding, or whose
 //! glyphs are colour images (emoji), is refused naming the font
 //! ([`check`], [`FontRefusal`]; outlining a restricted font arrives with
 //! #862, and no slice plans colour glyphs yet).
@@ -67,11 +70,15 @@ use pdf_writer::types::{BlendMode as PdfBlend, LineCapStyle, LineJoinStyle};
 use pdf_writer::writers::Resources;
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, TextStr};
 
+mod color;
 mod glyf;
 mod images;
 mod ocg;
 mod text;
 
+pub use color::{
+    IccProfiles, SpotReason, SpotRefusal, has_tagged, overprint_warnings, spot_refusal,
+};
 pub use ocg::{PdfFrame, PdfPageLayers, optional_content_names};
 pub use text::{FontRefusal, FontRefusalReason};
 
@@ -175,6 +182,9 @@ impl Unsupported {
 pub enum PdfError {
     #[error("{}", .0.message())]
     Unsupported(Unsupported),
+    /// A spot ink that cannot be a Separation (#868).
+    #[error("{}", .0.message())]
+    Spot(SpotRefusal),
     /// A font the PDF cannot embed (#857).
     #[error("{}", .0.message())]
     Font(FontRefusal),
@@ -211,11 +221,14 @@ fn paint_unsupported(paint: &Paint) -> Option<Unsupported> {
     }
 }
 
-/// Whether [`write_pdf_document`] can write `dl`: what [`unsupported`] finds,
-/// then the first font its text is set in that cannot be embedded
-/// ([`FontRefusal`]). Shapes the text, as writing does; the page size is
-/// not checked.
+/// Whether [`write_pdf_document`] can write `dl`: what [`spot_refusal`]
+/// finds, then what [`unsupported`] finds, then the first font its text is
+/// set in that cannot be embedded ([`FontRefusal`]). Shapes the text, as
+/// writing does; the page size is not checked.
 pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
+    if let Some(refusal) = spot_refusal(dl) {
+        return Err(PdfError::Spot(refusal));
+    }
     if let Some(u) = unsupported(dl) {
         return Err(PdfError::Unsupported(u));
     }
@@ -244,6 +257,17 @@ pub fn write_pdf_document(
     pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
     opts: &PdfOptions,
 ) -> Result<Vec<u8>, PdfError> {
+    write_pdf_document_with(pages, opts, &IccProfiles::default())
+}
+
+/// [`write_pdf_document`] with the ICC profiles tagged CMYK is read in
+/// (#868, [`IccProfiles::of_lists`]): CMYK whose profile is among them is
+/// ICCBased, other CMYK DeviceCMYK.
+pub fn write_pdf_document_with(
+    pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
+    opts: &PdfOptions,
+    profiles: &IccProfiles,
+) -> Result<Vec<u8>, PdfError> {
     if pages.is_empty() {
         return Err(PdfError::NoPages);
     }
@@ -264,6 +288,7 @@ pub fn write_pdf_document(
         images: BTreeMap::new(),
         ocgs: Vec::new(),
         wraps: HashMap::new(),
+        colors: color::Spaces::new(profiles.clone()),
     };
     let (catalog, tree) = (Ref::new(1), Ref::new(2));
     let page_refs: Vec<(Ref, Ref)> = (0..count)
@@ -316,6 +341,9 @@ impl Writer {
         let mut content = Content::new();
         content.transform([1.0, 0.0, 0.0, -1.0, 0.0, hm]);
         let mut res = Res::default();
+        // Tagged paint blends in CMYK (#868).
+        self.colors.cmyk_groups = has_tagged(&dl.root);
+        let cmyk = self.colors.cmyk_groups;
         self.write_group(&dl.root, &mut content, &mut res);
         let bytes = self.encode(&content.finish());
 
@@ -330,11 +358,7 @@ impl Writer {
                 .trim_box(pdf_rect(page.trim_box))
                 .contents(contents);
             res.write(p.resources());
-            p.group()
-                .transparency()
-                .isolated(true)
-                .color_space()
-                .device_rgb();
+            group_space(p.group().transparency().isolated(true).color_space(), cmyk);
         }
         let mut stream = self.pdf.stream(contents, &bytes);
         if self.compress {
@@ -348,12 +372,14 @@ impl Writer {
 /// a validated node cannot reach beyond it (ADR 0015).
 const FORM_EXTENT: f32 = carto_core::art::MAX_ART_EXTENT_PT as f32;
 
-/// An ExtGState's entries: `/ca`, `/CA` (as `f32` bits) and `/BM`.
+/// An ExtGState's entries: `/ca`, `/CA` (as `f32` bits), `/BM`, and the
+/// fill's and stroke's overprint (`/op`, `/OP`, with `/OPM 1`; #868).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct GsKey {
     fill_alpha: Option<u32>,
     stroke_alpha: Option<u32>,
     blend: Option<u8>,
+    overprint: Option<(bool, bool)>,
 }
 
 /// The resources one content stream uses, in the order it met them.
@@ -367,6 +393,8 @@ struct Res {
     /// Optional content groups (#863) by their place in the document's,
     /// `/oc<place + 1>`.
     properties: Vec<(usize, Ref)>,
+    /// ICCBased and Separation colour spaces (#868), `/CS<n>`.
+    color_spaces: Vec<Ref>,
 }
 
 impl Res {
@@ -396,6 +424,13 @@ impl Res {
             self.images.push(r);
         }
         format!("Im{}", r.get())
+    }
+
+    fn color_space(&mut self, r: Ref) -> String {
+        if !self.color_spaces.contains(&r) {
+            self.color_spaces.push(r);
+        }
+        format!("CS{}", r.get())
     }
 
     fn property(&mut self, ocg: usize, r: Ref) -> String {
@@ -431,6 +466,13 @@ impl Res {
                 dict.pair(Name(name.as_bytes()), *r);
             }
         }
+        if !self.color_spaces.is_empty() {
+            let mut dict = res.color_spaces();
+            for r in &self.color_spaces {
+                let name = format!("CS{}", r.get());
+                dict.pair(Name(name.as_bytes()), *r);
+            }
+        }
         if !self.fonts.is_empty() {
             let mut dict = res.fonts();
             for r in &self.fonts {
@@ -456,6 +498,8 @@ struct Writer {
     /// The current page's groups wrapped in optional content
     /// ([`ocg::Plan::wraps`]).
     wraps: HashMap<*const Group, Vec<usize>>,
+    /// CMYK and spot colour spaces (#868).
+    colors: color::Spaces,
 }
 
 impl Writer {
@@ -488,6 +532,11 @@ impl Writer {
         }
         if let Some(b) = key.blend {
             gs.blend_mode(pdf_blend(BlendMode::ALL[usize::from(b)]));
+        }
+        if let Some((fill, stroke)) = key.overprint {
+            gs.overprint(stroke)
+                .overprint_fill(fill)
+                .overprint_mode(pdf_writer::types::OverprintMode::IgnoreZeroChannel);
         }
         gs.finish();
         self.gstates.insert(key, r);
@@ -534,6 +583,7 @@ impl Writer {
             fill_alpha: Some(alpha),
             stroke_alpha: Some(alpha),
             blend: Some(blend_index(g.blend)),
+            overprint: None,
         });
         let mut inner = Content::new();
         let mut inner_res = Res::default();
@@ -560,12 +610,10 @@ impl Writer {
         if self.compress {
             xobject.filter(Filter::FlateDecode);
         }
-        xobject
-            .group()
-            .transparency()
-            .isolated(true)
-            .color_space()
-            .device_rgb();
+        group_space(
+            xobject.group().transparency().isolated(true).color_space(),
+            self.colors.cmyk_groups,
+        );
         inner_res.write(xobject.resources());
         xobject.finish();
         let gs = res.gstate(gs);
@@ -586,13 +634,14 @@ impl Writer {
         if let Some(s) = stroke {
             stroke_state(content, s);
         }
+        self.overprint(fill, stroke.map(|s| &s.paint), content, res);
         let translucent = |p: &Paint| p.color.a < 255;
         match (fill, stroke) {
             // `B` composites the fill and stroke as one object, which only
             // looks as Skia's two draws do when both are opaque.
             (Some(f), Some(s)) if !translucent(f) && !translucent(&s.paint) => {
-                set_rgb(content, f.color, true);
-                set_rgb(content, s.paint.color, false);
+                self.set_color(f, true, content, res);
+                self.set_color(&s.paint, false, content, res);
                 path_ops(content, &item.path);
                 match item.path.fill_rule {
                     FillRule::NonZero => content.fill_nonzero_and_stroke(),
@@ -601,7 +650,7 @@ impl Writer {
             }
             _ => {
                 if let Some(f) = fill {
-                    self.colour(f.color, true, content, res);
+                    self.colour(f, true, content, res);
                     path_ops(content, &item.path);
                     match item.path.fill_rule {
                         FillRule::NonZero => content.fill_nonzero(),
@@ -609,7 +658,7 @@ impl Writer {
                     };
                 }
                 if let Some(s) = stroke {
-                    self.colour(s.paint.color, false, content, res);
+                    self.colour(&s.paint, false, content, res);
                     path_ops(content, &item.path);
                     content.stroke();
                 }
@@ -618,10 +667,11 @@ impl Writer {
         content.restore_state();
     }
 
-    /// Set the fill (`fill`) or stroke colour, its alpha through an
-    /// ExtGState.
-    fn colour(&mut self, c: Color, fill: bool, content: &mut Content, res: &mut Res) {
-        set_rgb(content, c, fill);
+    /// Set the fill (`fill`) or stroke colour of `p` (in its CMYK or spot
+    /// colour space when tagged, #868), its alpha through an ExtGState.
+    fn colour(&mut self, p: &Paint, fill: bool, content: &mut Content, res: &mut Res) {
+        self.set_color(p, fill, content, res);
+        let c = p.color;
         if c.a < 255 {
             let alpha = Some((f32::from(c.a) / 255.0).to_bits());
             let key = if fill {
@@ -629,12 +679,14 @@ impl Writer {
                     fill_alpha: alpha,
                     stroke_alpha: None,
                     blend: None,
+                    overprint: None,
                 }
             } else {
                 GsKey {
                     fill_alpha: None,
                     stroke_alpha: alpha,
                     blend: None,
+                    overprint: None,
                 }
             };
             let gs = self.gstate(key);
@@ -647,6 +699,16 @@ impl Writer {
 /// The item's stroke when it draws a line ([`Stroke::is_drawn`]).
 fn drawn(item: &PathItem) -> Option<&Stroke> {
     item.stroke.as_ref().filter(|s| s.is_drawn())
+}
+
+/// A transparency group's blending space: DeviceCMYK on a page with tagged
+/// paint (#868), DeviceRGB otherwise.
+fn group_space(space: pdf_writer::writers::ColorSpace<'_>, cmyk: bool) {
+    if cmyk {
+        space.device_cmyk();
+    } else {
+        space.device_rgb();
+    }
 }
 
 fn set_rgb(content: &mut Content, c: Color, fill: bool) {

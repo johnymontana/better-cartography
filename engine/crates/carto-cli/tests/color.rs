@@ -2,7 +2,7 @@
 //! paints a rectangle from `swatch:<id>`, `art set --fill cmyk:…` gives
 //! another CMYK, `art get --json` is byte-identical in two fresh processes
 //! with the exact values and the ink name, the PNG shows the spot's
-//! alternate, and PDF refuses the page naming #868.
+//! alternate, and PDF prints the ink as a Separation (#868).
 use std::path::Path;
 use std::process::Command;
 
@@ -159,13 +159,16 @@ fn a_spot_and_a_cmyk_fill_survive_save_and_the_png_shows_the_alternate() {
     assert_eq!(pixel(&png, mm(45.0), mm(35.0)), [0x00, 0x14, 0x89]);
     assert_eq!(pixel(&png, mm(125.0), mm(35.0)), [0, 67, 240]);
 
-    // PDF refuses, naming #868, and writes nothing.
+    // PDF prints the ink as a Separation and the CMYK in CMYK (#868).
     let pdf = dir.path().join("p.pdf");
-    let refused = run(&["page", "export", p, "--page", "1", "--out", path(&pdf)]);
-    assert!(!refused.status.success());
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(stderr.contains("#868"), "{stderr}");
-    assert!(!pdf.exists());
+    carto(&["page", "export", p, "--page", "1", "--out", path(&pdf)]);
+    let bytes = std::fs::read(&pdf).unwrap();
+    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    assert!(
+        has(b"/Separation /Reflex#20Blue"),
+        "no Separation of the ink"
+    );
+    assert!(has(b"/CS /DeviceCMYK"), "the page blends in CMYK");
 
     // Editing the swatch repaints the linked rectangle; removing unlinks it.
     let edited = carto(&[

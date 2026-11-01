@@ -1648,6 +1648,8 @@ fn number_of(e: &Expr<f64>, fallback: f64) -> f64 {
 /// colour is SQL takes `color` until the feature's value is set.
 fn paint_of(color: Color, gradient: Option<&GradientSpec>) -> Paint {
     Paint {
+        tagged: None,
+        overprint: false,
         pattern: None,
         color,
         gradient: gradient.map(|g| gradient_of(g, color)),
@@ -1730,6 +1732,8 @@ impl ResolvedSymbol {
                         .as_ref()
                         .map_err(|e| format!("pattern “{}”: {e}", p.asset))?;
                     Ok(Paint {
+                        tagged: None,
+                        overprint: false,
                         color: Color::WHITE.with_alpha((p.opacity * 255.0).round() as u8),
                         gradient: None,
                         pattern: Some(carto_core::display_list::Pattern {
