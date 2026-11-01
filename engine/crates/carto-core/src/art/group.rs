@@ -13,7 +13,8 @@
 //!   bounds a top-level node's transform does (finite, not singular, each
 //!   entry within ±[`MAX_ART_EXTENT_PT`]), so the display list's nested
 //!   `f32` transforms stay finite. A map frame inside a group stays rigid on
-//!   the page: its page transform is a translation (ADR 0015, #895).
+//!   the page: its page transform moves and turns it, never scales it (ADR
+//!   0015, #895).
 //! - A group has no fill or stroke slot of its own (its items carry their
 //!   appearance stacks, #866); its bounds are the union of its children's through its
 //!   transform (an empty group's is its origin).
@@ -141,7 +142,7 @@ pub(super) fn validate(children: &[ArtNode]) -> Result<(), ArtError> {
 
 /// Each node inside a group whose transform is `parent` checked in the
 /// group's parent's space: its composed transform within the bounds a
-/// node's own transform has, a map frame's a translation and a scale bar's
+/// node's own transform has, a map frame's (#895), a scale bar's
 /// (#853) or a north arrow's (#865) rigid.
 pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), ArtError> {
     for child in children {
@@ -153,7 +154,8 @@ pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), 
         match &child.kind {
             ArtKind::Frame { .. } => frame::validate_transform(&world).map_err(|e| ArtError {
                 message: format!(
-                    "map frame “{}” inside the group: {} (a group holding a map frame only moves)",
+                    "map frame “{}” inside the group: {} (a group holding a map frame may move \
+                     and turn but not scale or reflect it)",
                     child.name, e.message
                 ),
                 ..e
