@@ -746,6 +746,62 @@ mod tests {
             assert_eq!(s.revision(), revision);
         }
     }
+    /// #895 turns map frames, not the main map view: a rotated
+    /// `project.view` still refuses map export as before (#898 owns it), and
+    /// writes nothing; turning a frame leaves `project.view.rotation_deg`.
+    #[test]
+    fn a_rotated_map_view_still_refuses_export_and_a_turned_frame_leaves_it() {
+        let (mut s, dir, _) = conformance::session_with_layer();
+        let page = s
+            .add_page(crate::PageSpec {
+                name: None,
+                size_pt: carto_core::art::PageSize::A4.size_pt(false),
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap()
+            .id
+            .to_string();
+        let frame = s
+            .add_frame(
+                &page,
+                crate::FrameSpec {
+                    name: None,
+                    at_pt: None,
+                    size_pt: None,
+                    center: None,
+                    scale_denominator: None,
+                    rotation_deg: Some(30.0),
+                    clip: None,
+                    fill: None,
+                    stroke: None,
+                    stroke_width_pt: None,
+                    index: None,
+                },
+            )
+            .unwrap();
+        let carto_core::art::ArtKind::Frame { view, .. } = &frame.node.kind else {
+            panic!()
+        };
+        assert_eq!(view.rotation_deg, 30.0);
+        assert_eq!(
+            s.project.view.rotation_deg, 0.0,
+            "the map view is not turned"
+        );
+        s.project.view.rotation_deg = 30.0;
+        let path = dir.path().join("rotated.png");
+        let outcome = conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new(
+                "export.raster.run",
+                json!({"path": path, "format": "png", "width": 64, "height": 64}),
+            ),
+        );
+        let text = outcome.to_json().to_string();
+        assert!(text.contains("rotated map is not supported yet"), "{text}");
+        assert!(!path.exists());
+    }
     #[test]
     fn output_extent_worker_is_jobless_cancelled_and_exact_revision_bound() {
         let (mut s, _dir, _) = conformance::session_with_layer();

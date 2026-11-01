@@ -14,7 +14,9 @@
 //!
 //! The grid is a pixel lattice over the frame's viewport
 //! (`page::frame::frame_viewport`, whole points from the box's top-left
-//! corner) at [`PAGE_TERRAIN_DPI`]: its sides the viewport's in pixels,
+//! corner, or for a turned frame, #895, the whole points that cover the
+//! turned box, the image then turned with the map's group as pixels) at
+//! [`PAGE_TERRAIN_DPI`]: its sides the viewport's in pixels,
 //! rounded up, each axis sampled at the viewport's extent over its pixels.
 //! Only the window of it that covers the terrain's processing grid (its
 //! extent in the map CRS, one pixel more on every side) is rendered, so
@@ -422,6 +424,94 @@ mod tests {
         assert!(u64::from(grid.width) * u64::from(grid.height) <= MAX_FRAME_TERRAIN_PIXELS);
         assert!((240.0..250.0).contains(&dpi), "{dpi}");
         assert_eq!(grid.dest, [0.0, 0.0, 1106.0, 1276.0]);
+    }
+
+    /// #895: a turned frame's terrain layer group is under the frame's
+    /// turned map group; hydration finds it there, so its image, laid on
+    /// the covering viewport's lattice (`frame_viewport`), is turned with
+    /// the rest of the map as pixels: the lit relief is never recomputed
+    /// for the turn and its light stays relative to grid north.
+    #[test]
+    fn a_turned_frame_hydrates_its_terrain_inside_the_turn() {
+        use carto_core::art::{FrameView, PageSize};
+        use carto_core::terrain::{LegacyTerrainPipeline, TerrainDocument};
+        let Ok(db) = carto_data::Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let mut s = Session::new("Turned relief");
+        s.project.crs = carto_core::Crs::WEB_MERCATOR;
+        let relief = carto_core::Layer::new(
+            "Relief",
+            LayerKind::Terrain {
+                document: TerrainDocument::from_legacy(
+                    carto_core::RasterSource::File {
+                        path: "dem.tif".into(),
+                        managed: None,
+                    },
+                    LegacyTerrainPipeline::default(),
+                ),
+            },
+        );
+        let relief_id = relief.id;
+        s.project.layers.push(relief);
+        let mut page = Page::new("A4", PageSize::A4.size_pt(false));
+        let view = FrameView {
+            rotation_deg: 30.0,
+            ..FrameView::fixed([0.0, 0.0], 1_000_000.0)
+        };
+        let mut node = ArtNode::new(
+            "Map",
+            ArtKind::Frame {
+                w: 288.0,
+                h: 216.0,
+                view: view.clone(),
+                clip: true,
+            },
+        );
+        node.transform[4] = 50.0;
+        page.items.push(node);
+        let page_id = page.id;
+        s.project.pages.push(page);
+        let mut dl = carto_render::page::compile_page(
+            &s.project,
+            Some(&db),
+            page_id,
+            &carto_render::page::PageCompileOptions::default(),
+        )
+        .unwrap();
+        let mut framed = Vec::new();
+        framed_maps(&mut dl.root, &mut framed);
+        let [(name, map)] = framed.as_mut_slice() else {
+            panic!("one framed map")
+        };
+        assert_eq!(name, "Map");
+        let mut groups = Vec::new();
+        terrain_groups(&s, map, &mut groups);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].layer, relief_id);
+        let vp = frame_viewport(&view, 288.0, 216.0, None);
+        let (grid, _) = terrain_grid(&vp, &vp.extent).unwrap().unwrap();
+        assert_eq!(grid.dest, [0.0, 0.0, 358.0, 332.0], "the covering viewport");
+        let image = Item::Image(ImageItem {
+            width: 1,
+            height: 1,
+            rgba: vec![0u8; 4].into(),
+            dest: grid.dest.map(|v| v as f32),
+        });
+        assert_eq!(set_items(map, &groups[0].id, image.clone()), None);
+        let Some(Item::Group(turned)) = map.items.first() else {
+            panic!("{:?}", map.items)
+        };
+        assert_eq!(turned.name.as_deref(), Some(carto_render::TURNED_MAP_GROUP));
+        assert_eq!(
+            turned.transform,
+            carto_render::page::frame::frame_turn(&view, 288.0, 216.0, &vp).map(|v| v as f32)
+        );
+        let Some(Item::Group(layer)) = turned.items.first() else {
+            panic!()
+        };
+        assert_eq!(layer.items, [image]);
     }
 
     #[test]

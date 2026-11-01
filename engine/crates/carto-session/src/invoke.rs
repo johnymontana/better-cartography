@@ -134,7 +134,8 @@ pub struct ValidationProblem {
     /// `format`, `nonfinite`, `invalid_json`, `unknown_operation`,
     /// `missing_target`, `not_dispatchable`, `engine`, or `unavailable` for
     /// a well-formed value that asks for what is not implemented yet (a
-    /// turned map frame, #895), its message naming the owning issue.
+    /// stroke aligned inside or outside, #894), its message naming the
+    /// owning issue.
     pub code: String,
     pub message: String,
 }

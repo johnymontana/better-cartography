@@ -2,8 +2,9 @@
 //! `carto art add frame`, then `carto page export` at 150 and 300 dpi gives
 //! the same physical page (pHYs) with the map drawn in the frame, and
 //! `carto capability invoke … view.extent.get` is the same before and
-//! after. A turned frame is refused naming #895. Skips, saying `make
-//! fixtures`, when the fixture is absent.
+//! after. A frame turns (#895) by `art set --rotation` and `art rotate`,
+//! and `art get` prints the angle as given. Skips, saying `make fixtures`,
+//! when the fixture is absent.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -154,22 +155,27 @@ fn a_frame_exports_at_150_and_300_dpi_and_the_map_view_is_unchanged() {
     assert_eq!(pixels[0], pixels[1], "the same colours at both resolutions");
     assert_eq!(extent_get(), before, "view.extent.get, byte for byte");
 
-    // Rotation is #895's: a turned frame is refused and nothing changes.
+    // #895: the map turns in the box, kept as given, and `art get` says
+    // so; `--rotation 0` turns it back exactly; `art rotate` turns the box
+    // on the page.
     let list = carto(&["art", "list", p, "--json"]);
-    let turned = run(&[
-        "capability",
-        "invoke",
-        p,
-        "art.frame.set",
-        "--args",
-        &format!(r#"{{"art_id": "{id}", "rotation_deg": 30}}"#),
-    ]);
-    let out = String::from_utf8_lossy(&turned.stdout);
-    assert!(
-        out.contains("\"unavailable\"") && out.contains("#895"),
-        "{out}"
-    );
+    let turned = carto(&["art", "set", p, &id, "--rotation", "390"]);
+    assert!(turned[0].starts_with("view changed "), "{turned:?}");
+    assert!(turned[0].contains(" turned 390°"), "{turned:?}");
+    let got = carto(&["art", "get", p, &id]);
+    assert_eq!(got[2], "scale fixed 1:25000 turned 390°", "{got:?}");
+    let json: serde_json::Value =
+        serde_json::from_str(&carto(&["art", "get", p, &id, "--json"])[0]).unwrap();
+    assert_eq!(json["rotation_deg"], 390.0);
+    carto(&["art", "set", p, &id, "--rotation", "0"]);
     assert_eq!(carto(&["art", "list", p, "--json"]), list);
+    let rotated = carto(&["art", "rotate", p, &id, "30"]);
+    assert!(!rotated.is_empty(), "{rotated:?}");
+    let node: serde_json::Value =
+        serde_json::from_str(&carto(&["art", "get", p, &id, "--json"])[0]).unwrap();
+    let t = node["node"]["transform"].as_array().unwrap();
+    let (a, b) = (t[0].as_f64().unwrap(), t[1].as_f64().unwrap());
+    assert!((b.atan2(a).to_degrees() - 30.0).abs() < 1e-9, "{t:?}");
     // The CLI's view edits change it, and --clip false is kept.
     let set = carto(&["art", "set", p, &id, "--scale", "50000", "--clip", "false"]);
     assert!(set[0].starts_with("view changed "), "{set:?}");
