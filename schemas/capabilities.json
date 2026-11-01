@@ -2776,7 +2776,12 @@
         ],
         "native": [
           "LayoutWorkspaceModel.setFrame",
-          "LayoutFrameInspector"
+          "LayoutFrameInspector",
+          "LayoutFrameContents",
+          "LayoutWorkspaceModel.commitContentsPan",
+          "LayoutWorkspaceModel.commitContentsZoom",
+          "LayoutWorkspaceModel.panContents",
+          "MapWindowController.editMapContents"
         ]
       }
     },
