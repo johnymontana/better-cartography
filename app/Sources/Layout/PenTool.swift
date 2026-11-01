@@ -111,6 +111,7 @@ extension LayoutWorkspaceModel {
         cancelDrag()
         exitCrop()
         nodeDrag = nil; nodeSelection = LayoutNodeSelection()
+        exitFrameContents()
     }
 
     // MARK: Canvas dispatch
@@ -132,15 +133,17 @@ extension LayoutWorkspaceModel {
         if tool == .pen { penUp() } else { pointerUp() }
     }
 
-    /// A double-click crops an image (#874) or isolates a group (#855); the
-    /// pen places nodes and does neither.
+    /// A double-click crops an image (#874), edits a map frame's contents
+    /// (#852) or isolates a group (#855); the pen places nodes and does
+    /// none of them, and the anchor tool inserts a node (#861).
     func canvasDoubleClick(at viewPoint: CGPoint) -> Bool {
         if tool == .anchor { return insertNode(atView: viewPoint) }
-        return tool == .pen ? false : (enterCrop(atView: viewPoint) || isolate(at: viewPoint))
+        return tool == .pen
+            ? false : (enterCrop(atView: viewPoint) || enterFrameContents(atView: viewPoint) || isolate(at: viewPoint))
     }
 
-    /// Escape: drops the pen's draft, else ends crop mode (#874), else does
-    /// what #849 does.
+    /// Escape: drops the pen's draft, else ends crop mode (#874) or
+    /// contents mode (#852), else does what #849 does.
     func canvasEscape() -> Bool {
         anchorEscape() || discardPen() || escape()
     }
