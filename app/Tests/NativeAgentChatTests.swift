@@ -16,8 +16,11 @@ struct NativeAgentChatTests {
         try #require(ConversationFixtureScope.current).own(url)
         return url
     }
+    // The deadline is an upper bound, not a budget: the loop returns as soon as the check
+    // passes. Ten seconds was the slowest test's own unloaded time, so it timed out
+    // whenever the Mac was busy (CI runners and implementers share it).
     private func eventually(model: AgentChatModel? = nil, _ check: @MainActor () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(60)
         while !check(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         let rows = model?.rows.map { "\($0.kind): \($0.text.prefix(160))" }.joined(separator: " | ") ?? "no model"
         #expect(check(), "stage=\(String(describing: model?.stage)), activity=\(model?.activity ?? "none"), busy=\(String(describing: model?.busy)), stopping=\(String(describing: model?.stopping)), history=\(String(describing: model?.loadingHistory)), error=\(model?.unavailable ?? "none"), rows=\(rows)")
