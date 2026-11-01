@@ -417,6 +417,7 @@ fn export_page_run_writes_pdfx_and_refuses_incompatible_presets() {
         "size_attribute_unit": "mm",
         "pdfx": "x4",
         "output_intent": "asset:press.icc",
+        "fonts": "embed",
     });
     // size_attribute_unit is SVG's: refused, but every argument was read.
     assert_reads_every_argument(&mut s, "export.page.run", args.clone());
@@ -503,6 +504,7 @@ fn export_pages_run_writes_pdfx_and_names_a_refused_page() {
         "include_bleed": true,
         "pdfx": "x4",
         "output_intent": "asset:press.icc",
+        "fonts": "embed",
     });
     assert_reads_every_argument(&mut s, "export.pages.run", args.clone());
     assert!(path.exists());
@@ -524,6 +526,7 @@ fn export_pages_run_writes_pdfx_and_names_a_refused_page() {
             &direct,
             &PagesExportOptions {
                 include_bleed: true,
+                ..PagesExportOptions::default()
             },
             &PdfxRequest::x4(),
             JobRequest::default(),

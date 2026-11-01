@@ -77,6 +77,8 @@ impl Engine {
             dpi,
             include_bleed,
             svg_unit: CoreSvgUnit::from(svg_unit),
+            // PNG and SVG draw the glyphs; the font policy is PDF's (#862).
+            fonts: Default::default(),
         };
         let job = self.with(|s| s.prepare_page_export(&page_id, &options))?;
         Ok(Arc::new(PageExportJob {

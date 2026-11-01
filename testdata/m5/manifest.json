@@ -146,6 +146,89 @@
       "recipe": "blank_a4(): ISO A4 portrait, 210 x 297 mm at 72/25.4 pt per mm, no margins, no bleed, no guides, no items, a fixed page id",
       "sha256": "0a31e51bdb5815a362d3188de5f901bfce84385687a6acadb9a34e5ad5cb7b23"
     },
+    "page.font-substitution-a4": {
+      "bytes": 1758,
+      "expected": {
+        "bleed_pt": 0.0,
+        "item_count": 2,
+        "items": [
+          {
+            "align": "left",
+            "anchor_pt": [
+              85.03937007874016,
+              70.86614173228347
+            ],
+            "codepoints": [
+              76,
+              97,
+              114,
+              107,
+              115,
+              112,
+              117,
+              114,
+              32,
+              82,
+              97,
+              110,
+              103,
+              101
+            ],
+            "family": "Aventa Next",
+            "kind": "text",
+            "lines": 1,
+            "name": "Aventa title",
+            "size_pt": 36.0
+          },
+          {
+            "align": "left",
+            "anchor_pt": [
+              85.03937007874016,
+              170.07874015748033
+            ],
+            "codepoints": [
+              89,
+              97,
+              114,
+              105,
+              32,
+              27085,
+              12534,
+              23731,
+              32,
+              1114109
+            ],
+            "family": "Helvetica",
+            "kind": "text",
+            "lines": 1,
+            "name": "Fallback line",
+            "size_pt": 18.0
+          }
+        ],
+        "margins_pt": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "outcome": "loads",
+        "size_mm": [
+          210,
+          297
+        ],
+        "size_pt": [
+          595.2755905511812,
+          841.8897637795277
+        ],
+        "tolerance": "text_position"
+      },
+      "inputs": [],
+      "kind": "page",
+      "licence": "CC0-1.0 (synthetic)",
+      "path": "pages/font-substitution-a4.json",
+      "recipe": "font_substitution_a4(): an A4 page for the font report (#862): the title 'Larkspur Range' in 'Aventa Next' (installed on no Mac, so substituted) anchored at (30, 25) mm in 36 pt, and a Helvetica 18 pt line at (30, 60) mm, 'Yari', Japanese set in a fallback face, and U+10FFFD, which no font has",
+      "sha256": "59c683fb308c07e77d2ad00ac20cc86fc3e31c61c0632b0b20fad626aa5ea2fe"
+    },
     "page.malformed-duplicate-art-id": {
       "bytes": 1348,
       "expected": {

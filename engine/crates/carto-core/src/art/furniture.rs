@@ -282,12 +282,19 @@ pub(super) fn validate(
 /// stroke, which nothing would draw (#866's slots). The error is at the
 /// slot that asks for more.
 pub(super) fn check_appearance(appearance: &Appearance) -> Result<(), ArtError> {
+    check_ink("scale bar", appearance)
+}
+
+/// Frame-linked furniture (a scale bar, #853; a north arrow, #865) is
+/// drawn in its fill: at most one fill slot, opaque, normal and enabled,
+/// and no stroke. `noun` names the kind in the refusal.
+pub(super) fn check_ink(noun: &str, appearance: &Appearance) -> Result<(), ArtError> {
     for (i, slot) in appearance.slots().iter().enumerate() {
         let refused = |field, what: &str| {
             Err(ArtError::in_slot(
                 i,
                 field,
-                format!("a scale bar takes one fill colour, its ink, {what}"),
+                format!("a {noun} takes one fill colour, its ink, {what}"),
             ))
         };
         if !slot.kind.is_fill() {
@@ -313,6 +320,13 @@ pub(super) fn check_appearance(appearance: &Appearance) -> Result<(), ArtError> 
 /// reflection would make the bar disagree with its labels. Resize it by
 /// its length hint.
 pub(super) fn validate_transform(t: &[f64; 6]) -> Result<(), ArtError> {
+    check_rigid("scale bar", "length_hint_pt", t)
+}
+
+/// Frame-linked furniture's transform is a rotation and a translation
+/// (#853, #865): `noun` names the kind and `resize` the field that resizes
+/// it instead.
+pub(super) fn check_rigid(noun: &str, resize: &str, t: &[f64; 6]) -> Result<(), ArtError> {
     let [a, b, c, d, _, _] = *t;
     let rigid =
         (a - d).abs() <= 1e-9 && (b + c).abs() <= 1e-9 && (a * a + b * b - 1.0).abs() <= 1e-9;
@@ -322,8 +336,8 @@ pub(super) fn validate_transform(t: &[f64; 6]) -> Result<(), ArtError> {
     Err(ArtError::new(
         ArtField::Transform,
         format!(
-            "a scale bar may be moved and turned but not scaled or reflected (its transform's \
-             linear part is {a}, {b}, {c}, {d}); change its length_hint_pt to resize it"
+            "a {noun} may be moved and turned but not scaled or reflected (its transform's \
+             linear part is {a}, {b}, {c}, {d}); change its {resize} to resize it"
         ),
     ))
 }

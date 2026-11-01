@@ -1,12 +1,15 @@
-//! `page.scale_bar.*` (#853): each handler adapts its arguments to one
-//! `Session` scale-bar method.
+//! `page.scale_bar.*` (#853) and `page.north_arrow.*` (#865): each handler
+//! adapts its arguments to one `Session` scale-bar or north-arrow method.
 
-use carto_core::art::{FontSpec, ScaleBarStyle, ScaleUnits};
+use carto_core::art::{FontSpec, NorthArrowStyle, NorthMode, ScaleBarStyle, ScaleUnits};
 use carto_core::color::PaintRef;
 use carto_core::command::FontPatch;
 
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
-use crate::{ScaleBarPatch, ScaleBarSpec, Session, SessionError};
+use crate::{
+    NorthArrowPatch, NorthArrowSpec, NorthReferenceSpec, ScaleBarPatch, ScaleBarSpec, Session,
+    SessionError,
+};
 
 fn add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let page = a.str("page_id")?;
@@ -52,8 +55,53 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     ))
 }
 
+fn north_add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let page = a.str("page_id")?;
+    let spec = NorthArrowSpec {
+        frame: a.str("frame")?,
+        at_pt: a.get::<[f64; 2]>("at_pt")?,
+        mode: a.opt::<NorthMode>("mode")?,
+        reference: a.opt::<NorthReferenceSpec>("reference")?,
+        style: a.opt::<NorthArrowStyle>("style")?,
+        size_pt: a.opt_f64("size_pt")?,
+        font: a.opt::<FontSpec>("font")?,
+        name: a.opt_str("name")?,
+        fill: a.opt::<PaintRef>("fill")?,
+        index: a.opt::<usize>("index")?,
+    };
+    let record = s.add_north_arrow(&page, spec)?;
+    let summary = format!("Added north arrow “{}”", record.record.node.name);
+    Ok(Reply::value(result_json(&record)?, summary))
+}
+
+fn north_get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("art_id")?;
+    let arrow = s.north_arrow_get(&id)?;
+    let summary = format!("North arrow “{}”", arrow.record.node.name);
+    Ok(Reply::value(result_json(&arrow)?, summary))
+}
+
+fn north_set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("art_id")?;
+    let patch = NorthArrowPatch {
+        frame: a.opt_str("frame")?,
+        mode: a.opt::<NorthMode>("mode")?,
+        reference: a.opt::<NorthReferenceSpec>("reference")?,
+        style: a.opt::<NorthArrowStyle>("style")?,
+        size_pt: a.opt_f64("size_pt")?,
+        font: a.opt::<FontPatch>("font")?,
+    };
+    Ok(Reply::value(
+        s.set_north_arrow(&id, patch)?,
+        "North arrow edited",
+    ))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("page.scale_bar.add", add),
     ("page.scale_bar.get", get),
     ("page.scale_bar.set", set),
+    ("page.north_arrow.add", north_add),
+    ("page.north_arrow.get", north_get),
+    ("page.north_arrow.set", north_set),
 ];
