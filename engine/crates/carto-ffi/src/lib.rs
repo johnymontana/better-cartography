@@ -3639,6 +3639,8 @@ mod fonts;
 
 // Compound paths and path booleans, as JSON text (#873).
 mod art_boolean;
+// Offset path and outline stroke, as JSON text (#889).
+mod art_offset;
 // The document's colour profiles: inspect, assign and convert, as JSON text (#860).
 mod color_profile;
 // Per-feature fill, stroke, hidden and offset overrides, as JSON text (#876).

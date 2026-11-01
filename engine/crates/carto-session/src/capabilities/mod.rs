@@ -41,6 +41,8 @@ mod art;
 mod art_appearance;
 // Compound paths and path booleans (#873).
 mod art_boolean;
+// Offset path and outline stroke (#889).
+mod art_offset;
 // Clipping groups of page artwork (#879).
 mod art_clip;
 // Drop shadows and blurs of page artwork (#885).
@@ -605,6 +607,7 @@ pub fn manifest() -> &'static [Capability] {
             art_mask::ROWS,
             page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
+            art_offset::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

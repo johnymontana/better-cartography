@@ -31,6 +31,8 @@ mod art_mask;
 mod art_boolean;
 // Drop shadows and blurs of page artwork (#885).
 mod art_effect;
+// Offset path and outline stroke (#889).
+mod art_offset;
 mod capability;
 mod catalog;
 mod catalog_3dep;
