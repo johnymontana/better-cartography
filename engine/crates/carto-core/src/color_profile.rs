@@ -644,6 +644,7 @@ mod tests {
             ArtKind::Group {
                 children: vec![node],
                 clip: None,
+                mask: None,
             },
         );
         let mut p = Project::new("Effects");

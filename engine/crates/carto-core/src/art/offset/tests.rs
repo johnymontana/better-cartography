@@ -573,6 +573,7 @@ fn bad_inputs_are_refused_at_the_argument_that_holds_them() {
         ArtKind::Group {
             children: Vec::new(),
             clip: None,
+            mask: None,
         },
     );
     let style = StrokeStyle {
