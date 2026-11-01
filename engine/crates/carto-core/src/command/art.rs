@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
 use crate::art::{
-    ArtError, ArtField, ArtId, ArtKind, ArtNode, AttributionScope, FillRule, Guide,
+    ArtError, ArtField, ArtId, ArtKind, ArtNode, AttributionScope, FillRule, Guide, LegendChange,
     MAX_ITEMS_PER_PAGE, NorthArrowStyle, NorthMode, NorthReference, Page, PageId, Paint,
     ScaleBarStyle, ScaleUnits, Stroke, Subpath, TextAlign, TextFrame, validate_pages,
 };
@@ -208,6 +208,10 @@ pub struct ArtPatch {
     /// Whether a scale bar draws the note saying where it measures (#853).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_note: Option<bool>,
+    /// A legend's own fields (#856): its entries policy, columns, maximum
+    /// height, heading and typography. Its link is `linked_frame`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legend: Option<LegendChange>,
     /// Which north a north arrow shows (#865).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub north_mode: Option<NorthMode>,
@@ -385,6 +389,10 @@ impl ArtPatch {
             && let Some(field) = linked_field
         {
             return not_for(field);
+        }
+        // A legend's fields (#856), refused by every other kind.
+        if self.legend.is_some() && !matches!(next.kind, ArtKind::Legend { .. }) {
+            return not_for(ArtField::EntriesPolicy);
         }
         // A scale bar's fields (#853), refused by every other kind.
         let bar_field = [
@@ -683,6 +691,29 @@ impl ArtPatch {
                 }
                 if let Some(new) = self.show_note {
                     label_format.show_note = new;
+                }
+            }
+            ArtKind::Legend { frame, .. } => {
+                for (given, field) in [
+                    (self.size_pt.is_some(), ArtField::SizePt),
+                    (self.corner_pt.is_some(), ArtField::CornerPt),
+                    (self.subpaths.is_some(), ArtField::Subpaths),
+                    (self.fill_rule.is_some(), ArtField::FillRule),
+                    // A legend's font is its LegendChange's (#856).
+                    (self.label_font.is_some(), ArtField::Font),
+                ] {
+                    if given {
+                        return not_for(field);
+                    }
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
+                }
+                if let Some(new) = self.linked_frame {
+                    *frame = new;
+                }
+                if let Some(change) = &self.legend {
+                    change.apply(&mut next.kind);
                 }
             }
             ArtKind::NorthArrow {
@@ -1358,6 +1389,7 @@ mod tests {
             bar_style: None,
             label_font: None,
             show_note: None,
+            legend: None,
             north_mode: None,
             north_reference: None,
             arrow_style: None,

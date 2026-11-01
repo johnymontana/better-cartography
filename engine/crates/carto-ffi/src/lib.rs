@@ -3658,3 +3658,6 @@ mod art_mask;
 mod art_svg;
 // Frame-linked north arrows on pages, as JSON text (#865).
 mod page_north_arrow;
+
+// Dynamic legends on pages, as JSON text (#856).
+mod page_legend;

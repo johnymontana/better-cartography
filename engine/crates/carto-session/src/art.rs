@@ -61,6 +61,10 @@ pub use image::{
 // Frame-linked scale bars (#853).
 mod scale_bar;
 pub use scale_bar::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
+// Dynamic legends (#856).
+mod legend;
+pub(crate) use legend::local_box as legend_local_box;
+pub use legend::{LegendPatch, LegendRecord, LegendSpec};
 
 // Frame-linked north arrows (#865).
 mod north_arrow;
@@ -161,6 +165,7 @@ impl ArtRecord {
     /// The record of a node of `page` inside group `parent_id`, whose
     /// transform to the page is `parent` (the identity at the top level).
     fn nested(
+        project: &carto_core::Project,
         page: &Page,
         page_index: usize,
         index: usize,
@@ -172,7 +177,7 @@ impl ArtRecord {
             page_id: page.id,
             page_index,
             index,
-            bounds_pt: shaped_bounds_in(node, parent, &page.items),
+            bounds_pt: shaped_bounds_in(project, node, parent, &page.items),
             node: node.clone(),
             parent_id,
         }
@@ -185,12 +190,22 @@ impl ArtRecord {
 /// `parent · node` ([`ArtNode::bounds_through`]), or for a text the box the
 /// label shaper sets its glyphs in (its anchor when nothing is drawn; an
 /// area text's box is its box); a group's is the union of its children's
-/// (#855), a clipping group's its clip's (#879). Records, alignment and the
+/// (#855), a clipping group's its clip's (#879), a legend's its laid-out
+/// box (#856, its origin without its frame). Records, alignment and the
 /// default transform origin (#846) all use this one box. `items` are the
-/// page's.
-pub(crate) fn shaped_bounds_in(node: &ArtNode, parent: &[f64; 6], items: &[ArtNode]) -> [f64; 4] {
+/// page's, in `project`.
+pub(crate) fn shaped_bounds_in(
+    project: &carto_core::Project,
+    node: &ArtNode,
+    parent: &[f64; 6],
+    items: &[ArtNode],
+) -> [f64; 4] {
     let t = carto_core::art::transform::compose(parent, &node.transform);
     match &node.kind {
+        ArtKind::Legend { .. } => match legend::local_box(project, node, items) {
+            Some(b) => carto_core::art::transformed_box(&t, b),
+            None => node.bounds_through(&t),
+        },
         // An attribution block is set as point text (#884).
         ArtKind::Text { .. } | ArtKind::Attribution { .. } => {
             carto_render::art_text::layout(&with_transform(node, t), items)
@@ -200,13 +215,13 @@ pub(crate) fn shaped_bounds_in(node: &ArtNode, parent: &[f64; 6], items: &[ArtNo
         // A clipping group's bounds are its clip's (#879).
         ArtKind::Group { children, clip, .. } if clip.is_some() => {
             match carto_core::art::mask::clip_child(children, *clip) {
-                Some(by) => shaped_bounds_in(by, &t, items),
+                Some(by) => shaped_bounds_in(project, by, &t, items),
                 None => node.bounds_through(&t),
             }
         }
         ArtKind::Group { children, .. } if !children.is_empty() => children
             .iter()
-            .map(|c| shaped_bounds_in(c, &t, items))
+            .map(|c| shaped_bounds_in(project, c, &t, items))
             .reduce(|a, b| {
                 [
                     a[0].min(b[0]),
@@ -385,6 +400,11 @@ struct ArtSchemas {
     effect_record: EffectRecord,
     effect_spec: EffectSpec,
     effect_patch: EffectPatch,
+    legend_spec: LegendSpec,
+    legend_patch: LegendPatch,
+    legend_record: LegendRecord,
+    length_or_none: legend::LengthOrNone,
+    heading_or_none: legend::HeadingOrNone,
     north_arrow_spec: NorthArrowSpec,
     north_arrow_patch: NorthArrowPatch,
     north_arrow_record: NorthArrowRecord,
@@ -409,9 +429,10 @@ struct ArtSchemas {
 /// `AttributionRecord` and `AttributionRegeneration` (#884), `ImageSpec`,
 /// `ImagePatch` and `ImageRecord` (#874), `ScaleBarSpec`, `ScaleBarPatch`,
 /// `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt` (#853), `Effect`,
-/// `EffectRecord`, `EffectSpec` and `EffectPatch` (#885), and
-/// `NorthArrowSpec`, `NorthArrowPatch` (with `NorthReferenceSpec`) and
-/// `NorthArrowRecord` (#865).
+/// `EffectRecord`, `EffectSpec` and `EffectPatch` (#885), `LegendSpec`,
+/// `LegendPatch`, `LegendRecord` and `page.legend.set`'s `LengthOrNone`
+/// and `HeadingOrNone` (#856), and `NorthArrowSpec`, `NorthArrowPatch`
+/// (with `NorthReferenceSpec`) and `NorthArrowRecord` (#865).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -453,6 +474,7 @@ fn refused(prefix: &str, error: ArtError) -> SessionError {
             | "/scale_bar"
             | "/north_arrow"
             | "/attribution"
+            | "/legend"
     );
     let field = match error.field {
         ArtField::Transform if new_node => "at_pt",
@@ -537,6 +559,7 @@ impl Session {
         let node = self.project.art(id).ok_or_else(missing)?;
         let parent = self.project.parent_transform(id).ok_or_else(missing)?;
         Ok(ArtRecord::nested(
+            &self.project,
             &self.project.pages[page_index],
             page_index,
             at.index,
@@ -675,7 +698,15 @@ impl Session {
         let mut records = Vec::new();
         for (page_index, page) in self.project.pages.iter().enumerate() {
             if only.is_none_or(|id| page.id == id) {
-                list_tree(page, page_index, &page.items, None, &IDENTITY, &mut records);
+                list_tree(
+                    &self.project,
+                    page,
+                    page_index,
+                    &page.items,
+                    None,
+                    &IDENTITY,
+                    &mut records,
+                );
             }
         }
         Ok(records)
@@ -764,6 +795,8 @@ impl Session {
             ..patch
         };
         attribution::refuse_block_fields(&patch)?;
+        // A legend's own fields are page.legend.set's (#856).
+        legend::refuse_legend_fields(&patch)?;
         let node = self.project.art(id).expect("checked above");
         let next = patch
             .apply_to(node, &self.project.swatches)
@@ -789,9 +822,10 @@ impl Session {
             self.check_frame_crs(crs)?;
         }
         self.check_frame_scale(&next).map_err(|e| refused("", e))?;
-        // A scale bar (#853) or a north arrow (#865) is linked to a map
-        // frame on its page.
+        // A scale bar measures a map frame on its page (#853), a legend
+        // lists one (#856), a north arrow (#865) points to its north.
         if let Some((page, _)) = self.project.locate_art(id) {
+            self.check_legend_link(page, &next)?;
             self.check_scale_bar_link(page, &next)?;
         }
         self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
@@ -824,6 +858,7 @@ impl Session {
 /// The records of `nodes` (siblings in group `parent_id`, placed on the page
 /// by `parent`) and of what is in them, depth first.
 fn list_tree(
+    project: &carto_core::Project,
     page: &Page,
     page_index: usize,
     nodes: &[ArtNode],
@@ -833,11 +868,11 @@ fn list_tree(
 ) {
     for (index, node) in nodes.iter().enumerate() {
         out.push(ArtRecord::nested(
-            page, page_index, index, node, parent_id, parent,
+            project, page, page_index, index, node, parent_id, parent,
         ));
         if let ArtKind::Group { children, .. } = &node.kind {
             let t = carto_core::art::transform::compose(parent, &node.transform);
-            list_tree(page, page_index, children, Some(node.id), &t, out);
+            list_tree(project, page, page_index, children, Some(node.id), &t, out);
         }
     }
 }

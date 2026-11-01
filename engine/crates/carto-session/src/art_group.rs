@@ -268,8 +268,11 @@ impl Session {
             ));
         }
         let page = self.project.page(page_id).expect("checked above");
-        let text_box =
-            |n: &carto_core::art::ArtNode| shaped_local_bounds(&self.at_page(n.id, n), &page.items);
+        // A legend's box is laid out from its frame's layers (#856).
+        let text_box = |n: &carto_core::art::ArtNode| match n.kind {
+            ArtKind::Legend { .. } => crate::art::legend_local_box(&self.project, n, &page.items),
+            _ => shaped_local_bounds(&self.at_page(n.id, n), &page.items),
+        };
         let hits: Vec<ArtHit> = match within {
             None => hit_scope(
                 &page.items,
