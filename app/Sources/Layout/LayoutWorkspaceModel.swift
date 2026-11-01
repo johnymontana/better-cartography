@@ -46,6 +46,9 @@ final class LayoutWorkspaceModel {
     /// Crop mode on one placed image (#874): its crop handles replace the
     /// selection's, and a handle drag is sent only when it ends.
     var crop: LayoutCrop?
+    /// Contents mode on one map frame (#852, `FrameContentsMode`): a drag
+    /// pans its map and a pinch zooms it, each sent only when it ends.
+    var frameContents: LayoutFrameContents?
     /// The pointer gesture on the page, if one is running (#849): drawn by
     /// the selection overlay, sent to the engine only when it ends.
     var drag: LayoutDrag?
@@ -107,6 +110,7 @@ final class LayoutWorkspaceModel {
             drag = nil
             isolatedGroupID = nil
             crop = nil
+            frameContents = nil
             if !document.state.selectedArtIDs.isEmpty { document.state.selectedArtIDs = [] }
         }
         selectedPageID = id
