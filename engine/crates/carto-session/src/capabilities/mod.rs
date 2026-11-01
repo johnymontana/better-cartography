@@ -50,6 +50,8 @@ mod art_group;
 mod art_image;
 mod art_path;
 mod art_select;
+// Editable SVG import with a compatibility report (#907).
+mod art_svg;
 mod art_text;
 mod asset;
 mod catalog;
@@ -589,6 +591,7 @@ pub fn manifest() -> &'static [Capability] {
             art_image::ROWS,
             page_furniture::ROWS,
             art_boolean::ROWS,
+            art_svg::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));
@@ -994,7 +997,7 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 13] {
+pub fn files() -> [(&'static str, String); 14] {
     [
         ("capabilities.json", to_file_contents()),
         (
@@ -1034,6 +1037,11 @@ pub fn files() -> [(&'static str, String); 13] {
         (
             "art-select.schema.json",
             crate::art_select::schema_file_contents(),
+        ),
+        // SVG import's spec, report and result (#907).
+        (
+            "art-svg.schema.json",
+            crate::svg_import::schema_file_contents(),
         ),
     ]
 }

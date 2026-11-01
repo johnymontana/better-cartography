@@ -36,6 +36,10 @@ url = "2"
 # Reads WFS capabilities and schemas (#349). Its defaults refuse a DTD, so no
 # entity is expanded and nothing external is read.
 roxmltree = "0.20"
+# Editable SVG import (#907): converts the SVG carto-render's usvg reads into
+# art paths and groups. Same spec as carto-render's, so the lock is shared;
+# the XML is parsed through its own roxmltree (0.21) with bounded options.
+usvg = { version = "0.48", default-features = false }
 
 [features]
 # Per-session native read instrumentation for cross-crate correctness tests only.

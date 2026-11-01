@@ -3643,3 +3643,5 @@ mod page_attribution;
 
 // Frame-linked scale bars on pages, as JSON text (#853).
 mod page_scale_bar;
+// Editable SVG import with a compatibility report, as JSON text (#907).
+mod art_svg;
