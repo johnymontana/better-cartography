@@ -546,9 +546,12 @@ jobs:
             --execute -- eval run "$PWD/../evals/integrity" --root "$PWD/.." --runner "$runner" \
             --mock-config-dir "$PWD/../evals/integrity/mocks" --out "$RUNNER_TEMP/integrity-confined-suite"
       # Hostless: the test bundle compiles the app files it tests, no app is launched.
+      # xcodebuild refuses an existing -resultBundlePath (exit 64), and a self-hosted runner can
+      # keep $RUNNER_TEMP from an interrupted run, so clear the bundle first.
       - name: App unit tests
         working-directory: app
         run: |
+          rm -rf "$RUNNER_TEMP/app-tests.xcresult"
           xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
             -destination 'platform=macOS' -configuration Debug -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO -resultBundlePath "$RUNNER_TEMP/app-tests.xcresult" test
