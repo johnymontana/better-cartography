@@ -58,6 +58,9 @@ struct Ids {
     effect: String,
     /// A group masked by its top child, not selected (#882).
     masked: String,
+    /// `route`'s node ids, as `art.path.get`'s `page_nodes` report them
+    /// (#861).
+    nodes: Vec<u64>,
 }
 
 fn ok(outcome: Outcome) -> Value {
@@ -264,11 +267,19 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         .as_str()
         .unwrap_or_else(|| panic!("no effect in {effects}"))
         .to_string();
+    let route = by_name("Route");
+    let path = ok(s.invoke(InvokeRequest::new("art.path.get", json!({"art_id": route}))));
+    let nodes: Vec<u64> = path["page_nodes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no page_nodes in {path}"))
+        .iter()
+        .map(|node| node["id"].as_u64().unwrap())
+        .collect();
     let ids = Ids {
         page: snap.page.as_ref().expect("the page card").id.clone(),
         layer: snap.selection.layers[0].id.clone(),
         card,
-        route: by_name("Route"),
+        route,
         panel: by_name("Panel"),
         group: by_name("Panel group"),
         compound: by_name("Compound"),
@@ -287,6 +298,7 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         slots,
         effect,
         masked,
+        nodes,
     };
     assert_eq!(ids.page, page);
     assert_eq!(
@@ -531,6 +543,35 @@ const TABLE: &[(&str, Template)] = &[
         order.reverse();
         json!({"art_id": i.card, "slot_ids": order})
     }),
+    // Node and subpath edits (#861).
+    (
+        "art.path_node.add",
+        |i| json!({"art_id": i.route, "node_id": i.nodes[0], "t": 0.5}),
+    ),
+    (
+        "art.path_node.move",
+        |i| json!({"art_id": i.route, "node_id": i.nodes[1], "x_pt": 210.0, "y_pt": 100.0}),
+    ),
+    (
+        "art.path_node.remove",
+        |i| json!({"art_id": i.route, "node_id": i.nodes[2]}),
+    ),
+    (
+        "art.path_node.set_mode",
+        |i| json!({"art_id": i.route, "node_id": i.nodes[1], "mode": "smooth"}),
+    ),
+    (
+        "art.subpath.apply",
+        |i| json!({"op": "reverse", "art_id": i.route}),
+    ),
+    (
+        "art.subpath.open",
+        |i| json!({"art_id": i.route, "node_id": i.nodes[0]}),
+    ),
+    (
+        "art.subpath.close",
+        |i| json!({"art_id": i.route, "node_id": i.nodes[0]}),
+    ),
 ];
 
 /// Rows the fixture's state refuses on purpose, and the refusal: the lock

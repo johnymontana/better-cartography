@@ -21,7 +21,7 @@ use crate::{Session, SessionError};
 
 // Bézier paths (#842).
 mod path;
-pub use path::{PathNodes, PathRecord, PathSpec};
+pub use path::{PageNode, PathNodes, PathRecord, PathSpec};
 // Point text (#845).
 mod text;
 pub use text::{

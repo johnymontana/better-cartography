@@ -85,6 +85,8 @@ pub mod legend;
 pub mod mask;
 pub mod north_arrow;
 pub mod path;
+// Node editing of paths: move, modes, insert, delete, split, join (#861).
+pub mod path_edit;
 mod rect;
 pub mod text;
 // Paragraph and character styles and style runs (#867).

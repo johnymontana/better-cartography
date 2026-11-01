@@ -11953,6 +11953,9 @@ pub use fonts::{
 
 // Compound paths and path booleans (#873).
 mod art_boolean;
+// Node editing of page paths (#861).
+mod art_path_edit;
+pub use art::PageNode;
 // The document's colour profiles: inspect, assign and convert with ICC (#860).
 mod color_profile;
 pub use color_profile::{

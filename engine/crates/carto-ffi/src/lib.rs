@@ -3639,6 +3639,8 @@ mod fonts;
 
 // Compound paths and path booleans, as JSON text (#873).
 mod art_boolean;
+// Node editing of page paths (#861).
+mod art_path_edit;
 // The document's colour profiles: inspect, assign and convert, as JSON text (#860).
 mod color_profile;
 // Per-feature fill, stroke, hidden and offset overrides, as JSON text (#876).

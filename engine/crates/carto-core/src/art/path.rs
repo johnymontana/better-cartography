@@ -536,7 +536,7 @@ impl Builder {
 
 /// Whether `a` and `b` point away from `p` along one line, and whether
 /// they are equally long, within a relative 1e-9.
-fn infer_mode(node: &PathNode) -> NodeMode {
+pub(crate) fn infer_mode(node: &PathNode) -> NodeMode {
     let (Some(a), Some(b)) = (node.in_handle, node.out_handle) else {
         return NodeMode::Corner;
     };

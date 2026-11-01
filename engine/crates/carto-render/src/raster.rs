@@ -709,12 +709,14 @@ pub(crate) fn draw_group_with(
     // image filter (#885, `crate::effects`). The layer has no bounds: Skia
     // grows it by the filter's reach, so a tile draws the halo of what lies
     // outside it. A mask (#882) isolates its group too.
-    if g.opacity < 1.0
+    let isolated = g.opacity < 1.0
         || g.blend != BlendMode::Normal
         || g.clip.is_some()
-        || g.mask.is_some()
         || !g.effects.is_empty()
-    {
+        || g.mask.is_some();
+    // Whether the effects have a layer inside the group's, under its mask.
+    let mut effects_layer = false;
+    if isolated {
         let mut paint = SkPaint::default();
         paint.set_alpha_f(g.opacity.clamp(0.0, 1.0));
         paint.set_blend_mode(sk_blend(g.blend));
@@ -729,6 +731,15 @@ pub(crate) fn draw_group_with(
                 [m.scale_x().hypot(m.skew_y()), m.skew_x().hypot(m.scale_y())]
             });
             if let Some(filter) = crate::effects::image_filter(&g.effects, cpu_scale) {
+                // A masked group's effects apply before its mask, as SVG's
+                // `filter` does before its `mask`: the items are filtered
+                // in a layer of their own, which the mask then cuts in the
+                // group's layer. Unmasked, the group's layer filters them.
+                if g.mask.is_some() {
+                    canvas.save_layer(&SaveLayerRec::default().paint(&paint));
+                    paint = SkPaint::default();
+                    effects_layer = true;
+                }
                 paint.set_image_filter(filter);
             }
         }
@@ -740,8 +751,12 @@ pub(crate) fn draw_group_with(
         }
         None => draw_item_list(canvas, &g.items, markers, picture),
     }
-    // After the picture, so a cached group is masked too.
+    // After the picture, so a cached group is masked too; after its
+    // effects' layer, so the mask cuts their halo as well.
     if let Some(mask) = &g.mask {
+        if effects_layer {
+            canvas.restore();
+        }
         draw_mask(canvas, mask, markers, picture);
     }
     canvas.restore_to_count(count);
