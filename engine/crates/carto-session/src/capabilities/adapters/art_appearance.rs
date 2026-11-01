@@ -31,6 +31,7 @@ fn add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         opacity: a.opt_f64("opacity")?,
         blend: a.opt::<BlendMode>("blend")?,
         enabled: a.opt_bool("enabled")?,
+        overprint: a.opt_bool("overprint")?,
         index: a.opt::<usize>("index")?,
     };
     let slot = s.art_appearance_add(&id, spec)?;
@@ -52,6 +53,7 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         opacity: a.opt_f64("opacity")?,
         blend: a.opt::<BlendMode>("blend")?,
         enabled: a.opt_bool("enabled")?,
+        overprint: a.opt_bool("overprint")?,
     };
     Ok(Reply::value(
         s.art_appearance_set(&id, &slot, patch)?,

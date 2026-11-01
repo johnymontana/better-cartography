@@ -1,0 +1,234 @@
+%PDF-1.7
+%€€€€
+
+1 0 obj
+<<
+  /Type /Catalog
+  /Pages 2 0 R
+>>
+endobj
+
+2 0 obj
+<<
+  /Type /Pages
+  /Kids [3 0 R]
+  /Count 1
+>>
+endobj
+
+5 0 obj
+<<
+  /Type /ExtGState
+  /ca 0.39215687
+>>
+endobj
+
+7 0 obj
+<<
+  /Type /ExtGState
+  /ca 0.5
+  /CA 0.5
+  /BM /Normal
+>>
+endobj
+
+6 0 obj
+<<
+  /Length 97
+  /Type /XObject
+  /Subtype /Form
+  /BBox [-57600 -57600 57600 57600]
+  /Group <<
+    /Type /Group
+    /S /Transparency
+    /I true
+    /CS /DeviceRGB
+  >>
+  /Resources <<>>
+>>
+stream
+0 0 m
+20 0 l
+20 20 l
+0 20 l
+h
+W
+n
+q
+0.98039216 0.78431374 0 rg
+0 0 m
+30 0 l
+30 30 l
+0 30 l
+h
+f*
+Q
+endstream
+endobj
+
+9 0 obj
+<<
+  /Type /ExtGState
+  /ca 1
+  /CA 1
+  /BM /Multiply
+>>
+endobj
+
+10 0 obj
+<<
+  /Type /ExtGState
+  /CA 0.5019608
+>>
+endobj
+
+8 0 obj
+<<
+  /Length 136
+  /Type /XObject
+  /Subtype /Form
+  /BBox [-57600 -57600 57600 57600]
+  /Group <<
+    /Type /Group
+    /S /Transparency
+    /I true
+    /CS /DeviceRGB
+  >>
+  /Resources <<
+    /ExtGState <<
+      /GS10 10 0 R
+    >>
+  >>
+>>
+stream
+1 0 0 1 60 60 cm
+q
+1 w
+1 J
+1 j
+4 M
+0.3529412 0.627451 0.8627451 rg
+0 0 m
+25 0 l
+25 25 l
+h
+f
+0 0 0 RG
+/GS10 gs
+0 0 m
+25 0 l
+25 25 l
+h
+S
+Q
+endstream
+endobj
+
+3 0 obj
+<<
+  /Type /Page
+  /Parent 2 0 R
+  /MediaBox [0 0 106 106]
+  /BleedBox [0 0 106 106]
+  /TrimBox [3 3 103 103]
+  /Contents 4 0 R
+  /Resources <<
+    /XObject <<
+      /Fx6 6 0 R
+      /Fx8 8 0 R
+    >>
+    /ExtGState <<
+      /GS5 5 0 R
+      /GS7 7 0 R
+      /GS9 9 0 R
+    >>
+  >>
+  /Group <<
+    /Type /Group
+    /S /Transparency
+    /I true
+    /CS /DeviceRGB
+  >>
+>>
+endobj
+
+4 0 obj
+<<
+  /Length 273
+>>
+stream
+1 0 0 -1 0 106 cm
+q
+1.5 w
+1 J
+1 j
+4 M
+0.8 0.2 0.2 rg
+0 0 0 RG
+40 5 m
+70 5 l
+70 35 l
+h
+B
+Q
+q
+2 w
+1 J
+1 j
+4 M
+[4 2] 0 d
+0 0.5019608 0 rg
+/GS5 gs
+5 50 m
+90 50 l
+90 90 l
+h
+f
+0.078431375 0.15686275 0.627451 RG
+5 50 m
+90 50 l
+90 90 l
+h
+S
+Q
+q
+/GS7 gs
+/Fx6 Do
+Q
+q
+/GS9 gs
+/Fx8 Do
+Q
+endstream
+endobj
+
+11 0 obj
+<<
+  /Producer (Better Cartography)
+  /Title (RGB)
+>>
+endobj
+
+xref
+0 12
+0000000000 65535 f
+0000000016 00000 n
+0000000070 00000 n
+0000001133 00000 n
+0000001520 00000 n
+0000000134 00000 n
+0000000267 00000 n
+0000000192 00000 n
+0000000722 00000 n
+0000000591 00000 n
+0000000664 00000 n
+0000001847 00000 n
+trailer
+<<
+  /Size 12
+  /Root 1 0 R
+  /Info 11 0 R
+>>
+startxref
+1918
+%%EOF

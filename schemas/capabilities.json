@@ -1854,6 +1854,13 @@
           "unit": "none",
           "required": false,
           "doc": "Zero-based position in the stack, bottom first; on top when omitted."
+        },
+        {
+          "name": "overprint",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Overprint the inks under the slot in print instead of knocking them out (#868): a CMYK or spot paint's op/OP with OPM 1 in PDF; an sRGB paint is knocked out with a warning. False when omitted."
         }
       ],
       "result": {
@@ -2096,6 +2103,13 @@
           "unit": "none",
           "required": false,
           "doc": "Whether the slot draws."
+        },
+        {
+          "name": "overprint",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Whether the slot overprints the inks under it in print (#868): CMYK and spot paints only."
         }
       ],
       "result": {
@@ -2181,6 +2195,69 @@
         ],
         "cli": [
           "art appearance reorder"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.boolean.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Unite, subtract, intersect or exclude paths and rectangles that share one parent, as one undo step: they are replaced by one path that keeps the topmost operand's id, name, appearance and transform (so its strokes draw as wide as before and path text set on it stays on it), at the topmost operand's place; the other operands' ids are gone. The result is always under the evenodd fill rule so holes are holes. subtract is the bottom-most operand minus the union of all the others; exclude keeps what an odd number of operands cover; union and intersect take any number. Curves are refitted as Bézier curves within 0.05 pt of the exact result, never left as a polyline. Returns the path's record. Undo puts the operands back exactly. Refused, with nothing changed, at /art_ids: fewer than two operands, different parents or an open subpath (range), text, a map frame or a group (type), an empty or degenerate result such as disjoint shapes intersected (empty_result), and a result that cannot be refitted within 0.05 pt (numeric_precision); a locked operand or one in a locked group, or the clip of a clipping group, is refused too.",
+      "arguments": [
+        {
+          "name": "op",
+          "type": "enum",
+          "values": [
+            "union",
+            "subtract",
+            "intersect",
+            "exclude"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "The boolean."
+        },
+        {
+          "name": "art_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The operands' ids, as art.tree.list reports them: two or more paths or rectangles with one parent_id on one page, in any order (their stacking order decides); a repeated id counts once."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#873",
+      "tests": [
+        "art_boolean_adapters_match_session_and_one_history_step",
+        "art_boolean_rows_refuse_bad_input_and_locks_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_boolean"
+        ],
+        "ffi": [
+          "Engine.art_boolean"
+        ],
+        "cli": [
+          "art boolean"
         ],
         "native": []
       }
@@ -2282,6 +2359,117 @@
         ],
         "cli": [
           "art clip release"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.compound.group",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Combine paths and rectangles that share one parent into one compound path under an explicit fill rule, as one undo step: all their subpaths, open or closed, bottom operand first, in one path that keeps the topmost operand's id, name, appearance and transform, at the topmost operand's place; the other operands' ids are gone. Returns the compound's record. Undo puts the operands back exactly. Refused, with nothing changed, at /art_ids: fewer than two operands or different parents (range), text, a map frame or a group (type); a locked operand or one in a locked group, or the clip of a clipping group, is refused too.",
+      "arguments": [
+        {
+          "name": "art_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The operands' ids, as art.tree.list reports them: two or more paths or rectangles with one parent_id on one page, in any order (their stacking order decides); a repeated id counts once."
+        },
+        {
+          "name": "fill_rule",
+          "type": "enum",
+          "values": [
+            "nonzero",
+            "evenodd"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "What the compound's fill covers where subpaths overlap: nonzero (by winding) or evenodd (alternating, so an inner subpath is a hole)."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#873",
+      "tests": [
+        "art_boolean_adapters_match_session_and_one_history_step",
+        "art_boolean_rows_refuse_bad_input_and_locks_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_compound_make"
+        ],
+        "ffi": [
+          "Engine.art_compound_make"
+        ],
+        "cli": [
+          "art compound make"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.compound.ungroup",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Release a compound path into one path per subpath, in order, in its place, each keeping its transform, fill rule and appearance, the first also its id, as one undo step; returns their records, bottom first. Undo restores the compound exactly. Refused, with nothing changed, at /art_id when the node is not a path (type) or is a path of one subpath (range); a locked node or one in a locked group, or the clip of a clipping group, is refused too.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The compound path's id, as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ArtRecord"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#873",
+      "tests": [
+        "art_boolean_adapters_match_session_and_one_history_step",
+        "art_boolean_rows_refuse_bad_input_and_locks_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_compound_release"
+        ],
+        "ffi": [
+          "Engine.art_compound_release"
+        ],
+        "cli": [
+          "art compound release"
         ],
         "native": []
       }
@@ -9242,7 +9430,7 @@
       "version": 1,
       "domain": "export",
       "kind": "job",
-      "summary": "Export one page (its artwork, bottom first; hidden items left out) to PNG, SVG or PDF at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI; a PDF is one page in points with MediaBox/BleedBox the exported box and TrimBox the trim box, DeviceRGB, transparency groups for opacity, blend and clips; text is set from the shaped glyphs in embedded subset fonts with a ToUnicode map, so it can be searched and copied, a halo as stroked outlines (#857); images (raster layers, a map frame's terrain rendered at 300 dpi) are image XObjects at their own pixel size with their alpha as a soft mask, and each layer a map frame draws is an optional content group named \"<frame> / <layer>\", on by default (#863); linear and radial gradients are axial and radial shadings with their stop alphas as a soft mask, and image patterns coloured tiling patterns sampled as the PNG samples them (#875); a font whose licence forbids embedding (naming #862) or whose glyphs are colour images, such as emoji, is refused naming it (code font_not_embeddable), a validation problem at /format with nothing written. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target. The result's warnings name what was drawn other than as asked, such as a text font that is not installed and was set in the fallback face.",
+      "summary": "Export one page (its artwork, bottom first; hidden items left out) to PNG, SVG or PDF at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI; a PDF is one page in points with MediaBox/BleedBox the exported box and TrimBox the trim box, DeviceRGB, transparency groups for opacity, blend and clips; artwork painted in CMYK is ICCBased in the CMYK profile it is read in (DeviceCMYK without one), a spot ink a Separation named after the ink with its alternate and a tint transform, an overprinting slot an ExtGState with op/OP and OPM 1, and a page with any of them blends in DeviceCMYK (#868); text is set from the shaped glyphs in embedded subset fonts with a ToUnicode map, so it can be searched and copied, a halo as stroked outlines (#857); images (raster layers, a map frame's terrain rendered at 300 dpi) are image XObjects at their own pixel size with their alpha as a soft mask, and each layer a map frame draws is an optional content group named \"<frame> / <layer>\", on by default (#863); linear and radial gradients are axial and radial shadings with their stop alphas as a soft mask, and image patterns coloured tiling patterns sampled as the PNG samples them (#875); a font whose licence forbids embedding (naming #862) or whose glyphs are colour images, such as emoji, is refused naming it (code font_not_embeddable), and for good a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black), naming the artwork (code unsupported), each a validation problem at /format with nothing written. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target. The result's warnings name what was drawn other than as asked, such as a text font that is not installed and was set in the fallback face, an sRGB slot set to overprint, or an overprint inside a group with a blend mode other than normal, which PDF knocks out, or a spot ink painted with two alternates.",
       "arguments": [
         {
           "name": "page_id",
@@ -9320,12 +9508,14 @@
         "the_pdf_matches_the_png_export_and_has_its_boxes",
         "a_page_with_text_exports_to_pdf_with_selectable_text_in_embedded_subset_fonts",
         "a_page_with_a_raster_layer_exports_to_pdf_with_its_image_and_layers",
-        "a_font_that_forbids_embedding_refuses_pdf_naming_it"
+        "a_font_that_forbids_embedding_refuses_pdf_naming_it",
+        "page_ranges_resolve_numbers_ids_reversed_ranges_all_and_en_dash"
       ],
       "bindings": {
         "session": [
           "Session.prepare_page_export",
-          "Session.export_page"
+          "Session.export_page",
+          "Session.resolve_page"
         ],
         "ffi": [
           "Engine.prepare_page_export",
@@ -9334,7 +9524,9 @@
         "cli": [
           "page export"
         ],
-        "native": []
+        "native": [
+          "PageExportRunner"
+        ]
       }
     },
     {
@@ -9342,7 +9534,7 @@
       "version": 1,
       "domain": "export",
       "kind": "job",
-      "summary": "Export several pages, or all of them, into one PDF, in the order given: each page at its own size in points with its own MediaBox and BleedBox (the exported box) and TrimBox (the trim box), so an A2 and an A4 page share a file; drawn as export.page.run draws a PDF page (vector paths, embedded subset fonts, transparency groups and blend modes, gradients as shadings and image patterns as tiling patterns). Images (raster layers, a map frame's terrain rendered at 300 dpi, or the highest resolution within 16,777,216 pixels for a larger frame) are image XObjects at their own pixel size with their alpha as a soft mask. Each layer a visible map frame draws is an optional content group named \"<frame> / <layer>\", its labels in it, on by default; hidden layers are not drawn and have none, and the Layers panel nests each frame's layers under its name. The result lists each page's size and its layers. What the PDF cannot encode on any page is refused before any job or file, naming the page: a font that forbids embedding or a colour font (code font_not_embeddable), CMYK or spot colours (code unsupported), each at /format. Runs as an export.pages.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target; an empty list or a page listed twice is range at /page_ids.",
+      "summary": "Export several pages, or all of them, into one PDF, in the order given: each page at its own size in points with its own MediaBox and BleedBox (the exported box) and TrimBox (the trim box), so an A2 and an A4 page share a file; drawn as export.page.run draws a PDF page (vector paths, embedded subset fonts, transparency groups and blend modes, gradients as shadings and image patterns as tiling patterns, CMYK and spot inks as process colour and Separations with overprint, #868). Images (raster layers, a map frame's terrain rendered at 300 dpi, or the highest resolution within 16,777,216 pixels for a larger frame) are image XObjects at their own pixel size with their alpha as a soft mask. Each layer a visible map frame draws is an optional content group named \"<frame> / <layer>\", its labels in it, on by default; hidden layers are not drawn and have none, and the Layers panel nests each frame's layers under its name. The result lists each page's size and its layers. What the PDF cannot encode on any page is refused before any job or file, naming the page: a font that forbids embedding or a colour font (code font_not_embeddable), a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black) (code unsupported), each at /format. Runs as an export.pages.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target; an empty list or a page listed twice is range at /page_ids.",
       "arguments": [
         {
           "name": "path",
@@ -9389,18 +9581,31 @@
         "export_pages_run_refuses_missing_pages_and_bad_arguments",
         "pages_export_one_pdf_with_each_page_its_size_and_frame_layers",
         "the_two_page_fixture_exports_one_pdf_with_its_layers_and_terrain",
-        "a_refused_page_names_itself_and_cancel_leaves_no_file"
+        "a_refused_page_names_itself_and_cancel_leaves_no_file",
+        "page_ranges_resolve_numbers_ids_reversed_ranges_all_and_en_dash",
+        "page_ranges_refuse_out_of_range_empty_items_and_pass_duplicates_to_prepare",
+        "pages_export_runs_off_the_engine_and_cancel_keeps_an_existing_pdf_byte_identical",
+        "a_held_pages_export_is_cancelled_through_its_listener"
       ],
       "bindings": {
         "session": [
           "Session.prepare_pages_export",
-          "Session.export_pages"
+          "Session.export_pages",
+          "Session.resolve_page_range"
         ],
-        "ffi": [],
+        "ffi": [
+          "Engine.prepare_pages_export",
+          "PagesExportJob.run",
+          "Engine.resolve_page_range"
+        ],
         "cli": [
           "page export"
         ],
-        "native": []
+        "native": [
+          "MapWindowController.exportPages",
+          "PageExportSheet",
+          "PageExportRunner"
+        ]
       }
     },
     {
@@ -13171,6 +13376,338 @@
         "native": [
           "ModelManagement.verify"
         ]
+      }
+    },
+    {
+      "id": "page.attribution.add",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Put an attribution block on a page as one undo step: point text whose content is a manual prefix, the credits of the sources its scope's map frames draw (catalog source records, terrain and terrain-derived provenance, tile sources), joined by a separator, then a manual suffix. A layer counts when it and its groups are visible and its scale range includes the frame's resolved scale. Exact repeats are listed once; no credit is rewritten. Unknown or restricted licences are diagnostics (page.attribution.get), never dropped. Frozen artwork is not credited until #905.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "at_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "[x, y] on the page of the anchor: the first line's baseline at its left end, centre or right end as align says."
+        },
+        {
+          "name": "font",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/FontSpec",
+          "unit": "none",
+          "required": true,
+          "doc": "{family, size_pt, weight?, italic?}, as art.text.add takes it."
+        },
+        {
+          "name": "scope",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/AttributionScope",
+          "unit": "none",
+          "required": false,
+          "doc": "{type: page} credits the layers of every visible map frame on the block's page; {type: frame, id} one map frame's on that page. The page when a new block omits it; a new scope regenerates the credits in the same step."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Which end of each line sits at the anchor; left when a new block omits it."
+        },
+        {
+          "name": "tracking_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Extra advance after each character (negative tightens), within ±57600; 0 when a new block omits it."
+        },
+        {
+          "name": "separator",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "What goes between two credits, 1 to 64 bytes (\"\\n\" one credit a line, \" · \" one paragraph); a line break when a new block omits it."
+        },
+        {
+          "name": "prefix",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Manual text before the credits (\"Sources: \"), at most 1024 bytes, kept on regeneration; empty when a new block omits it."
+        },
+        {
+          "name": "suffix",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Manual text after the credits, at most 1024 bytes, kept on regeneration; empty when a new block omits it."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The node's name; \"Attribution <n>\" when omitted."
+        },
+        {
+          "name": "fill",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "The glyphs' colour; black when omitted."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based position among the page's items, bottom first; on top when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#884",
+      "tests": [
+        "page_attribution_adapters_match_session_and_one_history_step",
+        "page_attribution_rows_refuse_bad_blocks_without_a_change",
+        "three_overture_layers_give_one_line_and_natural_earth_adds_one_on_regeneration"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_attribution"
+        ],
+        "ffi": [
+          "Engine.page_attribution_add"
+        ],
+        "cli": [
+          "page attribution add"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.attribution.apply",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Regenerate an attribution block: replace its stored credits with the ones its scope gives now, as one undo step, keeping its font, anchor, transform, separator, prefix and suffix. Reports the credits before and after and the sources' diagnostics. Unchanged when the credits are current; refused while the node is locked and for a node that is not an attribution block.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The attribution block's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/AttributionRegeneration"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#884",
+      "tests": [
+        "page_attribution_adapters_match_session_and_one_history_step",
+        "page_attribution_rows_refuse_bad_blocks_without_a_change",
+        "three_overture_layers_give_one_line_and_natural_earth_adds_one_on_regeneration"
+      ],
+      "bindings": {
+        "session": [
+          "Session.regenerate_attribution"
+        ],
+        "ffi": [
+          "Engine.page_attribution_apply"
+        ],
+        "cli": [
+          "page attribution apply"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.attribution.get",
+      "version": 1,
+      "domain": "page",
+      "kind": "inspect",
+      "summary": "One attribution block: its record (scope, typography, separator, prefix, suffix and the credits it stores), its layout by the label shaper (none while it has nothing to say), the credits its scope gives now and whether the stored ones are stale, every credit's layer, dataset and origin, and the diagnostics preflight reads: licence_check, licence_varies, restricted, unreadable_source, missing_credit, frame_missing, frame_hidden and unusable_credit.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The attribution block's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/AttributionRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#884",
+      "tests": [
+        "page_attribution_adapters_match_session_and_one_history_step",
+        "page_attribution_rows_refuse_bad_blocks_without_a_change",
+        "three_overture_layers_give_one_line_and_natural_earth_adds_one_on_regeneration"
+      ],
+      "bindings": {
+        "session": [
+          "Session.attribution_get"
+        ],
+        "ffi": [
+          "Engine.page_attribution_get"
+        ],
+        "cli": [
+          "page attribution get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.attribution.set",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Change an attribution block's scope, font fields, alignment, tracking, separator, prefix or suffix as one undo step; a new scope regenerates the credits in the same step. Unchanged when nothing changes; refused while the node is locked, for a node that is not an attribution block and for a frame scope that is not a map frame on the block's page. Name, visibility, position and fill are art.node.set's.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The attribution block's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "scope",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/AttributionScope",
+          "unit": "none",
+          "required": false,
+          "doc": "{type: page} credits the layers of every visible map frame on the block's page; {type: frame, id} one map frame's on that page. The page when a new block omits it; a new scope regenerates the credits in the same step."
+        },
+        {
+          "name": "font",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/FontPatch",
+          "unit": "none",
+          "required": false,
+          "doc": "{family?, size_pt?, weight?, italic?}: the fields given replace the font's own."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Which end of each line sits at the anchor; left when a new block omits it."
+        },
+        {
+          "name": "tracking_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Extra advance after each character (negative tightens), within ±57600; 0 when a new block omits it."
+        },
+        {
+          "name": "separator",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "What goes between two credits, 1 to 64 bytes (\"\\n\" one credit a line, \" · \" one paragraph); a line break when a new block omits it."
+        },
+        {
+          "name": "prefix",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Manual text before the credits (\"Sources: \"), at most 1024 bytes, kept on regeneration; empty when a new block omits it."
+        },
+        {
+          "name": "suffix",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Manual text after the credits, at most 1024 bytes, kept on regeneration; empty when a new block omits it."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#884",
+      "tests": [
+        "page_attribution_adapters_match_session_and_one_history_step",
+        "page_attribution_rows_refuse_bad_blocks_without_a_change",
+        "three_overture_layers_give_one_line_and_natural_earth_adds_one_on_regeneration"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_attribution"
+        ],
+        "ffi": [
+          "Engine.page_attribution_set"
+        ],
+        "cli": [
+          "page attribution set"
+        ],
+        "native": []
       }
     },
     {

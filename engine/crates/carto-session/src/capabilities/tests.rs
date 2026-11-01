@@ -913,9 +913,13 @@ fn pending_rows_are_reported_by_owner() {
 /// its own `domain.object`.
 const INSPECTED_BY: &[(&str, &str)] = &[
     ("art.align.apply", "art.tree.list"),
+    // A boolean's or compound's result is a path (#873).
+    ("art.boolean.apply", "art.path.get"),
     // A group's clip is its record's `node.kind.clip` (#879).
     ("art.clip.add", "art.node.get"),
     ("art.clip.remove", "art.node.get"),
+    ("art.compound.group", "art.path.get"),
+    ("art.compound.ungroup", "art.tree.list"),
     ("art.frame_locator.add", "art.tree.list"),
     ("art.lock.set", "art.node.get"),
     ("art.order.set", "art.tree.list"),

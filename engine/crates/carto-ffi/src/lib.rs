@@ -3634,7 +3634,14 @@ mod art_group;
 
 // Clipping groups of page artwork, as JSON text (#879).
 mod art_clip;
+
+// Compound paths and path booleans, as JSON text (#873).
+mod art_boolean;
 // The document's colour profiles: inspect, assign and convert, as JSON text (#860).
 mod color_profile;
+
+// Attribution blocks on pages, as JSON text (#884).
+mod page_attribution;
+
 // Frame-linked scale bars on pages, as JSON text (#853).
 mod page_scale_bar;

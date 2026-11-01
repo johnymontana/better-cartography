@@ -390,3 +390,95 @@ fn a_working_profile_draws_cmyk_and_spot_alternates_through_icc() {
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("“Coated FOGRA39”"), "{warnings:?}");
 }
+
+/// The fill paints of a compiled page's path items, in order.
+fn compiled_fills(project: &Project, assets: &Assets) -> (Vec<dl::Paint>, Vec<String>) {
+    fn walk(g: &Group, out: &mut Vec<dl::Paint>) {
+        for item in &g.items {
+            match item {
+                Item::Group(child) => walk(child, out),
+                Item::Path(p) => out.extend(p.fill.clone()),
+                _ => {}
+            }
+        }
+    }
+    let page = project.pages[0].id;
+    let scene = crate::SceneOptions {
+        assets: assets.clone(),
+        ..crate::SceneOptions::default()
+    };
+    let dl =
+        crate::page::compile_page_with(project, None, page, &Default::default(), &scene).unwrap();
+    let mut out = Vec::new();
+    walk(&dl.root, &mut out);
+    (out, dl.warnings)
+}
+
+/// Page compilation (#868) keeps each CMYK and spot value on its paint,
+/// displays it as `display_page` does, and records the profile its CMYK
+/// was read in; without one it keeps the naive placeholder and no profile.
+#[test]
+fn compiled_paints_keep_their_values_beside_the_icc_display_colour() {
+    let (mut project, page) = cmyk_page();
+    project.pages.push(page.clone());
+    let (plain, warnings) = compiled_fills(&project, &Assets::new());
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(plain[0].color, fill_of(&page, 0), "the naive placeholder");
+    assert_eq!(
+        plain[0].tagged.as_deref().cloned(),
+        Some(ColorValue::cmyk(100.0, 72.0, 0.0, 6.0)),
+        "no profile: DeviceCMYK"
+    );
+    assert_eq!(
+        plain[1].tagged.as_deref().unwrap().spot_name(),
+        Some("Black")
+    );
+
+    project.color = DocumentColor {
+        working_cmyk: Some(ProfileRef::Asset("press.icc".into())),
+        ..DocumentColor::default()
+    };
+    // A missing profile warns as before, and the CMYK stays DeviceCMYK.
+    let (missing, warnings) = compiled_fills(&project, &Assets::new());
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("“Navy box”"), "{warnings:?}");
+    assert!(warnings[0].contains("naive conversion"), "{warnings:?}");
+    assert_eq!(missing, plain);
+
+    let Some(bytes) = generic_cmyk() else { return };
+    let assets = assets_with("press.icc", bytes);
+    let mut shown_warnings = Vec::new();
+    let shown = display_page(&project, &page, &assets, &mut shown_warnings);
+    let (managed, warnings) = compiled_fills(&project, &assets);
+    assert!(
+        warnings.is_empty() && shown_warnings.is_empty(),
+        "{warnings:?}"
+    );
+    assert_eq!(managed[0].color, fill_of(&shown, 0));
+    assert_eq!(managed[1].color, fill_of(&shown, 1));
+    let press = Some("asset:press.icc".to_string());
+    assert_eq!(
+        managed[0].tagged.as_deref().cloned(),
+        Some(ColorValue::Cmyk {
+            c: 100.0,
+            m: 72.0,
+            y: 0.0,
+            k: 6.0,
+            profile: press.clone()
+        })
+    );
+    assert_eq!(
+        managed[1].tagged.as_deref().cloned(),
+        Some(ColorValue::spot(
+            "Black",
+            100.0,
+            ColorValue::Cmyk {
+                c: 0.0,
+                m: 0.0,
+                y: 0.0,
+                k: 100.0,
+                profile: press
+            }
+        ))
+    );
+}

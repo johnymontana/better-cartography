@@ -159,7 +159,7 @@ fn art_appearance_adapters_match_session_and_one_history_step() {
     let args = json!({"art_id": art, "kind": "stroke", "paint": "#ff000080",
         "width_pt": 6.0, "cap": "round", "join": "bevel", "dash": [6.0, 2.0],
         "align": "center", "opacity": 0.5, "blend": "multiply", "enabled": false,
-        "index": 0});
+        "overprint": true, "index": 0});
     let id = art.clone();
     assert_edit_matches(
         &mut s,
@@ -178,6 +178,7 @@ fn art_appearance_adapters_match_session_and_one_history_step() {
                     opacity: Some(0.5),
                     blend: Some(BlendMode::Multiply),
                     enabled: Some(false),
+                    overprint: Some(true),
                     index: Some(0),
                     ..SlotSpec::new(
                         SlotKindName::Stroke,
@@ -200,7 +201,8 @@ fn art_appearance_adapters_match_session_and_one_history_step() {
     // Set, with every argument.
     let args = json!({"art_id": art, "slot_id": slots[1], "paint": "#000000",
         "width_pt": 1.5, "cap": "square", "join": "round", "dash": [3.0, 1.0],
-        "align": "center", "opacity": 0.75, "blend": "screen", "enabled": true});
+        "align": "center", "opacity": 0.75, "blend": "screen", "enabled": true,
+        "overprint": true});
     let (id, slot) = (art.clone(), slots[1].clone());
     assert_edit_matches(
         &mut s,
@@ -210,7 +212,8 @@ fn art_appearance_adapters_match_session_and_one_history_step() {
         &move |s| {
             let patch: SlotPatch = serde_json::from_value(json!({"paint": "#000000",
             "width_pt": 1.5, "cap": "square", "join": "round", "dash": [3.0, 1.0],
-            "align": "center", "opacity": 0.75, "blend": "screen", "enabled": true}))
+            "align": "center", "opacity": 0.75, "blend": "screen", "enabled": true,
+            "overprint": true}))
             .unwrap();
             assert!(s.art_appearance_set(&id, &slot, patch).unwrap());
         },

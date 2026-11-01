@@ -1,6 +1,6 @@
 //! Tagged colour and document swatches (#854): list, add, edit and remove
 //! the named sRGB, CMYK and spot colours artwork is painted from; PDF export
-//! refuses CMYK and spot inks until #868.
+//! prints CMYK as process colour and spot inks as Separations (#868).
 //!
 //! The document's colour profiles (#860): inspect them, assign a working
 //! CMYK profile (values kept) or convert to one (values rewritten), and

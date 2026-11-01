@@ -25,6 +25,8 @@ mod art_transform;
 mod art_group;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Compound paths and path booleans (#873).
+mod art_boolean;
 // Drop shadows and blurs of page artwork (#885).
 mod art_effect;
 mod capability;
@@ -40,6 +42,7 @@ mod eval;
 mod jobs;
 mod label_tidy;
 mod page;
+mod page_attribution;
 mod page_scale_bar;
 mod proposal;
 mod terrain;
