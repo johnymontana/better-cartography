@@ -66,6 +66,9 @@ mod eval;
 mod feature_override;
 #[cfg(test)]
 mod feature_override_tests;
+mod fonts;
+#[cfg(test)]
+mod fonts_tests;
 mod host;
 mod jobs;
 mod label;
@@ -141,6 +144,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_group::HANDLERS,
     art_frame_override::HANDLERS,
     art_clip::HANDLERS,
+    fonts::HANDLERS,
     art_boolean::HANDLERS,
     color_profile::HANDLERS,
     feature_override::HANDLERS,

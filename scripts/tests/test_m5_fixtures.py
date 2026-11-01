@@ -54,6 +54,7 @@ class M5Fixtures(unittest.TestCase):
         self.assertEqual(sorted(fixtures.SPEC), [
             "geometry.analytic-shapes",
             "page.blank-a4",
+            "page.font-substitution-a4",
             "page.malformed-duplicate-art-id",
             "page.malformed-negative-size",
             "page.malformed-truncated",

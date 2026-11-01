@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
 use crate::invoke::Outcome;
 use crate::{
-    PageExportFormat, PageExportOptions, PagesExportOptions, Session, SessionError, Started,
-    SvgUnit,
+    FontPolicy, PageExportFormat, PageExportOptions, PagesExportOptions, Session, SessionError,
+    Started, SvgUnit,
 };
 
 fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
@@ -24,6 +24,7 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let dpi = a.opt_f64("dpi")?;
     let include_bleed = a.opt_bool("include_bleed")?.unwrap_or(false);
     let unit = a.opt_str("size_attribute_unit")?;
+    let fonts = a.opt::<FontPolicy>("fonts")?;
     let request = super::data::job_request(a);
     if !path.is_absolute() || path.file_name().is_none() {
         return Err(a.refuse(
@@ -39,6 +40,13 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
             "size_attribute_unit applies only to SVG".into(),
         ));
     }
+    if format != PageExportFormat::Pdf && fonts.is_some_and(|f| f != FontPolicy::Embed) {
+        return Err(a.refuse(
+            "fonts",
+            "format",
+            "outline_all and refuse apply only to PDF: a PNG and an SVG draw the glyphs".into(),
+        ));
+    }
     let options = PageExportOptions {
         format,
         dpi: dpi.unwrap_or(PageExportOptions::default().dpi),
@@ -48,6 +56,7 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
             "pt" => SvgUnit::Pt,
             _ => unreachable!("schema checked"),
         },
+        fonts: fonts.unwrap_or_default(),
     };
     let done = match s.export_page(&page_id, &path, &options, request, &mut |_| true)? {
         Started::New(done) => done,
@@ -80,6 +89,7 @@ fn run_pages(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> 
     let path = PathBuf::from(a.str("path")?);
     let page_ids: Option<Vec<String>> = a.opt("page_ids")?;
     let include_bleed = a.opt_bool("include_bleed")?.unwrap_or(false);
+    let fonts = a.opt::<FontPolicy>("fonts")?;
     let request = super::data::job_request(a);
     if !path.is_absolute() || path.file_name().is_none() {
         return Err(a.refuse(
@@ -95,7 +105,10 @@ fn run_pages(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> 
             "several pages export to one PDF: the path must end in .pdf".into(),
         ));
     }
-    let options = PagesExportOptions { include_bleed };
+    let options = PagesExportOptions {
+        include_bleed,
+        fonts: fonts.unwrap_or_default(),
+    };
     let done = match s.export_pages(page_ids.as_deref(), &path, &options, request, &mut |_| true)? {
         Started::New(done) => done,
         Started::Existing(record) => {
