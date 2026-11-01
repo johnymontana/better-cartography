@@ -162,6 +162,7 @@ enum MainMenu {
         m.addItem(.separator())
         m.addItem(withTitle: "Group", action: #selector(MapWindowController.groupLayoutItems(_:)), keyEquivalent: "g")
         m.addItem(withTitle: "Ungroup", action: #selector(MapWindowController.ungroupLayoutItems(_:)), keyEquivalent: "G")
+        m.addItem(.separator()); m.addItem(withTitle: "Export…", action: #selector(MapWindowController.exportPages(_:)), keyEquivalent: "e")
         return item("Layout", m)
     }
 

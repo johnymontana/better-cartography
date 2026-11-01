@@ -212,57 +212,17 @@ fn landscape([w, h]: [f64; 2]) -> [f64; 2] {
     if h > w { [h, w] } else { [w, h] }
 }
 
-/// A 1-based page number or a page id, as the page's id.
+/// A 1-based page number or a page id, as the page's id
+/// ([`Session::resolve_page`]).
 pub(crate) fn resolve_page(s: &Session, page: &str) -> Result<String> {
-    let pages = s.page_list();
-    if let Ok(n) = page.trim().parse::<usize>() {
-        return match n.checked_sub(1).and_then(|i| pages.get(i)) {
-            Some(p) => Ok(p.id.to_string()),
-            None => bail!(
-                "there is no page {n}: the package has {} page(s)",
-                pages.len()
-            ),
-        };
-    }
-    match pages.iter().find(|p| p.id.to_string() == page.trim()) {
-        Some(p) => Ok(p.id.to_string()),
-        None => bail!("no page has the id {page}"),
-    }
+    s.resolve_page(page).map_err(anyhow::Error::from)
 }
 
 /// `--pages`: `None` for `all`, otherwise the ids of the pages named by
-/// 1-based numbers, ranges (`1-3`, either way round) and ids, separated by
-/// commas, in that order.
+/// 1-based numbers, ranges (`1-3`, `1–3`, either way round) and ids,
+/// separated by commas, in that order ([`Session::resolve_page_range`]).
 pub(crate) fn resolve_pages(s: &Session, pages: &str) -> Result<Option<Vec<String>>> {
-    if pages.trim().eq_ignore_ascii_case("all") {
-        return Ok(None);
-    }
-    let mut ids = Vec::new();
-    for part in pages.split(',').map(str::trim) {
-        if part.is_empty() {
-            bail!("--pages {pages:?} has an empty item; use e.g. 1-2, 3,1 or all");
-        }
-        let numbers = part.split_once('-').and_then(|(a, b)| {
-            Some((
-                a.trim().parse::<usize>().ok()?,
-                b.trim().parse::<usize>().ok()?,
-            ))
-        });
-        match numbers {
-            Some((a, b)) => {
-                let range: Vec<usize> = if a <= b {
-                    (a..=b).collect()
-                } else {
-                    (b..=a).rev().collect()
-                };
-                for n in range {
-                    ids.push(resolve_page(s, &n.to_string())?);
-                }
-            }
-            None => ids.push(resolve_page(s, part)?),
-        }
-    }
-    Ok(Some(ids))
+    s.resolve_page_range(pages).map_err(anyhow::Error::from)
 }
 
 /// What `page export --pages` prints: the `PagesExport` JSON, or
