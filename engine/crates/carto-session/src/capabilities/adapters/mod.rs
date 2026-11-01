@@ -48,6 +48,10 @@ mod art_path_tests;
 mod art_select;
 #[cfg(test)]
 mod art_select_tests;
+// Editable SVG import (#907).
+mod art_svg;
+#[cfg(test)]
+mod art_svg_tests;
 #[cfg(test)]
 mod art_tests;
 mod art_text;
@@ -160,4 +164,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page_furniture::HANDLERS,
     art_effect::HANDLERS,
     art_mask::HANDLERS,
+    art_svg::HANDLERS,
 ];
