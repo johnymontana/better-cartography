@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="districts" id="districts">
+    <path d="M47.45 181.99L114.98 181.99L114.49 106.71L47.45 106.71L47.45 181.99Z" data-id="0" fill="#440154" fill-rule="evenodd" id="districts.0" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="0.5"/>
+    <path d="M126.23 181.99L193.77 181.99L192.71 106.71L125.67 106.71L126.23 181.99Z" data-id="1" fill="#404385" fill-rule="evenodd" id="districts.1" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M205.02 181.99L272.55 181.99L270.93 106.71L203.89 106.71L205.02 181.99Z" data-id="2" fill="#2a788e" fill-rule="evenodd" id="districts.2" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+    <path d="M47.45 91.75L114.28 91.75L112.64 18.01L47.45 18.01L47.45 91.75Z" data-id="3" fill="#26a783" fill-rule="evenodd" id="districts.3" stroke="#000000" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+    <path d="M125.42 91.75L192.25 91.75L188.69 18.01L123.5 18.01L125.42 91.75Z" data-id="4" fill="#7cd04f" fill-rule="evenodd" id="districts.4" stroke="#000000" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"/>
+    <path d="M203.39 91.75L270.22 91.75L264.74 18.01L199.55 18.01L203.39 91.75Z" data-id="5" fill="#fde725" fill-rule="evenodd" id="districts.5" stroke="#000000" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+  </g>
+  <g data-layer="polygons" id="polygons" style="mix-blend-mode:multiply">
+    <path d="M58.7 166.9L148.68 159.35L157.93 62.02L101.94 25.28L53 76.85L58.7 166.9ZM86.7 129.22L86.36 84.29L119.72 84.29L120.35 129.22L86.7 129.22Z" data-id="0" fill="#4fc3f7" fill-rule="evenodd" id="polygons.0"/>
+    <path d="M182.35 151.81L227.48 166.9L249.11 121.71L214.53 91.75L182.35 151.81ZM191.4 69.43L236.09 76.85L249.69 32.59L204.99 18.01L191.4 69.43ZM261.23 166.9L272.15 144.28L255.13 136.75L261.23 166.9Z" data-id="1" fill="#4fc3f7" fill-rule="evenodd" id="polygons.1"/>
+  </g>
+  <g data-layer="glaze" id="glaze" opacity="0.6">
+    <g data-layer="roads" id="roads" style="mix-blend-mode:screen">
+      <path d="M53.08 174.44L103.4 114.2L159.8 144.28L214.22 84.29L266.15 129.22" data-id="0" fill="none" id="roads.0" stroke="#ffb300" stroke-linecap="round" stroke-linejoin="round" stroke-width="6"/>
+    </g>
+    <g data-layer="trails" id="trails" style="mix-blend-mode:overlay">
+      <path d="M63.75 18.01L113.58 54.63L166.96 18.01L224.22 62.02L254.53 25.28" data-id="0" fill="none" id="trails.0" stroke="#7e57c2" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"/>
+    </g>
+  </g>
+  <g data-layer="points" id="points" style="mix-blend-mode:darken">
+    <path d="M106.32 106.71C106.32 108.36 104.98 109.71 103.32 109.71C101.66 109.71 100.32 108.36 100.32 106.71C100.32 105.05 101.66 103.71 103.32 103.71C104.98 103.71 106.32 105.05 106.32 106.71Z" data-id="0" fill="#e53935" id="points.0" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M140.07 121.71C140.07 123.36 138.73 124.71 137.07 124.71C135.42 124.71 134.07 123.36 134.07 121.71C134.07 120.05 135.42 118.71 137.07 118.71C138.73 118.71 140.07 120.05 140.07 121.71Z" data-id="1" fill="#e53935" id="points.1" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M215.77 54.63C215.77 56.29 214.43 57.63 212.77 57.63C211.11 57.63 209.77 56.29 209.77 54.63C209.77 52.97 211.11 51.63 212.77 51.63C214.43 51.63 215.77 52.97 215.77 54.63Z" data-id="2" fill="#e53935" id="points.2" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+  </g>
+</svg>

@@ -28,17 +28,15 @@ pub struct Asset {
 impl Asset {
     pub fn new(bytes: impl Into<Arc<[u8]>>) -> Self {
         let bytes = bytes.into();
-        // SipHash with fixed keys: the same in every run.
-        let mut h = std::hash::DefaultHasher::new();
-        bytes.hash(&mut h);
         Asset {
-            hash: h.finish(),
+            hash: content_hash(&bytes),
             bytes,
         }
     }
 
     /// What the asset is, from its name's extension: `svg`, `png`, `jpeg`,
-    /// `icc` (an ICC colour profile, #860), or `other`.
+    /// `tiff` (a placed image, #874), `icc` (an ICC colour profile, #860),
+    /// or `other`.
     pub fn kind(name: &str) -> &'static str {
         let ext = name
             .rsplit_once('.')
@@ -48,6 +46,7 @@ impl Asset {
             "svg" | "svgz" => "svg",
             "png" => "png",
             "jpg" | "jpeg" => "jpeg",
+            "tif" | "tiff" => "tiff",
             "icc" | "icm" => "icc",
             _ => "other",
         }
@@ -58,6 +57,14 @@ impl fmt::Debug for Asset {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Asset({} bytes, {:016x})", self.bytes.len(), self.hash)
     }
+}
+
+/// [`Asset::hash`] of `bytes`: SipHash with fixed keys, the same in every
+/// run.
+fn content_hash(bytes: &[u8]) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
 }
 
 /// Why an asset could not be added.
@@ -152,6 +159,27 @@ impl Assets {
         let name = self.free_name(file_name);
         Arc::make_mut(&mut self.map).insert(name.clone(), Asset::new(bytes));
         Ok(name)
+    }
+
+    /// The name of an asset whose bytes are exactly `bytes`, the first in
+    /// name order, or `None`: identical content placed twice shares one
+    /// asset (#874). The content hash narrows the search; the bytes decide.
+    pub fn find_identical(&self, bytes: &[u8]) -> Option<&str> {
+        self.find_identical_where(bytes, |_| true)
+    }
+
+    /// [`find_identical`](Self::find_identical) among the assets whose
+    /// name `accept` takes: every identical copy is considered, so one
+    /// under an accepted name is found when another sorts first.
+    pub fn find_identical_where(
+        &self,
+        bytes: &[u8],
+        accept: impl Fn(&str) -> bool,
+    ) -> Option<&str> {
+        let hash = content_hash(bytes);
+        self.iter()
+            .find(|(name, a)| a.hash == hash && *a.bytes == *bytes && accept(name))
+            .map(|(name, _)| name)
     }
 
     /// Set the asset `name` to `bytes`, replacing one of that name.
@@ -273,6 +301,32 @@ mod tests {
         );
     }
 
+    /// #874: identical bytes are found under the name they were first
+    /// added as; a different byte, or no asset, finds nothing.
+    #[test]
+    fn identical_content_is_found_by_its_bytes() {
+        let mut a = Assets::new();
+        assert_eq!(a.find_identical(b"photo"), None);
+        a.add("b.png", b"photo".to_vec()).unwrap();
+        a.add("a.png", b"other".to_vec()).unwrap();
+        a.add("c.png", b"photo".to_vec()).unwrap();
+        assert_eq!(a.find_identical(b"photo"), Some("b.png"));
+        assert_eq!(a.find_identical(b"other"), Some("a.png"));
+        assert_eq!(a.find_identical(b"photO"), None);
+        assert_eq!(a.find_identical(b""), None);
+        // A predicate looks past an identical copy it does not take.
+        a.add("a-tile", b"photo".to_vec()).unwrap();
+        assert_eq!(a.find_identical(b"photo"), Some("a-tile"));
+        assert_eq!(
+            a.find_identical_where(b"photo", |n| n.ends_with(".png")),
+            Some("b.png")
+        );
+        assert_eq!(
+            a.find_identical_where(b"photo", |n| n.ends_with(".tif")),
+            None
+        );
+    }
+
     #[test]
     fn assets_round_trip_through_a_directory() {
         let tmp = tempfile::tempdir().unwrap();
@@ -292,6 +346,8 @@ mod tests {
         assert_eq!(back, a);
         assert_eq!(Asset::kind("pin.SVG"), "svg");
         assert_eq!(Asset::kind("photo.jpg"), "jpeg");
+        assert_eq!(Asset::kind("scan.TIF"), "tiff");
+        assert_eq!(Asset::kind("scan.tiff"), "tiff");
         assert_eq!(Asset::kind("notes"), "other");
         assert_eq!(Asset::kind("Coated.ICC"), "icc");
         assert_eq!(Asset::kind("press.icm"), "icc");

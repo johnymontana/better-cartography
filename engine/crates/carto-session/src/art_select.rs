@@ -375,7 +375,7 @@ fn keep_stroke(
         // A valid map frame is resized by `frame_resize` instead; one whose
         // transform is not a translation is baked as a rectangle and then
         // refused by its validation.
-        ArtKind::Rect { w, h, .. } | ArtKind::Frame { w, h, .. } => {
+        ArtKind::Rect { w, h, .. } | ArtKind::Frame { w, h, .. } | ArtKind::Image { w, h, .. } => {
             let (w, h) = (w * kx.abs(), h * ky.abs());
             patch.size_pt = Some([w, h]);
             [
@@ -400,15 +400,16 @@ fn keep_stroke(
             patch.subpaths = Some(baked);
             [0.0, 0.0]
         }
-        // A text takes no stroke, so this is not reached for one, nor for a
-        // group, which has no appearance slot of its own; refuse rather than
-        // bake a scale into glyphs or children.
-        ArtKind::Text { .. } | ArtKind::Group { .. } => {
+        // A text or a scale bar (#853) takes no stroke, so this is not
+        // reached for one, nor for a group, which has no appearance slot of
+        // its own; refuse rather than bake a scale into glyphs or children.
+        ArtKind::Text { .. } | ArtKind::ScaleBar { .. } | ArtKind::Group { .. } => {
             return Err(range(
                 "/op/keep_stroke_width",
                 format!(
-                    "text “{}” has no stroke, so a non-uniform scale cannot keep its stroke \
+                    "{} “{}” has no stroke, so a non-uniform scale cannot keep its stroke \
                      width; scale it without keep_stroke_width",
+                    node.kind.noun(),
                     node.name
                 ),
             ));
