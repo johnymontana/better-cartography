@@ -1,0 +1,1 @@
+Art groups take an editable opacity or luminance mask: `carto art mask make|set|release`, `Engine.art_mask_*` and the `art.mask.add|set|remove` rows mask a group by one of its children (luminance or alpha, inverted on request, clipping to the mask unless `--no-clip`), drawn by the raster, Metal and SVG backends; PDF export of a masked page is refused until #900 (#882).

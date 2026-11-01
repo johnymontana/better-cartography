@@ -195,6 +195,10 @@ pub(super) fn measure(
         if g.clip.is_some() {
             return Err(bound("clipped label groups cannot be measured exactly"));
         }
+        // A mask (#882) fades glyph parts as a clip hides them.
+        if g.mask.is_some() {
+            return Err(bound("masked label groups cannot be measured exactly"));
+        }
         for item in &g.items {
             control.terrain().check_cancelled()?;
             match item {
