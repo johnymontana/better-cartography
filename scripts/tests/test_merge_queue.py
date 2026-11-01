@@ -25,16 +25,16 @@ def jobs(app="success"):
 
 
 class MergeQueueTests(unittest.TestCase):
-    def queue(self, runs, selected=None, app_needed=False):
+    def queue(self, runs, selected=None, app_needed=False, older=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / ".git").mkdir()
             scripts = root / "scripts"
             scripts.mkdir()
             shutil.copy2(SCRIPT, scripts / SCRIPT.name)
-            # Reads its stdin as the real tool does: a stub that exits
-            # first can close the pipe before jq writes the paths, and
-            # under pipefail the queue then exits 141 (SIGPIPE).
+            # The fake plan tool must drain its stdin: the queue pipes `jq` into it, and a
+            # fake that exits first gives jq a broken pipe, which pipefail turns into exit
+            # 141 for the whole script (seen on a loaded CI runner).
             (scripts / "local_ci_plan.py").write_text(
                 "import sys\nsys.stdin.read()\nprint('yes' if sys.argv[1] == 'ci-needed' else "
                 + repr("yes" if app_needed else "no") + ")\n")
@@ -43,7 +43,7 @@ class MergeQueueTests(unittest.TestCase):
             git = binary / "git"
             git.write_text("#!/usr/bin/env python3\nimport os\nprint(os.environ['QUEUE_TEST_ROOT'] + '/.git')\n")
             git.chmod(0o755)
-            fixture = {"runs": runs, "selected": selected}
+            fixture = {"runs": runs, "selected": selected, "older": older}
             (root / "fixture.json").write_text(json.dumps(fixture))
             gh = binary / "gh"
             gh.write_text('''#!/usr/bin/env python3
@@ -53,22 +53,33 @@ args = sys.argv[1:]
 with (root / "calls.jsonl").open("a") as stream:
     stream.write(json.dumps(args) + "\\n")
 fixture = json.loads((root / "fixture.json").read_text())
+older = fixture.get("older")  # an older approved pull request (#700, head "b"*40) and its CI runs
 if args[:2] == ["pr", "list"]:
+    if older: print(700)
     print(756)
 elif args[:2] == ["pr", "view"]:
-    print(json.dumps({"number":756,"isDraft":False,"mergeable":"MERGEABLE",
-        "headRefOid":"a"*40,"labels":[{"name":"approved"}],"files":[{"path":"engine/src/lib.rs"}]}))
+    if args[2] == "700":
+        print(json.dumps({"number":700,"isDraft":False,"mergeable":"MERGEABLE",
+            "headRefOid":"b"*40,"labels":[{"name":"approved"}],"files":[{"path":"engine/src/lib.rs"}]}))
+    else:
+        print(json.dumps({"number":756,"isDraft":False,"mergeable":"MERGEABLE",
+            "headRefOid":"a"*40,"labels":[{"name":"approved"}],"files":[{"path":"engine/src/lib.rs"}]}))
 elif args[:2] == ["run", "list"]:
     if "--branch" in args:
         print("")
+    elif args[args.index("--commit")+1] == "b"*40:
+        print(json.dumps(older["runs"]))
     else:
         assert args[args.index("--commit")+1] == "a"*40
         assert args[args.index("--workflow")+1] == "ci.yml"
         assert args[args.index("--event")+1] == "pull_request"
         print(json.dumps(fixture["runs"]))
 elif args[:2] == ["run", "view"]:
-    assert int(args[2]) == fixture["selected"]["databaseId"]
-    print(json.dumps(fixture["selected"]))
+    if older and int(args[2]) == older["selected"]["databaseId"]:
+        print(json.dumps(older["selected"]))
+    else:
+        assert int(args[2]) == fixture["selected"]["databaseId"]
+        print(json.dumps(fixture["selected"]))
 elif args[:2] in (["pr", "merge"], ["pr", "edit"], ["pr", "comment"]):
     pass
 else:
@@ -81,6 +92,19 @@ else:
             calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return calls
+
+    def test_green_pull_request_waits_for_an_older_one_whose_ci_is_pending(self):
+        green = run_record(1); green["jobs"] = jobs()
+        pending = run_record(2, conclusion=None, status="in_progress", head="b" * 40)
+        pending["jobs"] = [{"name": "Engine (Rust)", "status": "in_progress", "conclusion": None,
+                            "url": "https://example.invalid/jobs/9"}]
+        calls = self.queue([green], selected=green, older={"runs": [pending], "selected": pending})
+        self.assert_not_merged(calls)
+        # Once the older one is green it merges first, in number order.
+        older_green = run_record(3, head="b" * 40); older_green["jobs"] = jobs()
+        calls = self.queue([green], selected=green, older={"runs": [older_green], "selected": older_green})
+        merged = [call[2] for call in calls if call[:2] == ["pr", "merge"]]
+        self.assertEqual(merged, ["700", "756"], calls)
 
     def assert_not_merged(self, calls):
         self.assertFalse(any(call[:2] == ["pr", "merge"] for call in calls), calls)

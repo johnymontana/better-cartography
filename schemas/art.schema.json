@@ -133,6 +133,15 @@
     "profile_report": {
       "$ref": "#/$defs/ProfileReport"
     },
+    "image_spec": {
+      "$ref": "#/$defs/ImageSpec"
+    },
+    "image_patch": {
+      "$ref": "#/$defs/ImagePatch"
+    },
+    "image_record": {
+      "$ref": "#/$defs/ImageRecord"
+    },
     "scale_bar_spec": {
       "$ref": "#/$defs/ScaleBarSpec"
     },
@@ -190,6 +199,9 @@
     "color_profile_info",
     "profile_request",
     "profile_report",
+    "image_spec",
+    "image_patch",
+    "image_record",
     "scale_bar_spec",
     "scale_bar_patch",
     "scale_bar_record",
@@ -918,6 +930,19 @@
               "type": "null"
             }
           ]
+        },
+        "crop_px": {
+          "description": "A placed image's crop `[x, y, w, h]` in source pixels (#874).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
         },
         "linked_frame": {
           "description": "The map frame a scale bar measures, on the same page (#853).",
@@ -2004,6 +2029,76 @@
           "required": [
             "type",
             "children"
+          ]
+        },
+        {
+          "description": "A placed image ([`image`], #874): the `crop_px` rectangle `[x, y, w,\nh]` of the package asset `asset`'s `px` source pixels drawn into a\n`w` × `h` point box spanning `(0, 0)–(w, h)` in the node's space.\nIts fill draws under the pixels and its stroke over them.",
+          "type": "object",
+          "properties": {
+            "asset": {
+              "description": "The asset's plain name under `assets/`.",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "The asset's sha256, 64 lowercase hex digits.",
+              "type": "string"
+            },
+            "px": {
+              "description": "`[width, height]` of the source, in pixels.",
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "crop_px": {
+              "description": "`[x, y, w, h]` of the source pixels shown, from its top-left.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 4,
+              "maxItems": 4
+            },
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "profile": {
+              "description": "The name of the ICC profile the source carries, recorded only;\ndrawn without colour management until M5-24.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "source_name": {
+              "description": "The file name the image was placed from.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "image"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "asset",
+            "sha256",
+            "px",
+            "crop_px",
+            "w",
+            "h",
+            "source_name"
           ]
         },
         {
@@ -4458,6 +4553,290 @@
         "name",
         "value",
         "reason"
+      ]
+    },
+    "ImageSpec": {
+      "description": "A new placed image: the file it is read from, and optionally where its\ntop-left corner goes, its size, crop, name, fill, stroke and position\namong the page's items.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "An absolute path to a PNG, JPEG or TIFF file.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The file's stem (\"photo\" for `photo.jpg`) when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "at_pt": {
+          "description": "`[x, y]` of the top-left corner from the trim box's top-left, y\ndown, in points; the margin box's top-left when absent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "default": null
+        },
+        "width_pt": {
+          "description": "The box's width in points. With `height_pt` the crop is stretched\nto that box; alone, the height follows the crop's aspect.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "height_pt": {
+          "description": "The box's height in points; see `width_pt`. When both are absent\nthe crop is at the resolution the file declares (72 ppi when it\ndeclares none), shrunk to fit the page's margin box.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "crop_px": {
+          "description": "`[x, y, w, h]` of the source pixels shown; the whole image when\nabsent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "default": null
+        },
+        "fill": {
+          "description": "Drawn under transparent pixels; none when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stroke": {
+          "description": "A border over the pixels; none when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stroke_width_pt": {
+          "description": "The border's width; 1 pt when a stroke colour is given without it.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the page's items (bottom first); on top\nwhen absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
+    },
+    "ImagePatch": {
+      "description": "A new crop for a placed image.",
+      "type": "object",
+      "properties": {
+        "crop_px": {
+          "description": "`[x, y, w, h]` of the source pixels shown, inside the image and at\nleast one pixel a side.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "keep_scale": {
+          "description": "Keep the pixels' size and place on the page: the box takes the\ncrop's size at the current scale and moves by what is cut from its\ntop and left. `true` when absent; `false` keeps the box and\nstretches the crop to fill it.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "crop_px"
+      ]
+    },
+    "ImageRecord": {
+      "description": "A placed image as `art.image.get` reports it: its record (with the page\nbounds) and its [`ImageDetails`].",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "page_index": {
+          "description": "Zero-based position of its page among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "Zero-based position among its siblings, bottom first: the page's\nitems, or the children of the group it is in (`parent_id`, #855).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "node": {
+          "$ref": "#/$defs/ArtNode"
+        },
+        "bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn. A group's\nis the union of its children's (#855); a node inside a group is\nmeasured through the group's transform, on the page.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "parent_id": {
+          "description": "The group the node is in; `null` at the page's top level (#855).\n`art.tree.list` lists a group's children after it, depth first.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "image": {
+          "$ref": "#/$defs/ImageDetails"
+        }
+      },
+      "required": [
+        "page_id",
+        "page_index",
+        "index",
+        "node",
+        "bounds_pt",
+        "image"
+      ]
+    },
+    "ImageDetails": {
+      "description": "What `art.image.get` adds to an image's record.",
+      "type": "object",
+      "properties": {
+        "asset": {
+          "description": "The package asset's plain name under `assets/`.",
+          "type": "string"
+        },
+        "asset_present": {
+          "description": "Whether the package holds that asset; a missing one draws the box\nalone, with a warning.",
+          "type": "boolean"
+        },
+        "sha256": {
+          "description": "The asset's sha256, 64 lowercase hex digits.",
+          "type": "string"
+        },
+        "px": {
+          "description": "`[width, height]` of the source in pixels.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "crop_px": {
+          "description": "`[x, y, w, h]` of the source pixels shown.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "size_pt": {
+          "description": "`[width, height]` of the box on the page in points, through\n`page_transform`.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "effective_ppi": {
+          "description": "`[x, y]` source pixels per inch on the page: the crop over the\nbox's page size (300 for 945 pixels across 80 mm).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "page_transform": {
+          "description": "`[a, b, c, d, e, f]` from the node's own space to the page: its\ntransform composed with those of the groups it is in (#855), the\nnode's own transform at the page's top level.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "profile": {
+          "description": "The name of the ICC profile the source carries; recorded only, the\npixels are drawn without colour management (M5-24).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_name": {
+          "description": "The file name the image was placed from.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset",
+        "asset_present",
+        "sha256",
+        "px",
+        "crop_px",
+        "size_pt",
+        "effective_ppi",
+        "page_transform",
+        "source_name"
       ]
     },
     "ScaleBarSpec": {

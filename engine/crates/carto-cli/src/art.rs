@@ -1,5 +1,6 @@
-//! `carto art add rect|path|text|frame|scale-bar`, `list`, `get`, `set` and `remove`
-//! (#837, #842, #845, #844; frames in `crate::art_frame`): artwork on a
+//! `carto art add rect|path|text|frame|image|scale-bar`, `list`, `get`,
+//! `set`, `crop` and `remove` (#837, #842, #845, #844, #874, #853; frames
+//! in `crate::art_frame`, images in `crate::art_image`): artwork on a
 //! package's pages, through `Session::add_rect`, `add_path`, `add_text`,
 //! `art_list`, `art_get`, `path_get`, `text_get`, `set_art`,
 //! `set_path_nodes`, `set_text`, `set_art_locked` and `remove_art`. Positions and sizes
@@ -61,7 +62,10 @@ pub(crate) enum ArtAction {
     /// `text “<first line>”[ +<n> lines] font “<family>” <size> pt[ <weight>][ italic] <align>`
     /// for text and
     /// `size <w>×<h> mm centre <x>,<y> scale 1:<n>[ unclipped]` for a map
-    /// frame, `children <n> bounds <x0>,<y0>–<x1>,<y1> mm[ clip <id>]`
+    /// frame,
+    /// `size <w>×<h> mm image “<asset>” <pw>×<ph> px crop <x>,<y>,<w>,<h>`
+    /// for a placed image (#874) and
+    /// `children <n> bounds <x0>,<y0>–<x1>,<y1> mm[ clip <id>]`
     /// for a group (#855; `clip` names the child a clipping group is
     /// clipped by and the bounds are the clip's, #879), whose children
     /// follow it, each line ending `in <group id>` and numbered among the
@@ -85,7 +89,9 @@ pub(crate) enum ArtAction {
     /// label shaper sets them) and one `line <n> “<text>”` per line; for a
     /// map frame, `map <crs> extent <x0>,<y0>–<x1>,<y1>` (what it shows)
     /// and `scale fixed 1:<n>` or `scale fit 1:<n> centre <x>,<y>` (#850);
-    /// for a scale bar, what it measures on its frame now (#853):
+    /// for an image,
+    /// `ppi <x>×<y> sha256 <hex> source “<file>”[ profile “<name>”][ missing]`
+    /// (#874); for a scale bar, what it measures on its frame now (#853):
     /// `scale bar 0–<n> <unit> at <l> mm, projected k=<k>|geodesic, <note>`
     /// or `scale bar not drawn: <why>`.
     /// With --layout, a text's layout instead (#851):
@@ -104,7 +110,9 @@ pub(crate) enum ArtAction {
         /// `closed`), a text's `TextRecord` (its `ArtRecord` with `layout`),
         /// a map frame's `FrameRecord` (its `ArtRecord` with `crs`, `extent`,
         /// `units_per_point`, `scale_policy`, `center`, `scale_denominator`
-        /// and `fit_extent`), a scale bar's `ScaleBarRecord` (#853), another
+        /// and `fit_extent`), an image's `ImageRecord` (its `ArtRecord` with
+        /// `image`: `asset`, `sha256`, `px`, `crop_px`, `size_pt`,
+        /// `effective_ppi`, …), a scale bar's `ScaleBarRecord` (#853), another
         /// kind's `ArtRecord`.
         #[arg(long)]
         json: bool,
@@ -206,6 +214,20 @@ pub(crate) enum ArtAction {
     Appearance {
         #[command(subcommand)]
         action: crate::art_appearance::AppearanceAction,
+    },
+    /// Crop a placed image as one undo step (#874) and print its `art list`
+    /// line: the box keeps the pixels' size and place on the page, growing
+    /// or shrinking with the crop, unless --stretch keeps the box.
+    Crop {
+        package: PathBuf,
+        /// The image's id, as `art list` prints it.
+        art_id: String,
+        /// The source pixels shown, `x,y,w,h` from the image's top-left.
+        #[arg(long, value_parser = crate::art_image::parse_crop)]
+        px: [f64; 4],
+        /// Keep the box and stretch the crop to fill it.
+        #[arg(long)]
+        stretch: bool,
     },
     /// `hit`, `move`, `scale`, `rotate`, `reflect`, `transform`, `align` and `order` (#846).
     #[command(flatten)]
@@ -357,6 +379,9 @@ pub(crate) enum ArtAddKind {
     /// the margin box, ten times its scale, labels off and point and line
     /// layers hidden in it; one undo step. Prints its `art list` line.
     Locator(crate::art_frame_override::AddLocator),
+    /// A PNG, JPEG or TIFF file, copied into the package's assets (#874),
+    /// and print its `art list` line.
+    Image(crate::art_image::AddImage),
     /// A scale bar measuring a map frame on the same page (#853), and print
     /// its `art list` line and what it measures (`art get`'s second line).
     ScaleBar(crate::page_scale_bar::AddScaleBar),
@@ -455,6 +480,14 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
             crate::art_group::geometry(children.len(), &r.bounds_pt)
                 + &crate::art_clip::geometry(*clip)
         }
+        ArtKind::Image {
+            w,
+            h,
+            asset,
+            px,
+            crop_px,
+            ..
+        } => crate::art_image::geometry(*w, *h, asset, *px, *crop_px),
         ArtKind::ScaleBar { .. } => crate::page_scale_bar::geometry(&node.kind),
     };
     let fill = node
@@ -701,6 +734,21 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         }
         ArtAction::Add {
             package,
+            kind: ArtAddKind::Image(add),
+        } => {
+            let json = add.json;
+            let mut s = open_cli_session(&package)?;
+            let page = resolve_page(&s, &add.page)?;
+            let added = crate::art_image::add(&mut s, &page, add)?;
+            save_cli_session(&mut s, &package, events)?;
+            if json {
+                println!("{}", serde_json::to_string(&added)?);
+            } else {
+                println!("added {}", art_line(&added));
+            }
+        }
+        ArtAction::Add {
+            package,
             kind: ArtAddKind::ScaleBar(add),
         } => {
             let json = add.json;
@@ -713,6 +761,22 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             } else {
                 println!("added {}", art_line(&added.record));
                 println!("{}", crate::page_scale_bar::measure_line(&added));
+            }
+        }
+        ArtAction::Crop {
+            package,
+            art_id,
+            px,
+            stretch,
+        } => {
+            let mut s = open_cli_session(&package)?;
+            let changed = crate::art_image::crop(&mut s, &art_id, px, stretch)?;
+            let line = art_line(&record(&s, &art_id)?);
+            if changed {
+                save_cli_session(&mut s, &package, events)?;
+                println!("cropped {line}");
+            } else {
+                println!("unchanged {line}");
             }
         }
         ArtAction::Get {
@@ -752,6 +816,16 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 }
                 return Ok(());
             }
+            if let ArtKind::Image { .. } = r.node.kind {
+                let image = s.image_get(&art_id).context("reading the image")?;
+                if json {
+                    println!("{}", serde_json::to_string(&image)?);
+                } else {
+                    println!("{}", art_line(&r));
+                    println!("{}", crate::art_image::image_line(&image));
+                }
+                return Ok(());
+            }
             if let ArtKind::ScaleBar { .. } = r.node.kind {
                 let bar = s.scale_bar_get(&art_id).context("reading the scale bar")?;
                 if json {
@@ -767,6 +841,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 ArtKind::Rect { .. }
                 | ArtKind::Text { .. }
                 | ArtKind::Frame { .. }
+                | ArtKind::Image { .. }
                 | ArtKind::Group { .. }
                 | ArtKind::ScaleBar { .. } => None,
             };
@@ -775,6 +850,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 ArtKind::Rect { .. }
                 | ArtKind::Path { .. }
                 | ArtKind::Frame { .. }
+                | ArtKind::Image { .. }
                 | ArtKind::Group { .. }
                 | ArtKind::ScaleBar { .. } => None,
             };

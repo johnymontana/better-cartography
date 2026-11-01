@@ -731,6 +731,12 @@ class MapDocument: DraftAwareDocument {
         }
     }
 
+    /// Whether a window of this document shows the Layout workspace, where
+    /// ⇧⌘P is File › Place… (#874) and Projection… is disabled.
+    var isLayoutShown: Bool {
+        windowControllers.contains { ($0 as? MapWindowController)?.isLayoutVisible == true }
+    }
+
     /// Map › Projection… (⇧⌘P): the projection picker, on its Browse tab.
     @IBAction func chooseProjection(_ sender: Any?) {
         showProjectionPicker(tab: .browse)
@@ -781,6 +787,10 @@ class MapDocument: DraftAwareDocument {
         }
         if menuItem.action == #selector(exportMap(_:)) {
             return !state.layers.isEmpty
+        }
+        // #874: ⇧⌘P is File › Place… while the Layout workspace is shown.
+        if menuItem.action == #selector(chooseProjection(_:)) {
+            return !isLayoutShown
         }
         guard menuItem.action == #selector(setProjection(_:)) else {
             return super.validateMenuItem(menuItem)

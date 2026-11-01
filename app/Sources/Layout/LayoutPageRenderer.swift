@@ -114,7 +114,8 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     var onMagnify: ((CGFloat, CGPoint) -> Void)?
     /// A press, a drag and a release; the flag is Shift.
     var onMouseDown: ((CGPoint, Bool) -> Void)?
-    /// A double-click; `true` when it isolated a group (#855).
+    /// A double-click; `true` when it isolated a group (#855) or entered
+    /// crop mode on an image (#874).
     var onDoubleClick: ((CGPoint) -> Bool)?
     var onMouseDragged: ((CGPoint, Bool) -> Void)?
     var onMouseUp: (() -> Void)?
@@ -141,6 +142,9 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
         didSet { if crosshair != oldValue { window?.invalidateCursorRects(for: self) } }
     }
     private var tracking: NSTrackingArea?
+    /// Files dropped at a view point (#874: placed images); `false` when
+    /// none was placed.
+    var onDropFiles: (([URL], CGPoint) -> Bool)?
 
     override init(frame frameRect: CGRect, device: (any MTLDevice)?) {
         super.init(frame: frameRect, device: device)
@@ -154,6 +158,30 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
         layer?.isOpaque = false
         clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         setAccessibilityElement(false)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    // MARK: Dropped images (#874)
+
+    private func droppedImages(_ info: any NSDraggingInfo) -> [URL] {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                       options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.filter(LayoutWorkspaceModel.isPlaceableImage)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        onDropFiles != nil && !droppedImages(sender).isEmpty ? .copy : []
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingEntered(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let urls = droppedImages(sender)
+        guard !urls.isEmpty else { return false }
+        let point = convert(sender.draggingLocation, from: nil)
+        return onDropFiles?(urls, CGPoint(x: point.x, y: bounds.height - point.y)) ?? false
     }
 
     @available(*, unavailable)
@@ -182,7 +210,8 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        // A double-click on a group isolates it (#855).
+        // A double-click isolates a group (#855) or crops an image (#874);
+        // on anything else it is a press like any other.
         if event.clickCount == 2, onDoubleClick?(viewPoint(event)) == true { return }
         onMouseDown?(viewPoint(event), event.modifierFlags.contains(.shift))
     }
@@ -285,6 +314,8 @@ struct LayoutPageArtworkView: NSViewRepresentable {
         view.onMouseMoved = { [weak model] point, shift in model?.penMoved(to: point, shift: shift) }
         view.onTool = { [weak model] tool in model?.chooseTool(tool) ?? false }
         view.onReturn = { [weak model] in model?.finishPen() ?? false }
+        // #874: drop images to place them.
+        view.onDropFiles = { [weak model] urls, point in model?.dropImages(urls, atView: point) ?? false }
         view.onNudge = { [weak model] dx, dy in model?.nudge(dx: dx, dy: dy) ?? false }
         view.onDelete = { [weak model] in model?.canvasDelete() ?? false }
         view.onSelectAll = { [weak model] in model?.selectAll() }

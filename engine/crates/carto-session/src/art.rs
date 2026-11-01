@@ -40,6 +40,11 @@ pub use frame_overrides::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
 mod appearance;
 pub use appearance::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
 
+// Placed images (#874).
+mod image;
+pub use image::{
+    DEFAULT_IMAGE_PPI, ImageDetails, ImagePatch, ImageRecord, ImageSpec, MAX_IMAGE_FILE_BYTES,
+};
 // Frame-linked scale bars (#853).
 mod scale_bar;
 pub use scale_bar::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
@@ -345,6 +350,9 @@ struct ArtSchemas {
     color_profile_info: crate::ColorProfileInfo,
     profile_request: crate::ProfileRequest,
     profile_report: crate::ProfileReport,
+    image_spec: ImageSpec,
+    image_patch: ImagePatch,
+    image_record: ImageRecord,
     scale_bar_spec: ScaleBarSpec,
     scale_bar_patch: ScaleBarPatch,
     scale_bar_record: ScaleBarRecord,
@@ -366,8 +374,9 @@ struct ArtSchemas {
 /// `export.pages.run`'s `PagesExport` (#863), the colour profile shapes
 /// `DocumentColor`, `ColorProfileInfo`, `ProfileRequest` and `ProfileReport`
 /// (#860), `FontReport`, `FontReplaceSpec`, `FontReplacement` and
-/// `TextOutlines` (#862), and `ScaleBarSpec`, `ScaleBarPatch`,
-/// `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt` (#853).
+/// `TextOutlines` (#862), `ImageSpec`, `ImagePatch` and `ImageRecord` (#874),
+/// and `ScaleBarSpec`, `ScaleBarPatch`, `ScaleBarRecord` and
+/// `art.tree.remove`'s `LinkedArt` (#853).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -400,7 +409,7 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 fn refused(prefix: &str, error: ArtError) -> SessionError {
     let new_node = matches!(
         prefix,
-        "/rect" | "/path" | "/text" | "/frame" | "/scale_bar"
+        "/rect" | "/path" | "/text" | "/frame" | "/image" | "/scale_bar"
     );
     let field = match error.field {
         ArtField::Transform if new_node => "at_pt",
