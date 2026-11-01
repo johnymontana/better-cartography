@@ -395,10 +395,10 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Host,
         kind: Kind::Inspect,
-        summary: "What the user has selected: the layers in the sidebar, the feature rows of the attribute table, the label the Labels tool holds and the page items selected on the Layout canvas. App state, not document state; #323 hands it to the agent as host context.",
+        summary: "What the user has selected: the layers in the sidebar, the feature rows of the attribute table, the label the Labels tool holds and the page items, page and text characters selected in the Layout workspace. App state, not document state; #323 hands it to the agent as host context.",
         arguments: &[],
         result: ValueType::Object {
-            doc: "selected_layer_ids (layer ids), selected_feature_ids ([layer_id, feature_id] pairs), selected_label_ids ([layer_id, feature_id] pairs), selected_art_ids (page artwork ids selected on the Layout canvas; a removed node leaves it), revision (the project revision the host read them at; null before any push) and stale (selected layers, features and labels whose layer a commit removed: kind, layer_id, feature_id, last_name, removed_at_revision).",
+            doc: "selected_layer_ids (layer ids), selected_feature_ids ([layer_id, feature_id] pairs), selected_label_ids ([layer_id, feature_id] pairs), selected_art_ids (page artwork ids selected on the Layout canvas; a removed node leaves it), active_page_id (the page the Layout workspace shows, or null), selected_text_range (art_id, start and end of a text node's selected characters in Unicode scalar values, or null), revision (the project revision the host read them at; null before any push) and stale (selected layers, features and labels whose layer a commit removed: kind, layer_id, feature_id, last_name, removed_at_revision).",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,
