@@ -11878,6 +11878,9 @@ pub use art::{
     PageSpec, PageSummary, PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout,
     TextLine, TextPatch, TextRecord, TextSpec,
 };
+pub use art::{
+    DEFAULT_IMAGE_PPI, ImageDetails, ImagePatch, ImageRecord, ImageSpec, MAX_IMAGE_FILE_BYTES,
+};
 pub use art::{EffectKindName, EffectPatch, EffectRecord, EffectSpec};
 pub use art::{LayoutFrame, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};

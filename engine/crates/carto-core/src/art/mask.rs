@@ -119,6 +119,7 @@ pub fn clip_outline(node: &ArtNode) -> Option<display_list::Path> {
         ArtKind::Text { .. }
         | ArtKind::Frame { .. }
         | ArtKind::Group { .. }
+        | ArtKind::Image { .. }
         | ArtKind::ScaleBar { .. } => return None,
     };
     Some(map_path(&own, &node.transform))

@@ -26,13 +26,17 @@
 //! and clipped to its box, then its neatline. The scene is built in points,
 //! so the list is the same at every DPI.
 //!
+//! A placed image (#874, [`image`]) is one group too: its fill, its asset's
+//! pixels with the crop on its box, clipped to the box, then its stroke.
+//!
 //! The list's [`DisplayList::warnings`] name what was drawn differently from
 //! what was asked, in page order: text whose font is not installed and is
 //! set in the fallback face instead (#845,
 //! [`crate::art_text::substitution_warning`]), area or path text that is
 //! overset (#851, [`crate::art_text::overset_warning`]), a map frame's
-//! scene warnings, named after their frame, and CMYK whose ICC profile does
-//! not resolve, shown by the naive conversion instead (#860).
+//! scene warnings, named after their frame, CMYK whose ICC profile does
+//! not resolve, shown by the naive conversion instead (#860), and an image
+//! whose asset is missing or does not decode (#874).
 //!
 //! CMYK, and a spot ink's CMYK alternate, is drawn through its ICC profile
 //! (#860, [`crate::color_profile::display_page`]): the document's working
@@ -63,6 +67,7 @@ use carto_core::display_list::{DisplayList, Group, Item};
 use crate::SceneOptions;
 
 pub mod frame;
+pub mod image;
 pub mod mask;
 pub mod scale_bar;
 
@@ -154,7 +159,8 @@ pub fn compile_page(
 }
 
 /// [`compile_page`] whose map frames build their scenes with `scene`: the
-/// package's assets (SVG markers) and disk caches, as a map export does.
+/// package's assets (SVG markers, and the pixels of placed images, #874)
+/// and disk caches, as a map export does.
 pub fn compile_page_with(
     project: &Project,
     db: Option<&carto_data::Database>,
@@ -281,6 +287,26 @@ fn compile_drawing(
                     ..Group::default()
                 })
             }
+        }
+        // A placed image (#874): its asset's pixels between its fill and
+        // stroke, clipped to its box.
+        ArtKind::Image {
+            asset,
+            px,
+            crop_px,
+            w,
+            h,
+            ..
+        } => {
+            let f = image::ImageNode {
+                node,
+                asset,
+                px: *px,
+                crop_px: *crop_px,
+                w: *w,
+                h: *h,
+            };
+            Some(image::image_group(&f, &context.scene.assets, warnings))
         }
         // A scale bar (#853) is measured on its linked map frame, which is
         // on its page, in a group or not.
