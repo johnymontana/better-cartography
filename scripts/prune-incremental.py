@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Keep the newest N incremental-compilation directories, workspace artifact sets per crate and
-test or binary executables per name in a Cargo target.
+test, binary or example executables per name in a Cargo target.
 
 Cargo names them <crate>-<hash>, one per (branch, feature set, profile) that ever built
 there; only the current branch's are reused. On a persistent CI runner they were 22 GB of
@@ -27,6 +27,26 @@ WORKSPACE = re.compile(r"^(?:lib)?(carto(?:_[a-z0-9]+)?|uniffi_bindgen)-([0-9a-f
 HASHED = re.compile(r"^(.+?)-([0-9a-f]{16})(\..*)?$")
 
 
+def mtime(path: Path) -> float:
+    # A file can vanish between listing and stat: a build or another prune in the same
+    # target removed it. It then counts as oldest, and removing it again is a no-op.
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def remove_older_sets(hashes: dict[str, list[Path]], keep: int, removed: list[Path]) -> None:
+    ordered = sorted(hashes.values(), key=lambda files: max(mtime(f) for f in files), reverse=True)
+    for files in ordered[keep:]:
+        for stale in files:
+            if stale.is_dir():
+                shutil.rmtree(stale, ignore_errors=True)
+            else:
+                stale.unlink(missing_ok=True)
+            removed.append(stale)
+
+
 def executable_sets(deps: Path) -> dict[str, dict[str, list[Path]]]:
     sets: dict[str, dict[str, list[Path]]] = {}
     for entry in deps.iterdir():
@@ -38,7 +58,10 @@ def executable_sets(deps: Path) -> dict[str, dict[str, list[Path]]]:
         # Only whole sets with their executable: a companion whose executable is already
         # gone, or the .rmeta and .d that clippy leaves for a test target, is small and is
         # left alone rather than risk a dependency's file.
-        if not (executable.is_file() and executable.stat().st_mode & 0o111):
+        try:
+            if not (executable.is_file() and executable.stat().st_mode & 0o111):
+                continue
+        except OSError:
             continue
         sets.setdefault(name, {}).setdefault(digest, []).append(entry)
     return sets
@@ -54,10 +77,15 @@ def prune(target: Path, keep: int) -> list[Path]:
                 if entry.is_dir():
                     by_crate.setdefault(entry.name.rsplit("-", 1)[0], []).append(entry)
             for entries in by_crate.values():
-                entries.sort(key=lambda e: e.stat().st_mtime, reverse=True)
+                entries.sort(key=mtime, reverse=True)
                 for stale in entries[keep:]:
                     shutil.rmtree(stale, ignore_errors=True)
                     removed.append(stale)
+        # Every example binary (schemas, capabilities, tetons_map, ...) is hashed per branch too.
+        examples = profile / "examples"
+        if examples.is_dir():
+            for hashes in executable_sets(examples).values():
+                remove_older_sets(hashes, keep, removed)
         deps = profile / "deps"
         if deps.is_dir():
             # One artifact set per (crate, metadata hash): the rlib, the test binary, its
@@ -70,14 +98,7 @@ def prune(target: Path, keep: int) -> list[Path]:
             for name, hashes in executable_sets(deps).items():
                 sets.setdefault(f"bin:{name}", {}).update(hashes)
             for hashes in sets.values():
-                ordered = sorted(hashes.values(), key=lambda files: max(f.stat().st_mtime for f in files), reverse=True)
-                for files in ordered[keep:]:
-                    for stale in files:
-                        if stale.is_dir():
-                            shutil.rmtree(stale, ignore_errors=True)
-                        else:
-                            stale.unlink(missing_ok=True)
-                        removed.append(stale)
+                remove_older_sets(hashes, keep, removed)
     return removed
 
 

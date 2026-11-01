@@ -28,7 +28,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Export,
         kind: Kind::Job,
-        summary: "Export one page (its artwork, bottom first; hidden items left out) to PNG, SVG or PDF at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI; a PDF is one page in points with MediaBox/BleedBox the exported box and TrimBox the trim box, DeviceRGB, transparency groups for opacity, blend and clips; artwork painted in CMYK is ICCBased in the CMYK profile it is read in (DeviceCMYK without one), a spot ink a Separation named after the ink with its alternate and a tint transform, an overprinting slot an ExtGState with op/OP and OPM 1, and a page with any of them blends in DeviceCMYK (#868); text is set from the shaped glyphs in embedded subset fonts with a ToUnicode map, so it can be searched and copied, a halo as stroked outlines (#857); images (raster layers, a map frame's terrain rendered at 300 dpi) are image XObjects at their own pixel size with their alpha as a soft mask, and each layer a map frame draws is an optional content group named \"<frame> / <layer>\", on by default (#863); linear and radial gradients are axial and radial shadings with their stop alphas as a soft mask, and image patterns coloured tiling patterns sampled as the PNG samples them (#875); a font whose licence forbids embedding (naming #862) or whose glyphs are colour images, such as emoji, is refused naming it (code font_not_embeddable), and for good a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black), naming the artwork (code unsupported), each a validation problem at /format with nothing written. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target. The result's warnings name what was drawn other than as asked, such as a text font that is not installed and was set in the fallback face, an sRGB slot set to overprint, or an overprint inside a group with a blend mode other than normal, which PDF knocks out, or a spot ink painted with two alternates. With pdfx x4 the PDF is PDF/X-4 (#899, ADR 0016) for the output intent output_intent names, or the document's working CMYK profile: refused before any job or file at /pdfx when that is missing or no output ('prtr') CMYK or RGB ICC profile (code pdfx_output_intent), for PNG or SVG, or when a spot ink or DeviceCMYK meets an RGB output intent (code pdfx_incompatible); the result's pdfx names the standard and output intent.",
+        summary: "Export one page (its artwork, bottom first; hidden items left out) to PNG, SVG or PDF at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI; a PDF is one page in points with MediaBox/BleedBox the exported box and TrimBox the trim box, DeviceRGB, transparency groups for opacity, blend and clips; artwork painted in CMYK is ICCBased in the CMYK profile it is read in (DeviceCMYK without one), a spot ink a Separation named after the ink with its alternate and a tint transform, an overprinting slot an ExtGState with op/OP and OPM 1, and a page with any of them blends in DeviceCMYK (#868); text is set from the shaped glyphs in embedded subset fonts with a ToUnicode map, so it can be searched and copied, a halo as stroked outlines (#857); images (raster layers, a map frame's terrain rendered at 300 dpi) are image XObjects at their own pixel size with their alpha as a soft mask, and each layer a map frame draws is an optional content group named \"<frame> / <layer>\", on by default (#863); linear and radial gradients are axial and radial shadings with their stop alphas as a soft mask, and image patterns coloured tiling patterns sampled as the PNG samples them (#875); a font whose licence forbids embedding (unless fonts is outline_all, #862) or whose glyphs are colour images, such as emoji, is refused naming it (code font_not_embeddable), and for good a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black), naming the artwork (code unsupported), each a validation problem at /format with nothing written. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target. The result's warnings name what was drawn other than as asked, such as a text font that is not installed and was set in the fallback face, an sRGB slot set to overprint, or an overprint inside a group with a blend mode other than normal, which PDF knocks out, or a spot ink painted with two alternates. With pdfx x4 the PDF is PDF/X-4 (#899, ADR 0016) for the output intent output_intent names, or the document's working CMYK profile: refused before any job or file at /pdfx when that is missing or no output ('prtr') CMYK or RGB ICC profile (code pdfx_output_intent), for PNG or SVG, or when a spot ink or DeviceCMYK meets an RGB output intent (code pdfx_incompatible); the result's pdfx names the standard and output intent.",
         arguments: &[
             arg(
                 "page_id",
@@ -72,6 +72,14 @@ pub(super) const ROWS: &[Capability] = &[
             ),
             PDFX,
             OUTPUT_INTENT,
+            opt(
+                "fonts",
+                ValueType::Enum {
+                    values: &["embed", "outline_all", "refuse"],
+                },
+                Unit::None,
+                "PDF (#862): embed subsets of the text's fonts (the default); outline_all, every glyph a filled outline and no font in the file, so a font whose licence forbids embedding exports; or refuse, which refuses (at /fonts, code font_substituted or missing_glyphs) text whose family is not installed or with characters no installed font has, before anything is written. A PNG or an SVG takes only embed (it draws the glyphs).",
+            ),
         ],
         result: ValueType::Json {
             schema: "art.schema.json#/$defs/PageExport",
@@ -97,6 +105,7 @@ pub(super) const ROWS: &[Capability] = &[
             "an_rgb_output_intent_with_a_spot_is_refused_and_writes_nothing",
             "a_cmyk_pdfx_page_with_spots_transparency_text_and_layers_meets_the_checklist",
             "broken_files_fail_the_checklist_for_the_intended_reason",
+            "the_font_policy_outlines_or_refuses_the_substitution_fixture",
             "page_ranges_resolve_numbers_ids_reversed_ranges_all_and_en_dash",
         ],
         bindings: Bindings {
@@ -117,7 +126,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Export,
         kind: Kind::Job,
-        summary: "Export several pages, or all of them, into one PDF, in the order given: each page at its own size in points with its own MediaBox and BleedBox (the exported box) and TrimBox (the trim box), so an A2 and an A4 page share a file; drawn as export.page.run draws a PDF page (vector paths, embedded subset fonts, transparency groups and blend modes, gradients as shadings and image patterns as tiling patterns, CMYK and spot inks as process colour and Separations with overprint, #868). Images (raster layers, a map frame's terrain rendered at 300 dpi, or the highest resolution within 16,777,216 pixels for a larger frame) are image XObjects at their own pixel size with their alpha as a soft mask. Each layer a visible map frame draws is an optional content group named \"<frame> / <layer>\", its labels in it, on by default; hidden layers are not drawn and have none, and the Layers panel nests each frame's layers under its name. The result lists each page's size and its layers. What the PDF cannot encode on any page is refused before any job or file, naming the page: a font that forbids embedding or a colour font (code font_not_embeddable), a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black) (code unsupported), each at /format. Runs as an export.pages.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target; an empty list or a page listed twice is range at /page_ids. With pdfx x4 the file is PDF/X-4 (#899) as export.page.run writes it, a page whose paint the output intent cannot carry refused naming the page.",
+        summary: "Export several pages, or all of them, into one PDF, in the order given: each page at its own size in points with its own MediaBox and BleedBox (the exported box) and TrimBox (the trim box), so an A2 and an A4 page share a file; drawn as export.page.run draws a PDF page (vector paths, embedded subset fonts, transparency groups and blend modes, gradients as shadings and image patterns as tiling patterns, CMYK and spot inks as process colour and Separations with overprint, #868). Images (raster layers, a map frame's terrain rendered at 300 dpi, or the highest resolution within 16,777,216 pixels for a larger frame) are image XObjects at their own pixel size with their alpha as a soft mask. Each layer a visible map frame draws is an optional content group named \"<frame> / <layer>\", its labels in it, on by default; hidden layers are not drawn and have none, and the Layers panel nests each frame's layers under its name. The result lists each page's size and its layers. What the PDF cannot encode on any page is refused before any job or file, naming the page: a font that forbids embedding (unless fonts is outline_all, #862) or a colour font (code font_not_embeddable), a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black) (code unsupported), each at /format; under fonts refuse, text not set as asked at /fonts (#862). Runs as an export.pages.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target; an empty list or a page listed twice is range at /page_ids. With pdfx x4 the file is PDF/X-4 (#899) as export.page.run writes it, a page whose paint the output intent cannot carry refused naming the page.",
         arguments: &[
             arg(
                 "path",
@@ -141,6 +150,14 @@ pub(super) const ROWS: &[Capability] = &[
             ),
             PDFX,
             OUTPUT_INTENT,
+            opt(
+                "fonts",
+                ValueType::Enum {
+                    values: &["embed", "outline_all", "refuse"],
+                },
+                Unit::None,
+                "Every page's text (#862), as export.page.run's fonts: embed subsets of its fonts (the default); outline_all, every glyph a filled outline and no font in the file; or refuse text whose family is not installed or with characters no installed font has (at /fonts, code font_substituted or missing_glyphs, naming the page), before anything is written.",
+            ),
         ],
         result: ValueType::Json {
             schema: "art.schema.json#/$defs/PagesExport",
@@ -159,6 +176,7 @@ pub(super) const ROWS: &[Capability] = &[
             "a_refused_page_names_itself_and_cancel_leaves_no_file",
             "export_pages_run_writes_pdfx_and_names_a_refused_page",
             "a_cmyk_pdfx_page_with_spots_transparency_text_and_layers_meets_the_checklist",
+            "several_pages_follow_the_font_policy",
             "page_ranges_resolve_numbers_ids_reversed_ranges_all_and_en_dash",
             "page_ranges_refuse_out_of_range_empty_items_and_pass_duplicates_to_prepare",
             "pages_export_runs_off_the_engine_and_cancel_keeps_an_existing_pdf_byte_identical",
