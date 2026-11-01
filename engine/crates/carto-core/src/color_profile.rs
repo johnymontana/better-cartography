@@ -41,7 +41,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::art::{ArtId, ArtKind, ArtNode, EffectId, Page, Paint, SlotId, group};
+use crate::art::{ArtId, ArtKind, ArtNode, EffectId, Page, Paint, SlotId, TextStyleId, group};
 use crate::assets::{Asset, is_plain_name};
 use crate::color::{ColorValue, SwatchId};
 use crate::project::Project;
@@ -261,9 +261,34 @@ impl DocumentColor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ColorLocation {
-    Swatch { swatch: SwatchId },
-    Paint { art: ArtId, slot: SlotId },
-    Effect { art: ArtId, effect: EffectId },
+    Swatch {
+        swatch: SwatchId,
+    },
+    Paint {
+        art: ArtId,
+        slot: SlotId,
+    },
+    Effect {
+        art: ArtId,
+        effect: EffectId,
+    },
+    /// A text style's fill (#867).
+    TextStyle {
+        style: TextStyleId,
+    },
+    /// The fill of style run `run` (its index) of a text (#867).
+    TextRun {
+        art: ArtId,
+        run: usize,
+    },
+}
+
+/// The style runs of `node` when it is text (#867).
+fn runs_of(node: &ArtNode) -> &[crate::art::TextRun] {
+    match &node.kind {
+        ArtKind::Text { runs, .. } => runs,
+        _ => &[],
+    }
 }
 
 /// The CMYK part of a value: the value itself, or a spot ink's CMYK
@@ -335,6 +360,11 @@ pub fn cmyk_values(project: &Project) -> Vec<(ColorLocation, &ColorValue)> {
             out.push((ColorLocation::Swatch { swatch: swatch.id }, &swatch.value));
         }
     }
+    for style in &project.text_styles {
+        if let Some(fill) = style.fill.as_ref().filter(|v| cmyk_part(v).is_some()) {
+            out.push((ColorLocation::TextStyle { style: style.id }, fill));
+        }
+    }
     for node in project
         .pages
         .iter()
@@ -347,6 +377,11 @@ pub fn cmyk_values(project: &Project) -> Vec<(ColorLocation, &ColorValue)> {
                     slot: slot.id,
                 };
                 out.push((location, slot.paint.value()));
+            }
+        }
+        for (run, r) in runs_of(node).iter().enumerate() {
+            if let Some(fill) = r.props.fill.as_ref().filter(|v| cmyk_part(v).is_some()) {
+                out.push((ColorLocation::TextRun { art: node.id, run }, fill));
             }
         }
         for effect in node.appearance.effects() {
@@ -374,6 +409,13 @@ pub fn value_at(project: &Project, location: ColorLocation) -> Option<&ColorValu
         ColorLocation::Effect { art, effect } => {
             project.art(art)?.appearance.effect(effect)?.color()
         }
+        ColorLocation::TextStyle { style } => (project.text_styles.iter())
+            .find(|s| s.id == style)?
+            .fill
+            .as_ref(),
+        ColorLocation::TextRun { art, run } => {
+            runs_of(project.art(art)?).get(run)?.props.fill.as_ref()
+        }
     }
 }
 
@@ -381,9 +423,12 @@ pub fn value_at(project: &Project, location: ColorLocation) -> Option<&ColorValu
 pub fn location_name(project: &Project, location: ColorLocation) -> Option<String> {
     match location {
         ColorLocation::Swatch { swatch } => project.swatch(swatch).map(|s| s.name.clone()),
-        ColorLocation::Paint { art, .. } | ColorLocation::Effect { art, .. } => {
-            project.art(art).map(|n| n.name.clone())
-        }
+        ColorLocation::Paint { art, .. }
+        | ColorLocation::Effect { art, .. }
+        | ColorLocation::TextRun { art, .. } => project.art(art).map(|n| n.name.clone()),
+        ColorLocation::TextStyle { style } => (project.text_styles.iter())
+            .find(|s| s.id == style)
+            .map(|s| s.name.clone()),
     }
 }
 
@@ -412,6 +457,31 @@ pub fn set_value_at(project: &mut Project, location: ColorLocation, value: Color
         ColorLocation::Effect { art, effect } => project
             .art_mut(art)
             .is_some_and(|node| node.appearance.set_effect_color(effect, value)),
+        ColorLocation::TextStyle { style } => {
+            match project.text_styles.iter_mut().find(|s| s.id == style) {
+                Some(s) if s.fill.is_some() => {
+                    s.fill = Some(value);
+                    true
+                }
+                _ => false,
+            }
+        }
+        ColorLocation::TextRun { art, run } => {
+            let Some(ArtNode {
+                kind: ArtKind::Text { runs, .. },
+                ..
+            }) = project.art_mut(art)
+            else {
+                return false;
+            };
+            match runs.get_mut(run) {
+                Some(r) if r.props.fill.is_some() => {
+                    r.props.fill = Some(value);
+                    true
+                }
+                _ => false,
+            }
+        }
     }
 }
 
@@ -429,6 +499,15 @@ pub fn map_node_cmyk(
             out.get_or_insert_with(|| node.clone())
                 .appearance
                 .set_slot_paint(slot.id, paint);
+        }
+    }
+    // A style run's fill (#867).
+    for (i, run) in runs_of(node).iter().enumerate() {
+        if let Some(value) =
+            (run.props.fill.as_ref()).and_then(|v| map_cmyk(v, &mut |v| f(node, v)))
+            && let ArtKind::Text { runs, .. } = &mut out.get_or_insert_with(|| node.clone()).kind
+        {
+            runs[i].props.fill = Some(value);
         }
     }
     for effect in node.appearance.effects() {

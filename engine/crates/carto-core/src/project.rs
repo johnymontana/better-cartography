@@ -6,6 +6,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::art::text_style::{TextStyle, validate_text_style_links, validate_text_styles};
 use crate::art::{Page, validate_pages};
 use crate::color::{Swatch, validate_links, validate_swatches};
 use crate::color_profile::DocumentColor;
@@ -161,6 +162,11 @@ pub struct Project {
     /// before.
     #[serde(default, skip_serializing_if = "DocumentColor::is_default")]
     pub color: DocumentColor,
+    /// The document's paragraph and character styles (#867). Omitted from
+    /// the file when empty, so a document without styles is written as
+    /// before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_styles: Vec<TextStyle>,
 }
 
 // A single version gate covers package loading, native document JSON, session
@@ -187,6 +193,8 @@ struct ProjectWire {
     swatches: Vec<Swatch>,
     #[serde(default)]
     color: DocumentColor,
+    #[serde(default)]
+    text_styles: Vec<TextStyle>,
 }
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -329,6 +337,7 @@ impl<'de> Deserialize<'de> for Project {
             pages: wire.pages,
             swatches: wire.swatches,
             color: wire.color,
+            text_styles: wire.text_styles,
         };
         project
             .validate_terrain_storage()
@@ -357,6 +366,8 @@ impl Serialize for Project {
             swatches: &'a [Swatch],
             #[serde(skip_serializing_if = "DocumentColor::is_default")]
             color: &'a DocumentColor,
+            #[serde(skip_serializing_if = "<[TextStyle]>::is_empty")]
+            text_styles: &'a [TextStyle],
         }
         Wire {
             schema_version: self.schema_version,
@@ -371,6 +382,7 @@ impl Serialize for Project {
             pages: &self.pages,
             swatches: &self.swatches,
             color: &self.color,
+            text_styles: &self.text_styles,
         }
         .serialize(serializer)
     }
@@ -416,6 +428,8 @@ impl Project {
         validate_swatches(&self.swatches)?;
         validate_links(&self.pages, &self.swatches)?;
         self.color.validate()?;
+        validate_text_styles(&self.text_styles).map_err(|e| e.message)?;
+        validate_text_style_links(&self.pages, &self.text_styles)?;
         Ok(())
     }
 
@@ -433,6 +447,7 @@ impl Project {
             pages: Vec::new(),
             swatches: Vec::new(),
             color: DocumentColor::default(),
+            text_styles: Vec::new(),
         }
     }
 

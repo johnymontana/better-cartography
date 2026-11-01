@@ -236,6 +236,42 @@ fn paragraph(t: &TextItem, wrap: Option<f32>) -> Option<Paragraph> {
     Some(paragraph)
 }
 
+/// One paragraph of `spans` (#867, `crate::art_text_runs`): their texts in
+/// order, each set in its own item's font, size and tracking as [`shape`]
+/// sets an item, laid out left-aligned with the same settings as
+/// [`paragraph`], unwrapped or broken at `wrap`. `None` when there is
+/// nothing to lay out.
+pub(crate) fn styled_paragraph(spans: &[TextItem], wrap: Option<f32>) -> Option<Paragraph> {
+    let first = spans.first()?;
+    if spans
+        .iter()
+        .any(|t| t.text.is_empty() || !(t.size.is_finite() && t.size > 0.0))
+    {
+        return None;
+    }
+    let base = text_style(first);
+    let mut paragraph_style = ParagraphStyle::new();
+    paragraph_style
+        .set_text_style(&base)
+        .set_text_align(SkTextAlign::Left)
+        .set_apply_rounding_hack(false)
+        .set_letter_spacing_by_css_spec(true);
+    let mut paragraph = FONTS.with(|fonts| {
+        let mut builder = ParagraphBuilder::new(&paragraph_style, fonts.clone());
+        for span in spans {
+            builder.push_style(&text_style(span));
+            builder.add_text(&span.text);
+            builder.pop();
+        }
+        builder.build()
+    });
+    paragraph.layout(
+        wrap.filter(|w| w.is_finite() && *w > 0.0)
+            .unwrap_or(f32::INFINITY),
+    );
+    Some(paragraph)
+}
+
 /// Shape `t` into glyph runs aligned on its anchor (see [`GlyphRun`]).
 pub(crate) fn shape(t: &TextItem) -> Vec<GlyphRun> {
     layout(t).runs
