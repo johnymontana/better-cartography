@@ -14578,6 +14578,327 @@
       }
     },
     {
+      "id": "page.legend.add",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Put a legend on a page, linked to a map frame on the same page, as one undo step, and return it with its entries. It lists the style rules of the layers the frame shows (entries_policy), each entry a sample of the rule's symbol drawn by the map's own symbol drawer (a patch for a fill, a line for a stroke, a point for a marker; a fill or marker coloured by color_ramp('<name>', …), and a single-band raster's ramp, as a gradient bar; any other SQL colour shows the default and a diagnostic says so) and its label, the rule's name. Entries flow into columns; a column at most max_height_pt tall leaves the rest over, listed in overflow and named in a page warning, never dropped silently. Each entry's id is its layer's id, the rule's index and the rule's name. Entries are derived from the frame whenever the legend is drawn or read, never stored. A frame that is not a map frame on the page is refused at frame.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "frame",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The id of the map frame it lists, on the same page, as art.tree.list reports it."
+        },
+        {
+          "name": "at_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "[x, y] of the legend's top-left corner from the trim box's top-left, y down."
+        },
+        {
+          "name": "entries_policy",
+          "type": "enum",
+          "values": [
+            "all_rules",
+            "visible_in_frame"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "all_rules lists every rule of every vector layer the frame shows (and each single-band raster's ramp), whatever its visibility and scale range; visible_in_frame only the layers drawn at the frame's scale and visibility and the rules whose scale range holds the frame's scale (whether a rule's filter matches a feature in view is not counted). all_rules when a new legend omits it."
+        },
+        {
+          "name": "columns",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "1 to 6 columns; entries flow down a column and into the next, ceil(n / columns) to a column. 1 when a new legend omits it."
+        },
+        {
+          "name": "max_height_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "The tallest a column may be, heading included, more than 0 and at most 57600; no limit when omitted."
+        },
+        {
+          "name": "heading",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The heading over the entries, lines separated by \\n, at 1.2 × the font size and bold; none when omitted or blank."
+        },
+        {
+          "name": "font",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/FontSpec",
+          "unit": "none",
+          "required": false,
+          "doc": "The labels' {family, size_pt, weight?, italic?}; Helvetica 8 pt when omitted. Every size in the legend follows its size_pt. A family that is not installed is kept and reported when the page is exported."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Where the heading sits over the entries; left when a new legend omits it."
+        },
+        {
+          "name": "tracking_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Extra advance after each character of the labels and heading (negative tightens), within ±57600; 0 when a new legend omits it."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The node's name; \"Legend <n>\" when omitted."
+        },
+        {
+          "name": "fill",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "The ink of the labels and heading; black when omitted. The samples keep their symbols' paints; a legend takes no stroke."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based position among the page's items, bottom first; on top when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/LegendRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#856",
+      "tests": [
+        "page_legend_adapters_match_session_and_one_history_step",
+        "page_legend_rows_refuse_bad_links_and_values_without_a_change",
+        "a_three_rule_style_gives_three_samples_and_a_fourth_rule_a_fourth",
+        "a_color_ramp_rule_becomes_a_gradient_bar",
+        "overflow_is_reported_not_dropped",
+        "a_legend_follows_its_frames_styles_and_is_one_step_each",
+        "natural_earth_countries_list_three_rules_then_four",
+        "a_legend_is_added_read_and_follows_a_new_rule_from_the_cli"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_legend"
+        ],
+        "ffi": [
+          "Engine.page_legend_add"
+        ],
+        "cli": [
+          "art add legend"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.legend.get",
+      "version": 1,
+      "domain": "page",
+      "kind": "inspect",
+      "summary": "One legend: its record (frame, entries policy, columns, maximum height, heading, typography, transform, fill, page and index, page bounds) and its entries as laid out from its frame now: each entry's id (layer_id, rule_index, rule_name), layer name, label, sample kind (fill, line, marker or ramp), column, row and sample box; how many entries the policy lists, the ids that do not fit (overflow), the columns and rows used, the laid-out box in the legend's own space, and diagnostics (a colour given by SQL that a sample does not evaluate, a rule that only labels, entries that do not fit). Without its frame warning says why and the layout's fields are absent.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The legend's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/LegendRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#856",
+      "tests": [
+        "page_legend_adapters_match_session_and_one_history_step",
+        "page_legend_rows_refuse_bad_links_and_values_without_a_change",
+        "a_three_rule_style_gives_three_samples_and_a_fourth_rule_a_fourth",
+        "a_color_ramp_rule_becomes_a_gradient_bar",
+        "overflow_is_reported_not_dropped",
+        "a_legend_follows_its_frames_styles_and_is_one_step_each",
+        "natural_earth_countries_list_three_rules_then_four",
+        "a_legend_is_added_read_and_follows_a_new_rule_from_the_cli"
+      ],
+      "bindings": {
+        "session": [
+          "Session.legend_get"
+        ],
+        "ffi": [
+          "Engine.page_legend_get"
+        ],
+        "cli": [
+          "art get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.legend.set",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Change a legend's frame, entries policy, columns, maximum column height, heading or typography as one undo step; its position, name and ink are art.node.set's, which refuses these fields. A legend may be moved and turned but not scaled (art.transform.apply refuses a scale): its font size and columns resize it. A frame that is not a map frame on its page, or a value out of range, is refused with nothing changed. Unchanged when nothing changes; refused while the node is locked and for a node that is not a legend.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The legend's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "frame",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Another map frame on the legend's page to list."
+        },
+        {
+          "name": "entries_policy",
+          "type": "enum",
+          "values": [
+            "all_rules",
+            "visible_in_frame"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "all_rules or visible_in_frame."
+        },
+        {
+          "name": "columns",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "1 to 6 columns."
+        },
+        {
+          "name": "max_height_pt",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/LengthOrNone",
+          "unit": "points",
+          "required": false,
+          "doc": "The tallest a column may be, more than 0 and at most 57600, or null for no limit."
+        },
+        {
+          "name": "heading",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/HeadingOrNone",
+          "unit": "none",
+          "required": false,
+          "doc": "The heading, lines separated by \\n, or null (or a blank string) for none."
+        },
+        {
+          "name": "font",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/FontPatch",
+          "unit": "none",
+          "required": false,
+          "doc": "{family?, size_pt?, weight?, italic?}: the fields given replace the font's own."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Where the heading sits over the entries."
+        },
+        {
+          "name": "tracking_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Extra advance after each character, within ±57600."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#856",
+      "tests": [
+        "page_legend_adapters_match_session_and_one_history_step",
+        "page_legend_rows_refuse_bad_links_and_values_without_a_change",
+        "a_three_rule_style_gives_three_samples_and_a_fourth_rule_a_fourth",
+        "a_color_ramp_rule_becomes_a_gradient_bar",
+        "overflow_is_reported_not_dropped",
+        "a_legend_follows_its_frames_styles_and_is_one_step_each",
+        "natural_earth_countries_list_three_rules_then_four",
+        "a_legend_is_added_read_and_follows_a_new_rule_from_the_cli"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_legend"
+        ],
+        "ffi": [
+          "Engine.page_legend_set"
+        ],
+        "cli": [
+          "art set"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "page.north_arrow.add",
       "version": 1,
       "domain": "page",

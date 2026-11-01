@@ -178,6 +178,21 @@
     "effect_patch": {
       "$ref": "#/$defs/EffectPatch"
     },
+    "legend_spec": {
+      "$ref": "#/$defs/LegendSpec"
+    },
+    "legend_patch": {
+      "$ref": "#/$defs/LegendPatch"
+    },
+    "legend_record": {
+      "$ref": "#/$defs/LegendRecord"
+    },
+    "length_or_none": {
+      "$ref": "#/$defs/LengthOrNone"
+    },
+    "heading_or_none": {
+      "$ref": "#/$defs/HeadingOrNone"
+    },
     "north_arrow_spec": {
       "$ref": "#/$defs/NorthArrowSpec"
     },
@@ -247,6 +262,11 @@
     "effect_record",
     "effect_spec",
     "effect_patch",
+    "legend_spec",
+    "legend_patch",
+    "legend_record",
+    "length_or_none",
+    "heading_or_none",
     "north_arrow_spec",
     "north_arrow_patch",
     "north_arrow_record"
@@ -1099,6 +1119,17 @@
             "null"
           ]
         },
+        "legend": {
+          "description": "A legend's own fields (#856): its entries policy, columns, maximum\nheight, heading and typography. Its link is `linked_frame`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegendChange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "north_mode": {
           "description": "Which north a north arrow shows (#865).",
           "anyOf": [
@@ -1483,6 +1514,93 @@
       "enum": [
         "alternating",
         "ticks"
+      ]
+    },
+    "LegendChange": {
+      "description": "A change to a legend's own fields; absent fields are left as they are.\nIts link is [`ArtPatch::linked_frame`](crate::command::ArtPatch), as a\nscale bar's.",
+      "type": "object",
+      "properties": {
+        "entries_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegendPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "description": "1 to 6.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "max_height_pt": {
+          "description": "The tallest a column may be, in points, or `null` for no limit.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "heading": {
+          "description": "The heading, lines separated by `\\n`, or `null` for none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "font": {
+          "description": "The fields given replace the font's own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "align": {
+          "description": "Where the heading sits over the entries.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tracking_pt": {
+          "description": "Extra advance after each character of the labels and heading.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "LegendPolicy": {
+      "description": "Which entries a legend lists.",
+      "oneOf": [
+        {
+          "description": "Every rule of every vector layer of the frame, and every single-band\nraster ramp, whatever its visibility and scale range.",
+          "type": "string",
+          "const": "all_rules"
+        },
+        {
+          "description": "The layers drawn at the frame's scale and visibility, and the rules\nwhose scale range holds the frame's scale.",
+          "type": "string",
+          "const": "visible_in_frame"
+        }
       ]
     },
     "NorthMode": {
@@ -2549,6 +2667,52 @@
             "frame",
             "length_hint_pt",
             "label_format"
+          ]
+        },
+        {
+          "description": "A legend ([`legend`], #856) listing the style rules of the layers\nthe map frame `frame` on the same page shows, each with a sample of\nits symbol: which entries (`entries_policy`), in how many `columns`,\neach column at most `max_height_pt` tall, under an optional\n`heading`, set in `text_style`. Its entries are derived from the\nframe when drawn, never stored. Labels and heading are drawn in the\nnode's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "entries_policy": {
+              "$ref": "#/$defs/LegendPolicy",
+              "default": "all_rules"
+            },
+            "columns": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 1
+            },
+            "max_height_pt": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "heading": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text_style": {
+              "$ref": "#/$defs/AttributionTextStyle"
+            },
+            "type": {
+              "type": "string",
+              "const": "legend"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "frame",
+            "text_style"
           ]
         },
         {
@@ -6433,6 +6597,444 @@
         }
       },
       "additionalProperties": false
+    },
+    "LegendSpec": {
+      "description": "A new legend: the map frame it lists and where its top-left corner goes\non the page, and optionally its name, entries policy, columns, maximum\ncolumn height, heading, font, alignment, tracking, ink and position\namong the page's items.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "\"Legend <n>\" when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "frame": {
+          "description": "The id of the map frame it lists, on the same page.",
+          "type": "string"
+        },
+        "at_pt": {
+          "description": "`[x, y]` of the legend's top-left corner from the trim box's\ntop-left, y down, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "entries_policy": {
+          "description": "`all_rules` (when absent) or `visible_in_frame`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegendPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "columns": {
+          "description": "1 to 6; 1 when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
+        },
+        "max_height_pt": {
+          "description": "The tallest a column may be, heading included, in points; no limit\nwhen absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "heading": {
+          "description": "The heading, lines separated by `\\n`; none when absent or blank.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "font": {
+          "description": "The labels' font; Helvetica 8 pt when absent. The heading is set\nin it at 1.2 × and bold.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "align": {
+          "description": "Where the heading sits over the entries; `left` when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "description": "Extra advance after each character, in points; 0 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "fill": {
+          "description": "The ink of the labels and heading; black when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the page's items (bottom first); on top\nwhen absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "frame",
+        "at_pt"
+      ]
+    },
+    "LegendPatch": {
+      "description": "A change to a legend; absent fields are unchanged. Its position, name\nand ink are `art.node.set`'s.",
+      "type": "object",
+      "properties": {
+        "frame": {
+          "description": "Another map frame on the legend's page to list.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "entries_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegendPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "columns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
+        },
+        "max_height_pt": {
+          "description": "The tallest a column may be, in points, or `null` for no limit.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "heading": {
+          "description": "The heading, or `null` (or a blank string) for none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "font": {
+          "description": "The fields given replace the font's own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPatch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "LegendRecord": {
+      "description": "A legend as `page.legend.get` reports it: its record and its entries as\nlaid out from its frame now. Without its frame the layout's fields are\nabsent and `warning` says why.",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "page_index": {
+          "description": "Zero-based position of its page among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "Zero-based position among its siblings, bottom first: the page's\nitems, or the children of the group it is in (`parent_id`, #855).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "node": {
+          "$ref": "#/$defs/ArtNode"
+        },
+        "bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn. A group's\nis the union of its children's (#855); a node inside a group is\nmeasured through the group's transform, on the page.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "parent_id": {
+          "description": "The group the node is in; `null` at the page's top level (#855).\n`art.tree.list` lists a group's children after it, depth first.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "frame_id": {
+          "description": "The map frame it lists.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "entries": {
+          "description": "The entries drawn, column by column.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LegendEntry"
+          }
+        },
+        "entry_count": {
+          "description": "How many entries the policy lists, drawn or not.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "overflow": {
+          "description": "The entries that do not fit, in order: not drawn, and named in a page\nwarning.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LegendEntryId"
+          }
+        },
+        "columns_used": {
+          "description": "Columns drawn, and rows in the fullest.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "rows_per_column": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "local_bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of what is laid out, in the legend's\nown space: what records, hit tests and selection use.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "diagnostics": {
+          "description": "What is drawn differently from what was asked (a colour given by\nSQL, a rule with nothing to sample, entries that do not fit), one\nline each, also a page warning when it is drawn.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warning": {
+          "description": "Why there is no layout; the legend is not drawn.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "page_id",
+        "page_index",
+        "index",
+        "node",
+        "bounds_pt",
+        "frame_id"
+      ]
+    },
+    "LegendEntry": {
+      "description": "One entry a legend draws, and where.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/LegendEntryId"
+        },
+        "layer_name": {
+          "description": "The layer's name.",
+          "type": "string"
+        },
+        "label": {
+          "description": "What the entry reads: the rule's name, or the layer's.",
+          "type": "string"
+        },
+        "sample_kind": {
+          "$ref": "#/$defs/SampleKind"
+        },
+        "column": {
+          "description": "Zero-based column and row.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "row": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "sample_box_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the sample box in the legend's own\nspace, points, y down.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "id",
+        "layer_name",
+        "label",
+        "sample_kind",
+        "column",
+        "row",
+        "sample_box_pt"
+      ]
+    },
+    "LegendEntryId": {
+      "description": "One legend entry's stable identity: the layer, the rule's index in the\nlayer's style and the rule's name (a raster ramp's is index 0 and the\nlayer's name). What manual overrides (#886) key on.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "rule_index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "rule_name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "rule_index",
+        "rule_name"
+      ]
+    },
+    "SampleKind": {
+      "description": "What an entry's sample shows.",
+      "oneOf": [
+        {
+          "description": "A patch: the symbol has a fill, hatch or pattern.",
+          "type": "string",
+          "const": "fill"
+        },
+        {
+          "description": "A line: the symbol strokes and has no fill.",
+          "type": "string",
+          "const": "line"
+        },
+        {
+          "description": "A point: the symbol only has markers.",
+          "type": "string",
+          "const": "marker"
+        },
+        {
+          "description": "A continuous colour ramp, drawn as a bar.",
+          "type": "string",
+          "const": "ramp"
+        }
+      ]
+    },
+    "LengthOrNone": {
+      "description": "A length in points, or null for none.",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "HeadingOrNone": {
+      "description": "A heading, lines separated by \\n, or null (or a blank string) for none.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "NorthArrowSpec": {
       "description": "A new north arrow: the map frame it points for and where its box's\ntop-left corner goes on the page, and optionally its name, mode,\nreference, style, size, label font, ink and position among the page's\nitems.",
