@@ -27,6 +27,8 @@ mod art_group;
 mod art_clip;
 // Compound paths and path booleans (#873).
 mod art_boolean;
+// `carto art node …` and `carto art path …`: node editing (#861).
+mod art_path_edit;
 mod capability;
 mod catalog;
 mod catalog_3dep;
