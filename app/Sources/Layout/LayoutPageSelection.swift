@@ -305,7 +305,7 @@ struct LayoutDrag: Equatable, Sendable {
 /// An artwork node's kind as the engine names it (`ArtKind`'s `type`), with
 /// the symbol the Items on This Page list shows (#847, board 19).
 enum LayoutArtKind: String, Sendable {
-    case rect, path, text, frame, group
+    case rect, path, text, frame, group, image
     /// A kind this build does not know yet (a later engine's).
     case other
 
@@ -316,6 +316,7 @@ enum LayoutArtKind: String, Sendable {
         case .text: "textformat"
         case .frame: "map"
         case .group: "folder"
+        case .image: "photo"
         case .other: "square.dashed"
         }
     }
@@ -328,6 +329,7 @@ enum LayoutArtKind: String, Sendable {
         case .text: "text"
         case .frame: "map frame"
         case .group: "group"
+        case .image: "image"
         case .other: "item"
         }
     }

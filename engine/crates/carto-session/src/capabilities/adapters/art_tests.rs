@@ -330,6 +330,9 @@ fn art_adapters_match_session_and_one_history_step() {
     ));
     assert_eq!(result, 2);
     s.undo().unwrap();
+    // #853's `linked` is not used when nothing is linked.
+    let mut args = args;
+    args["linked"] = json!("remove");
     assert_reads_every_argument(&mut s, "art.tree.remove", args);
 }
 

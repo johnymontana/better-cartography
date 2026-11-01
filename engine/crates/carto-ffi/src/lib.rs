@@ -3612,6 +3612,8 @@ mod art_frame;
 mod art_text_frame;
 // Frame overrides and the locator frame, as JSON text (#859).
 mod art_frame_override;
+// Placed images on pages, as JSON text (#874).
+mod art_image;
 mod page_export;
 
 // The Layout canvas draws a page through the Metal renderer (#843).
@@ -3635,3 +3637,6 @@ mod color_profile;
 
 // Attribution blocks on pages, as JSON text (#884).
 mod page_attribution;
+
+// Frame-linked scale bars on pages, as JSON text (#853).
+mod page_scale_bar;

@@ -50,6 +50,10 @@
 //!   [`hit_group`] tests a group's children in isolation, the clip child on
 //!   its outline only.
 //!
+//! - a **scale bar** (#853) anywhere in its box `(0, 0)–(length_hint_pt,
+//!   height)` in its own space, the longest the bar can be (its measured
+//!   length takes PROJ), when it has a fill: it has no stroke.
+//!
 //! The stroke is drawn over the fill, so a point on both is a stroke hit.
 //! [`hit_page`] skips hidden and locked nodes and lists the rest topmost
 //! first (the page's last item first). The tolerance is in page points: a
@@ -184,7 +188,9 @@ fn hit_through(
             }
             None
         }
-        ArtKind::Frame { w, h, .. } => {
+        // A placed image (#874) draws its pixels over its whole box, as a
+        // frame draws its map.
+        ArtKind::Frame { w, h, .. } | ArtKind::Image { w, h, .. } => {
             if *w <= 0.0 || *h <= 0.0 {
                 return None;
             }
@@ -200,6 +206,14 @@ fn hit_through(
         // An attribution block is point text (#884).
         ArtKind::Text { .. } | ArtKind::Attribution { .. } => {
             let [bx0, by0, bx1, by1] = text_box(node)?;
+            if !fill {
+                return None;
+            }
+            let [x, y] = apply_transform(&invert(t)?, p);
+            ((bx0..=bx1).contains(&x) && (by0..=by1).contains(&y)).then_some(HitPart::Fill)
+        }
+        ArtKind::ScaleBar { .. } => {
+            let [bx0, by0, bx1, by1] = node.kind.local_bounds();
             if !fill {
                 return None;
             }
@@ -327,6 +341,8 @@ fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
         ArtKind::Text { .. }
         | ArtKind::Frame { .. }
         | ArtKind::Group { .. }
+        | ArtKind::Image { .. }
+        | ArtKind::ScaleBar { .. }
         | ArtKind::Attribution { .. } => false,
     }
 }
@@ -340,6 +356,8 @@ fn outline_of(node: &ArtNode) -> Vec<Segment> {
         ArtKind::Text { .. }
         | ArtKind::Frame { .. }
         | ArtKind::Group { .. }
+        | ArtKind::Image { .. }
+        | ArtKind::ScaleBar { .. }
         | ArtKind::Attribution { .. } => Vec::new(),
     }
 }
@@ -798,6 +816,31 @@ mod tests {
         assert_eq!(hit_node(&n, [50.2, 110.0], 0.0), Some(HitPart::Stroke));
         assert_eq!(hit_node(&n, [49.2, 110.0], 0.5), Some(HitPart::Stroke));
         assert_eq!(hit_node(&n, [150.0, 110.0], 0.0), Some(HitPart::Fill));
+    }
+
+    /// #874: a placed image is hit anywhere in its box, with or without a
+    /// fill (its pixels draw there), and through a rotation.
+    #[test]
+    fn a_placed_image_is_a_fill_hit_anywhere_in_its_box() {
+        let mut n = ArtNode::new(
+            "Photo",
+            ArtKind::Image {
+                asset: "photo.png".into(),
+                sha256: "0".repeat(64),
+                px: [100, 50],
+                crop_px: [0.0, 0.0, 100.0, 50.0],
+                w: 100.0,
+                h: 50.0,
+                profile: None,
+                source_name: "photo.png".into(),
+            },
+        );
+        n.transform = [1.0, 0.0, 0.0, 1.0, 10.0, 10.0];
+        assert_eq!(hit_node(&n, [60.0, 30.0], 0.0), Some(HitPart::Fill));
+        assert_eq!(hit_node(&n, [111.0, 30.0], 0.0), None);
+        n.transform = [0.0, 1.0, -1.0, 0.0, 60.0, 10.0];
+        assert_eq!(hit_node(&n, [40.0, 60.0], 0.0), Some(HitPart::Fill));
+        assert_eq!(hit_node(&n, [5.0, 60.0], 0.0), None);
     }
 
     #[test]

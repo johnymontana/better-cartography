@@ -141,7 +141,8 @@ pub(super) fn validate(children: &[ArtNode]) -> Result<(), ArtError> {
 
 /// Each node inside a group whose transform is `parent` checked in the
 /// group's parent's space: its composed transform within the bounds a
-/// node's own transform has, and a map frame's a translation.
+/// node's own transform has, a map frame's a translation and a scale bar's
+/// rigid (#853).
 pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), ArtError> {
     for child in children {
         let world = compose(parent, &child.transform);
@@ -157,10 +158,19 @@ pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), 
                 ),
                 ..e
             })?,
+            // A scale bar stays rigid in a group too (#853): a scaled bar
+            // would not measure what its labels say.
+            ArtKind::ScaleBar { .. } => {
+                super::furniture::validate_transform(&world).map_err(|e| ArtError {
+                    message: format!("scale bar “{}” inside the group: {}", child.name, e.message),
+                    ..e
+                })?
+            }
             ArtKind::Group { children, .. } => check_nested(children, &world)?,
             ArtKind::Rect { .. }
             | ArtKind::Path { .. }
             | ArtKind::Text { .. }
+            | ArtKind::Image { .. }
             | ArtKind::Attribution { .. } => {}
         }
     }

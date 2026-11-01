@@ -13,6 +13,8 @@ struct LayoutSelectionDrawing: Equatable {
     var handles: [CGRect] = []
     var preview: CGRect?
     var marquee: CGRect?
+    /// Crop mode (#874): the whole source image, around the crop's handles.
+    var source: CGRect?
 
     /// The side of a handle's square, in view points.
     static let handleSize = 7.0
@@ -64,6 +66,7 @@ final class LayoutSelectionOverlayView: NSView {
     private let preview = CAShapeLayer()
     private let marquee = CAShapeLayer()
     private let handles = CAShapeLayer()
+    private let source = CAShapeLayer()
     private(set) var drawing = LayoutSelectionDrawing()
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -81,7 +84,9 @@ final class LayoutSelectionOverlayView: NSView {
         marquee.lineWidth = 1
         marquee.lineDashPattern = [3, 3]
         handles.lineWidth = 1.2
-        for layer in [items, outline, preview, marquee, handles] { self.layer?.addSublayer(layer) }
+        source.lineWidth = 1
+        source.lineDashPattern = [4, 3]
+        for layer in [source, items, outline, preview, marquee, handles] { self.layer?.addSublayer(layer) }
         setAccessibilityElement(false)
     }
     @available(*, unavailable)
@@ -105,6 +110,16 @@ final class LayoutSelectionOverlayView: NSView {
         preview.path = drawing.preview.map { CGPath(rect: $0, transform: nil) }
         marquee.path = drawing.marquee.map { CGPath(rect: $0, transform: nil) }
         handles.path = Self.path(drawing.handles)
+        // Crop mode: the source outside the crop is veiled, the crop clear.
+        source.strokeColor = NSColor.secondaryLabelColor.cgColor
+        source.fillColor = NSColor.black.withAlphaComponent(0.18).cgColor
+        source.fillRule = .evenOdd
+        source.path = drawing.source.map { rect in
+            let path = CGMutablePath()
+            path.addRect(rect)
+            if let crop = drawing.bounds { path.addRect(crop) }
+            return path
+        }
         CATransaction.commit()
     }
 

@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
 use crate::art::{
     ArtError, ArtField, ArtId, ArtKind, ArtNode, AttributionScope, FillRule, Guide,
-    MAX_ITEMS_PER_PAGE, Page, PageId, Paint, Stroke, Subpath, TextAlign, TextFrame, validate_pages,
+    MAX_ITEMS_PER_PAGE, Page, PageId, Paint, ScaleBarStyle, ScaleUnits, Stroke, Subpath, TextAlign,
+    TextFrame, validate_pages,
 };
 use crate::color::{PaintRef, Swatch};
 use crate::geo::Crs;
@@ -181,6 +182,30 @@ pub struct ArtPatch {
     /// regeneration writes (#884).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credits: Option<Vec<String>>,
+    /// A placed image's crop `[x, y, w, h]` in source pixels (#874).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crop_px: Option<[f64; 4]>,
+    /// The map frame a scale bar measures, on the same page (#853).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_frame: Option<ArtId>,
+    /// A scale bar's units (#853).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub units: Option<ScaleUnits>,
+    /// A scale bar's segments, 1 to 10 (#853).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segments: Option<u8>,
+    /// The longest a scale bar may be, in points (#853).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub length_hint_pt: Option<f64>,
+    /// A scale bar's style (#853).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bar_style: Option<ScaleBarStyle>,
+    /// A scale bar's label font: the fields given replace its own (#853).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_font: Option<FontPatch>,
+    /// Whether a scale bar draws the note saying where it measures (#853).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_note: Option<bool>,
 }
 
 /// A change to a text's font; absent fields are left as they are.
@@ -204,7 +229,7 @@ impl FontPatch {
         *self == FontPatch::default()
     }
 
-    /// Replace `font`'s fields with the ones given.
+    /// `font` with the fields given replaced.
     pub fn apply(&self, font: &mut crate::art::FontSpec) {
         if let Some(family) = &self.family {
             font.family.clone_from(family);
@@ -227,9 +252,10 @@ impl ArtPatch {
     /// or corner for a path, subpaths or a fill rule for a rectangle, text
     /// fields for any kind but text, geometry for a text, a frame's view or
     /// clip for any kind but a frame, a corner, subpaths or a fill rule for
-    /// a frame, an attribution block's fields for any other kind, content or
-    /// geometry for a block), are refused with that field. A block takes
-    /// `font`, `align` and `tracking_pt` as text does. A fill or stroke given by
+    /// a frame or an image, a crop for any kind but an image, an attribution
+    /// block's fields for any other kind, content or geometry for a block),
+    /// are refused with that field. A block takes `font`, `align` and
+    /// `tracking_pt` as text does. A fill or stroke given by
     /// swatch takes the swatch's value from `swatches` ([`Paint::resolve`]),
     /// linked when the swatch is global; an unknown swatch or an invalid
     /// colour is refused at the fill or stroke.
@@ -330,6 +356,26 @@ impl ArtPatch {
         ]
         .into_iter()
         .find_map(|(given, field)| given.then_some(field));
+        if self.crop_px.is_some() && !matches!(next.kind, ArtKind::Image { .. }) {
+            return not_for(ArtField::CropPx);
+        }
+        // A scale bar's fields (#853), refused by every other kind.
+        let bar_field = [
+            (self.linked_frame.is_some(), ArtField::LinkedFrame),
+            (self.units.is_some(), ArtField::Units),
+            (self.segments.is_some(), ArtField::Segments),
+            (self.length_hint_pt.is_some(), ArtField::LengthHintPt),
+            (self.bar_style.is_some(), ArtField::BarStyle),
+            (self.label_font.is_some(), ArtField::Font),
+            (self.show_note.is_some(), ArtField::ShowNote),
+        ]
+        .into_iter()
+        .find_map(|(given, field)| given.then_some(field));
+        if !matches!(next.kind, ArtKind::ScaleBar { .. })
+            && let Some(field) = bar_field
+        {
+            return not_for(field);
+        }
         match &mut next.kind {
             ArtKind::Rect { w, h, corner } => {
                 if self.subpaths.is_some() {
@@ -535,6 +581,69 @@ impl ArtPatch {
                 }
                 if let Some(new) = &self.credits {
                     credits.clone_from(new);
+                }
+            }
+            ArtKind::Image { w, h, crop_px, .. } => {
+                for (given, field) in [
+                    (self.corner_pt.is_some(), ArtField::CornerPt),
+                    (self.subpaths.is_some(), ArtField::Subpaths),
+                    (self.fill_rule.is_some(), ArtField::FillRule),
+                ] {
+                    if given {
+                        return not_for(field);
+                    }
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
+                }
+                if let Some([new_w, new_h]) = self.size_pt {
+                    (*w, *h) = (new_w, new_h);
+                }
+                if let Some(crop) = self.crop_px {
+                    *crop_px = crop;
+                }
+            }
+            ArtKind::ScaleBar {
+                frame,
+                units,
+                segments,
+                length_hint_pt,
+                style,
+                label_format,
+            } => {
+                for (given, field) in [
+                    (self.size_pt.is_some(), ArtField::SizePt),
+                    (self.corner_pt.is_some(), ArtField::CornerPt),
+                    (self.subpaths.is_some(), ArtField::Subpaths),
+                    (self.fill_rule.is_some(), ArtField::FillRule),
+                ] {
+                    if given {
+                        return not_for(field);
+                    }
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
+                }
+                if let Some(new) = self.linked_frame {
+                    *frame = new;
+                }
+                if let Some(new) = self.units {
+                    *units = new;
+                }
+                if let Some(new) = self.segments {
+                    *segments = new;
+                }
+                if let Some(new) = self.length_hint_pt {
+                    *length_hint_pt = new;
+                }
+                if let Some(new) = self.bar_style {
+                    *style = new;
+                }
+                if let Some(patch) = &self.label_font {
+                    patch.apply(&mut label_format.font);
+                }
+                if let Some(new) = self.show_note {
+                    label_format.show_note = new;
                 }
             }
         }
@@ -1162,6 +1271,14 @@ mod tests {
             prefix: None,
             suffix: None,
             credits: None,
+            crop_px: None,
+            linked_frame: None,
+            units: None,
+            segments: None,
+            length_hint_pt: None,
+            bar_style: None,
+            label_font: None,
+            show_note: None,
         };
         let mut edit = SetArt::new(a, patch.clone());
         edit.apply(&mut p.clone()).unwrap();
@@ -1608,5 +1725,196 @@ mod tests {
         assert_eq!(json.fit_extent, Some(Some([0.0, 0.0, 1.0, 2.0])));
         let none: ArtPatch = serde_json::from_str("{}").unwrap();
         assert_eq!((none.crs, none.fit_extent), (None, None));
+    }
+
+    /// #874: an image's crop and size edit in one step and undo exactly; a
+    /// crop on a rectangle and a corner on an image are refused with their
+    /// field; a crop outside the pixels changes nothing.
+    #[test]
+    fn image_patches_apply_revert_and_refuse_other_kinds_fields() {
+        let (mut p, one, _, rect_id, _) = sample();
+        let image = ArtNode::new(
+            "Photo",
+            ArtKind::Image {
+                asset: "photo.png".into(),
+                sha256: "0".repeat(64),
+                px: [100, 50],
+                crop_px: [0.0, 0.0, 100.0, 50.0],
+                w: 200.0,
+                h: 100.0,
+                profile: Some("sRGB IEC61966-2.1".into()),
+                source_name: "photo.png".into(),
+            },
+        );
+        let id = image.id;
+        let add = AddArt {
+            page: one,
+            node: image,
+            index: None,
+        };
+        assert_eq!(add.label(), "Add image “Photo”");
+        round_trip(&mut p, Box::new(add));
+        let patch = ArtPatch {
+            crop_px: Some([10.0, 5.0, 50.0, 25.0]),
+            size_pt: Some([100.0, 50.0]),
+            ..ArtPatch::default()
+        };
+        let after = round_trip(&mut p, Box::new(SetArt::new(id, patch)));
+        let ArtKind::Image { crop_px, w, h, .. } = &after.art(id).unwrap().kind else {
+            panic!()
+        };
+        assert_eq!((*crop_px, *w, *h), ([10.0, 5.0, 50.0, 25.0], 100.0, 50.0));
+        let before = p.clone();
+        let refused = |p: &mut Project, target: ArtId, patch: ArtPatch| {
+            let mut cmd = SetArt::new(target, patch);
+            let error = cmd.apply(p).unwrap_err().to_string();
+            assert_eq!(*p, before);
+            error
+        };
+        let crop = |c: [f64; 4]| ArtPatch {
+            crop_px: Some(c),
+            ..ArtPatch::default()
+        };
+        assert!(refused(&mut p, rect_id, crop([0.0, 0.0, 1.0, 1.0])).contains("crop_px"));
+        assert!(refused(&mut p, id, crop([60.0, 0.0, 50.0, 50.0])).contains("crop"));
+        let corner = ArtPatch {
+            corner_pt: Some(1.0),
+            ..ArtPatch::default()
+        };
+        assert!(refused(&mut p, id, corner).contains("corner_pt"));
+        let clip = ArtPatch {
+            clip: Some(false),
+            ..ArtPatch::default()
+        };
+        assert!(refused(&mut p, id, clip).contains("clip"));
+    }
+
+    /// #853: a scale bar's own fields set and revert exactly; every other
+    /// kind refuses them, and a scale bar refuses other kinds' geometry.
+    #[test]
+    fn scale_bar_patches_apply_revert_and_refuse_other_kinds_fields() {
+        use crate::art::{FontSpec, ScaleLabelFormat};
+        let (mut p, one, _, rect_id, other) = sample();
+        let mut bar = ArtNode::new(
+            "Scale",
+            ArtKind::ScaleBar {
+                frame: other,
+                units: ScaleUnits::Metric,
+                segments: 4,
+                length_hint_pt: 113.0,
+                style: ScaleBarStyle::Alternating,
+                label_format: ScaleLabelFormat {
+                    font: FontSpec::new("Helvetica", 8.0),
+                    show_note: true,
+                },
+            },
+        );
+        bar.appearance = crate::art::Appearance::fill(Paint::solid(Color::BLACK));
+        let id = bar.id;
+        let add = AddArt {
+            page: one,
+            node: bar,
+            index: None,
+        };
+        assert_eq!(add.label(), "Add scale bar “Scale”");
+        round_trip(&mut p, Box::new(add));
+        let patch = ArtPatch {
+            linked_frame: Some(rect_id),
+            units: Some(ScaleUnits::Imperial),
+            segments: Some(2),
+            length_hint_pt: Some(200.0),
+            bar_style: Some(ScaleBarStyle::Ticks),
+            label_font: Some(FontPatch {
+                size_pt: Some(10.0),
+                ..FontPatch::default()
+            }),
+            show_note: Some(false),
+            ..ArtPatch::default()
+        };
+        let after = round_trip(&mut p, Box::new(SetArt::new(id, patch)));
+        assert_eq!(
+            after.art(id).unwrap().kind,
+            ArtKind::ScaleBar {
+                frame: rect_id,
+                units: ScaleUnits::Imperial,
+                segments: 2,
+                length_hint_pt: 200.0,
+                style: ScaleBarStyle::Ticks,
+                label_format: ScaleLabelFormat {
+                    font: FontSpec::new("Helvetica", 10.0),
+                    show_note: false,
+                },
+            }
+        );
+        let error = |target: ArtId, patch: ArtPatch| {
+            patch
+                .apply_to(after.art(target).unwrap(), &[])
+                .unwrap_err()
+                .field
+        };
+        for (patch, field) in [
+            (
+                ArtPatch {
+                    segments: Some(3),
+                    ..ArtPatch::default()
+                },
+                ArtField::Segments,
+            ),
+            (
+                ArtPatch {
+                    linked_frame: Some(id),
+                    ..ArtPatch::default()
+                },
+                ArtField::LinkedFrame,
+            ),
+            (
+                ArtPatch {
+                    label_font: Some(FontPatch::default()),
+                    ..ArtPatch::default()
+                },
+                ArtField::Font,
+            ),
+        ] {
+            assert_eq!(error(rect_id, patch), field);
+        }
+        for (patch, field) in [
+            (
+                ArtPatch {
+                    size_pt: Some([1.0, 1.0]),
+                    ..ArtPatch::default()
+                },
+                ArtField::SizePt,
+            ),
+            (
+                ArtPatch {
+                    clip: Some(true),
+                    ..ArtPatch::default()
+                },
+                ArtField::Clip,
+            ),
+            (
+                ArtPatch {
+                    content: Some("x".into()),
+                    ..ArtPatch::default()
+                },
+                ArtField::Content,
+            ),
+            (
+                ArtPatch {
+                    segments: Some(0),
+                    ..ArtPatch::default()
+                },
+                ArtField::Segments,
+            ),
+            (
+                ArtPatch {
+                    transform: Some([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]),
+                    ..ArtPatch::default()
+                },
+                ArtField::Transform,
+            ),
+        ] {
+            assert_eq!(error(id, patch), field);
+        }
     }
 }
