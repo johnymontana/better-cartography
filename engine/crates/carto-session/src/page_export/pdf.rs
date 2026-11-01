@@ -7,8 +7,8 @@ use std::path::Path;
 use carto_core::art::{ArtKind, Page};
 use carto_core::display_list::DisplayList;
 use carto_render::pdf::{
-    IccProfiles, PdfError, PdfFrame, PdfOptions, PdfPage, PdfPageLayers, check,
-    write_pdf_document_with,
+    IccProfiles, PdfError, PdfFrame, PdfOptions, PdfPage, PdfPageLayers, PdfxProfile, check,
+    write_pdf_document_with, write_pdfx_document,
 };
 
 use super::PageExportJob;
@@ -69,20 +69,25 @@ pub(super) fn pdf_page(size_pt: [f64; 2], bleed_pt: f64, include_bleed: bool) ->
 }
 
 /// `pages` written as one PDF into `file`, their tagged CMYK in the ICC
-/// `profiles` it was read in (#868): two steps, the document and the file.
+/// `profiles` it was read in (#868), as PDF/X-4 for `pdfx` (#899): two
+/// steps, the document and the file.
 pub(super) fn write_pdf_file(
     file: &Path,
     pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
     title: Option<String>,
     profiles: &IccProfiles,
+    pdfx: Option<&PdfxProfile>,
     step: &mut dyn FnMut(ExportProgress) -> bool,
 ) -> Result<(), SessionError> {
     let options = PdfOptions {
         title,
         ..PdfOptions::default()
     };
-    let bytes = write_pdf_document_with(pages, &options, profiles)
-        .map_err(carto_render::RenderError::from)?;
+    let bytes = match pdfx {
+        Some(pdfx) => write_pdfx_document(pages, &options, profiles, pdfx),
+        None => write_pdf_document_with(pages, &options, profiles),
+    }
+    .map_err(carto_render::RenderError::from)?;
     let mut go_on = |done_rows| {
         if step(ExportProgress {
             done_rows,
@@ -115,6 +120,7 @@ impl PageExportJob {
             &[(&self.dl, page, self.pdf_layers.clone())],
             (!self.page_name.is_empty()).then(|| self.page_name.clone()),
             &self.pdf_profiles,
+            self.pdfx.as_ref().map(|p| &p.profile),
             step,
         )
     }

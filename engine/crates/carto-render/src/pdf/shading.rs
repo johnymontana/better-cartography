@@ -174,6 +174,8 @@ impl Writer {
             .filter(|w| w[1].0 > w[0].0)
             .map(|w| (w[0].0, w[1].0, w[0].1, w[1].1))
             .collect();
+        // A colour shading is sRGB: ICCBased in a PDF/X file (#899).
+        let srgb = if alpha { None } else { self.srgb_stream() };
         let shading = self.alloc();
         let parts: Vec<Ref> = segments.iter().map(|_| self.alloc()).collect();
         let function = if parts.len() == 1 {
@@ -188,10 +190,10 @@ impl Writer {
             } else {
                 FunctionShadingType::Radial
             });
-            if alpha {
-                sh.color_space().device_gray();
-            } else {
-                sh.color_space().device_rgb();
+            match (alpha, srgb) {
+                (true, _) => sh.color_space().device_gray(),
+                (false, Some(stream)) => sh.color_space().icc_based(stream),
+                (false, None) => sh.color_space().device_rgb(),
             }
             sh.coords(coords.iter().copied())
                 .extend([true, true])

@@ -393,5 +393,43 @@ class WholeTrainSceneBase(unittest.TestCase):
             self.assertFalse(receipt.exists())
 
 
+class AppTestResultBundle(unittest.TestCase):
+    """xcodebuild exits 64 when -resultBundlePath exists; a self-hosted runner can keep one."""
+
+    def test_app_unit_tests_step_survives_a_stale_result_bundle(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "app").mkdir()
+            stale = root / "app-tests.xcresult"
+            (stale / "Data").mkdir(parents=True)
+            stub = root / "bin"
+            stub.mkdir()
+            xcodebuild = stub / "xcodebuild"
+            xcodebuild.write_text(textwrap.dedent("""\
+                #!/bin/bash
+                while [ $# -gt 0 ]; do
+                  if [ "$1" = -resultBundlePath ]; then
+                    [ -e "$2" ] && { echo "Existing file at -resultBundlePath $2" >&2; exit 64; }
+                    mkdir -p "$2"; exit 0
+                  fi
+                  shift
+                done
+                exit 1
+                """))
+            xcodebuild.chmod(0o755)
+            workflow = Path(__file__).parents[2] / ".github/workflows/ci.yml"
+            out = root / "generated"
+            plan.generate_steps(workflow, out)
+            app_script = (out / "steps-app.sh").read_text()
+            start = 'echo "::group::app: App unit tests"'
+            end = 'echo "::endgroup:: app: App unit tests'
+            step = app_script.split(start, 1)[1].split(end, 1)[0]
+            env = {**os.environ, "RUNNER_TEMP": str(root), "PATH": f"{stub}:{os.environ['PATH']}"}
+            result = subprocess.run(["bash", "-c", f'set -euo pipefail\nROOT="{root}"\n' + step],
+                                    cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse((stale / "Data").exists(), "the stale bundle was not cleared")
+
+
 if __name__ == "__main__":
     unittest.main()
