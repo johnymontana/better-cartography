@@ -11924,6 +11924,8 @@ mod page_canvas;
 pub use page_canvas::{MAX_PAGE_CANVAS_ZOOM, PageScene};
 // Frame overrides and the locator frame (#859).
 pub use art::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
+// Graticules and projected grids of a map frame (#872).
+pub use art::{FrameGridRow, FrameGrids};
 // Hit-test, transform, align and order page artwork (#846).
 mod art_select;
 pub use art_select::{AlignEdge, AlignRequest, AlignTo, ArtHits, TransformOp, TransformRequest};

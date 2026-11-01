@@ -35,6 +35,12 @@ pub use frame::{FramePatch, FrameRecord, FrameScalePolicy, FrameSpec};
 // Frame overrides and the locator frame (#859).
 mod frame_overrides;
 pub use frame_overrides::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
+// Graticules and projected grids of a map frame (#872).
+mod frame_grid;
+/// The grid tests' sessions, for the `page.frame_grid.*` conformance tests.
+#[cfg(test)]
+pub(crate) use frame_grid::tests as frame_grid_tests;
+pub use frame_grid::{FrameGridRow, FrameGrids};
 
 // Appearance stacks of fill and stroke slots (#866).
 mod appearance;
@@ -407,6 +413,9 @@ struct ArtSchemas {
     effect_record: EffectRecord,
     effect_spec: EffectSpec,
     effect_patch: EffectPatch,
+    // A map frame's grids (#872).
+    frame_grid: carto_core::art::FrameGrid,
+    frame_grids: FrameGrids,
     text_style: carto_core::art::TextStyle,
     text_style_spec: TextStyleSpec,
     text_style_update: TextStyleUpdate,
