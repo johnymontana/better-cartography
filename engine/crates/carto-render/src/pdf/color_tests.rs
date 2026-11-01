@@ -499,6 +499,148 @@ fn spot_inks_under_gradients_patterns_and_blend_modes_are_refused() {
     );
 }
 
+/// An overprinting K stroke in artwork `name`.
+fn k_line(name: &str) -> Item {
+    let k = ColorValue::cmyk(0.0, 0.0, 0.0, 100.0);
+    named(
+        name,
+        vec![square(
+            None,
+            Some(Stroke {
+                paint: Paint {
+                    overprint: true,
+                    ..tagged(&k)
+                },
+                ..Stroke::new(Color::BLACK, 2.0)
+            }),
+        )],
+    )
+}
+
+/// On a page with tagged paint, a form (a clip, opacity) whose groups all
+/// blend normally is a non-isolated group, so an overprint inside it keeps
+/// the inks under it; a blend mode anywhere in a form isolates it, and its
+/// overprint is warned about as knocked out.
+#[test]
+fn forms_with_tagged_paint_are_non_isolated_unless_a_blend_mode_isolates_them() {
+    let clip = || Some(Path::polygon(&[[0.0, 0.0], [5.0, 0.0], [5.0, 5.0]]));
+    let navy_box = || named("Navy", vec![square(Some(tagged(&navy())), None)]);
+    let dl = list(vec![
+        navy_box(),
+        Item::Group(Group {
+            clip: clip(),
+            items: vec![k_line("Road")],
+            ..Group::default()
+        }),
+        Item::Group(Group {
+            opacity: 0.9,
+            items: vec![k_line("Rail")],
+            ..Group::default()
+        }),
+    ]);
+    let pdf = write(&dl, &IccProfiles::default());
+    assert_eq!(pdf.matches("/I false").count(), 2, "both forms: {pdf}");
+    assert_eq!(pdf.matches("/I true").count(), 1, "the page: {pdf}");
+    assert!(overprint_warnings(&dl).is_empty());
+
+    let blended = list(vec![
+        navy_box(),
+        Item::Group(Group {
+            clip: clip(),
+            items: vec![
+                k_line("Road"),
+                Item::Group(Group {
+                    blend: BlendMode::Multiply,
+                    items: vec![square(Some(tagged(&navy())), None)],
+                    ..Group::default()
+                }),
+            ],
+            ..Group::default()
+        }),
+    ]);
+    let pdf = write(&blended, &IccProfiles::default());
+    assert!(!pdf.contains("/I false"), "{pdf}");
+    assert_eq!(
+        pdf.matches("/I true").count(),
+        3,
+        "page, clip and multiply: {pdf}"
+    );
+    assert_eq!(
+        overprint_warnings(&blended),
+        [
+            "artwork “Road” overprints inside a group drawn with the multiply blend mode: such \
+             a group is composited on its own, so the PDF knocks out the inks under it. Use the \
+             normal blend mode to overprint"
+        ]
+    );
+}
+
+/// A spot ink named as a colorant PDF reserves (All, None, a process ink),
+/// in any case, is refused naming the artwork and the ink.
+#[test]
+fn spot_inks_named_as_reserved_pdf_colorants_are_refused() {
+    for ink in ["All", "None", "Cyan", "Magenta", "Yellow", "Black", "black"] {
+        let value = ColorValue::spot(ink, 100.0, navy());
+        let dl = list(vec![named("Key", vec![square(Some(tagged(&value)), None)])]);
+        let r = match check(&dl) {
+            Err(PdfError::Spot(r)) => r,
+            other => panic!("{ink}: {other:?}"),
+        };
+        assert_eq!(r.reason, SpotReason::ReservedName, "{ink}");
+        let message = r.message();
+        assert!(
+            message.starts_with(&format!(
+                "artwork “Key” paints the spot ink “{ink}”: PDF reserves that colorant name"
+            )) && message.contains("never converts a spot ink to process silently"),
+            "{message}"
+        );
+    }
+    let fine = ColorValue::spot("Black 2", 100.0, navy());
+    assert!(check(&list(vec![square(Some(tagged(&fine)), None)])).is_ok());
+}
+
+/// An ink painted with two alternates is two Separations of the one
+/// colorant, each shown as its own alternate, and a warning naming both.
+#[test]
+fn a_spot_ink_with_two_alternates_is_two_separations_and_a_warning() {
+    let local = ColorValue::spot(
+        "Reflex Blue",
+        100.0,
+        ColorValue::cmyk(100.0, 80.0, 0.0, 0.0),
+    );
+    let dl = list(vec![
+        named(
+            "Swatch",
+            vec![square(Some(tagged(&reflex_blue(100.0))), None)],
+        ),
+        named("Local", vec![square(Some(tagged(&local)), None)]),
+        named(
+            "Again",
+            vec![square(Some(tagged(&reflex_blue(40.0))), None)],
+        ),
+    ]);
+    let pdf = write(&dl, &IccProfiles::default());
+    assert_eq!(
+        pdf.matches("/Separation /Reflex#20Blue").count(),
+        2,
+        "{pdf}"
+    );
+    assert!(pdf.contains("/C1 [1 0.73 0 0.02]") && pdf.contains("/C1 [1 0.8 0 0]"));
+    assert_eq!(
+        spot_alternate_warnings([&dl]),
+        [
+            "the spot ink “Reflex Blue” has two alternates: artwork “Swatch” shows it as \
+             cmyk(100,73,0,2), artwork “Local” as cmyk(100,80,0,0); both print on the one \
+             “Reflex Blue” plate, so check which is meant"
+        ]
+    );
+    let one = list(vec![
+        square(Some(tagged(&reflex_blue(100.0))), None),
+        square(Some(tagged(&reflex_blue(40.0))), None),
+    ]);
+    assert!(spot_alternate_warnings([&one, &one]).is_empty());
+}
+
 // --- The fixture page through page compilation, and its plates. ---
 
 fn generic_cmyk() -> Option<Vec<u8>> {
@@ -538,8 +680,10 @@ fn fill(value: ColorValue) -> AppearanceSlot {
 
 /// Navy cmyk(100,72,0,6), a K-only black, Reflex Blue at 100 % and 40 %,
 /// and a 10 pt K stroke overprinting the Navy box's lower half, in a
-/// document whose working CMYK profile is `asset:press.icc`.
-fn fixture(profile: Vec<u8>) -> (DisplayList, Assets) {
+/// document whose working CMYK profile is `asset:press.icc`. The K line's
+/// stroke slot is at `line_opacity`: below 1 the slot is a group with that
+/// opacity, a form XObject in the PDF.
+fn fixture_with(profile: Vec<u8>, line_opacity: f64) -> (DisplayList, Assets) {
     let mut project = Project::new("Separations");
     project.color = DocumentColor {
         working_cmyk: Some(ProfileRef::Asset("press.icc".into())),
@@ -566,6 +710,7 @@ fn fixture(profile: Vec<u8>) -> (DisplayList, Assets) {
         [5.0, 40.0],
         vec![AppearanceSlot {
             overprint: true,
+            opacity: line_opacity,
             ..AppearanceSlot::new(
                 SlotId::new(),
                 SlotKind::stroke(10.0),
@@ -608,8 +753,12 @@ fn expected_plates() -> Vec<([f64; 2], [f64; 4], f64)> {
 }
 
 fn write_fixture(dir: &FsPath) -> Option<(std::path::PathBuf, Vec<u8>)> {
+    write_fixture_with(dir, 1.0)
+}
+
+fn write_fixture_with(dir: &FsPath, line_opacity: f64) -> Option<(std::path::PathBuf, Vec<u8>)> {
     let profile = generic_cmyk()?;
-    let (dl, assets) = fixture(profile.clone());
+    let (dl, assets) = fixture_with(profile.clone(), line_opacity);
     let profiles = IccProfiles::of_lists([&dl], &assets);
     assert!(profiles.get("asset:press.icc").is_some());
     let bytes = write_pdf_document_with(
@@ -765,60 +914,7 @@ fn ghostscript_tiffsep_writes_process_and_reflex_blue_plates() {
     let Some((pdf, profile)) = write_fixture(dir.path()) else {
         return;
     };
-    let icc = dir.path().join("press.icc");
-    std::fs::write(&icc, &profile).unwrap();
-    let out_file = dir.path().join("plates.tif");
-    let out = Command::new("gs")
-        .args([
-            "-q",
-            "-dNOPAUSE",
-            "-dBATCH",
-            "-dSAFER",
-            "-sDEVICE=tiffsep",
-            "-r72",
-        ])
-        .args([
-            "-dGraphicsAlphaBits=1",
-            "-dTextAlphaBits=1",
-            "-dOverprint=/enable",
-        ])
-        .arg(format!("-sOutputICCProfile={}", icc.display()))
-        // DeviceCMYK (the overprinting K line) is read in the output
-        // condition, as a press RIP does and as #899's output intent will
-        // declare; Ghostscript's own default would be SWOP.
-        .arg(format!("-sDefaultCMYKProfile={}", icc.display()))
-        .arg(format!("-sOutputFile={}", out_file.display()))
-        .arg(&pdf)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let plate = |name: &str| -> (Vec<u8>, usize, usize) {
-        let path = dir.path().join(format!("plates({name}).tif"));
-        assert!(
-            path.exists(),
-            "no {name} plate: {:?}",
-            std::fs::read_dir(dir.path()).unwrap().collect::<Vec<_>>()
-        );
-        let ds = gdal::Dataset::open(&path).unwrap();
-        use gdal::Metadata as _;
-        let white_is_zero = ds
-            .metadata_item("MINISWHITE", "IMAGE_STRUCTURE")
-            .is_some_and(|v| v == "YES");
-        let (data, w, h) = read_band(&path, 1);
-        // Ink coverage, 255 for full ink, whatever the photometric.
-        let data = if white_is_zero {
-            data
-        } else {
-            data.into_iter().map(|v| 255 - v).collect()
-        };
-        (data, w, h)
-    };
-    let planes = ["Cyan", "Magenta", "Yellow", "Black"].map(plate);
-    let spot = plate("Reflex Blue");
+    let (planes, spot) = tiffsep(dir.path(), &pdf, &profile);
     let mut ours = Vec::new();
     let mut expected = Vec::new();
     for (at, cmyk, tint) in expected_plates() {
@@ -852,4 +948,94 @@ fn ghostscript_tiffsep_writes_process_and_reflex_blue_plates() {
         }
     }
     assert_process_colours(&profile, &ours, &expected);
+}
+
+/// An 8-bit ink-coverage plane (255 full ink) and its size.
+type Plane = (Vec<u8>, usize, usize);
+
+/// Ghostscript's `tiffsep` plates of `pdf` at 72 dpi, with `profile` as its
+/// output and default CMYK profile: C, M, Y, K and Reflex Blue.
+fn tiffsep(dir: &FsPath, pdf: &FsPath, profile: &[u8]) -> ([Plane; 4], Plane) {
+    let icc = dir.join("press.icc");
+    std::fs::write(&icc, profile).unwrap();
+    let out_file = dir.join("plates.tif");
+    let out = Command::new("gs")
+        .args([
+            "-q",
+            "-dNOPAUSE",
+            "-dBATCH",
+            "-dSAFER",
+            "-sDEVICE=tiffsep",
+            "-r72",
+        ])
+        .args([
+            "-dGraphicsAlphaBits=1",
+            "-dTextAlphaBits=1",
+            "-dOverprint=/enable",
+        ])
+        .arg(format!("-sOutputICCProfile={}", icc.display()))
+        // DeviceCMYK (the overprinting K line) is read in the output
+        // condition, as a press RIP does and as #899's output intent will
+        // declare; Ghostscript's own default would be SWOP.
+        .arg(format!("-sDefaultCMYKProfile={}", icc.display()))
+        .arg(format!("-sOutputFile={}", out_file.display()))
+        .arg(pdf)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let plate = |name: &str| -> Plane {
+        let path = dir.join(format!("plates({name}).tif"));
+        assert!(
+            path.exists(),
+            "no {name} plate: {:?}",
+            std::fs::read_dir(dir).unwrap().collect::<Vec<_>>()
+        );
+        let ds = gdal::Dataset::open(&path).unwrap();
+        use gdal::Metadata as _;
+        let white_is_zero = ds
+            .metadata_item("MINISWHITE", "IMAGE_STRUCTURE")
+            .is_some_and(|v| v == "YES");
+        let (data, w, h) = read_band(&path, 1);
+        // Ink coverage, 255 for full ink, whatever the photometric.
+        let data = if white_is_zero {
+            data
+        } else {
+            data.into_iter().map(|v| 255 - v).collect()
+        };
+        (data, w, h)
+    };
+    let planes = ["Cyan", "Magenta", "Yellow", "Black"].map(plate);
+    let spot = plate("Reflex Blue");
+    (planes, spot)
+}
+
+/// The K line at 90 % slot opacity is a form XObject; on this page it is a
+/// non-isolated group, so in Ghostscript's `tiffsep` it still overprints
+/// Navy: its cyan and magenta stay under the line (an isolated form would
+/// knock them out to about 10 %), its black is about 90 %.
+#[test]
+fn ghostscript_tiffsep_overprints_inside_a_translucent_slot() {
+    if !tool("gs") {
+        eprintln!(
+            "skipped ghostscript_tiffsep_overprints_inside_a_translucent_slot: no ghostscript"
+        );
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let Some((pdf, profile)) = write_fixture_with(dir.path(), 0.9) else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&std::fs::read(&pdf).unwrap()).into_owned();
+    assert_eq!(text.matches("/I false").count(), 1, "the slot's form");
+    let (planes, _) = tiffsep(dir.path(), &pdf, &profile);
+    let got = [0, 1, 2, 3].map(|i| sample(&planes[i], [30.0, 40.0]));
+    // K: 90 % of the line over Navy's 6 %, 0.9 × 255 + 0.1 × 15.
+    assert!(
+        got[0] >= 250 && got[1].abs_diff(184) <= 3 && got[3].abs_diff(231) <= 4,
+        "overprint under 90 % opacity: {got:?}"
+    );
 }

@@ -8,12 +8,13 @@
 //!   for the whole document, set with `cs`/`scn`. CMYK without a profile is
 //!   DeviceCMYK (`k`, `K`).
 //! - A spot ink is `[/Separation /<ink> <alternate> <tint transform>]`,
-//!   one per ink name for the whole document: the alternate is the ink's
-//!   CMYK (in its ICC space when it has one, else DeviceCMYK) or sRGB
-//!   (DeviceRGB) at 100 %, and the tint transform a Type 2 function from
-//!   no ink (`C0` zeros in CMYK, ones in RGB, which is white) to the
-//!   alternate (`C1`), with `N 1`: the alternate mixed toward white as the
-//!   screen shows it. It is set with `cs`/`scn` at tint ÷ 100.
+//!   one per ink name and alternate for the whole document (an ink painted
+//!   with two alternates is warned about, [`spot_alternate_warnings`]): the
+//!   alternate is the ink's CMYK (in its ICC space when it has one, else
+//!   DeviceCMYK) or sRGB (DeviceRGB) at 100 %, and the tint transform a
+//!   Type 2 function from no ink (`C0` zeros in CMYK, ones in RGB, which is
+//!   white) to the alternate (`C1`), with `N 1`: the alternate mixed toward
+//!   white as the screen shows it. It is set with `cs`/`scn` at tint ÷ 100.
 //! - An overprinting tagged paint gets an ExtGState with `/op` (fill) and
 //!   `/OP` (stroke) and `/OPM 1`, so zero CMYK components leave the inks
 //!   under it alone. Nonzero overprint mode is defined for DeviceCMYK (PDF
@@ -24,11 +25,15 @@
 //!   says so.
 //! - A page that holds any tagged paint blends in DeviceCMYK: its page and
 //!   form transparency groups have `/CS /DeviceCMYK`, so blending does not
-//!   go through RGB and the plates come out as painted.
+//!   go through RGB and the plates come out as painted. A form there whose
+//!   groups all blend normally is non-isolated, so an overprint inside a
+//!   clip or under opacity keeps the inks under the form; one with another
+//!   blend mode is isolated, and [`overprint_warnings`] says it knocks out.
 //!
-//! A spot ink under a gradient or a pattern, or inside a group with a blend
-//! mode other than normal, is refused ([`spot_refusal`]), never converted to
-//! process colour.
+//! A spot ink under a gradient or a pattern, inside a group with a blend
+//! mode other than normal, or named as a colorant PDF reserves (All, None,
+//! Cyan, Magenta, Yellow, Black), is refused ([`spot_refusal`]), never
+//! converted to process colour.
 //!
 //! None of this allocates an object, or changes a byte, for a page without
 //! tagged paint.
@@ -38,7 +43,7 @@ use std::sync::Arc;
 
 use carto_core::Assets;
 use carto_core::color::ColorValue;
-use carto_core::display_list::{BlendMode, DisplayList, Group, Item, Paint};
+use carto_core::display_list::{BlendMode, DisplayList, Group, Item, Paint, Path};
 use carto_core::style::Color;
 use pdf_writer::writers::ExponentialFunction;
 use pdf_writer::{Content, Filter, Finish, Name, Ref};
@@ -132,6 +137,19 @@ pub enum SpotReason {
     Pattern,
     /// Inside a group with this blend mode.
     Blend(BlendMode),
+    /// Named as a colorant PDF reserves ([`RESERVED_INKS`]): a Separation
+    /// named All prints on every plate, None on none, and a process ink's
+    /// name on that process plate.
+    ReservedName,
+}
+
+/// Colorant names a PDF Separation cannot be given for a spot ink (PDF 1.7
+/// §8.6.6.4), compared without regard to ASCII case.
+pub const RESERVED_INKS: [&str; 6] = ["All", "None", "Cyan", "Magenta", "Yellow", "Black"];
+
+/// Whether `ink` is one of the [`RESERVED_INKS`].
+fn reserved_ink(ink: &str) -> bool {
+    RESERVED_INKS.iter().any(|r| r.eq_ignore_ascii_case(ink))
 }
 
 /// A spot ink [`write_pdf_document`](super::write_pdf_document) refuses to
@@ -147,10 +165,7 @@ pub struct SpotRefusal {
 impl SpotRefusal {
     /// What a person reads; the reason is permanent, no slice changes it.
     pub fn message(&self) -> String {
-        let who = match &self.artwork {
-            Some(name) => format!("artwork “{name}”"),
-            None => "the page".to_string(),
-        };
+        let who = who(self.artwork.as_deref());
         let ink = &self.ink;
         match self.reason {
             SpotReason::Gradient => format!(
@@ -171,95 +186,179 @@ impl SpotRefusal {
                  Better Cartography does not write spot inks under a blend mode other than \
                  normal. Use the normal blend mode, or a process colour"
             ),
+            SpotReason::ReservedName => format!(
+                "{who} paints the spot ink “{ink}”: PDF reserves that colorant name (All \
+                 prints on every plate, None on no plate, and Cyan, Magenta, Yellow and \
+                 Black on the process plates), so the ink would not print on its own plate; \
+                 Better Cartography never converts a spot ink to process silently. Rename \
+                 the ink"
+            ),
+        }
+    }
+}
+
+/// “artwork “<name>””, or “the page” for paint outside named artwork.
+fn who(artwork: Option<&str>) -> String {
+    match artwork {
+        Some(name) => format!("artwork “{name}”"),
+        None => "the page".to_string(),
+    }
+}
+
+/// The first blend mode other than normal of `g` or a group under it: a
+/// form XObject holding one is an isolated transparency group.
+pub(super) fn first_blend(g: &Group) -> Option<BlendMode> {
+    if !g.blend.is_normal() {
+        return Some(g.blend);
+    }
+    g.items.iter().find_map(|item| match item {
+        Item::Group(child) => first_blend(child),
+        _ => None,
+    })
+}
+
+/// What is around a drawn paint.
+#[derive(Debug, Clone, Copy, Default)]
+struct Around<'a> {
+    /// The innermost named group: the artwork.
+    artwork: Option<&'a str>,
+    /// The outermost blend mode other than normal.
+    blend: Option<BlendMode>,
+    /// A blend mode other than normal in a form XObject around the paint,
+    /// which makes that form an isolated group: what is under the form is
+    /// knocked out, overprint or not.
+    isolated: Option<BlendMode>,
+}
+
+/// Every paint drawn in `g` (fills, drawn strokes and text) with what is
+/// around it, as the writer draws them: nothing in an empty clip.
+fn each_drawn_paint<'a>(
+    g: &'a Group,
+    around: Around<'a>,
+    f: &mut impl FnMut(Around<'a>, &'a Paint),
+) {
+    if g.clip.as_ref().is_some_and(Path::is_empty) {
+        return;
+    }
+    let around = Around {
+        artwork: g.name.as_deref().or(around.artwork),
+        blend: around.blend.or((!g.blend.is_normal()).then_some(g.blend)),
+        isolated: around
+            .isolated
+            .or_else(|| super::is_form(g).then(|| first_blend(g)).flatten()),
+    };
+    for item in &g.items {
+        match item {
+            Item::Group(child) => each_drawn_paint(child, around, f),
+            Item::Path(p) => {
+                for paint in p.fill.iter().chain(drawn(p).map(|s| &s.paint)) {
+                    f(around, paint);
+                }
+            }
+            Item::Text(t) => f(around, &t.paint),
+            Item::Image(_) => {}
         }
     }
 }
 
 /// The first spot ink in `dl`, depth first, that cannot be a Separation: a
-/// spot paint with a gradient or a pattern, or one inside a group whose
-/// blend mode is not normal.
+/// spot ink named as a reserved PDF colorant ([`RESERVED_INKS`]), a spot
+/// paint with a gradient or a pattern, or one inside a group whose blend
+/// mode is not normal.
 pub fn spot_refusal(dl: &DisplayList) -> Option<SpotRefusal> {
-    dl.root
-        .items
-        .iter()
-        .find_map(|item| item_refusal(item, None, None))
-}
-
-fn item_refusal(item: &Item, name: Option<&str>, blend: Option<BlendMode>) -> Option<SpotRefusal> {
-    let paint = |p: &Paint| {
-        let ink = p.tagged.as_deref()?.spot_name()?.to_string();
-        let reason = if p.pattern.is_some() {
-            SpotReason::Pattern
-        } else if p.gradient.is_some() {
-            SpotReason::Gradient
-        } else {
-            SpotReason::Blend(blend?)
-        };
-        Some(SpotRefusal {
-            artwork: name.map(str::to_string),
-            ink,
-            reason,
-        })
-    };
-    match item {
-        Item::Group(g) => {
-            let name = g.name.as_deref().or(name);
-            let blend = blend.or((!g.blend.is_normal()).then_some(g.blend));
-            g.items
-                .iter()
-                .find_map(|item| item_refusal(item, name, blend))
+    let mut found = None;
+    each_drawn_paint(&dl.root, Around::default(), &mut |around, p| {
+        if found.is_none() {
+            found = paint_refusal(around, p);
         }
-        Item::Path(p) => (p.fill.iter())
-            .chain(drawn(p).map(|s| &s.paint))
-            .find_map(paint),
-        Item::Text(t) => paint(&t.paint),
-        Item::Image(_) => None,
-    }
+    });
+    found
 }
 
-/// One warning per artwork that overprints an sRGB colour: overprint is a
-/// matter of inks, so the PDF knocks such a paint out.
+fn paint_refusal(around: Around<'_>, p: &Paint) -> Option<SpotRefusal> {
+    let ink = p.tagged.as_deref()?.spot_name()?;
+    let reason = if reserved_ink(ink) {
+        SpotReason::ReservedName
+    } else if p.pattern.is_some() {
+        SpotReason::Pattern
+    } else if p.gradient.is_some() {
+        SpotReason::Gradient
+    } else {
+        SpotReason::Blend(around.blend?)
+    };
+    Some(SpotRefusal {
+        artwork: around.artwork.map(str::to_string),
+        ink: ink.to_string(),
+        reason,
+    })
+}
+
+/// One warning per artwork whose overprint the PDF knocks out: an
+/// overprinting sRGB colour (overprint is a matter of inks), and an
+/// overprinting CMYK or spot ink in a group that a blend mode other than
+/// normal makes an isolated transparency group, which knocks out the inks
+/// under it.
 pub fn overprint_warnings(dl: &DisplayList) -> Vec<String> {
-    let mut names = Vec::new();
-    for item in &dl.root.items {
-        srgb_overprints(item, None, &mut names);
-    }
-    names
-        .into_iter()
-        .map(|name| match name {
-            Some(name) => format!(
-                "artwork “{name}” overprints an sRGB colour: only CMYK and spot inks \
-                 overprint, so the PDF knocks it out"
+    let mut out: Vec<String> = Vec::new();
+    each_drawn_paint(&dl.root, Around::default(), &mut |around, p| {
+        if !p.overprint {
+            return;
+        }
+        let who = who(around.artwork);
+        let warning = match (p.tagged.is_some(), around.isolated) {
+            (false, _) => format!(
+                "{who} overprints an sRGB colour: only CMYK and spot inks overprint, so the \
+                 PDF knocks it out"
             ),
-            None => "the page overprints an sRGB colour: only CMYK and spot inks overprint, \
-                     so the PDF knocks it out"
-                .to_string(),
-        })
-        .collect()
+            (true, Some(mode)) => format!(
+                "{who} overprints inside a group drawn with the {mode} blend mode: such a \
+                 group is composited on its own, so the PDF knocks out the inks under it. Use \
+                 the normal blend mode to overprint"
+            ),
+            (true, None) => return,
+        };
+        if !out.contains(&warning) {
+            out.push(warning);
+        }
+    });
+    out
 }
 
-fn srgb_overprints(item: &Item, name: Option<&str>, out: &mut Vec<Option<String>>) {
-    let mut note = |p: &Paint| {
-        let name = name.map(str::to_string);
-        if p.overprint && p.tagged.is_none() && !out.contains(&name) {
-            out.push(name);
-        }
-    };
-    match item {
-        Item::Group(g) => {
-            let name = g.name.as_deref().or(name);
-            for item in &g.items {
-                srgb_overprints(item, name, out);
+/// One warning per spot ink that `lists` paint with more than one
+/// alternate: each is written as its own Separation and shown as its own
+/// alternate, but a press prints them all on the ink's one plate.
+pub fn spot_alternate_warnings<'a>(
+    lists: impl IntoIterator<Item = &'a DisplayList>,
+) -> Vec<String> {
+    let mut first: Vec<(&str, &ColorValue, Option<&str>)> = Vec::new();
+    let mut out: Vec<String> = Vec::new();
+    for dl in lists {
+        each_drawn_paint(&dl.root, Around::default(), &mut |around, p| {
+            let Some(ColorValue::Spot {
+                name, alternate, ..
+            }) = p.tagged.as_deref()
+            else {
+                return;
+            };
+            let Some((_, shown, by)) = first.iter().find(|(n, ..)| *n == name.as_str()) else {
+                first.push((name, alternate, around.artwork));
+                return;
+            };
+            if **shown == **alternate {
+                return;
             }
-        }
-        Item::Path(p) => {
-            for paint in p.fill.iter().chain(drawn(p).map(|s| &s.paint)) {
-                note(paint);
+            let warning = format!(
+                "the spot ink “{name}” has two alternates: {} shows it as {shown}, {} as \
+                 {alternate}; both print on the one “{name}” plate, so check which is meant",
+                who(*by),
+                who(around.artwork),
+            );
+            if !out.contains(&warning) {
+                out.push(warning);
             }
-        }
-        Item::Text(t) => note(&t.paint),
-        Item::Image(_) => {}
+        });
     }
+    out
 }
 
 /// The colour spaces written so far, shared by every page.
@@ -268,8 +367,10 @@ pub(super) struct Spaces {
     pub(super) profiles: IccProfiles,
     /// The `[/ICCBased …]` colour space of each profile reference.
     icc: BTreeMap<String, Ref>,
-    /// The Separation colour space of each ink name.
-    separations: BTreeMap<String, Ref>,
+    /// The Separation colour space of each ink name and alternate: an ink
+    /// painted with two alternates is two spaces of one colorant
+    /// ([`spot_alternate_warnings`]).
+    separations: Vec<(String, ColorValue, Ref)>,
     /// Whether the page being written holds tagged paint, so its
     /// transparency groups blend in DeviceCMYK.
     pub(super) cmyk_groups: bool,
@@ -390,9 +491,10 @@ impl Writer {
     }
 
     /// The Separation colour space of ink `name` shown as `alternate` at
-    /// 100 %, written the first time the ink is used.
+    /// 100 %, written the first time the ink is used with that alternate.
     fn separation(&mut self, name: &str, alternate: &ColorValue) -> Ref {
-        if let Some(r) = self.colors.separations.get(name) {
+        let known = (self.colors.separations.iter()).find(|(n, a, _)| n == name && a == alternate);
+        if let Some((.., r)) = known {
             return *r;
         }
         // The alternate's colour space first: an ICC space is its own
@@ -430,7 +532,7 @@ impl Writer {
         }
         let c0 = if cmyk { 0.0 } else { 1.0 };
         tint(&mut sep.tint_exponential(), c0, &c1);
-        self.colors.separations.insert(name.to_string(), r);
+        (self.colors.separations).push((name.to_string(), alternate.clone(), r));
         r
     }
 }

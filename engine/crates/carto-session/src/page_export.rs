@@ -232,8 +232,10 @@ impl Session {
             pdf::refuse_unsupported(&dl)?;
             pdf_layers = pdf::page_layers(page);
             pdf_profiles = carto_render::pdf::IccProfiles::of_lists([&dl], &self.assets);
-            // An overprinted sRGB colour is knocked out, never silently.
+            // A knocked-out overprint, and a spot ink shown with two
+            // alternates, are never silent (#868).
             warnings.extend(carto_render::pdf::overprint_warnings(&dl));
+            warnings.extend(carto_render::pdf::spot_alternate_warnings([&dl]));
         }
         self.last_warnings.replace(warnings);
         Ok(PageExportJob {

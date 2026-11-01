@@ -152,7 +152,7 @@ impl Session {
             pdf::refuse_unsupported(&dl).map_err(|e| on_page(n, &page.name, e))?;
             let layers = pdf::page_layers(page);
             let size_pt = output_size(page, options.include_bleed);
-            // An overprinted sRGB colour is knocked out, never silently (#868).
+            // A knocked-out overprint is never silent (#868).
             let overprints = carto_render::pdf::overprint_warnings(&dl);
             warnings.extend(
                 (dl.warnings.iter().chain(&overprints))
@@ -171,6 +171,10 @@ impl Session {
                 dl,
             });
         }
+        // Nor is a spot ink shown with two alternates, on any pages (#868).
+        warnings.extend(carto_render::pdf::spot_alternate_warnings(
+            pages.iter().map(|p| &p.dl),
+        ));
         self.last_warnings.replace(warnings.clone());
         let profiles =
             carto_render::pdf::IccProfiles::of_lists(pages.iter().map(|p| &p.dl), &self.assets);

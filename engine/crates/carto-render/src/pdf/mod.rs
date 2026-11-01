@@ -21,7 +21,10 @@
 //! What is drawn as the raster backend draws it (`raster::draw_group_with`):
 //! a group with an opacity below 1, a blend mode other than normal or a
 //! clip is isolated, so it is a form XObject with an isolated transparency
-//! group (`/I true`), placed under an ExtGState with its opacity (`/ca`,
+//! group (`/I true`; on a page with CMYK or spot paint a form whose groups
+//! all blend normally is `/I false`, which draws the same and lets an
+//! overprint inside it keep the inks under it, #868), placed under an
+//! ExtGState with its opacity (`/ca`,
 //! `/CA`) and blend mode (`/BM`); its transform and then its clip (`W n`)
 //! open the form. A PDF clip alone does not isolate, which is why a clipped
 //! group needs the form (`Group::clip`). Paths are `m`/`l`/`c` (a quadratic
@@ -50,8 +53,10 @@
 //! What it cannot encode yet is refused before anything is written, naming
 //! the slice that adds it ([`unsupported`]): gradients and patterns
 //! (#875); a spot ink under a gradient, a pattern or a blend mode other
-//! than normal is refused for good ([`spot_refusal`]); and a font whose licence forbids embedding, or whose
-//! glyphs are colour images (emoji), is refused naming the font
+//! than normal, or named as a PDF colorant (All, None or a process ink), is
+//! refused for good ([`spot_refusal`]); and a font whose licence forbids
+//! embedding, or whose glyphs are colour images (emoji), is refused naming
+//! the font
 //! ([`check`], [`FontRefusal`]; outlining a restricted font arrives with
 //! #862, and no slice plans colour glyphs yet).
 //!
@@ -77,7 +82,8 @@ mod ocg;
 mod text;
 
 pub use color::{
-    IccProfiles, SpotReason, SpotRefusal, has_tagged, overprint_warnings, spot_refusal,
+    IccProfiles, SpotReason, SpotRefusal, has_tagged, overprint_warnings, spot_alternate_warnings,
+    spot_refusal,
 };
 pub use ocg::{PdfFrame, PdfPageLayers, optional_content_names};
 pub use text::{FontRefusal, FontRefusalReason};
@@ -565,8 +571,7 @@ impl Writer {
         if g.clip.as_ref().is_some_and(Path::is_empty) {
             return;
         }
-        // The rule `raster::draw_group_with` draws a layer by.
-        if !(g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some()) {
+        if !is_form(g) {
             if g.is_transformed() {
                 content.save_state();
                 content.transform(g.transform);
@@ -610,8 +615,18 @@ impl Writer {
         if self.compress {
             xobject.filter(Filter::FlateDecode);
         }
+        // On a page with tagged paint a form whose groups all blend
+        // normally is non-isolated, so an overprint inside it keeps the
+        // inks under the form (#868): for normal blending the result is
+        // the same. A form with another blend mode stays isolated, and
+        // `overprint_warnings` says its overprint is knocked out.
+        let isolated = !self.colors.cmyk_groups || color::first_blend(g).is_some();
         group_space(
-            xobject.group().transparency().isolated(true).color_space(),
+            xobject
+                .group()
+                .transparency()
+                .isolated(isolated)
+                .color_space(),
             self.colors.cmyk_groups,
         );
         inner_res.write(xobject.resources());
@@ -699,6 +714,12 @@ impl Writer {
 /// The item's stroke when it draws a line ([`Stroke::is_drawn`]).
 fn drawn(item: &PathItem) -> Option<&Stroke> {
     item.stroke.as_ref().filter(|s| s.is_drawn())
+}
+
+/// Whether `g` is written as a form XObject (a transparency group): the
+/// rule `raster::draw_group_with` draws a layer by.
+fn is_form(g: &Group) -> bool {
+    g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some()
 }
 
 /// A transparency group's blending space: DeviceCMYK on a page with tagged
