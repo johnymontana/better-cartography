@@ -93,7 +93,11 @@ pub(crate) enum ArtAction {
     /// `ppi <x>×<y> sha256 <hex> source “<file>”[ profile “<name>”][ missing]`
     /// (#874); for a scale bar, what it measures on its frame now (#853):
     /// `scale bar 0–<n> <unit> at <l> mm, projected k=<k>|geodesic, <note>`
-    /// or `scale bar not drawn: <why>`.
+    /// or `scale bar not drawn: <why>`; for a legend, its entries (#856):
+    /// `legend <n> of <m> entries in <c> column(s)[, <k> do not fit]`, one
+    /// `entry <column>,<row> <fill|line|marker|ramp> “<label>” layer
+    /// “<layer>” rule <index>` line each, one `over …` line per entry that
+    /// does not fit and one `note …` line per diagnostic.
     /// With --layout, a text's layout instead (#851):
     /// `layout <frame> lines <drawn>/<total> glyphs <drawn>/<total>[ overset]`
     /// and one `line <n> “<text>”` per line drawn.
@@ -112,8 +116,8 @@ pub(crate) enum ArtAction {
         /// `units_per_point`, `scale_policy`, `center`, `scale_denominator`
         /// and `fit_extent`), an image's `ImageRecord` (its `ArtRecord` with
         /// `image`: `asset`, `sha256`, `px`, `crop_px`, `size_pt`,
-        /// `effective_ppi`, …), a scale bar's `ScaleBarRecord` (#853), another
-        /// kind's `ArtRecord`.
+        /// `effective_ppi`, …), a scale bar's `ScaleBarRecord` (#853), a
+        /// legend's `LegendRecord` (#856), another kind's `ArtRecord`.
         #[arg(long)]
         json: bool,
     },
@@ -126,8 +130,10 @@ pub(crate) enum ArtAction {
     /// --center, --scale, --clip, --crs, --project-crs and --fit-extent
     /// change a map frame's view in one more, and --frame, --units,
     /// --segments, --length, --style, --note/--no-note and, for a scale
-    /// bar, the font options change a scale bar in one more (#853); --lock
-    /// runs last.
+    /// bar, the font options change a scale bar in one more (#853), and
+    /// --policy, --columns, --max-height, --heading and, for a legend,
+    /// --frame, the font options, --align and --tracking change a legend in
+    /// one more (#856); --lock runs last.
     #[command(group(ArgGroup::new("visibility").args(["show", "hide"])))]
     #[command(group(ArgGroup::new("locking").args(["lock", "unlock"])))]
     Set {
@@ -190,6 +196,8 @@ pub(crate) enum ArtAction {
         text_frame: crate::art_text::FrameArgs,
         #[command(flatten)]
         bar: Box<crate::page_scale_bar::SetScaleBar>,
+        #[command(flatten)]
+        legend: Box<crate::page_legend::SetLegend>,
         #[arg(long)]
         show: bool,
         #[arg(long)]
@@ -376,6 +384,10 @@ pub(crate) enum ArtAddKind {
     /// A scale bar measuring a map frame on the same page (#853), and print
     /// its `art list` line and what it measures (`art get`'s second line).
     ScaleBar(crate::page_scale_bar::AddScaleBar),
+    /// A legend listing the style rules of a map frame on the same page,
+    /// each with a sample of its symbol (#856), and print its `art list`
+    /// line and its entries (`art get`'s lines).
+    Legend(crate::page_legend::AddLegend),
 }
 
 /// A paint, or `none` to remove one.
@@ -481,6 +493,7 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
             ..
         } => crate::art_image::geometry(*w, *h, asset, *px, *crop_px),
         ArtKind::ScaleBar { .. } => crate::page_scale_bar::geometry(&node.kind),
+        ArtKind::Legend { .. } => crate::page_legend::geometry(&node.kind),
     };
     let fill = node
         .appearance
@@ -751,6 +764,24 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 println!("{}", crate::page_scale_bar::measure_line(&added));
             }
         }
+        ArtAction::Add {
+            package,
+            kind: ArtAddKind::Legend(add),
+        } => {
+            let json = add.json;
+            let mut s = open_cli_session(&package)?;
+            let page = resolve_page(&s, &add.page)?;
+            let added = crate::page_legend::add(&mut s, &page, add)?;
+            save_cli_session(&mut s, &package, events)?;
+            if json {
+                println!("{}", serde_json::to_string(&added)?);
+            } else {
+                println!("added {}", art_line(&added.record));
+                for line in crate::page_legend::entry_lines(&added) {
+                    println!("{line}");
+                }
+            }
+        }
         ArtAction::Crop {
             package,
             art_id,
@@ -824,6 +855,18 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 }
                 return Ok(());
             }
+            if let ArtKind::Legend { .. } = r.node.kind {
+                let legend = s.legend_get(&art_id).context("reading the legend")?;
+                if json {
+                    println!("{}", serde_json::to_string(&legend)?);
+                } else {
+                    println!("{}", art_line(&r));
+                    for line in crate::page_legend::entry_lines(&legend) {
+                        println!("{line}");
+                    }
+                }
+                return Ok(());
+            }
             let path = match r.node.kind {
                 ArtKind::Path { .. } => Some(s.path_get(&art_id).context("reading the path")?),
                 ArtKind::Rect { .. }
@@ -832,6 +875,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::Image { .. }
                 | ArtKind::Group { .. }
                 | ArtKind::ScaleBar { .. }
+                | ArtKind::Legend { .. }
                 | ArtKind::Attribution { .. } => None,
             };
             let text = match r.node.kind {
@@ -842,6 +886,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::Image { .. }
                 | ArtKind::Group { .. }
                 | ArtKind::ScaleBar { .. }
+                | ArtKind::Legend { .. }
                 | ArtKind::Attribution { .. } => None,
             };
             match (json, path, text) {
@@ -899,15 +944,19 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             tracking,
             frame,
             text_frame,
-            bar,
+            mut bar,
+            legend,
             show,
             hide,
             lock,
             unlock,
         } => {
             let mut s = open_cli_session(&package)?;
-            // A scale bar's label font is its own step below (#853).
-            let is_bar = matches!(record(&s, &art_id)?.node.kind, ArtKind::ScaleBar { .. });
+            // A scale bar's label font is its own step below (#853), a
+            // legend's font, alignment, tracking and frame too (#856).
+            let kind = record(&s, &art_id)?.node.kind;
+            let is_bar = matches!(kind, ArtKind::ScaleBar { .. });
+            let is_legend = matches!(kind, ArtKind::Legend { .. });
             let font_patch = Some(FontPatch {
                 family: font,
                 size_pt: font_size,
@@ -915,10 +964,23 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 italic: (italic || upright).then_some(italic),
             })
             .filter(|f| !f.is_empty());
-            let (text_font, bar_font) = if is_bar {
-                (None, font_patch)
+            let (text_font, bar_font, legend_font) = if is_bar {
+                (None, font_patch, None)
+            } else if is_legend {
+                (None, None, font_patch)
             } else {
-                (font_patch, None)
+                (font_patch, None, None)
+            };
+            let (align, tracking, legend_shared) = if is_legend {
+                let shared = crate::page_legend::LegendShared {
+                    frame: bar.linked_frame.take(),
+                    font: legend_font,
+                    align,
+                    tracking_pt: tracking,
+                };
+                (None, None, Some(shared))
+            } else {
+                (align, tracking, None)
             };
             let mut changes = Vec::new();
             if unlock && s.set_art_locked(&art_id, false).context("unlocking")? {
@@ -983,6 +1045,11 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             }
             if crate::page_scale_bar::set(&mut s, &art_id, &bar, bar_font)? {
                 changes.push("scale bar changed");
+            }
+            // Another kind refuses a legend's own options in set_legend.
+            if crate::page_legend::set(&mut s, &art_id, &legend, legend_shared.unwrap_or_default())?
+            {
+                changes.push("legend changed");
             }
             if lock && s.set_art_locked(&art_id, true).context("locking")? {
                 changes.push("locked");

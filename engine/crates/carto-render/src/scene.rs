@@ -29,6 +29,8 @@
 
 mod export_assets;
 mod export_geometry;
+// Legend samples drawn by this module's symbol drawer (#856).
+pub(crate) mod legend_sample;
 
 use crate::export_admission::ExportSceneAdmission;
 use std::borrow::Cow;

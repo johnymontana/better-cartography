@@ -41,8 +41,8 @@
 //! ([`frame`], #844), the placed image `Image` ([`image`], #874), the
 //! frame-linked scale bar `ScaleBar` ([`furniture`], #853) and the
 //! attribution block `Attribution` ([`attribution`], #884) are the kinds so
-//! far, and `Group` (#855, [`group`]): child nodes placed in the group's own
-//! space. The enum is
+//! far, the frame-linked legend `Legend` ([`legend`], #856), and `Group`
+//! (#855, [`group`]): child nodes placed in the group's own space. The enum is
 //! internally tagged by `"type"` with no catch-all variant: a build that
 //! meets a kind it does not know fails to read the file and never rewrites
 //! it. Every artwork object also refuses fields it does not know, for the
@@ -77,6 +77,7 @@ pub mod furniture;
 pub mod group;
 pub mod hit;
 pub mod image;
+pub mod legend;
 pub mod mask;
 pub mod path;
 mod rect;
@@ -100,6 +101,7 @@ pub use frame_overrides::FrameLayerOverride;
 pub use furniture::{ScaleBarStyle, ScaleLabelFormat, ScaleUnits};
 pub use group::{ArtLocation, MAX_GROUP_DEPTH};
 pub use image::{MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE_PX};
+pub use legend::{LegendChange, LegendEntryId, LegendPolicy};
 pub use mask::MAX_CLIP_DEPTH;
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign, TextFrame, VAlign};
@@ -444,6 +446,25 @@ pub enum ArtKind {
         style: ScaleBarStyle,
         label_format: ScaleLabelFormat,
     },
+    /// A legend ([`legend`], #856) listing the style rules of the layers
+    /// the map frame `frame` on the same page shows, each with a sample of
+    /// its symbol: which entries (`entries_policy`), in how many `columns`,
+    /// each column at most `max_height_pt` tall, under an optional
+    /// `heading`, set in `text_style`. Its entries are derived from the
+    /// frame when drawn, never stored. Labels and heading are drawn in the
+    /// node's fill; no stroke.
+    Legend {
+        frame: ArtId,
+        #[serde(default)]
+        entries_policy: LegendPolicy,
+        #[serde(default = "legend::default_columns")]
+        columns: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_height_pt: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        heading: Option<String>,
+        text_style: AttributionTextStyle,
+    },
 }
 
 const fn furniture_segments() -> u8 {
@@ -561,6 +582,14 @@ pub enum ArtField {
     BarStyle,
     /// Whether a scale bar draws its note (#853).
     ShowNote,
+    /// Which entries a legend lists (#856).
+    EntriesPolicy,
+    /// A legend's columns (#856).
+    Columns,
+    /// The tallest a legend's column may be, in points (#856).
+    MaxHeightPt,
+    /// A legend's heading (#856).
+    Heading,
 }
 
 impl ArtField {
@@ -573,8 +602,9 @@ impl ArtField {
     /// `"separator"`, `"prefix"`, `"suffix"` or `"credits"`, or a scale
     /// bar's (#853) `"frame"` (its linked map frame: the same JSON key as a
     /// text's frame, since each kind owns one), `"units"`, `"segments"`,
-    /// `"length_hint_pt"`, `"style"` and `"label_format/show_note"`; a
-    /// font's own fields are the JSON pointer
+    /// `"length_hint_pt"`, `"style"` and `"label_format/show_note"`, a
+    /// legend's (#856) `"frame"`, `"entries_policy"`, `"columns"`,
+    /// `"max_height_pt"` and `"heading"`; a font's own fields are the JSON pointer
     /// below `font`: `"font/family"`, `"font/size_pt"`, `"font/weight"`, a
     /// text frame's below `frame`: `"frame/w"`, `"frame/h"`,
     /// `"frame/inset"`, `"frame/path"`, `"frame/offset"`; an appearance's
@@ -649,6 +679,10 @@ impl ArtField {
             ArtField::LengthHintPt => "length_hint_pt",
             ArtField::BarStyle => "style",
             ArtField::ShowNote => "label_format/show_note",
+            ArtField::EntriesPolicy => "entries_policy",
+            ArtField::Columns => "columns",
+            ArtField::MaxHeightPt => "max_height_pt",
+            ArtField::Heading => "heading",
         }
     }
 }
@@ -879,6 +913,9 @@ impl ArtNode {
         if let ArtKind::ScaleBar { .. } = self.kind {
             furniture::validate_transform(&self.transform).map_err(context)?;
         }
+        if let ArtKind::Legend { .. } = self.kind {
+            legend::validate_transform(&self.transform).map_err(context)?;
+        }
         // A clipping group's bounds are its clip's (#879); every child is
         // still bounded, so the reach is of everything in it.
         let reach = mask::content_bounds_through(self, &self.transform)
@@ -929,7 +966,9 @@ impl ArtNode {
                 None => group::bounds(children, t),
             },
             ArtKind::Attribution { anchor, .. } => transformed_box(t, attribution::bounds(*anchor)),
-            ArtKind::ScaleBar { .. } => transformed_box(t, self.kind.local_bounds()),
+            ArtKind::ScaleBar { .. } | ArtKind::Legend { .. } => {
+                transformed_box(t, self.kind.local_bounds())
+            }
         }
     }
 }
@@ -998,6 +1037,7 @@ impl ArtKind {
             ArtKind::Attribution { .. } => "attribution",
             ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale_bar",
+            ArtKind::Legend { .. } => "legend",
         }
     }
 
@@ -1012,6 +1052,7 @@ impl ArtKind {
             ArtKind::Attribution { .. } => "attribution",
             ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale bar",
+            ArtKind::Legend { .. } => "legend",
         }
     }
 
@@ -1066,6 +1107,13 @@ impl ArtKind {
                 label_format,
                 ..
             } => furniture::validate(*segments, *length_hint_pt, label_format),
+            ArtKind::Legend {
+                columns,
+                max_height_pt,
+                heading,
+                text_style,
+                ..
+            } => legend::validate(*columns, *max_height_pt, heading.as_deref(), text_style),
         }
     }
 
@@ -1096,6 +1144,7 @@ impl ArtKind {
                 ))
             }
             ArtKind::ScaleBar { .. } => furniture::check_appearance(appearance),
+            ArtKind::Legend { .. } => legend::check_appearance(appearance),
         }
     }
 
@@ -1116,6 +1165,7 @@ impl ArtKind {
                 label_format,
                 ..
             } => furniture::bounds(*length_hint_pt, label_format),
+            ArtKind::Legend { .. } => legend::bounds(),
         }
     }
 
@@ -1200,15 +1250,19 @@ impl ArtKind {
             // Its lengths take the linked frame's measurement, which needs
             // PROJ: `carto_render::page::scale_bar` draws it.
             ArtKind::ScaleBar { .. } => Vec::new(),
+            // Its entries take the project's layers and the shaper:
+            // `carto_render::page::legend` draws it.
+            ArtKind::Legend { .. } => Vec::new(),
         }
     }
 
-    /// The map frame this node is linked to: a scale bar's `frame` (#853);
-    /// `None` for a kind without a link. Frame-linked furniture (#865's
+    /// The map frame this node is linked to: a scale bar's `frame` (#853),
+    /// a legend's (#856); `None` for a kind without a link. Frame-linked furniture (#865's
     /// north arrow) answers here too, so links are found in one place.
     pub fn linked_frame(&self) -> Option<ArtId> {
         match self {
             ArtKind::ScaleBar { frame, .. } => Some(*frame),
+            ArtKind::Legend { frame, .. } => Some(*frame),
             ArtKind::Rect { .. }
             | ArtKind::Path { .. }
             | ArtKind::Text { .. }

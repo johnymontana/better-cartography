@@ -50,6 +50,11 @@
 //! frame it is linked to each time the page is compiled; one that cannot
 //! be measured is a warning and draws nothing.
 //!
+//! A legend (#856, [`legend`]) is one group too: its heading, and each
+//! entry's sample and label, listed from its linked map frame's layers and
+//! styles each time the page is compiled; entries that do not fit are a
+//! warning, never dropped silently.
+//!
 //! Area and path text (#851) are one group too, holding the one text item
 //! [`crate::art_text::text_item_on_page`] sets: an area text's visible
 //! lines, a path text along its path artwork.
@@ -66,6 +71,7 @@ use crate::SceneOptions;
 
 pub mod frame;
 pub mod image;
+pub mod legend;
 pub mod mask;
 pub mod scale_bar;
 
@@ -338,6 +344,15 @@ fn compile_kind(
         ArtKind::ScaleBar { .. } => {
             scale_bar::scale_bar_group(context.project, node, context.items, warnings)
         }
+        // A legend (#856) lists its linked map frame's rules, each with a
+        // sample drawn by the scene's symbol drawer.
+        ArtKind::Legend { .. } => legend::legend_group(
+            context.project,
+            node,
+            context.items,
+            &context.scene.assets,
+            warnings,
+        ),
         ArtKind::Rect { .. } | ArtKind::Path { .. } => node_group(node),
     })
 }

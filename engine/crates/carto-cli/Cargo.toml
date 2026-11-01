@@ -31,3 +31,5 @@ carto-terrain = { workspace = true }
 carto-testkit = { workspace = true, features = ["catalog"] }
 # A WMS GetMap answer in the imagery loopback test (#348); already in the lock.
 png = "0.18"
+# The legend's SVG groups in the legend test (#856); already in the lock.
+roxmltree = "0.20"

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
 use crate::art::{
-    ArtError, ArtField, ArtId, ArtKind, ArtNode, AttributionScope, FillRule, Guide,
+    ArtError, ArtField, ArtId, ArtKind, ArtNode, AttributionScope, FillRule, Guide, LegendChange,
     MAX_ITEMS_PER_PAGE, Page, PageId, Paint, ScaleBarStyle, ScaleUnits, Stroke, Subpath, TextAlign,
     TextFrame, validate_pages,
 };
@@ -206,6 +206,10 @@ pub struct ArtPatch {
     /// Whether a scale bar draws the note saying where it measures (#853).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_note: Option<bool>,
+    /// A legend's own fields (#856): its entries policy, columns, maximum
+    /// height, heading and typography. Its link is `linked_frame`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legend: Option<LegendChange>,
 }
 
 /// A change to a text's font; absent fields are left as they are.
@@ -359,9 +363,16 @@ impl ArtPatch {
         if self.crop_px.is_some() && !matches!(next.kind, ArtKind::Image { .. }) {
             return not_for(ArtField::CropPx);
         }
+        // A link (#853, #856), refused by every kind without one.
+        if self.linked_frame.is_some() && next.kind.linked_frame().is_none() {
+            return not_for(ArtField::LinkedFrame);
+        }
+        // A legend's fields (#856), refused by every other kind.
+        if self.legend.is_some() && !matches!(next.kind, ArtKind::Legend { .. }) {
+            return not_for(ArtField::EntriesPolicy);
+        }
         // A scale bar's fields (#853), refused by every other kind.
         let bar_field = [
-            (self.linked_frame.is_some(), ArtField::LinkedFrame),
             (self.units.is_some(), ArtField::Units),
             (self.segments.is_some(), ArtField::Segments),
             (self.length_hint_pt.is_some(), ArtField::LengthHintPt),
@@ -644,6 +655,27 @@ impl ArtPatch {
                 }
                 if let Some(new) = self.show_note {
                     label_format.show_note = new;
+                }
+            }
+            ArtKind::Legend { frame, .. } => {
+                for (given, field) in [
+                    (self.size_pt.is_some(), ArtField::SizePt),
+                    (self.corner_pt.is_some(), ArtField::CornerPt),
+                    (self.subpaths.is_some(), ArtField::Subpaths),
+                    (self.fill_rule.is_some(), ArtField::FillRule),
+                ] {
+                    if given {
+                        return not_for(field);
+                    }
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
+                }
+                if let Some(new) = self.linked_frame {
+                    *frame = new;
+                }
+                if let Some(change) = &self.legend {
+                    change.apply(&mut next.kind);
                 }
             }
         }
@@ -1279,6 +1311,7 @@ mod tests {
             bar_style: None,
             label_font: None,
             show_note: None,
+            legend: None,
         };
         let mut edit = SetArt::new(a, patch.clone());
         edit.apply(&mut p.clone()).unwrap();

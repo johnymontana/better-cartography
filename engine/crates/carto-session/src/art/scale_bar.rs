@@ -249,7 +249,9 @@ impl Session {
     /// another kind is refused at `/art_id`.
     pub fn scale_bar_get(&self, art_id: &str) -> Result<ScaleBarRecord, SessionError> {
         let record = self.art_get(art_id)?;
-        let Some(frame_id) = record.node.kind.linked_frame() else {
+        let (ArtKind::ScaleBar { .. }, Some(frame_id)) =
+            (&record.node.kind, record.node.kind.linked_frame())
+        else {
             return Err(problem(
                 "/art_id",
                 "type",

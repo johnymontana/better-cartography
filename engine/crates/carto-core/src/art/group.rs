@@ -166,6 +166,13 @@ pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), 
                     ..e
                 })?
             }
+            // A legend stays rigid in a group too (#856).
+            ArtKind::Legend { .. } => {
+                super::legend::validate_transform(&world).map_err(|e| ArtError {
+                    message: format!("legend “{}” inside the group: {}", child.name, e.message),
+                    ..e
+                })?
+            }
             ArtKind::Group { children, .. } => check_nested(children, &world)?,
             ArtKind::Rect { .. }
             | ArtKind::Path { .. }

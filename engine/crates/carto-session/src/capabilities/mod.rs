@@ -78,6 +78,7 @@ mod page;
 mod page_attribution;
 mod page_export;
 mod page_furniture;
+mod page_legend;
 mod proposal;
 mod recipe;
 mod refresh;
@@ -588,6 +589,7 @@ pub fn manifest() -> &'static [Capability] {
             page_attribution::ROWS,
             art_image::ROWS,
             page_furniture::ROWS,
+            page_legend::ROWS,
             art_boolean::ROWS,
         ]
         .concat();

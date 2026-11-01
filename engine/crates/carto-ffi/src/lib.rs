@@ -3643,3 +3643,6 @@ mod page_attribution;
 
 // Frame-linked scale bars on pages, as JSON text (#853).
 mod page_scale_bar;
+
+// Dynamic legends on pages, as JSON text (#856).
+mod page_legend;

@@ -76,6 +76,9 @@ mod page_export;
 mod page_furniture;
 #[cfg(test)]
 mod page_furniture_tests;
+mod page_legend;
+#[cfg(test)]
+mod page_legend_tests;
 mod policy;
 mod proposal;
 mod recipe;
@@ -137,4 +140,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page_attribution::HANDLERS,
     art_image::HANDLERS,
     page_furniture::HANDLERS,
+    page_legend::HANDLERS,
 ];
