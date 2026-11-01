@@ -212,8 +212,9 @@ impl Session {
                 "/key",
                 "range",
                 format!(
-                    "feature “{key}” has no override held back in scope {}; \
-                     feature.override_conflict.list lists them",
+                    "feature “{key}” has no override held back in scope {}; the layer's \
+                     held-back overrides are listed by feature.override_conflict.list \
+                     (`carto feature override conflicts`)",
                     scope.name()
                 ),
             ));
