@@ -110,8 +110,10 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
 final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     /// Scroll deltas in points (natural direction already applied).
     var onPan: ((CGFloat, CGFloat) -> Void)?
-    /// Magnification delta and the anchor in points from the top left.
-    var onMagnify: ((CGFloat, CGPoint) -> Void)?
+    /// Magnification delta, the anchor in points from the top left and the
+    /// gesture's phase (#852: a pinch in contents mode is one step when it
+    /// ends).
+    var onMagnify: ((CGFloat, CGPoint, NSEvent.Phase) -> Void)?
     /// A press, a drag and a release; the flag is Shift.
     var onMouseDown: ((CGPoint, Bool) -> Void)?
     /// A double-click; `true` when it isolated a group (#855) or entered
@@ -135,7 +137,8 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     /// V or P with no modifier: choose a tool (#858); `false` when the key
     /// chose none.
     var onTool: ((LayoutTool) -> Bool)?
-    /// Return: finish the pen's path (#858); `false` when there was none.
+    /// Return: finish the pen's path (#858), else edit the selected map
+    /// frame's contents (#852); `false` when it did neither.
     var onReturn: (() -> Bool)?
     /// The crosshair over the canvas while the pen is chosen (#858).
     var crosshair = false {
@@ -194,8 +197,10 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     }
 
     override func magnify(with event: NSEvent) {
-        guard event.magnification != 0 else { return }
-        onMagnify?(event.magnification, viewPoint(event))
+        // A pinch's begin and end carry its phase even without a change.
+        let edges: NSEvent.Phase = [.began, .ended, .cancelled]
+        guard event.magnification != 0 || !event.phase.isDisjoint(with: edges) else { return }
+        onMagnify?(event.magnification, viewPoint(event), event.phase)
     }
 
     // MARK: Selection (#849)
@@ -305,7 +310,10 @@ struct LayoutPageArtworkView: NSViewRepresentable {
         view.delegate = renderer
         renderer.requestDisplay = { [weak view] in view?.needsDisplay = true }
         view.onPan = { [weak model] dx, dy in model?.pan(dx: Double(dx), dy: Double(dy)) }
-        view.onMagnify = { [weak model] delta, point in model?.magnify(by: Double(delta), at: point) }
+        // #852: over a frame in contents mode a pinch zooms its map.
+        view.onMagnify = { [weak model] delta, point, phase in
+            model?.canvasMagnify(by: Double(delta), at: point, phase: phase)
+        }
         // The chosen tool's gesture: the pen's (#858) or a selection's (#849).
         view.onMouseDown = { [weak model] point, shift in model?.canvasMouseDown(at: point, shift: shift) }
         view.onDoubleClick = { [weak model] point in model?.canvasDoubleClick(at: point) ?? false }
@@ -313,10 +321,11 @@ struct LayoutPageArtworkView: NSViewRepresentable {
         view.onMouseUp = { [weak model] in model?.canvasMouseUp() }
         view.onMouseMoved = { [weak model] point, shift in model?.penMoved(to: point, shift: shift) }
         view.onTool = { [weak model] tool in model?.chooseTool(tool) ?? false }
-        view.onReturn = { [weak model] in model?.finishPen() ?? false }
+        view.onReturn = { [weak model] in model?.canvasReturn() ?? false }
         // #874: drop images to place them.
         view.onDropFiles = { [weak model] urls, point in model?.dropImages(urls, atView: point) ?? false }
-        view.onNudge = { [weak model] dx, dy in model?.nudge(dx: dx, dy: dy) ?? false }
+        // In contents mode (#852) an arrow pans the map, never the frame.
+        view.onNudge = { [weak model] dx, dy in model?.canvasNudge(dx: dx, dy: dy) ?? false }
         view.onDelete = { [weak model] in model?.canvasDelete() ?? false }
         view.onSelectAll = { [weak model] in model?.selectAll() }
         view.onCancel = { [weak model] in model?.canvasEscape() ?? false }

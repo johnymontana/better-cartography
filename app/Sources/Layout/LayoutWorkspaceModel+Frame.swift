@@ -141,12 +141,16 @@ struct LayoutFrameRecord: Decodable, Equatable, Sendable {
     let crs: String
     /// `[min_x, min_y, max_x, max_y]` in `crs` of the map the box shows.
     let extent: [Double]
+    /// CRS units one point of the box spans (ADR 0015's m), as resolved;
+    /// `nil` from an engine that does not report it (#852 pans by it).
+    let unitsPerPoint: Double?
 
     var x: Double { transform.count == 6 ? transform[4] : 0 }
     var y: Double { transform.count == 6 ? transform[5] : 0 }
 
     private enum CodingKeys: String, CodingKey {
         case node, crs, extent, center, scaleDenominator = "scale_denominator", scalePolicy = "scale_policy"
+        case unitsPerPoint = "units_per_point"
     }
     private enum NodeKeys: String, CodingKey { case id, name, locked, transform, kind }
     private enum KindKeys: String, CodingKey { case w, h, view, clip }
@@ -176,6 +180,7 @@ struct LayoutFrameRecord: Decodable, Equatable, Sendable {
         rotationDeg = try view.decodeIfPresent(Double.self, forKey: .rotationDeg) ?? 0
         crs = try record.decode(String.self, forKey: .crs)
         extent = try record.decode([Double].self, forKey: .extent)
+        unitsPerPoint = try record.decodeIfPresent(Double.self, forKey: .unitsPerPoint)
     }
 
     /// "Fixed scale" or "Fit to extent", as board 19's picker names them.
