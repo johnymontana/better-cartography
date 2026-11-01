@@ -91,6 +91,8 @@ use std::path::{Path, PathBuf};
 pub mod catalog;
 pub mod golden;
 pub mod m5;
+#[cfg(feature = "pdfx")]
+pub mod pdfx;
 #[cfg(feature = "sql-probe")]
 pub mod sql_probe;
 pub mod svg;
