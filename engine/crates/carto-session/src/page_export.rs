@@ -540,3 +540,5 @@ mod tests;
 
 pub use pages::{ExportedPage, PagesExport, PagesExportJob, PagesExportOptions};
 pub use terrain::PAGE_TERRAIN_DPI;
+
+mod page_range;

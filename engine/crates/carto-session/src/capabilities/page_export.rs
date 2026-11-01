@@ -72,12 +72,17 @@ pub(super) const ROWS: &[Capability] = &[
             "a_page_with_text_exports_to_pdf_with_selectable_text_in_embedded_subset_fonts",
             "a_page_with_a_raster_layer_exports_to_pdf_with_its_image_and_layers",
             "a_font_that_forbids_embedding_refuses_pdf_naming_it",
+            "page_ranges_resolve_numbers_ids_reversed_ranges_all_and_en_dash",
         ],
         bindings: Bindings {
-            session: &["Session.prepare_page_export", "Session.export_page"],
+            session: &[
+                "Session.prepare_page_export",
+                "Session.export_page",
+                "Session.resolve_page",
+            ],
             ffi: &["Engine.prepare_page_export", "PageExportJob.run"],
             cli: &["page export"],
-            native: &[],
+            native: &["PageExportRunner"],
         },
     },
     Capability {
@@ -123,12 +128,28 @@ pub(super) const ROWS: &[Capability] = &[
             "pages_export_one_pdf_with_each_page_its_size_and_frame_layers",
             "the_two_page_fixture_exports_one_pdf_with_its_layers_and_terrain",
             "a_refused_page_names_itself_and_cancel_leaves_no_file",
+            "page_ranges_resolve_numbers_ids_reversed_ranges_all_and_en_dash",
+            "page_ranges_refuse_out_of_range_empty_items_and_pass_duplicates_to_prepare",
+            "pages_export_runs_off_the_engine_and_cancel_keeps_an_existing_pdf_byte_identical",
+            "a_held_pages_export_is_cancelled_through_its_listener",
         ],
         bindings: Bindings {
-            session: &["Session.prepare_pages_export", "Session.export_pages"],
-            ffi: &[],
+            session: &[
+                "Session.prepare_pages_export",
+                "Session.export_pages",
+                "Session.resolve_page_range",
+            ],
+            ffi: &[
+                "Engine.prepare_pages_export",
+                "PagesExportJob.run",
+                "Engine.resolve_page_range",
+            ],
             cli: &["page export"],
-            native: &[],
+            native: &[
+                "MapWindowController.exportPages",
+                "PageExportSheet",
+                "PageExportRunner",
+            ],
         },
     },
 ];
