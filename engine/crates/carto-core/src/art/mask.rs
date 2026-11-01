@@ -24,11 +24,42 @@
 //! The command that sets and clears a clip is
 //! `carto_core::command::SetGroupClip`; `carto_render::page::mask`
 //! compiles a clipping group to the display list's `Group::clip`.
+//!
+//! # Masked groups (#882)
+//!
+//! A group whose `mask` ([`GroupMask`]) names one of its children draws its
+//! other children through that child's luminance (white keeps, black
+//! hides; Illustrator's opacity mask) or alpha, inverted on request:
+//!
+//! - The mask child is any kind but a map frame or a scale bar (#853),
+//!   which draw from the project's layers or a frame's scale, directly in
+//!   the group: a
+//!   text (an inverted text mask knocks the letters out), a path or
+//!   rectangle with any paint, or a group (a masked group in it masks with
+//!   its own mask: masks nest).
+//! - It is not drawn while it masks, hidden or not, and keeps its place,
+//!   transform and appearance, so releasing the mask draws it again as it
+//!   was. It stays editable, and cannot leave the group, or be its clip,
+//!   until the mask is released ([`Project::check_not_clipping`]).
+//! - A mask clips (Illustrator's “Clip”, the default): what it does not
+//!   cover is hidden, or kept when it is inverted. A luminance mask that
+//!   does not clip is drawn over white, so what it does not cover is kept
+//!   (hidden when inverted); an alpha mask always clips, since over an
+//!   opaque backdrop it would keep everything.
+//! - Clip and mask levels share [`MAX_CLIP_DEPTH`]: each is a layer.
+//! - A masked group's bounds are its children's, the mask child's
+//!   included, and it is hit wherever a drawn child is: the mask fades
+//!   what it draws, not where it can be picked.
+//!
+//! [`SetGroupMask`](crate::command::SetGroupMask) sets, changes and clears
+//! a mask; the page compiler puts it on the display list's `Group::mask`.
 
 use super::transform::{Affine, compose};
 use super::{ArtError, ArtField, ArtId, ArtKind, ArtNode, FillRule, apply_transform, path, rect};
+pub use crate::display_list::MaskKind;
 use crate::display_list::{self, PathCmd};
 use crate::project::Project;
+use serde::{Deserialize, Serialize};
 
 /// The deepest clipping groups nest: 16 clipping groups inside one another.
 pub const MAX_CLIP_DEPTH: usize = 16;
@@ -53,12 +84,19 @@ pub fn can_clip(node: &ArtNode) -> bool {
     matches!(node.kind, ArtKind::Rect { .. } | ArtKind::Path { .. })
 }
 
-/// How deep clipping groups nest in `node`: 0 when there is none, one more
-/// than its children's deepest for a clipping group.
+/// How deep clipping and masked groups nest in `node`: 0 when there is
+/// none; for a group, its children's deepest plus one for its clip and one
+/// for its mask (#882), since each is a layer the renderers draw.
 pub fn clip_depth(node: &ArtNode) -> usize {
     match &node.kind {
-        ArtKind::Group { children, clip } => {
-            usize::from(clip.is_some()) + children.iter().map(clip_depth).max().unwrap_or(0)
+        ArtKind::Group {
+            children,
+            clip,
+            mask,
+        } => {
+            usize::from(clip.is_some())
+                + usize::from(mask.is_some())
+                + children.iter().map(clip_depth).max().unwrap_or(0)
         }
         _ => 0,
     }
@@ -90,7 +128,8 @@ pub(super) fn validate(children: &[ArtNode], clip: Option<ArtId>) -> Result<(), 
     let depth = 1 + children.iter().map(clip_depth).max().unwrap_or(0);
     if depth > MAX_CLIP_DEPTH {
         return fail(format!(
-            "clipping groups nest {depth} deep; at most {MAX_CLIP_DEPTH} may be inside one another"
+            "clipping and masked groups nest {depth} deep; at most {MAX_CLIP_DEPTH} may be \
+             inside one another"
         ));
     }
     Ok(())
@@ -179,7 +218,171 @@ pub(super) fn content_bounds_through(node: &ArtNode, t: &Affine) -> [f64; 4] {
     }
 }
 
+/// A group's soft mask (#882): the child `by` (directly in the group, not
+/// a map frame) whose `kind` of value, inverted when `invert` is set,
+/// modulates the group's other children. `by` is not drawn while it masks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GroupMask {
+    /// The id of the child that masks.
+    pub by: ArtId,
+    /// Its luminance (the default) or its alpha.
+    #[serde(default)]
+    pub kind: MaskKind,
+    /// Take `1 − value`: hide what it covers.
+    #[serde(default)]
+    pub invert: bool,
+    /// Clip to the mask (the default, Illustrator's “Clip”): what it does
+    /// not cover is hidden. Unset, a luminance mask is drawn over white,
+    /// so what it does not cover is kept. Written only when unset, so a
+    /// clipping mask's JSON has no `clip` key.
+    #[serde(
+        default = "super::clip_by_default",
+        skip_serializing_if = "is_clipping"
+    )]
+    #[schemars(extend("default" = true))]
+    pub clip: bool,
+}
+
+fn is_clipping(clip: &bool) -> bool {
+    *clip
+}
+
+impl GroupMask {
+    /// A clipping mask by `by` of `kind`, inverted when `invert`.
+    pub fn new(by: ArtId, kind: MaskKind, invert: bool) -> Self {
+        GroupMask {
+            by,
+            kind,
+            invert,
+            clip: true,
+        }
+    }
+}
+
+/// The mask of `node` (a group); `None` for another kind or a group
+/// without one.
+pub fn mask_of(node: &ArtNode) -> Option<&GroupMask> {
+    match &node.kind {
+        ArtKind::Group { mask, .. } => mask.as_ref(),
+        _ => None,
+    }
+}
+
+/// The child of a group's `children` its `mask` names, when it is there.
+pub fn mask_child<'a>(children: &'a [ArtNode], mask: Option<&GroupMask>) -> Option<&'a ArtNode> {
+    let by = mask?.by;
+    children.iter().find(|c| c.id == by)
+}
+
+/// Whether `node` can mask a group: anything but a map frame, a scale bar
+/// (#853) or a group holding one, which draw from the project's layers
+/// and a scene or from a linked frame's scale, not as a mask's pixels.
+pub fn can_mask(node: &ArtNode) -> bool {
+    let mut furniture = false;
+    super::group::walk(node, &mut |n| {
+        furniture |= matches!(n.kind, ArtKind::Frame { .. } | ArtKind::ScaleBar { .. })
+    });
+    !furniture
+}
+
+/// Whether `child` of a group clipped by `clip` and masked by `mask` draws
+/// with the group's content: visible, and neither its clip nor its mask.
+pub fn draws_in_group(child: &ArtNode, clip: Option<ArtId>, mask: Option<&GroupMask>) -> bool {
+    child.visible && Some(child.id) != clip && Some(child.id) != mask.map(|m| m.by)
+}
+
+/// A group's mask checked (#882): it names a child directly in `children`
+/// that is not a map frame and not the group's `clip`, and clipping and
+/// masked groups nest at most [`MAX_CLIP_DEPTH`] deep. A `by` naming the
+/// group itself, an ancestor or anything outside it is not directly in it,
+/// so a mask can never contain the group it masks. Reported as
+/// [`ArtField::Mask`].
+pub(super) fn validate_mask(
+    children: &[ArtNode],
+    clip: Option<ArtId>,
+    mask: Option<&GroupMask>,
+) -> Result<(), ArtError> {
+    let fail = |message: String| Err(ArtError::new(ArtField::Mask, message));
+    let Some(m) = mask else {
+        return Ok(());
+    };
+    match mask_child(children, mask) {
+        None => {
+            return fail(format!(
+                "the group is masked by artwork {}, which is not directly in it",
+                m.by
+            ));
+        }
+        Some(by) if !can_mask(by) => {
+            return fail(format!(
+                "the group is masked by “{}”, a {} that is or holds a map frame or a scale \
+                 bar; a map frame cannot mask, nor a scale bar",
+                by.name,
+                by.kind.noun()
+            ));
+        }
+        Some(by) if clip == Some(by.id) => {
+            return fail(format!(
+                "“{}” clips the group; one item cannot both clip and mask it",
+                by.name
+            ));
+        }
+        Some(_) if m.kind == MaskKind::Alpha && !m.clip => {
+            return fail(
+                "an alpha mask always clips: over an opaque backdrop it would keep everything"
+                    .to_string(),
+            );
+        }
+        Some(_) => {}
+    }
+    let depth =
+        usize::from(clip.is_some()) + 1 + children.iter().map(clip_depth).max().unwrap_or(0);
+    if depth > MAX_CLIP_DEPTH {
+        return fail(format!(
+            "clipping and masked groups nest {depth} deep; at most {MAX_CLIP_DEPTH} may be \
+             inside one another"
+        ));
+    }
+    Ok(())
+}
+
+/// The display-list mask of a group whose children are `children` and
+/// whose mask is `mask`: the mask child drawn in the group's space, under
+/// its own transform, as it would draw unmasked; `None` for a group without
+/// a mask. A mask child that draws nothing masks everything away (or, when
+/// inverted, nothing). Call it on a node that passed
+/// [`ArtNode::validate`].
+pub fn mask_items(children: &[ArtNode], mask: Option<&GroupMask>) -> Option<display_list::Mask> {
+    let m = mask?;
+    let by = mask_child(children, mask)?;
+    let drawn = by.kind.to_items(&by.appearance);
+    let items = if drawn.is_empty() {
+        Vec::new()
+    } else {
+        vec![display_list::Item::Group(display_list::Group {
+            name: Some(by.name.clone()),
+            transform: by.transform.map(|v| v as f32),
+            items: drawn,
+            ..display_list::Group::default()
+        })]
+    };
+    Some(display_list::Mask {
+        kind: m.kind,
+        invert: m.invert,
+        clip: m.clip,
+        items,
+    })
+}
+
 impl Project {
+    /// The group artwork `id` masks (#882), when it is the mask child of the
+    /// group it is directly in.
+    pub fn masked_group(&self, id: ArtId) -> Option<&ArtNode> {
+        let chain = self.art_chain(id)?;
+        let parent = chain.len().checked_sub(2).map(|i| chain[i])?;
+        (mask_of(parent).map(|m| m.by) == Some(id)).then_some(parent)
+    }
+
     /// The group artwork `id` clips (#879), when it is the clip child of
     /// the group it is directly in.
     pub fn clipping_group(&self, id: ArtId) -> Option<&ArtNode> {
@@ -188,17 +391,26 @@ impl Project {
         (clip_of(parent) == Some(id)).then_some(parent)
     }
 
-    /// Refuse taking artwork `id` out of the group it clips (#879): its
-    /// removal, or a move out of the group, would leave the group's clip
-    /// naming nothing. The message names the group.
+    /// Refuse taking artwork `id` out of the group it clips (#879) or masks
+    /// (#882): its removal, or a move out of the group, would leave the
+    /// group's clip or mask naming nothing. The message names the group.
     pub fn check_not_clipping(&self, id: ArtId) -> Result<(), String> {
-        match (self.art(id), self.clipping_group(id)) {
-            (Some(node), Some(group)) => Err(format!(
+        let Some(node) = self.art(id) else {
+            return Ok(());
+        };
+        if let Some(group) = self.clipping_group(id) {
+            return Err(format!(
                 "“{}” is the clipping path of “{}”; release the clip first",
                 node.name, group.name
-            )),
-            _ => Ok(()),
+            ));
         }
+        if let Some(group) = self.masked_group(id) {
+            return Err(format!(
+                "“{}” is the mask of “{}”; release the mask first",
+                node.name, group.name
+            ));
+        }
+        Ok(())
     }
 }
 

@@ -198,7 +198,7 @@ pub(crate) fn shaped_bounds_in(node: &ArtNode, parent: &[f64; 6], items: &[ArtNo
                 .unwrap_or_else(|| node.bounds_through(&t))
         }
         // A clipping group's bounds are its clip's (#879).
-        ArtKind::Group { children, clip } if clip.is_some() => {
+        ArtKind::Group { children, clip, .. } if clip.is_some() => {
             match carto_core::art::mask::clip_child(children, *clip) {
                 Some(by) => shaped_bounds_in(by, &t, items),
                 None => node.bounds_through(&t),

@@ -3649,5 +3649,8 @@ mod page_attribution;
 
 // Frame-linked scale bars on pages, as JSON text (#853).
 mod page_scale_bar;
+
+// Opacity and luminance masks of page artwork, as JSON text (#882).
+mod art_mask;
 // Frame-linked north arrows on pages, as JSON text (#865).
 mod page_north_arrow;
