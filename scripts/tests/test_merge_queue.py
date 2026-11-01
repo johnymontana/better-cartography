@@ -25,7 +25,7 @@ def jobs(app="success"):
 
 
 class MergeQueueTests(unittest.TestCase):
-    def queue(self, runs, selected=None, app_needed=False, older=None, env=None):
+    def queue(self, runs, selected=None, app_needed=False, older=None, env=None, branch=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / ".git").mkdir()
@@ -44,7 +44,7 @@ class MergeQueueTests(unittest.TestCase):
             git = binary / "git"
             git.write_text("#!/usr/bin/env python3\nimport os\nprint(os.environ['QUEUE_TEST_ROOT'] + '/.git')\n")
             git.chmod(0o755)
-            fixture = {"runs": runs, "selected": selected, "older": older}
+            fixture = {"runs": runs, "selected": selected, "older": older, "branch": branch}
             (root / "fixture.json").write_text(json.dumps(fixture))
             gh = binary / "gh"
             gh.write_text('''#!/usr/bin/env python3
@@ -61,10 +61,10 @@ if args[:2] == ["pr", "list"]:
 elif args[:2] == ["pr", "view"]:
     if args[2] == "700":
         labels = [{"name": n} for n in (older.get("labels") or ["approved"])]
-        print(json.dumps({"number":700,"isDraft":False,"mergeable":"MERGEABLE",
+        print(json.dumps({"number":700,"isDraft":False,"mergeable":"MERGEABLE","headRefName":"issue-700-slice",
             "headRefOid":"b"*40,"labels":labels,"files":[{"path":"engine/src/lib.rs"}]}))
     else:
-        print(json.dumps({"number":756,"isDraft":False,"mergeable":"MERGEABLE",
+        print(json.dumps({"number":756,"isDraft":False,"mergeable":"MERGEABLE","headRefName":fixture.get("branch") or "issue-756-slice",
             "headRefOid":"a"*40,"labels":[{"name":"approved"}],"files":[{"path":"engine/src/lib.rs"}]}))
 elif args[:2] == ["run", "list"]:
     if "--branch" in args:
@@ -94,6 +94,14 @@ else:
             calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return calls
+
+    def test_a_tooling_pull_request_is_not_held_behind_slices(self):
+        green = run_record(1); green["jobs"] = jobs()
+        pending = run_record(2, conclusion=None, status="in_progress", head="b" * 40)
+        pending["jobs"] = [{"name": "Engine (Rust)", "status": "in_progress", "conclusion": None,
+                            "url": "https://example.invalid/jobs/9"}]
+        calls = self.queue([green], selected=green, older={"runs": [pending], "selected": pending}, branch="merge-queue-tweak")
+        self.assertTrue(any(call[:3] == ["pr", "merge", "756"] for call in calls), calls)
 
     def test_green_pull_request_waits_for_an_older_ci_failed_one_within_its_repair_window(self):
         green = run_record(1); green["jobs"] = jobs()

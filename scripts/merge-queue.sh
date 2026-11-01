@@ -61,7 +61,7 @@ done
 hold=
 for pr in $prs; do
   view=$(gh pr view "$pr" --repo "$REPO" \
-    --json number,isDraft,mergeable,headRefOid,labels,files,title)
+    --json number,isDraft,mergeable,headRefOid,headRefName,labels,files,title)
   if [ "$(jq -r .isDraft <<<"$view")" = true ]; then say "#$pr: draft; skipped"; continue; fi
   if jq -e '.labels[] | select(.name == "ci-failed")' <<<"$view" >/dev/null; then
     stamp=$HELD/$pr
@@ -137,7 +137,11 @@ for pr in $prs; do
     why="CI passed on $head ($(echo "$passed" | paste -sd, -))"
   fi
 
-  if [ -n "$hold" ]; then say "#$pr: green, but waits for the older #$hold (CI result not in yet, or being repaired); next pass"; continue; fi
+  # Only slices (issue-* branches) conflict with each other on the registration files; a
+  # tooling or documentation pull request merges when green without waiting behind them.
+  if [ -n "$hold" ] && [[ $(jq -r .headRefName <<<"$view") == issue-* ]]; then
+    say "#$pr: green, but waits for the older #$hold (CI result not in yet, or being repaired); next pass"; continue
+  fi
   say "#$pr: merging ($why)"
   branch=$(gh pr view "$pr" --repo "$REPO" --json headRefName --jq .headRefName)
   if act gh pr merge "$pr" --repo "$REPO" --merge --delete-branch --match-head-commit "$head"; then
