@@ -11848,6 +11848,7 @@ pub use acquisition::{
     RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
     RefreshSchema, RefreshSnapshot,
 };
+pub use acquisition::{RefreshFeatureOverride, RefreshFeatureOverrides};
 
 // #318: replace or relink a terrain layer's DEM, list the conflicts, and
 // prepare remote terrain offline.
@@ -11915,6 +11916,13 @@ pub use feature_override::{
     FeatureOverrideEdit, FeatureOverrideEntry, FeatureOverrideField, FeatureOverrideFields,
     FeatureOverrideList, FeatureOverrideOrigin, FeatureOverridePatch, FeatureOverrideReport,
     FeatureOverrideValue,
+};
+// Feature overrides a refresh held back: list, keep, relink, reset (#883).
+mod feature_override_conflict;
+pub use carto_core::feature_override::{FeatureOverrideConflict, FeatureOverrideConflictReason};
+pub use feature_override_conflict::{
+    FeatureOverrideConflictEntry, FeatureOverrideConflictList, FeatureOverrideResolution,
+    FeatureOverrideResolveEdit,
 };
 // Tagged colour and document swatches (#854).
 mod color;

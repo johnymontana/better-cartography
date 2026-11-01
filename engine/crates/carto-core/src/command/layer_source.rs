@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::{ChangeFacet, ChangeSet, Command, CommandError, SetLayerProvenance};
+use crate::feature_override::FeatureOverrides;
 use crate::project::{LabelOverride, LayerId, LayerKind, VectorSource};
 use crate::{LayerSource, Project};
 
@@ -21,11 +22,20 @@ use crate::{LayerSource, Project};
 /// layer whose record is no longer `old`, the record the caller read when it
 /// prepared the change, so a stale refresh cannot overwrite a newer record
 /// (a Prepare Offline that ran after the preview, say).
+///
+/// With [`with_feature_overrides`](Self::with_feature_overrides) (#883) it
+/// also replaces the layer's feature overrides, those the refresh carried
+/// across and those it held back as conflicts, in the same step.
 #[derive(Debug)]
 pub struct SetLayerSource {
     pub id: LayerId,
     pub table: String,
     pub label_overrides: BTreeMap<i64, LabelOverride>,
+    /// The layer's feature overrides after the step; `None` leaves them.
+    pub feature_overrides: Option<FeatureOverrides>,
+    /// What applying changed of the feature overrides: (any, frames).
+    /// Kept after revert, so undo and redo report the same set.
+    overrides_changed: (bool, bool),
     /// The record half: `old` to `new`, guarded on `old`.
     provenance: SetLayerProvenance,
     /// What `apply` replaced, once applied.
@@ -38,6 +48,7 @@ pub struct SetLayerSource {
 struct Previous {
     table: String,
     label_overrides: BTreeMap<i64, LabelOverride>,
+    feature_overrides: Option<FeatureOverrides>,
 }
 
 impl SetLayerSource {
@@ -54,6 +65,8 @@ impl SetLayerSource {
             id,
             table: table.into(),
             label_overrides,
+            feature_overrides: None,
+            overrides_changed: (false, false),
             provenance: SetLayerProvenance {
                 layer: id,
                 old,
@@ -62,6 +75,12 @@ impl SetLayerSource {
             previous: None,
             name: None,
         }
+    }
+
+    /// Replace the layer's feature overrides with `overrides` as well.
+    pub fn with_feature_overrides(mut self, overrides: FeatureOverrides) -> Self {
+        self.feature_overrides = Some(overrides);
+        self
     }
 
     /// The source record this command writes.
@@ -91,25 +110,48 @@ impl SetLayerSource {
         }
     }
 
-    /// Put `next` on layer `id`, returning what it had and its name.
+    /// Put `next` on layer `id`, returning what it had and its name. Its
+    /// feature overrides are swapped only when `next` has some.
     fn swap(
         project: &mut Project,
         id: LayerId,
         next: Previous,
     ) -> Result<(Previous, String), CommandError> {
         let (table, label_overrides, name) = Self::table_of(project, id)?;
+        let table = std::mem::replace(table, next.table);
+        let label_overrides = std::mem::replace(label_overrides, next.label_overrides);
+        let feature_overrides = match next.feature_overrides {
+            Some(overrides) => {
+                let layer = project
+                    .layer_mut(id)
+                    .ok_or(CommandError::LayerNotFound(id))?;
+                Some(std::mem::replace(&mut layer.feature_overrides, overrides))
+            }
+            None => None,
+        };
         let previous = Previous {
-            table: std::mem::replace(table, next.table),
-            label_overrides: std::mem::replace(label_overrides, next.label_overrides),
+            table,
+            label_overrides,
+            feature_overrides,
         };
         Ok((previous, name))
     }
 }
 
 impl Command for SetLayerSource {
+    /// The layer's data and labels; its style too when its feature
+    /// overrides changed, and the pages when a frame's did, as
+    /// [`SetFeatureOverride`](super::SetFeatureOverride) reports them.
     fn changes(&self) -> ChangeSet {
         let mut set = ChangeSet::layer(self.id, ChangeFacet::Data);
         set.add_layer(self.id, ChangeFacet::Labels);
+        let (overrides, frames) = self.overrides_changed;
+        if overrides {
+            set.add_layer(self.id, ChangeFacet::Style);
+        }
+        if frames {
+            set.document.insert(ChangeFacet::Page);
+        }
         set
     }
 
@@ -125,15 +167,26 @@ impl Command for SetLayerSource {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
-        // Refuse a layer without a table before the record changes, so any
-        // refusal leaves the layer as it was.
+        // Refuse a layer without a table, and feature overrides it cannot
+        // hold, before the record changes, so any refusal leaves the layer
+        // as it was.
         Self::table_of(project, self.id)?;
+        if let Some(next) = &self.feature_overrides
+            && let Some(layer) = project.layer(self.id)
+        {
+            next.validate_for(&layer.kind)
+                .map_err(CommandError::Other)?;
+        }
         self.provenance.apply(project)?;
         let next = Previous {
             table: self.table.clone(),
             label_overrides: self.label_overrides.clone(),
+            feature_overrides: self.feature_overrides.clone(),
         };
         let (previous, name) = Self::swap(project, self.id, next)?;
+        if let (Some(old), Some(new)) = (&previous.feature_overrides, &self.feature_overrides) {
+            self.overrides_changed = (old != new, old.frames != new.frames);
+        }
         self.previous = Some(previous);
         self.name = Some(name);
         Ok(())
@@ -345,5 +398,95 @@ mod tests {
         };
         assert!(stale.apply(&mut project).is_err());
         assert_eq!(state(&project, id), after_refresh);
+    }
+    /// #883: with feature overrides, apply swaps them in with the table,
+    /// record and label overrides, revert restores them exactly, and the
+    /// change set gains the style (and the pages for a frame's).
+    #[test]
+    fn set_layer_source_swaps_and_reverts_feature_overrides() {
+        use crate::art::ArtId;
+        use crate::feature_override::{
+            FeatureOverride, FeatureOverrideConflict, FeatureOverrideConflictReason, FeatureScope,
+        };
+        let mut project = Project::new("Refresh");
+        let mut layer = vector("places");
+        let frame = ArtId::new();
+        let red = FeatureOverride {
+            hidden: true,
+            ..FeatureOverride::default()
+        };
+        let o = &mut layer.feature_overrides;
+        o.key_column = Some("id".into());
+        o.set(FeatureScope::Layer, "A", Some(red.clone()));
+        o.set(FeatureScope::Layer, "C", Some(red.clone()));
+        o.set(FeatureScope::Frame(frame), "A", Some(red.clone()));
+        let id = layer.id;
+        project.layers.push(layer);
+        let before = project.clone();
+        let mut next = before.layer(id).unwrap().feature_overrides.clone();
+        next.set(FeatureScope::Layer, "C", None);
+        next.push_conflict(FeatureOverrideConflict {
+            scope: FeatureScope::Layer,
+            key: "C".into(),
+            reason: FeatureOverrideConflictReason::Orphaned,
+            from_release: "v1".into(),
+            feature_override: red.clone(),
+            kept: false,
+        });
+        let source = Some(LayerSource::Catalog {
+            snapshot: serde_json::json!({"plan_id": "new"}),
+        });
+        let mut history = History::default();
+        let command = SetLayerSource::new(
+            id,
+            "places_2",
+            before.layer(id).unwrap().source.clone(),
+            source,
+            BTreeMap::new(),
+        )
+        .with_feature_overrides(next.clone());
+        history.execute(&mut project, Box::new(command)).unwrap();
+        assert_eq!(project.layer(id).unwrap().feature_overrides, next);
+        let after = project.clone();
+        let changes = history.undo_changes().unwrap().clone();
+        assert!(changes.layers[&id].contains(&ChangeFacet::Style));
+        assert!(
+            !changes.document.contains(&ChangeFacet::Page),
+            "frames kept"
+        );
+        history.undo(&mut project).unwrap();
+        assert_eq!(project.layers, before.layers);
+        history.redo(&mut project).unwrap();
+        assert_eq!(project.layers, after.layers);
+        // A frame's override held back changes the pages too.
+        let mut frames = next.clone();
+        frames.set(FeatureScope::Frame(frame), "A", None);
+        let mut command = SetLayerSource::new(
+            id,
+            "places_3",
+            project.layer(id).unwrap().source.clone(),
+            None,
+            BTreeMap::new(),
+        )
+        .with_feature_overrides(frames);
+        command.apply(&mut project).unwrap();
+        let changes = command.changes();
+        assert!(changes.document.contains(&ChangeFacet::Page));
+        command.revert(&mut project).unwrap();
+        assert_eq!(project.layers, after.layers);
+        // Overrides a layer cannot hold are refused before anything changes.
+        let mut bad = next;
+        bad.push_conflict(FeatureOverrideConflict {
+            scope: FeatureScope::Layer,
+            key: String::new(),
+            reason: FeatureOverrideConflictReason::Ambiguous,
+            from_release: "v1".into(),
+            feature_override: red,
+            kept: false,
+        });
+        let mut command =
+            SetLayerSource::new(id, "x", None, None, BTreeMap::new()).with_feature_overrides(bad);
+        assert!(command.apply(&mut project).is_err());
+        assert_eq!(project.layers, after.layers);
     }
 }

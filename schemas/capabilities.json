@@ -6416,7 +6416,7 @@
       "version": 1,
       "domain": "catalog",
       "kind": "job",
-      "summary": "Refresh a layer added from the catalog as one Undo step, Refresh “<name>”: apply the staged preview refresh_id (or, without one, preview and apply in one job), keeping your values for differing features (keep_mine, the default) or taking the new release's (take_theirs). Matching is by the feature key only; ambiguous and unkeyed features are replaced. Renamed columns keep the layer's column name, so style and label SQL is never rewritten; label overrides follow their features. Refused when the document moved on since the preview (stale), or a column the style or labels use would go missing (missing_columns).",
+      "summary": "Refresh a layer added from the catalog as one Undo step, Refresh “<name>”: apply the staged preview refresh_id (or, without one, preview and apply in one job), keeping your values for differing features (keep_mine, the default) or taking the new release's (take_theirs). Matching is by the feature key only; ambiguous and unkeyed features are replaced. Renamed columns keep the layer's column name, so style and label SQL is never rewritten; label overrides follow their features; feature overrides whose key names one feature before and after stay, the others are held back, inactive, for feature.override_conflict.set_resolution. Refused when the document moved on since the preview (stale), or a column the style or labels use would go missing (missing_columns).",
       "arguments": [
         {
           "name": "layer_id",
@@ -6457,7 +6457,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "RefreshOutcome: job_id, layer_id, table (the table the layer now reads), snapshot (catalog.schema.json#/$defs/SourceSnapshot, the new source record), previous_release, counts, kept[] (keys whose values were kept), label_overrides {kept, lost[]}."
+        "shape": "RefreshOutcome: job_id, layer_id, table (the table the layer now reads), snapshot (catalog.schema.json#/$defs/SourceSnapshot, the new source record), previous_release, counts, kept[] (keys whose values were kept), label_overrides {kept, lost[]}, overrides {kept[], orphaned[], ambiguous[]} (the feature overrides as carried: orphaned and ambiguous ones are now held back, listed by feature.override_conflict.list; Undo restores them all)."
       },
       "availability": {
         "state": "implemented"
@@ -6487,7 +6487,12 @@
         "set_layer_source_refuses_a_layer_without_a_table",
         "catalog_refresh_rows_are_download_jobs_the_policy_gates",
         "catalog_ffi_refresh_previews_off_lock_and_applies",
-        "catalog_cli_refresh_prints_the_preview_and_applies_once"
+        "catalog_cli_refresh_prints_the_preview_and_applies_once",
+        "refresh_holds_back_orphaned_and_ambiguous_feature_overrides_in_one_undo_step",
+        "refresh_feature_override_conflicts_resolve_save_and_reopen",
+        "refresh_carries_rowid_keyed_overrides_to_the_new_rows",
+        "set_layer_source_swaps_and_reverts_feature_overrides",
+        "catalog_cli_refresh_reports_feature_override_conflicts_and_resolves_them"
       ],
       "bindings": {
         "session": [
@@ -6523,7 +6528,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "RefreshPreview: refresh_id, job_id, layer_id, layer_name, revision, dataset_id, provider_id, from_release, to_release, same_release, plan_id, area, clip, destination, download_bytes, feature_key, counts {live_total, candidate_total, added, removed, changed, changed_attributes, changed_geometry, unchanged, ambiguous, unkeyed_live, unkeyed_candidate}, added[], removed[], ambiguous[] (keys, at most 50), changed[] ({key, geometry_changed, attributes[{column, live, candidate}]}), edits {detection: unknown, reason, candidates[], default: keep_mine}, schema {geometry_column, crs_from, crs_to, mapping[{from, to, data_type_from, data_type_to, kind: same|renamed|type_changed|dropped, evidence}], added[{name, data_type}]}, references[{column, where: style|labels, expression}], label_overrides {kept, lost[]}, blockers[{code, reason}], applicable."
+        "shape": "RefreshPreview: refresh_id, job_id, layer_id, layer_name, revision, dataset_id, provider_id, from_release, to_release, same_release, plan_id, area, clip, destination, download_bytes, feature_key, counts {live_total, candidate_total, added, removed, changed, changed_attributes, changed_geometry, unchanged, ambiguous, unkeyed_live, unkeyed_candidate}, added[], removed[], ambiguous[] (keys, at most 50), changed[] ({key, geometry_changed, attributes[{column, live, candidate}]}), edits {detection: unknown, reason, candidates[], default: keep_mine}, schema {geometry_column, crs_from, crs_to, mapping[{from, to, data_type_from, data_type_to, kind: same|renamed|type_changed|dropped, evidence}], added[{name, data_type}]}, references[{column, where: style|labels, expression}], label_overrides {kept, lost[]}, blockers[{code, reason}], applicable, overrides {kept[], orphaned[], ambiguous[]} (feature overrides, each {layer_id, scope: layer|frame:<id>, frame_id, key, new_key (when a rowid key changes), override}: kept stay active; orphaned (feature gone) and ambiguous (key names several features) are held back, inactive, for feature.override_conflict.set_resolution)."
       },
       "availability": {
         "state": "implemented"
@@ -6552,7 +6557,12 @@
         "set_layer_source_refuses_a_layer_without_a_table",
         "catalog_refresh_rows_are_download_jobs_the_policy_gates",
         "catalog_ffi_refresh_previews_off_lock_and_applies",
-        "catalog_cli_refresh_prints_the_preview_and_applies_once"
+        "catalog_cli_refresh_prints_the_preview_and_applies_once",
+        "refresh_holds_back_orphaned_and_ambiguous_feature_overrides_in_one_undo_step",
+        "refresh_feature_override_conflicts_resolve_save_and_reopen",
+        "refresh_carries_rowid_keyed_overrides_to_the_new_rows",
+        "set_layer_source_swaps_and_reverts_feature_overrides",
+        "catalog_cli_refresh_reports_feature_override_conflicts_and_resolves_them"
       ],
       "bindings": {
         "session": [
@@ -10321,6 +10331,145 @@
         ],
         "cli": [
           "feature override set"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "feature.override_conflict.list",
+      "version": 1,
+      "domain": "feature",
+      "kind": "inspect",
+      "summary": "A vector layer's feature overrides a source refresh held back, in the order they arose: each with its scope (layer or frame:<id>), key, reason (orphaned: its feature is gone; ambiguous: its key names several features), the release it was made against, the override and whether it was kept. Held-back overrides draw nothing until relinked.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "FeatureOverrideConflictList: layer_id, key_column, conflicts [{scope, frame_id, key, reason: orphaned|ambiguous, from_release, override, kept}]."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#883",
+      "tests": [
+        "feature_override_conflict_adapters_match_session_and_one_history_step",
+        "feature_override_conflict_rows_report_missing_conflicts_locks_and_bad_keys",
+        "refresh_holds_back_orphaned_and_ambiguous_feature_overrides_in_one_undo_step",
+        "refresh_feature_override_conflicts_resolve_save_and_reopen",
+        "keep_relink_and_reset_undo_and_redo_exactly",
+        "feature_override_conflict_ffi_round_trips_engine_json",
+        "catalog_cli_refresh_reports_feature_override_conflicts_and_resolves_them"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_override_conflicts"
+        ],
+        "ffi": [
+          "Engine.feature_override_conflicts"
+        ],
+        "cli": [
+          "feature override conflicts"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "feature.override_conflict.set_resolution",
+      "version": 1,
+      "domain": "feature",
+      "kind": "action",
+      "summary": "Resolve one feature override a refresh held back, in the layer-wide scope or one map frame, as one undo step: keep it (left inactive, the decision recorded; unchanged when already kept), relink it to key `to` in the same scope, where it draws again (`to` must name exactly one feature and have no override there yet), or reset it (delete it). A locked layer or frame refuses.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The held-back override's key, as feature.override_conflict.list lists it."
+        },
+        {
+          "name": "frame_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The map frame's artwork id of a frame-local override; layer-wide when omitted."
+        },
+        {
+          "name": "action",
+          "type": "enum",
+          "values": [
+            "keep",
+            "relink",
+            "reset"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "keep, relink or reset."
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "For relink: the key of the feature the override applies to now."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "FeatureOverrideResolveEdit: changed, layer_id, scope, key, action, conflict (the kept conflict; null once relinked or reset), relinked_to, override (now active under relinked_to), warnings."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "vector_layer",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#883",
+      "tests": [
+        "feature_override_conflict_adapters_match_session_and_one_history_step",
+        "feature_override_conflict_rows_report_missing_conflicts_locks_and_bad_keys",
+        "refresh_holds_back_orphaned_and_ambiguous_feature_overrides_in_one_undo_step",
+        "refresh_feature_override_conflicts_resolve_save_and_reopen",
+        "keep_relink_and_reset_undo_and_redo_exactly",
+        "feature_override_conflict_ffi_round_trips_engine_json",
+        "catalog_cli_refresh_reports_feature_override_conflicts_and_resolves_them"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_override_resolve"
+        ],
+        "ffi": [
+          "Engine.feature_override_resolve"
+        ],
+        "cli": [
+          "feature override resolve"
         ],
         "native": []
       }

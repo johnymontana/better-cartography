@@ -3639,6 +3639,8 @@ mod art_boolean;
 mod color_profile;
 // Per-feature fill, stroke, hidden and offset overrides, as JSON text (#876).
 mod feature_override;
+// Feature overrides a source refresh held back: list and resolve, as JSON text (#883).
+mod feature_override_conflict;
 
 // Attribution blocks on pages, as JSON text (#884).
 mod page_attribution;

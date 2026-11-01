@@ -738,3 +738,445 @@ fn refresh_preview_blocks_a_changed_geometry_column_and_discard_frees_it() {
     assert_eq!(f.s.project_json().unwrap(), before);
     assert!(!f.s.discard_staged_refresh(None));
 }
+
+// ---- #883: feature overrides across a refresh ----
+
+use crate::{FeatureOverrideConflictReason, FeatureOverrideResolution};
+
+/// A view wide enough to hold F, which `VIEW` leaves out.
+const WIDE: [f64; 4] = [10.0, 50.0, 10.15, 50.08];
+
+/// v1 as a revised release: C removed (its override is orphaned) and F
+/// found twice (its override is ambiguous); the rest unchanged.
+fn revised() -> Vec<u8> {
+    let mut doc: Value =
+        serde_json::from_slice(&fixtures::read("vector/places-v1.geojson")).unwrap();
+    let features = doc["features"].as_array_mut().unwrap();
+    features.retain(|f| f["id"] != "C");
+    features.push(json!({"type":"Feature","id":"F",
+        "geometry":{"type":"Point","coordinates":[10.13,50.035]},
+        "properties":{"class":"hamlet","name":"Fenwick Mill","population":40}}));
+    serde_json::to_vec(&doc).unwrap()
+}
+
+struct Overrides {
+    f: Fixture,
+    /// Each frame's page, then the frame.
+    pages: [String; 2],
+    frames: [String; 2],
+}
+
+fn patch(fill: carto_core::Color) -> crate::FeatureOverridePatch {
+    crate::FeatureOverridePatch {
+        fill: Some(fill),
+        ..crate::FeatureOverridePatch::default()
+    }
+}
+
+/// Fixture Places added from v1 over `WIDE` (live unique keys A, B, C, D
+/// and F; E is found twice), two pages with one map frame each, and seven
+/// overrides keyed by `id`: layer-wide on A, B, C, D and F, frame 1's on A
+/// and frame 2's on B. The server then serves `revised()`.
+fn override_fixture(server: &FaultServer) -> Overrides {
+    serve(server, fixtures::read("vector/places-v1.geojson"), "\"v1\"");
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new("Refresh overrides");
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_catalog_fixture_base_url(Some(&server.base_url()))
+        .unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let plan = s
+        .catalog_plan(PlanRequest {
+            area_rule: Default::default(),
+            dataset_id: "fixture.places".into(),
+            area: AreaKind::CurrentView {
+                extent: Bbox::new(WIDE[0], WIDE[1], WIDE[2], WIDE[3]),
+            },
+            clip: true,
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+            service_options: None,
+            ogc_imagery: None,
+        })
+        .unwrap();
+    let layer = s
+        .run_acquisition(plan, JobRequest::default(), options(&staging))
+        .unwrap()
+        .into_new()
+        .unwrap()
+        .layer
+        .id;
+    let mut pages = Vec::new();
+    let mut frames = Vec::new();
+    for _ in 0..2 {
+        let page = s
+            .add_page(crate::PageSpec {
+                name: None,
+                size_pt: crate::PageSize::A4.size_pt(false),
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap()
+            .id
+            .to_string();
+        let spec: crate::FrameSpec = serde_json::from_value(json!({
+            "at_pt": [20.0, 20.0], "size_pt": [400.0, 300.0],
+            "center": [10.075, 50.04], "scale_denominator": 100000.0
+        }))
+        .unwrap();
+        frames.push(s.add_frame(&page, spec).unwrap().node.id.to_string());
+        pages.push(page);
+    }
+    let red = carto_core::Color::rgb(0xcc, 0, 0);
+    for key in ["A", "B", "C", "D", "F"] {
+        let edit = s
+            .feature_override_set(&layer, key, None, patch(red))
+            .unwrap();
+        assert_eq!(edit.key_column.as_deref(), Some("id"));
+    }
+    s.feature_override_set(
+        &layer,
+        "A",
+        Some(&frames[0]),
+        patch(carto_core::Color::rgb(0, 0, 0xcc)),
+    )
+    .unwrap();
+    s.feature_override_set(
+        &layer,
+        "B",
+        Some(&frames[1]),
+        crate::FeatureOverridePatch {
+            hidden: Some(true),
+            ..crate::FeatureOverridePatch::default()
+        },
+    )
+    .unwrap();
+    unpinned(&mut s, server);
+    serve(server, revised(), "\"v2\"");
+    s.take_change_events();
+    let f = Fixture {
+        s,
+        _dir: dir,
+        staging,
+        layer,
+        d_rowid: 0,
+    };
+    Overrides {
+        f,
+        pages: [pages[0].clone(), pages[1].clone()],
+        frames: [frames[0].clone(), frames[1].clone()],
+    }
+}
+
+fn feature_overrides(s: &Session, layer: &str) -> carto_core::FeatureOverrides {
+    let id: carto_core::LayerId = layer.parse().unwrap();
+    s.project().layer(id).unwrap().feature_overrides.clone()
+}
+
+/// `(scope, key)` of each entry, sorted.
+fn scoped(list: &[RefreshFeatureOverride]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = list
+        .iter()
+        .map(|e| (e.scope.clone(), e.key.clone()))
+        .collect();
+    out.sort();
+    out
+}
+
+fn apply(f: &mut Fixture, p: &RefreshPreview) -> RefreshOutcome {
+    f.s.apply_refresh(RefreshApplyRequest {
+        refresh_id: p.refresh_id.clone(),
+        edits: EditPolicy::KeepMine,
+        mapping: None,
+    })
+    .unwrap()
+}
+
+/// The preview lists 5 kept, 1 orphaned (C) and 1 ambiguous (F) override
+/// with their layer, scope, frame and key, changing nothing; the apply
+/// keeps the five active, in their own scopes, and holds the two back as
+/// conflicts, in the one Undo step that also restores the table and the
+/// source record. A frame's override reaches neither the other frame nor
+/// the map.
+#[test]
+fn refresh_holds_back_orphaned_and_ambiguous_feature_overrides_in_one_undo_step() {
+    let server = FaultServer::start();
+    let mut o = override_fixture(&server);
+    let f = &mut o.f;
+    let [f1, f2] = o.frames.clone();
+    let layer = f.layer.clone();
+    let before = feature_overrides(&f.s, &layer);
+    assert_eq!(before.len(), 7);
+    let old_table = f.s.describe_layer(&layer).unwrap().table;
+    let old_source = f.s.layer_source(&layer).unwrap().unwrap().snapshot;
+    let project = f.s.project_json().unwrap();
+    let p = preview(f);
+    assert_eq!(
+        f.s.project_json().unwrap(),
+        project,
+        "a preview changes nothing"
+    );
+    assert_eq!(keys(&p.removed), ["C"]);
+    assert_eq!(keys(&p.ambiguous), ["E", "F"]);
+    let names = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+        v.iter()
+            .map(|(s, k)| (s.to_string(), k.to_string()))
+            .collect()
+    };
+    let mut kept = names(&[("layer", "A"), ("layer", "B"), ("layer", "D")]);
+    kept.push((format!("frame:{f1}"), "A".into()));
+    kept.push((format!("frame:{f2}"), "B".into()));
+    kept.sort();
+    assert_eq!(scoped(&p.overrides.kept), kept);
+    assert_eq!(scoped(&p.overrides.orphaned), names(&[("layer", "C")]));
+    assert_eq!(scoped(&p.overrides.ambiguous), names(&[("layer", "F")]));
+    let all = p
+        .overrides
+        .kept
+        .iter()
+        .chain(&p.overrides.orphaned)
+        .chain(&p.overrides.ambiguous);
+    for e in all {
+        assert_eq!(e.layer_id, layer);
+        assert_eq!(e.new_key, None, "keyed by id: the key stays");
+        let frame = e.scope.strip_prefix("frame:").map(str::to_owned);
+        assert_eq!(e.frame_id, frame);
+        let stored = before.get(e.scope.parse().unwrap(), &e.key).unwrap();
+        assert_eq!(&e.feature_override, stored);
+    }
+    // Apply: one commit, the report as previewed.
+    let revision = f.s.revision();
+    let outcome = apply(f, &p);
+    assert_eq!(f.s.revision(), revision + 1, "one commit");
+    assert_eq!(f.s.undo_label(), Some("Refresh “Fixture Places”"));
+    assert_eq!(outcome.overrides, p.overrides);
+    let after = feature_overrides(&f.s, &layer);
+    let active: Vec<(String, String)> = after
+        .active()
+        .map(|(scope, key, _)| (scope.name(), key.clone()))
+        .collect();
+    let mut sorted = active.clone();
+    sorted.sort();
+    assert_eq!(sorted, kept, "the five matched overrides stay active");
+    let held: Vec<(String, &str, FeatureOverrideConflictReason, &str)> = after
+        .conflicts
+        .iter()
+        .map(|c| {
+            (
+                c.scope.name(),
+                c.key.as_str(),
+                c.reason,
+                c.from_release.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        held,
+        [
+            (
+                "layer".to_string(),
+                "C",
+                FeatureOverrideConflictReason::Orphaned,
+                "v1"
+            ),
+            (
+                "layer".to_string(),
+                "F",
+                FeatureOverrideConflictReason::Ambiguous,
+                "v1"
+            ),
+        ]
+    );
+    assert!(after.conflicts.iter().all(|c| !c.kept));
+    assert_eq!(after.len(), 7, "nothing dropped");
+    assert_eq!(after.key_column.as_deref(), Some("id"));
+    let listed = f.s.feature_override_conflicts(&layer).unwrap();
+    assert_eq!(listed.conflicts.len(), 2);
+    // Two frames: frame 1's A override is in frame 1 only.
+    let page = |s: &Session, i: usize| s.compile_canvas_page(&o.pages[i]).unwrap().1;
+    let map = |s: &Session| {
+        s.render_svg(400, 300, None, &carto_render::SvgOptions::default())
+            .unwrap()
+            .svg
+    };
+    assert_eq!(
+        after.get(carto_core::feature_override::FeatureScope::Layer, "A"),
+        before.get(carto_core::feature_override::FeatureScope::Layer, "A")
+    );
+    let frame1 = f1.parse().unwrap();
+    let frame2 = f2.parse().unwrap();
+    assert!(after.frames[&frame1].contains_key("A"));
+    assert!(!after.frames[&frame2].contains_key("A"));
+    let (page1, page2, the_map) = (page(&f.s, 0), page(&f.s, 1), map(&f.s));
+    f.s.feature_override_remove(&layer, "A", Some(&f1)).unwrap();
+    assert_ne!(*page(&f.s, 0), *page1, "frame 1 draws its own override");
+    assert_eq!(*page(&f.s, 1), *page2, "frame 2 does not");
+    assert_eq!(map(&f.s), the_map, "the map does not");
+    f.s.undo().unwrap();
+    assert_eq!(feature_overrides(&f.s, &layer), after);
+    // One Undo restores the previous table, source record and overrides,
+    // with no conflicts; Redo applies them again.
+    f.s.undo().unwrap();
+    assert_eq!(f.s.describe_layer(&layer).unwrap().table, old_table);
+    assert_eq!(
+        f.s.layer_source(&layer).unwrap().unwrap().snapshot,
+        old_source
+    );
+    let restored = feature_overrides(&f.s, &layer);
+    assert_eq!(restored, before);
+    assert!(restored.conflicts.is_empty());
+    f.s.redo().unwrap();
+    assert_eq!(feature_overrides(&f.s, &layer), after);
+    assert_eq!(f.s.describe_layer(&layer).unwrap().table, outcome.table);
+}
+
+/// Held-back overrides survive save and reopen; keep, relink and reset are
+/// one undo step each; a relink onto a key with an override or one naming
+/// several features is refused; the cap counts held-back overrides.
+#[test]
+fn refresh_feature_override_conflicts_resolve_save_and_reopen() {
+    let server = FaultServer::start();
+    let mut o = override_fixture(&server);
+    let f = &mut o.f;
+    let layer = f.layer.clone();
+    let p = preview(f);
+    apply(f, &p);
+    let package = f._dir.path().join("conflicts.bcarto");
+    f.s.save_package(&package).unwrap();
+    let reopened = Session::open_package(&package).unwrap();
+    assert_eq!(
+        feature_overrides(&reopened, &layer),
+        feature_overrides(&f.s, &layer)
+    );
+    assert_eq!(
+        reopened.feature_override_conflicts(&layer).unwrap(),
+        f.s.feature_override_conflicts(&layer).unwrap()
+    );
+    // Keep: one step, recorded, still inactive; again: unchanged.
+    let start = feature_overrides(&f.s, &layer);
+    let revision = f.s.revision();
+    let edit =
+        f.s.feature_override_resolve(&layer, "C", None, FeatureOverrideResolution::Keep)
+            .unwrap();
+    assert!(edit.changed && edit.conflict.as_ref().unwrap().kept);
+    assert_eq!(f.s.revision(), revision + 1);
+    assert_eq!(f.s.undo_label(), Some("Keep feature override"));
+    let again =
+        f.s.feature_override_resolve(&layer, "C", None, FeatureOverrideResolution::Keep)
+            .unwrap();
+    assert!(!again.changed);
+    assert_eq!(f.s.revision(), revision + 1);
+    let kept = feature_overrides(&f.s, &layer);
+    f.s.undo().unwrap();
+    assert_eq!(feature_overrides(&f.s, &layer), start);
+    f.s.redo().unwrap();
+    // Relink refusals: D has an override, F names two features, Z none.
+    let problem = |e: SessionError| match e {
+        SessionError::Validation(p) => (p[0].path.clone(), p[0].code.clone()),
+        other => panic!("{other}"),
+    };
+    for (to, code) in [("D", "conflict"), ("F", "range"), ("Z", "range")] {
+        let relink = FeatureOverrideResolution::Relink { to: to.into() };
+        let e = f.s.feature_override_resolve(&layer, "C", None, relink);
+        assert_eq!(problem(e.unwrap_err()), ("/to".into(), code.into()), "{to}");
+    }
+    assert_eq!(feature_overrides(&f.s, &layer), kept);
+    // Free D, then relink C's override to D: one step, active again.
+    f.s.feature_override_remove(&layer, "D", None).unwrap();
+    let freed = feature_overrides(&f.s, &layer);
+    let relink = FeatureOverrideResolution::Relink { to: "D".into() };
+    let edit =
+        f.s.feature_override_resolve(&layer, "C", None, relink)
+            .unwrap();
+    assert!(edit.changed);
+    assert_eq!(edit.relinked_to.as_deref(), Some("D"));
+    assert_eq!(edit.conflict, None);
+    assert_eq!(f.s.undo_label(), Some("Relink feature override"));
+    let report = f.s.feature_override_get(&layer, "D", None).unwrap();
+    assert_eq!(
+        report.fields.fill.origin,
+        crate::FeatureOverrideOrigin::Layer
+    );
+    f.s.undo().unwrap();
+    assert_eq!(feature_overrides(&f.s, &layer), freed);
+    f.s.redo().unwrap();
+    // Reset F: one step, gone.
+    let relinked = feature_overrides(&f.s, &layer);
+    let edit =
+        f.s.feature_override_resolve(&layer, "F", None, FeatureOverrideResolution::Reset)
+            .unwrap();
+    assert!(edit.changed && edit.conflict.is_none());
+    assert_eq!(f.s.undo_label(), Some("Reset feature override"));
+    assert!(feature_overrides(&f.s, &layer).conflicts.is_empty());
+    f.s.undo().unwrap();
+    assert_eq!(feature_overrides(&f.s, &layer), relinked);
+    // The cap counts held-back overrides: a layer at the cap with one of
+    // them refuses a new override.
+    let id: carto_core::LayerId = layer.parse().unwrap();
+    f.s.feature_override_remove(&layer, "D", None).unwrap();
+    let o = &mut f.s.project.layer_mut(id).unwrap().feature_overrides;
+    assert_eq!(o.conflicts.len(), 1);
+    let filler = o.layer["A"].clone();
+    let mut i = 0;
+    while o.len() < carto_core::feature_override::MAX_FEATURE_OVERRIDES {
+        o.layer.insert(format!("x{i}"), filler.clone());
+        i += 1;
+    }
+    let e =
+        f.s.feature_override_set(&layer, "D", None, patch(carto_core::Color::BLACK))
+            .unwrap_err();
+    assert!(e.to_string().contains("already holds 10000"), "{e}");
+}
+
+/// Overrides keyed by rowid are carried as label overrides are: old rowid
+/// → feature key → the new table's rowid; the preview names the new key.
+#[test]
+fn refresh_carries_rowid_keyed_overrides_to_the_new_rows() {
+    let server = FaultServer::start();
+    let mut o = override_fixture(&server);
+    let f = &mut o.f;
+    let layer = f.layer.clone();
+    let id: carto_core::LayerId = layer.parse().unwrap();
+    let rowid = |s: &Session, key: &str| -> String {
+        let table = s.describe_layer(&layer).unwrap().table;
+        let rows = s
+            .database()
+            .unwrap()
+            .query_json(&format!(
+                "SELECT rowid AS r FROM \"{table}\" WHERE id = '{key}' ORDER BY rowid"
+            ))
+            .unwrap();
+        serde_json::from_str::<Value>(&rows[0]).unwrap()["r"]
+            .as_i64()
+            .unwrap()
+            .to_string()
+    };
+    let (a, c, fk) = (rowid(&f.s, "A"), rowid(&f.s, "C"), rowid(&f.s, "F"));
+    let stored = {
+        let fo = &mut f.s.project.layer_mut(id).unwrap().feature_overrides;
+        let red = fo.layer["A"].clone();
+        *fo = carto_core::FeatureOverrides::default();
+        for key in [&a, &c, &fk] {
+            fo.layer.insert(key.clone(), red.clone());
+        }
+        fo.clone()
+    };
+    let p = preview(f);
+    assert_eq!(p.overrides.kept.len(), 1);
+    assert_eq!(p.overrides.kept[0].key, a);
+    assert_eq!(keys(&[p.overrides.orphaned[0].key.clone()]), [c.as_str()]);
+    assert_eq!(keys(&[p.overrides.ambiguous[0].key.clone()]), [fk.as_str()]);
+    let outcome = apply(f, &p);
+    let new_a = rowid(&f.s, "A");
+    let expected = (new_a != a).then(|| new_a.clone());
+    assert_eq!(outcome.overrides.kept[0].new_key, expected);
+    let after = feature_overrides(&f.s, &layer);
+    assert_eq!(after.key_column, None);
+    assert_eq!(after.layer.keys().collect::<Vec<_>>(), [&new_a]);
+    let held: Vec<&str> = after.conflicts.iter().map(|c| c.key.as_str()).collect();
+    assert_eq!(held, [c.as_str(), fk.as_str()]);
+    f.s.undo().unwrap();
+    assert_eq!(feature_overrides(&f.s, &layer), stored);
+}

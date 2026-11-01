@@ -198,16 +198,16 @@ pub struct FeatureOverrideList {
 }
 
 /// A resolved target: the layer, its table and key column, the scope.
-struct Target {
-    layer: LayerId,
+pub(crate) struct Target {
+    pub(crate) layer: LayerId,
     table: String,
-    key_column: Option<String>,
-    scope: FeatureScope,
-    warnings: Vec<String>,
+    pub(crate) key_column: Option<String>,
+    pub(crate) scope: FeatureScope,
+    pub(crate) warnings: Vec<String>,
 }
 
 impl Session {
-    fn feature_target(
+    pub(crate) fn feature_target(
         &self,
         layer_id: &str,
         frame_id: Option<&str>,
@@ -329,7 +329,7 @@ impl Session {
             .collect())
     }
 
-    fn one_rowid(&self, target: &Target, key: &str) -> Result<i64, SessionError> {
+    pub(crate) fn one_rowid(&self, target: &Target, key: &str) -> Result<i64, SessionError> {
         let ids = self.feature_rowids(target, key)?;
         let by = match &target.key_column {
             Some(c) => format!("{c} “{key}”"),
@@ -391,7 +391,7 @@ impl Session {
     /// A frame-local override changes what that frame draws, so a locked
     /// frame (or one in a locked group) refuses it, as
     /// `art.frame_override.set` does. A frame that is gone has no lock.
-    fn check_scope_unlocked(&self, scope: FeatureScope) -> Result<(), SessionError> {
+    pub(crate) fn check_scope_unlocked(&self, scope: FeatureScope) -> Result<(), SessionError> {
         match scope {
             FeatureScope::Layer => Ok(()),
             FeatureScope::Frame(art) => self.check_art_unlocked(art),

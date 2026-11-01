@@ -21,6 +21,11 @@ const REFRESH_TESTS: &[&str] = &[
     "catalog_refresh_rows_are_download_jobs_the_policy_gates",
     "catalog_ffi_refresh_previews_off_lock_and_applies",
     "catalog_cli_refresh_prints_the_preview_and_applies_once",
+    "refresh_holds_back_orphaned_and_ambiguous_feature_overrides_in_one_undo_step",
+    "refresh_feature_override_conflicts_resolve_save_and_reopen",
+    "refresh_carries_rowid_keyed_overrides_to_the_new_rows",
+    "set_layer_source_swaps_and_reverts_feature_overrides",
+    "catalog_cli_refresh_reports_feature_override_conflicts_and_resolves_them",
 ];
 
 pub(super) const ROWS: &[Capability] = &[
@@ -32,7 +37,7 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "Preview refreshing a layer added from the catalog: fetch the current snapshot of the same request (dataset, frozen area, clip, connection) as one cancellable network job (the add's stages up to clip_write, then compare) and compare it with the layer by its feature key: added, removed, differing (attributes, geometry), identical, ambiguous and unkeyed counts, schema differences with a proposed column mapping, the style and label SQL a dropped column would break, and the differing features (hand edits cannot be told from provider updates in this build: every differing feature is listed). Commits nothing; the preview is staged for catalog.refresh.apply. A layer without a feature key is refused; terrain and raster layers are M3.5 #318.",
         arguments: &[LAYER],
         result: ValueType::Object {
-            doc: "RefreshPreview: refresh_id, job_id, layer_id, layer_name, revision, dataset_id, provider_id, from_release, to_release, same_release, plan_id, area, clip, destination, download_bytes, feature_key, counts {live_total, candidate_total, added, removed, changed, changed_attributes, changed_geometry, unchanged, ambiguous, unkeyed_live, unkeyed_candidate}, added[], removed[], ambiguous[] (keys, at most 50), changed[] ({key, geometry_changed, attributes[{column, live, candidate}]}), edits {detection: unknown, reason, candidates[], default: keep_mine}, schema {geometry_column, crs_from, crs_to, mapping[{from, to, data_type_from, data_type_to, kind: same|renamed|type_changed|dropped, evidence}], added[{name, data_type}]}, references[{column, where: style|labels, expression}], label_overrides {kept, lost[]}, blockers[{code, reason}], applicable.",
+            doc: "RefreshPreview: refresh_id, job_id, layer_id, layer_name, revision, dataset_id, provider_id, from_release, to_release, same_release, plan_id, area, clip, destination, download_bytes, feature_key, counts {live_total, candidate_total, added, removed, changed, changed_attributes, changed_geometry, unchanged, ambiguous, unkeyed_live, unkeyed_candidate}, added[], removed[], ambiguous[] (keys, at most 50), changed[] ({key, geometry_changed, attributes[{column, live, candidate}]}), edits {detection: unknown, reason, candidates[], default: keep_mine}, schema {geometry_column, crs_from, crs_to, mapping[{from, to, data_type_from, data_type_to, kind: same|renamed|type_changed|dropped, evidence}], added[{name, data_type}]}, references[{column, where: style|labels, expression}], label_overrides {kept, lost[]}, blockers[{code, reason}], applicable, overrides {kept[], orphaned[], ambiguous[]} (feature overrides, each {layer_id, scope: layer|frame:<id>, frame_id, key, new_key (when a rowid key changes), override}: kept stay active; orphaned (feature gone) and ambiguous (key names several features) are held back, inactive, for feature.override_conflict.set_resolution).",
         },
         availability: Availability::Implemented,
         effect: Effect::Download,
@@ -68,7 +73,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Job,
-        summary: "Refresh a layer added from the catalog as one Undo step, Refresh “<name>”: apply the staged preview refresh_id (or, without one, preview and apply in one job), keeping your values for differing features (keep_mine, the default) or taking the new release's (take_theirs). Matching is by the feature key only; ambiguous and unkeyed features are replaced. Renamed columns keep the layer's column name, so style and label SQL is never rewritten; label overrides follow their features. Refused when the document moved on since the preview (stale), or a column the style or labels use would go missing (missing_columns).",
+        summary: "Refresh a layer added from the catalog as one Undo step, Refresh “<name>”: apply the staged preview refresh_id (or, without one, preview and apply in one job), keeping your values for differing features (keep_mine, the default) or taking the new release's (take_theirs). Matching is by the feature key only; ambiguous and unkeyed features are replaced. Renamed columns keep the layer's column name, so style and label SQL is never rewritten; label overrides follow their features; feature overrides whose key names one feature before and after stay, the others are held back, inactive, for feature.override_conflict.set_resolution. Refused when the document moved on since the preview (stale), or a column the style or labels use would go missing (missing_columns).",
         arguments: &[
             LAYER,
             opt(
@@ -97,7 +102,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Object {
-            doc: "RefreshOutcome: job_id, layer_id, table (the table the layer now reads), snapshot (catalog.schema.json#/$defs/SourceSnapshot, the new source record), previous_release, counts, kept[] (keys whose values were kept), label_overrides {kept, lost[]}.",
+            doc: "RefreshOutcome: job_id, layer_id, table (the table the layer now reads), snapshot (catalog.schema.json#/$defs/SourceSnapshot, the new source record), previous_release, counts, kept[] (keys whose values were kept), label_overrides {kept, lost[]}, overrides {kept[], orphaned[], ambiguous[]} (the feature overrides as carried: orphaned and ambiguous ones are now held back, listed by feature.override_conflict.list; Undo restores them all).",
         },
         availability: Availability::Implemented,
         effect: Effect::Download,

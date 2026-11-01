@@ -60,6 +60,9 @@ mod document;
 mod elevation;
 mod eval;
 mod feature_override;
+mod feature_override_conflict;
+#[cfg(test)]
+mod feature_override_conflict_tests;
 #[cfg(test)]
 mod feature_override_tests;
 mod host;
@@ -140,6 +143,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_boolean::HANDLERS,
     color_profile::HANDLERS,
     feature_override::HANDLERS,
+    feature_override_conflict::HANDLERS,
     page_attribution::HANDLERS,
     art_image::HANDLERS,
     page_furniture::HANDLERS,
