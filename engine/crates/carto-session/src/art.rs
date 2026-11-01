@@ -39,6 +39,9 @@ pub use frame_overrides::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
 // Appearance stacks of fill and stroke slots (#866).
 mod appearance;
 pub use appearance::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
+// Drop shadows and blurs (#885).
+mod effects;
+pub use effects::{EffectKindName, EffectPatch, EffectRecord, EffectSpec};
 
 // Attribution blocks (#884).
 mod attribution;
@@ -378,6 +381,10 @@ struct ArtSchemas {
     scale_bar_patch: ScaleBarPatch,
     scale_bar_record: ScaleBarRecord,
     linked_art: LinkedArt,
+    effect: carto_core::art::Effect,
+    effect_record: EffectRecord,
+    effect_spec: EffectSpec,
+    effect_patch: EffectPatch,
     north_arrow_spec: NorthArrowSpec,
     north_arrow_patch: NorthArrowPatch,
     north_arrow_record: NorthArrowRecord,
@@ -401,7 +408,8 @@ struct ArtSchemas {
 /// `TextOutlines` (#862), `AttributionSpec`, `AttributionPatch`,
 /// `AttributionRecord` and `AttributionRegeneration` (#884), `ImageSpec`,
 /// `ImagePatch` and `ImageRecord` (#874), `ScaleBarSpec`, `ScaleBarPatch`,
-/// `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt` (#853), and
+/// `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt` (#853), `Effect`,
+/// `EffectRecord`, `EffectSpec` and `EffectPatch` (#885), and
 /// `NorthArrowSpec`, `NorthArrowPatch` (with `NorthReferenceSpec`) and
 /// `NorthArrowRecord` (#865).
 pub(crate) fn schema_file_contents() -> String {
@@ -432,7 +440,8 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 /// `"/rect"`, `"/path"`, `"/text"`, `"/frame"` or `"/attribution"`). A value that asks for what is not implemented
 /// yet (a turned map frame, #895) is `unavailable` rather than `range`; its
 /// message names the issue. A field of an appearance slot is at
-/// `/slots/<i>/<field>` (#866).
+/// `/slots/<i>/<field>` (#866), one of an effect at `/effects/<i>/<field>`
+/// (#885).
 fn refused(prefix: &str, error: ArtError) -> SessionError {
     let new_node = matches!(
         prefix,
@@ -454,10 +463,14 @@ fn refused(prefix: &str, error: ArtError) -> SessionError {
         Some(_) => "unavailable",
         None => "range",
     };
-    // A field of an appearance slot is under the slot (#866).
+    // A field of an appearance slot is under the slot (#866), an effect's
+    // under the effect (#885).
     let slot = error.slot.map_or(String::new(), |i| format!("/slots/{i}"));
+    let effect = error
+        .effect
+        .map_or(String::new(), |i| format!("/effects/{i}"));
     SessionError::Validation(vec![crate::ValidationProblem {
-        path: format!("{prefix}{slot}/{field}"),
+        path: format!("{prefix}{slot}{effect}/{field}"),
         code: code.into(),
         message: error.message,
     }])
