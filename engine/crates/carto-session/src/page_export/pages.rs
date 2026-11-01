@@ -211,13 +211,30 @@ impl PagesExportJob {
         path: &Path,
         listener: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> Result<Started<PagesExport>, SessionError> {
+        self.run_registered_unless_cancelled(jobs, request, path, listener, &|| false)
+    }
+
+    /// [`run_registered`](Self::run_registered) whose caller's own cancel
+    /// (`cancelled`, polled while #325's admission holds the job) cancels
+    /// the held job through the registry. Once the job runs, `listener`
+    /// returning `false` cancels it between steps: after the document is
+    /// built and before the staged file is published; the PDF writer
+    /// itself is not interrupted.
+    pub fn run_registered_unless_cancelled(
+        &self,
+        jobs: &JobRegistry,
+        request: JobRequest,
+        path: &Path,
+        listener: &mut dyn FnMut(ExportProgress) -> bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Started<PagesExport>, SessionError> {
         run_export_job(
             self.agent.as_ref(),
             jobs,
             JobSpec::export_to("export.pages.run", path, request),
             path,
             listener,
-            &|| false,
+            cancelled,
             &mut |file, step| {
                 let pages: Vec<_> = (self.pages.iter())
                     .map(|p| (&p.dl, p.pdf, p.layers.clone()))

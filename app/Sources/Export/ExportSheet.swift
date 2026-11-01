@@ -25,7 +25,8 @@ struct ExportSheet: View {
             case let .running(status, fraction, cancellable):
                 running(status: status, fraction: fraction, cancellable: cancellable)
             case let .finished(files, warnings):
-                ExportResultView(runner: runner, files: files, warnings: warnings)
+                ExportResultView(files: files, warnings: warnings,
+                                 exportAgain: { runner.exportAgain() }, done: { runner.done() })
             case let .recovery(message, files, directory):
                 TerrainDiagnosticsView(messages: [message] + files.map(\.path), maximumHeight: 240)
                 HStack {
@@ -397,11 +398,13 @@ private struct ExportOptionsForm: View {
     }
 }
 
-/// What the export wrote, its warnings, and Reveal, Share and Done.
-private struct ExportResultView: View {
-    let runner: ExportRunner
+/// What the export wrote, its warnings, and Reveal, Share and Done; shared
+/// by the map and the page export sheets.
+struct ExportResultView: View {
     let files: [URL]
     let warnings: [String]
+    let exportAgain: () -> Void
+    let done: () -> Void
     @State private var showWarnings = false
 
     var body: some View {
@@ -433,11 +436,11 @@ private struct ExportResultView: View {
                 }
             }
             HStack {
-                Button("Export Again") { runner.exportAgain() }
+                Button("Export Again") { exportAgain() }
                 Spacer()
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files) }
                 ShareLink(items: files) { Text("Share…") }
-                Button("Done") { runner.done() }
+                Button("Done") { done() }
                     .keyboardShortcut(.defaultAction)
             }
         }
