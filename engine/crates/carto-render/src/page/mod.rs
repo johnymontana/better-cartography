@@ -65,6 +65,8 @@ use carto_core::display_list::{DisplayList, Group, Item};
 use crate::SceneOptions;
 
 pub mod frame;
+// Graticules and projected grids of a map frame (#872).
+pub mod grid;
 pub mod image;
 pub mod mask;
 pub mod scale_bar;

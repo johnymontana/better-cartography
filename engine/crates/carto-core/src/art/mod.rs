@@ -72,6 +72,8 @@ pub mod attribution;
 // Compound paths and the four path booleans (#873).
 pub mod boolean;
 pub mod frame;
+// Graticules and projected grids of a map frame (#872).
+pub mod frame_grid;
 pub mod frame_overrides;
 pub mod furniture;
 pub mod group;
@@ -96,6 +98,7 @@ pub use appearance::{
 };
 pub use attribution::{AttributionScope, AttributionTextStyle};
 pub use frame::{FRAME_ROTATION_ISSUE, FrameScale, FrameView};
+pub use frame_grid::{FrameGrid, GridInterval, GridKind};
 pub use frame_overrides::FrameLayerOverride;
 pub use furniture::{ScaleBarStyle, ScaleLabelFormat, ScaleUnits};
 pub use group::{ArtLocation, MAX_GROUP_DEPTH};
@@ -561,6 +564,8 @@ pub enum ArtField {
     BarStyle,
     /// Whether a scale bar draws its note (#853).
     ShowNote,
+    /// A map frame's graticules and projected grids (#872).
+    Grids,
 }
 
 impl ArtField {
@@ -649,6 +654,7 @@ impl ArtField {
             ArtField::LengthHintPt => "length_hint_pt",
             ArtField::BarStyle => "style",
             ArtField::ShowNote => "label_format/show_note",
+            ArtField::Grids => "grids",
         }
     }
 }

@@ -247,6 +247,9 @@ pub(crate) enum ArtAction {
     /// `boolean` and `compound make|release` (#873).
     #[command(flatten)]
     Boolean(crate::art_boolean::BooleanAction),
+    /// List a map frame's graticules and projected grids, or set one or
+    /// clear them, as one undo step (#872).
+    Grid(crate::art_frame_grid::GridFrame),
 }
 
 #[derive(Subcommand, Debug)]
@@ -569,6 +572,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         }
         ArtAction::Clip { action } => return crate::art_clip::run(action, events),
         ArtAction::Boolean(action) => return crate::art_boolean::run(action, events),
+        ArtAction::Grid(o) => return crate::art_frame_grid::run(o, events),
         ArtAction::Add {
             package,
             kind:

@@ -35,6 +35,12 @@ pub use frame::{FramePatch, FrameRecord, FrameScalePolicy, FrameSpec};
 // Frame overrides and the locator frame (#859).
 mod frame_overrides;
 pub use frame_overrides::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
+// Graticules and projected grids of a map frame (#872).
+mod frame_grid;
+/// The grid tests' sessions, for the `page.frame_grid.*` conformance tests.
+#[cfg(test)]
+pub(crate) use frame_grid::tests as frame_grid_tests;
+pub use frame_grid::{FrameGridRow, FrameGrids};
 
 // Appearance stacks of fill and stroke slots (#866).
 mod appearance;
@@ -370,6 +376,9 @@ struct ArtSchemas {
     scale_bar_patch: ScaleBarPatch,
     scale_bar_record: ScaleBarRecord,
     linked_art: LinkedArt,
+    // A map frame's grids (#872).
+    frame_grid: carto_core::art::FrameGrid,
+    frame_grids: FrameGrids,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`

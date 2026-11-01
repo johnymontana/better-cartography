@@ -1,0 +1,1 @@
+- A map frame can draw a WGS 84 graticule or a projected grid (fixed or automatic interval, stroke style), densified in the frame CRS, split at the antimeridian, stopped at the poles and clipped to the frame, with untransformable portions reported: `page.frame_grid.list|set`, `carto art grid`, `Engine.art_frame_grids|art_frame_grid_set` (#872).

@@ -3643,3 +3643,5 @@ mod page_attribution;
 
 // Frame-linked scale bars on pages, as JSON text (#853).
 mod page_scale_bar;
+// A map frame's grids, as JSON text (#872).
+mod art_frame_grid;

@@ -76,6 +76,10 @@ mod page_export;
 mod page_furniture;
 #[cfg(test)]
 mod page_furniture_tests;
+// Graticules and projected grids of a map frame (#872).
+mod page_frame_grid;
+#[cfg(test)]
+mod page_frame_grid_tests;
 mod policy;
 mod proposal;
 mod recipe;
@@ -137,4 +141,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page_attribution::HANDLERS,
     art_image::HANDLERS,
     page_furniture::HANDLERS,
+    page_frame_grid::HANDLERS,
 ];

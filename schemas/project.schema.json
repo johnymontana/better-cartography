@@ -5498,6 +5498,13 @@
           "additionalProperties": {
             "$ref": "#/$defs/FrameLayerOverride"
           }
+        },
+        "grids": {
+          "description": "Graticules and projected grids over the map (#872,\n[`super::frame_grid`]), bottom first. Not written when empty.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FrameGrid"
+          }
         }
       },
       "additionalProperties": false,
@@ -5526,6 +5533,105 @@
         }
       },
       "additionalProperties": false
+    },
+    "FrameGrid": {
+      "description": "One grid of a map frame (see the module documentation).",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/GridKind"
+        },
+        "interval": {
+          "description": "`\"auto\"` when absent.",
+          "$ref": "#/$defs/GridInterval",
+          "default": "auto"
+        },
+        "style": {
+          "description": "Stroke slots only; [`default_style`] when absent.",
+          "$ref": "#/$defs/Appearance",
+          "default": {
+            "fill": null,
+            "stroke": {
+              "paint": {
+                "type": "solid",
+                "color": "#808080"
+              },
+              "width_pt": 0.25
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "GridKind": {
+      "description": "What a grid's lines are.",
+      "oneOf": [
+        {
+          "description": "Meridians and parallels of WGS 84, every `interval` degrees. (A\nstruct variant, so a stray field such as `crs` is refused.)",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "graticule"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Lines of constant x and y of `crs` (the frame CRS when absent), every\n`interval` units of it. `crs` must be a projected CRS.",
+          "type": "object",
+          "properties": {
+            "crs": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Crs"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "projected"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "GridInterval": {
+      "description": "How far apart a grid's lines are: chosen from what the frame shows\n(`\"auto\"`, 3 to 12 lines an axis where the frame's aspect allows), or a\nfixed value (`{\"value\": 30}`): degrees for a graticule, grid-CRS units\nfor a projected grid.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "auto"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "AttributionScope": {
       "description": "Whose sources an attribution block credits.",
