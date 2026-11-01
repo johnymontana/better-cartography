@@ -142,7 +142,7 @@ pub(super) fn validate(children: &[ArtNode]) -> Result<(), ArtError> {
 /// Each node inside a group whose transform is `parent` checked in the
 /// group's parent's space: its composed transform within the bounds a
 /// node's own transform has, a map frame's a translation and a scale bar's
-/// rigid (#853).
+/// (#853) or a north arrow's (#865) rigid.
 pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), ArtError> {
     for child in children {
         let world = compose(parent, &child.transform);
@@ -171,6 +171,18 @@ pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), 
                 super::legend::validate_transform(&world).map_err(|e| ArtError {
                     message: format!("legend “{}” inside the group: {}", child.name, e.message),
                     ..e
+                })?
+            }
+            // A north arrow too (#865): it is resized by its size_pt.
+            ArtKind::NorthArrow { .. } => {
+                super::furniture::check_rigid("north arrow", "size_pt", &world).map_err(|e| {
+                    ArtError {
+                        message: format!(
+                            "north arrow “{}” inside the group: {}",
+                            child.name, e.message
+                        ),
+                        ..e
+                    }
                 })?
             }
             ArtKind::Group { children, .. } => check_nested(children, &world)?,

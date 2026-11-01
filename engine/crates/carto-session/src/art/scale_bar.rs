@@ -123,9 +123,10 @@ pub struct ScaleBarRecord {
     pub warning: Option<String>,
 }
 
-/// What a removal does with scale bars linked to a map frame it removes
-/// (#853): `"remove"` removes them too; `{"retarget": "<frame id>"}` links
-/// them to another map frame on their page.
+/// What a removal does with scale bars (#853) and north arrows (#865)
+/// linked to a map frame it removes: `"remove"` removes them too;
+/// `{"retarget": "<frame id>"}` links them to another map frame on their
+/// page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkedArt {
@@ -152,13 +153,20 @@ fn named(nodes: &[&ArtNode]) -> String {
 
 impl Session {
     /// The map frame `id` names, when it is one on page `page`; otherwise a
-    /// `range` refusal at `at`.
-    fn linked_frame_on(&self, page: PageId, id: &str, at: &str) -> Result<ArtId, SessionError> {
+    /// `range` refusal at `at` saying that a `noun` (the linked node's kind,
+    /// a scale bar or a north arrow, #865) is linked to one.
+    pub(crate) fn linked_frame_on(
+        &self,
+        page: PageId,
+        id: &str,
+        at: &str,
+        noun: &str,
+    ) -> Result<ArtId, SessionError> {
         let not_frame = |why: String| {
             problem(
                 at,
                 "range",
-                format!("a scale bar measures a map frame on its page; {why}"),
+                format!("a {noun} is linked to a map frame on its page; {why}"),
             )
         };
         let frame = parse_art_id(id).map_err(|_| not_frame(format!("{id:?} is not an id")))?;
@@ -174,8 +182,9 @@ impl Session {
         }
     }
 
-    /// Refuse a scale bar `node` on page `page` whose frame is not a map
-    /// frame there, at `/frame`; nothing for another kind.
+    /// Refuse a scale bar or a north arrow (#865) `node` on page `page`
+    /// whose frame is not a map frame there, at `/frame`; nothing for a kind
+    /// without a link.
     pub(crate) fn check_scale_bar_link(
         &self,
         page: PageId,
@@ -183,7 +192,7 @@ impl Session {
     ) -> Result<(), SessionError> {
         match node.kind.linked_frame() {
             Some(frame) => self
-                .linked_frame_on(page, &frame.to_string(), "/frame")
+                .linked_frame_on(page, &frame.to_string(), "/frame", node.kind.noun())
                 .map(|_| ()),
             None => Ok(()),
         }
@@ -197,7 +206,7 @@ impl Session {
         spec: ScaleBarSpec,
     ) -> Result<ScaleBarRecord, SessionError> {
         let page = self.existing_page(page_id)?;
-        let frame = self.linked_frame_on(page, &spec.frame, "/frame")?;
+        let frame = self.linked_frame_on(page, &spec.frame, "/frame", "scale bar")?;
         let name = match spec.name.as_deref().map(str::trim) {
             Some(name) => name.to_string(),
             None => {
@@ -293,7 +302,7 @@ impl Session {
         let linked_frame = patch
             .frame
             .as_deref()
-            .map(|f| self.linked_frame_on(page, f, "/frame"))
+            .map(|f| self.linked_frame_on(page, f, "/frame", "scale bar"))
             .transpose()?;
         let patch = ArtPatch {
             linked_frame,
@@ -317,10 +326,10 @@ impl Session {
     }
 
     /// [`remove_art`](Self::remove_art) that says what happens to scale
-    /// bars linked to a map frame it removes (#853). Without `linked`, a
-    /// frame with a linked bar that is not removed with it is refused with
-    /// the problem code `linked` at `/art_ids`, naming the bars and the
-    /// choices; [`LinkedArt::Remove`] removes them too and
+    /// bars (#853) and north arrows (#865) linked to a map frame it removes.
+    /// Without `linked`, a frame with a linked node that is not removed with
+    /// it is refused with the problem code `linked` at `/art_ids`, naming
+    /// them and the choices; [`LinkedArt::Remove`] removes them too and
     /// [`LinkedArt::Retarget`] links them to another map frame on their
     /// page (refused at `/linked/retarget` otherwise), in the same one
     /// "Remove artwork" step. `linked` is not used when nothing is linked.
@@ -396,7 +405,8 @@ impl Session {
                 self.check_art_unlocked(o.id)?;
                 if let LinkedArt::Retarget(target) = linked {
                     let (page, _) = self.project.locate_art(o.id).expect("listed above");
-                    let frame = self.linked_frame_on(page, target, "/linked/retarget")?;
+                    let frame =
+                        self.linked_frame_on(page, target, "/linked/retarget", o.kind.noun())?;
                     if removed.contains(&frame) {
                         return Err(problem(
                             "/linked/retarget",

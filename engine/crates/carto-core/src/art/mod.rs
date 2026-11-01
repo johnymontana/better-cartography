@@ -39,9 +39,10 @@
 //! adding a kind (`Group`) adds one arm to each. `Rect` (#837), `Path`
 //! (#842), point `Text` (#845, [`text`]) and the map frame `Frame`
 //! ([`frame`], #844), the placed image `Image` ([`image`], #874), the
-//! frame-linked scale bar `ScaleBar` ([`furniture`], #853) and the
-//! attribution block `Attribution` ([`attribution`], #884) are the kinds so
-//! far, the frame-linked legend `Legend` ([`legend`], #856), and `Group`
+//! frame-linked scale bar `ScaleBar` ([`furniture`], #853), the north arrow
+//! `NorthArrow` ([`north_arrow`], #865), the attribution block
+//! `Attribution` ([`attribution`], #884) and the frame-linked legend
+//! `Legend` ([`legend`], #856) are the kinds so far, and `Group`
 //! (#855, [`group`]): child nodes placed in the group's own space. The enum is
 //! internally tagged by `"type"` with no catch-all variant: a build that
 //! meets a kind it does not know fails to read the file and never rewrites
@@ -79,6 +80,7 @@ pub mod hit;
 pub mod image;
 pub mod legend;
 pub mod mask;
+pub mod north_arrow;
 pub mod path;
 mod rect;
 pub mod text;
@@ -103,6 +105,7 @@ pub use group::{ArtLocation, MAX_GROUP_DEPTH};
 pub use image::{MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE_PX};
 pub use legend::{LegendChange, LegendEntryId, LegendPolicy};
 pub use mask::MAX_CLIP_DEPTH;
+pub use north_arrow::{GeoPoint, NorthArrowStyle, NorthMode, NorthReference};
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign, TextFrame, VAlign};
 
@@ -465,6 +468,23 @@ pub enum ArtKind {
         heading: Option<String>,
         text_style: AttributionTextStyle,
     },
+    /// A north arrow ([`north_arrow`], #865) pointing to true or grid north
+    /// (`mode`) of the map frame `frame` on the same page, taken at
+    /// `reference`: the frame's centre or a geo-anchored point. Its
+    /// direction is derived from the frame when drawn, never stored. It
+    /// turns in the square `(0, 0)–(size_pt, size_pt)`; its "N" is set in
+    /// `font`. Drawn in the node's fill; no stroke.
+    NorthArrow {
+        frame: ArtId,
+        #[serde(default)]
+        mode: NorthMode,
+        #[serde(default)]
+        reference: NorthReference,
+        #[serde(default)]
+        style: NorthArrowStyle,
+        size_pt: f64,
+        font: FontSpec,
+    },
 }
 
 const fn furniture_segments() -> u8 {
@@ -590,6 +610,14 @@ pub enum ArtField {
     MaxHeightPt,
     /// A legend's heading (#856).
     Heading,
+    /// Which north a north arrow shows (#865).
+    NorthMode,
+    /// Where a north arrow takes north (#865).
+    NorthReference,
+    /// A north arrow's style (#865).
+    ArrowStyle,
+    /// A north arrow's size, in points (#865).
+    ArrowSizePt,
 }
 
 impl ArtField {
@@ -599,12 +627,14 @@ impl ArtField {
     /// `"tracking_pt"`, `"anchor"`, `"stroke"`, `"center"`,
     /// `"scale_denominator"`, `"rotation_deg"`, `"clip"`, `"crs"`,
     /// `"fit_extent"` or `"frame"`, an attribution block's (#884) `"scope"`,
-    /// `"separator"`, `"prefix"`, `"suffix"` or `"credits"`, or a scale
+    /// `"separator"`, `"prefix"`, `"suffix"` or `"credits"`, a scale
     /// bar's (#853) `"frame"` (its linked map frame: the same JSON key as a
     /// text's frame, since each kind owns one), `"units"`, `"segments"`,
     /// `"length_hint_pt"`, `"style"` and `"label_format/show_note"`, a
     /// legend's (#856) `"frame"`, `"entries_policy"`, `"columns"`,
-    /// `"max_height_pt"` and `"heading"`; a font's own fields are the JSON pointer
+    /// `"max_height_pt"` and `"heading"`, or a north arrow's (#865)
+    /// `"frame"`, `"mode"`, `"reference"`, `"style"` and `"size_pt"`; a
+    /// font's own fields are the JSON pointer
     /// below `font`: `"font/family"`, `"font/size_pt"`, `"font/weight"`, a
     /// text frame's below `frame`: `"frame/w"`, `"frame/h"`,
     /// `"frame/inset"`, `"frame/path"`, `"frame/offset"`; an appearance's
@@ -683,6 +713,10 @@ impl ArtField {
             ArtField::Columns => "columns",
             ArtField::MaxHeightPt => "max_height_pt",
             ArtField::Heading => "heading",
+            ArtField::NorthMode => "mode",
+            ArtField::NorthReference => "reference",
+            ArtField::ArrowStyle => "style",
+            ArtField::ArrowSizePt => "size_pt",
         }
     }
 }
@@ -916,6 +950,9 @@ impl ArtNode {
         if let ArtKind::Legend { .. } = self.kind {
             legend::validate_transform(&self.transform).map_err(context)?;
         }
+        if let ArtKind::NorthArrow { .. } = self.kind {
+            furniture::check_rigid("north arrow", "size_pt", &self.transform).map_err(context)?;
+        }
         // A clipping group's bounds are its clip's (#879); every child is
         // still bounded, so the reach is of everything in it.
         let reach = mask::content_bounds_through(self, &self.transform)
@@ -966,7 +1003,7 @@ impl ArtNode {
                 None => group::bounds(children, t),
             },
             ArtKind::Attribution { anchor, .. } => transformed_box(t, attribution::bounds(*anchor)),
-            ArtKind::ScaleBar { .. } | ArtKind::Legend { .. } => {
+            ArtKind::ScaleBar { .. } | ArtKind::Legend { .. } | ArtKind::NorthArrow { .. } => {
                 transformed_box(t, self.kind.local_bounds())
             }
         }
@@ -1038,6 +1075,7 @@ impl ArtKind {
             ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale_bar",
             ArtKind::Legend { .. } => "legend",
+            ArtKind::NorthArrow { .. } => "north_arrow",
         }
     }
 
@@ -1053,6 +1091,7 @@ impl ArtKind {
             ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale bar",
             ArtKind::Legend { .. } => "legend",
+            ArtKind::NorthArrow { .. } => "north arrow",
         }
     }
 
@@ -1114,6 +1153,12 @@ impl ArtKind {
                 text_style,
                 ..
             } => legend::validate(*columns, *max_height_pt, heading.as_deref(), text_style),
+            ArtKind::NorthArrow {
+                size_pt,
+                font,
+                reference,
+                ..
+            } => north_arrow::validate(*size_pt, font, reference),
         }
     }
 
@@ -1145,6 +1190,7 @@ impl ArtKind {
             }
             ArtKind::ScaleBar { .. } => furniture::check_appearance(appearance),
             ArtKind::Legend { .. } => legend::check_appearance(appearance),
+            ArtKind::NorthArrow { .. } => furniture::check_ink("north arrow", appearance),
         }
     }
 
@@ -1166,6 +1212,7 @@ impl ArtKind {
                 ..
             } => furniture::bounds(*length_hint_pt, label_format),
             ArtKind::Legend { .. } => legend::bounds(),
+            ArtKind::NorthArrow { size_pt, .. } => north_arrow::bounds(*size_pt),
         }
     }
 
@@ -1253,16 +1300,20 @@ impl ArtKind {
             // Its entries take the project's layers and the shaper:
             // `carto_render::page::legend` draws it.
             ArtKind::Legend { .. } => Vec::new(),
+            // Its direction takes the linked frame's convergence, which
+            // needs PROJ: `carto_render::page::north_arrow` draws it.
+            ArtKind::NorthArrow { .. } => Vec::new(),
         }
     }
 
-    /// The map frame this node is linked to: a scale bar's `frame` (#853),
-    /// a legend's (#856); `None` for a kind without a link. Frame-linked furniture (#865's
-    /// north arrow) answers here too, so links are found in one place.
+    /// The map frame this node is linked to: a scale bar's (#853), a
+    /// legend's (#856) or a north arrow's (#865) `frame`; `None` for a kind
+    /// without a link. Links are found here and nowhere else.
     pub fn linked_frame(&self) -> Option<ArtId> {
         match self {
-            ArtKind::ScaleBar { frame, .. } => Some(*frame),
-            ArtKind::Legend { frame, .. } => Some(*frame),
+            ArtKind::ScaleBar { frame, .. }
+            | ArtKind::Legend { frame, .. }
+            | ArtKind::NorthArrow { frame, .. } => Some(*frame),
             ArtKind::Rect { .. }
             | ArtKind::Path { .. }
             | ArtKind::Text { .. }

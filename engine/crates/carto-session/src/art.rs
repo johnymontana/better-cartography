@@ -63,6 +63,10 @@ mod legend;
 pub(crate) use legend::local_box as legend_local_box;
 pub use legend::{LegendPatch, LegendRecord, LegendSpec};
 
+// Frame-linked north arrows (#865).
+mod north_arrow;
+pub use north_arrow::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
+
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -390,6 +394,9 @@ struct ArtSchemas {
     legend_record: LegendRecord,
     length_or_none: legend::LengthOrNone,
     heading_or_none: legend::HeadingOrNone,
+    north_arrow_spec: NorthArrowSpec,
+    north_arrow_patch: NorthArrowPatch,
+    north_arrow_record: NorthArrowRecord,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -408,10 +415,11 @@ struct ArtSchemas {
 /// `DocumentColor`, `ColorProfileInfo`, `ProfileRequest` and `ProfileReport`
 /// (#860), `AttributionSpec`, `AttributionPatch`, `AttributionRecord` and
 /// `AttributionRegeneration` (#884), `ImageSpec`, `ImagePatch` and
-/// `ImageRecord` (#874), `ScaleBarSpec`, `ScaleBarPatch`,
-/// `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt` (#853), and
-/// `LegendSpec`, `LegendPatch`, `LegendRecord` and `page.legend.set`'s
-/// `LengthOrNone` and `HeadingOrNone` (#856).
+/// `ImageRecord` (#874), `ScaleBarSpec`, `ScaleBarPatch`, `ScaleBarRecord`
+/// and `art.tree.remove`'s `LinkedArt` (#853), `LegendSpec`, `LegendPatch`,
+/// `LegendRecord` and `page.legend.set`'s `LengthOrNone` and
+/// `HeadingOrNone` (#856), and `NorthArrowSpec`, `NorthArrowPatch` (with
+/// `NorthReferenceSpec`) and `NorthArrowRecord` (#865).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -450,6 +458,7 @@ fn refused(prefix: &str, error: ArtError) -> SessionError {
             | "/frame"
             | "/image"
             | "/scale_bar"
+            | "/north_arrow"
             | "/attribution"
             | "/legend"
     );
@@ -796,7 +805,7 @@ impl Session {
         }
         self.check_frame_scale(&next).map_err(|e| refused("", e))?;
         // A scale bar measures a map frame on its page (#853), a legend
-        // lists one (#856).
+        // lists one (#856), a north arrow (#865) points to its north.
         if let Some((page, _)) = self.project.locate_art(id) {
             self.check_legend_link(page, &next)?;
             self.check_scale_bar_link(page, &next)?;

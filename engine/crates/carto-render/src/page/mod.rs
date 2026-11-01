@@ -54,6 +54,9 @@
 //! entry's sample and label, listed from its linked map frame's layers and
 //! styles each time the page is compiled; entries that do not fit are a
 //! warning, never dropped silently.
+//! A north arrow (#865, [`north_arrow`]) is one group too, turned to true or
+//! grid north of the map frame it is linked to, measured each time the page
+//! is compiled; one that cannot be measured is a warning and draws nothing.
 //!
 //! Area and path text (#851) are one group too, holding the one text item
 //! [`crate::art_text::text_item_on_page`] sets: an area text's visible
@@ -73,6 +76,7 @@ pub mod frame;
 pub mod image;
 pub mod legend;
 pub mod mask;
+pub mod north_arrow;
 pub mod scale_bar;
 
 /// How [`compile_page`] lays a page out.
@@ -353,6 +357,11 @@ fn compile_kind(
             &context.scene.assets,
             warnings,
         ),
+        // A north arrow (#865) is turned to its linked map frame's north,
+        // less its own rotation on the page.
+        ArtKind::NorthArrow { .. } => {
+            north_arrow::north_arrow_group(context.project, node, parent, context.items, warnings)
+        }
         ArtKind::Rect { .. } | ArtKind::Path { .. } => node_group(node),
     })
 }

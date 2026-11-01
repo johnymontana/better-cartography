@@ -595,6 +595,7 @@ pub fn manifest() -> &'static [Capability] {
             art_image::ROWS,
             page_furniture::ROWS,
             page_legend::ROWS,
+            page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
         ]
         .concat();

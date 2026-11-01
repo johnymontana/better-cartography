@@ -82,6 +82,8 @@ mod page_furniture_tests;
 mod page_legend;
 #[cfg(test)]
 mod page_legend_tests;
+#[cfg(test)]
+mod page_north_arrow_tests;
 mod policy;
 mod proposal;
 mod recipe;
