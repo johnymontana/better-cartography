@@ -75,6 +75,18 @@ class PruneTests(unittest.TestCase):
             self.assertIn(vanished.name, [p.name for p in removed])
             self.assertTrue((deps / f"libcarto_session-{'a' * 16}.rlib").exists())
 
+    def test_example_binaries_are_pruned_per_name_too(self):
+        with tempfile.TemporaryDirectory() as temp:
+            examples = Path(temp) / "debug/examples"
+            examples.mkdir(parents=True)
+            old = self.executable_set(examples, "schemas", "a" * 16, age=7200)
+            new = self.executable_set(examples, "schemas", "b" * 16, age=10)
+            prune.prune(Path(temp), keep=1)
+            for p in old:
+                self.assertFalse(p.exists(), p)
+            for p in new:
+                self.assertTrue(p.exists(), p)
+
     def test_missing_target_is_a_noop(self):
         self.assertEqual(prune.prune(Path("/nonexistent/target"), keep=3), [])
 

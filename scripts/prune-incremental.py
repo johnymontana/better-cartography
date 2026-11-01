@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Keep the newest N incremental-compilation directories, workspace artifact sets per crate and
-test or binary executables per name in a Cargo target.
+test, binary or example executables per name in a Cargo target.
 
 Cargo names them <crate>-<hash>, one per (branch, feature set, profile) that ever built
 there; only the current branch's are reused. On a persistent CI runner they were 22 GB of
@@ -34,6 +34,17 @@ def mtime(path: Path) -> float:
         return path.stat().st_mtime
     except OSError:
         return 0.0
+
+
+def remove_older_sets(hashes: dict[str, list[Path]], keep: int, removed: list[Path]) -> None:
+    ordered = sorted(hashes.values(), key=lambda files: max(mtime(f) for f in files), reverse=True)
+    for files in ordered[keep:]:
+        for stale in files:
+            if stale.is_dir():
+                shutil.rmtree(stale, ignore_errors=True)
+            else:
+                stale.unlink(missing_ok=True)
+            removed.append(stale)
 
 
 def executable_sets(deps: Path) -> dict[str, dict[str, list[Path]]]:
@@ -70,6 +81,11 @@ def prune(target: Path, keep: int) -> list[Path]:
                 for stale in entries[keep:]:
                     shutil.rmtree(stale, ignore_errors=True)
                     removed.append(stale)
+        # Every example binary (schemas, capabilities, tetons_map, ...) is hashed per branch too.
+        examples = profile / "examples"
+        if examples.is_dir():
+            for hashes in executable_sets(examples).values():
+                remove_older_sets(hashes, keep, removed)
         deps = profile / "deps"
         if deps.is_dir():
             # One artifact set per (crate, metadata hash): the rlib, the test binary, its
@@ -82,14 +98,7 @@ def prune(target: Path, keep: int) -> list[Path]:
             for name, hashes in executable_sets(deps).items():
                 sets.setdefault(f"bin:{name}", {}).update(hashes)
             for hashes in sets.values():
-                ordered = sorted(hashes.values(), key=lambda files: max(mtime(f) for f in files), reverse=True)
-                for files in ordered[keep:]:
-                    for stale in files:
-                        if stale.is_dir():
-                            shutil.rmtree(stale, ignore_errors=True)
-                        else:
-                            stale.unlink(missing_ok=True)
-                        removed.append(stale)
+                remove_older_sets(hashes, keep, removed)
     return removed
 
 
