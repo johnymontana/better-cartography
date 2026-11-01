@@ -1,0 +1,1 @@
+- A tester can place a legend linked to a map frame that lists its layers' style rules with real symbol samples (fill, line, marker, gradient, colour-ramp bar), flows into columns, reports what does not fit and follows style changes on the next export: `page.legend.add/get/set`, `carto art add legend` (#856).
