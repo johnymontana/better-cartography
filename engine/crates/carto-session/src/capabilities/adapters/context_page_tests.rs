@@ -3,8 +3,9 @@
 //! snapshot reports for the host's selection, and `agent.context.list`
 //! pages the selected artwork and the page's frames as the card says.
 //!
-//! A row added to the `page` or `art` domain needs an entry in [`TABLE`]:
-//! the conformance test fails, naming it, until it has one.
+//! A row added to the `page` or `art` domain needs an entry in [`TABLE`],
+//! or in [`STAGED`] when its target must be made first: the conformance
+//! test fails, naming it, until it has one.
 
 use serde_json::{Value, json};
 
@@ -385,7 +386,132 @@ const TABLE: &[(&str, Template)] = &[
         order.reverse();
         json!({"art_id": i.card, "slot_ids": order})
     }),
+    // Effects (#885).
+    (
+        "art.effect.add",
+        |i| json!({"art_id": i.card, "kind": "drop_shadow"}),
+    ),
+    ("art.effect.get", |i| json!({"art_id": i.card})),
+    // Masks (#882): the panel group's only child masks it.
+    (
+        "art.mask.add",
+        |i| json!({"art_id": i.group, "by": i.panel}),
+    ),
+    // Offset paths and outline strokes (#889).
+    (
+        "art.offset.preview",
+        |i| json!({"art_id": i.card, "distance_pt": 2.0}),
+    ),
+    (
+        "art.offset.apply",
+        |i| json!({"art_id": i.card, "distance_pt": 2.0}),
+    ),
+    // Fonts (#862).
+    ("art.font_report.get", |_| json!({})),
+    (
+        "art.text.set_family",
+        |_| json!({"from_family": "Helvetica", "to_family": "Times"}),
+    ),
+    ("art.text_outline.add", |i| json!({"art_ids": [i.title]})),
+    // North arrows.
+    (
+        "page.north_arrow.add",
+        |i| json!({"page_id": i.page, "frame": i.frame, "at_pt": [360.0, 400.0]}),
+    ),
 ];
+
+/// The arguments of a row whose target the fixture does not hold, made
+/// first through `invoke` on the fixture's session.
+type Staged = fn(&mut Session, &Ids) -> Value;
+
+/// Rows whose target is made first: an effect, a mask, a preview, a north
+/// arrow, or the card's stroke slot.
+const STAGED: &[(&str, Staged)] = &[
+    ("art.effect.set", |s, i| {
+        let effect = staged_effect(s, i);
+        json!({"art_id": i.card, "effect_id": effect, "opacity": 0.25})
+    }),
+    ("art.effect.remove", |s, i| {
+        let effect = staged_effect(s, i);
+        json!({"art_id": i.card, "effect_id": effect})
+    }),
+    ("art.mask.set", |s, i| {
+        staged_mask(s, i);
+        json!({"art_id": i.group, "invert": true})
+    }),
+    ("art.mask.remove", |s, i| {
+        staged_mask(s, i);
+        json!({"art_id": i.group})
+    }),
+    (
+        "art.outline_stroke.preview",
+        |s, i| json!({"art_id": i.card, "slot_id": stroke_slot(s, i)}),
+    ),
+    (
+        "art.outline_stroke.apply",
+        |s, i| json!({"art_id": i.card, "slot_id": stroke_slot(s, i)}),
+    ),
+    ("art.path_preview.cancel", |s, i| {
+        let preview = ok(invoke_approved(
+            s,
+            InvokeRequest::new(
+                "art.offset.preview",
+                json!({"art_id": i.card, "distance_pt": 2.0}),
+            ),
+        ));
+        json!({"preview_id": preview["preview_id"]})
+    }),
+    (
+        "page.north_arrow.get",
+        |s, i| json!({"art_id": staged_arrow(s, i)}),
+    ),
+    (
+        "page.north_arrow.set",
+        |s, i| json!({"art_id": staged_arrow(s, i), "style": "split"}),
+    ),
+];
+
+/// A drop shadow on the card; its id.
+fn staged_effect(s: &mut Session, i: &Ids) -> Value {
+    let effect = ok(invoke_approved(
+        s,
+        InvokeRequest::new(
+            "art.effect.add",
+            json!({"art_id": i.card, "kind": "drop_shadow"}),
+        ),
+    ));
+    effect["id"].clone()
+}
+
+/// The panel group masked by its panel.
+fn staged_mask(s: &mut Session, i: &Ids) {
+    ok(invoke_approved(
+        s,
+        InvokeRequest::new("art.mask.add", json!({"art_id": i.group, "by": i.panel})),
+    ));
+}
+
+/// The id of the card's stroke slot.
+fn stroke_slot(s: &mut Session, i: &Ids) -> Value {
+    let appearance = ok(s.invoke(InvokeRequest::new(
+        "art.appearance.get",
+        json!({"art_id": i.card}),
+    )));
+    appearance["slots"]
+        .as_array()
+        .and_then(|slots| slots.iter().find(|slot| slot["kind"]["type"] == "stroke"))
+        .unwrap_or_else(|| panic!("no stroke slot in {appearance}"))["id"]
+        .clone()
+}
+
+/// A north arrow for the main map; its id.
+fn staged_arrow(s: &mut Session, i: &Ids) -> String {
+    add(
+        s,
+        "page.north_arrow.add",
+        json!({"page_id": i.page, "frame": i.frame, "at_pt": [360.0, 400.0]}),
+    )
+}
 
 /// Rows the fixture's state refuses on purpose, and the refusal: the lock
 /// the context reports is the lock the engine enforces.
@@ -405,25 +531,27 @@ fn every_page_and_art_row_is_reachable_from_the_selection() {
     let missing: Vec<&str> = rows
         .iter()
         .copied()
-        .filter(|id| !TABLE.iter().any(|(t, _)| t == id))
+        .filter(|id| !TABLE.iter().any(|(t, _)| t == id) && !STAGED.iter().any(|(t, _)| t == id))
         .collect();
     assert!(
         missing.is_empty(),
-        "page/art rows without an entry in context_page_tests::TABLE: {missing:?}"
+        "page/art rows without an entry in context_page_tests::TABLE or STAGED: {missing:?}"
     );
     let stale: Vec<&str> = TABLE
         .iter()
         .map(|(id, _)| *id)
+        .chain(STAGED.iter().map(|(id, _)| *id))
         .filter(|id| !rows.contains(id))
         .collect();
     assert!(stale.is_empty(), "TABLE names no such row: {stale:?}");
 
     let mut problems = Vec::new();
-    for (id, template) in TABLE {
-        let row = manifest().iter().find(|r| r.id == *id).unwrap();
+    let mut check = |id: &str, stage: &dyn Fn(&mut Session, &Ids) -> Value| {
+        let row = manifest().iter().find(|r| r.id == id).unwrap();
         assert_eq!(row.availability, Availability::Implemented, "{id}");
         let (mut s, _dir, ids) = fixture();
-        let outcome = invoke_approved(&mut s, InvokeRequest::new(*id, template(&ids)));
+        let args = stage(&mut s, &ids);
+        let outcome = invoke_approved(&mut s, InvokeRequest::new(id, args));
         let text = outcome.to_json().to_string();
         let unreachable = match &outcome {
             Outcome::Unavailable { .. } => true,
@@ -433,7 +561,7 @@ fn every_page_and_art_row_is_reachable_from_the_selection() {
             Outcome::Failed { message } => message.contains("not found"),
             _ => false,
         };
-        let expected = REFUSED.iter().find(|(r, _)| r == id).map(|(_, why)| *why);
+        let expected = REFUSED.iter().find(|(r, _)| *r == id).map(|(_, why)| *why);
         let fine = match (expected, &outcome) {
             (None, Outcome::Success { .. } | Outcome::Unchanged { .. }) => true,
             (Some(why), Outcome::Denied { reason_code, .. }) => reason_code == why,
@@ -442,6 +570,12 @@ fn every_page_and_art_row_is_reachable_from_the_selection() {
         if unreachable || !fine {
             problems.push(format!("{id}: {text}"));
         }
+    };
+    for (id, template) in TABLE {
+        check(id, &|_, i| template(i));
+    }
+    for (id, staged) in STAGED {
+        check(id, staged);
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
