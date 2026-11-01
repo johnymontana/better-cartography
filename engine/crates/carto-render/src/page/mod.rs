@@ -61,6 +61,12 @@
 //! Area and path text (#851) are one group too, holding the one text item
 //! [`crate::art_text::text_item_on_page`] sets: an area text's visible
 //! lines, a path text along its path artwork.
+//!
+//! A node with enabled effects (#885, [`crate::effects`]) is its group
+//! wrapped in one more, untransformed group that carries them, so a drop
+//! shadow's offset and every blur are in the space the node is placed in
+//! (page points at the top level) whatever the node's own transform, and a
+//! clipping group's shadow falls outside its clip.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -227,11 +233,24 @@ struct Context<'a, 'c> {
     colors: &'a RefCell<crate::color_profile::ColorManager<'c>>,
 }
 
+/// [`compile_drawing`] of one node under its enabled effects (#885): the
+/// drawing wrapped in a group carrying them ([`crate::effects::with_effects`]),
+/// so they apply in the space the node is placed in.
+fn compile_node(
+    node: &ArtNode,
+    parent: &Affine,
+    context: &Context<'_, '_>,
+    warnings: &mut Vec<String>,
+) -> Result<Option<Group>, PageCompileError> {
+    Ok(compile_drawing(node, parent, context, warnings)?
+        .map(|group| crate::effects::with_effects(node, group)))
+}
+
 /// The group of one visible, validated node (a map frame with its map, a
 /// group of artwork with its visible children's groups, #855) placed in a
 /// space whose transform to the page is `parent` (the identity at the top
 /// level); `None` when it paints nothing.
-fn compile_node(
+fn compile_drawing(
     node: &ArtNode,
     parent: &Affine,
     context: &Context<'_, '_>,
@@ -247,7 +266,7 @@ fn compile_node(
     Ok(group)
 }
 
-/// [`compile_node`] before colour management.
+/// [`compile_drawing`] before colour management.
 fn compile_kind(
     node: &ArtNode,
     parent: &Affine,

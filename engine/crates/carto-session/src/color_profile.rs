@@ -106,7 +106,7 @@ pub enum ProfileOperation {
 #[serde(deny_unknown_fields)]
 pub struct ProfileChange {
     pub location: ColorLocation,
-    /// `swatch`, `fill` or `stroke`.
+    /// `swatch`, `fill`, `stroke` or `drop_shadow` (#885).
     pub what: String,
     /// The swatch's or the artwork's name.
     pub name: String,
@@ -120,7 +120,7 @@ pub struct ProfileChange {
 #[serde(deny_unknown_fields)]
 pub struct ProfileSkip {
     pub location: ColorLocation,
-    /// `swatch`, `fill` or `stroke`.
+    /// `swatch`, `fill`, `stroke` or `drop_shadow` (#885).
     pub what: String,
     pub name: String,
     pub value: ColorValue,
@@ -220,7 +220,7 @@ fn target(
     Ok(Some(r))
 }
 
-/// What `location` is: `swatch`, `fill` or `stroke`.
+/// What `location` is: `swatch`, `fill`, `stroke` or `drop_shadow`.
 fn what(project: &Project, location: ColorLocation) -> String {
     match location {
         ColorLocation::Swatch { .. } => "swatch",
@@ -228,6 +228,7 @@ fn what(project: &Project, location: ColorLocation) -> String {
             .art(art)
             .and_then(|n| n.appearance.slot(slot))
             .map_or("paint", |s| s.kind.name()),
+        ColorLocation::Effect { .. } => "drop_shadow",
     }
     .to_string()
 }
