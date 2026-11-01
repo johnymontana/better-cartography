@@ -201,6 +201,47 @@ fn turning_the_arrow_keeps_it_pointing_north() {
     assert!((drawn.to_degrees() - l.drawn_deg).abs() < 1e-4);
 }
 
+/// ADR 0015 E12 on E6's frame: a view turned 30° puts grid north at 30°
+/// and true north at 28.537° clockwise from page up. The frame node's own
+/// rotation adds to the view's once, never twice: 20° on the box and 10° in
+/// the view are the same 30°. Turning a frame is #895's and still refused
+/// by validation; the layout is built here without it, so the arrow is
+/// right when #895 lifts the refusal.
+#[test]
+fn a_turned_frame_turns_grid_and_true_north_once() {
+    let mut f = frame(Some(UTM32), [500_000.0, 5_205_000.0]);
+    let ArtKind::Frame { view, .. } = &mut f.kind else {
+        unreachable!()
+    };
+    view.rotation_deg = 30.0;
+    let a = arrow(&f, NorthMode::True, at(11.0, 47.0));
+    let l = laid(&project(vec![f.clone(), a.clone()]), &a);
+    assert_eq!(l.grid_north_deg, 30.0);
+    assert!(
+        (l.true_north_deg - 28.537).abs() < 1e-3,
+        "{}",
+        l.true_north_deg
+    );
+    assert_eq!(l.drawn_deg, l.true_north_deg);
+    let mut split = f.clone();
+    let ArtKind::Frame { view, .. } = &mut split.kind else {
+        unreachable!()
+    };
+    view.rotation_deg = 10.0;
+    let mut box_turn = rotation(20.0);
+    (box_turn[4], box_turn[5]) = (56.0, 56.0);
+    split.transform = box_turn;
+    let a = arrow(&split, NorthMode::Grid, at(11.0, 47.0));
+    let l = laid(&project(vec![split, a.clone()]), &a);
+    assert!(
+        (l.grid_north_deg - 30.0).abs() < 1e-9,
+        "{}",
+        l.grid_north_deg
+    );
+    assert!((l.drawn_deg - 30.0).abs() < 1e-9);
+    assert!((l.true_north_deg - 28.537).abs() < 1e-3);
+}
+
 /// A dangling link, a link to another kind, a reference off the globe or
 /// at a pole have no direction: the page compiles, warns and draws no
 /// arrow.
