@@ -1,0 +1,1 @@
+- Paths and rectangles combine into compound paths with an explicit nonzero or evenodd rule, and unite, subtract, intersect or exclude into one evenodd path refitted as Bézier curves within 0.05 pt; operands come back through undo (`carto art boolean`, `carto art compound make|release`, `art.boolean.apply`, `art.compound.group`, `art.compound.ungroup`) (#873).

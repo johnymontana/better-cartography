@@ -2200,6 +2200,69 @@
       }
     },
     {
+      "id": "art.boolean.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Unite, subtract, intersect or exclude paths and rectangles that share one parent, as one undo step: they are replaced by one path that keeps the topmost operand's id, name, appearance and transform (so its strokes draw as wide as before and path text set on it stays on it), at the topmost operand's place; the other operands' ids are gone. The result is always under the evenodd fill rule so holes are holes. subtract is the bottom-most operand minus the union of all the others; exclude keeps what an odd number of operands cover; union and intersect take any number. Curves are refitted as Bézier curves within 0.05 pt of the exact result, never left as a polyline. Returns the path's record. Undo puts the operands back exactly. Refused, with nothing changed, at /art_ids: fewer than two operands, different parents or an open subpath (range), text, a map frame or a group (type), an empty or degenerate result such as disjoint shapes intersected (empty_result), and a result that cannot be refitted within 0.05 pt (numeric_precision); a locked operand or one in a locked group, or the clip of a clipping group, is refused too.",
+      "arguments": [
+        {
+          "name": "op",
+          "type": "enum",
+          "values": [
+            "union",
+            "subtract",
+            "intersect",
+            "exclude"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "The boolean."
+        },
+        {
+          "name": "art_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The operands' ids, as art.tree.list reports them: two or more paths or rectangles with one parent_id on one page, in any order (their stacking order decides); a repeated id counts once."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#873",
+      "tests": [
+        "art_boolean_adapters_match_session_and_one_history_step",
+        "art_boolean_rows_refuse_bad_input_and_locks_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_boolean"
+        ],
+        "ffi": [
+          "Engine.art_boolean"
+        ],
+        "cli": [
+          "art boolean"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.clip.add",
       "version": 1,
       "domain": "art",
@@ -2296,6 +2359,117 @@
         ],
         "cli": [
           "art clip release"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.compound.group",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Combine paths and rectangles that share one parent into one compound path under an explicit fill rule, as one undo step: all their subpaths, open or closed, bottom operand first, in one path that keeps the topmost operand's id, name, appearance and transform, at the topmost operand's place; the other operands' ids are gone. Returns the compound's record. Undo puts the operands back exactly. Refused, with nothing changed, at /art_ids: fewer than two operands or different parents (range), text, a map frame or a group (type); a locked operand or one in a locked group, or the clip of a clipping group, is refused too.",
+      "arguments": [
+        {
+          "name": "art_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The operands' ids, as art.tree.list reports them: two or more paths or rectangles with one parent_id on one page, in any order (their stacking order decides); a repeated id counts once."
+        },
+        {
+          "name": "fill_rule",
+          "type": "enum",
+          "values": [
+            "nonzero",
+            "evenodd"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "What the compound's fill covers where subpaths overlap: nonzero (by winding) or evenodd (alternating, so an inner subpath is a hole)."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#873",
+      "tests": [
+        "art_boolean_adapters_match_session_and_one_history_step",
+        "art_boolean_rows_refuse_bad_input_and_locks_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_compound_make"
+        ],
+        "ffi": [
+          "Engine.art_compound_make"
+        ],
+        "cli": [
+          "art compound make"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.compound.ungroup",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Release a compound path into one path per subpath, in order, in its place, each keeping its transform, fill rule and appearance, the first also its id, as one undo step; returns their records, bottom first. Undo restores the compound exactly. Refused, with nothing changed, at /art_id when the node is not a path (type) or is a path of one subpath (range); a locked node or one in a locked group, or the clip of a clipping group, is refused too.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The compound path's id, as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ArtRecord"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#873",
+      "tests": [
+        "art_boolean_adapters_match_session_and_one_history_step",
+        "art_boolean_rows_refuse_bad_input_and_locks_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_compound_release"
+        ],
+        "ffi": [
+          "Engine.art_compound_release"
+        ],
+        "cli": [
+          "art compound release"
         ],
         "native": []
       }

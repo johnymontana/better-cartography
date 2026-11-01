@@ -13,6 +13,10 @@ mod art;
 mod art_appearance;
 #[cfg(test)]
 mod art_appearance_tests;
+// Compound paths and path booleans (#873).
+mod art_boolean;
+#[cfg(test)]
+mod art_boolean_tests;
 // Clipping groups of page artwork (#879).
 mod art_clip;
 #[cfg(test)]
@@ -125,6 +129,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_group::HANDLERS,
     art_frame_override::HANDLERS,
     art_clip::HANDLERS,
+    art_boolean::HANDLERS,
     color_profile::HANDLERS,
     art_image::HANDLERS,
     page_furniture::HANDLERS,

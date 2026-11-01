@@ -67,6 +67,8 @@
 //! it is in.
 
 mod appearance;
+// Compound paths and the four path booleans (#873).
+pub mod boolean;
 pub mod frame;
 pub mod frame_overrides;
 pub mod furniture;

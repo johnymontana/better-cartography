@@ -11911,6 +11911,8 @@ pub use color::SwatchSpec;
 mod art_group;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Compound paths and path booleans (#873).
+mod art_boolean;
 // The document's colour profiles: inspect, assign and convert with ICC (#860).
 mod color_profile;
 pub use color_profile::{

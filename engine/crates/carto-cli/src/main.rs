@@ -25,6 +25,8 @@ mod art_transform;
 mod art_group;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Compound paths and path booleans (#873).
+mod art_boolean;
 mod capability;
 mod catalog;
 mod catalog_3dep;
