@@ -100,9 +100,10 @@ pub(super) fn scan(bytes: &[u8]) -> Result<Scanned, Refusal> {
     let text =
         std::str::from_utf8(bytes).or_else(|_| refuse("format", "the SVG is not UTF-8 text"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let lines = Lines::new(text);
     let mut external_refs = Vec::new();
-    external_dtd(text, &mut external_refs);
-    check_entities(text, &mut external_refs)?;
+    external_dtd(text, &lines, &mut external_refs);
+    check_entities(text, &lines, &mut external_refs)?;
     let doc = Document::parse_with_options(text, parsing_options()).map_err(parse_refusal)?;
     // `<?xml-stylesheet href="…"?>`: a style sheet outside the file.
     for (node, pi) in doc
@@ -118,7 +119,7 @@ pub(super) fn scan(bytes: &[u8]) -> Result<Scanned, Refusal> {
                 tag: "?xml-stylesheet".into(),
                 attribute: "href".into(),
                 href: shorten(href.trim()),
-                line: Some(line_of(&doc, node.range().start)),
+                line: Some(lines.at(node.range().start)),
             });
         }
     }
@@ -132,7 +133,7 @@ pub(super) fn scan(bytes: &[u8]) -> Result<Scanned, Refusal> {
             ),
         );
     }
-    let mut walk = Walk::new(&doc);
+    let mut walk = Walk::new(&doc, &lines);
     walk.run(root)?;
     walk.check_expansion(root)?;
     let view_box = root.attribute("viewBox").and_then(parse_view_box);
@@ -200,9 +201,27 @@ fn parse_view_box(text: &str) -> Option<[f64; 4]> {
     values.try_into().ok()
 }
 
-/// The 1-based line of byte `at` of `text`.
-fn line_of(doc: &Document, at: usize) -> u32 {
-    doc.text_pos_at(at).row
+/// The line numbers of a text: its newlines' byte offsets, found in one
+/// pass, so a line is a binary search rather than a count from the start
+/// (roxmltree's `text_pos_at` counts from byte 0 every time, which made
+/// the scan quadratic in the file's size).
+pub(super) struct Lines(Vec<usize>);
+
+impl Lines {
+    pub(super) fn new(text: &str) -> Self {
+        Lines(
+            text.bytes()
+                .enumerate()
+                .filter_map(|(i, b)| (b == b'\n').then_some(i))
+                .collect(),
+        )
+    }
+
+    /// The 1-based line of byte `at`.
+    pub(super) fn at(&self, at: usize) -> u32 {
+        let before = self.0.partition_point(|&newline| newline < at);
+        u32::try_from(before).map_or(u32::MAX, |n| n.saturating_add(1))
+    }
 }
 
 fn shorten(href: &str) -> String {
@@ -248,11 +267,14 @@ fn find_ascii_ci(haystack: &str, needle: &str) -> Option<usize> {
 /// [`MAX_ENTITY_EXPANSION_BYTES`], parameter entities and entity loops;
 /// report external entities (never read). Every reference anywhere in the
 /// text is counted, those in the DTD too: an upper bound.
-fn check_entities(text: &str, external: &mut Vec<SvgExternalRef>) -> Result<(), Refusal> {
+fn check_entities(
+    text: &str,
+    lines: &Lines,
+    external: &mut Vec<SvgExternalRef>,
+) -> Result<(), Refusal> {
     if !text.contains("<!ENTITY") {
         return Ok(());
     }
-    let line = |at: usize| 1 + text[..at].bytes().filter(|b| *b == b'\n').count() as u32;
     let mut values: HashMap<&str, &str> = HashMap::new();
     let mut search = 0;
     while let Some(found) = text[search..].find("<!ENTITY") {
@@ -265,7 +287,7 @@ fn check_entities(text: &str, external: &mut Vec<SvgExternalRef>) -> Result<(), 
             );
         }
         let name_end = rest
-            .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '>')
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '>' | '<' | '&'))
             .unwrap_or(rest.len());
         let name = &rest[..name_end];
         rest = rest[name_end..].trim_start();
@@ -288,7 +310,7 @@ fn check_entities(text: &str, external: &mut Vec<SvgExternalRef>) -> Result<(), 
                 tag: "!ENTITY".into(),
                 attribute: name.to_string(),
                 href: shorten(uri),
-                line: Some(line(start)),
+                line: Some(lines.at(start)),
             });
             consumed = text.len() - rest.len() + decl_end;
         }
@@ -313,7 +335,7 @@ fn check_entities(text: &str, external: &mut Vec<SvgExternalRef>) -> Result<(), 
 
 /// A document type's external subset (`<!DOCTYPE svg PUBLIC "…" "…">`, as
 /// Illustrator writes it), reported and never read.
-fn external_dtd(text: &str, external: &mut Vec<SvgExternalRef>) {
+fn external_dtd(text: &str, lines: &Lines, external: &mut Vec<SvgExternalRef>) {
     let Some(start) = text.find("<!DOCTYPE") else {
         return;
     };
@@ -328,7 +350,7 @@ fn external_dtd(text: &str, external: &mut Vec<SvgExternalRef>) {
             tag: "!DOCTYPE".into(),
             attribute: "system".into(),
             href: shorten(uri.trim()),
-            line: Some(1 + text[..start].bytes().filter(|b| *b == b'\n').count() as u32),
+            line: Some(lines.at(start)),
         });
     }
 }
@@ -357,17 +379,18 @@ fn last_literal(decl: &str) -> Option<&str> {
 }
 
 /// The names of the entity references `&name;` in `text`, character
-/// references and the five predefined entities left out.
+/// references and the five predefined entities left out. A name ends at
+/// the first character that cannot be in one, so every byte is looked at
+/// once whatever the text holds (a `;` searched for from every `&` made a
+/// text of `&`s without one quadratic).
 fn references(text: &str) -> impl Iterator<Item = &str> {
     text.match_indices('&').filter_map(move |(at, _)| {
         let rest = &text[at + 1..];
-        let end = rest.find(';')?;
+        let end = rest
+            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')))
+            .unwrap_or(rest.len());
         let name = &rest[..end];
-        let plain = !name.is_empty()
-            && !name.starts_with('#')
-            && name
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'));
+        let plain = !name.is_empty() && rest[end..].starts_with(';');
         (plain && !matches!(name, "lt" | "gt" | "amp" | "apos" | "quot")).then_some(name)
     })
 }
@@ -441,6 +464,7 @@ fn is_marker_property(name: &str) -> bool {
 
 struct Walk<'a, 'input> {
     doc: &'a Document<'input>,
+    lines: &'a Lines,
     /// The SVG elements, document order.
     elements: Vec<Node<'a, 'input>>,
     ids: HashMap<&'a str, Node<'a, 'input>>,
@@ -451,9 +475,10 @@ struct Walk<'a, 'input> {
 }
 
 impl<'a, 'input> Walk<'a, 'input> {
-    fn new(doc: &'a Document<'input>) -> Self {
+    fn new(doc: &'a Document<'input>, lines: &'a Lines) -> Self {
         Walk {
             doc,
+            lines,
             elements: Vec::new(),
             ids: HashMap::new(),
             unsupported: Vec::new(),
@@ -463,7 +488,7 @@ impl<'a, 'input> Walk<'a, 'input> {
     }
 
     fn line(&self, node: Node) -> u32 {
-        line_of(self.doc, node.range().start)
+        self.lines.at(node.range().start)
     }
 
     fn external(&mut self, node: Node, attribute: &str, href: &str) {
@@ -689,7 +714,7 @@ impl<'a, 'input> Walk<'a, 'input> {
             let start = node.range().start;
             let source = Source {
                 tag: tag.to_string(),
-                line: line_of(self.doc, start),
+                line: self.lines.at(start),
                 svg_id: node.attribute("id").map(str::to_string),
                 converted_from,
             };

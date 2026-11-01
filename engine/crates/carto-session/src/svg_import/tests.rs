@@ -913,3 +913,63 @@ fn an_external_entity_is_reported_by_its_system_literal() {
         ]
     );
 }
+
+/// The scan is linear in the file's size: a minified export of 50,000
+/// paths on one line, a text of `&`s with no `;` after an entity
+/// declaration, and 100,000 entity declarations each read in a bounded
+/// time. Line numbers came from roxmltree's `text_pos_at`, which counts
+/// from the start of the text for every element, and the reference scan
+/// searched for a `;` from every `&`: each was quadratic, minutes for a
+/// few megabytes. The bound is far above the linear scan's time in a
+/// debug build and far below the quadratic one's.
+#[test]
+fn large_files_are_scanned_in_linear_time() {
+    let bound = Duration::from_secs(20);
+    let mut svg = String::from(
+        "<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" \
+         height=\"100\">",
+    );
+    for i in 0..50_000 {
+        svg.push_str(&format!(
+            "<path id=\"p{i}\" d=\"M{x} 0L{x} 1\" stroke=\"#000\"/>",
+            x = i % 100
+        ));
+    }
+    svg.push_str("</svg>\n<!-- after -->\n");
+    let started = std::time::Instant::now();
+    let scanned = super::scan::scan(svg.as_bytes())
+        .map_err(|r| r.message)
+        .unwrap();
+    let took = started.elapsed();
+    assert!(took < bound, "50,000 paths on one line took {took:?}");
+    assert_eq!(scanned.sources.len(), 50_001);
+    assert_eq!(scanned.sources["p0"].line, 2);
+    assert_eq!(scanned.sources["p49999"].line, 2);
+
+    let mut hostile = String::from(
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE svg [<!ENTITY a \"x\">]>\n\
+         <svg xmlns=\"http://www.w3.org/2000/svg\"><desc>",
+    );
+    hostile.push_str(&"&".repeat(4 << 20));
+    hostile.push_str("</desc></svg>");
+    let started = std::time::Instant::now();
+    let refused = super::scan::scan(hostile.as_bytes());
+    let took = started.elapsed();
+    assert!(took < bound, "4 MiB of '&' took {took:?}");
+    assert_eq!(refused.err().map(|r| r.code), Some("format"));
+
+    let mut declared = String::from("<?xml version=\"1.0\"?>\n<!DOCTYPE svg [\n");
+    for i in 0..100_000 {
+        declared.push_str(&format!("<!ENTITY e{i} SYSTEM \"x\">\n"));
+    }
+    declared.push_str("]>\n<svg xmlns=\"http://www.w3.org/2000/svg\"><desc/></svg>");
+    let started = std::time::Instant::now();
+    let scanned = super::scan::scan(declared.as_bytes())
+        .map_err(|r| r.message)
+        .unwrap();
+    let took = started.elapsed();
+    assert!(took < bound, "100,000 entity declarations took {took:?}");
+    // The first declaration is on line 3; the list is truncated after it.
+    assert_eq!(scanned.external_refs[0].line, Some(3));
+    assert_eq!(scanned.external_refs[1].line, Some(4));
+}
