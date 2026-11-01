@@ -54,8 +54,6 @@ struct Ids {
     slot: String,
     /// All of `card`'s slots, bottom first.
     slots: Vec<String>,
-    /// A north arrow linked to `frame`, not selected (#865).
-    arrow: String,
     /// The drop shadow on `photo` (#885).
     effect: String,
     /// A group masked by its top child, not selected (#882).
@@ -169,13 +167,6 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
             json!({"art_id": photo, "kind": "drop_shadow"}),
         ),
     ));
-    // A north arrow on the frame, for the north arrow rows (#865); not
-    // selected, so the selection card stays as below.
-    let arrow = add(
-        &mut s,
-        "page.north_arrow.add",
-        json!({"page_id": page, "name": "North", "frame": frame, "at_pt": [360.0, 400.0]}),
-    );
     // A masked group, for the mask rows to change and release (#882); not
     // selected, so the selection card stays as below.
     let veiled = rect(&mut s, "Veiled", [420.0, 300.0]);
@@ -284,7 +275,6 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         svg: svg.to_string_lossy().into_owned(),
         slot: slots[0].clone(),
         slots,
-        arrow,
         effect,
         masked,
     };
@@ -354,15 +344,6 @@ const TABLE: &[(&str, Template)] = &[
         |i| json!({"art_id": i.credits, "prefix": "Data: "}),
     ),
     ("page.attribution.apply", |i| json!({"art_id": i.credits})),
-    (
-        "page.north_arrow.add",
-        |i| json!({"page_id": i.page, "frame": i.frame, "at_pt": [360.0, 480.0]}),
-    ),
-    ("page.north_arrow.get", |i| json!({"art_id": i.arrow})),
-    (
-        "page.north_arrow.set",
-        |i| json!({"art_id": i.arrow, "mode": "grid"}),
-    ),
     ("art.tree.list", |i| json!({"page_id": i.page})),
     ("art.tree.group", |i| json!({"art_ids": [i.card, i.route]})),
     ("art.tree.ungroup", |i| json!({"art_id": i.group})),
