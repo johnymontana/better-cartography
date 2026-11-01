@@ -1,0 +1,159 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import Foundation
+import Testing
+
+/// Layout › Export… (#901): the engine judges the page range, PNG and SVG
+/// take one page, Cancel keeps an existing file, an old operation's late
+/// callback changes nothing, and File › Export… keeps ⇧⌘E.
+@MainActor @Suite(.serialized)
+struct PageExportRunnerTests {
+    private func engineWithTwoPages() throws -> Engine {
+        let engine = Engine()
+        _ = try engine.pageAdd(specJson: #"{"size_pt": [144.0, 72.0], "name": "A"}"#)
+        _ = try engine.pageAdd(specJson: #"{"size_pt": [72.0, 144.0], "name": "B"}"#)
+        return engine
+    }
+
+    private func runner(_ engine: Engine) -> PageExportRunner {
+        PageExportRunner(engine: engine, documentName: "Pages", directory: nil, preflight: {})
+    }
+
+    private func directory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func message(_ runner: PageExportRunner) -> String? {
+        if case let .editing(message) = runner.phase { return message }
+        return nil
+    }
+
+    /// Waits (at most 5 s) for the run to end.
+    private func settle(_ runner: PageExportRunner) async throws {
+        for _ in 0..<500 where runner.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!runner.isRunning)
+    }
+
+    @Test func aPageThatDoesNotExistIsTheEnginesRefusal() throws {
+        let engine = try engineWithTwoPages()
+        let runner = runner(engine)
+        #expect(runner.pageCount == 2)
+        runner.choices.pages = "9"
+        runner.run(to: try directory().appendingPathComponent("out.pdf"))
+        let shown = try #require(message(runner))
+        #expect(shown.contains("no page 9"), "\(shown)")
+        runner.choices.pages = " "
+        #expect(runner.problem != nil)
+    }
+
+    @Test func pngAndSvgRefuseSeveralPages() throws {
+        let runner = runner(try engineWithTwoPages())
+        for format in [PageExportFormat.png, .svg] {
+            runner.choices.format = format
+            runner.choices.pages = "1–2"
+            runner.run(to: try directory().appendingPathComponent("out.\(format.fileExtension)"))
+            #expect(message(runner) == "PNG and SVG write one page per file; choose PDF for several pages.")
+        }
+        runner.choices.format = .png
+        runner.choices.dpi = 2401
+        #expect(runner.problem != nil)
+        runner.choices.dpi = 2400
+        #expect(runner.problem == nil)
+    }
+
+    @Test func aPdfOfTwoPagesIsWrittenAndCancelKeepsAnExistingFile() async throws {
+        let engine = try engineWithTwoPages()
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("out.pdf")
+
+        let first = runner(engine)
+        first.choices.pages = "2-1"
+        first.run(to: url)
+        try await settle(first)
+        guard case let .finished(files, _) = first.phase else {
+            Issue.record("expected a result, got \(first.phase)"); return
+        }
+        #expect(files.map(\.lastPathComponent) == ["out.pdf"])
+        #expect(try Data(contentsOf: url).starts(with: Data("%PDF-".utf8)))
+
+        try Data("prior".utf8).write(to: url)
+        let second = runner(engine)
+        second.run(to: url)
+        second.cancel()
+        try await settle(second)
+        #expect(message(second) == "The export was cancelled; nothing was written and an existing file was preserved.")
+        #expect(try Data(contentsOf: url) == Data("prior".utf8))
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(left == ["out.pdf"])
+    }
+
+    @Test func aLateCallbackFromAnOldOperationChangesNothing() throws {
+        let runner = runner(try engineWithTwoPages())
+        runner.showProgress(done: 1, total: 2, status: "Writing staged file…", id: UUID())
+        runner.prepared(id: UUID())
+        runner.finish(.success(([URL(fileURLWithPath: "/tmp/x.pdf")], [])), id: UUID())
+        guard case .editing(nil) = runner.phase else {
+            Issue.record("a stale callback changed the phase: \(runner.phase)"); return
+        }
+    }
+
+    @Test func theStagesFollowTheEnginesSteps() {
+        #expect(PageExportRunner.status(format: .pdf, done: 0, total: 2) == "Rendering pages…")
+        #expect(PageExportRunner.status(format: .pdf, done: 1, total: 2) == "Writing staged file…")
+        #expect(PageExportRunner.status(format: .pdf, done: 2, total: 2) == "Publishing…")
+        #expect(PageExportRunner.status(format: .png, done: 0, total: 3) == "Writing strip 1 of 3")
+        #expect(PageExportRunner.status(format: .svg, done: 1, total: 2) == "Writing staged file…")
+    }
+
+    @Test func fileExportKeepsShiftCommandEAndLayoutExportIsCommandE() {
+        func entries(_ menu: NSMenu) -> [NSMenuItem] {
+            menu.items.flatMap { [$0] + ($0.submenu.map(entries) ?? []) }
+        }
+        let items = entries(MainMenu.build())
+        let file = items.filter { $0.action == #selector(MapDocument.exportMap(_:)) }
+        #expect(file.count == 1)
+        #expect(file.first?.keyEquivalent == "E" && file.first?.keyEquivalentModifierMask == [.command])
+        let pages = items.filter { $0.action == #selector(MapWindowController.exportPages(_:)) }
+        #expect(pages.count == 1)
+        #expect(pages.first?.title == "Export…")
+        #expect(pages.first?.keyEquivalent == "e" && pages.first?.keyEquivalentModifierMask == [.command])
+        // ⌘E has no other owner.
+        let commandE = items.filter { $0.keyEquivalent == "e" && $0.keyEquivalentModifierMask == [.command] }
+        #expect(commandE.count == 1)
+    }
+
+    @Test func fileExportRoutesToTheMapWhileLayoutIsHidden() throws {
+        _ = NSApplication.shared
+        let items = MainMenu.build().items.compactMap(\.submenu).flatMap(\.items)
+        let fileExport = try #require(items.first {
+            $0.action == #selector(MapDocument.exportMap(_:)) && $0.keyEquivalent == "E"
+        })
+        #expect(fileExport.menu?.title == "File")
+
+        let document = MapDocument()
+        defer { document.close() }
+        let suite = try #require(UserDefaults(suiteName: "901-route-\(UUID().uuidString)"))
+        let controller = MapWindowController(document: document, preferences: suite)
+        document.addWindowController(controller)
+        // On the map: the document's rule, unchanged (no layers, nothing to export).
+        #expect(controller.fileExportRoute == .map)
+        #expect(controller.validateMenuItem(fileExport) == document.validateMenuItem(fileExport))
+        #expect(!controller.validateMenuItem(fileExport))
+        // In the layout without a page: the page sheet, with nothing to export.
+        controller.showLayout()
+        #expect(controller.fileExportRoute == .pages)
+        #expect(!controller.validateMenuItem(fileExport))
+        // With a page: enabled.
+        let layout = try #require(controller.layoutWorkspace)
+        _ = layout.model.addPage(.a4, landscape: false)
+        #expect(controller.validateMenuItem(fileExport))
+        // Back on the map: the map's export again.
+        controller.showMap()
+        #expect(controller.fileExportRoute == .map)
+        #expect(controller.validateMenuItem(fileExport) == document.validateMenuItem(fileExport))
+    }
+}

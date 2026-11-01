@@ -97,6 +97,7 @@ pub(super) const ROWS: &[Capability] = &[
             "an_rgb_output_intent_with_a_spot_is_refused_and_writes_nothing",
             "a_cmyk_pdfx_page_with_spots_transparency_text_and_layers_meets_the_checklist",
             "broken_files_fail_the_checklist_for_the_intended_reason",
+            "page_ranges_resolve_numbers_ids_reversed_ranges_all_and_en_dash",
         ],
         bindings: Bindings {
             session: &[
@@ -104,10 +105,11 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.export_page",
                 "Session.prepare_page_export_pdfx",
                 "Session.export_page_pdfx",
+                "Session.resolve_page",
             ],
             ffi: &["Engine.prepare_page_export", "PageExportJob.run"],
             cli: &["page export"],
-            native: &[],
+            native: &["PageExportRunner"],
         },
     },
     Capability {
@@ -157,6 +159,10 @@ pub(super) const ROWS: &[Capability] = &[
             "a_refused_page_names_itself_and_cancel_leaves_no_file",
             "export_pages_run_writes_pdfx_and_names_a_refused_page",
             "a_cmyk_pdfx_page_with_spots_transparency_text_and_layers_meets_the_checklist",
+            "page_ranges_resolve_numbers_ids_reversed_ranges_all_and_en_dash",
+            "page_ranges_refuse_out_of_range_empty_items_and_pass_duplicates_to_prepare",
+            "pages_export_runs_off_the_engine_and_cancel_keeps_an_existing_pdf_byte_identical",
+            "a_held_pages_export_is_cancelled_through_its_listener",
         ],
         bindings: Bindings {
             session: &[
@@ -164,10 +170,19 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.export_pages",
                 "Session.prepare_pages_export_pdfx",
                 "Session.export_pages_pdfx",
+                "Session.resolve_page_range",
             ],
-            ffi: &[],
+            ffi: &[
+                "Engine.prepare_pages_export",
+                "PagesExportJob.run",
+                "Engine.resolve_page_range",
+            ],
             cli: &["page export"],
-            native: &[],
+            native: &[
+                "MapWindowController.exportPages",
+                "PageExportSheet",
+                "PageExportRunner",
+            ],
         },
     },
 ];

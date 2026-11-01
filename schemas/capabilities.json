@@ -9214,14 +9214,16 @@
         "a_pdfx_page_export_meets_the_checklist_and_reports_its_output_intent",
         "an_rgb_output_intent_with_a_spot_is_refused_and_writes_nothing",
         "a_cmyk_pdfx_page_with_spots_transparency_text_and_layers_meets_the_checklist",
-        "broken_files_fail_the_checklist_for_the_intended_reason"
+        "broken_files_fail_the_checklist_for_the_intended_reason",
+        "page_ranges_resolve_numbers_ids_reversed_ranges_all_and_en_dash"
       ],
       "bindings": {
         "session": [
           "Session.prepare_page_export",
           "Session.export_page",
           "Session.prepare_page_export_pdfx",
-          "Session.export_page_pdfx"
+          "Session.export_page_pdfx",
+          "Session.resolve_page"
         ],
         "ffi": [
           "Engine.prepare_page_export",
@@ -9230,7 +9232,9 @@
         "cli": [
           "page export"
         ],
-        "native": []
+        "native": [
+          "PageExportRunner"
+        ]
       }
     },
     {
@@ -9305,20 +9309,33 @@
         "the_two_page_fixture_exports_one_pdf_with_its_layers_and_terrain",
         "a_refused_page_names_itself_and_cancel_leaves_no_file",
         "export_pages_run_writes_pdfx_and_names_a_refused_page",
-        "a_cmyk_pdfx_page_with_spots_transparency_text_and_layers_meets_the_checklist"
+        "a_cmyk_pdfx_page_with_spots_transparency_text_and_layers_meets_the_checklist",
+        "page_ranges_resolve_numbers_ids_reversed_ranges_all_and_en_dash",
+        "page_ranges_refuse_out_of_range_empty_items_and_pass_duplicates_to_prepare",
+        "pages_export_runs_off_the_engine_and_cancel_keeps_an_existing_pdf_byte_identical",
+        "a_held_pages_export_is_cancelled_through_its_listener"
       ],
       "bindings": {
         "session": [
           "Session.prepare_pages_export",
           "Session.export_pages",
           "Session.prepare_pages_export_pdfx",
-          "Session.export_pages_pdfx"
+          "Session.export_pages_pdfx",
+          "Session.resolve_page_range"
         ],
-        "ffi": [],
+        "ffi": [
+          "Engine.prepare_pages_export",
+          "PagesExportJob.run",
+          "Engine.resolve_page_range"
+        ],
         "cli": [
           "page export"
         ],
-        "native": []
+        "native": [
+          "MapWindowController.exportPages",
+          "PageExportSheet",
+          "PageExportRunner"
+        ]
       }
     },
     {
@@ -13089,6 +13106,338 @@
         "native": [
           "ModelManagement.verify"
         ]
+      }
+    },
+    {
+      "id": "page.attribution.add",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Put an attribution block on a page as one undo step: point text whose content is a manual prefix, the credits of the sources its scope's map frames draw (catalog source records, terrain and terrain-derived provenance, tile sources), joined by a separator, then a manual suffix. A layer counts when it and its groups are visible and its scale range includes the frame's resolved scale. Exact repeats are listed once; no credit is rewritten. Unknown or restricted licences are diagnostics (page.attribution.get), never dropped. Frozen artwork is not credited until #905.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "at_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "[x, y] on the page of the anchor: the first line's baseline at its left end, centre or right end as align says."
+        },
+        {
+          "name": "font",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/FontSpec",
+          "unit": "none",
+          "required": true,
+          "doc": "{family, size_pt, weight?, italic?}, as art.text.add takes it."
+        },
+        {
+          "name": "scope",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/AttributionScope",
+          "unit": "none",
+          "required": false,
+          "doc": "{type: page} credits the layers of every visible map frame on the block's page; {type: frame, id} one map frame's on that page. The page when a new block omits it; a new scope regenerates the credits in the same step."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Which end of each line sits at the anchor; left when a new block omits it."
+        },
+        {
+          "name": "tracking_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Extra advance after each character (negative tightens), within ±57600; 0 when a new block omits it."
+        },
+        {
+          "name": "separator",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "What goes between two credits, 1 to 64 bytes (\"\\n\" one credit a line, \" · \" one paragraph); a line break when a new block omits it."
+        },
+        {
+          "name": "prefix",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Manual text before the credits (\"Sources: \"), at most 1024 bytes, kept on regeneration; empty when a new block omits it."
+        },
+        {
+          "name": "suffix",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Manual text after the credits, at most 1024 bytes, kept on regeneration; empty when a new block omits it."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The node's name; \"Attribution <n>\" when omitted."
+        },
+        {
+          "name": "fill",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "The glyphs' colour; black when omitted."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based position among the page's items, bottom first; on top when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#884",
+      "tests": [
+        "page_attribution_adapters_match_session_and_one_history_step",
+        "page_attribution_rows_refuse_bad_blocks_without_a_change",
+        "three_overture_layers_give_one_line_and_natural_earth_adds_one_on_regeneration"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_attribution"
+        ],
+        "ffi": [
+          "Engine.page_attribution_add"
+        ],
+        "cli": [
+          "page attribution add"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.attribution.apply",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Regenerate an attribution block: replace its stored credits with the ones its scope gives now, as one undo step, keeping its font, anchor, transform, separator, prefix and suffix. Reports the credits before and after and the sources' diagnostics. Unchanged when the credits are current; refused while the node is locked and for a node that is not an attribution block.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The attribution block's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/AttributionRegeneration"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#884",
+      "tests": [
+        "page_attribution_adapters_match_session_and_one_history_step",
+        "page_attribution_rows_refuse_bad_blocks_without_a_change",
+        "three_overture_layers_give_one_line_and_natural_earth_adds_one_on_regeneration"
+      ],
+      "bindings": {
+        "session": [
+          "Session.regenerate_attribution"
+        ],
+        "ffi": [
+          "Engine.page_attribution_apply"
+        ],
+        "cli": [
+          "page attribution apply"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.attribution.get",
+      "version": 1,
+      "domain": "page",
+      "kind": "inspect",
+      "summary": "One attribution block: its record (scope, typography, separator, prefix, suffix and the credits it stores), its layout by the label shaper (none while it has nothing to say), the credits its scope gives now and whether the stored ones are stale, every credit's layer, dataset and origin, and the diagnostics preflight reads: licence_check, licence_varies, restricted, unreadable_source, missing_credit, frame_missing, frame_hidden and unusable_credit.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The attribution block's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/AttributionRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#884",
+      "tests": [
+        "page_attribution_adapters_match_session_and_one_history_step",
+        "page_attribution_rows_refuse_bad_blocks_without_a_change",
+        "three_overture_layers_give_one_line_and_natural_earth_adds_one_on_regeneration"
+      ],
+      "bindings": {
+        "session": [
+          "Session.attribution_get"
+        ],
+        "ffi": [
+          "Engine.page_attribution_get"
+        ],
+        "cli": [
+          "page attribution get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "page.attribution.set",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Change an attribution block's scope, font fields, alignment, tracking, separator, prefix or suffix as one undo step; a new scope regenerates the credits in the same step. Unchanged when nothing changes; refused while the node is locked, for a node that is not an attribution block and for a frame scope that is not a map frame on the block's page. Name, visibility, position and fill are art.node.set's.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The attribution block's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "scope",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/AttributionScope",
+          "unit": "none",
+          "required": false,
+          "doc": "{type: page} credits the layers of every visible map frame on the block's page; {type: frame, id} one map frame's on that page. The page when a new block omits it; a new scope regenerates the credits in the same step."
+        },
+        {
+          "name": "font",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/FontPatch",
+          "unit": "none",
+          "required": false,
+          "doc": "{family?, size_pt?, weight?, italic?}: the fields given replace the font's own."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Which end of each line sits at the anchor; left when a new block omits it."
+        },
+        {
+          "name": "tracking_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Extra advance after each character (negative tightens), within ±57600; 0 when a new block omits it."
+        },
+        {
+          "name": "separator",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "What goes between two credits, 1 to 64 bytes (\"\\n\" one credit a line, \" · \" one paragraph); a line break when a new block omits it."
+        },
+        {
+          "name": "prefix",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Manual text before the credits (\"Sources: \"), at most 1024 bytes, kept on regeneration; empty when a new block omits it."
+        },
+        {
+          "name": "suffix",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Manual text after the credits, at most 1024 bytes, kept on regeneration; empty when a new block omits it."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#884",
+      "tests": [
+        "page_attribution_adapters_match_session_and_one_history_step",
+        "page_attribution_rows_refuse_bad_blocks_without_a_change",
+        "three_overture_layers_give_one_line_and_natural_earth_adds_one_on_regeneration"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_attribution"
+        ],
+        "ffi": [
+          "Engine.page_attribution_set"
+        ],
+        "cli": [
+          "page attribution set"
+        ],
+        "native": []
       }
     },
     {

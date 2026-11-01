@@ -1,0 +1,1 @@
+- Pages can carry an attribution block that lists the credits of the sources their map frames draw, deduplicated and regenerated on request with a manual prefix and suffix; unknown or restricted licences are reported as diagnostics: `carto page attribution add|get|set|apply`, `page.attribution.*` rows and `Engine.page_attribution_*` (#884).

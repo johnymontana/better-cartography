@@ -121,6 +121,18 @@
     "profile_report": {
       "$ref": "#/$defs/ProfileReport"
     },
+    "attribution_spec": {
+      "$ref": "#/$defs/AttributionSpec"
+    },
+    "attribution_patch": {
+      "$ref": "#/$defs/AttributionPatch"
+    },
+    "attribution_record": {
+      "$ref": "#/$defs/AttributionRecord"
+    },
+    "attribution_regeneration": {
+      "$ref": "#/$defs/AttributionRegeneration"
+    },
     "image_spec": {
       "$ref": "#/$defs/ImageSpec"
     },
@@ -183,6 +195,10 @@
     "color_profile_info",
     "profile_request",
     "profile_report",
+    "attribution_spec",
+    "attribution_patch",
+    "attribution_record",
+    "attribution_regeneration",
     "image_spec",
     "image_patch",
     "image_record",
@@ -915,6 +931,48 @@
             }
           ]
         },
+        "scope": {
+          "description": "An attribution block's scope: the page, or one map frame (#884).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AttributionScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "separator": {
+          "description": "An attribution block's separator between credits (#884).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prefix": {
+          "description": "An attribution block's text before the credits (#884).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "suffix": {
+          "description": "An attribution block's text after the credits (#884).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credits": {
+          "description": "An attribution block's credit lines, replacing all of them: what\nregeneration writes (#884).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "crop_px": {
           "description": "A placed image's crop `[x, y, w, h]` in source pixels (#874).",
           "type": [
@@ -1288,6 +1346,43 @@
       "description": "An artwork node's stable identity, unique across every page.",
       "type": "string",
       "format": "uuid"
+    },
+    "AttributionScope": {
+      "description": "Whose sources an attribution block credits.",
+      "oneOf": [
+        {
+          "description": "The layers of every visible map frame on the block's page.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "page"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The layers of one map frame on the block's page.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "type": {
+              "type": "string",
+              "const": "frame"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
     },
     "ScaleUnits": {
       "description": "The units a scale bar reads in: metres and kilometres, or feet and\nmiles.",
@@ -2020,6 +2115,63 @@
           ]
         },
         {
+          "description": "An attribution block ([`attribution`], #884): point text whose\ncontent is `prefix`, the credits of the sources `scope` shows joined\nby `separator`, then `suffix`, set in `text_style` at `anchor`.\n`credits` is what the session last regenerated, stored as it was.\nFilled with the node's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "scope": {
+              "$ref": "#/$defs/AttributionScope"
+            },
+            "text_style": {
+              "$ref": "#/$defs/AttributionTextStyle"
+            },
+            "anchor": {
+              "description": "`[x, y]` in the node's own space.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": [
+                0.0,
+                0.0
+              ]
+            },
+            "separator": {
+              "description": "A line break when absent: one credit a line.",
+              "type": "string",
+              "default": "\n"
+            },
+            "prefix": {
+              "type": "string",
+              "default": ""
+            },
+            "suffix": {
+              "type": "string",
+              "default": ""
+            },
+            "credits": {
+              "description": "The distinct credits, in the order the sources first draw.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": []
+            },
+            "type": {
+              "type": "string",
+              "const": "attribution"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "scope",
+            "text_style"
+          ]
+        },
+        {
           "description": "A placed image ([`image`], #874): the `crop_px` rectangle `[x, y, w,\nh]` of the package asset `asset`'s `px` source pixels drawn into a\n`w` × `h` point box spanning `(0, 0)–(w, h)` in the node's space.\nIts fill draws under the pixels and its stroke over them.",
           "type": "object",
           "properties": {
@@ -2248,6 +2400,29 @@
         }
       },
       "additionalProperties": false
+    },
+    "AttributionTextStyle": {
+      "description": "An attribution block's typography: what point text has but its content.",
+      "type": "object",
+      "properties": {
+        "font": {
+          "$ref": "#/$defs/FontSpec"
+        },
+        "align": {
+          "$ref": "#/$defs/TextAlign",
+          "default": "left"
+        },
+        "tracking_pt": {
+          "description": "Extra advance after each character, in points.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "font"
+      ]
     },
     "ScaleLabelFormat": {
       "description": "How a scale bar's labels are set: their font, and whether the note\nsaying where the bar measures is drawn under it.",
@@ -4231,6 +4406,449 @@
         "name",
         "value",
         "reason"
+      ]
+    },
+    "AttributionSpec": {
+      "description": "A new attribution block: where its anchor goes on the page, its font,\nand optionally its name, scope, alignment, tracking, separator, prefix,\nsuffix, fill and position among the page's items. Its credits are\ngenerated as it is added.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "\"Attribution <n>\" when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "at_pt": {
+          "description": "`[x, y]` on the page of the anchor (the first line's baseline at the\naligned end), in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "scope": {
+          "description": "The page when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AttributionScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "font": {
+          "$ref": "#/$defs/FontSpec"
+        },
+        "align": {
+          "description": "`left` when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "description": "0 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "separator": {
+          "description": "A line break when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "prefix": {
+          "description": "Empty when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "suffix": {
+          "description": "Empty when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "fill": {
+          "description": "The glyphs' colour, by value or swatch (#854); black when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the page's items (bottom first); on top\nwhen absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at_pt",
+        "font"
+      ]
+    },
+    "AttributionPatch": {
+      "description": "A change to a block's scope, typography, separator, prefix or suffix;\nabsent fields are unchanged. A new scope regenerates the credits in the\nsame step. Name, visibility, position and fill are `art.node.set`'s.",
+      "type": "object",
+      "properties": {
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AttributionScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "font": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPatch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "separator": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "prefix": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "suffix": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "AttributionRecord": {
+      "description": "An attribution block as `page.attribution.get` reports it: its record,\nits layout by the label shaper, the credits its scope gives now, the\nsources they come from and the diagnostics.",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "page_index": {
+          "description": "Zero-based position of its page among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "Zero-based position among its siblings, bottom first: the page's\nitems, or the children of the group it is in (`parent_id`, #855).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "node": {
+          "$ref": "#/$defs/ArtNode"
+        },
+        "bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn. A group's\nis the union of its children's (#855); a node inside a group is\nmeasured through the group's transform, on the page.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "parent_id": {
+          "description": "The group the node is in; `null` at the page's top level (#855).\n`art.tree.list` lists a group's children after it, depth first.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "layout": {
+          "description": "The composed text's layout by the label shaper; `None` while the\nblock has nothing to say (no credits, prefix or suffix).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextLayout"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "current": {
+          "description": "What regenerating now would store.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "stale": {
+          "description": "Whether the stored credits differ from `current`: the page's sources\nchanged since the block was regenerated.",
+          "type": "boolean"
+        },
+        "sources": {
+          "description": "Every credit the scope counts, in drawing order, repeats included.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AttributionSource"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AttributionDiagnostic"
+          }
+        }
+      },
+      "required": [
+        "page_id",
+        "page_index",
+        "index",
+        "node",
+        "bounds_pt",
+        "current",
+        "stale",
+        "sources",
+        "diagnostics"
+      ]
+    },
+    "AttributionSource": {
+      "description": "One layer's credit that the block's scope counts, before deduplication.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "layer_name": {
+          "type": "string"
+        },
+        "dataset_id": {
+          "description": "The catalog dataset, when the credit is a catalog source record's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origin": {
+          "$ref": "#/$defs/CreditOrigin"
+        },
+        "credit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id",
+        "layer_name",
+        "origin",
+        "credit"
+      ]
+    },
+    "CreditOrigin": {
+      "description": "Where a credit came from.",
+      "oneOf": [
+        {
+          "description": "The layer's catalog source record (#57).",
+          "type": "string",
+          "const": "catalog"
+        },
+        {
+          "description": "A terrain layer's source provenance.",
+          "type": "string",
+          "const": "terrain"
+        },
+        {
+          "description": "A terrain-derived vector's input source provenance.",
+          "type": "string",
+          "const": "derived_terrain"
+        },
+        {
+          "description": "A raster or vector tile source's own attribution.",
+          "type": "string",
+          "const": "tile_source"
+        }
+      ]
+    },
+    "AttributionDiagnostic": {
+      "description": "Something about the credits a person has to look at: for preflight\n(#893) and the CLI, never dropped.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/AttributionCode"
+        },
+        "layer_id": {
+          "description": "The layer it is about; `None` for `frame_missing` and\n`frame_hidden`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layer_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dataset_id": {
+          "description": "The catalog dataset, when the layer has a readable source record.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "AttributionCode": {
+      "description": "What an [`AttributionDiagnostic`] reports.",
+      "oneOf": [
+        {
+          "description": "The source's licence has not been reviewed (`check`).",
+          "type": "string",
+          "const": "licence_check"
+        },
+        {
+          "description": "The source's licence differs per item or area (`varies`).",
+          "type": "string",
+          "const": "licence_varies"
+        },
+        {
+          "description": "The source's terms carry restrictions (share-alike, non-commercial).",
+          "type": "string",
+          "const": "restricted"
+        },
+        {
+          "description": "The layer's source record is not readable by this build.",
+          "type": "string",
+          "const": "unreadable_source"
+        },
+        {
+          "description": "The source must be credited (or may need to be) and has no credit\ntext.",
+          "type": "string",
+          "const": "missing_credit"
+        },
+        {
+          "description": "The block's frame scope names a frame that is not on its page.",
+          "type": "string",
+          "const": "frame_missing"
+        },
+        {
+          "description": "The block's frame scope names a frame that is hidden, or in a hidden\ngroup, so it draws nothing and is not credited.",
+          "type": "string",
+          "const": "frame_hidden"
+        },
+        {
+          "description": "The source's credit text holds a control character a block cannot\ndraw (tab, line feed and carriage return aside), so it is not\nlisted.",
+          "type": "string",
+          "const": "unusable_credit"
+        }
+      ]
+    },
+    "AttributionRegeneration": {
+      "description": "What `page.attribution.apply` did: the credits before and after, and\nthe diagnostics of the sources it read.",
+      "type": "object",
+      "properties": {
+        "before": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "after": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "changed": {
+          "description": "`false`, and no undo step, when the credits were already current.",
+          "type": "boolean"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AttributionDiagnostic"
+          }
+        }
+      },
+      "required": [
+        "before",
+        "after",
+        "changed",
+        "diagnostics"
       ]
     },
     "ImageSpec": {

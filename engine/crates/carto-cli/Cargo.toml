@@ -25,6 +25,8 @@ tempfile = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+# Synthetic catalog source records in the attribution block test (#884).
+carto-catalog = { workspace = true }
 carto-terrain = { workspace = true }
 carto-testkit = { workspace = true, features = ["catalog"] }
 # A WMS GetMap answer in the imagery loopback test (#348); already in the lock.

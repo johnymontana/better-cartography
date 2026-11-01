@@ -1,0 +1,157 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import SwiftUI
+
+/// Layout › Export… (#901, board 23): the format, the pages, the PNG's
+/// resolution, bleed and the SVG unit, then the run's stages and its result.
+/// `PageExportRunner` does the work; the engine resolves the page range.
+struct PageExportSheet: View {
+    @Bindable var runner: PageExportRunner
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            header
+            switch runner.phase {
+            case let .editing(message):
+                PageExportForm(runner: runner)
+                if let message {
+                    TerrainDiagnosticsView(messages: [message], maximumHeight: 140)
+                }
+                editingButtons
+            case let .running(status, fraction, cancellable):
+                running(status: status, fraction: fraction, cancellable: cancellable)
+            case let .finished(files, warnings):
+                ExportResultView(files: files, warnings: warnings,
+                                 exportAgain: { runner.exportAgain() }, done: { runner.done() })
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+        .onDisappear { runner.dismissed() }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "square.and.arrow.up")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(Color.accentColor.gradient, in: .rect(cornerRadius: 9))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Export Pages").font(.title3.weight(.semibold))
+                Text("\(runner.documentName) · \(runner.pageCount == 1 ? "1 page" : "\(runner.pageCount) pages")")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var editingButtons: some View {
+        HStack {
+            Spacer()
+            Button("Cancel", role: .cancel) { runner.done() }
+                .keyboardShortcut(.cancelAction)
+            Button("Export…") { runner.chooseDestinationAndExport() }
+                .keyboardShortcut(.defaultAction)
+                .disabled(runner.problem != nil)
+        }
+    }
+
+    private func running(status: String, fraction: Double?, cancellable: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let fraction {
+                ProgressView(value: fraction)
+            } else {
+                ProgressView().progressViewStyle(.linear)
+            }
+            Text(status).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            Text("Staged beside the destination; published only when complete.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { runner.cancel() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(!cancellable)
+                    .help("Cancel takes effect at the next step: preparing the pages and building the PDF document are not interrupted. A cancelled export writes nothing and keeps an existing file.")
+            }
+        }
+    }
+}
+
+/// The choices of the current format; rows that do not apply to it are
+/// left out.
+private struct PageExportForm: View {
+    @Bindable var runner: PageExportRunner
+
+    private var format: PageExportFormat { runner.choices.format }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Form {
+                Picker("Format", selection: $runner.choices.format) {
+                    ForEach(PageExportFormat.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                TextField("Pages", text: $runner.choices.pages)
+                    .help("1-2, 3,1, page ids or all")
+                    .accessibilityIdentifier("page-export-pages")
+                if format == .png {
+                    resolution
+                } else if format == .pdf {
+                    LabeledContent("Raster / effects") {
+                        Text("\(PageExportRunner.pdfImageDPI) ppi").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .help("Terrain and raster images in the PDF are drawn at \(PageExportRunner.pdfImageDPI) ppi; text and vectors stay vector")
+                }
+                Toggle("Include bleed", isOn: $runner.choices.includeBleed)
+                    .help("Export each page’s media box: its trim box grown by its bleed on every side")
+                if format == .svg {
+                    Picker("Unit", selection: $runner.choices.svgUnit) {
+                        ForEach(PageSvgUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .help("The unit of the SVG’s width and height; its viewBox is in points either way")
+                }
+            }
+            .formStyle(.columns)
+            VStack(alignment: .leading, spacing: 4) {
+                if format != .pdf {
+                    Text(PageExportRunner.onePagePerFile)
+                }
+                Text("Export runs from a prepared snapshot of the pages and publishes the file only when it is complete. A cancelled or failed run never replaces an existing file.")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            if let problem = runner.problem {
+                Text(problem).foregroundStyle(.red).font(.callout)
+            }
+        }
+    }
+
+    private var resolution: some View {
+        LabeledContent("Resolution") {
+            HStack(spacing: 6) {
+                Picker("Resolution", selection: $runner.choices.dpi) {
+                    ForEach(presets, id: \.self) { Text("\(Int($0)) dpi").tag($0) }
+                }
+                .labelsHidden()
+                .frame(width: 100)
+                .accessibilityLabel("Resolution preset, dots per inch")
+                TextField("dpi", value: $runner.choices.dpi, format: .number.precision(.fractionLength(0...2)))
+                    .frame(width: 60)
+                    .labelsHidden()
+                    .help("Dots per inch, at most \(Int(PageExportRunner.maximumDPI))")
+                    .accessibilityLabel("Resolution, dots per inch")
+                Text("dpi").foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The presets, and the typed value when it is none of them.
+    private var presets: [Double] {
+        let dpi = runner.choices.dpi
+        let presets = PageExportRunner.dpiPresets
+        return presets.contains(dpi) || !dpi.isFinite ? presets : (presets + [dpi]).sorted()
+    }
+}

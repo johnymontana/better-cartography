@@ -45,6 +45,7 @@
 //! The text's colour does not change where it goes, so [`layout`] sets a
 //! black item and the page compiler one in the node's fill.
 
+use carto_core::art::attribution::as_point_text;
 use carto_core::art::group::find_placed;
 use carto_core::art::path::to_ir_path;
 use carto_core::art::text::text_item;
@@ -206,6 +207,10 @@ fn map_path(path: &Path, t: &[f64; 6]) -> Path {
 /// path is found in): the shared layout every output draws (see the module
 /// documentation). `None` when `node` is not text.
 fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> {
+    // An attribution block (#884) is the point text of its credits.
+    if matches!(node.kind, ArtKind::Attribution { .. }) {
+        return drawn_item(&as_point_text(node)?, items, color);
+    }
     let ArtKind::Text {
         content,
         font,
@@ -353,8 +358,14 @@ pub fn text_item_on_page(node: &ArtNode, items: &[ArtNode]) -> Option<TextItem> 
 }
 
 /// The layout of `node` among the page's `items` (a path text's path is
-/// one of them) when it is text; `None` for another kind.
+/// one of them) when it is text or an attribution block with something to
+/// say; `None` for another kind.
 pub fn layout(node: &ArtNode, items: &[ArtNode]) -> Option<TextLayout> {
+    // An attribution block (#884) lays out as the point text of its
+    // credits; one with nothing to say has no layout.
+    if matches!(node.kind, ArtKind::Attribution { .. }) {
+        return layout(&as_point_text(node)?, items);
+    }
     let ArtKind::Text { font, .. } = &node.kind else {
         return None;
     };
@@ -865,5 +876,69 @@ mod tests {
         let mut impostor = title("Helvetica", "x", TextAlign::Left);
         impostor.id = id;
         assert!(layout(&orphan, &[impostor]).unwrap().overset);
+    }
+
+    /// An attribution block (#884) lays out as the point text of its
+    /// composed credits, through the same shaper, and reports a substituted
+    /// font the same way; an empty block draws and warns nothing.
+    #[test]
+    fn an_attribution_block_lays_out_its_composed_credits_as_point_text() {
+        use carto_core::art::{AttributionScope, AttributionTextStyle};
+        let block = |family: &str, credits: &[&str]| {
+            let mut node = ArtNode::new(
+                "Credits",
+                ArtKind::Attribution {
+                    scope: AttributionScope::Page,
+                    text_style: AttributionTextStyle {
+                        font: FontSpec::new(family, 7.0),
+                        align: TextAlign::Left,
+                        tracking_pt: 0.0,
+                    },
+                    anchor: [0.0, 0.0],
+                    separator: "\n".into(),
+                    prefix: "Sources: ".into(),
+                    suffix: String::new(),
+                    credits: credits.iter().map(|c| c.to_string()).collect(),
+                },
+            );
+            node.transform = [1.0, 0.0, 0.0, 1.0, 40.0, 800.0];
+            node.appearance = Appearance::fill(Paint::solid(Color::BLACK));
+            node
+        };
+        let node = block(
+            "Helvetica",
+            &["© Overture Maps Foundation", "Made with Natural Earth"],
+        );
+        let laid = layout(&node, &[]).unwrap();
+        let lines: Vec<&str> = laid.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "Sources: © Overture Maps Foundation",
+                "Made with Natural Earth"
+            ]
+        );
+        assert_eq!(laid.frame, LayoutFrame::Point);
+        let [x0, y0, x1, y1] = laid.page_bounds_pt.unwrap();
+        assert!(x0 >= 40.0 - 1e-6 && x1 > x0 + 50.0 && y0 < 800.0 && y1 > 800.0);
+        let item = text_item_on_page(&node, &[]).unwrap();
+        assert_eq!(
+            item.text,
+            "Sources: © Overture Maps Foundation\nMade with Natural Earth"
+        );
+        let missing = block("No Such Font Family 4c1d", &["Made with Natural Earth"]);
+        assert!(
+            substitution_warning(&missing, &[])
+                .unwrap()
+                .contains("“No Such Font Family 4c1d”")
+        );
+        assert!(overset_warning(&node, &[]).is_none());
+        let mut empty = block("No Such Font Family 4c1d", &[]);
+        if let ArtKind::Attribution { prefix, .. } = &mut empty.kind {
+            prefix.clear();
+        }
+        assert!(layout(&empty, &[]).is_none());
+        assert!(text_item_on_page(&empty, &[]).is_none());
+        assert!(substitution_warning(&empty, &[]).is_none());
     }
 }
