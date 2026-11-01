@@ -11715,6 +11715,10 @@ pub use host_context::{
     LayerCard, Lifetime, LifetimeKind, LockCard, Omitted, ProjectCard, RECENT_CHANGES, RefKind,
     ReferenceQuery, ReferenceResolution, ReferenceTarget, SelectionCard, StaleRef, ViewCard,
 };
+// The Layout page, selected artwork and frames in the context (#911).
+pub use host_context::{
+    ArtSelectionCard, FrameCard, FrameLink, MAX_CARD_ART, PageCard, TextRangeRef,
+};
 
 /// The inline import jobs of #505 (`import_vector_job`, `import_file_job`;
 /// `add_prepared_pmtiles_job` in `pmtiles.rs`'s tests).

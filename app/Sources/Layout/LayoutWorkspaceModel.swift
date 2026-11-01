@@ -16,7 +16,15 @@ final class LayoutWorkspaceModel {
     /// The page the inspector edits; the first page when `nil` or removed.
     /// Another page discards the pen's draft (#858).
     var selectedPageID: String? {
-        didSet { if let draft = penDraft, draft.pageID != selectedPage?.id { penDraft = nil } }
+        didSet {
+            if let draft = penDraft, draft.pageID != selectedPage?.id { penDraft = nil }
+            publishActivePage()
+        }
+    }
+    /// The window shows the Layout workspace (`LayoutWorkspaceController`):
+    /// the page it shows is then the document's active page (#911).
+    @ObservationIgnored var isShown = false {
+        didSet { publishActivePage() }
     }
     /// How lengths are shown and typed; points are stored either way.
     /// Presentation only: saved in the user's defaults, not the document.
