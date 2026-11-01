@@ -245,6 +245,10 @@ pub enum PdfError {
     /// A group with a drop shadow or a blur (#885): the PDF mapping is #900.
     #[error("drop shadows and blurs in PDF arrive with #900")]
     Effects,
+    /// An opacity or luminance mask (#882), which the PDF writer maps to
+    /// soft masks with #900.
+    #[error("opacity and luminance masks in PDF arrive with #900")]
+    Mask,
 }
 
 /// Whether `g` or a group under it carries effects (#885).
@@ -263,7 +267,8 @@ pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
 }
 
 /// Whether [`write_pdf_document`] can write `dl` under `fonts`: not when a
-/// group has effects ([`PdfError::Effects`], #885), then what
+/// group has effects ([`PdfError::Effects`], #885) or an opacity or
+/// luminance mask ([`PdfError::Mask`], #900), then what
 /// [`spot_refusal`] finds, then the first font its text is set in that
 /// cannot be embedded ([`FontRefusal`]; under [`FontPolicy::OutlineAll`]
 /// only one without outlines), then under [`FontPolicy::Refuse`] the first
@@ -272,6 +277,9 @@ pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
 pub fn check_with(dl: &DisplayList, fonts: FontPolicy) -> Result<(), PdfError> {
     if has_effects(&dl.root) {
         return Err(PdfError::Effects);
+    }
+    if masked(&dl.root) {
+        return Err(PdfError::Mask);
     }
     if let Some(refusal) = spot_refusal(dl) {
         return Err(PdfError::Spot(refusal));
@@ -289,6 +297,15 @@ pub fn check_with(dl: &DisplayList, fonts: FontPolicy) -> Result<(), PdfError> {
         return Err(PdfError::FontPolicy(Box::new(issue)));
     }
     Ok(())
+}
+
+/// Whether `g` or a group in it has a mask (#882).
+fn masked(g: &Group) -> bool {
+    g.mask.is_some()
+        || g.items.iter().any(|item| match item {
+            Item::Group(child) => masked(child),
+            _ => false,
+        })
 }
 
 /// `dl` as a one-page PDF without optional content: the one-page
@@ -748,6 +765,8 @@ impl Writer {
         if g.clip.as_ref().is_some_and(Path::is_empty) {
             return;
         }
+        // The rule `raster::draw_group_with` draws a layer by; a mask is
+        // refused before writing (#900), so `g.mask` only isolates here.
         let outer_ctm = self.ctm;
         if !is_form(g) {
             if g.is_transformed() {
@@ -1063,7 +1082,7 @@ fn ink_alpha(ink: Ink, paint: &Paint) -> u8 {
 /// Whether `g` is written as a form XObject (a transparency group): the
 /// rule `raster::draw_group_with` draws a layer by.
 fn is_form(g: &Group) -> bool {
-    g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some()
+    g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some() || g.mask.is_some()
 }
 
 /// The item's stroke when it draws a line ([`Stroke::is_drawn`]).

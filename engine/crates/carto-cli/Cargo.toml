@@ -31,3 +31,6 @@ carto-terrain = { workspace = true }
 carto-testkit = { workspace = true, features = ["catalog"] }
 # A WMS GetMap answer in the imagery loopback test (#348); already in the lock.
 png = "0.18"
+# Draws an exported SVG to compare with the PNG export (#882); already in
+# the lock, as carto-render's dev-dependency.
+resvg = { version = "0.48", default-features = false, features = ["text", "system-fonts", "raster-images"] }
