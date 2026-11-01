@@ -742,3 +742,45 @@ fn a_hidden_mask_child_still_masks() {
         assert!(close(at(&from_svg, W, x, 60), want), "SVG {x}");
     }
 }
+
+/// A group with a drop shadow (#885) and a mask (#882): the shadow is part
+/// of what the mask keeps, so a mask the size of the square cuts the
+/// shadow off outside it, in PNG as in SVG (whose `filter` applies before
+/// its `mask`).
+#[test]
+fn a_mask_cuts_its_groups_drop_shadow_in_png_and_svg() {
+    let (w, h) = (100, 60);
+    let square = || rect_path(10.0, 10.0, 40.0, 40.0);
+    let shadowed = Group {
+        name: Some("Shadowed".into()),
+        effects: vec![carto_core::display_list::Effect::DropShadow {
+            offset: [30.0, 0.0],
+            sigma: 0.5,
+            color: Color::BLACK,
+        }],
+        mask: Some(Mask {
+            kind: carto_core::display_list::MaskKind::Alpha,
+            invert: false,
+            clip: true,
+            items: vec![filled(square(), IrPaint::from(Color::WHITE))],
+        }),
+        items: vec![filled(square(), IrPaint::from(RED))],
+        ..Group::default()
+    };
+    let dl = DisplayList {
+        root: Group {
+            items: vec![Item::Group(shadowed)],
+            ..Group::default()
+        },
+        warnings: Vec::new(),
+    };
+    let png = raster_dl(&dl, (w, h));
+    let (svg, from_svg) = svg_dl(&dl, (w, h));
+    assert!(svg.contains("filter=") && svg.contains("mask="), "{svg}");
+    // In the square, red; where the shadow would fall outside it, white.
+    for (x, y, want) in [(25, 25, RED), (60, 25, Color::WHITE)] {
+        assert!(close(at(&png, w, x, y), want), "PNG ({x}, {y})");
+        assert!(close(at(&from_svg, w, x, y), want), "SVG ({x}, {y})");
+    }
+    assert!(differing(&png, &from_svg, 48) < 60);
+}

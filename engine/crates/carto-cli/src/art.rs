@@ -85,7 +85,9 @@ pub(crate) enum ArtAction {
         json: bool,
     },
     /// One artwork node: its `art list` line and, for a path, a second line
-    /// `svg-d <path data>` (absolute, in the path's own space, points); for
+    /// `svg-d <path data>` (absolute, in the path's own space, points) and
+    /// one line per node on the page (#861),
+    /// `node <id> subpath <n> <mode> at <x>,<y> mm in <x>,<y> mm|none out <x>,<y> mm|none`; for
     /// text, a line `set in “<family>”` (with `instead of “<requested>” (not
     /// installed)` when the font was substituted), a line
     /// `bounds <x0>,<y0>–<x1>,<y1> mm` (the glyphs' box on the page, as the
@@ -301,6 +303,9 @@ pub(crate) enum ArtAction {
     /// List a map frame's graticules and projected grids, or set one or
     /// clear them, as one undo step (#872).
     Grid(crate::art_frame_grid::GridFrame),
+    /// `node move|mode|insert|delete` and `path split|join|close|open|reverse` (#861).
+    #[command(flatten)]
+    PathEdit(crate::art_path_edit::PathEditAction),
     /// `offset` and `outline-stroke` (#889).
     #[command(flatten)]
     Offset(crate::art_offset::OffsetAction),
@@ -651,6 +656,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         ArtAction::TextStyle(action) => return crate::art_text_style::run(action, events),
         ArtAction::ImportSvg(a) => return crate::art_svg::run(a, events),
         ArtAction::Grid(o) => return crate::art_frame_grid::run(o, events),
+        ArtAction::PathEdit(action) => return crate::art_path_edit::run(action, events),
         ArtAction::Offset(action) => return crate::art_offset::run(action, events),
         ArtAction::Add {
             package,
@@ -997,6 +1003,9 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                     println!("{}", art_line(&r));
                     if let Some(path) = path {
                         println!("svg-d {}", path.svg_d);
+                        for line in crate::art_path_edit::node_lines(&path) {
+                            println!("{line}");
+                        }
                     }
                     if let Some(text) = text {
                         for line in text_lines(&text.layout) {

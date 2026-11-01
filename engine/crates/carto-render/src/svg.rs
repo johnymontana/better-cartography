@@ -727,7 +727,7 @@ impl Writer<'_> {
             attr(&mut self.body, "clip-path", &format!("url(#{clip})"));
         }
         // Drop shadows and blurs (#885, `crate::effects`), applied before
-        // the clip and the opacity, as Skia applies them.
+        // the clip, the mask and the opacity, as Skia applies them.
         if let Some(filter) = self.effect_filter(g) {
             attr(&mut self.body, "filter", &format!("url(#{filter})"));
         }

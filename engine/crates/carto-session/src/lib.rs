@@ -11957,6 +11957,9 @@ pub use fonts::{
 
 // Compound paths and path booleans (#873).
 mod art_boolean;
+// Node editing of page paths (#861).
+mod art_path_edit;
+pub use art::PageNode;
 // Offset path and outline stroke (#889).
 mod art_offset;
 pub use art_offset::{ArtPathPreview, MAX_PATH_PREVIEWS, PathEditDone, PathEditKind, PathEditWork};

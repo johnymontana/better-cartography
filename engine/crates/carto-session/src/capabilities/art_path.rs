@@ -115,7 +115,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Inspect,
-        summary: "One path: its record (nodes with handles and modes, fill rule, transform, appearance, page and index, exact page bounds), its geometry as absolute SVG path data, its exact bounds in its own space, its node count and which subpaths are closed.",
+        summary: "One path: its record (nodes with handles and modes, fill rule, transform, appearance, page and index, exact page bounds), its geometry as absolute SVG path data, its exact bounds in its own space, its node count, which subpaths are closed, and every node on the page (page_nodes: id, subpath, mode and anchor and handles in page points through the path's transform), as node edits take them.",
         arguments: &[arg(
             "art_id",
             ValueType::String,
@@ -136,7 +136,8 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.path_get"],
             ffi: &["Engine.art_path_get"],
             cli: &["art get"],
-            native: &[],
+            // The anchor tool's path and its readout (#861).
+            native: &["LayoutAnchorPath.decode", "LayoutAnchorReadout"],
         },
     },
     Capability {

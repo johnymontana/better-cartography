@@ -268,6 +268,8 @@ extension LayoutWorkspaceModel {
     /// What the overlay draws: crop mode's source and crop handles, or the
     /// selection.
     func overlayDrawing(_ geometry: LayoutPageGeometry) -> LayoutSelectionDrawing {
+        // The anchor tool draws the edited path's nodes instead (#861).
+        if tool == .anchor, anchorPath != nil { return LayoutSelectionDrawing() }
         if let contents = activeFrameContents { return frameContentsDrawing(contents, geometry: geometry) }
         guard let crop = activeCrop else { return selectionDrawing(geometry) }
         return LayoutSelectionDrawing.crop(crop, geometry: geometry)
