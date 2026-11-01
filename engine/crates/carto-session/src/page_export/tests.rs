@@ -1265,7 +1265,8 @@ fn the_text_frames_fixture_wraps_flags_overset_and_sets_rtl() {
 
 /// Text in a font whose licence forbids embedding (Ayuthaya's `fsType` is
 /// restricted) refuses PDF at `/format` with code `font_not_embeddable`,
-/// naming the font and #862, before any job or file.
+/// naming the font and the remedy, before any job or file; outlined
+/// (#862), it exports with no font.
 #[test]
 fn a_font_that_forbids_embedding_refuses_pdf_naming_it() {
     let test = "a_font_that_forbids_embedding_refuses_pdf_naming_it";
@@ -1291,12 +1292,25 @@ fn a_font_that_forbids_embedding_refuses_pdf_naming_it() {
             path: "/format".into(),
             code: "font_not_embeddable".into(),
             message: "the font “Ayuthaya” cannot be embedded in a PDF: its licence does not \
-                      permit embedding; outlining arrives with #862"
+                      permit embedding; export with --fonts outline or outline the text \
+                      (art.text_outline.add)"
                 .into(),
         }]
     );
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     assert!(s.jobs().list().is_empty());
+    // Outlined, it exports, and the file has no font (#862).
+    export(
+        &s,
+        &page,
+        &path,
+        &PageExportOptions {
+            fonts: crate::FontPolicy::OutlineAll,
+            ..png(PageExportFormat::Pdf, 150.0)
+        },
+    );
+    assert!(!String::from_utf8_lossy(&std::fs::read(&path).unwrap()).contains("/FontFile"));
+    std::fs::remove_file(&path).unwrap();
     // In Georgia it exports.
     s.set_text(
         &art,
@@ -1311,6 +1325,100 @@ fn a_font_that_forbids_embedding_refuses_pdf_naming_it() {
     .unwrap();
     export(&s, &page, &path, &png(PageExportFormat::Pdf, 150.0));
     assert!(path.exists());
+}
+
+/// #862's acceptance on the session: the font substitution fixture
+/// refuses PDF under the `refuse` policy at `/fonts` (its "Aventa Next"
+/// title is substituted; with the title hidden, its Helvetica line has a
+/// character no font has), before any job or file; under `outline_all` it
+/// exports with `pdffonts` listing no font and `pdftotext` finding no
+/// text, and Cairo draws it as the PNG export does; the project's text is
+/// unchanged and still editable.
+#[test]
+fn the_font_policy_outlines_or_refuses_the_substitution_fixture() {
+    let test = "the_font_policy_outlines_or_refuses_the_substitution_fixture";
+    let (_, bytes) = carto_testkit::m5::read("page.font-substitution-a4");
+    let fixture: carto_core::art::Page = serde_json::from_slice(&bytes).unwrap();
+    let page = fixture.id.to_string();
+    let title = fixture.items[0].id.to_string();
+    let mut s = Session::new("Fonts");
+    s.project.pages.push(fixture);
+    if s.text_get(&s.project.pages[0].items[1].id.to_string())
+        .unwrap()
+        .layout
+        .substituted
+    {
+        eprintln!("skipped {test}: Helvetica is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.pdf");
+    let with = |fonts| PageExportOptions {
+        fonts,
+        ..png(PageExportFormat::Pdf, 150.0)
+    };
+    let refused = |s: &Session| match s.export_page(
+        &page,
+        &path,
+        &with(crate::FontPolicy::Refuse),
+        JobRequest::default(),
+        &mut |_| true,
+    ) {
+        Err(SessionError::Validation(problems)) => {
+            assert_eq!(problems[0].path, "/fonts");
+            (problems[0].code.clone(), problems[0].message.clone())
+        }
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("written"),
+    };
+    let (code, message) = refused(&s);
+    assert_eq!(code, "font_substituted");
+    assert!(
+        message.contains("“Aventa Next” is not installed"),
+        "{message}"
+    );
+    s.project.pages[0].items[0].visible = false;
+    let (code, message) = refused(&s);
+    assert_eq!(code, "missing_glyphs");
+    assert!(message.contains("(U+10FFFD)"), "{message}");
+    s.project.pages[0].items[0].visible = true;
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert!(s.jobs().list().is_empty());
+
+    let before = crate::revision::content_json(&s.project_json().unwrap());
+    let done = export(&s, &page, &path, &with(crate::FontPolicy::OutlineAll));
+    assert_eq!(done.format, PageExportFormat::Pdf);
+    // The substitution is still a warning: outlining draws what the
+    // canvas draws.
+    assert!(
+        done.warnings.iter().any(|w| w.contains("Aventa Next")),
+        "{:?}",
+        done.warnings
+    );
+    assert!(!String::from_utf8_lossy(&std::fs::read(&path).unwrap()).contains("/FontFile"));
+    assert_eq!(
+        crate::revision::content_json(&s.project_json().unwrap()),
+        before
+    );
+    assert!(s.text_get(&title).is_ok(), "the text stays text");
+    if !pdf_text_tools(test) {
+        return;
+    }
+    qpdf_check(&path);
+    let fonts = tool_stdout("pdffonts", &[path.as_os_str()]);
+    assert_eq!(fonts.lines().count(), 2, "only the header: {fonts}");
+    let text = tool_stdout("pdftotext", &[path.as_os_str(), "-".as_ref()]);
+    assert!(text.trim().is_empty(), "{text}");
+    // Cairo draws the outlines as Skia draws the text.
+    let png_path = dir.path().join("p.png");
+    let png_done = export(&s, &page, &png_path, &png(PageExportFormat::Png, 150.0));
+    let size = (png_done.width_px.unwrap(), png_done.height_px.unwrap());
+    let reference = carto_testkit::golden::read_png(&png_path).unwrap();
+    let actual = poppler_png_with("pdftocairo", &path, size);
+    let score = carto_testkit::golden::dssim(&reference.rgba, &actual.rgba, size.0, size.1);
+    let bound = tolerance::Tolerance::RasterDssim.bound();
+    eprintln!("outlined fixture: pdftocairo vs PNG at 150 dpi, DSSIM {score:e} (bound {bound})");
+    assert!(score <= bound, "DSSIM {score} > {bound}");
 }
 
 /// #884's second acceptance: an attribution block's credits are real text

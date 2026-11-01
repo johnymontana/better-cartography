@@ -932,6 +932,7 @@ const INSPECTED_BY: &[(&str, &str)] = &[
     ("art.subpath.apply", "art.path.get"),
     ("art.subpath.close", "art.path.get"),
     ("art.subpath.open", "art.path.get"),
+    ("art.text_outline.add", "art.tree.list"),
     ("art.transform.apply", "art.node.get"),
     ("catalog.refresh.apply", "catalog.source.describe"),
     ("data.join.apply", "data.layer.describe"),

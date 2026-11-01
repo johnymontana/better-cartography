@@ -138,6 +138,14 @@ OVERSET_TEXT = ("This box is one line high, so most of this sentence does not fi
 # set, the system's Hebrew face (SF Hebrew, Arial Hebrew) by fallback.
 RTL_CODEPOINTS = [0x5E8, 0x5DB, 0x5E1, 0x20, 0x5D3, 0x5DC, 0x5E4, 0x5D9, 0x5E0, 0x5D9, 0x5D5, 0x5DD]
 RTL_TEXT = "".join(map(chr, RTL_CODEPOINTS))
+# Font substitution (#862): a title asking for a family no Mac has, and a
+# Helvetica line whose Japanese takes a fallback face and whose last
+# character (U+10FFFD, private use) no installed font has.
+FONTS_PAGE_ID = "0b5e1f0c-4a2d-4c6e-9f3a-5d1b2c3a4a09"
+AVENTA_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e6a"
+FALLBACK_ART_ID = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e6b"
+FALLBACK_CODEPOINTS = [0x59, 0x61, 0x72, 0x69, 0x20, 0x69CD, 0x30F6, 0x5CB3, 0x20, 0x10FFFD]
+FALLBACK_TEXT = "".join(map(chr, FALLBACK_CODEPOINTS))
 NATURAL_EARTH_COUNTRIES = "ne_110m_admin_0_countries.geojson"
 NATURAL_EARTH_COUNTRIES_SHA256 = "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
 
@@ -352,6 +360,20 @@ def text_frames_a4():
     return dumps(page(FRAMES_PAGE_ID, "Text frames", A4_MM, items))
 
 
+def font_substitution_a4():
+    """An A4 page for the font report (#862): the title 'Larkspur Range' in
+    'Aventa Next', which is not installed, at (30, 25) mm in 36 pt, and a
+    Helvetica 18 pt line at (30, 60) mm with a Japanese fallback run and a
+    character no font has."""
+    items = [
+        text_art(AVENTA_ART_ID, "Aventa title", (30, 25), TITLE_TEXT, "Aventa Next", 36.0,
+                 "left", "#1a2b3c"),
+        text_art(FALLBACK_ART_ID, "Fallback line", (30, 60), FALLBACK_TEXT, "Helvetica", 18.0,
+                 "left", "#000000"),
+    ]
+    return dumps(page(FONTS_PAGE_ID, "Fonts", A4_MM, items))
+
+
 def blank_a4():
     return dumps(page(BLANK_A4_PAGE_ID, "A4", A4_MM))
 
@@ -493,6 +515,7 @@ def outputs():
         "pages/paths-a4.json": paths_a4(),
         "pages/text-a4.json": text_a4(),
         "pages/text-frames-a4.json": text_frames_a4(),
+        "pages/font-substitution-a4.json": font_substitution_a4(),
     }
     return dict(sorted(files.items()))
 
@@ -627,6 +650,37 @@ SPEC = {
                  "bounds_pt": [140.0, 440.0, 260.0, 560.0]},
             ],
             "tolerance": "geometry_analytic",
+        },
+    },
+    "page.font-substitution-a4": {
+        "path": "pages/font-substitution-a4.json",
+        "kind": "page",
+        "recipe": "font_substitution_a4(): an A4 page for the font report (#862): the title "
+                  "'Larkspur Range' in 'Aventa Next' (installed on no Mac, so substituted) "
+                  "anchored at (30, 25) mm in 36 pt, and a Helvetica 18 pt line at (30, 60) mm, "
+                  "'Yari', Japanese set in a fallback face, and U+10FFFD, which no font has",
+        "sha256": "59c683fb308c07e77d2ad00ac20cc86fc3e31c61c0632b0b20fad626aa5ea2fe",
+        "inputs": [],
+        "expected": {
+            "outcome": "loads",
+            "size_mm": [210, 297],
+            "size_pt": [595.2755905511812, 841.8897637795277],
+            "margins_pt": [0.0, 0.0, 0.0, 0.0],
+            "bleed_pt": 0.0,
+            "item_count": 2,
+            # Substitution, fallback runs and missing glyphs are font
+            # results, which the Rust tests check against the shaper.
+            "items": [
+                {"name": "Aventa title", "kind": "text", "family": "Aventa Next",
+                 "size_pt": 36.0, "align": "left", "lines": 1,
+                 "codepoints": [ord(c) for c in TITLE_TEXT],
+                 "anchor_pt": [85.03937007874016, 70.86614173228347]},
+                {"name": "Fallback line", "kind": "text", "family": "Helvetica",
+                 "size_pt": 18.0, "align": "left", "lines": 1,
+                 "codepoints": FALLBACK_CODEPOINTS,
+                 "anchor_pt": [85.03937007874016, 170.07874015748033]},
+            ],
+            "tolerance": "text_position",
         },
     },
     "page.text-a4": {

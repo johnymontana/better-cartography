@@ -449,6 +449,7 @@ fn a_refused_page_names_itself_and_cancel_leaves_no_file() {
         &bleed,
         &PagesExportOptions {
             include_bleed: true,
+            ..PagesExportOptions::default()
         },
     );
     let ids: Vec<String> = done.pages.iter().map(|p| p.page_id.to_string()).collect();
@@ -637,6 +638,7 @@ fn the_two_page_fixture_exports_one_pdf_with_its_layers_and_terrain() {
                     &out,
                     &PagesExportOptions {
                         include_bleed: args["include_bleed"].as_bool().unwrap(),
+                        ..PagesExportOptions::default()
                     },
                 ));
             }
@@ -699,6 +701,62 @@ fn terrain_in_a_frame_with_its_own_crs_is_left_out_with_a_warning() {
                 the map's CRS, and the frame has a CRS of its own"),
         "{:?}",
         list.warnings
+    );
+}
+
+/// #862 through several pages: the font policy is the whole file's. Under
+/// `refuse` the font substitution fixture, as the second page, is refused
+/// at `/fonts` naming its page, before any job or file; under
+/// `outline_all` both pages export with no font in the file and the
+/// project unchanged.
+#[test]
+fn several_pages_follow_the_font_policy() {
+    let (_, bytes) = carto_testkit::m5::read("page.font-substitution-a4");
+    let fixture: carto_core::art::Page = serde_json::from_slice(&bytes).unwrap();
+    let mut s = Session::new("Fonts");
+    page(&mut s, "Cover", PageSize::A4);
+    s.project.pages.push(fixture);
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("out.pdf");
+    let with = |fonts| PagesExportOptions {
+        fonts,
+        ..PagesExportOptions::default()
+    };
+    match s.export_pages(
+        None,
+        &pdf,
+        &with(crate::FontPolicy::Refuse),
+        JobRequest::default(),
+        &mut |_| true,
+    ) {
+        Err(SessionError::Validation(problems)) => {
+            assert_eq!(
+                (problems[0].path.as_str(), problems[0].code.as_str()),
+                ("/fonts", "font_substituted")
+            );
+            assert!(
+                problems[0].message.starts_with("page 2 “")
+                    && problems[0]
+                        .message
+                        .contains("“Aventa Next” is not installed"),
+                "{problems:?}"
+            );
+        }
+        Err(other) => panic!("{other}"),
+        Ok(_) => panic!("exported"),
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert!(s.jobs().list().is_empty());
+
+    let before = crate::revision::content_json(&s.project_json().unwrap());
+    let done = pages_export(&s, None, &pdf, &with(crate::FontPolicy::OutlineAll));
+    assert_eq!(done.pages.len(), 2);
+    let bytes = std::fs::read(&pdf).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(!text.contains("/FontFile") && !text.contains("/Type0"));
+    assert_eq!(
+        crate::revision::content_json(&s.project_json().unwrap()),
+        before
     );
 }
 

@@ -40,6 +40,7 @@ mod color;
 mod color_profile;
 mod eval;
 mod feature;
+mod fonts;
 mod jobs;
 mod label_tidy;
 mod page;
@@ -357,6 +358,13 @@ enum Command {
     Feature {
         #[command(subcommand)]
         action: feature::FeatureAction,
+    },
+    /// Fonts (#862): `carto fonts report` (what a package's text asks for
+    /// and is set in: substituted families, fallback runs, missing glyphs)
+    /// and `carto fonts replace` (one family set in another).
+    Fonts {
+        #[command(subcommand)]
+        action: fonts::FontsAction,
     },
 }
 
@@ -2348,6 +2356,7 @@ fn main() -> Result<()> {
         Command::Art { action } => art::run(action, events)?,
         Command::Color { action } => color::run(action, events)?,
         Command::Feature { action } => feature::run(action, events)?,
+        Command::Fonts { action } => fonts::run(action, events)?,
     }
     Ok(())
 }

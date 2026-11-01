@@ -66,6 +66,8 @@ mod tests {
             selected_feature_ids: Vec::new(),
             selected_label_ids: Vec::new(),
             selected_art_ids: Vec::new(),
+            active_page_id: None,
+            selected_text_range: None,
             view_extent: session.view_extent(),
             canvas_size: (width, 480),
         }

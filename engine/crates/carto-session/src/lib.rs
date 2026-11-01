@@ -11715,6 +11715,10 @@ pub use host_context::{
     LayerCard, Lifetime, LifetimeKind, LockCard, Omitted, ProjectCard, RECENT_CHANGES, RefKind,
     ReferenceQuery, ReferenceResolution, ReferenceTarget, SelectionCard, StaleRef, ViewCard,
 };
+// The Layout page, selected artwork and frames in the context (#911).
+pub use host_context::{
+    ArtSelectionCard, FrameCard, FrameLink, MAX_CARD_ART, PageCard, TextRangeRef,
+};
 
 /// The inline import jobs of #505 (`import_vector_job`, `import_file_job`;
 /// `add_prepared_pmtiles_job` in `pmtiles.rs`'s tests).
@@ -11924,6 +11928,15 @@ pub use color::SwatchSpec;
 mod art_group;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Fonts: the report, replacing a family and outlining text (#862).
+mod fonts;
+pub use carto_render::font_report::{Embeddability, FaceRole, FaceUse};
+pub use carto_render::pdf::FontPolicy;
+pub use fonts::{
+    FontReplaceSpec, FontReplacement, FontReport, FontStatus, FontUse, OutlinedText, ReplacedText,
+    RequestedFont, TextOutlines,
+};
+
 // Compound paths and path booleans (#873).
 mod art_boolean;
 // Node editing of page paths (#861).

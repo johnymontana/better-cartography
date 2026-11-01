@@ -28,6 +28,7 @@ fn plain() -> PdfOptions {
     PdfOptions {
         title: Some("Atlas".into()),
         compress: false,
+        fonts: FontPolicy::Embed,
     }
 }
 

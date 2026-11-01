@@ -92,6 +92,7 @@ fn export_page_run_matches_session_and_reads_every_argument() {
             dpi: 72.0,
             include_bleed: true,
             svg_unit: SvgUnit::Pt,
+            fonts: crate::FontPolicy::Embed,
         };
         assert!(matches!(
             s.export_page(&page, &direct, &options, JobRequest::default(), &mut |_| {
@@ -116,6 +117,7 @@ fn export_page_run_matches_session_and_reads_every_argument() {
         "dpi": 300,
         "include_bleed": false,
         "size_attribute_unit": "mm",
+        "fonts": "embed",
     });
     // The helper approves the staged call, as the host's sheet does.
     assert_reads_every_argument(&mut s, "export.page.run", args);
@@ -181,8 +183,26 @@ fn export_page_run_refuses_a_missing_page_and_bad_arguments() {
         )),
         ("/size_attribute_unit".into(), "format".into())
     );
+    // The font policy is PDF's: a PNG takes only the default.
+    assert_eq!(
+        problem(call(
+            &mut s,
+            json!({"page_id": page, "path": path.to_str().unwrap(), "format": "png",
+                   "fonts": "outline_all"})
+        )),
+        ("/fonts".into(), "format".into())
+    );
+    assert_eq!(
+        problem(call(
+            &mut s,
+            json!({"page_id": page, "path": pdf.to_str().unwrap(), "format": "pdf",
+                   "fonts": "outline"})
+        ))
+        .0,
+        "/fonts"
+    );
     // Text is written (#857); a font whose licence forbids embedding is
-    // refused before any job, naming it and #862.
+    // refused before any job, naming it and the remedy (#862).
     let restricted = s
         .add_text(
             &page,
@@ -220,7 +240,9 @@ fn export_page_run_refuses_a_missing_page_and_bad_arguments() {
             );
             assert!(
                 errors[0].message.contains("“Ayuthaya” cannot be embedded")
-                    && errors[0].message.ends_with("outlining arrives with #862"),
+                    && errors[0].message.ends_with(
+                        "export with --fonts outline or outline the text (art.text_outline.add)"
+                    ),
                 "{}",
                 errors[0].message
             );
@@ -235,6 +257,15 @@ fn export_page_run_refuses_a_missing_page_and_bad_arguments() {
     assert!(!pdf.exists());
     assert!(!path.exists());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    // Outlined, the same page exports, with no font in the file (#862).
+    let result = successful(call(
+        &mut s,
+        json!({"page_id": page, "path": pdf.to_str().unwrap(), "format": "pdf",
+               "fonts": "outline_all"}),
+    ));
+    assert_eq!(result["format"], "pdf");
+    let bytes = std::fs::read(&pdf).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("/FontFile"));
 }
 
 /// The A4 page of [`session`] and an A5 landscape page after it: (session,
@@ -293,7 +324,8 @@ fn export_pages_run_matches_session_and_reads_every_argument() {
             None,
             &direct,
             &crate::PagesExportOptions {
-                include_bleed: true
+                include_bleed: true,
+                ..Default::default()
             },
             JobRequest::default(),
             &mut |_| true
@@ -312,6 +344,7 @@ fn export_pages_run_matches_session_and_reads_every_argument() {
         "path": path.to_str().unwrap(),
         "page_ids": [a5, a4],
         "include_bleed": false,
+        "fonts": "outline_all",
     });
     assert_reads_every_argument(&mut s, "export.pages.run", args);
     assert!(path.exists());

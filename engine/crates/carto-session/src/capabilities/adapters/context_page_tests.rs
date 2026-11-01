@@ -1,0 +1,530 @@
+//! The Layout workspace in the agent's context (#911): every `page.*` and
+//! `art.*` row is reachable through `invoke` with the ids the context
+//! snapshot reports for the host's selection, and `agent.context.list`
+//! pages the selected artwork and the page's frames as the card says.
+//!
+//! A row added to the `page` or `art` domain needs an entry in [`TABLE`]:
+//! the conformance test fails, naming it, until it has one.
+
+use serde_json::{Value, json};
+
+use carto_data::placed_image::test_images::quadrants;
+
+use crate::capabilities::conformance::{
+    assert_inspect_matches, assert_reads_every_argument, invoke_approved, session_with_layer,
+};
+use crate::capabilities::registry::result_json;
+use crate::capabilities::{Availability, Domain, manifest};
+use crate::invoke::{InvokeRequest, Outcome};
+use crate::{ContextPageQuery, ContextSection, HostContext, Session, TextRangeRef};
+
+/// The ids of the fixture's page, layer and selected artwork, taken from
+/// the context snapshot (`page`, `selection.art`), as the agent reads them.
+struct Ids {
+    page: String,
+    layer: String,
+    /// A rectangle with a fill and a stroke.
+    card: String,
+    /// A path, beside `card` at the top level.
+    route: String,
+    /// A rectangle inside `group`.
+    panel: String,
+    group: String,
+    /// A compound path of two subpaths.
+    compound: String,
+    /// A clipping group, clipped by `mask`.
+    clipped: String,
+    title: String,
+    frame: String,
+    bar: String,
+    photo: String,
+    /// A locked rectangle.
+    stamp: String,
+    /// An attribution block crediting the page's sources (#884).
+    credits: String,
+    /// The image file `photo` was placed from.
+    image: String,
+    /// The first appearance slot of `card`.
+    slot: String,
+    /// All of `card`'s slots, bottom first.
+    slots: Vec<String>,
+}
+
+fn ok(outcome: Outcome) -> Value {
+    match outcome {
+        Outcome::Success { result, .. } => result,
+        other => panic!("{}", other.to_json()),
+    }
+}
+
+fn add(s: &mut Session, id: &str, args: Value) -> String {
+    let result = ok(invoke_approved(s, InvokeRequest::new(id, args)));
+    result["node"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{id}: no node id in {result}"))
+        .to_string()
+}
+
+/// A session with one imported layer and a page holding every kind of
+/// artwork, the host context selecting all of it with the title's first
+/// eight characters on that page; the directory holding the layer's source
+/// and the image, and the ids.
+fn fixture() -> (Session, tempfile::TempDir, Ids) {
+    let (mut s, dir, layer) = session_with_layer();
+    let image = dir.path().join("q.png");
+    std::fs::write(&image, quadrants("PNG", 8, 4, &[])).unwrap();
+    let page = ok(invoke_approved(
+        &mut s,
+        InvokeRequest::new("page.tree.add", json!({"name": "Poster", "size": "A4"})),
+    ))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let rect = |s: &mut Session, name: &str, at: [f64; 2]| {
+        add(
+            s,
+            "art.rect.add",
+            json!({"page_id": page, "name": name, "at_pt": at, "size_pt": [40.0, 30.0],
+                   "fill": "#808080", "stroke": "#000000"}),
+        )
+    };
+    let card = rect(&mut s, "Card", [100.0, 100.0]);
+    let route = add(
+        &mut s,
+        "art.path.add",
+        json!({"page_id": page, "name": "Route", "svg_d": "M0 0 L40 0 L40 40 Z",
+               "at_pt": [160.0, 100.0], "fill": "#336699"}),
+    );
+    let panel = rect(&mut s, "Panel", [100.0, 200.0]);
+    let group = add(
+        &mut s,
+        "art.tree.group",
+        json!({"art_ids": [panel], "name": "Panel group"}),
+    );
+    let hole_a = rect(&mut s, "Hole A", [100.0, 300.0]);
+    let hole_b = rect(&mut s, "Compound", [110.0, 310.0]);
+    let compound = add(
+        &mut s,
+        "art.compound.group",
+        json!({"art_ids": [hole_a, hole_b], "fill_rule": "evenodd"}),
+    );
+    let inside = rect(&mut s, "Inside", [300.0, 300.0]);
+    let mask = rect(&mut s, "Mask", [310.0, 310.0]);
+    let clipped = add(
+        &mut s,
+        "art.tree.group",
+        json!({"art_ids": [inside, mask], "name": "Clipped"}),
+    );
+    add(
+        &mut s,
+        "art.clip.add",
+        json!({"art_id": clipped, "by": mask}),
+    );
+    let title = add(
+        &mut s,
+        "art.text.add",
+        json!({"page_id": page, "name": "Title", "at_pt": [40.0, 60.0],
+               "content": "Larkspur Range", "font": {"family": "Helvetica", "size_pt": 24.0}}),
+    );
+    let frame = add(
+        &mut s,
+        "art.frame.add",
+        json!({"page_id": page, "name": "Main map", "at_pt": [40.0, 400.0],
+               "size_pt": [300.0, 200.0], "center": [0.5, 0.5], "scale_denominator": 25000.0}),
+    );
+    let bar = add(
+        &mut s,
+        "page.scale_bar.add",
+        json!({"page_id": page, "name": "Scale", "frame": frame, "at_pt": [40.0, 620.0]}),
+    );
+    let photo = add(
+        &mut s,
+        "art.image.add",
+        json!({"page_id": page, "name": "Photo", "path": image, "at_pt": [400.0, 100.0],
+               "width_pt": 80.0}),
+    );
+    let stamp = rect(&mut s, "Stamp", [500.0, 700.0]);
+    let credits = add(
+        &mut s,
+        "page.attribution.add",
+        json!({"page_id": page, "name": "Credits", "at_pt": [40.0, 800.0],
+               "font": {"family": "Helvetica", "size_pt": 7.0}}),
+    );
+    ok(invoke_approved(
+        &mut s,
+        InvokeRequest::new("art.lock.set", json!({"art_id": stamp, "locked": true})),
+    ));
+    s.take_change_events();
+    let selected = [
+        &card, &route, &panel, &group, &compound, &clipped, &title, &frame, &bar, &photo, &stamp,
+        &credits,
+    ];
+    s.set_host_context(HostContext {
+        document_id: s.document_id().to_string(),
+        revision: s.revision(),
+        selected_layer_ids: vec![layer.clone()],
+        selected_feature_ids: Vec::new(),
+        selected_label_ids: Vec::new(),
+        selected_art_ids: selected.iter().map(|id| (*id).clone()).collect(),
+        active_page_id: Some(page.clone()),
+        selected_text_range: Some(TextRangeRef {
+            art_id: title.clone(),
+            start: 0,
+            end: 8,
+        }),
+        view_extent: crate::Bbox::new(-1.0, -1.0, 2.0, 2.0),
+        canvas_size: (800, 600),
+    })
+    .unwrap();
+
+    // The agent's view: every id below is read back from the snapshot.
+    let snap = s.context_snapshot();
+    let by_name = |name: &str| -> String {
+        snap.selection
+            .art
+            .iter()
+            .find(|a| a.name == name)
+            .unwrap_or_else(|| panic!("{name} is not in the selection card"))
+            .id
+            .clone()
+    };
+    let card = by_name("Card");
+    let appearance = ok(s.invoke(InvokeRequest::new(
+        "art.appearance.get",
+        json!({"art_id": card}),
+    )));
+    let slots: Vec<String> = appearance["slots"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no slots in {appearance}"))
+        .iter()
+        .map(|slot| slot["id"].as_str().unwrap().to_string())
+        .collect();
+    let ids = Ids {
+        page: snap.page.as_ref().expect("the page card").id.clone(),
+        layer: snap.selection.layers[0].id.clone(),
+        card,
+        route: by_name("Route"),
+        panel: by_name("Panel"),
+        group: by_name("Panel group"),
+        compound: by_name("Compound"),
+        clipped: by_name("Clipped"),
+        title: by_name("Title"),
+        frame: by_name("Main map"),
+        bar: by_name("Scale"),
+        photo: by_name("Photo"),
+        stamp: by_name("Stamp"),
+        credits: by_name("Credits"),
+        image: image.to_string_lossy().into_owned(),
+        slot: slots[0].clone(),
+        slots,
+    };
+    assert_eq!(ids.page, page);
+    assert_eq!(
+        snap.selection
+            .art
+            .iter()
+            .find(|a| a.id == ids.title)
+            .unwrap()
+            .text_range,
+        Some(TextRangeRef {
+            art_id: title,
+            start: 0,
+            end: 8
+        })
+    );
+    (s, dir, ids)
+}
+
+/// The arguments of each `page.*` and `art.*` row, from the snapshot's ids.
+type Template = fn(&Ids) -> Value;
+
+const TABLE: &[(&str, Template)] = &[
+    ("page.tree.list", |_| json!({})),
+    ("page.tree.add", |_| json!({"name": "Inset", "size": "A5"})),
+    // The page holds the locked stamp: removing it is refused (REFUSED).
+    ("page.tree.remove", |i| json!({"page_id": i.page})),
+    (
+        "page.setup.set",
+        |i| json!({"page_id": i.page, "patch": {"name": "Renamed"}}),
+    ),
+    (
+        "page.scale_bar.add",
+        |i| json!({"page_id": i.page, "frame": i.frame, "at_pt": [40.0, 700.0]}),
+    ),
+    ("page.scale_bar.get", |i| json!({"art_id": i.bar})),
+    (
+        "page.scale_bar.set",
+        |i| json!({"art_id": i.bar, "segments": 2}),
+    ),
+    ("page.attribution.add", |i| {
+        json!({"page_id": i.page, "at_pt": [40.0, 780.0],
+               "font": {"family": "Helvetica", "size_pt": 7.0}})
+    }),
+    ("page.attribution.get", |i| json!({"art_id": i.credits})),
+    (
+        "page.attribution.set",
+        |i| json!({"art_id": i.credits, "prefix": "Data: "}),
+    ),
+    ("page.attribution.apply", |i| json!({"art_id": i.credits})),
+    ("art.tree.list", |i| json!({"page_id": i.page})),
+    ("art.tree.group", |i| json!({"art_ids": [i.card, i.route]})),
+    ("art.tree.ungroup", |i| json!({"art_id": i.group})),
+    (
+        "art.tree.move",
+        |i| json!({"art_id": i.card, "parent_id": i.group, "index": 0}),
+    ),
+    ("art.tree.remove", |i| json!({"art_ids": [i.card]})),
+    (
+        "art.hit.query",
+        |i| json!({"page_id": i.page, "point_pt": [120.0, 115.0], "tolerance_pt": 1.0}),
+    ),
+    ("art.node.get", |i| json!({"art_id": i.card})),
+    (
+        "art.node.set",
+        |i| json!({"art_id": i.card, "name": "Card 2"}),
+    ),
+    (
+        "art.lock.set",
+        |i| json!({"art_id": i.card, "locked": true}),
+    ),
+    (
+        "art.order.set",
+        |i| json!({"art_ids": [i.card], "order": "front"}),
+    ),
+    (
+        "art.align.apply",
+        |i| json!({"art_ids": [i.card, i.route], "edge": "top"}),
+    ),
+    (
+        "art.transform.apply",
+        |i| json!({"art_ids": [i.card], "op": {"type": "move", "dx_pt": 5.0, "dy_pt": 5.0}}),
+    ),
+    (
+        "art.rect.add",
+        |i| json!({"page_id": i.page, "at_pt": [10.0, 10.0], "size_pt": [20.0, 20.0]}),
+    ),
+    (
+        "art.path.add",
+        |i| json!({"page_id": i.page, "svg_d": "M0 0 L10 10", "at_pt": [10.0, 10.0]}),
+    ),
+    ("art.path.get", |i| json!({"art_id": i.route})),
+    (
+        "art.path.set_nodes",
+        |i| json!({"art_id": i.route, "svg_d": "M0 0 L30 0 L30 30 Z"}),
+    ),
+    (
+        "art.compound.group",
+        |i| json!({"art_ids": [i.card, i.route], "fill_rule": "nonzero"}),
+    ),
+    ("art.compound.ungroup", |i| json!({"art_id": i.compound})),
+    (
+        "art.boolean.apply",
+        |i| json!({"op": "union", "art_ids": [i.card, i.route]}),
+    ),
+    (
+        "art.clip.add",
+        |i| json!({"art_id": i.group, "by": i.panel}),
+    ),
+    ("art.clip.remove", |i| json!({"art_id": i.clipped})),
+    ("art.text.add", |i| {
+        json!({"page_id": i.page, "at_pt": [10.0, 10.0], "content": "Note",
+               "font": {"family": "Helvetica", "size_pt": 10.0}})
+    }),
+    ("art.text.get", |i| json!({"art_id": i.title})),
+    (
+        "art.text.set",
+        |i| json!({"art_id": i.title, "content": "Larkspur Range Trails"}),
+    ),
+    (
+        "art.text.set_frame",
+        |i| json!({"art_id": i.title, "frame": {"type": "area", "w": 300.0, "h": 60.0}}),
+    ),
+    ("art.text_layout.get", |i| json!({"art_id": i.title})),
+    (
+        "art.frame.add",
+        |i| json!({"page_id": i.page, "at_pt": [40.0, 40.0], "size_pt": [100.0, 80.0]}),
+    ),
+    ("art.frame.get", |i| json!({"art_id": i.frame})),
+    (
+        "art.frame.set",
+        |i| json!({"art_id": i.frame, "scale_denominator": 50000.0}),
+    ),
+    (
+        "art.frame_locator.add",
+        |i| json!({"page_id": i.page, "main_art_id": i.frame}),
+    ),
+    ("art.frame_override.list", |i| json!({"art_id": i.frame})),
+    (
+        "art.frame_override.set",
+        |i| json!({"art_id": i.frame, "layer_id": i.layer, "visible": false}),
+    ),
+    (
+        "art.image.add",
+        |i| json!({"page_id": i.page, "path": i.image, "at_pt": [10.0, 10.0]}),
+    ),
+    ("art.image.get", |i| json!({"art_id": i.photo})),
+    (
+        "art.image.set",
+        |i| json!({"art_id": i.photo, "crop_px": [0.0, 0.0, 4.0, 4.0]}),
+    ),
+    ("art.appearance.get", |i| json!({"art_id": i.card})),
+    (
+        "art.appearance.add",
+        |i| json!({"art_id": i.card, "kind": "stroke", "paint": "#ff0000", "width_pt": 2.0}),
+    ),
+    (
+        "art.appearance.set",
+        |i| json!({"art_id": i.card, "slot_id": i.slot, "opacity": 0.5}),
+    ),
+    (
+        "art.appearance.remove",
+        |i| json!({"art_id": i.card, "slot_id": i.slot}),
+    ),
+    ("art.appearance.set_order", |i| {
+        let mut order = i.slots.clone();
+        order.reverse();
+        json!({"art_id": i.card, "slot_ids": order})
+    }),
+];
+
+/// Rows the fixture's state refuses on purpose, and the refusal: the lock
+/// the context reports is the lock the engine enforces.
+const REFUSED: &[(&str, &str)] = &[("page.tree.remove", "prerequisite.unlocked")];
+
+/// Every `page.*` and `art.*` row, invoked on a fresh fixture with ids from
+/// the context snapshot, reaches its handler: none is unavailable, and none
+/// misses its target. Each succeeds, or is refused as [`REFUSED`] says.
+#[test]
+fn every_page_and_art_row_is_reachable_from_the_selection() {
+    let rows: Vec<&str> = manifest()
+        .iter()
+        .filter(|r| matches!(r.domain, Domain::Page | Domain::Art))
+        .map(|r| r.id)
+        .collect();
+    assert!(rows.len() >= 51, "{} page and art rows", rows.len());
+    let missing: Vec<&str> = rows
+        .iter()
+        .copied()
+        .filter(|id| !TABLE.iter().any(|(t, _)| t == id))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "page/art rows without an entry in context_page_tests::TABLE: {missing:?}"
+    );
+    let stale: Vec<&str> = TABLE
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| !rows.contains(id))
+        .collect();
+    assert!(stale.is_empty(), "TABLE names no such row: {stale:?}");
+
+    let mut problems = Vec::new();
+    for (id, template) in TABLE {
+        let row = manifest().iter().find(|r| r.id == *id).unwrap();
+        assert_eq!(row.availability, Availability::Implemented, "{id}");
+        let (mut s, _dir, ids) = fixture();
+        let outcome = invoke_approved(&mut s, InvokeRequest::new(*id, template(&ids)));
+        let text = outcome.to_json().to_string();
+        let unreachable = match &outcome {
+            Outcome::Unavailable { .. } => true,
+            Outcome::ValidationError { errors } => {
+                errors.iter().any(|e| e.code == "missing_target")
+            }
+            Outcome::Failed { message } => message.contains("not found"),
+            _ => false,
+        };
+        let expected = REFUSED.iter().find(|(r, _)| r == id).map(|(_, why)| *why);
+        let fine = match (expected, &outcome) {
+            (None, Outcome::Success { .. } | Outcome::Unchanged { .. }) => true,
+            (Some(why), Outcome::Denied { reason_code, .. }) => reason_code == why,
+            _ => false,
+        };
+        if unreachable || !fine {
+            problems.push(format!("{id}: {text}"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// `agent.context.list` pages the selected artwork, of one page when
+/// asked, and the frames of the card's page, as the session does; an
+/// unknown page is a missing target.
+#[test]
+fn context_list_pages_selected_art_and_frames() {
+    let (mut s, _dir, ids) = fixture();
+    let query = |section, page_id: Option<&str>, page, page_size| ContextPageQuery {
+        section,
+        layer_id: None,
+        page_id: page_id.map(str::to_string),
+        page,
+        page_size,
+    };
+    let direct = |s: &Session, q| result_json(&s.context_page(q).unwrap()).unwrap();
+
+    let first = direct(&s, query(ContextSection::Art, Some(&ids.page), 1, 4));
+    assert_eq!(first["total"], 12);
+    assert_eq!(first["items"][0]["id"], ids.card.as_str());
+    let second = direct(&s, query(ContextSection::Art, Some(&ids.page), 2, 4));
+    assert_inspect_matches(
+        &mut s,
+        "agent.context.list",
+        json!({"section": "art", "page_id": ids.page, "page": 2, "page_size": 4}),
+        second.clone(),
+    );
+    let title = &second["items"][2];
+    assert_eq!(title["id"], ids.title.as_str());
+    assert_eq!(title["kind"], "text");
+    assert_eq!(title["selected_text"], "Larkspur");
+    assert_eq!(title["text_range"]["end"], 8);
+    let all = direct(&s, query(ContextSection::Art, None, 1, 50));
+    assert_eq!(all["total"], 12);
+    let stamp = &all["items"][10];
+    assert_eq!(
+        (stamp["id"].as_str(), stamp["locked"].as_bool()),
+        (Some(ids.stamp.as_str()), Some(true))
+    );
+    let panel = &all["items"][2];
+    assert_eq!(panel["parent_id"], ids.group.as_str());
+
+    let frames = direct(&s, query(ContextSection::Frames, None, 1, 50));
+    assert_inspect_matches(
+        &mut s,
+        "agent.context.list",
+        json!({"section": "frames"}),
+        frames.clone(),
+    );
+    assert_eq!(frames["total"], 1);
+    assert_eq!(frames["items"][0]["id"], ids.frame.as_str());
+    assert_eq!(frames["items"][0]["scale_denominator"], 25000.0);
+    assert_eq!(frames["items"][0]["links"][0]["id"], ids.bar.as_str());
+    assert_eq!(frames["items"][0]["links"][0]["kind"], "scale bar");
+
+    assert_reads_every_argument(
+        &mut s,
+        "agent.context.list",
+        json!({"section": "art", "layer_id": ids.layer, "page_id": ids.page,
+               "page": 1, "page_size": 2}),
+    );
+    let missing = carto_core::art::PageId::new().to_string();
+    let Outcome::ValidationError { errors } = s.invoke(InvokeRequest::new(
+        "agent.context.list",
+        json!({"section": "art", "page_id": missing}),
+    )) else {
+        panic!("an unknown page was paged");
+    };
+    assert_eq!(
+        (errors[0].path.as_str(), errors[0].code.as_str()),
+        ("/page_id", "missing_target")
+    );
+    // The card says the same, and names the title's id with its range.
+    let card = s.project_card(crate::DEFAULT_CARD_CHARS);
+    assert!(
+        card.text.contains(&format!(
+            "- text Title ({}), text range 0..8 \"Larkspur\"",
+            ids.title
+        )),
+        "{}",
+        card.text
+    );
+    assert!(card.text.contains("scale 1:25000"), "{}", card.text);
+}
