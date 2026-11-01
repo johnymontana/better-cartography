@@ -68,6 +68,7 @@ mod export;
 #[cfg(test)]
 pub(crate) mod fake;
 mod feature_override;
+mod fonts;
 mod host;
 mod label;
 mod layer;
@@ -590,6 +591,7 @@ pub fn manifest() -> &'static [Capability] {
             art_frame_override::ROWS,
             art_clip::ROWS,
             feature_override::ROWS,
+            fonts::ROWS,
             page_attribution::ROWS,
             art_image::ROWS,
             page_furniture::ROWS,
