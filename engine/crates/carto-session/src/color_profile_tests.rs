@@ -418,3 +418,56 @@ fn missing_invalid_and_wrong_profiles_are_refused_or_reported() {
     let report = s.color_profile_assign(request("none"), false).unwrap();
     assert!(report.applied && report.to.working_cmyk.is_none());
 }
+
+/// A drop shadow's CMYK colour (#885) is read in the working profile like
+/// a fill: a conversion lists and rewrites it, and one undo restores it.
+#[test]
+fn convert_rewrites_a_drop_shadow_colour_and_undo_restores_it() {
+    let Some(bytes) = generic_cmyk() else { return };
+    let (mut s, _, _, srgb) = session();
+    with_profiles(&mut s, &bytes);
+    let shadow = s
+        .art_effect_add(
+            &srgb,
+            crate::EffectSpec {
+                color: Some(navy()),
+                ..crate::EffectSpec::new(crate::EffectKindName::DropShadow)
+            },
+        )
+        .unwrap();
+    s.color_profile_assign(request("asset:press-a.icc"), false)
+        .unwrap();
+    assert_eq!(s.color_profile_inspect().working_cmyk_values, 4);
+    let assigned = content(&s);
+    let report = s
+        .color_profile_convert(request("asset:press-b.icc"), false)
+        .unwrap();
+    let change = report
+        .values
+        .iter()
+        .find(|v| {
+            v.location
+                == ColorLocation::Effect {
+                    art: shadow_art(&s, &srgb),
+                    effect: shadow.id(),
+                }
+        })
+        .expect("the shadow colour is listed");
+    assert_eq!(
+        (change.what.as_str(), change.before.clone()),
+        ("drop_shadow", navy())
+    );
+    let converted = ColorValue::cmyk(96.03, 69.73, 4.1, 7.89);
+    assert_eq!(change.after, converted);
+    let effects = s.art_effect_get(&srgb).unwrap().effects;
+    assert_eq!(effects[0].color(), Some(&converted));
+    assert_eq!(effects[0].id(), shadow.id(), "the effect keeps its id");
+    s.undo().unwrap();
+    assert_eq!(content(&s), assigned);
+    let effects = s.art_effect_get(&srgb).unwrap().effects;
+    assert_eq!(effects[0].color(), Some(&navy()));
+}
+
+fn shadow_art(s: &Session, art: &str) -> carto_core::art::ArtId {
+    s.art_get(art).unwrap().node.id
+}
