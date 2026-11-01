@@ -377,6 +377,7 @@ struct ArtSchemas {
     north_arrow_spec: NorthArrowSpec,
     north_arrow_patch: NorthArrowPatch,
     north_arrow_record: NorthArrowRecord,
+    art_path_preview: crate::ArtPathPreview,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`

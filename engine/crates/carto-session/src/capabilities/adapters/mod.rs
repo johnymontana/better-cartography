@@ -17,6 +17,10 @@ mod art_appearance_tests;
 mod art_boolean;
 #[cfg(test)]
 mod art_boolean_tests;
+// Offset path and outline stroke (#889).
+mod art_offset;
+#[cfg(test)]
+mod art_offset_tests;
 // Clipping groups of page artwork (#879).
 mod art_clip;
 #[cfg(test)]
@@ -138,6 +142,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_frame_override::HANDLERS,
     art_clip::HANDLERS,
     art_boolean::HANDLERS,
+    art_offset::HANDLERS,
     color_profile::HANDLERS,
     feature_override::HANDLERS,
     page_attribution::HANDLERS,

@@ -162,6 +162,9 @@
     },
     "north_arrow_record": {
       "$ref": "#/$defs/NorthArrowRecord"
+    },
+    "art_path_preview": {
+      "$ref": "#/$defs/ArtPathPreview"
     }
   },
   "required": [
@@ -217,7 +220,8 @@
     "linked_art",
     "north_arrow_spec",
     "north_arrow_patch",
-    "north_arrow_record"
+    "north_arrow_record",
+    "art_path_preview"
   ],
   "$defs": {
     "PageSpec": {
@@ -5906,6 +5910,57 @@
         "node",
         "bounds_pt",
         "frame_id"
+      ]
+    },
+    "ArtPathPreview": {
+      "description": "A computed path edit not yet committed, as `art.offset.preview` and\n`art.outline_stroke.preview` return it.",
+      "type": "object",
+      "properties": {
+        "preview_id": {
+          "description": "Names the preview to apply or cancel.",
+          "type": "string"
+        },
+        "operation": {
+          "$ref": "#/$defs/PathEditKind"
+        },
+        "art_id": {
+          "description": "The node it edits.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "revision": {
+          "description": "The document revision it was computed on: applying it is refused as\n`stale_revision` once the document has moved.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "nodes": {
+          "description": "The nodes that would take the node's place, bottom first: one path\nwith the node's id for an offset; for an outline stroke the\noutline, under which the node without that stroke stays when it has\nother enabled slots.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtNode"
+          }
+        },
+        "error_pt": {
+          "description": "The largest measured distance of the result from the exact one, in\npoints (at most 0.05).",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "preview_id",
+        "operation",
+        "art_id",
+        "revision",
+        "nodes",
+        "error_pt"
+      ]
+    },
+    "PathEditKind": {
+      "description": "Which path edit a preview holds.",
+      "type": "string",
+      "enum": [
+        "offset",
+        "outline_stroke"
       ]
     }
   }
