@@ -134,7 +134,8 @@ The queue merges oldest first, so once they land this branch already carries the
 registration lines and usually merges with no further repair or CI run; if an older branch is
 repaired again and resolves the shared lists differently, this one conflicts once more and
 gets one more repair. A `ci-failed` pull request is never carried, since it may be genuinely
-red or abandoned, and forms its own train when its repair runs. If an older pull request is
+red or abandoned, and forms its own train when its repair runs; if it lands later, the newer
+pull request conflicts once more and spends one of its repairs. If an older pull request is
 closed or loses approval after being carried, its content still reaches main through the newer
 one, whose PR comment names every merged branch. The repair then pushes normally; it never rebases,
 because the permission classifier refuses force-pushes. It runs for a refused pull request whose loop is not running in this scheduler (a
