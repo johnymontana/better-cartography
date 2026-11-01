@@ -512,6 +512,7 @@ fn open_subpaths_other_kinds_and_single_operands_are_refused() {
         ArtKind::Group {
             children: Vec::new(),
             clip: None,
+            mask: None,
         },
     );
     assert_eq!(operand(&group).unwrap_err().kind, BooleanErrorKind::Kind);
