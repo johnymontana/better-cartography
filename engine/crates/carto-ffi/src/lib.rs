@@ -3656,6 +3656,9 @@ mod art_mask;
 mod art_svg;
 // A map frame's grids, as JSON text (#872).
 mod art_frame_grid;
+// Paragraph and character styles, as JSON text (#867).
+mod art_text_style;
+
 // Frame-linked north arrows on pages, as JSON text (#865).
 mod page_north_arrow;
 

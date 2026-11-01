@@ -67,14 +67,21 @@ pub use image::{
 // Frame-linked scale bars (#853).
 mod scale_bar;
 pub use scale_bar::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
-// Dynamic legends (#856).
-mod legend;
-pub(crate) use legend::local_box as legend_local_box;
-pub use legend::{LegendPatch, LegendRecord, LegendSpec};
+// Paragraph and character styles (#867).
+mod text_style;
+pub use text_style::{
+    ResolvedStyle, TextRunRecord, TextStyleLink, TextStyleProps, TextStyleRecord, TextStyleSpec,
+    TextStyleUpdate,
+};
 
 // Frame-linked north arrows (#865).
 mod north_arrow;
 pub use north_arrow::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
+
+// Dynamic legends (#856).
+mod legend;
+pub(crate) use legend::local_box as legend_local_box;
+pub use legend::{LegendPatch, LegendRecord, LegendSpec};
 
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
@@ -409,14 +416,21 @@ struct ArtSchemas {
     // A map frame's grids (#872).
     frame_grid: carto_core::art::FrameGrid,
     frame_grids: FrameGrids,
+    text_style: carto_core::art::TextStyle,
+    text_style_spec: TextStyleSpec,
+    text_style_update: TextStyleUpdate,
+    text_style_props: TextStyleProps,
+    text_style_record: TextStyleRecord,
+    text_run: carto_core::art::TextRun,
+    text_prop: carto_core::art::TextProp,
+    north_arrow_spec: NorthArrowSpec,
+    north_arrow_patch: NorthArrowPatch,
+    north_arrow_record: NorthArrowRecord,
     legend_spec: LegendSpec,
     legend_patch: LegendPatch,
     legend_record: LegendRecord,
     length_or_none: legend::LengthOrNone,
     heading_or_none: legend::HeadingOrNone,
-    north_arrow_spec: NorthArrowSpec,
-    north_arrow_patch: NorthArrowPatch,
-    north_arrow_record: NorthArrowRecord,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -438,10 +452,12 @@ struct ArtSchemas {
 /// `AttributionRecord` and `AttributionRegeneration` (#884), `ImageSpec`,
 /// `ImagePatch` and `ImageRecord` (#874), `ScaleBarSpec`, `ScaleBarPatch`,
 /// `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt` (#853), `Effect`,
-/// `EffectRecord`, `EffectSpec` and `EffectPatch` (#885), `LegendSpec`,
-/// `LegendPatch`, `LegendRecord` and `page.legend.set`'s `LengthOrNone`
-/// and `HeadingOrNone` (#856), and `NorthArrowSpec`, `NorthArrowPatch`
-/// (with `NorthReferenceSpec`) and `NorthArrowRecord` (#865).
+/// `EffectRecord`, `EffectSpec` and `EffectPatch` (#885),
+/// `NorthArrowSpec`, `NorthArrowPatch` (with `NorthReferenceSpec`) and
+/// `NorthArrowRecord` (#865), `TextStyle`, `TextStyleSpec`,
+/// `TextStyleUpdate`, `TextStyleProps`, `TextStyleRecord`, `TextRun` and
+/// `TextProp` (#867), and `LegendSpec`, `LegendPatch`, `LegendRecord` and
+/// `page.legend.set`'s `LengthOrNone` and `HeadingOrNone` (#856).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
         .into_generator()
@@ -804,6 +820,7 @@ impl Session {
             ..patch
         };
         attribution::refuse_block_fields(&patch)?;
+        text_style::refuse_style_fields(&patch)?;
         // A legend's own fields are page.legend.set's (#856).
         legend::refuse_legend_fields(&patch)?;
         let node = self.project.art(id).expect("checked above");

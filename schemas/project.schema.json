@@ -70,6 +70,13 @@
     "color": {
       "description": "The document's colour settings (#860): working RGB and CMYK\nprofiles and the rendering intent. Omitted from the file while they\nare the defaults, so a document that never set them is written as\nbefore.",
       "$ref": "#/$defs/DocumentColor"
+    },
+    "text_styles": {
+      "description": "The document's paragraph and character styles (#867). Omitted from\nthe file when empty, so a document without styles is written as\nbefore.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/TextStyle"
+      }
     }
   },
   "required": [
@@ -5149,6 +5156,53 @@
               "description": "Point, area or path text (#851); point when absent.",
               "$ref": "#/$defs/TextFrame"
             },
+            "paragraph_style": {
+              "description": "The paragraph style the text is set in (#867, [`text_style`]):\nits values are in the text's own fields, but for `overrides`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TextStyleId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "overrides": {
+              "description": "The properties set on the text itself on purpose, kept when its\nparagraph style changes (#867).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TextProp"
+              }
+            },
+            "runs": {
+              "description": "Style runs over byte ranges of `content` (#867): character\nstyles and values for part of the text.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TextRun"
+              }
+            },
+            "leading_pt": {
+              "description": "Baseline to baseline, in points; the font's own line spacing when\nabsent (#867).",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "space_before_pt": {
+              "description": "Extra space above and below each paragraph after the first and\nbefore the last, in points (#867).",
+              "type": "number",
+              "format": "double"
+            },
+            "space_after_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "indent_pt": {
+              "description": "The left indent of every line, in points (#867).",
+              "type": "number",
+              "format": "double"
+            },
             "type": {
               "type": "string",
               "const": "text"
@@ -5441,6 +5495,52 @@
             "size_pt",
             "font"
           ]
+        },
+        {
+          "description": "A legend ([`legend`], #856) listing the style rules of the layers\nthe map frame `frame` on the same page shows, each with a sample of\nits symbol: which entries (`entries_policy`), in how many `columns`,\neach column at most `max_height_pt` tall, under an optional\n`heading`, set in `text_style`. Its entries are derived from the\nframe when drawn, never stored. Labels and heading are drawn in the\nnode's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "entries_policy": {
+              "$ref": "#/$defs/LegendPolicy",
+              "default": "all_rules"
+            },
+            "columns": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 1
+            },
+            "max_height_pt": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "heading": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text_style": {
+              "$ref": "#/$defs/AttributionTextStyle"
+            },
+            "type": {
+              "type": "string",
+              "const": "legend"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "frame",
+            "text_style"
+          ]
         }
       ]
     },
@@ -5683,6 +5783,132 @@
         "center",
         "bottom"
       ]
+    },
+    "TextStyleId": {
+      "description": "A text style's stable identity.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "TextProp": {
+      "description": "One text property a style can set and a text can override.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "size_pt",
+            "weight",
+            "italic",
+            "tracking_pt",
+            "fill",
+            "leading_pt",
+            "align",
+            "space_before_pt",
+            "space_after_pt",
+            "indent_pt"
+          ]
+        },
+        {
+          "description": "The font family.",
+          "type": "string",
+          "const": "font"
+        }
+      ]
+    },
+    "TextRun": {
+      "description": "One style run of a text's content (see the module documentation).",
+      "type": "object",
+      "properties": {
+        "range": {
+          "description": "`[start, end)` in bytes of the content's UTF-8, on grapheme cluster\nboundaries.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "char_style": {
+          "description": "The character style the run is set in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "props": {
+          "description": "The run's effective character values where they differ from the\nparagraph's: its style's, then its overrides.",
+          "$ref": "#/$defs/CharProps"
+        },
+        "overrides": {
+          "description": "The properties set locally on purpose, kept when its style changes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextProp"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "range"
+      ]
+    },
+    "CharProps": {
+      "description": "Character properties: a run's own values, or what a style chain sets.\n`None` is the paragraph's value (for a run) or not set (for a style).",
+      "type": "object",
+      "properties": {
+        "font": {
+          "description": "The font family.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "FrameView": {
       "description": "What a frame shows: the frame-CRS point at the centre of its box, the\nnominal scale (ADR 0015: in CRS units, not true ground scale), the map's\nrotation inside the box, which must be 0 until #895, and optionally the\nframe's own CRS and an extent to fit (#850).\n\nWhile `fit_extent` is set the frame fits it ([`FrameScale::FitExtent`]):\nthe box shows the extent's centre (which an edit through `ArtPatch` also\nstores in `center`) at the scale that fits it, and `scale_denominator`\nis kept for when the frame returns to a fixed scale. [`resolve`] gives\nthe centre and scale the frame shows either way.",
@@ -5967,6 +6193,21 @@
         "split"
       ]
     },
+    "LegendPolicy": {
+      "description": "Which entries a legend lists.",
+      "oneOf": [
+        {
+          "description": "Every rule of every vector layer of the frame, and every single-band\nraster ramp, whatever its visibility and scale range.",
+          "type": "string",
+          "const": "all_rules"
+        },
+        {
+          "description": "The layers drawn at the frame's scale and visibility, and the rules\nwhose scale range holds the frame's scale.",
+          "type": "string",
+          "const": "visible_in_frame"
+        }
+      ]
+    },
     "Swatch": {
       "description": "A named colour of the document. A paint applied from a `global` swatch\nstays linked to it: editing the swatch rewrites the paint. A spot\nswatch is always global.",
       "type": "object",
@@ -6033,6 +6274,136 @@
         "relative_colorimetric",
         "saturation",
         "absolute_colorimetric"
+      ]
+    },
+    "TextStyle": {
+      "description": "A named paragraph or character style of the document. Every property is\noptional; one that is absent is the `based_on` style's (see the module\ndocumentation).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/TextStyleId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TextStyleKind"
+        },
+        "based_on": {
+          "description": "The style this one takes its unset properties from: one of the same\nkind.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "font": {
+          "description": "The font family, as the system names it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "description": "CSS weight, 1–1000.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "leading_pt": {
+          "description": "The distance from one baseline to the next, in points (paragraph).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "align": {
+          "description": "Paragraph.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "space_before_pt": {
+          "description": "Extra space above and below each paragraph, in points (paragraph).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "indent_pt": {
+          "description": "The left indent of every line of each paragraph, in points\n(paragraph).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "description": "The glyphs' colour. A swatch given when the style is made or edited\nis copied in by value.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ]
+    },
+    "TextStyleKind": {
+      "description": "Whether a style is applied to a whole text (paragraph) or to a range of\nit (character).",
+      "type": "string",
+      "enum": [
+        "paragraph",
+        "character"
       ]
     }
   }

@@ -22,6 +22,8 @@ mod art_frame_override;
 mod art_frame_grid;
 mod art_image;
 mod art_text;
+// `carto art text-style` (#867).
+mod art_text_style;
 mod art_transform;
 // `carto art group|ungroup|reparent` (#855).
 mod art_group;

@@ -229,6 +229,8 @@ fn what(project: &Project, location: ColorLocation) -> String {
             .and_then(|n| n.appearance.slot(slot))
             .map_or("paint", |s| s.kind.name()),
         ColorLocation::Effect { .. } => "drop_shadow",
+        ColorLocation::TextStyle { .. } => "text style",
+        ColorLocation::TextRun { .. } => "text run",
     }
     .to_string()
 }

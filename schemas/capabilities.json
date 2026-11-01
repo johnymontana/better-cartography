@@ -4777,6 +4777,69 @@
       }
     },
     {
+      "id": "art.text.apply_style",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Apply a style to a text as one undo step. A paragraph style is the whole text's (no range): it takes every value the style sets and its overrides are cleared. A character style is set on a range (the whole text when omitted), splitting and merging style runs: the runs there drop their own character values and take the style's (the paragraph's where it sets none). Without style_id the text's paragraph style (no range) or the character styles in range are unlinked, keeping their values. Unchanged when nothing changes; refused while the text is locked.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The text's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "style_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The style's id or name; omitted to unlink."
+        },
+        {
+          "name": "range",
+          "type": "array",
+          "of": {
+            "type": "integer"
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "[start, end): bytes of the content's UTF-8, non-empty and on character boundaries (a combining mark stays with its base); refused, never rounded, otherwise, with the nearest boundaries named. The whole text when omitted."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#867",
+      "tests": [
+        "text_style_adapters_match_session_and_one_history_step",
+        "text_style_rows_refuse_bad_input_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.text_apply_style"
+        ],
+        "ffi": [
+          "Engine.art_text_apply_style"
+        ],
+        "cli": [
+          "art text-style apply"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.text.get",
       "version": 1,
       "domain": "art",
@@ -4818,6 +4881,82 @@
         ],
         "cli": [
           "art get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.text.remove_override",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Reset an override as one undo step: the property is no longer the text's own (without range; the text must have a paragraph style) or the style runs' in range (a character property), and takes its style's value again; a run without a character style takes the paragraph's. Unchanged when nothing was overridden; refused while the text is locked.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The text's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "property",
+          "type": "enum",
+          "values": [
+            "font",
+            "size_pt",
+            "weight",
+            "italic",
+            "tracking_pt",
+            "fill",
+            "leading_pt",
+            "align",
+            "space_before_pt",
+            "space_after_pt",
+            "indent_pt"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "The property to reset."
+        },
+        {
+          "name": "range",
+          "type": "array",
+          "of": {
+            "type": "integer"
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "[start, end): bytes of the content's UTF-8, non-empty and on character boundaries (a combining mark stays with its base); refused, never rounded, otherwise, with the nearest boundaries named. The whole text when omitted."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#867",
+      "tests": [
+        "text_style_adapters_match_session_and_one_history_step",
+        "text_style_rows_refuse_bad_input_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.text_reset_override"
+        ],
+        "ffi": [
+          "Engine.art_text_reset_override"
+        ],
+        "cli": [
+          "art text-style reset"
         ],
         "native": []
       }
@@ -5024,6 +5163,145 @@
       }
     },
     {
+      "id": "art.text.set_range",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Set text values as one undo step. With a range: character values (font, size, weight, italic, tracking, fill) on that part of the content, splitting overlapping style runs, merging equal neighbours and dropping runs that change nothing (at most 256); a run in a character style keeps them as overrides. Without: any value, paragraph ones too, on the whole text; a text in a paragraph style keeps them as overrides. A paragraph value with a range is refused at its field. Unchanged when nothing changes; refused while the text is locked. Path text takes no style runs, leading, spacing or indent yet (unavailable).",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The text's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "range",
+          "type": "array",
+          "of": {
+            "type": "integer"
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "[start, end): bytes of the content's UTF-8, non-empty and on character boundaries (a combining mark stays with its base); refused, never rounded, otherwise, with the nearest boundaries named. The whole text when omitted."
+        },
+        {
+          "name": "font",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The font family, as the system names it (kept when not installed; drawn in the fallback face and reported)."
+        },
+        {
+          "name": "size_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "The em, more than 0 and at most 57600."
+        },
+        {
+          "name": "weight",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "CSS weight, 1–1000 (400 regular, 700 bold)."
+        },
+        {
+          "name": "italic",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Italic or upright."
+        },
+        {
+          "name": "tracking_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Extra advance after each character (negative tightens), within ±57600."
+        },
+        {
+          "name": "fill",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/PaintRef",
+          "unit": "none",
+          "required": false,
+          "doc": "The glyphs' colour: a #rrggbb(aa) hex, a CMYK or spot colour object, or {\"swatch\": id}, whose value is copied."
+        },
+        {
+          "name": "leading_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Paragraph: baseline to baseline, more than 0 and at most 57600; the font's own spacing when never set."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Paragraph: which end of each line sits at the anchor, or at the box's inset."
+        },
+        {
+          "name": "space_before_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Paragraph: extra space above each paragraph after the first (a line after a hard break), 0 to 57600."
+        },
+        {
+          "name": "space_after_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Paragraph: extra space below each paragraph before the last, 0 to 57600."
+        },
+        {
+          "name": "indent_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Paragraph: the left indent of every line, 0 to 57600."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#867",
+      "tests": [
+        "text_style_adapters_match_session_and_one_history_step",
+        "text_style_rows_refuse_bad_input_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.text_set_range"
+        ],
+        "ffi": [
+          "Engine.art_text_set_range"
+        ],
+        "cli": [
+          "art text-style range"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.text_layout.get",
       "version": 1,
       "domain": "art",
@@ -5115,6 +5393,404 @@
         ],
         "cli": [
           "art outline"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.text_style.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Add a named paragraph or character style as one undo step: the properties it sets (every one optional) and the style of the same kind it takes the others from. Names are unique ignoring case; a character style sets no paragraph property; a based-on chain never loops and is at most 16 styles deep.",
+      "arguments": [
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The style's name; leading and trailing spaces are dropped."
+        },
+        {
+          "name": "kind",
+          "type": "enum",
+          "values": [
+            "paragraph",
+            "character"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "paragraph (applied to a whole text; sets any property) or character (applied to a range; sets font, size, weight, italic, tracking and fill only); paragraph when omitted."
+        },
+        {
+          "name": "based_on",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The id or name of a style of the same kind whose properties this one takes where it sets none."
+        },
+        {
+          "name": "font",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The font family, as the system names it (kept when not installed; drawn in the fallback face and reported)."
+        },
+        {
+          "name": "size_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "The em, more than 0 and at most 57600."
+        },
+        {
+          "name": "weight",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "CSS weight, 1–1000 (400 regular, 700 bold)."
+        },
+        {
+          "name": "italic",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Italic or upright."
+        },
+        {
+          "name": "tracking_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Extra advance after each character (negative tightens), within ±57600."
+        },
+        {
+          "name": "fill",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/PaintRef",
+          "unit": "none",
+          "required": false,
+          "doc": "The glyphs' colour: a #rrggbb(aa) hex, a CMYK or spot colour object, or {\"swatch\": id}, whose value is copied."
+        },
+        {
+          "name": "leading_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Paragraph: baseline to baseline, more than 0 and at most 57600; the font's own spacing when never set."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Paragraph: which end of each line sits at the anchor, or at the box's inset."
+        },
+        {
+          "name": "space_before_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Paragraph: extra space above each paragraph after the first (a line after a hard break), 0 to 57600."
+        },
+        {
+          "name": "space_after_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Paragraph: extra space below each paragraph before the last, 0 to 57600."
+        },
+        {
+          "name": "indent_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Paragraph: the left indent of every line, 0 to 57600."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/TextStyleRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#867",
+      "tests": [
+        "text_style_adapters_match_session_and_one_history_step",
+        "text_style_rows_refuse_bad_input_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.text_style_add"
+        ],
+        "ffi": [
+          "Engine.text_style_add"
+        ],
+        "cli": [
+          "art text-style add"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.text_style.list",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "The document's paragraph and character styles, in order: each with its id, name, kind, the style it is based on, the properties it sets itself, what it sets with the styles it is based on (resolved), and how many texts and style runs use it.",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "art.schema.json#/$defs/TextStyleRecord"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#867",
+      "tests": [
+        "text_style_list_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.text_style_list"
+        ],
+        "ffi": [
+          "Engine.text_style_list"
+        ],
+        "cli": [
+          "art text-style list"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.text_style.remove",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Remove a text style as one undo step. Texts and style runs set in it keep their values and are unlinked; Undo relinks them. Refused while another style is based on it.",
+      "arguments": [
+        {
+          "name": "style_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The style's id (a UUID) as art.text_style.list reports it, or its name (ignoring case)."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "staged_destructive_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#867",
+      "tests": [
+        "text_style_adapters_match_session_and_one_history_step",
+        "text_style_rows_refuse_bad_input_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.text_style_remove"
+        ],
+        "ffi": [
+          "Engine.text_style_remove"
+        ],
+        "cli": [
+          "art text-style remove"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.text_style.set",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Edit a text style as one undo step: every text and style run that uses it, directly or through a style based on it, takes its new values in the same step, but for the properties each overrides; locked texts follow too. Properties named in unset are no longer set by the style. Unchanged when nothing changes.",
+      "arguments": [
+        {
+          "name": "style_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The style's id (a UUID) as art.text_style.list reports it, or its name (ignoring case)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The new name; leading and trailing spaces are dropped."
+        },
+        {
+          "name": "based_on",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The id or name of the style it is based on (unset based_on for none)."
+        },
+        {
+          "name": "font",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The font family, as the system names it (kept when not installed; drawn in the fallback face and reported)."
+        },
+        {
+          "name": "size_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "The em, more than 0 and at most 57600."
+        },
+        {
+          "name": "weight",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "CSS weight, 1–1000 (400 regular, 700 bold)."
+        },
+        {
+          "name": "italic",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Italic or upright."
+        },
+        {
+          "name": "tracking_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Extra advance after each character (negative tightens), within ±57600."
+        },
+        {
+          "name": "fill",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/PaintRef",
+          "unit": "none",
+          "required": false,
+          "doc": "The glyphs' colour: a #rrggbb(aa) hex, a CMYK or spot colour object, or {\"swatch\": id}, whose value is copied."
+        },
+        {
+          "name": "leading_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Paragraph: baseline to baseline, more than 0 and at most 57600; the font's own spacing when never set."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Paragraph: which end of each line sits at the anchor, or at the box's inset."
+        },
+        {
+          "name": "space_before_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Paragraph: extra space above each paragraph after the first (a line after a hard break), 0 to 57600."
+        },
+        {
+          "name": "space_after_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Paragraph: extra space below each paragraph before the last, 0 to 57600."
+        },
+        {
+          "name": "indent_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Paragraph: the left indent of every line, 0 to 57600."
+        },
+        {
+          "name": "unset",
+          "type": "array",
+          "of": {
+            "type": "enum",
+            "values": [
+              "based_on",
+              "font",
+              "size_pt",
+              "weight",
+              "italic",
+              "tracking_pt",
+              "fill",
+              "leading_pt",
+              "align",
+              "space_before_pt",
+              "space_after_pt",
+              "indent_pt"
+            ]
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "Properties (or based_on) the style no longer sets: it takes them from the style it is based on, and texts keep their values."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#867",
+      "tests": [
+        "text_style_adapters_match_session_and_one_history_step",
+        "text_style_rows_refuse_bad_input_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.text_style_set"
+        ],
+        "ffi": [
+          "Engine.text_style_set"
+        ],
+        "cli": [
+          "art text-style set"
         ],
         "native": []
       }
