@@ -32,7 +32,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Unite, subtract, intersect or exclude paths and rectangles that share one parent, as one undo step: they are replaced by one path in their parent's space (identity transform) with the topmost operand's name and appearance, at the topmost operand's place, always under the evenodd fill rule so holes are holes. subtract is the bottom-most operand minus the union of all the others; exclude keeps what an odd number of operands cover; union and intersect take any number. Curves are refitted as Bézier curves within 0.05 pt of the exact result, never left as a polyline. Returns the new path's record. Undo puts the operands back exactly. Refused, with nothing changed, at /art_ids: fewer than two operands, different parents or an open subpath (range), text, a map frame or a group (type), an empty or degenerate result such as disjoint shapes intersected (empty_result), and a result that cannot be refitted within 0.05 pt (numeric_precision); a locked operand or one in a locked group, or the clip of a clipping group, is refused too.",
+        summary: "Unite, subtract, intersect or exclude paths and rectangles that share one parent, as one undo step: they are replaced by one path that keeps the topmost operand's id, name, appearance and transform (so its strokes draw as wide as before and path text set on it stays on it), at the topmost operand's place; the other operands' ids are gone. The result is always under the evenodd fill rule so holes are holes. subtract is the bottom-most operand minus the union of all the others; exclude keeps what an odd number of operands cover; union and intersect take any number. Curves are refitted as Bézier curves within 0.05 pt of the exact result, never left as a polyline. Returns the path's record. Undo puts the operands back exactly. Refused, with nothing changed, at /art_ids: fewer than two operands, different parents or an open subpath (range), text, a map frame or a group (type), an empty or degenerate result such as disjoint shapes intersected (empty_result), and a result that cannot be refitted within 0.05 pt (numeric_precision); a locked operand or one in a locked group, or the clip of a clipping group, is refused too.",
         arguments: &[
             arg(
                 "op",
@@ -64,7 +64,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Combine paths and rectangles that share one parent into one compound path under an explicit fill rule, as one undo step: all their subpaths, open or closed, bottom operand first, in their parent's space (identity transform), with the topmost operand's name and appearance, at the topmost operand's place. Returns the compound's record. Undo puts the operands back exactly. Refused, with nothing changed, at /art_ids: fewer than two operands or different parents (range), text, a map frame or a group (type); a locked operand or one in a locked group, or the clip of a clipping group, is refused too.",
+        summary: "Combine paths and rectangles that share one parent into one compound path under an explicit fill rule, as one undo step: all their subpaths, open or closed, bottom operand first, in one path that keeps the topmost operand's id, name, appearance and transform, at the topmost operand's place; the other operands' ids are gone. Returns the compound's record. Undo puts the operands back exactly. Refused, with nothing changed, at /art_ids: fewer than two operands or different parents (range), text, a map frame or a group (type); a locked operand or one in a locked group, or the clip of a clipping group, is refused too.",
         arguments: &[
             ART_IDS,
             arg(
@@ -96,7 +96,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Release a compound path into one path per subpath, in order, in its place, each keeping its transform, fill rule and appearance, as one undo step; returns their records, bottom first. Undo restores the compound exactly. Refused, with nothing changed, at /art_id when the node is not a path (type) or is a path of one subpath (range); a locked node or one in a locked group, or the clip of a clipping group, is refused too.",
+        summary: "Release a compound path into one path per subpath, in order, in its place, each keeping its transform, fill rule and appearance, the first also its id, as one undo step; returns their records, bottom first. Undo restores the compound exactly. Refused, with nothing changed, at /art_id when the node is not a path (type) or is a path of one subpath (range); a locked node or one in a locked group, or the clip of a clipping group, is refused too.",
         arguments: &[arg(
             "art_id",
             ValueType::String,

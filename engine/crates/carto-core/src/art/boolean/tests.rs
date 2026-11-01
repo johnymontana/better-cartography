@@ -732,3 +732,51 @@ fn boolean_op_names_parse_back() {
     assert!("minus".parse::<BooleanOp>().is_err());
     assert_eq!(" Union ".parse::<BooleanOp>(), Ok(BooleanOp::Union));
 }
+
+/// A path in parent space mapped into a node's space and back through its
+/// transform lands on itself; a singular transform has no space to map to.
+#[test]
+fn into_space_of_inverts_the_transform() {
+    let subpaths = parse_svg_d(&circle_d([120.0, 80.0], 30.0)).unwrap();
+    let kind = ArtKind::Path {
+        subpaths: subpaths.clone(),
+        fill_rule: FillRule::Evenodd,
+    };
+    let t = [2.0, 0.5, -0.25, 1.5, 40.0, -10.0];
+    let Some(ArtKind::Path {
+        subpaths: local,
+        fill_rule,
+    }) = into_space_of(kind.clone(), &t)
+    else {
+        panic!("mapped");
+    };
+    assert_eq!(fill_rule, FillRule::Evenodd);
+    let back = map_subpaths(&local, &t);
+    for (a, b) in back
+        .iter()
+        .flat_map(|s| &s.nodes)
+        .zip(subpaths.iter().flat_map(|s| &s.nodes))
+    {
+        for (p, q) in [
+            (Some(a.p), Some(b.p)),
+            (a.in_handle, b.in_handle),
+            (a.out_handle, b.out_handle),
+        ] {
+            let (Some(p), Some(q)) = (p, q) else {
+                assert_eq!(p.is_some(), q.is_some());
+                continue;
+            };
+            assert!(
+                (p[0] - q[0]).abs() < 1e-9 && (p[1] - q[1]).abs() < 1e-9,
+                "{p:?} {q:?}"
+            );
+        }
+    }
+    assert_eq!(into_space_of(kind, &[1.0, 2.0, 2.0, 4.0, 0.0, 0.0]), None);
+    let rect = ArtKind::Rect {
+        w: 1.0,
+        h: 2.0,
+        corner: 0.0,
+    };
+    assert_eq!(into_space_of(rect.clone(), &t), Some(rect));
+}

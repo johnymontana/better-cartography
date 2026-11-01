@@ -26,8 +26,9 @@
 //! quarter-arc cubics of control distance `k = 4(√2 − 1)/3 · r`) and paths
 //! whose subpaths are all closed. Each operand's geometry is taken into its
 //! parent's space through its own transform ([`operand`]); the result is in
-//! that space too, so the session gives it the identity transform, the
-//! topmost operand's appearance and that operand's place. A result is
+//! that space too, and the session maps it back into the topmost operand's
+//! space ([`into_space_of`]) so it keeps that operand's id, transform,
+//! appearance (its strokes draw as wide as before) and place. A result is
 //! always [`FillRule::Evenodd`], so a hole is a hole whatever the winding.
 //!
 //! Refused ([`BooleanError`], whose [`code`](BooleanErrorKind::code) the
@@ -84,6 +85,7 @@ use kurbo::{BezPath, PathEl, Point};
 use serde::{Deserialize, Serialize};
 
 use super::path::{Segment, validate_subpaths};
+use super::transform::{Affine, invert};
 use super::{
     ArtKind, ArtNode, FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath, apply_transform,
 };
@@ -324,6 +326,26 @@ pub fn operand(node: &ArtNode) -> Result<Operand, BooleanError> {
     Ok(Operand {
         subpaths: map_subpaths(&subpaths, &node.transform),
         fill_rule,
+    })
+}
+
+/// Path `kind`, in its parent's space, in the space of a node whose
+/// transform is `t`: every node and handle mapped through `t`'s inverse.
+/// Exact up to rounding, since an affine map of a Bézier is the Bézier of
+/// the mapped control points, so a boolean's measured error is unchanged.
+/// A rectangle or another kind comes back as it is; `None` when `t` has no
+/// inverse.
+pub fn into_space_of(kind: ArtKind, t: &Affine) -> Option<ArtKind> {
+    let inverse = invert(t)?;
+    Some(match kind {
+        ArtKind::Path {
+            subpaths,
+            fill_rule,
+        } => ArtKind::Path {
+            subpaths: map_subpaths(&subpaths, &inverse),
+            fill_rule,
+        },
+        kind => kind,
     })
 }
 
@@ -1016,8 +1038,20 @@ pub fn boolean(op: BooleanOp, operands: &[Operand]) -> Result<BooleanResult, Boo
                     ),
                 ));
             }
-            // A contour of no area once refitted adds nothing.
-            None => {}
+            // The refit of a contour of no area holds no subpath, and adds
+            // nothing; a contour with area that the refit loses is refused,
+            // since the measure never saw it.
+            None if polygon_area(c).abs() < MIN_RESULT_AREA_PT2 => {}
+            None => {
+                return Err(BooleanError::new(
+                    BooleanErrorKind::Precision,
+                    format!(
+                        "{}: a contour of {:.6} pt² could not be refitted; nothing was changed",
+                        op.name(),
+                        polygon_area(c).abs()
+                    ),
+                ));
+            }
         }
     }
     if subpaths.is_empty() {

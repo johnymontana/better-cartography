@@ -162,7 +162,9 @@ fn subtract_makes_the_ring_and_undo_restores_the_operands_exactly() {
     assert_eq!(content(&s), before, "operands restored byte for byte");
     s.redo().unwrap();
     assert_eq!(content(&s), after);
-    assert!(s.art_get(&outer).is_err() && s.art_get(&inner).is_err());
+    // The ring keeps the top operand's id; the other is gone.
+    assert_eq!(ring.node.id.to_string(), inner);
+    assert!(s.art_get(&outer).is_err());
 }
 
 /// Five operations, each on the last result, through the session; saved
@@ -250,8 +252,12 @@ fn compound_make_and_release_are_one_step_each_and_undo_exactly() {
         panic!();
     };
     assert_eq!((subpaths.len(), *fill_rule), (2, FillRule::Evenodd));
-    // The rectangle became its outline in page space.
-    assert_eq!(subpaths[1].nodes[0].p, [80.0, 80.0]);
+    // The rectangle became its outline, and the compound keeps its
+    // transform, so the circle is in the rectangle's space.
+    assert_eq!(made.node.id.to_string(), b);
+    assert_eq!(made.node.transform, [1.0, 0.0, 0.0, 1.0, 80.0, 80.0]);
+    assert_eq!(subpaths[1].nodes[0].p, [0.0, 0.0]);
+    assert_eq!(subpaths[0].nodes[0].p, [60.0, 20.0]);
     tolerance::bounds(
         [60.0, 60.0, 140.0, 140.0],
         made.bounds_pt,
@@ -382,4 +388,140 @@ fn bad_operands_are_refused_at_art_ids_without_a_change() {
         Geometry::Analytic,
     )
     .assert("in-group union");
+}
+
+/// The widths of `appearance`'s stroke slots, in the node's own space.
+fn stroke_widths(appearance: &carto_core::art::Appearance) -> Vec<f64> {
+    appearance
+        .slots()
+        .iter()
+        .filter_map(|s| match s.kind {
+            carto_core::art::SlotKind::Stroke { width_pt, .. } => Some(width_pt),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A stroked rectangle scaled by 2 (a 1 pt stroke that draws 2 pt) keeps
+/// its transform and appearance as the top operand of a compound path or a
+/// union, so its stroke still draws 2 pt, and the result keeps its id; the
+/// geometry lands where the operands were.
+#[test]
+fn a_scaled_stroked_top_operand_keeps_its_stroke_width_and_id() {
+    let mut s = Session::new("Scaled");
+    let p = page(&mut s);
+    let below = add_rect(&mut s, &p, [100.0, 100.0], [60.0, 40.0]);
+    let top = s
+        .add_rect(
+            &p,
+            RectSpec {
+                name: Some("Scaled".into()),
+                at_pt: [120.0, 110.0],
+                size_pt: [20.0, 10.0],
+                corner_pt: None,
+                fill: Some(RED.into()),
+                stroke: Some(Color::BLACK.into()),
+                stroke_width_pt: Some(1.0),
+                index: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    s.art_transform(crate::TransformRequest {
+        art_ids: vec![top.clone()],
+        op: crate::TransformOp::Scale {
+            sx: 2.0,
+            sy: 2.0,
+            keep_stroke_width: false,
+        },
+        origin_pt: Some([120.0, 110.0]),
+    })
+    .unwrap();
+    let scaled = s.art_get(&top).unwrap().node;
+    assert_eq!(stroke_widths(&scaled.appearance), [1.0], "stored 1 pt");
+    let [a, b, c, d, _, _] = scaled.transform;
+    assert_eq!(a * d - b * c, 4.0, "drawn 2 pt");
+    // The scaled rectangle spans 120–160 × 110–130, inside the one below
+    // on x and reaching past it on neither axis.
+    let want = [100.0, 100.0, 160.0, 140.0];
+    let operands = [below.clone(), top.clone()];
+
+    let made = s.art_compound_make(&operands, FillRule::Nonzero).unwrap();
+    assert_eq!(made.node.id.to_string(), top, "the top operand's id");
+    assert_eq!(made.node.transform, scaled.transform);
+    assert_eq!(made.node.appearance, scaled.appearance);
+    tolerance::bounds(want, made.bounds_pt, Geometry::Analytic).assert("compound bounds");
+    s.undo().unwrap();
+    assert_eq!(s.art_get(&top).unwrap().node, scaled, "undo restores it");
+
+    let united = s.art_boolean(BooleanOp::Union, &operands).unwrap();
+    assert_eq!(united.node.id.to_string(), top);
+    assert_eq!(united.node.transform, scaled.transform);
+    assert_eq!(united.node.appearance, scaled.appearance);
+    tolerance::bounds(want, united.bounds_pt, Geometry::Derived).assert("union bounds");
+    s.undo().unwrap();
+    assert_eq!(s.art_get(&top).unwrap().node, scaled);
+    assert!(s.art_get(&below).is_ok());
+}
+
+/// Path text set along the top operand stays on it through a compound
+/// make, and along the first released piece through a release: the
+/// combined node and the first piece keep the ids.
+#[test]
+fn path_text_keeps_its_path_through_make_and_release() {
+    let mut s = Session::new("Path text");
+    let p = page(&mut s);
+    let ring = add_circle(&mut s, &p, "Ring", [300.0, 500.0], 40.0, RED);
+    let arc = s
+        .add_path(
+            &p,
+            PathSpec {
+                name: Some("Arc".into()),
+                subpaths: None,
+                svg_d: Some("M0 120 C150 0 270 0 420 120".into()),
+                at_pt: Some([85.0, 120.0]),
+                fill_rule: None,
+                fill: None,
+                stroke: Some(Color::BLACK.into()),
+                stroke_width_pt: None,
+                index: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let text: TextSpec = serde_json::from_value(json!({
+        "at_pt": [0.0, 0.0],
+        "content": "Larkspur Range",
+        "font": {"family": "Helvetica", "size_pt": 12.0},
+        "frame": {"type": "on_path", "path": arc, "offset": 100.0}
+    }))
+    .unwrap();
+    let text = s.add_text(&p, text).unwrap().node.id.to_string();
+    let drawn = |s: &Session| {
+        let layout = s.text_layout(&text).unwrap();
+        assert!(!layout.overset, "{layout:?}");
+        layout.visible_glyph_count
+    };
+    let glyphs = drawn(&s);
+    assert!(glyphs > 0);
+
+    // The arc is topmost: the compound keeps its id and its space, so the
+    // text runs along its first subpath, the ring, now.
+    let made = s
+        .art_compound_make(&[ring.clone(), arc.clone()], FillRule::Nonzero)
+        .unwrap();
+    assert_eq!(made.node.id.to_string(), arc);
+    assert!(drawn(&s) > 0);
+
+    // Release: the first piece keeps the compound's id, and the text its path.
+    let pieces = s.art_compound_release(&arc).unwrap();
+    assert_eq!(pieces[0].node.id.to_string(), arc);
+    assert!(drawn(&s) > 0);
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert_eq!(drawn(&s), glyphs, "undo puts the arc back under the text");
 }

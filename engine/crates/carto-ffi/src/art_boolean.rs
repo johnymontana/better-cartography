@@ -31,8 +31,9 @@ fn parsed<T: std::str::FromStr<Err = String>>(name: &str, value: &str) -> Result
 impl Engine {
     /// `op` (`union`, `subtract`, `intersect` or `exclude`) over the paths
     /// and rectangles `art_ids`, which share one parent, as one undo step:
-    /// they are replaced by one `evenodd` path with the topmost one's name
-    /// and appearance at its place. The new path's `ArtRecord` JSON.
+    /// they are replaced by one `evenodd` path that keeps the topmost one's
+    /// id, name, appearance and transform at its place. The path's
+    /// `ArtRecord` JSON.
     pub fn art_boolean(&self, op: String, art_ids: Vec<String>) -> Result<String, EngineError> {
         let op: BooleanOp = parsed("op", &op)?;
         let record = self.with(|s| s.art_boolean(op, &art_ids))?;
