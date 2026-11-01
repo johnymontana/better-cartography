@@ -32,8 +32,11 @@ class MergeQueueTests(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir()
             shutil.copy2(SCRIPT, scripts / SCRIPT.name)
+            # The fake plan tool must drain its stdin: the queue pipes `jq` into it, and a
+            # fake that exits first gives jq a broken pipe, which pipefail turns into exit
+            # 141 for the whole script (seen on a loaded CI runner).
             (scripts / "local_ci_plan.py").write_text(
-                "import sys\nprint('yes' if sys.argv[1] == 'ci-needed' else "
+                "import sys\nsys.stdin.read()\nprint('yes' if sys.argv[1] == 'ci-needed' else "
                 + repr("yes" if app_needed else "no") + ")\n")
             binary = root / "bin"
             binary.mkdir()
