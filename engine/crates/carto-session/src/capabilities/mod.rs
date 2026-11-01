@@ -69,6 +69,7 @@ mod export;
 pub(crate) mod fake;
 mod feature_override;
 mod feature_override_conflict;
+mod fonts;
 mod host;
 mod label;
 mod layer;
@@ -592,6 +593,7 @@ pub fn manifest() -> &'static [Capability] {
             art_clip::ROWS,
             feature_override::ROWS,
             feature_override_conflict::ROWS,
+            fonts::ROWS,
             page_attribution::ROWS,
             art_image::ROWS,
             page_furniture::ROWS,

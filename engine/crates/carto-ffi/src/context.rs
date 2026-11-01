@@ -395,4 +395,61 @@ mod tests {
         let back: Value = serde_json::from_str(&engine.host_context_json().unwrap()).unwrap();
         assert_eq!(back["selected_art_ids"], json!([b]));
     }
+
+    /// #911: the Layout workspace pushes the page it shows and a text
+    /// node's selected characters; both round-trip through the FFI, the
+    /// card names the text by id with its range, and a removed page drops
+    /// `active_page_id`.
+    #[test]
+    fn host_context_round_trips_active_page_id_and_text_range() {
+        let engine = Engine::new();
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"name": "Poster", "size_pt": [595.0, 842.0]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let page_id = page["id"].as_str().unwrap().to_string();
+        let text: Value = serde_json::from_str(
+            &engine
+                .art_add_text(
+                    page_id.clone(),
+                    json!({"name": "Title", "at_pt": [40.0, 60.0], "content": "Larkspur Range",
+                           "font": {"family": "Helvetica", "size_pt": 24.0}})
+                    .to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let title = text["node"]["id"].as_str().unwrap().to_string();
+        let context = json!({
+            "document_id": engine.document_id(), "revision": engine.revision(),
+            "selected_layer_ids": [], "selected_feature_ids": [], "selected_label_ids": [],
+            "selected_art_ids": [title],
+            "active_page_id": page_id,
+            "selected_text_range": {"art_id": title, "start": 0, "end": 8},
+            "view_extent": {"min_x": 0.0, "min_y": 0.0, "max_x": 1.0, "max_y": 1.0},
+            "canvas_size": [640, 480],
+        });
+        engine.set_host_context(context.to_string()).unwrap();
+        let back: Value = serde_json::from_str(&engine.host_context_json().unwrap()).unwrap();
+        assert_eq!(back, context);
+        let snapshot: Value = serde_json::from_str(&engine.context_snapshot_json()).unwrap();
+        assert_eq!(snapshot["page"]["id"], json!(page_id));
+        assert_eq!(snapshot["page"]["active"], true);
+        assert_eq!(snapshot["selection"]["art"][0]["selected_text"], "Larkspur");
+        let card: Value = serde_json::from_str(&engine.project_card_json(2175)).unwrap();
+        let text = card["text"].as_str().unwrap();
+        assert!(
+            text.contains(&format!(
+                "- text Title ({title}), text range 0..8 \"Larkspur\""
+            )),
+            "{text}"
+        );
+
+        engine.page_remove(page_id).unwrap();
+        let back: Value = serde_json::from_str(&engine.host_context_json().unwrap()).unwrap();
+        assert!(back.get("active_page_id").is_none(), "{back}");
+        assert!(back.get("selected_text_range").is_none(), "{back}");
+    }
 }

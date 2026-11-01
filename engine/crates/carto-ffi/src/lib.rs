@@ -3632,6 +3632,8 @@ mod art_group;
 
 // Clipping groups of page artwork, as JSON text (#879).
 mod art_clip;
+// Fonts: the report, replacing a family and outlining text, as JSON text (#862).
+mod fonts;
 
 // Compound paths and path booleans, as JSON text (#873).
 mod art_boolean;

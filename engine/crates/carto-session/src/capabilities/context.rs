@@ -33,7 +33,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Host,
         kind: Kind::Action,
-        summary: "Push what the host shows the user: document id, the revision it read, selected layers, attribute-table features and Labels-tool label, view extent and canvas size. The app pushes it on every selection or view change, the CLI from --host-context, #331 from a task's host_context turn. Session state: nothing is committed or undoable; a context for another document is refused.",
+        summary: "Push what the host shows the user: document id, the revision it read, selected layers, attribute-table features and Labels-tool label, view extent and canvas size; and, from the Layout workspace, the selected page artwork, the page shown (active_page_id) and a text node's selected characters (selected_text_range, [start, end) in Unicode scalar values). The app pushes it on every selection or view change, the CLI from --host-context, #331 from a task's host_context turn. Session state: nothing is committed or undoable; a context for another document is refused, as is a text range that is reversed, past its text's end or in a node that is not a text. Ids whose layer, node or page is gone are dropped.",
         arguments: &[arg(
             "context",
             SCHEMA_HOST_CONTEXT,
@@ -50,6 +50,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "host_context_set_refuses_another_document",
             "host_selection_get_reports_the_pushed_context",
+            "a_text_range_is_validated_on_push_and_pruned_after",
         ],
         bindings: Bindings {
             session: &["Session.set_host_context", "Session.clear_host_context"],
@@ -85,7 +86,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Inspect,
-        summary: "The compact project card: document, view, selection (and stale selections), locks, active user constraints, current pending approvals, warnings and jobs, never shortened; then layers and recent changes within the budget, each shortened section listed in omitted with the agent.context.list call that pages it. chars and an estimated token count are reported; over_budget is true when the sections that are never shortened alone exceed it.",
+        summary: "The compact project card: document, view, selection (and stale selections), in a document with pages the page shown with its selected artwork (kind, lock, text range, frame scale 1:N) and its map frames with their links (at most 12 of each, the rest paged with agent.context.list section=art or frames), locks, active user constraints, current pending approvals, warnings and jobs, never shortened; then layers and recent changes within the budget, each shortened section listed in omitted with the agent.context.list call that pages it. chars and an estimated token count are reported; over_budget is true when the sections that are never shortened alone exceed it.",
         arguments: &[opt(
             "max_chars",
             ValueType::Integer,
@@ -105,6 +106,7 @@ pub(super) const ROWS: &[Capability] = &[
             "card_never_drops_locks_constraints_or_selection",
             "card_keeps_current_pending_approval_when_required_context_exceeds_budget",
             "agent_context_get_matches_session",
+            "card_names_the_selected_text_range_and_frame_scale",
         ],
         bindings: Bindings {
             session: &["Session.project_card"],
@@ -118,7 +120,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Inspect,
-        summary: "One page of a context section in a fixed order: layers (drawing order), features of a layer (by feature id, attribute values marked untrusted imported data), placed labels of a layer, warnings, recent changes (oldest first), constraints, jobs or locks.",
+        summary: "One page of a context section in a fixed order: layers (drawing order), features of a layer (by feature id, attribute values marked untrusted imported data), placed labels of a layer, warnings, recent changes (oldest first), constraints, jobs, locks, the selected page artwork (art, in the host's order, of page_id when given) or the map frames of a page (frames, of page_id or else the card's page).",
         arguments: &[
             arg(
                 "section",
@@ -133,6 +135,12 @@ pub(super) const ROWS: &[Capability] = &[
                 ValueType::LayerId,
                 Unit::None,
                 "The layer whose features or labels to page; required for those sections.",
+            ),
+            opt(
+                "page_id",
+                ValueType::String,
+                Unit::None,
+                "The page whose selected artwork (art) or map frames (frames) to page; the card's page for frames when not given. Other sections do not use it.",
             ),
             opt(
                 "page",
@@ -159,6 +167,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "context_list_pages_layers_and_features_deterministically",
             "context_reports_running_jobs",
+            "context_list_pages_selected_art_and_frames",
         ],
         bindings: Bindings {
             session: &["Session.context_page", "Session.context_snapshot"],

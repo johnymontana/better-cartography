@@ -545,7 +545,7 @@
       "version": 1,
       "domain": "agent",
       "kind": "inspect",
-      "summary": "The compact project card: document, view, selection (and stale selections), locks, active user constraints, current pending approvals, warnings and jobs, never shortened; then layers and recent changes within the budget, each shortened section listed in omitted with the agent.context.list call that pages it. chars and an estimated token count are reported; over_budget is true when the sections that are never shortened alone exceed it.",
+      "summary": "The compact project card: document, view, selection (and stale selections), in a document with pages the page shown with its selected artwork (kind, lock, text range, frame scale 1:N) and its map frames with their links (at most 12 of each, the rest paged with agent.context.list section=art or frames), locks, active user constraints, current pending approvals, warnings and jobs, never shortened; then layers and recent changes within the budget, each shortened section listed in omitted with the agent.context.list call that pages it. chars and an estimated token count are reported; over_budget is true when the sections that are never shortened alone exceed it.",
       "arguments": [
         {
           "name": "max_chars",
@@ -572,7 +572,8 @@
       "tests": [
         "card_never_drops_locks_constraints_or_selection",
         "card_keeps_current_pending_approval_when_required_context_exceeds_budget",
-        "agent_context_get_matches_session"
+        "agent_context_get_matches_session",
+        "card_names_the_selected_text_range_and_frame_scale"
       ],
       "bindings": {
         "session": [
@@ -592,7 +593,7 @@
       "version": 1,
       "domain": "agent",
       "kind": "inspect",
-      "summary": "One page of a context section in a fixed order: layers (drawing order), features of a layer (by feature id, attribute values marked untrusted imported data), placed labels of a layer, warnings, recent changes (oldest first), constraints, jobs or locks.",
+      "summary": "One page of a context section in a fixed order: layers (drawing order), features of a layer (by feature id, attribute values marked untrusted imported data), placed labels of a layer, warnings, recent changes (oldest first), constraints, jobs, locks, the selected page artwork (art, in the host's order, of page_id when given) or the map frames of a page (frames, of page_id or else the card's page).",
       "arguments": [
         {
           "name": "section",
@@ -605,7 +606,9 @@
             "changes",
             "constraints",
             "jobs",
-            "locks"
+            "locks",
+            "art",
+            "frames"
           ],
           "unit": "none",
           "required": true,
@@ -617,6 +620,13 @@
           "unit": "none",
           "required": false,
           "doc": "The layer whose features or labels to page; required for those sections."
+        },
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The page whose selected artwork (art) or map frames (frames) to page; the card's page for frames when not given. Other sections do not use it."
         },
         {
           "name": "page",
@@ -649,7 +659,8 @@
       "owner": "#323",
       "tests": [
         "context_list_pages_layers_and_features_deterministically",
-        "context_reports_running_jobs"
+        "context_reports_running_jobs",
+        "context_list_pages_selected_art_and_frames"
       ],
       "bindings": {
         "session": [
@@ -2475,6 +2486,44 @@
       }
     },
     {
+      "id": "art.font_report.get",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "The fonts of the document's drawn artwork text (visible, filled text on every page; map frames' labels, whose font is their layer's label style, are not listed), one entry per requested font (family, weight, italic), worst first: its status (substituted: the family is not installed and the text is set in another; missing_glyphs: characters no installed font has, which print as placeholder boxes; fallback: the family is installed and characters it lacks are set in another installed face, which is not a substitution; ok), the faces its glyphs are set in (family, PostScript name, role, the characters each sets, whether a PDF can embed it), the text nodes using it and the missing characters. Lists are capped (16 nodes, 8 faces a font, fonts past about 7 KB of JSON) and say how many were left out.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/FontReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#862",
+      "tests": [
+        "font_rows_match_session_and_one_history_step",
+        "font_rows_refuse_bad_requests_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.font_report"
+        ],
+        "ffi": [
+          "Engine.fonts_report"
+        ],
+        "cli": [
+          "fonts report"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.frame.add",
       "version": 1,
       "domain": "art",
@@ -4192,6 +4241,73 @@
       }
     },
     {
+      "id": "art.text.set_family",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Replace a font family: every unlocked text set in from_family (on one page, or every page) is set in to_family, as one undo step; locked texts are left as they are and listed (never refused). The changed and the locked texts are each listed up to 32, with how many more. With preview true nothing changes: the result lists the texts that would change and whether the new family would be substituted (not installed), at the same revision. Unchanged when no text is in from_family.",
+      "arguments": [
+        {
+          "name": "from_family",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The family to replace, as the texts ask for it (case and surrounding spaces ignored), e.g. from art.font_report.get."
+        },
+        {
+          "name": "to_family",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The family to set instead, as the system names it (1–256 bytes); kept even when it is not installed, which the result reports."
+        },
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Only this page's texts (a UUID, as page.tree.list reports it); every page when omitted."
+        },
+        {
+          "name": "preview",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Report what would change and commit nothing; false by default."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/FontReplacement"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#862",
+      "tests": [
+        "font_rows_match_session_and_one_history_step",
+        "font_rows_refuse_bad_requests_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.replace_font"
+        ],
+        "ffi": [
+          "Engine.art_text_replace_font"
+        ],
+        "cli": [
+          "fonts replace"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.text.set_frame",
       "version": 1,
       "domain": "art",
@@ -4287,6 +4403,56 @@
         ],
         "cli": [
           "art get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.text_outline.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Outline text: each text becomes one compound path of its glyph outlines (non-zero fill rule, what it draws: an area text's overset lines and a path text's glyphs off its path are left out) with its transform and fill, placed directly above it, and the text is hidden and kept, all as one undo step. One compound path per text, not a group of glyph paths (art.tree.group groups outlines); a text inside a group is outlined in that group. Refused, changing nothing, for a node that is not text, a locked or hidden text, a text with no fill or no glyph with an outline, a text with glyphs in a face without outlines (colour emoji, which the outline would leave out), and a text of more than 100000 path nodes.",
+      "arguments": [
+        {
+          "name": "art_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The texts' ids (UUIDs), as art.tree.list reports them; a repeated id counts once."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/TextOutlines"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#862",
+      "tests": [
+        "font_rows_match_session_and_one_history_step",
+        "font_rows_refuse_bad_requests_without_a_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.outline_text"
+        ],
+        "ffi": [
+          "Engine.art_text_outline"
+        ],
+        "cli": [
+          "art outline"
         ],
         "native": []
       }
@@ -9125,7 +9291,7 @@
       "version": 1,
       "domain": "export",
       "kind": "job",
-      "summary": "Export one page (its artwork, bottom first; hidden items left out) to PNG, SVG or PDF at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI; a PDF is one page in points with MediaBox/BleedBox the exported box and TrimBox the trim box, DeviceRGB, transparency groups for opacity, blend and clips; artwork painted in CMYK is ICCBased in the CMYK profile it is read in (DeviceCMYK without one), a spot ink a Separation named after the ink with its alternate and a tint transform, an overprinting slot an ExtGState with op/OP and OPM 1, and a page with any of them blends in DeviceCMYK (#868); text is set from the shaped glyphs in embedded subset fonts with a ToUnicode map, so it can be searched and copied, a halo as stroked outlines (#857); images (raster layers, a map frame's terrain rendered at 300 dpi) are image XObjects at their own pixel size with their alpha as a soft mask, and each layer a map frame draws is an optional content group named \"<frame> / <layer>\", on by default (#863); linear and radial gradients are axial and radial shadings with their stop alphas as a soft mask, and image patterns coloured tiling patterns sampled as the PNG samples them (#875); a font whose licence forbids embedding (naming #862) or whose glyphs are colour images, such as emoji, is refused naming it (code font_not_embeddable), and for good a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black), naming the artwork (code unsupported), each a validation problem at /format with nothing written. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target. The result's warnings name what was drawn other than as asked, such as a text font that is not installed and was set in the fallback face, an sRGB slot set to overprint, or an overprint inside a group with a blend mode other than normal, which PDF knocks out, or a spot ink painted with two alternates.",
+      "summary": "Export one page (its artwork, bottom first; hidden items left out) to PNG, SVG or PDF at its physical size: a PNG is round(size_pt × dpi / 72) pixels a side with the DPI in its pHYs chunk; an SVG has its viewBox in points and its width and height in mm (or pt), whatever the DPI; a PDF is one page in points with MediaBox/BleedBox the exported box and TrimBox the trim box, DeviceRGB, transparency groups for opacity, blend and clips; artwork painted in CMYK is ICCBased in the CMYK profile it is read in (DeviceCMYK without one), a spot ink a Separation named after the ink with its alternate and a tint transform, an overprinting slot an ExtGState with op/OP and OPM 1, and a page with any of them blends in DeviceCMYK (#868); text is set from the shaped glyphs in embedded subset fonts with a ToUnicode map, so it can be searched and copied, a halo as stroked outlines (#857); images (raster layers, a map frame's terrain rendered at 300 dpi) are image XObjects at their own pixel size with their alpha as a soft mask, and each layer a map frame draws is an optional content group named \"<frame> / <layer>\", on by default (#863); linear and radial gradients are axial and radial shadings with their stop alphas as a soft mask, and image patterns coloured tiling patterns sampled as the PNG samples them (#875); a font whose licence forbids embedding (unless fonts is outline_all, #862) or whose glyphs are colour images, such as emoji, is refused naming it (code font_not_embeddable), and for good a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black), naming the artwork (code unsupported), each a validation problem at /format with nothing written. A blank page exports its blank trim box; include_bleed exports the media box. Runs as an export.page.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target. The result's warnings name what was drawn other than as asked, such as a text font that is not installed and was set in the fallback face, an sRGB slot set to overprint, or an overprint inside a group with a blend mode other than normal, which PDF knocks out, or a spot ink painted with two alternates.",
       "arguments": [
         {
           "name": "page_id",
@@ -9177,6 +9343,18 @@
           "unit": "none",
           "required": false,
           "doc": "SVG: the unit of the file's width and height attributes (mm by default); the viewBox is in points either way."
+        },
+        {
+          "name": "fonts",
+          "type": "enum",
+          "values": [
+            "embed",
+            "outline_all",
+            "refuse"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "PDF (#862): embed subsets of the text's fonts (the default); outline_all, every glyph a filled outline and no font in the file, so a font whose licence forbids embedding exports; or refuse, which refuses (at /fonts, code font_substituted or missing_glyphs) text whose family is not installed or with characters no installed font has, before anything is written. A PNG or an SVG takes only embed (it draws the glyphs)."
         }
       ],
       "result": {
@@ -9204,6 +9382,7 @@
         "a_page_with_text_exports_to_pdf_with_selectable_text_in_embedded_subset_fonts",
         "a_page_with_a_raster_layer_exports_to_pdf_with_its_image_and_layers",
         "a_font_that_forbids_embedding_refuses_pdf_naming_it",
+        "the_font_policy_outlines_or_refuses_the_substitution_fixture",
         "page_ranges_resolve_numbers_ids_reversed_ranges_all_and_en_dash"
       ],
       "bindings": {
@@ -9229,7 +9408,7 @@
       "version": 1,
       "domain": "export",
       "kind": "job",
-      "summary": "Export several pages, or all of them, into one PDF, in the order given: each page at its own size in points with its own MediaBox and BleedBox (the exported box) and TrimBox (the trim box), so an A2 and an A4 page share a file; drawn as export.page.run draws a PDF page (vector paths, embedded subset fonts, transparency groups and blend modes, gradients as shadings and image patterns as tiling patterns, CMYK and spot inks as process colour and Separations with overprint, #868). Images (raster layers, a map frame's terrain rendered at 300 dpi, or the highest resolution within 16,777,216 pixels for a larger frame) are image XObjects at their own pixel size with their alpha as a soft mask. Each layer a visible map frame draws is an optional content group named \"<frame> / <layer>\", its labels in it, on by default; hidden layers are not drawn and have none, and the Layers panel nests each frame's layers under its name. The result lists each page's size and its layers. What the PDF cannot encode on any page is refused before any job or file, naming the page: a font that forbids embedding or a colour font (code font_not_embeddable), a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black) (code unsupported), each at /format. Runs as an export.pages.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target; an empty list or a page listed twice is range at /page_ids.",
+      "summary": "Export several pages, or all of them, into one PDF, in the order given: each page at its own size in points with its own MediaBox and BleedBox (the exported box) and TrimBox (the trim box), so an A2 and an A4 page share a file; drawn as export.page.run draws a PDF page (vector paths, embedded subset fonts, transparency groups and blend modes, gradients as shadings and image patterns as tiling patterns, CMYK and spot inks as process colour and Separations with overprint, #868). Images (raster layers, a map frame's terrain rendered at 300 dpi, or the highest resolution within 16,777,216 pixels for a larger frame) are image XObjects at their own pixel size with their alpha as a soft mask. Each layer a visible map frame draws is an optional content group named \"<frame> / <layer>\", its labels in it, on by default; hidden layers are not drawn and have none, and the Layers panel nests each frame's layers under its name. The result lists each page's size and its layers. What the PDF cannot encode on any page is refused before any job or file, naming the page: a font that forbids embedding (unless fonts is outline_all, #862) or a colour font (code font_not_embeddable), a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black) (code unsupported), each at /format; under fonts refuse, text not set as asked at /fonts (#862). Runs as an export.pages.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target; an empty list or a page listed twice is range at /page_ids.",
       "arguments": [
         {
           "name": "path",
@@ -9254,6 +9433,18 @@
           "unit": "none",
           "required": false,
           "doc": "Export each page's media box (its trim box grown by its bleed on every side); false by default."
+        },
+        {
+          "name": "fonts",
+          "type": "enum",
+          "values": [
+            "embed",
+            "outline_all",
+            "refuse"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Every page's text (#862), as export.page.run's fonts: embed subsets of its fonts (the default); outline_all, every glyph a filled outline and no font in the file; or refuse text whose family is not installed or with characters no installed font has (at /fonts, code font_substituted or missing_glyphs, naming the page), before anything is written."
         }
       ],
       "result": {
@@ -9277,6 +9468,7 @@
         "pages_export_one_pdf_with_each_page_its_size_and_frame_layers",
         "the_two_page_fixture_exports_one_pdf_with_its_layers_and_terrain",
         "a_refused_page_names_itself_and_cancel_leaves_no_file",
+        "several_pages_follow_the_font_policy",
         "page_ranges_resolve_numbers_ids_reversed_ranges_all_and_en_dash",
         "page_ranges_refuse_out_of_range_empty_items_and_pass_duplicates_to_prepare",
         "pages_export_runs_off_the_engine_and_cancel_keeps_an_existing_pdf_byte_identical",
@@ -10603,7 +10795,7 @@
       "version": 1,
       "domain": "host",
       "kind": "action",
-      "summary": "Push what the host shows the user: document id, the revision it read, selected layers, attribute-table features and Labels-tool label, view extent and canvas size. The app pushes it on every selection or view change, the CLI from --host-context, #331 from a task's host_context turn. Session state: nothing is committed or undoable; a context for another document is refused.",
+      "summary": "Push what the host shows the user: document id, the revision it read, selected layers, attribute-table features and Labels-tool label, view extent and canvas size; and, from the Layout workspace, the selected page artwork, the page shown (active_page_id) and a text node's selected characters (selected_text_range, [start, end) in Unicode scalar values). The app pushes it on every selection or view change, the CLI from --host-context, #331 from a task's host_context turn. Session state: nothing is committed or undoable; a context for another document is refused, as is a text range that is reversed, past its text's end or in a node that is not a text. Ids whose layer, node or page is gone are dropped.",
       "arguments": [
         {
           "name": "context",
@@ -10630,7 +10822,8 @@
       "owner": "#323",
       "tests": [
         "host_context_set_refuses_another_document",
-        "host_selection_get_reports_the_pushed_context"
+        "host_selection_get_reports_the_pushed_context",
+        "a_text_range_is_validated_on_push_and_pruned_after"
       ],
       "bindings": {
         "session": [
@@ -11030,11 +11223,11 @@
       "version": 1,
       "domain": "host",
       "kind": "inspect",
-      "summary": "What the user has selected: the layers in the sidebar, the feature rows of the attribute table, the label the Labels tool holds and the page items selected on the Layout canvas. App state, not document state; #323 hands it to the agent as host context.",
+      "summary": "What the user has selected: the layers in the sidebar, the feature rows of the attribute table, the label the Labels tool holds and the page items, page and text characters selected in the Layout workspace. App state, not document state; #323 hands it to the agent as host context.",
       "arguments": [],
       "result": {
         "type": "object",
-        "shape": "selected_layer_ids (layer ids), selected_feature_ids ([layer_id, feature_id] pairs), selected_label_ids ([layer_id, feature_id] pairs), selected_art_ids (page artwork ids selected on the Layout canvas; a removed node leaves it), revision (the project revision the host read them at; null before any push) and stale (selected layers, features and labels whose layer a commit removed: kind, layer_id, feature_id, last_name, removed_at_revision)."
+        "shape": "selected_layer_ids (layer ids), selected_feature_ids ([layer_id, feature_id] pairs), selected_label_ids ([layer_id, feature_id] pairs), selected_art_ids (page artwork ids selected on the Layout canvas; a removed node leaves it), active_page_id (the page the Layout workspace shows, or null), selected_text_range (art_id, start and end of a text node's selected characters in Unicode scalar values, or null), revision (the project revision the host read them at; null before any push) and stale (selected layers, features and labels whose layer a commit removed: kind, layer_id, feature_id, last_name, removed_at_revision)."
       },
       "availability": {
         "state": "implemented"

@@ -32,6 +32,9 @@ pub struct PagesExportOptions {
     /// Export each page's media box (its trim box grown by its bleed on
     /// every side) instead of its trim box.
     pub include_bleed: bool,
+    /// Embed the text's fonts, outline every glyph, or refuse text not set
+    /// as asked (#862), on every page.
+    pub fonts: carto_render::pdf::FontPolicy,
 }
 
 /// A page of a [`PagesExport`].
@@ -81,6 +84,8 @@ pub struct PagesExportJob {
     /// The document's name: the PDF's title.
     title: Option<String>,
     include_bleed: bool,
+    /// What the text's fonts become (#862).
+    fonts: carto_render::pdf::FontPolicy,
     warnings: Vec<String>,
     /// The ICC profiles the pages' CMYK is read in (#868).
     profiles: carto_render::pdf::IccProfiles,
@@ -110,8 +115,11 @@ impl Session {
     /// not exist is [`SessionError::PageNotFound`]; no pages, an empty
     /// list or a page listed twice is a [`SessionError::Validation`] at
     /// `/page_ids`; what the PDF cannot encode, on any page, is one at
-    /// `/format` naming the page, as [`Session::prepare_page_export`]
-    /// refuses it.
+    /// `/format` (or, under [`FontPolicy::Refuse`], text not set as asked
+    /// at `/fonts`, #862) naming the page, as
+    /// [`Session::prepare_page_export`] refuses it.
+    ///
+    /// [`FontPolicy::Refuse`]: carto_render::pdf::FontPolicy::Refuse
     pub fn prepare_pages_export(
         &self,
         page_ids: Option<&[String]>,
@@ -149,7 +157,7 @@ impl Session {
             let dl = self
                 .compile_page_for_export(*id, options.include_bleed)
                 .map_err(|e| on_page(n, &page.name, e))?;
-            pdf::refuse_unsupported(&dl).map_err(|e| on_page(n, &page.name, e))?;
+            pdf::refuse_unsupported(&dl, options.fonts).map_err(|e| on_page(n, &page.name, e))?;
             let layers = pdf::page_layers(page);
             let size_pt = output_size(page, options.include_bleed);
             // A knocked-out overprint is never silent (#868).
@@ -184,6 +192,7 @@ impl Session {
             profiles,
             title: (!self.project.name.is_empty()).then(|| self.project.name.clone()),
             include_bleed: options.include_bleed,
+            fonts: options.fonts,
             warnings,
         })
     }
@@ -252,7 +261,14 @@ impl PagesExportJob {
                 let pages: Vec<_> = (self.pages.iter())
                     .map(|p| (&p.dl, p.pdf, p.layers.clone()))
                     .collect();
-                pdf::write_pdf_file(file, &pages, self.title.clone(), &self.profiles, step)
+                pdf::write_pdf_file(
+                    file,
+                    &pages,
+                    self.title.clone(),
+                    self.fonts,
+                    &self.profiles,
+                    step,
+                )
             },
             &|handle| PagesExport {
                 job_id: handle.id().as_str().to_owned(),

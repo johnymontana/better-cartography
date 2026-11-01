@@ -7,8 +7,8 @@ use carto_core::display_list::{DisplayList, Group, Item, PathItem, TextItem};
 use carto_core::style::Color;
 
 use super::super::{
-    PdfFrame, PdfOptions, PdfPage, PdfPageLayers, optional_content_names, write_pdf_document,
-    write_pdf_page,
+    FontPolicy, PdfFrame, PdfOptions, PdfPage, PdfPageLayers, optional_content_names,
+    write_pdf_document, write_pdf_page,
 };
 
 fn square() -> Item {
@@ -121,6 +121,7 @@ fn plain() -> PdfOptions {
     PdfOptions {
         title: None,
         compress: false,
+        fonts: FontPolicy::Embed,
     }
 }
 
