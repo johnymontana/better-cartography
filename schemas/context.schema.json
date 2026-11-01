@@ -39,6 +39,9 @@
     },
     "stale_ref": {
       "$ref": "#/$defs/StaleRef"
+    },
+    "text_range": {
+      "$ref": "#/$defs/TextRangeRef"
     }
   },
   "required": [
@@ -53,7 +56,8 @@
     "target",
     "resolution",
     "conversation_ref",
-    "stale_ref"
+    "stale_ref",
+    "text_range"
   ],
   "$defs": {
     "HostContext": {
@@ -119,6 +123,24 @@
             "type": "string"
           }
         },
+        "active_page_id": {
+          "description": "The page the Layout workspace shows (#911), as a page id. Absent is\nnone and is not written; an id whose page no longer exists is\ndropped.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selected_text_range": {
+          "description": "The characters selected in a text node (#911). Absent is none and is\nnot written; dropped when its node is gone or no longer holds the\nrange.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextRangeRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "view_extent": {
           "description": "The visible extent, in map CRS units.",
           "$ref": "#/$defs/Bbox"
@@ -144,6 +166,31 @@
         "selected_label_ids",
         "view_extent",
         "canvas_size"
+      ]
+    },
+    "TextRangeRef": {
+      "description": "A range of a text node's content (#911): `[start, end)` in Unicode\nscalar values, `start <= end <= ` the content's length.",
+      "type": "object",
+      "properties": {
+        "art_id": {
+          "type": "string"
+        },
+        "start": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "art_id",
+        "start",
+        "end"
       ]
     },
     "Bbox": {
@@ -261,6 +308,24 @@
           "items": {
             "$ref": "#/$defs/ChangeEvent"
           }
+        },
+        "page": {
+          "description": "The page the host shows, else the selection's, else the first\n(#911); none, and not written, in a document without pages.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageCard"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "frames": {
+          "description": "The map frames on `page`, in `art.tree.list` order, with what is\nlinked to them (#911); none is not written.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FrameCard"
+          }
         }
       },
       "required": [
@@ -372,6 +437,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/StaleRef"
+          }
+        },
+        "art": {
+          "description": "The selected page artwork (#911), in the host's order; none is not\nwritten.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtSelectionCard"
           }
         }
       },
@@ -498,6 +570,115 @@
         "label",
         "region",
         "variant"
+      ]
+    },
+    "ArtSelectionCard": {
+      "description": "One selected artwork node, as the context reports it (#911).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "The kind as an Undo label names it: `text`, `map frame`, `group`, ….",
+          "type": "string"
+        },
+        "page_id": {
+          "type": "string"
+        },
+        "parent_id": {
+          "description": "The group it is in; none at the page's top level.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` on the page, in points, as\n`art.node.get` reports it.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "visible": {
+          "description": "It and every group it is in are visible.",
+          "type": "boolean"
+        },
+        "locked": {
+          "description": "It or a group it is in is locked: every edit but unlocking is\nrefused.",
+          "type": "boolean"
+        },
+        "lock_holder_id": {
+          "description": "The locked group that holds it, when it is not locked itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frame_id": {
+          "description": "The map frame it is (a frame) or measures (a scale bar).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scale_denominator": {
+          "description": "The N of 1 : N of that frame, as resolved.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "content_preview": {
+          "description": "A text's content, at most 80 characters (an ellipsis ends a longer\none).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content_chars": {
+          "description": "A text's length in Unicode scalar values.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "text_range": {
+          "description": "The host's selected text range, when it is in this node.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextRangeRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "selected_text": {
+          "description": "The characters of `text_range`, at most 80.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "page_id",
+        "bounds_pt",
+        "visible",
+        "locked"
       ]
     },
     "LockCard": {
@@ -914,8 +1095,164 @@
         "facets"
       ]
     },
+    "PageCard": {
+      "description": "The page the host shows, as the context reports it (#911).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "index": {
+          "description": "Zero-based position among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "page_count": {
+          "description": "How many pages the document has.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "size_pt": {
+          "description": "`[width, height]` of the trim box, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "margins_pt": {
+          "description": "`[top, right, bottom, left]`, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "bleed_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "item_count": {
+          "description": "The page's top-level items (`art.tree.list` lists them all).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "active": {
+          "description": "The host named it (`active_page_id`). Otherwise it is the page of\nthe first selected item, or the first page.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "index",
+        "page_count",
+        "size_pt",
+        "margins_pt",
+        "bleed_pt",
+        "item_count",
+        "active"
+      ]
+    },
+    "FrameCard": {
+      "description": "A map frame of the page, as `art.frame.get` resolves it (#911).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "page_id": {
+          "type": "string"
+        },
+        "scale_denominator": {
+          "description": "The N of 1 : N the frame shows, as resolved: its own under a fixed\nscale, the fitting one under `fit_extent`.",
+          "type": "number",
+          "format": "double"
+        },
+        "scale_policy": {
+          "$ref": "#/$defs/FrameScalePolicy"
+        },
+        "crs": {
+          "description": "The CRS the map is drawn in.",
+          "type": "string"
+        },
+        "extent": {
+          "description": "`[min_x, min_y, max_x, max_y]` in `crs` of the map the box shows.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "units_per_point": {
+          "type": "number",
+          "format": "double"
+        },
+        "links": {
+          "description": "The artwork linked to it, in `art.tree.list` order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FrameLink"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "page_id",
+        "scale_denominator",
+        "scale_policy",
+        "crs",
+        "extent",
+        "units_per_point",
+        "links"
+      ]
+    },
+    "FrameScalePolicy": {
+      "description": "How a frame's scale is set (#850): `fixed` (its `scale_denominator`)\nor `fit_extent` (the scale that fits its extent in the box).",
+      "type": "string",
+      "enum": [
+        "fixed",
+        "fit_extent"
+      ]
+    },
+    "FrameLink": {
+      "description": "Artwork linked to a map frame: a scale bar measuring it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ]
+    },
     "ProjectCard": {
-      "description": "The compact project card: deterministic text within a character budget.\nSelection, locks, constraints, pending approvals, warnings and jobs are never shortened;\nlayers, then recent changes, are, each recorded in `omitted`.",
+      "description": "The compact project card: deterministic text within a character budget.\nSelection, locks, constraints, pending approvals, warnings and jobs are never shortened;\nlayers, then recent changes, are, each recorded in `omitted`. In a\ndocument with pages, the page section (#911) is never shortened either,\nbut lists at most [`MAX_CARD_ART`] selected items and frames, the rest\nrecorded in `omitted`.",
       "type": "object",
       "properties": {
         "document_id": {
@@ -1009,6 +1346,13 @@
             "null"
           ]
         },
+        "page_id": {
+          "description": "For `art` and `frames` (#911): only that page's. Not `page`, which\nis the page number below.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "page": {
           "description": "From 1.",
           "type": "integer",
@@ -1029,16 +1373,30 @@
       ]
     },
     "ContextSection": {
-      "type": "string",
-      "enum": [
-        "layers",
-        "features",
-        "labels",
-        "warnings",
-        "changes",
-        "constraints",
-        "jobs",
-        "locks"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "layers",
+            "features",
+            "labels",
+            "warnings",
+            "changes",
+            "constraints",
+            "jobs",
+            "locks"
+          ]
+        },
+        {
+          "description": "The selected page artwork (#911), optionally of one page.",
+          "type": "string",
+          "const": "art"
+        },
+        {
+          "description": "The map frames of a page (#911): `page_id`, else the card's page.",
+          "type": "string",
+          "const": "frames"
+        }
       ]
     },
     "ContextPage": {
