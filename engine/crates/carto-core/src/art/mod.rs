@@ -79,6 +79,8 @@ pub mod hit;
 pub mod image;
 pub mod mask;
 pub mod north_arrow;
+// Offset path and outline stroke (#889).
+pub mod offset;
 pub mod path;
 mod rect;
 pub mod text;
