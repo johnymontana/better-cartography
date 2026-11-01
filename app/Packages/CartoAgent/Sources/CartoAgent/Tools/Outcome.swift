@@ -8,7 +8,7 @@ public struct ValidationProblem: Decodable, Sendable, Equatable {
     /// `unknown_field`, `missing_required`, `type`, `range`, `enum`, `format`, `nonfinite`,
     /// `invalid_json`, `unknown_operation`, `missing_target`, `not_dispatchable`, `engine`,
     /// or `unavailable` for a well-formed value that asks for what is not implemented yet
-    /// (a turned map frame, #895), its message naming the owning issue. That is a problem
+    /// (a stroke aligned inside or outside, #894), its message naming the owning issue. That is a problem
     /// code, not the `unavailable` outcome. `linked` (#853) refuses removing a map frame a
     /// scale bar is still linked to; its message names the bars and the choices (`linked`:
     /// `"remove"` or `{"retarget": "<frame id>"}`).
