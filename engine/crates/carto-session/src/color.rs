@@ -6,7 +6,8 @@
 //!
 //! A profile is an opaque reference and the display colour of CMYK and spot
 //! inks is a naive placeholder (`carto_core::color`): nothing here is
-//! colour-managed. ICC is #860; CMYK and separations in PDF are #868.
+//! colour-managed. ICC is #860; PDF prints CMYK as process colour and spot
+//! inks as Separations (#868).
 
 use carto_core::art::is_valid_name;
 use carto_core::color::{ColorError, ColorValue, Swatch, SwatchId};
@@ -427,10 +428,10 @@ mod tests {
     }
 
     /// A page with a Reflex Blue rect exports to PNG in the alternate
-    /// colour, and PDF refuses it naming #868, writing nothing.
+    /// colour, and to PDF as a Separation of the ink (#868).
     #[test]
-    fn a_spot_rect_exports_its_alternate_to_png_and_pdf_refuses_it() {
-        use crate::{JobRequest, PageExportFormat, PageExportOptions, ValidationProblem};
+    fn a_spot_rect_exports_its_alternate_to_png_and_a_separation_to_pdf() {
+        use crate::{JobRequest, PageExportFormat, PageExportOptions};
         let (mut s, page) = session();
         let blue = s.swatch_add(spec("Reflex Blue", reflex_blue())).unwrap();
         let added = s
@@ -443,29 +444,23 @@ mod tests {
             ..PageExportOptions::default()
         };
         let pdf = dir.path().join("p.pdf");
-        let Err(SessionError::Validation(problems)) = s.export_page(
+        s.export_page(
             &page,
             &pdf,
             &options(PageExportFormat::Pdf),
             JobRequest::default(),
             &mut |_| true,
-        ) else {
-            panic!("a page with a spot colour exported as PDF");
-        };
-        assert_eq!(
-            problems,
-            [ValidationProblem {
-                path: "/format".into(),
-                code: "unsupported".into(),
-                message: "artwork “Rectangle 1” is painted in CMYK or a spot colour: CMYK and \
-                          spot colours in PDF arrive with #868"
-                    .into(),
-            }]
-        );
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        )
+        .unwrap();
+        let bytes = std::fs::read(&pdf).unwrap();
+        let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
         assert!(
-            s.jobs().list().is_empty(),
-            "a refused export registers no job"
+            has(b"/Separation /Reflex#20Blue"),
+            "no Separation of the ink"
+        );
+        assert!(
+            has(b"/Group") && has(b"/DeviceCMYK"),
+            "the page blends in CMYK"
         );
         // PNG draws the alternate: #001489 at the rectangle's centre.
         let png = dir.path().join("p.png");

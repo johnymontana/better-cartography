@@ -596,7 +596,7 @@
           ]
         },
         {
-          "description": "A named spot ink at a tint, shown as its alternate until #868 separates it.",
+          "description": "A named spot ink at a tint, shown as its alternate on screen and printed as a PDF Separation (#868).",
           "type": "object",
           "properties": {
             "model": {
@@ -1663,7 +1663,7 @@
           ]
         },
         {
-          "description": "A named spot ink at a tint, shown as its alternate until #868 separates it.",
+          "description": "A named spot ink at a tint, shown as its alternate on screen and printed as a PDF Separation (#868).",
           "type": "object",
           "properties": {
             "model": {
@@ -1828,6 +1828,10 @@
           "description": "A disabled slot is kept but draws nothing; enabled when absent.",
           "type": "boolean",
           "default": true
+        },
+        "overprint": {
+          "description": "Overprint the inks under the slot in print instead of knocking them\nout (#868): PDF's `op` for a fill, `OP` for a stroke, with `OPM 1`.\nOnly a CMYK or spot-ink paint overprints; the screen, PNG and SVG\ndraw the slot as they always do. Absent, and written only, when\nfalse.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -3668,6 +3672,14 @@
           ],
           "default": null
         },
+        "overprint": {
+          "description": "Overprint the inks under the slot in print (#868): a CMYK or spot\npaint's `op`/`OP` in PDF. False when absent.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
         "index": {
           "description": "Zero-based position in the stack, bottom first, clamped to the top;\non top when absent.",
           "type": [
@@ -3782,6 +3794,13 @@
           ]
         },
         "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "overprint": {
+          "description": "Overprint the inks under the slot in print (#868).",
           "type": [
             "boolean",
             "null"

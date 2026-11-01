@@ -76,6 +76,10 @@ pub struct SlotSpec {
     /// True when absent.
     #[serde(default)]
     pub enabled: Option<bool>,
+    /// Overprint the inks under the slot in print (#868): a CMYK or spot
+    /// paint's `op`/`OP` in PDF. False when absent.
+    #[serde(default)]
+    pub overprint: Option<bool>,
     /// Zero-based position in the stack, bottom first, clamped to the top;
     /// on top when absent.
     #[serde(default)]
@@ -96,6 +100,7 @@ impl SlotSpec {
             opacity: None,
             blend: None,
             enabled: None,
+            overprint: None,
             index: None,
         }
     }
@@ -138,6 +143,9 @@ pub struct SlotPatch {
     pub blend: Option<BlendMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// Overprint the inks under the slot in print (#868).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overprint: Option<bool>,
 }
 
 /// A node's appearance as `art.appearance.get` reports it: whose it is and
@@ -254,6 +262,7 @@ impl Session {
             opacity: spec.opacity.unwrap_or(1.0),
             blend: spec.blend.unwrap_or_default(),
             enabled: spec.enabled.unwrap_or(true),
+            overprint: spec.overprint.unwrap_or(false),
         };
         slot.validate().map_err(|e| refused("", e))?;
         let before = self.appearance_of(id);
@@ -321,6 +330,9 @@ impl Session {
         }
         if let Some(v) = patch.enabled {
             slot.enabled = v;
+        }
+        if let Some(v) = patch.overprint {
+            slot.overprint = v;
         }
         slot.validate().map_err(|e| refused("", e))?;
         let mut slots = before.slots().to_vec();
@@ -775,7 +787,7 @@ mod tests {
     }
 
     #[test]
-    fn a_disabled_slot_draws_nothing_and_an_enabled_cmyk_slot_refuses_pdf() {
+    fn a_disabled_slot_draws_nothing_and_an_enabled_cmyk_slot_prints_in_cmyk() {
         let (mut s, page) = session();
         let red = Color::rgb(0xcc, 0x33, 0x33);
         let art = rect(&mut s, &page, red);
@@ -841,8 +853,8 @@ mod tests {
             has(b"/BM /Multiply") && has(b"/ca 0.5"),
             "the PDF lost the group"
         );
-        // A CMYK paint in a disabled third slot draws nothing, so the PDF
-        // is written; enabled, it refuses PDF.
+        // A CMYK paint in a disabled third slot draws nothing, so the page
+        // blends in RGB; enabled, it is printed in CMYK (#868).
         s.art_appearance_add(&art, stroke(1.0, Color::BLACK))
             .unwrap();
         let cmyk = s
@@ -859,27 +871,17 @@ mod tests {
             )
             .unwrap();
         assert!(slots(&s, &art)[2].paint.is_tagged());
-        export(&s, "cmyk-off.pdf", PageExportFormat::Pdf);
+        let off = std::fs::read(export(&s, "cmyk-off.pdf", PageExportFormat::Pdf)).unwrap();
+        let cmyk_group = |bytes: &[u8]| {
+            let needle = b"/CS /DeviceCMYK";
+            bytes.windows(needle.len()).any(|w| w == needle)
+        };
+        assert!(!cmyk_group(&off), "nothing drawn is CMYK");
         assert!(
             s.art_appearance_set(&art, &cmyk.id.to_string(), enable)
                 .unwrap()
         );
-        let pdf = dir.path().join("cmyk.pdf");
-        let Err(SessionError::Validation(problems)) = s.export_page(
-            &page,
-            &pdf,
-            &options(PageExportFormat::Pdf),
-            JobRequest::default(),
-            &mut |_| true,
-        ) else {
-            panic!("a page with a CMYK slot exported as PDF");
-        };
-        assert_eq!(problems[0].code, "unsupported");
-        assert!(
-            problems[0].message.contains("#868"),
-            "{}",
-            problems[0].message
-        );
-        assert!(!pdf.exists());
+        let on = std::fs::read(export(&s, "cmyk.pdf", PageExportFormat::Pdf)).unwrap();
+        assert!(cmyk_group(&on), "the CMYK stroke blends in CMYK");
     }
 }

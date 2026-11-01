@@ -48,6 +48,8 @@ fn tile() -> Arc<ImageData> {
 /// The scene's pattern paint: white with the layer's opacity as alpha.
 fn patterned(image: &Arc<ImageData>, scale: f32, alpha: u8) -> Paint {
     Paint {
+        tagged: None,
+        overprint: false,
         color: Color::WHITE.with_alpha(alpha),
         gradient: None,
         pattern: Some(Pattern {

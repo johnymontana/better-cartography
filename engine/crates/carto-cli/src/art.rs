@@ -244,6 +244,9 @@ pub(crate) enum ArtAction {
         #[command(subcommand)]
         action: crate::art_clip::ClipAction,
     },
+    /// `boolean` and `compound make|release` (#873).
+    #[command(flatten)]
+    Boolean(crate::art_boolean::BooleanAction),
 }
 
 #[derive(Subcommand, Debug)]
@@ -565,6 +568,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             }
         }
         ArtAction::Clip { action } => return crate::art_clip::run(action, events),
+        ArtAction::Boolean(action) => return crate::art_boolean::run(action, events),
         ArtAction::Add {
             package,
             kind:

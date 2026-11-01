@@ -337,7 +337,7 @@ fn a_path_text_follows_its_path_into_and_out_of_groups() {
 }
 
 #[test]
-fn appearance_slots_go_on_the_items_in_a_group_and_a_tagged_one_still_refuses_pdf() {
+fn appearance_slots_go_on_the_items_in_a_group_and_a_tagged_one_prints_in_cmyk() {
     use carto_core::color::ColorValue;
 
     use crate::{SlotKindName, SlotPatch, SlotSpec};
@@ -355,7 +355,8 @@ fn appearance_slots_go_on_the_items_in_a_group_and_a_tagged_one_still_refuses_pd
     );
     assert_eq!(s.revision(), revision);
     // An item in the group takes a CMYK stroke slot; disabled, it draws
-    // nothing and the PDF is written; enabled, the PDF is refused.
+    // nothing and the page blends in RGB; enabled, it is printed in CMYK
+    // (#868).
     let slot = s
         .art_appearance_add(
             &ids[0],
@@ -375,16 +376,14 @@ fn appearance_slots_go_on_the_items_in_a_group_and_a_tagged_one_still_refuses_pd
             format: PageExportFormat::Pdf,
             ..PageExportOptions::default()
         };
-        s.export_page(
-            &page,
-            &dir.path().join("p.pdf"),
-            &options,
-            JobRequest::default(),
-            &mut |_| true,
-        )
-        .map(|_| ())
+        let file = dir.path().join("p.pdf");
+        s.export_page(&page, &file, &options, JobRequest::default(), &mut |_| true)
+            .unwrap();
+        let bytes = std::fs::read(file).unwrap();
+        let needle = b"/CS /DeviceCMYK";
+        bytes.windows(needle.len()).any(|w| w == needle)
     };
-    pdf(&s).unwrap();
+    assert!(!pdf(&s), "nothing drawn is CMYK");
     s.art_appearance_set(
         &ids[0],
         &slot.id.to_string(),
@@ -394,8 +393,5 @@ fn appearance_slots_go_on_the_items_in_a_group_and_a_tagged_one_still_refuses_pd
         },
     )
     .unwrap();
-    match pdf(&s) {
-        Err(SessionError::Validation(p)) => assert_eq!(p[0].path, "/format"),
-        other => panic!("{other:?}"),
-    }
+    assert!(pdf(&s), "the CMYK stroke in the group blends in CMYK");
 }
