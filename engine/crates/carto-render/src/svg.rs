@@ -16,8 +16,9 @@ use std::fmt::Write as _;
 
 use base64::Engine as _;
 use carto_core::display_list::{
-    BlendMode, DisplayList, FillRule, Gradient, GradientKind, GradientUnits, Group, ImageItem,
-    Item, LineCap, LineJoin, Paint, Path, PathCmd, PathItem, Stroke, TextAlign, TextItem,
+    BlendMode, DisplayList, Effect, FillRule, Gradient, GradientKind, GradientUnits, Group,
+    ImageItem, Item, LineCap, LineJoin, Paint, Path, PathCmd, PathItem, Stroke, TextAlign,
+    TextItem,
 };
 use carto_core::style::Color;
 use skia_safe::{EncodedImageFormat, Path as SkPath, PathVerb, Point};
@@ -702,6 +703,11 @@ impl Writer<'_> {
         if let Some(clip) = clip {
             attr(&mut self.body, "clip-path", &format!("url(#{clip})"));
         }
+        // Drop shadows and blurs (#885, `crate::effects`), applied before
+        // the clip and the opacity, as Skia applies them.
+        if let Some(filter) = self.effect_filter(g) {
+            attr(&mut self.body, "filter", &format!("url(#{filter})"));
+        }
         // Kept in the Illustrator profile too: if Illustrator ignores it the
         // attribute costs nothing, and dropping it would turn a multiply
         // hillshade into a normal one wherever Illustrator does read it.
@@ -740,6 +746,83 @@ impl Writer<'_> {
         }
         self.body.push_str("</g>\n");
         Ok(())
+    }
+
+    /// Add the `<filter>` of `g`'s effects (#885) to the defs and return
+    /// its id; `None` for a group without effects or without anything to
+    /// filter. Its region is in the group's user space, the items' bounds
+    /// grown by the effects' reach (`crate::effects::svg_filter_region`);
+    /// each effect filters the one before, starting from `SourceGraphic`.
+    fn effect_filter(&mut self, g: &Group) -> Option<String> {
+        if g.effects.is_empty() {
+            return None;
+        }
+        let [x0, y0, x1, y1] = crate::effects::svg_filter_region(g)?;
+        let id = self.unique_id("effect");
+        let precision = self.style_precision();
+        let n = |v: f32| fmt_num(f64::from(v), precision);
+        let mut f = String::from("<filter");
+        attr(&mut f, "id", &id);
+        attr(&mut f, "filterUnits", "userSpaceOnUse");
+        attr(&mut f, "x", &n(x0.floor()));
+        attr(&mut f, "y", &n(y0.floor()));
+        attr(&mut f, "width", &n((x1 - x0.floor()).ceil()));
+        attr(&mut f, "height", &n((y1 - y0.floor()).ceil()));
+        attr(&mut f, "color-interpolation-filters", "sRGB");
+        f.push_str(">\n");
+        let mut input = "SourceGraphic".to_string();
+        for (i, effect) in g.effects.iter().enumerate() {
+            let result = format!("effect-{}", i + 1);
+            match *effect {
+                Effect::Blur { sigma } => {
+                    f.push_str("<feGaussianBlur");
+                    attr(&mut f, "in", &input);
+                    attr(&mut f, "stdDeviation", &n(sigma.max(0.0)));
+                    attr(&mut f, "result", &result);
+                    f.push_str("/>\n");
+                }
+                Effect::DropShadow {
+                    offset: [dx, dy],
+                    sigma,
+                    color,
+                } => {
+                    let step = |name: &str| format!("{result}-{name}");
+                    f.push_str("<feGaussianBlur");
+                    attr(&mut f, "in", &input);
+                    attr(&mut f, "stdDeviation", &n(sigma.max(0.0)));
+                    attr(&mut f, "result", &step("blur"));
+                    f.push_str("/>\n<feOffset");
+                    attr(&mut f, "in", &step("blur"));
+                    attr(&mut f, "dx", &n(dx));
+                    attr(&mut f, "dy", &n(dy));
+                    attr(&mut f, "result", &step("offset"));
+                    f.push_str("/>\n<feFlood");
+                    paint_attrs(&mut f, "flood-color", Color { a: 255, ..color });
+                    attr(
+                        &mut f,
+                        "flood-opacity",
+                        &fmt_num(f64::from(color.a) / 255.0, 3),
+                    );
+                    attr(&mut f, "result", &step("color"));
+                    f.push_str("/>\n<feComposite");
+                    attr(&mut f, "in", &step("color"));
+                    attr(&mut f, "in2", &step("offset"));
+                    attr(&mut f, "operator", "in");
+                    attr(&mut f, "result", &step("shadow"));
+                    f.push_str("/>\n<feMerge");
+                    attr(&mut f, "result", &result);
+                    f.push_str("><feMergeNode");
+                    attr(&mut f, "in", &step("shadow"));
+                    f.push_str("/><feMergeNode");
+                    attr(&mut f, "in", &input);
+                    f.push_str("/></feMerge>\n");
+                }
+            }
+            input = result;
+        }
+        f.push_str("</filter>\n");
+        self.defs.push_str(&f);
+        Some(id)
     }
 
     /// Add a `<clipPath>` to the defs and return its id.

@@ -41,6 +41,8 @@ mod art;
 mod art_appearance;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Drop shadows and blurs of page artwork (#885).
+mod art_effect;
 mod art_frame;
 // Groups of page artwork (#855).
 mod art_frame_override;
@@ -582,6 +584,7 @@ pub fn manifest() -> &'static [Capability] {
             art_frame_override::ROWS,
             art_clip::ROWS,
             page_furniture::ROWS,
+            art_effect::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

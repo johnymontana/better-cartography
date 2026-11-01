@@ -53,7 +53,78 @@ pub struct Group {
     /// widths, text sizes, gradients and patterns are in the group's space
     /// and scale with it, as in SVG. A transform does not isolate the group.
     pub transform: [f32; 6],
+    /// Image effects (#885) applied, in order, to the group's composite:
+    /// each one to what the one before produced, starting from the group's
+    /// items. Lengths are in the group's own space, after
+    /// [`transform`](Self::transform), as stroke widths are. Effects make
+    /// the group isolated, as an opacity does; its [`clip`](Self::clip)
+    /// then clips their result too. Empty by default, which every backend
+    /// skips. The PDF writer refuses a group with effects until #900.
+    pub effects: Vec<Effect>,
     pub items: Vec<Item>,
+}
+
+/// An image effect of a [`Group`] (#885). A Gaussian's `sigma` is its
+/// standard deviation, in the group's own space; a backend maps it to
+/// device pixels through its transform, so the effect keeps its physical
+/// size at every resolution.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Effect {
+    /// The composite's alpha, blurred by `sigma`, moved by `offset` and
+    /// filled with `color` (whose alpha is the shadow's opacity), drawn
+    /// under the composite.
+    DropShadow {
+        offset: [f32; 2],
+        sigma: f32,
+        color: Color,
+    },
+    /// The composite blurred by `sigma`, colour and alpha alike.
+    Blur { sigma: f32 },
+}
+
+/// How far a Gaussian of standard deviation `sigma` reaches, in units of
+/// `sigma`: 3σ, past which less than 0.14 % of an edge is left, less than
+/// half of one 8-bit level.
+pub const EFFECT_REACH_SIGMAS: f32 = 3.0;
+
+impl Effect {
+    /// Box `b` (`[min_x, min_y, max_x, max_y]`) grown by what the effect
+    /// draws outside it: a blur's reach on every side, a shadow's moved
+    /// and blurred copy of the box joined with the box.
+    pub fn bounds(&self, b: [f32; 4]) -> [f32; 4] {
+        match *self {
+            Effect::Blur { sigma } => {
+                let r = sigma.max(0.0) * EFFECT_REACH_SIGMAS;
+                [b[0] - r, b[1] - r, b[2] + r, b[3] + r]
+            }
+            Effect::DropShadow {
+                offset: [dx, dy],
+                sigma,
+                ..
+            } => {
+                let r = sigma.max(0.0) * EFFECT_REACH_SIGMAS;
+                [
+                    b[0].min(b[0] + dx - r),
+                    b[1].min(b[1] + dy - r),
+                    b[2].max(b[2] + dx + r),
+                    b[3].max(b[3] + dy + r),
+                ]
+            }
+        }
+    }
+}
+
+/// Box `b` grown by every effect of `effects` in turn ([`Effect::bounds`]):
+/// what a group with those effects can draw, given its items' bounds.
+pub fn effects_bounds(effects: &[Effect], b: [f32; 4]) -> [f32; 4] {
+    effects.iter().fold(b, |b, e| e.bounds(b))
+}
+
+/// How far `effects` draw past their group's items on each side,
+/// `[left, top, right, bottom]`, each 0 or more.
+pub fn effects_outset(effects: &[Effect]) -> [f32; 4] {
+    let [x0, y0, x1, y1] = effects_bounds(effects, [0.0; 4]);
+    [-x0, -y0, x1, y1].map(|v| v.max(0.0))
 }
 
 /// The identity of [`Group::transform`].
@@ -68,6 +139,7 @@ impl Default for Group {
             blend: BlendMode::Normal,
             clip: None,
             transform: IDENTITY_TRANSFORM,
+            effects: Vec::new(),
             items: Vec::new(),
         }
     }
@@ -759,6 +831,27 @@ pub struct ImageItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effects_grow_bounds_by_their_reach_and_offset() {
+        let shadow = Effect::DropShadow {
+            offset: [6.0, -2.0],
+            sigma: 2.0,
+            color: Color::BLACK,
+        };
+        // 3σ = 6 on every side of the moved copy, joined with the box.
+        assert_eq!(
+            shadow.bounds([0.0, 0.0, 10.0, 10.0]),
+            [0.0, -8.0, 22.0, 14.0]
+        );
+        assert_eq!(effects_outset(&[shadow]), [0.0, 8.0, 12.0, 4.0]);
+        let blur = Effect::Blur { sigma: 1.0 };
+        assert_eq!(effects_outset(&[blur]), [3.0; 4]);
+        // In order: the shadow of the blurred box reaches further.
+        assert_eq!(effects_outset(&[blur, shadow]), [3.0, 11.0, 15.0, 7.0]);
+        assert_eq!(effects_outset(&[]), [0.0; 4]);
+        assert!(Group::default().effects.is_empty());
+    }
 
     #[test]
     fn circle_bounds() {

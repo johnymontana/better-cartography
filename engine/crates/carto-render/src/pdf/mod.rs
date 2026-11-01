@@ -158,12 +158,28 @@ pub enum PdfError {
     Page([f64; 2]),
     #[error("a PDF needs at least one page")]
     NoPages,
+    /// A group with a drop shadow or a blur (#885): the PDF mapping is #900.
+    #[error("drop shadows and blurs in PDF arrive with #900")]
+    Effects,
 }
 
-/// Whether [`write_pdf_document`] can write `dl`: the first font its text
-/// is set in that cannot be embedded ([`FontRefusal`]). Shapes the text, as
+/// Whether `g` or a group under it carries effects (#885).
+fn has_effects(g: &Group) -> bool {
+    !g.effects.is_empty()
+        || g.items.iter().any(|item| match item {
+            Item::Group(child) => has_effects(child),
+            _ => false,
+        })
+}
+
+/// Whether [`write_pdf_document`] can write `dl`: not when a group has
+/// effects ([`PdfError::Effects`], #885), then the first font its text is
+/// set in that cannot be embedded ([`FontRefusal`]). Shapes the text, as
 /// writing does; the page size is not checked.
 pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
+    if has_effects(&dl.root) {
+        return Err(PdfError::Effects);
+    }
     match text::font_refusal(&dl.root) {
         Some(refusal) => Err(PdfError::Font(refusal)),
         None => Ok(()),

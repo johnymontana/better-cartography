@@ -27,12 +27,17 @@
 //! colour always was, or a CMYK or spot object. A paint applied from a
 //! global swatch also carries `"swatch": "<id>"`; the value is still in the
 //! paint, so a reader that ignores swatches draws the same colour.
+//!
+//! After the slots come the node's effects (#885, [`super::effects`]): a
+//! drop shadow or a blur of everything the slots draw. An appearance with
+//! effects is written `{"slots": […], "effects": […]}`; without, as above.
 
 use std::collections::HashSet;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
+use super::effects::{self, Effect, MAX_EFFECTS};
 use super::{ArtError, ArtField, MAX_ART_EXTENT_PT, SlotId};
 use crate::color::{ColorError, ColorValue, PaintRef, Swatch, SwatchId};
 use crate::display_list::{self as dl, BlendMode, Group, Item, LineCap, LineJoin};
@@ -393,10 +398,12 @@ impl AppearanceSlot {
     }
 }
 
-/// A node's fill and stroke slots, bottom first; none draws nothing.
+/// A node's fill and stroke slots, bottom first; none draws nothing. Then
+/// its effects (#885), applied in order to what the slots draw.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Appearance {
     slots: Vec<AppearanceSlot>,
+    pub(super) effects: Vec<Effect>,
 }
 
 impl Appearance {
@@ -410,9 +417,18 @@ impl Appearance {
         Appearance::none().with_fill(Some(paint))
     }
 
-    /// `slots`, bottom first, as given (not checked).
+    /// `slots`, bottom first, as given (not checked), without effects.
     pub fn from_slots(slots: Vec<AppearanceSlot>) -> Appearance {
-        Appearance { slots }
+        Appearance {
+            slots,
+            effects: Vec::new(),
+        }
+    }
+
+    /// This appearance with `slots` instead of its own (not checked),
+    /// keeping its effects (#885).
+    pub fn with_slots(self, slots: Vec<AppearanceSlot>) -> Appearance {
+        Appearance { slots, ..self }
     }
 
     /// The first fill slot painted with `fill`, or removed when `None`. A
@@ -617,8 +633,15 @@ impl Appearance {
     /// ([`AppearanceSlot::validate`]). A slot's error carries its index,
     /// except in the `{"fill", "stroke"}` form, whose errors are at
     /// [`ArtField::Fill`], [`ArtField::Stroke`] and
-    /// [`ArtField::StrokeWidthPt`] as they were before #866.
+    /// [`ArtField::StrokeWidthPt`] as they were before #866. Then at most
+    /// [`MAX_EFFECTS`] effects with unique ids, each valid
+    /// ([`Effect::validate`]); an effect's error carries its index (#885).
     pub fn validate(&self) -> Result<(), ArtError> {
+        self.validate_slots()?;
+        effects::validate(&self.effects)
+    }
+
+    fn validate_slots(&self) -> Result<(), ArtError> {
         if self.slots.len() > MAX_APPEARANCE_SLOTS {
             return Err(ArtError::new(
                 ArtField::Slots,
@@ -687,8 +710,9 @@ impl Appearance {
 }
 
 /// Exactly as it reads: `{"fill", "stroke"}` for the stacks it can hold
-/// ([`Appearance::legacy`]), byte for byte as before #866, and
-/// `{"slots": […]}` otherwise.
+/// ([`Appearance::legacy`]) without effects, byte for byte as before #866,
+/// and `{"slots": […]}` otherwise, with `"effects": […]` after the slots
+/// when there are any (#885).
 impl Serialize for Appearance {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
@@ -699,10 +723,18 @@ impl Serialize for Appearance {
         #[derive(Serialize)]
         struct Slots<'a> {
             slots: &'a [AppearanceSlot],
+            #[serde(skip_serializing_if = "<[Effect]>::is_empty")]
+            effects: &'a [Effect],
         }
         match self.legacy() {
-            Some((fill, stroke)) => Legacy { fill, stroke }.serialize(serializer),
-            None => Slots { slots: &self.slots }.serialize(serializer),
+            Some((fill, stroke)) if self.effects.is_empty() => {
+                Legacy { fill, stroke }.serialize(serializer)
+            }
+            _ => Slots {
+                slots: &self.slots,
+                effects: &self.effects,
+            }
+            .serialize(serializer),
         }
     }
 }
@@ -717,7 +749,8 @@ where
 }
 
 /// Either form: `{"fill", "stroke"}` (each optional, `null` for none), its
-/// slots given the legacy ids, or `{"slots": […]}`; not both.
+/// slots given the legacy ids, or `{"slots": […]}`; not both. Either may
+/// carry `"effects": […]` (#885).
 impl<'de> Deserialize<'de> for Appearance {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -729,17 +762,22 @@ impl<'de> Deserialize<'de> for Appearance {
             stroke: Option<Option<Stroke>>,
             #[serde(default)]
             slots: Option<Vec<AppearanceSlot>>,
+            #[serde(default)]
+            effects: Vec<Effect>,
         }
         let wire = Wire::deserialize(deserializer)?;
-        match wire.slots {
-            Some(_) if wire.fill.is_some() || wire.stroke.is_some() => Err(
-                serde::de::Error::custom("an appearance gives slots, or fill and stroke, not both"),
-            ),
-            Some(slots) => Ok(Appearance::from_slots(slots)),
-            None => Ok(Appearance::none()
+        let appearance = match wire.slots {
+            Some(_) if wire.fill.is_some() || wire.stroke.is_some() => {
+                return Err(serde::de::Error::custom(
+                    "an appearance gives slots, or fill and stroke, not both",
+                ));
+            }
+            Some(slots) => Appearance::from_slots(slots),
+            None => Appearance::none()
                 .with_fill(wire.fill.flatten())
-                .with_stroke(wire.stroke.flatten())),
-        }
+                .with_stroke(wire.stroke.flatten()),
+        };
+        Ok(appearance.with_effects(wire.effects))
     }
 }
 
@@ -752,14 +790,22 @@ impl schemars::JsonSchema for Appearance {
         let paint = generator.subschema_for::<Paint>();
         let stroke = generator.subschema_for::<Stroke>();
         let slot = generator.subschema_for::<AppearanceSlot>();
+        let effect = generator.subschema_for::<Effect>();
+        let effects = schemars::json_schema!({
+            "type": "array",
+            "items": effect,
+            "maxItems": MAX_EFFECTS,
+            "default": [],
+        });
         schemars::json_schema!({
-            "description": "How a node is painted: at most one fill under at most one stroke as {fill, stroke} (each optional, null for none), or any stack of fill and stroke slots as {slots: [...]}, bottom first (#866).",
+            "description": "How a node is painted: at most one fill under at most one stroke as {fill, stroke} (each optional, null for none), or any stack of fill and stroke slots as {slots: [...]}, bottom first (#866); either with its effects, applied in order, as effects: [...] (#885).",
             "anyOf": [
                 {
                     "type": "object",
                     "properties": {
                         "fill": {"anyOf": [paint, {"type": "null"}], "default": null},
                         "stroke": {"anyOf": [stroke, {"type": "null"}], "default": null},
+                        "effects": effects.clone(),
                     },
                     "additionalProperties": false,
                 },
@@ -771,6 +817,7 @@ impl schemars::JsonSchema for Appearance {
                             "items": slot,
                             "maxItems": MAX_APPEARANCE_SLOTS,
                         },
+                        "effects": effects,
                     },
                     "required": ["slots"],
                     "additionalProperties": false,

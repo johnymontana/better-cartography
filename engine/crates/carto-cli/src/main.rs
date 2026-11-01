@@ -24,6 +24,8 @@ mod art_transform;
 mod art_group;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Drop shadows and blurs of page artwork (#885).
+mod art_effect;
 mod capability;
 mod catalog;
 mod catalog_3dep;

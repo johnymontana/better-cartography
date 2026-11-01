@@ -222,6 +222,11 @@ pub(crate) enum ArtAction {
         #[command(subcommand)]
         action: crate::art_clip::ClipAction,
     },
+    /// A node's drop shadows and blurs (#885).
+    Effect {
+        #[command(subcommand)]
+        action: crate::art_effect::EffectAction,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -531,6 +536,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             }
         }
         ArtAction::Clip { action } => return crate::art_clip::run(action, events),
+        ArtAction::Effect { action } => return crate::art_effect::run(action, events),
         ArtAction::Add {
             package,
             kind:

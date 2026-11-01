@@ -132,6 +132,18 @@
     },
     "linked_art": {
       "$ref": "#/$defs/LinkedArt"
+    },
+    "effect": {
+      "$ref": "#/$defs/Effect"
+    },
+    "effect_record": {
+      "$ref": "#/$defs/EffectRecord"
+    },
+    "effect_spec": {
+      "$ref": "#/$defs/EffectSpec"
+    },
+    "effect_patch": {
+      "$ref": "#/$defs/EffectPatch"
     }
   },
   "required": [
@@ -177,7 +189,11 @@
     "scale_bar_spec",
     "scale_bar_patch",
     "scale_bar_record",
-    "linked_art"
+    "linked_art",
+    "effect",
+    "effect_record",
+    "effect_spec",
+    "effect_patch"
   ],
   "$defs": {
     "PageSpec": {
@@ -1380,7 +1396,7 @@
       ]
     },
     "Appearance": {
-      "description": "How a node is painted: at most one fill under at most one stroke as {fill, stroke} (each optional, null for none), or any stack of fill and stroke slots as {slots: [...]}, bottom first (#866).",
+      "description": "How a node is painted: at most one fill under at most one stroke as {fill, stroke} (each optional, null for none), or any stack of fill and stroke slots as {slots: [...]}, bottom first (#866); either with its effects, applied in order, as effects: [...] (#885).",
       "anyOf": [
         {
           "type": "object",
@@ -1406,6 +1422,14 @@
                 }
               ],
               "default": null
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "maxItems": 16,
+              "default": []
             }
           },
           "additionalProperties": false
@@ -1419,6 +1443,14 @@
                 "$ref": "#/$defs/AppearanceSlot"
               },
               "maxItems": 64
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "maxItems": 16,
+              "default": []
             }
           },
           "required": [
@@ -1818,6 +1850,101 @@
         "lighten",
         "soft_light",
         "hard_light"
+      ]
+    },
+    "Effect": {
+      "description": "One effect of an appearance: its stable id, whether it draws, and what\nit does. Build it with [`Effect::new`].",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable within its appearance.",
+          "$ref": "#/$defs/EffectId"
+        },
+        "enabled": {
+          "description": "A disabled effect is kept but draws nothing; enabled when absent.",
+          "type": "boolean",
+          "default": true
+        },
+        "kind": {
+          "$ref": "#/$defs/EffectKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ]
+    },
+    "EffectId": {
+      "description": "An effect's stable identity, unique within its appearance (#885).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "EffectKind": {
+      "description": "What an effect does.",
+      "oneOf": [
+        {
+          "description": "A shadow of the drawing's shape, moved by `dx_pt`, `dy_pt` (y down)\nand softened by `blur_pt` (σ = `blur_pt` / 2), painted `color` at\n`opacity` under the drawing.",
+          "type": "object",
+          "properties": {
+            "dx_pt": {
+              "description": "−[`MAX_EFFECT_EXTENT_PT`] to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "dy_pt": {
+              "description": "−[`MAX_EFFECT_EXTENT_PT`] to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "blur_pt": {
+              "description": "0 (a hard shadow) to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "description": "0 to 1; 1 when absent.",
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "type": {
+              "type": "string",
+              "const": "drop_shadow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "dx_pt",
+            "dy_pt",
+            "blur_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "The drawing softened by a Gaussian blur, σ = `radius_pt` / 2.",
+          "type": "object",
+          "properties": {
+            "radius_pt": {
+              "description": "0 (no blur) to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "blur"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "radius_pt"
+          ]
+        }
       ]
     },
     "ArtKind": {
@@ -2521,7 +2648,7 @@
           "minimum": 0
         },
         "bounds_pt": {
-          "description": "`[min_x, min_y, max_x, max_y]` in page points from the trim box's\ntop-left corner, y down, of every drawn path's control points\nthrough its node's transform (exact for straight segments, the\ncontrol hull for curves; stroke widths left out). `None` when\nnothing is drawn.",
+          "description": "`[min_x, min_y, max_x, max_y]` in page points from the trim box's\ntop-left corner, y down, of every drawn path's control points\nthrough its node's transform (exact for straight segments, the\ncontrol hull for curves; stroke widths left out), grown by the reach\nof a node's drop shadows and blurs (#885). `None` when\nnothing is drawn.",
           "type": [
             "array",
             "null"
@@ -3955,7 +4082,7 @@
           "$ref": "#/$defs/ColorLocation"
         },
         "what": {
-          "description": "`swatch`, `fill` or `stroke`.",
+          "description": "`swatch`, `fill`, `stroke` or `drop_shadow` (#885).",
           "type": "string"
         },
         "name": {
@@ -3980,7 +4107,7 @@
       ]
     },
     "ColorLocation": {
-      "description": "Where a colour value of the document is: a swatch's value, or the paint\nof one appearance slot (a fill or a stroke, #866) of an artwork node,\ninside a group or not (#855).",
+      "description": "Where a colour value of the document is: a swatch's value, the paint\nof one appearance slot (a fill or a stroke, #866) of an artwork node,\ninside a group or not (#855), or the colour of one of a node's effects\n(a drop shadow's, #885).",
       "oneOf": [
         {
           "type": "object",
@@ -4019,6 +4146,27 @@
             "art",
             "slot"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "art": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "effect": {
+              "$ref": "#/$defs/EffectId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "effect"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "art",
+            "effect"
+          ]
         }
       ]
     },
@@ -4030,7 +4178,7 @@
           "$ref": "#/$defs/ColorLocation"
         },
         "what": {
-          "description": "`swatch`, `fill` or `stroke`.",
+          "description": "`swatch`, `fill`, `stroke` or `drop_shadow` (#885).",
           "type": "string"
         },
         "name": {
@@ -4399,6 +4547,194 @@
           "additionalProperties": false
         }
       ]
+    },
+    "EffectRecord": {
+      "description": "A node's effects as `art.effect.get` reports them: whose they are and\nthe effects, in the order they apply, with how far they reach past the\nnode's drawing.",
+      "type": "object",
+      "properties": {
+        "art_id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          }
+        },
+        "outset_pt": {
+          "description": "`[left, top, right, bottom]` in points: how far the enabled effects\ndraw past the node's drawing (about 3σ of each blur plus a shadow's\noffset).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "art_id",
+        "name",
+        "effects",
+        "outset_pt"
+      ]
+    },
+    "EffectSpec": {
+      "description": "A new effect: its kind, a drop shadow's offset, blur, colour and\nopacity or a blur's radius, and optionally whether it is enabled and\nits position among the effects. A field of the other kind is refused.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/EffectKindName"
+        },
+        "dx_pt": {
+          "description": "A drop shadow's offset to the right, in points; 2 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "dy_pt": {
+          "description": "A drop shadow's offset down, in points; 2 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "blur_pt": {
+          "description": "A drop shadow's softness in points (σ = blur_pt / 2); 4 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "color": {
+          "description": "A drop shadow's colour (a hex, or a CMYK or spot object); black\nwhen absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "opacity": {
+          "description": "A drop shadow's opacity, 0 to 1; 0.5 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "radius_pt": {
+          "description": "A blur's radius in points (σ = radius_pt / 2); 4 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "enabled": {
+          "description": "True when absent.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the effects, in the order they apply,\nclamped to the end; last when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "EffectKindName": {
+      "description": "What a new effect does.",
+      "type": "string",
+      "enum": [
+        "drop_shadow",
+        "blur"
+      ]
+    },
+    "EffectPatch": {
+      "description": "A change to one effect; absent fields are left as they are. A field of\nthe other kind is refused.",
+      "type": "object",
+      "properties": {
+        "dx_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "dy_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "blur_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "radius_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

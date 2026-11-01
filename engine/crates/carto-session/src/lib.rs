@@ -11878,6 +11878,7 @@ pub use art::{
     PageSpec, PageSummary, PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout,
     TextLine, TextPatch, TextRecord, TextSpec,
 };
+pub use art::{EffectKindName, EffectPatch, EffectRecord, EffectSpec};
 pub use art::{LayoutFrame, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 pub use carto_core::art::TextFrame;

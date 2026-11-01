@@ -2287,6 +2287,323 @@
       }
     },
     {
+      "id": "art.effect.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Add a drop shadow or a Gaussian blur to an artwork node as one undo step, after its other effects unless index puts it earlier. Lengths are points on the page, so the effect keeps its physical size at every DPI; the softness σ is half of blur_pt or radius_pt. PNG, the canvas and SVG draw it; PDF refuses it until #900. Returns the new effect with its id.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The artwork node's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "kind",
+          "type": "enum",
+          "values": [
+            "drop_shadow",
+            "blur"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "A drop shadow under the node's drawing, or a blur of it."
+        },
+        {
+          "name": "dx_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "A drop shadow's offset to the right, -144 to 144; 2 pt when omitted. Not for a blur."
+        },
+        {
+          "name": "dy_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "A drop shadow's offset down, -144 to 144; 2 pt when omitted. Not for a blur."
+        },
+        {
+          "name": "blur_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "A drop shadow's softness, 0 (hard) to 144: its edge fades over this width (σ = blur_pt / 2); 4 pt when omitted. Not for a blur."
+        },
+        {
+          "name": "color",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ColorValue",
+          "unit": "none",
+          "required": false,
+          "doc": "A drop shadow's colour: a #rrggbb(aa) hex, or a CMYK or spot colour object; black when omitted. Not for a blur."
+        },
+        {
+          "name": "opacity",
+          "type": "number",
+          "unit": "fraction",
+          "required": false,
+          "doc": "A drop shadow's opacity, 0 to 1; 0.5 when omitted. Not for a blur."
+        },
+        {
+          "name": "radius_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "A blur's softness, 0 to 144: an edge fades over this width (σ = radius_pt / 2); 4 pt when omitted. Not for a drop shadow."
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "A disabled effect is kept but draws nothing in any output; true when omitted."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based position among the effects, in the order they apply; last when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/Effect"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#885",
+      "tests": [
+        "art_effect_adapters_match_session_and_one_history_step",
+        "art_effect_rows_report_missing_targets_locks_and_bad_values"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_effect_add"
+        ],
+        "ffi": [
+          "Engine.art_effect_add"
+        ],
+        "cli": [
+          "art effect add shadow",
+          "art effect add blur"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.effect.get",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "One artwork node's effects, in the order they apply: each drop shadow (dx_pt, dy_pt, blur_pt, color, opacity) or Gaussian blur (radius_pt) with its id and whether it is enabled, and outset_pt, how far the enabled ones draw past the node.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The artwork node's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/EffectRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#885",
+      "tests": [
+        "art_effect_get_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_effect_get"
+        ],
+        "ffi": [
+          "Engine.art_effect_get"
+        ],
+        "cli": [
+          "art effect get"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.effect.remove",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Remove one effect from an artwork node as one undo step.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The artwork node's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "effect_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The effect's id (a UUID), as art.effect.get reports it."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#885",
+      "tests": [
+        "art_effect_adapters_match_session_and_one_history_step",
+        "art_effect_rows_report_missing_targets_locks_and_bad_values"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_effect_remove"
+        ],
+        "ffi": [
+          "Engine.art_effect_remove"
+        ],
+        "cli": [
+          "art effect remove"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.effect.set",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Edit one effect of an artwork node as one undo step: a drop shadow's offset, blur, colour and opacity, a blur's radius, or whether it is enabled. Unchanged when nothing changes.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The artwork node's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "effect_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The effect's id (a UUID), as art.effect.get reports it."
+        },
+        {
+          "name": "dx_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "A drop shadow's offset to the right, -144 to 144."
+        },
+        {
+          "name": "dy_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "A drop shadow's offset down, -144 to 144."
+        },
+        {
+          "name": "blur_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "A drop shadow's softness, 0 to 144."
+        },
+        {
+          "name": "color",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ColorValue",
+          "unit": "none",
+          "required": false,
+          "doc": "A drop shadow's colour."
+        },
+        {
+          "name": "opacity",
+          "type": "number",
+          "unit": "fraction",
+          "required": false,
+          "doc": "A drop shadow's opacity, 0 to 1."
+        },
+        {
+          "name": "radius_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "A blur's softness, 0 to 144."
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Whether the effect draws."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#885",
+      "tests": [
+        "art_effect_adapters_match_session_and_one_history_step",
+        "art_effect_rows_report_missing_targets_locks_and_bad_values"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_effect_set"
+        ],
+        "ffi": [
+          "Engine.art_effect_set"
+        ],
+        "cli": [
+          "art effect set"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.frame.add",
       "version": 1,
       "domain": "art",

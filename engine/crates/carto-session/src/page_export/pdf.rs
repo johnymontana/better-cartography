@@ -16,9 +16,10 @@ use crate::{ExportProgress, SessionError, ValidationProblem};
 /// Refuse a page the PDF writer cannot write, before any job or file: a
 /// validation problem at `/format`, code `font_not_embeddable` naming a
 /// font whose licence forbids embedding (outlining arrives with #862) or
-/// whose glyphs are colour images, such as emoji (#857). Gradients and
-/// patterns are written since #875. Shapes the page's text to find its
-/// fonts.
+/// whose glyphs are colour images, such as emoji (#857), or code
+/// `unsupported` for a drop shadow or blur (#885; the PDF mapping is #900).
+/// Gradients and patterns are written since #875. Shapes the page's text to
+/// find its fonts.
 pub(super) fn refuse_unsupported(dl: &DisplayList) -> Result<(), SessionError> {
     let (code, message) = match check(dl) {
         Ok(()) => return Ok(()),
