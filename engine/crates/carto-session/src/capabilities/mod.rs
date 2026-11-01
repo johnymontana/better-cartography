@@ -584,6 +584,7 @@ pub fn manifest() -> &'static [Capability] {
             art_clip::ROWS,
             art_image::ROWS,
             page_furniture::ROWS,
+            page_furniture::NORTH_ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

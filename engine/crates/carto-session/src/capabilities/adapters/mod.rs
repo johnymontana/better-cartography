@@ -69,6 +69,8 @@ mod page_export;
 mod page_furniture;
 #[cfg(test)]
 mod page_furniture_tests;
+#[cfg(test)]
+mod page_north_arrow_tests;
 mod policy;
 mod proposal;
 mod recipe;

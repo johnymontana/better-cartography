@@ -6,6 +6,11 @@
 //! centre, CRS or size changes the bar. Positions and lengths are page
 //! points, y down. Removing a frame a bar is linked to is `art.tree.remove`'s
 //! `linked` choice.
+//!
+//! A north arrow (#865) points to true or grid north of a map frame on its
+//! page, taken at the frame's centre or a geo-anchored point: the meridian
+//! convergence there is measured from a small geodesic step north whenever
+//! it is drawn or read, never stored. Magnetic north is not offered.
 
 use super::prelude::*;
 
@@ -223,6 +228,216 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &["Session.set_scale_bar"],
             ffi: &["Engine.page_scale_bar_set"],
+            cli: &["art set"],
+            native: &[],
+        },
+    },
+];
+
+const NORTH_MODE: Parameter = opt(
+    "mode",
+    ValueType::Enum {
+        values: &["true", "grid"],
+    },
+    Unit::None,
+    "true (the meridian through the reference) or grid (the frame CRS's y axis); true when a new arrow omits it. Magnetic north is not offered.",
+);
+
+const NORTH_REFERENCE: Parameter = opt(
+    "reference",
+    ValueType::Json {
+        schema: "art.schema.json#/$defs/NorthReferenceSpec",
+    },
+    Unit::None,
+    "Where north is taken: \"frame_centre\" (the frame's resolved centre, when a new arrow omits it) or {\"point\": {\"x\", \"y\", \"crs\"?}}, a place in crs (\"EPSG:4326\", …; the frame's CRS when omitted), kept in that CRS and reprojected to the frame's whenever it is read.",
+);
+
+const ARROW_STYLE: Parameter = opt(
+    "style",
+    ValueType::Enum {
+        values: &["arrow", "split"],
+    },
+    Unit::None,
+    "arrow (a needle in the ink) or split (half in the ink, half white, outlined); arrow when a new arrow omits it.",
+);
+
+const ARROW_SIZE: Parameter = opt(
+    "size_pt",
+    ValueType::Number,
+    Unit::Points,
+    "The side of the square the arrow turns in, more than 0 and at most 57600, and at least twice the label size; 15 mm (42.52 pt) when a new arrow omits it.",
+);
+
+const NORTH_TESTS: &[&str] = &[
+    "page_north_arrow_adapters_match_session_and_one_history_step",
+    "page_north_arrow_rows_refuse_bad_links_and_values_without_a_change",
+    "an_arrow_reports_the_frames_convergence_at_its_reference",
+    "true_to_grid_changes_only_the_arrow_and_undo_restores_it",
+    "a_utm_frame_converges_by_e12_east_of_its_central_meridian",
+    "a_geographic_frame_has_no_convergence",
+    "a_north_arrow_is_added_read_and_switched_to_grid_from_the_cli",
+];
+
+pub(super) const NORTH_ROWS: &[Capability] = &[
+    Capability {
+        id: "page.north_arrow.add",
+        version: 1,
+        domain: Domain::Page,
+        kind: Kind::Action,
+        summary: "Put a north arrow on a page, linked to a map frame on the same page, as one undo step, and return what it measures. It points to true or grid north of the frame at its reference (the frame's centre or a geo-anchored point): the meridian convergence γ there is the angle from the grid's y axis to a small geodesic step due north, positive when grid north is east of true north, 0 in a geographic CRS. Grid north on the page is the frame's rotation plus its view's, true north is grid north − γ, and the arrow is drawn turned by the north it shows less its own rotation, with an \"N\" over its tip, in its fill. Its direction is derived from the frame whenever it is drawn, never stored. A frame that is not a map frame on the page is refused at frame; a reference off the globe or at a pole is a warning and draws nothing.",
+        arguments: &[
+            arg(
+                "page_id",
+                ValueType::String,
+                Unit::None,
+                "The page's id (a UUID), as page.tree.list reports it.",
+            ),
+            arg(
+                "frame",
+                ValueType::String,
+                Unit::None,
+                "The id of the map frame it points for, on the same page, as art.tree.list reports it.",
+            ),
+            arg(
+                "at_pt",
+                ValueType::Array {
+                    of: &ValueType::Number,
+                },
+                Unit::Points,
+                "[x, y] of the top-left corner of the square the arrow turns in, from the trim box's top-left, y down.",
+            ),
+            NORTH_MODE,
+            NORTH_REFERENCE,
+            ARROW_STYLE,
+            ARROW_SIZE,
+            opt(
+                "font",
+                ValueType::Json {
+                    schema: "art.schema.json#/$defs/FontSpec",
+                },
+                Unit::None,
+                "The \"N\"'s {family, size_pt, weight?, italic?}; Helvetica 10 pt when omitted, at most half the size. A family that is not installed is kept and reported when the page is exported.",
+            ),
+            opt(
+                "name",
+                ValueType::String,
+                Unit::None,
+                "The node's name; \"North arrow <n>\" when omitted.",
+            ),
+            opt(
+                "fill",
+                ValueType::Color,
+                Unit::None,
+                "The ink of the arrow and its \"N\"; black when omitted. A north arrow takes no stroke.",
+            ),
+            opt(
+                "index",
+                ValueType::Integer,
+                Unit::None,
+                "Zero-based position among the page's items, bottom first; on top when omitted.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "art.schema.json#/$defs/NorthArrowRecord",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: true,
+        owner: "#865",
+        tests: NORTH_TESTS,
+        bindings: Bindings {
+            session: &["Session.add_north_arrow"],
+            ffi: &["Engine.page_north_arrow_add"],
+            cli: &["art add north-arrow"],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "page.north_arrow.get",
+        version: 1,
+        domain: Domain::Page,
+        kind: Kind::Inspect,
+        summary: "One north arrow: its record (frame, mode, reference, style, size, font, transform, fill, page and index, page bounds) and what it measures on its frame now: the mode, the frame CRS, the reference in it and in longitude and latitude, the convergence γ in degrees (positive when grid north is east of true north), and grid north, true north and the angle it is drawn at, in degrees clockwise from page up. Without a measurement (its frame is gone, or its reference has no place on the globe or is at a pole) warning says why and the measured fields are absent.",
+        arguments: &[arg(
+            "art_id",
+            ValueType::String,
+            Unit::None,
+            "The north arrow's id (a UUID), as art.tree.list reports it.",
+        )],
+        result: ValueType::Json {
+            schema: "art.schema.json#/$defs/NorthArrowRecord",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#865",
+        tests: NORTH_TESTS,
+        bindings: Bindings {
+            session: &["Session.north_arrow_get"],
+            ffi: &["Engine.page_north_arrow_get"],
+            cli: &["art get"],
+            native: &[],
+        },
+    },
+    Capability {
+        id: "page.north_arrow.set",
+        version: 1,
+        domain: Domain::Page,
+        kind: Kind::Action,
+        summary: "Change a north arrow's frame, mode, reference, style, size or label font as one undo step; its position, name and ink are art.node.set's. A north arrow may be moved and turned but not scaled (art.transform.apply refuses a scale): its size_pt resizes it, and turning it never changes where it points. A frame that is not a map frame on its page, or a value out of range, is refused with nothing changed. Unchanged when nothing changes; refused while the node is locked and for a node that is not a north arrow.",
+        arguments: &[
+            arg(
+                "art_id",
+                ValueType::String,
+                Unit::None,
+                "The north arrow's id (a UUID), as art.tree.list reports it.",
+            ),
+            opt(
+                "frame",
+                ValueType::String,
+                Unit::None,
+                "Another map frame on the arrow's page to point for.",
+            ),
+            Parameter {
+                doc: "true or grid. Magnetic north is not offered.",
+                ..NORTH_MODE
+            },
+            Parameter {
+                doc: "\"frame_centre\" or {\"point\": {\"x\", \"y\", \"crs\"?}} (the frame's CRS when crs is omitted).",
+                ..NORTH_REFERENCE
+            },
+            Parameter {
+                doc: "arrow or split.",
+                ..ARROW_STYLE
+            },
+            Parameter {
+                doc: "The side of the square the arrow turns in, more than 0 and at most 57600, and at least twice the label size.",
+                ..ARROW_SIZE
+            },
+            opt(
+                "font",
+                ValueType::Json {
+                    schema: "art.schema.json#/$defs/FontPatch",
+                },
+                Unit::None,
+                "{family?, size_pt?, weight?, italic?}: the fields given replace the \"N\"'s font's own.",
+            ),
+        ],
+        result: ValueType::Boolean,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Unlocked],
+        cancellable: false,
+        undoable: true,
+        owner: "#865",
+        tests: NORTH_TESTS,
+        bindings: Bindings {
+            session: &["Session.set_north_arrow"],
+            ffi: &["Engine.page_north_arrow_set"],
             cli: &["art set"],
             native: &[],
         },
