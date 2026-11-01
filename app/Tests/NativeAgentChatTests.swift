@@ -17,10 +17,11 @@ struct NativeAgentChatTests {
         return url
     }
     // The deadline is an upper bound, not a budget: the loop returns as soon as the check
-    // passes. Ten seconds was the slowest test's own unloaded time, so it timed out
-    // whenever the Mac was busy (CI runners and implementers share it).
+    // passes. At ten seconds one wait in the slowest test came close to the bound even on an
+    // idle Mac and timed out whenever the CI runners and implementers shared it. It stays
+    // under the suite's one-minute limit so a real failure still prints the model state.
     private func eventually(model: AgentChatModel? = nil, _ check: @MainActor () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(60)
+        let deadline = ContinuousClock.now + .seconds(40)
         while !check(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         let rows = model?.rows.map { "\($0.kind): \($0.text.prefix(160))" }.joined(separator: " | ") ?? "no model"
         #expect(check(), "stage=\(String(describing: model?.stage)), activity=\(model?.activity ?? "none"), busy=\(String(describing: model?.busy)), stopping=\(String(describing: model?.stopping)), history=\(String(describing: model?.loadingHistory)), error=\(model?.unavailable ?? "none"), rows=\(rows)")
