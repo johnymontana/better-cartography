@@ -1,6 +1,6 @@
-//! `carto art add rect|path|text|frame|image|scale-bar`, `list`, `get`,
-//! `set`, `crop` and `remove` (#837, #842, #845, #844, #874, #853; frames
-//! in `crate::art_frame`, images in `crate::art_image`): artwork on a
+//! `carto art add rect|path|text|frame|image|scale-bar|north-arrow`, `list`,
+//! `get`, `set`, `crop` and `remove` (#837, #842, #845, #844, #874, #853,
+//! #865; frames in `crate::art_frame`, images in `crate::art_image`): artwork on a
 //! package's pages, through `Session::add_rect`, `add_path`, `add_text`,
 //! `art_list`, `art_get`, `path_get`, `text_get`, `set_art`,
 //! `set_path_nodes`, `set_text`, `set_art_locked` and `remove_art`. Positions and sizes
@@ -71,7 +71,9 @@ pub(crate) enum ArtAction {
     /// follow it, each line ending `in <group id>` and numbered among the
     /// group's children, and
     /// `frame <id> <units> <n> segments <style> length ≤<l> mm font “<family>” <size> pt[ no note]`
-    /// for a scale bar (#853).
+    /// for a scale bar (#853) and
+    /// `frame <id> <mode> north at centre|<x>,<y> <crs> <style> size <s> mm font “<family>” <size> pt`
+    /// for a north arrow (#865).
     List {
         package: PathBuf,
         /// A 1-based page number or a page id.
@@ -93,7 +95,11 @@ pub(crate) enum ArtAction {
     /// `ppi <x>×<y> sha256 <hex> source “<file>”[ profile “<name>”][ missing]`
     /// (#874); for a scale bar, what it measures on its frame now (#853):
     /// `scale bar 0–<n> <unit> at <l> mm, projected k=<k>|geodesic, <note>`
-    /// or `scale bar not drawn: <why>`.
+    /// or `scale bar not drawn: <why>`; for a north arrow, where it points
+    /// and the convergence at its reference (#865): `north arrow <mode> north
+    /// at <drawn>°, convergence <γ>° at <lon>° E <lat>° N (<x>, <y> in
+    /// <crs>), grid north <g>°, true north <t>°` or `north arrow not drawn:
+    /// <why>`.
     /// With --layout, a text's layout instead (#851):
     /// `layout <frame> lines <drawn>/<total> glyphs <drawn>/<total>[ overset]`
     /// and one `line <n> “<text>”` per line drawn.
@@ -112,8 +118,8 @@ pub(crate) enum ArtAction {
         /// `units_per_point`, `scale_policy`, `center`, `scale_denominator`
         /// and `fit_extent`), an image's `ImageRecord` (its `ArtRecord` with
         /// `image`: `asset`, `sha256`, `px`, `crop_px`, `size_pt`,
-        /// `effective_ppi`, …), a scale bar's `ScaleBarRecord` (#853), another
-        /// kind's `ArtRecord`.
+        /// `effective_ppi`, …), a scale bar's `ScaleBarRecord` (#853), a north
+        /// arrow's `NorthArrowRecord` (#865), another kind's `ArtRecord`.
         #[arg(long)]
         json: bool,
     },
@@ -126,8 +132,10 @@ pub(crate) enum ArtAction {
     /// --center, --scale, --clip, --crs, --project-crs and --fit-extent
     /// change a map frame's view in one more, and --frame, --units,
     /// --segments, --length, --style, --note/--no-note and, for a scale
-    /// bar, the font options change a scale bar in one more (#853); --lock
-    /// runs last.
+    /// bar, the font options change a scale bar in one more (#853), and
+    /// --mode, --reference, --arrow-style, --arrow-size and, for a north
+    /// arrow, --frame and the font options change a north arrow in one more
+    /// (#865); --lock runs last.
     #[command(group(ArgGroup::new("visibility").args(["show", "hide"])))]
     #[command(group(ArgGroup::new("locking").args(["lock", "unlock"])))]
     Set {
@@ -190,6 +198,8 @@ pub(crate) enum ArtAction {
         text_frame: crate::art_text::FrameArgs,
         #[command(flatten)]
         bar: Box<crate::page_scale_bar::SetScaleBar>,
+        #[command(flatten)]
+        arrow: Box<crate::page_north_arrow::SetNorthArrow>,
         #[arg(long)]
         show: bool,
         #[arg(long)]
@@ -201,8 +211,9 @@ pub(crate) enum ArtAction {
     },
     /// Remove artwork nodes, from any pages, as one undo step. Nothing is
     /// removed when any is missing or locked, or is a map frame with a
-    /// linked scale bar that is not removed with it, unless
-    /// --remove-linked or --retarget says what to do with the bar (#853).
+    /// linked scale bar (#853) or north arrow (#865) that is not removed
+    /// with it, unless --remove-linked or --retarget says what to do with
+    /// it.
     Remove {
         package: PathBuf,
         #[arg(required = true)]
@@ -376,6 +387,10 @@ pub(crate) enum ArtAddKind {
     /// A scale bar measuring a map frame on the same page (#853), and print
     /// its `art list` line and what it measures (`art get`'s second line).
     ScaleBar(crate::page_scale_bar::AddScaleBar),
+    /// A north arrow pointing to true or grid north of a map frame on the
+    /// same page (#865), and print its `art list` line and what it measures
+    /// (`art get`'s second line).
+    NorthArrow(crate::page_north_arrow::AddNorthArrow),
 }
 
 /// A paint, or `none` to remove one.
@@ -481,6 +496,7 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
             ..
         } => crate::art_image::geometry(*w, *h, asset, *px, *crop_px),
         ArtKind::ScaleBar { .. } => crate::page_scale_bar::geometry(&node.kind),
+        ArtKind::NorthArrow { .. } => crate::page_north_arrow::geometry(&node.kind),
     };
     let fill = node
         .appearance
@@ -767,6 +783,22 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 println!("unchanged {line}");
             }
         }
+        ArtAction::Add {
+            package,
+            kind: ArtAddKind::NorthArrow(add),
+        } => {
+            let json = add.json;
+            let mut s = open_cli_session(&package)?;
+            let page = resolve_page(&s, &add.page)?;
+            let added = crate::page_north_arrow::add(&mut s, &page, add)?;
+            save_cli_session(&mut s, &package, events)?;
+            if json {
+                println!("{}", serde_json::to_string(&added)?);
+            } else {
+                println!("added {}", art_line(&added.record));
+                println!("{}", crate::page_north_arrow::measure_line(&added));
+            }
+        }
         ArtAction::Get {
             package,
             art_id,
@@ -824,6 +856,18 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 }
                 return Ok(());
             }
+            if let ArtKind::NorthArrow { .. } = r.node.kind {
+                let arrow = s
+                    .north_arrow_get(&art_id)
+                    .context("reading the north arrow")?;
+                if json {
+                    println!("{}", serde_json::to_string(&arrow)?);
+                } else {
+                    println!("{}", art_line(&r));
+                    println!("{}", crate::page_north_arrow::measure_line(&arrow));
+                }
+                return Ok(());
+            }
             let path = match r.node.kind {
                 ArtKind::Path { .. } => Some(s.path_get(&art_id).context("reading the path")?),
                 ArtKind::Rect { .. }
@@ -832,6 +876,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::Image { .. }
                 | ArtKind::Group { .. }
                 | ArtKind::ScaleBar { .. }
+                | ArtKind::NorthArrow { .. }
                 | ArtKind::Attribution { .. } => None,
             };
             let text = match r.node.kind {
@@ -842,6 +887,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::Image { .. }
                 | ArtKind::Group { .. }
                 | ArtKind::ScaleBar { .. }
+                | ArtKind::NorthArrow { .. }
                 | ArtKind::Attribution { .. } => None,
             };
             match (json, path, text) {
@@ -899,15 +945,19 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             tracking,
             frame,
             text_frame,
-            bar,
+            mut bar,
+            arrow,
             show,
             hide,
             lock,
             unlock,
         } => {
             let mut s = open_cli_session(&package)?;
-            // A scale bar's label font is its own step below (#853).
-            let is_bar = matches!(record(&s, &art_id)?.node.kind, ArtKind::ScaleBar { .. });
+            // A scale bar's (#853) or a north arrow's (#865) label font is
+            // its own step below, and so is a north arrow's --frame.
+            let kind = record(&s, &art_id)?.node.kind;
+            let is_bar = matches!(kind, ArtKind::ScaleBar { .. });
+            let is_arrow = matches!(kind, ArtKind::NorthArrow { .. });
             let font_patch = Some(FontPatch {
                 family: font,
                 size_pt: font_size,
@@ -915,10 +965,17 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 italic: (italic || upright).then_some(italic),
             })
             .filter(|f| !f.is_empty());
-            let (text_font, bar_font) = if is_bar {
-                (None, font_patch)
+            let (text_font, bar_font, arrow_font) = if is_bar {
+                (None, font_patch, None)
+            } else if is_arrow {
+                (None, None, font_patch)
             } else {
-                (font_patch, None)
+                (font_patch, None, None)
+            };
+            let arrow_frame = if is_arrow {
+                bar.linked_frame.take()
+            } else {
+                None
             };
             let mut changes = Vec::new();
             if unlock && s.set_art_locked(&art_id, false).context("unlocking")? {
@@ -983,6 +1040,9 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             }
             if crate::page_scale_bar::set(&mut s, &art_id, &bar, bar_font)? {
                 changes.push("scale bar changed");
+            }
+            if crate::page_north_arrow::set(&mut s, &art_id, &arrow, arrow_frame, arrow_font)? {
+                changes.push("north arrow changed");
             }
             if lock && s.set_art_locked(&art_id, true).context("locking")? {
                 changes.push("locked");

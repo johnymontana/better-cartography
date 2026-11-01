@@ -593,6 +593,7 @@ pub fn manifest() -> &'static [Capability] {
             page_attribution::ROWS,
             art_image::ROWS,
             page_furniture::ROWS,
+            page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
         ]
         .concat();

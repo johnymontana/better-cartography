@@ -115,12 +115,13 @@ pub fn clip_outline(node: &ArtNode) -> Option<display_list::Path> {
             let closed: Vec<_> = subpaths.iter().filter(|s| s.closed).cloned().collect();
             path::to_ir_path(&closed, *fill_rule)
         }
-        // A scale bar is not a clip shape (#853).
+        // A scale bar (#853) or a north arrow (#865) is not a clip shape.
         ArtKind::Text { .. }
         | ArtKind::Frame { .. }
         | ArtKind::Group { .. }
         | ArtKind::Image { .. }
         | ArtKind::ScaleBar { .. }
+        | ArtKind::NorthArrow { .. }
         | ArtKind::Attribution { .. } => return None,
     };
     Some(map_path(&own, &node.transform))

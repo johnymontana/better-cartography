@@ -42,6 +42,7 @@ mod jobs;
 mod label_tidy;
 mod page;
 mod page_attribution;
+mod page_north_arrow;
 mod page_scale_bar;
 mod proposal;
 mod terrain;
