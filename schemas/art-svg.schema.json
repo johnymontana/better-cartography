@@ -1,0 +1,293 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SvgSchemas",
+  "description": "The `$defs` of `schemas/art-svg.schema.json`.",
+  "type": "object",
+  "properties": {
+    "svg_import_spec": {
+      "$ref": "#/$defs/SvgImportSpec"
+    },
+    "svg_import_report": {
+      "$ref": "#/$defs/SvgImportReport"
+    },
+    "svg_import_result": {
+      "$ref": "#/$defs/SvgImportResult"
+    }
+  },
+  "required": [
+    "svg_import_spec",
+    "svg_import_report",
+    "svg_import_result"
+  ],
+  "$defs": {
+    "SvgImportSpec": {
+      "description": "What to import and where: an SVG file, and optionally where the import's\norigin (the SVG's top-left corner) goes on the page, its name and its\nposition among the page's items.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "An absolute path to an SVG file of at most 16 MiB.",
+          "type": "string"
+        },
+        "at_pt": {
+          "description": "`[x, y]` on the page of the SVG's top-left corner, in points, from\nthe trim box's top-left, y down; `[0, 0]` when absent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "default": null
+        },
+        "name": {
+          "description": "The group's name; the file's stem when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the page's items (bottom first); on top\nwhen absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
+    },
+    "SvgImportReport": {
+      "description": "What an SVG import makes of a file: its size, what was imported and\nwhat was not, and the external references it did not follow.",
+      "type": "object",
+      "properties": {
+        "file_name": {
+          "description": "The file's name, as given.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The file's sha256, 64 lowercase hex digits.",
+          "type": "string"
+        },
+        "size_pt": {
+          "description": "`[width, height]` of the SVG's canvas in points (CSS pixels at 96\nper inch, 0.75 pt each).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "view_box": {
+          "description": "The root's `viewBox`, `[min_x, min_y, width, height]` in user units,\nwhen it has one.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "unit": {
+          "description": "The unit of the root's `width` (`px` when it has none or no width).",
+          "type": "string"
+        },
+        "supported": {
+          "description": "The paths and groups imported, each `editable` or `partial`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SvgReportEntry"
+          }
+        },
+        "unsupported": {
+          "description": "What was imported differently (`partial`) or not at all (`skipped`).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SvgReportEntry"
+          }
+        },
+        "external_refs": {
+          "description": "Every reference to outside the file; none was read or fetched.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SvgExternalRef"
+          }
+        },
+        "art_nodes": {
+          "description": "The art nodes the import makes, its group included.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "path_nodes": {
+          "description": "The path nodes over all its paths.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "file_name",
+        "sha256",
+        "size_pt",
+        "unit",
+        "supported",
+        "unsupported",
+        "external_refs",
+        "art_nodes",
+        "path_nodes"
+      ]
+    },
+    "SvgReportEntry": {
+      "description": "One element, or one feature of an element, in an import's report.",
+      "type": "object",
+      "properties": {
+        "tag": {
+          "description": "The element's tag (`path`, `circle`, `g`, `linearGradient`, `filter`,\n`text`, …).",
+          "type": "string"
+        },
+        "svg_id": {
+          "description": "The element's `id` in the file, when it has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "The 1-based line of the element's start tag, when known.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "status": {
+          "$ref": "#/$defs/SvgStatus"
+        },
+        "code": {
+          "description": "What the entry is about: `path`, `group` or `clipping_group` for what\nwas imported; `gradient`, `pattern`, `mask`, `clip_path`, `filter`,\n`group_opacity`, `stroke_dash_offset`, `stroke_miter_limit`,\n`stroke_miter_clip`, `stroke_dash`, `degenerate_subpath`,\n`out_of_range`, `script`, `event_handler`, `foreign_object`,\n`animation`, `text`, `image` or `truncated` for what was not.",
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "owner": {
+          "description": "The issue that will import it, when one is planned.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "converted_from": {
+          "description": "For a path, the element it was converted from when that is not a\n`path` (`rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`),\n`arc` for a path with arcs (now cubics) and `marker` for a marker's\nshapes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tag",
+        "status",
+        "code",
+        "message"
+      ]
+    },
+    "SvgStatus": {
+      "description": "How an element came through the import.",
+      "oneOf": [
+        {
+          "description": "Imported as an editable path or group that draws as the SVG does.",
+          "type": "string",
+          "const": "editable"
+        },
+        {
+          "description": "Imported, but drawn differently: the message says how (a gradient in\nits average colour, an opacity moved onto the paths' slots, a clip or\nmask left off).",
+          "type": "string",
+          "const": "partial"
+        },
+        {
+          "description": "Not imported.",
+          "type": "string",
+          "const": "skipped"
+        }
+      ]
+    },
+    "SvgExternalRef": {
+      "description": "A reference to something outside the file: reported, never read.",
+      "type": "object",
+      "properties": {
+        "tag": {
+          "description": "The element's tag (`!ENTITY` for an external entity).",
+          "type": "string"
+        },
+        "attribute": {
+          "description": "The attribute (`href`, `fill`, `style`, …) or `@import`.",
+          "type": "string"
+        },
+        "href": {
+          "description": "What it points at, at most 512 bytes of it.",
+          "type": "string"
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "tag",
+        "attribute",
+        "href"
+      ]
+    },
+    "SvgImportResult": {
+      "description": "A committed import: the page, the import's group and its report.",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "art_id": {
+          "description": "The id of the group that holds the import.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "report": {
+          "$ref": "#/$defs/SvgImportReport"
+        }
+      },
+      "required": [
+        "page_id",
+        "art_id",
+        "report"
+      ]
+    },
+    "PageId": {
+      "description": "A page's stable identity.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "ArtId": {
+      "description": "An artwork node's stable identity, unique across every page.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}
