@@ -298,6 +298,9 @@ pub(crate) enum ArtAction {
     /// undo step, and print what was imported, simplified or left out and
     /// the external references (never read) (#907).
     ImportSvg(crate::art_svg::ImportSvg),
+    /// List a map frame's graticules and projected grids, or set one or
+    /// clear them, as one undo step (#872).
+    Grid(crate::art_frame_grid::GridFrame),
 }
 
 #[derive(Subcommand, Debug)]
@@ -644,6 +647,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         ArtAction::Boolean(action) => return crate::art_boolean::run(action, events),
         ArtAction::TextStyle(action) => return crate::art_text_style::run(action, events),
         ArtAction::ImportSvg(a) => return crate::art_svg::run(a, events),
+        ArtAction::Grid(o) => return crate::art_frame_grid::run(o, events),
         ArtAction::Add {
             package,
             kind:
