@@ -68,6 +68,13 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         fit_extent: None,
         // A text's frame is art.text.set_frame's (#851).
         frame: None,
+        // An attribution block's own fields are page.attribution.set's
+        // (#884).
+        scope: None,
+        separator: None,
+        prefix: None,
+        suffix: None,
+        credits: None,
         // An image's crop is art.image.set's (#874).
         crop_px: None,
         // A scale bar's own fields are page.scale_bar.set's (#853).
