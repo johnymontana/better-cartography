@@ -45,10 +45,19 @@
 //! names get one optional content group per layer ([`ocg`]), so a PDF
 //! reader's Layers panel can hide each frame's layers.
 //!
-//! What it cannot encode yet is refused before anything is written, naming
-//! the slice that adds it ([`unsupported`]): gradients and patterns
-//! (#875); and a font whose licence forbids embedding, or whose
-//! glyphs are colour images (emoji), is refused naming the font
+//! Gradients and patterns (#875) are drawn where and as `raster::set_paint`
+//! draws them. A gradient is a shading pattern, axial or radial, whose
+//! stops are a stitching function, its stop alphas a luminosity soft mask
+//! ([`shading`](self::shading)); a pattern is a coloured tiling pattern of
+//! its image, sampled nearest as Skia does, its paint's alpha the
+//! ExtGState's ([`pattern`](self::pattern)). A pattern's space is the
+//! page's, or the form's in a form XObject, not the current transform, so
+//! the writer tracks the transform from that space to the items' (`ctm`)
+//! and puts it in each pattern's matrix. Text is painted in its colour, as
+//! the raster backend paints it.
+//!
+//! A font whose licence forbids embedding, or whose glyphs are colour
+//! images (emoji), is refused before anything is written, naming the font
 //! ([`check`], [`FontRefusal`]; outlining a restricted font arrives with
 //! #862, and no slice plans colour glyphs yet).
 //!
@@ -59,17 +68,21 @@
 use std::collections::{BTreeMap, HashMap};
 
 use carto_core::display_list::{
-    BlendMode, DisplayList, FillRule, Group, Item, LineCap, LineJoin, Paint, Path, PathCmd,
-    PathItem, Stroke,
+    BlendMode, DisplayList, FillRule, Group, IDENTITY_TRANSFORM, Item, LineCap, LineJoin, Paint,
+    Path, PathCmd, PathItem, Stroke,
 };
 use carto_core::style::Color;
-use pdf_writer::types::{BlendMode as PdfBlend, LineCapStyle, LineJoinStyle};
+use pdf_writer::types::{
+    BlendMode as PdfBlend, ColorSpaceOperand, LineCapStyle, LineJoinStyle, MaskType,
+};
 use pdf_writer::writers::Resources;
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, TextStr};
 
 mod glyf;
 mod images;
 mod ocg;
+mod pattern;
+mod shading;
 mod text;
 
 pub use ocg::{PdfFrame, PdfPageLayers, optional_content_names};
@@ -135,46 +148,9 @@ impl Default for PdfOptions {
     }
 }
 
-/// What the writer cannot encode yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnsupportedKind {
-    Gradient,
-    Pattern,
-}
-
-/// An item [`write_pdf_document`] refuses, and the slice that adds it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Unsupported {
-    pub kind: UnsupportedKind,
-    /// `"#875"`.
-    pub slice: &'static str,
-}
-
-impl Unsupported {
-    fn of(kind: UnsupportedKind) -> Self {
-        let slice = match kind {
-            UnsupportedKind::Gradient | UnsupportedKind::Pattern => "#875",
-        };
-        Unsupported { kind, slice }
-    }
-
-    /// The refusal, naming the slice: "gradients and patterns in PDF
-    /// arrive with #875".
-    pub fn message(&self) -> String {
-        let what = match self.kind {
-            UnsupportedKind::Gradient | UnsupportedKind::Pattern => {
-                "gradients and patterns in PDF arrive"
-            }
-        };
-        format!("{what} with {}", self.slice)
-    }
-}
-
 /// Why [`write_pdf_document`] wrote nothing.
 #[derive(Debug, thiserror::Error)]
 pub enum PdfError {
-    #[error("{}", .0.message())]
-    Unsupported(Unsupported),
     /// A font the PDF cannot embed (#857).
     #[error("{}", .0.message())]
     Font(FontRefusal),
@@ -184,41 +160,10 @@ pub enum PdfError {
     NoPages,
 }
 
-/// The first item of `dl`, depth first, that the writer cannot encode yet:
-/// a fill, a drawn stroke or text with a gradient or a pattern.
-pub fn unsupported(dl: &DisplayList) -> Option<Unsupported> {
-    group_unsupported(&dl.root)
-}
-
-fn group_unsupported(g: &Group) -> Option<Unsupported> {
-    g.items.iter().find_map(|item| match item {
-        Item::Group(child) => group_unsupported(child),
-        Item::Text(t) => paint_unsupported(&t.paint),
-        Item::Image(_) => None,
-        Item::Path(p) => (p.fill.iter())
-            .chain(drawn(p).map(|s| &s.paint))
-            .find_map(paint_unsupported),
-    })
-}
-
-fn paint_unsupported(paint: &Paint) -> Option<Unsupported> {
-    if paint.pattern.is_some() {
-        Some(Unsupported::of(UnsupportedKind::Pattern))
-    } else if paint.gradient.is_some() {
-        Some(Unsupported::of(UnsupportedKind::Gradient))
-    } else {
-        None
-    }
-}
-
-/// Whether [`write_pdf_document`] can write `dl`: what [`unsupported`] finds,
-/// then the first font its text is set in that cannot be embedded
-/// ([`FontRefusal`]). Shapes the text, as writing does; the page size is
-/// not checked.
+/// Whether [`write_pdf_document`] can write `dl`: the first font its text
+/// is set in that cannot be embedded ([`FontRefusal`]). Shapes the text, as
+/// writing does; the page size is not checked.
 pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
-    if let Some(u) = unsupported(dl) {
-        return Err(PdfError::Unsupported(u));
-    }
     match text::font_refusal(&dl.root) {
         Some(refusal) => Err(PdfError::Font(refusal)),
         None => Ok(()),
@@ -264,6 +209,10 @@ pub fn write_pdf_document(
         images: BTreeMap::new(),
         ocgs: Vec::new(),
         wraps: HashMap::new(),
+        ctm: IDENTITY_TRANSFORM,
+        shadings: BTreeMap::new(),
+        patterns: BTreeMap::new(),
+        masks: BTreeMap::new(),
     };
     let (catalog, tree) = (Ref::new(1), Ref::new(2));
     let page_refs: Vec<(Ref, Ref)> = (0..count)
@@ -314,7 +263,9 @@ impl Writer {
         let [w, h] = page.size_pt;
         let hm = h as f32;
         let mut content = Content::new();
-        content.transform([1.0, 0.0, 0.0, -1.0, 0.0, hm]);
+        let flip = [1.0, 0.0, 0.0, -1.0, 0.0, hm];
+        content.transform(flip);
+        self.ctm = flip;
         let mut res = Res::default();
         self.write_group(&dl.root, &mut content, &mut res);
         let bytes = self.encode(&content.finish());
@@ -348,12 +299,14 @@ impl Writer {
 /// a validated node cannot reach beyond it (ADR 0015).
 const FORM_EXTENT: f32 = carto_core::art::MAX_ART_EXTENT_PT as f32;
 
-/// An ExtGState's entries: `/ca`, `/CA` (as `f32` bits) and `/BM`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// An ExtGState's entries: `/ca`, `/CA` (as `f32` bits), `/BM` and a
+/// luminosity `/SMask` (the object number of its group, #875).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct GsKey {
     fill_alpha: Option<u32>,
     stroke_alpha: Option<u32>,
     blend: Option<u8>,
+    soft_mask: Option<i32>,
 }
 
 /// The resources one content stream uses, in the order it met them.
@@ -367,6 +320,10 @@ struct Res {
     /// Optional content groups (#863) by their place in the document's,
     /// `/oc<place + 1>`.
     properties: Vec<(usize, Ref)>,
+    /// Shading and tiling patterns (#875), `/P<n>`.
+    patterns: Vec<Ref>,
+    /// Shadings painted by `sh` (#875), `/Sh<n>`.
+    shadings: Vec<Ref>,
 }
 
 impl Res {
@@ -396,6 +353,20 @@ impl Res {
             self.images.push(r);
         }
         format!("Im{}", r.get())
+    }
+
+    fn pattern(&mut self, r: Ref) -> String {
+        if !self.patterns.contains(&r) {
+            self.patterns.push(r);
+        }
+        format!("P{}", r.get())
+    }
+
+    fn shading(&mut self, r: Ref) -> String {
+        if !self.shadings.contains(&r) {
+            self.shadings.push(r);
+        }
+        format!("Sh{}", r.get())
     }
 
     fn property(&mut self, ocg: usize, r: Ref) -> String {
@@ -438,6 +409,20 @@ impl Res {
                 dict.pair(Name(name.as_bytes()), *r);
             }
         }
+        if !self.patterns.is_empty() {
+            let mut dict = res.patterns();
+            for r in &self.patterns {
+                let name = format!("P{}", r.get());
+                dict.pair(Name(name.as_bytes()), *r);
+            }
+        }
+        if !self.shadings.is_empty() {
+            let mut dict = res.shadings();
+            for r in &self.shadings {
+                let name = format!("Sh{}", r.get());
+                dict.pair(Name(name.as_bytes()), *r);
+            }
+        }
     }
 }
 
@@ -456,6 +441,48 @@ struct Writer {
     /// The current page's groups wrapped in optional content
     /// ([`ocg::Plan::wraps`]).
     wraps: HashMap<*const Group, Vec<usize>>,
+    /// The transform from the space a pattern is in (the page's default
+    /// space, or the form's in a form XObject) to the space the items being
+    /// written are in (#875): a pattern's matrix starts with it.
+    ctm: [f32; 6],
+    /// Every shading written (#875), shared by every pattern and soft mask
+    /// that uses it.
+    shadings: BTreeMap<shading::ShadingKey, Ref>,
+    /// Every shading and tiling pattern written (#875), shared by every
+    /// item that paints with it in the same space.
+    patterns: BTreeMap<PatternKey, Ref>,
+    /// Every soft mask group written for a gradient's stop alphas (#875).
+    masks: BTreeMap<shading::MaskKey, Ref>,
+}
+
+/// What a pattern is shared by (#875): what it paints and its matrix (as
+/// `f32` bits).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum PatternKey {
+    /// A shading pattern of the shading.
+    Shading(i32, [u32; 6]),
+    /// A tiling pattern of the image XObject.
+    Tiling(i32, [u32; 6]),
+}
+
+/// `m` as `f32` bits, `-0` as `0`, for keys.
+fn matrix_bits(m: [f32; 6]) -> [u32; 6] {
+    m.map(|v| (v + 0.0).to_bits())
+}
+
+/// The transform that applies `first`, then `second` (the CTM after
+/// `first cm` under `second`).
+fn then(first: [f32; 6], second: [f32; 6]) -> [f32; 6] {
+    let [a, b, c, d, e, f] = first;
+    let [a2, b2, c2, d2, e2, f2] = second;
+    [
+        a * a2 + b * c2,
+        a * b2 + b * d2,
+        c * a2 + d * c2,
+        c * b2 + d * d2,
+        e * a2 + f * c2 + e2,
+        e * b2 + f * d2 + f2,
+    ]
 }
 
 impl Writer {
@@ -489,6 +516,11 @@ impl Writer {
         if let Some(b) = key.blend {
             gs.blend_mode(pdf_blend(BlendMode::ALL[usize::from(b)]));
         }
+        if let Some(group) = key.soft_mask {
+            gs.soft_mask()
+                .subtype(MaskType::Luminosity)
+                .group(Ref::new(group));
+        }
         gs.finish();
         self.gstates.insert(key, r);
         r
@@ -517,11 +549,14 @@ impl Writer {
             return;
         }
         // The rule `raster::draw_group_with` draws a layer by.
+        let outer_ctm = self.ctm;
         if !(g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some()) {
             if g.is_transformed() {
                 content.save_state();
                 content.transform(g.transform);
+                self.ctm = then(g.transform, outer_ctm);
                 self.write_items(&g.items, content, res);
+                self.ctm = outer_ctm;
                 content.restore_state();
             } else {
                 self.write_items(&g.items, content, res);
@@ -534,11 +569,16 @@ impl Writer {
             fill_alpha: Some(alpha),
             stroke_alpha: Some(alpha),
             blend: Some(blend_index(g.blend)),
+            soft_mask: None,
         });
         let mut inner = Content::new();
         let mut inner_res = Res::default();
+        // A pattern in the form is in the form's space, which is the
+        // group's parent's (the form has no `/Matrix`).
+        self.ctm = IDENTITY_TRANSFORM;
         if g.is_transformed() {
             inner.transform(g.transform);
+            self.ctm = g.transform;
         }
         if let Some(clip) = &g.clip {
             path_ops(&mut inner, clip);
@@ -549,6 +589,7 @@ impl Writer {
             inner.end_path();
         }
         self.write_items(&g.items, &mut inner, &mut inner_res);
+        self.ctm = outer_ctm;
         let bytes = self.encode(&inner.finish());
         let mut xobject = self.pdf.form_xobject(form, &bytes);
         xobject.bbox(Rect::new(
@@ -582,40 +623,129 @@ impl Writer {
         if item.path.is_empty() || (fill.is_none() && stroke.is_none()) {
             return;
         }
+        // The box a gradient in `Bounds` spans, as `raster::draw_path`
+        // takes it: once an item, only when a paint has a gradient.
+        let bounds = if (fill.into_iter())
+            .chain(stroke.map(|s| &s.paint))
+            .any(|p| p.gradient.is_some())
+        {
+            item.path.bounds()
+        } else {
+            None
+        };
+        let fill_ink = fill.map(|f| self.ink(f, bounds, 0.0));
+        let stroke_ink = stroke.map(|s| self.ink(&s.paint, bounds, s.width));
         content.save_state();
         if let Some(s) = stroke {
             stroke_state(content, s);
         }
-        let translucent = |p: &Paint| p.color.a < 255;
-        match (fill, stroke) {
+        match (fill_ink, stroke_ink) {
             // `B` composites the fill and stroke as one object, which only
-            // looks as Skia's two draws do when both are opaque.
-            (Some(f), Some(s)) if !translucent(f) && !translucent(&s.paint) => {
-                set_rgb(content, f.color, true);
-                set_rgb(content, s.paint.color, false);
+            // looks as Skia's two draws do when both are opaque colours.
+            (Some(Ink::Colour(f)), Some(Ink::Colour(s))) if f.a == 255 && s.a == 255 => {
+                set_rgb(content, f, true);
+                set_rgb(content, s, false);
                 path_ops(content, &item.path);
                 match item.path.fill_rule {
                     FillRule::NonZero => content.fill_nonzero_and_stroke(),
                     FillRule::EvenOdd => content.fill_even_odd_and_stroke(),
                 };
             }
-            _ => {
-                if let Some(f) = fill {
-                    self.colour(f.color, true, content, res);
-                    path_ops(content, &item.path);
-                    match item.path.fill_rule {
-                        FillRule::NonZero => content.fill_nonzero(),
-                        FillRule::EvenOdd => content.fill_even_odd(),
-                    };
+            (fill_ink, stroke_ink) => {
+                if let Some(ink) = fill_ink {
+                    self.paint_with(ink, true, content, res, &mut |content| {
+                        path_ops(content, &item.path);
+                        match item.path.fill_rule {
+                            FillRule::NonZero => content.fill_nonzero(),
+                            FillRule::EvenOdd => content.fill_even_odd(),
+                        };
+                    });
                 }
-                if let Some(s) = stroke {
-                    self.colour(s.paint.color, false, content, res);
-                    path_ops(content, &item.path);
-                    content.stroke();
+                if let Some(ink) = stroke_ink {
+                    self.paint_with(ink, false, content, res, &mut |content| {
+                        path_ops(content, &item.path);
+                        content.stroke();
+                    });
                 }
             }
         }
         content.restore_state();
+    }
+
+    /// What `paint` draws an item whose path has `bounds` with, as
+    /// `raster::set_paint` chooses it: its pattern, else its gradient where
+    /// it applies, else its colour. `stroke_width` is the stroke's, or 0
+    /// for a fill: how far the paint reaches beyond the bounds.
+    fn ink(&mut self, paint: &Paint, bounds: Option<[f32; 4]>, stroke_width: f32) -> Ink {
+        if let Some(pattern) = &paint.pattern
+            && let Some(ink) = self.tiling_ink(pattern, paint.color)
+        {
+            return ink;
+        }
+        match paint.gradient_for(bounds) {
+            Some(g) => self
+                .gradient_ink(g, bounds, stroke_width)
+                .unwrap_or(Ink::Colour(paint.color)),
+            None => Ink::Colour(paint.color),
+        }
+    }
+
+    /// Paint with `ink` (the fill when `fill`) what `draw` writes. A
+    /// pattern is set in its own `q … Q`, so that its ExtGState (a soft
+    /// mask, an alpha) is not left for the next pass.
+    fn paint_with(
+        &mut self,
+        ink: Ink,
+        fill: bool,
+        content: &mut Content,
+        res: &mut Res,
+        draw: &mut dyn FnMut(&mut Content),
+    ) {
+        match ink {
+            Ink::Nothing => {}
+            Ink::Colour(c) => {
+                self.colour(c, fill, content, res);
+                draw(content);
+            }
+            Ink::Pattern {
+                pattern,
+                alpha,
+                mask,
+            } => {
+                content.save_state();
+                // A stroke always sets `/ca`: the fill pass before it on the
+                // same item may have left a translucent colour's there.
+                if !fill || alpha.is_some() || mask.is_some() {
+                    let alpha = alpha.map(|a| (f32::from(a) / 255.0).to_bits());
+                    // A stroke takes `/CA`; poppler strokes a pattern as a
+                    // fill clipped to the stroke, under `/ca`. A pattern's
+                    // cell does not inherit either, so this pass setting
+                    // both draws the stroke once at its alpha everywhere.
+                    let gs = self.gstate(GsKey {
+                        fill_alpha: if fill {
+                            alpha
+                        } else {
+                            Some(alpha.unwrap_or(1.0f32.to_bits()))
+                        },
+                        stroke_alpha: alpha.filter(|_| !fill),
+                        blend: None,
+                        soft_mask: mask.map(Ref::get),
+                    });
+                    let name = res.gstate(gs);
+                    content.set_parameters(Name(name.as_bytes()));
+                }
+                let name = res.pattern(pattern);
+                if fill {
+                    content.set_fill_color_space(ColorSpaceOperand::Pattern);
+                    content.set_fill_pattern(std::iter::empty(), Name(name.as_bytes()));
+                } else {
+                    content.set_stroke_color_space(ColorSpaceOperand::Pattern);
+                    content.set_stroke_pattern(std::iter::empty(), Name(name.as_bytes()));
+                }
+                draw(content);
+                content.restore_state();
+            }
+        }
     }
 
     /// Set the fill (`fill`) or stroke colour, its alpha through an
@@ -627,14 +757,12 @@ impl Writer {
             let key = if fill {
                 GsKey {
                     fill_alpha: alpha,
-                    stroke_alpha: None,
-                    blend: None,
+                    ..GsKey::default()
                 }
             } else {
                 GsKey {
-                    fill_alpha: None,
                     stroke_alpha: alpha,
-                    blend: None,
+                    ..GsKey::default()
                 }
             };
             let gs = self.gstate(key);
@@ -642,6 +770,22 @@ impl Writer {
             content.set_parameters(Name(name.as_bytes()));
         }
     }
+}
+
+/// What a fill or a stroke is painted with (#875).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Ink {
+    /// A solid colour, its alpha an ExtGState's.
+    Colour(Color),
+    /// A shading or tiling pattern, with a pattern paint's alpha or a
+    /// gradient's stop alphas as a soft mask (its group).
+    Pattern {
+        pattern: Ref,
+        alpha: Option<u8>,
+        mask: Option<Ref>,
+    },
+    /// Nothing, as Skia draws a pattern it cannot sample.
+    Nothing,
 }
 
 /// The item's stroke when it draws a line ([`Stroke::is_drawn`]).
