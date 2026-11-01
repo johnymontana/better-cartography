@@ -237,6 +237,10 @@
               "type": "null"
             }
           ]
+        },
+        "feature_overrides": {
+          "description": "Fill, stroke, hidden and offset overrides of single features (#876),\nlayer-wide or for one map frame, keyed by the source's feature key;\nsee [`FeatureOverrides`]. Vector layers only. Omitted when empty.",
+          "$ref": "#/$defs/FeatureOverrides"
         }
       },
       "required": [
@@ -375,6 +379,88 @@
           ]
         }
       ]
+    },
+    "FeatureOverrides": {
+      "description": "A vector layer's feature overrides (see the module documentation).",
+      "type": "object",
+      "properties": {
+        "key_column": {
+          "description": "The column whose value (as text) keys every override: the layer's\ncatalog feature key when the first override was set. `None` keys\nthem by `rowid`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layer": {
+          "description": "Layer-wide overrides, per key.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FeatureOverride"
+          }
+        },
+        "frames": {
+          "description": "Overrides of one map frame, per frame id and key, drawn over the\nlayer-wide ones in that frame only.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/FeatureOverride"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "FeatureOverride": {
+      "description": "One feature's override. Every field is optional; one that is its\ndefault leaves the rule's value.",
+      "type": "object",
+      "properties": {
+        "fill": {
+          "description": "Replaces the colour of the feature's fills, hatches and marker fills.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Replaces the colour of its strokes and marker outlines.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hidden": {
+          "description": "Draws neither its symbol nor its label.",
+          "type": "boolean"
+        },
+        "offset_pt": {
+          "description": "Moves its symbol (not its label) by `[dx, dy]` points, x right and\ny down, each at most [`MAX_OFFSET_PT`] in magnitude.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false
+    },
+    "Color": {
+      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+      "type": "string",
+      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
     },
     "VectorSource": {
       "oneOf": [
@@ -1982,11 +2068,6 @@
           ]
         }
       ]
-    },
-    "Color": {
-      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
-      "type": "string",
-      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
     },
     "GradientSpec": {
       "description": "A colour gradient across each feature's bounding box, for a fill or a\nstroke: `{\"kind\": {\"type\": \"linear\", \"angle_deg\": 90}, \"stops\":\n[{\"offset\": 0, \"color\": \"#bbdefb\"}, {\"offset\": 1, \"color\": \"#1e88e5\"}]}`.\nStop colours are constants or SQL like any colour.",

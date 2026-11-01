@@ -3531,3 +3531,7 @@ pub use color_profile::{AssignProfile, ColorRewrite, ConvertProfile};
 // Paragraph and character styles and the text that uses them (#867).
 mod text_style;
 pub use text_style::{AddTextStyle, RemoveTextStyle, SetTextStyle, TextStylePatch, restyled_by};
+
+// One feature's fill, stroke, hidden and offset override (#876).
+mod feature_override;
+pub use feature_override::SetFeatureOverride;

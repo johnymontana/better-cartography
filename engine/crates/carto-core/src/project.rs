@@ -11,6 +11,7 @@ use crate::art::{Page, validate_pages};
 use crate::color::{Swatch, validate_links, validate_swatches};
 use crate::color_profile::DocumentColor;
 use crate::display_list::BlendMode;
+use crate::feature_override::FeatureOverrides;
 use crate::geo::{Bbox, Crs};
 use crate::style::{RasterStyle, VectorStyle};
 use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument, TerrainPreset};
@@ -640,6 +641,11 @@ pub struct Layer {
         skip_serializing_if = "Option::is_none"
     )]
     pub source: Option<crate::LayerSource>,
+    /// Fill, stroke, hidden and offset overrides of single features (#876),
+    /// layer-wide or for one map frame, keyed by the source's feature key;
+    /// see [`FeatureOverrides`]. Vector layers only. Omitted when empty.
+    #[serde(default, skip_serializing_if = "FeatureOverrides::is_empty")]
+    pub feature_overrides: FeatureOverrides,
     #[serde(flatten)]
     pub kind: LayerKind,
 }
@@ -665,6 +671,7 @@ impl Layer {
             min_scale: None,
             max_scale: None,
             source: None,
+            feature_overrides: FeatureOverrides::default(),
             kind,
         }
     }
@@ -715,6 +722,9 @@ impl Layer {
     }
 
     pub fn validate_terrain_storage(&self) -> Result<(), String> {
+        self.feature_overrides
+            .validate_for(&self.kind)
+            .map_err(|e| format!("layer {}: {e}", self.id))?;
         match &self.kind {
             LayerKind::Terrain { document } => {
                 document
