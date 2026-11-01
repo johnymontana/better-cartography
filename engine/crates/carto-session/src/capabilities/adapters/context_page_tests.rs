@@ -572,6 +572,29 @@ const TABLE: &[(&str, Template)] = &[
         "art.subpath.close",
         |i| json!({"art_id": i.route, "node_id": i.nodes[0]}),
     ),
+    // Offset path and outline stroke (#889); `card` is a rectangle with a
+    // fill and a stroke slot, bottom first.
+    (
+        "art.offset.preview",
+        |i| json!({"art_id": i.card, "distance_pt": 2.0, "join": "round"}),
+    ),
+    (
+        "art.offset.apply",
+        |i| json!({"art_id": i.card, "distance_pt": 2.0}),
+    ),
+    (
+        "art.outline_stroke.preview",
+        |i| json!({"art_id": i.card, "slot_id": i.slots[1]}),
+    ),
+    (
+        "art.outline_stroke.apply",
+        |i| json!({"art_id": i.card, "slot_id": i.slots[1]}),
+    ),
+    // No such preview: dropped nothing, so unchanged.
+    (
+        "art.path_preview.cancel",
+        |_| json!({"preview_id": "00000000-0000-0000-0000-000000000000"}),
+    ),
 ];
 
 /// Rows the fixture's state refuses on purpose, and the refusal: the lock
