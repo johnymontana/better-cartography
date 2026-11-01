@@ -345,6 +345,12 @@ const TABLE: &[(&str, Template)] = &[
         "page.north_arrow.set",
         |i| json!({"art_id": i.arrow, "size_pt": 50.0}),
     ),
+    // A map frame's graticules and projected grids (#872).
+    ("page.frame_grid.list", |i| json!({"art_id": i.frame})),
+    ("page.frame_grid.set", |i| {
+        let graticule = carto_core::art::FrameGrid::graticule(carto_core::art::GridInterval::Auto);
+        json!({"art_id": i.frame, "grids": [graticule]})
+    }),
     ("art.svg.preview", |i| json!({"path": i.svg})),
     (
         "art.svg.import",

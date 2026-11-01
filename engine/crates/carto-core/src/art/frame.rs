@@ -31,6 +31,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::frame_grid::FrameGrid;
 use super::frame_overrides::FrameLayerOverride;
 use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT};
 use crate::display_list::Item;
@@ -86,6 +87,10 @@ pub struct FrameView {
     /// Not written when empty.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub overrides: BTreeMap<LayerId, FrameLayerOverride>,
+    /// Graticules and projected grids over the map (#872,
+    /// [`super::frame_grid`]), bottom first. Not written when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grids: Vec<FrameGrid>,
 }
 
 /// A frame's scale policy (#850): a fixed scale denominator, or an extent
@@ -107,6 +112,7 @@ impl FrameView {
             crs: None,
             fit_extent: None,
             overrides: BTreeMap::new(),
+            grids: Vec::new(),
         }
     }
 
@@ -284,7 +290,7 @@ pub(super) fn validate(w: f64, h: f64, view: &FrameView) -> Result<(), ArtError>
             &format!("the frame's view is turned {}°", view.rotation_deg),
         ));
     }
-    Ok(())
+    super::frame_grid::validate(&view.grids).map_err(super::frame_grid::GridError::into_art_error)
 }
 
 /// The scale `view` [resolves](resolve) to in a `w` × `h` box, given its
