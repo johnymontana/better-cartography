@@ -7,31 +7,34 @@ use std::path::Path;
 use carto_core::art::{ArtKind, Page};
 use carto_core::display_list::DisplayList;
 use carto_render::pdf::{
-    IccProfiles, PdfError, PdfFrame, PdfOptions, PdfPage, PdfPageLayers, PdfxProfile, check,
-    write_pdf_document_with, write_pdfx_document,
+    FontPolicy, IccProfiles, PdfError, PdfFrame, PdfOptions, PdfPage, PdfPageLayers, PdfxProfile,
+    check_with, write_pdf_document_with, write_pdfx_document,
 };
 
 use super::PageExportJob;
 use crate::{ExportProgress, SessionError, ValidationProblem};
 
-/// Refuse a page the PDF writer cannot write, before any job or file: a
-/// validation problem at `/format`, code `unsupported` for good naming
-/// the artwork for a spot ink under a gradient, a pattern or a blend mode
-/// other than normal, or named as a colorant PDF reserves (#868); or code
-/// `font_not_embeddable` naming a font whose licence forbids embedding
-/// (outlining arrives with #862) or whose glyphs are colour images, such
-/// as emoji (#857). Gradients and patterns are written since #875, CMYK
-/// and spot inks as process colour and Separations (#868). Shapes the
-/// page's text to find its fonts.
-pub(super) fn refuse_unsupported(dl: &DisplayList) -> Result<(), SessionError> {
-    let (code, message) = match check(dl) {
+/// Refuse a page the PDF writer cannot write under the font policy
+/// `fonts`, before any job or file: a validation problem at `/format`,
+/// code `unsupported` for good naming the artwork for a spot ink under a
+/// gradient, a pattern or a blend mode other than normal, or named as a
+/// colorant PDF reserves (#868); code `font_not_embeddable` naming a font
+/// whose licence forbids embedding (unless the text is outlined, #862) or
+/// whose glyphs are colour images, such as emoji (#857); or under
+/// [`FontPolicy::Refuse`] a problem at `/fonts`, code `font_substituted` or
+/// `missing_glyphs`, naming the text not set as asked (#862). Gradients and
+/// patterns are written since #875, CMYK and spot inks as process colour
+/// and Separations (#868). Shapes the page's text to find its fonts.
+pub(super) fn refuse_unsupported(dl: &DisplayList, fonts: FontPolicy) -> Result<(), SessionError> {
+    let (path, code, message) = match check_with(dl, fonts) {
         Ok(()) => return Ok(()),
-        Err(PdfError::Spot(refusal)) => ("unsupported", refusal.message()),
-        Err(PdfError::Font(refusal)) => ("font_not_embeddable", refusal.message()),
-        Err(e) => ("unsupported", e.to_string()),
+        Err(PdfError::Spot(refusal)) => ("/format", "unsupported", refusal.message()),
+        Err(PdfError::Font(refusal)) => ("/format", "font_not_embeddable", refusal.message()),
+        Err(PdfError::FontPolicy(issue)) => ("/fonts", issue.code(), issue.message()),
+        Err(e) => ("/format", "unsupported", e.to_string()),
     };
     Err(SessionError::Validation(vec![ValidationProblem {
-        path: "/format".into(),
+        path: path.into(),
         code: code.into(),
         message,
     }]))
@@ -68,19 +71,22 @@ pub(super) fn pdf_page(size_pt: [f64; 2], bleed_pt: f64, include_bleed: bool) ->
     }
 }
 
-/// `pages` written as one PDF into `file`, their tagged CMYK in the ICC
-/// `profiles` it was read in (#868), as PDF/X-4 for `pdfx` (#899): two
-/// steps, the document and the file.
+/// `pages` written as one PDF into `file`, their text's fonts as `fonts`
+/// says (#862) and their tagged CMYK in the ICC `profiles` it was read in
+/// (#868), as PDF/X-4 for `pdfx` (#899): two steps, the document and the
+/// file.
 pub(super) fn write_pdf_file(
     file: &Path,
     pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
     title: Option<String>,
+    fonts: FontPolicy,
     profiles: &IccProfiles,
     pdfx: Option<&PdfxProfile>,
     step: &mut dyn FnMut(ExportProgress) -> bool,
 ) -> Result<(), SessionError> {
     let options = PdfOptions {
         title,
+        fonts,
         ..PdfOptions::default()
     };
     let bytes = match pdfx {
@@ -119,6 +125,7 @@ impl PageExportJob {
             file,
             &[(&self.dl, page, self.pdf_layers.clone())],
             (!self.page_name.is_empty()).then(|| self.page_name.clone()),
+            self.options.fonts,
             &self.pdf_profiles,
             self.pdfx.as_ref().map(|p| &p.profile),
             step,

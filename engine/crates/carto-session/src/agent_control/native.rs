@@ -1134,6 +1134,8 @@ mod tests {
                 selected_feature_ids: vec![],
                 selected_label_ids: vec![],
                 selected_art_ids: Vec::new(),
+                active_page_id: None,
+                selected_text_range: None,
                 view_extent: crate::Bbox::new(0., 0., 1., 1.),
                 canvas_size: (800, 600),
             })
@@ -1734,6 +1736,8 @@ mod tests {
             selected_feature_ids: vec![],
             selected_label_ids: vec![],
             selected_art_ids: Vec::new(),
+            active_page_id: None,
+            selected_text_range: None,
             view_extent: crate::Bbox::new(0., 0., 1., 1.),
             canvas_size: (800, 600),
         };
@@ -1779,6 +1783,8 @@ mod tests {
             selected_feature_ids: vec![],
             selected_label_ids: vec![],
             selected_art_ids: Vec::new(),
+            active_page_id: None,
+            selected_text_range: None,
             view_extent: crate::Bbox::new(0., 0., 1., 1.),
             canvas_size: (800, 600),
         };
