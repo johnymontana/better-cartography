@@ -38,10 +38,10 @@
 //! [`ArtKind::check_appearance`] and [`ArtNode::page_bounds`], so a slice
 //! adding a kind (`Group`) adds one arm to each. `Rect` (#837), `Path`
 //! (#842), point `Text` (#845, [`text`]) and the map frame `Frame`
-//! ([`frame`], #844), the placed image `Image` ([`image`], #874) and the
-//! frame-linked scale bar `ScaleBar` ([`furniture`], #853) are the kinds so
-//! far, and `Group` (#855, [`group`]): child nodes placed in the group's own
-//! space. The enum is
+//! ([`frame`], #844), the placed image `Image` ([`image`], #874), the
+//! frame-linked scale bar `ScaleBar` ([`furniture`], #853) and north arrow
+//! `NorthArrow` ([`north_arrow`], #865) are the kinds so far, and `Group`
+//! (#855, [`group`]): child nodes placed in the group's own space. The enum is
 //! internally tagged by `"type"` with no catch-all variant: a build that
 //! meets a kind it does not know fails to read the file and never rewrites
 //! it. Every artwork object also refuses fields it does not know, for the
@@ -74,6 +74,7 @@ pub mod group;
 pub mod hit;
 pub mod image;
 pub mod mask;
+pub mod north_arrow;
 pub mod path;
 mod rect;
 pub mod text;
@@ -96,6 +97,7 @@ pub use furniture::{ScaleBarStyle, ScaleLabelFormat, ScaleUnits};
 pub use group::{ArtLocation, MAX_GROUP_DEPTH};
 pub use image::{MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE_PX};
 pub use mask::MAX_CLIP_DEPTH;
+pub use north_arrow::{GeoPoint, NorthArrowStyle, NorthMode, NorthReference};
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign, TextFrame, VAlign};
 
@@ -417,6 +419,23 @@ pub enum ArtKind {
         style: ScaleBarStyle,
         label_format: ScaleLabelFormat,
     },
+    /// A north arrow ([`north_arrow`], #865) pointing to true or grid north
+    /// (`mode`) of the map frame `frame` on the same page, taken at
+    /// `reference`: the frame's centre or a geo-anchored point. Its
+    /// direction is derived from the frame when drawn, never stored. It
+    /// turns in the square `(0, 0)–(size_pt, size_pt)`; its "N" is set in
+    /// `font`. Drawn in the node's fill; no stroke.
+    NorthArrow {
+        frame: ArtId,
+        #[serde(default)]
+        mode: NorthMode,
+        #[serde(default)]
+        reference: NorthReference,
+        #[serde(default)]
+        style: NorthArrowStyle,
+        size_pt: f64,
+        font: FontSpec,
+    },
 }
 
 const fn furniture_segments() -> u8 {
@@ -527,6 +546,14 @@ pub enum ArtField {
     BarStyle,
     /// Whether a scale bar draws its note (#853).
     ShowNote,
+    /// Which north a north arrow shows (#865).
+    NorthMode,
+    /// Where a north arrow takes north (#865).
+    NorthReference,
+    /// A north arrow's style (#865).
+    ArrowStyle,
+    /// A north arrow's size, in points (#865).
+    ArrowSizePt,
 }
 
 impl ArtField {
@@ -538,7 +565,8 @@ impl ArtField {
     /// `"fit_extent"` or `"frame"`, or a scale bar's (#853) `"frame"` (its
     /// linked map frame: the same JSON key as a text's frame, since each kind
     /// owns one), `"units"`, `"segments"`, `"length_hint_pt"`, `"style"` and
-    /// `"label_format/show_note"`; a font's own fields are the JSON pointer
+    /// `"label_format/show_note"`, or a north arrow's (#865) `"frame"`,
+    /// `"mode"`, `"reference"`, `"style"` and `"size_pt"`; a font's own fields are the JSON pointer
     /// below `font`: `"font/family"`, `"font/size_pt"`, `"font/weight"`, a
     /// text frame's below `frame`: `"frame/w"`, `"frame/h"`,
     /// `"frame/inset"`, `"frame/path"`, `"frame/offset"`; an appearance's
@@ -608,6 +636,10 @@ impl ArtField {
             ArtField::LengthHintPt => "length_hint_pt",
             ArtField::BarStyle => "style",
             ArtField::ShowNote => "label_format/show_note",
+            ArtField::NorthMode => "mode",
+            ArtField::NorthReference => "reference",
+            ArtField::ArrowStyle => "style",
+            ArtField::ArrowSizePt => "size_pt",
         }
     }
 }
@@ -838,6 +870,9 @@ impl ArtNode {
         if let ArtKind::ScaleBar { .. } = self.kind {
             furniture::validate_transform(&self.transform).map_err(context)?;
         }
+        if let ArtKind::NorthArrow { .. } = self.kind {
+            furniture::check_rigid("north arrow", "size_pt", &self.transform).map_err(context)?;
+        }
         // A clipping group's bounds are its clip's (#879); every child is
         // still bounded, so the reach is of everything in it.
         let reach = mask::content_bounds_through(self, &self.transform)
@@ -887,7 +922,9 @@ impl ArtNode {
                 Some(by) => by.bounds_in(t),
                 None => group::bounds(children, t),
             },
-            ArtKind::ScaleBar { .. } => transformed_box(t, self.kind.local_bounds()),
+            ArtKind::ScaleBar { .. } | ArtKind::NorthArrow { .. } => {
+                transformed_box(t, self.kind.local_bounds())
+            }
         }
     }
 }
@@ -955,6 +992,7 @@ impl ArtKind {
             ArtKind::Group { .. } => "group",
             ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale_bar",
+            ArtKind::NorthArrow { .. } => "north_arrow",
         }
     }
 
@@ -968,6 +1006,7 @@ impl ArtKind {
             ArtKind::Group { .. } => "group",
             ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale bar",
+            ArtKind::NorthArrow { .. } => "north arrow",
         }
     }
 
@@ -1013,6 +1052,12 @@ impl ArtKind {
                 label_format,
                 ..
             } => furniture::validate(*segments, *length_hint_pt, label_format),
+            ArtKind::NorthArrow {
+                size_pt,
+                font,
+                reference,
+                ..
+            } => north_arrow::validate(*size_pt, font, reference),
         }
     }
 
@@ -1041,6 +1086,7 @@ impl ArtKind {
                 ))
             }
             ArtKind::ScaleBar { .. } => furniture::check_appearance(appearance),
+            ArtKind::NorthArrow { .. } => furniture::check_ink("north arrow", appearance),
         }
     }
 
@@ -1060,6 +1106,7 @@ impl ArtKind {
                 label_format,
                 ..
             } => furniture::bounds(*length_hint_pt, label_format),
+            ArtKind::NorthArrow { size_pt, .. } => north_arrow::bounds(*size_pt),
         }
     }
 
@@ -1133,15 +1180,18 @@ impl ArtKind {
             // Its lengths take the linked frame's measurement, which needs
             // PROJ: `carto_render::page::scale_bar` draws it.
             ArtKind::ScaleBar { .. } => Vec::new(),
+            // Its direction takes the linked frame's convergence, which
+            // needs PROJ: `carto_render::page::north_arrow` draws it.
+            ArtKind::NorthArrow { .. } => Vec::new(),
         }
     }
 
-    /// The map frame this node is linked to: a scale bar's `frame` (#853);
-    /// `None` for a kind without a link. Frame-linked furniture (#865's
-    /// north arrow) answers here too, so links are found in one place.
+    /// The map frame this node is linked to: a scale bar's (#853) or a
+    /// north arrow's (#865) `frame`; `None` for a kind without a link.
+    /// Links are found here and nowhere else.
     pub fn linked_frame(&self) -> Option<ArtId> {
         match self {
-            ArtKind::ScaleBar { frame, .. } => Some(*frame),
+            ArtKind::ScaleBar { frame, .. } | ArtKind::NorthArrow { frame, .. } => Some(*frame),
             ArtKind::Rect { .. }
             | ArtKind::Path { .. }
             | ArtKind::Text { .. }

@@ -54,6 +54,9 @@
 //!   height)` in its own space, the longest the bar can be (its measured
 //!   length takes PROJ), when it has a fill: it has no stroke.
 //!
+//! - a **north arrow** (#865) anywhere in its square `(0, 0)–(size_pt,
+//!   size_pt)`, which the needle turns in, when it has a fill.
+//!
 //! The stroke is drawn over the fill, so a point on both is a stroke hit.
 //! [`hit_page`] skips hidden and locked nodes and lists the rest topmost
 //! first (the page's last item first). The tolerance is in page points: a
@@ -211,7 +214,7 @@ fn hit_through(
             let [x, y] = apply_transform(&invert(t)?, p);
             ((bx0..=bx1).contains(&x) && (by0..=by1).contains(&y)).then_some(HitPart::Fill)
         }
-        ArtKind::ScaleBar { .. } => {
+        ArtKind::ScaleBar { .. } | ArtKind::NorthArrow { .. } => {
             let [bx0, by0, bx1, by1] = node.kind.local_bounds();
             if !fill {
                 return None;
@@ -341,7 +344,8 @@ fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
         | ArtKind::Frame { .. }
         | ArtKind::Group { .. }
         | ArtKind::Image { .. }
-        | ArtKind::ScaleBar { .. } => false,
+        | ArtKind::ScaleBar { .. }
+        | ArtKind::NorthArrow { .. } => false,
     }
 }
 
@@ -355,7 +359,8 @@ fn outline_of(node: &ArtNode) -> Vec<Segment> {
         | ArtKind::Frame { .. }
         | ArtKind::Group { .. }
         | ArtKind::Image { .. }
-        | ArtKind::ScaleBar { .. } => Vec::new(),
+        | ArtKind::ScaleBar { .. }
+        | ArtKind::NorthArrow { .. } => Vec::new(),
     }
 }
 
