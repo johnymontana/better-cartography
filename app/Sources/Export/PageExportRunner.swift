@@ -1,0 +1,312 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import Observation
+import UniformTypeIdentifiers
+
+/// What Layout › Export… writes (#901): several pages into one PDF, or one
+/// page as a PNG or an SVG.
+enum PageExportFormat: String, CaseIterable, Sendable {
+    case pdf, svg, png
+
+    var title: String {
+        switch self {
+        case .pdf: "PDF"
+        case .svg: "SVG"
+        case .png: "PNG"
+        }
+    }
+
+    var fileExtension: String { rawValue }
+
+    var contentType: UTType {
+        switch self {
+        case .pdf: .pdf
+        case .svg: .svg
+        case .png: .png
+        }
+    }
+}
+
+/// The unit of an exported SVG's width and height; its viewBox is in points
+/// either way.
+enum PageSvgUnit: String, CaseIterable, Sendable {
+    case mm, pt
+
+    var engine: SvgUnit {
+        switch self {
+        case .mm: .mm
+        case .pt: .pt
+        }
+    }
+}
+
+/// The page export sheet's choices. The page range is text the engine
+/// resolves (`Engine.resolvePageRange`); the app never parses it.
+struct PageExportChoices: Sendable {
+    var format: PageExportFormat = .pdf
+    var pages = "all"
+    /// PNG only.
+    var dpi = 300.0
+    var includeBleed = false
+    /// SVG only.
+    var svgUnit: PageSvgUnit = .mm
+}
+
+/// `PagesExport` JSON (`schemas/art.schema.json`), what the sheet shows.
+private struct PagesExportResult: Decodable {
+    struct Page: Decodable {
+        let page_id: String
+        let name: String
+    }
+    let file: String
+    let warnings: [String]
+    let pages: [Page]
+}
+
+/// `PageExport` JSON, for a PNG or an SVG page.
+private struct PageExportResult: Decodable {
+    let file: String
+    let warnings: [String]
+}
+
+/// The page export sheet's state and its run (#901): the save panel, the
+/// engine's prepare (under its lock: frames and terrain are compiled there)
+/// and the job (without it) on a detached task, progress by the engine's
+/// steps, Cancel between steps, and the result. As `ExportRunner`, every
+/// worker callback carries its operation's id, so a late one from an older
+/// run never changes a newer one.
+@MainActor
+@Observable
+final class PageExportRunner {
+    enum Phase {
+        /// Choosing options; `message` is the outcome of the last run that
+        /// did not finish (a refusal, an error or a cancel).
+        case editing(message: String?)
+        /// `fraction` is `nil` while the progress is unknown.
+        case running(status: String, fraction: Double?, cancellable: Bool)
+        case finished(files: [URL], warnings: [String])
+    }
+
+    /// The highest PNG resolution, as the engine's `MAX_PAGE_EXPORT_DPI`.
+    static let maximumDPI = 2400.0
+    /// The resolution of a PDF's terrain and raster images, as the engine's
+    /// `PAGE_TERRAIN_DPI` (fixed; presets will choose it).
+    static let pdfImageDPI = 300
+    static let dpiPresets: [Double] = [150, 300, 600]
+    static let onePagePerFile = "PNG and SVG write one page per file; choose PDF for several pages."
+    static let cancelledMessage = "The export was cancelled; nothing was written and an existing file was preserved."
+
+    var choices = PageExportChoices()
+    private(set) var phase: Phase = .editing(message: nil)
+    /// The document's page count when the sheet opened, for its subtitle.
+    let pageCount: Int
+    let documentName: String
+
+    @ObservationIgnored private let engine: Engine
+    @ObservationIgnored private let directory: URL?
+    @ObservationIgnored private let preflight: @MainActor () throws -> Void
+    @ObservationIgnored private var relay: ExportProgressRelay?
+    @ObservationIgnored private var operationID: UUID?
+    /// Whether the current operation's prepare returned: a failure after it
+    /// with Cancel requested is the cancel; one before it is a refusal.
+    @ObservationIgnored private var operationPrepared = false
+    @ObservationIgnored private var isDismissed = false
+    /// The sheet, which hosts the save panel and is dismissed by Done.
+    @ObservationIgnored weak var host: NSViewController?
+
+    init(engine: Engine, documentName: String, directory: URL?,
+         preflight: @escaping @MainActor () throws -> Void) {
+        self.engine = engine
+        self.documentName = documentName
+        self.directory = directory
+        self.preflight = preflight
+        let pages = try? JSONSerialization.jsonObject(with: Data(engine.pageList().utf8)) as? [Any]
+        pageCount = pages?.count ?? 0
+    }
+
+    deinit { relay?.cancel() }
+
+    /// Why the choices cannot be exported, or `nil`. The page range itself
+    /// is the engine's to judge, when Export is chosen.
+    var problem: String? {
+        if choices.pages.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Name the pages to export: e.g. 1-2, 3,1 or all."
+        }
+        if choices.format == .png,
+           !(choices.dpi.isFinite && choices.dpi > 0 && choices.dpi <= Self.maximumDPI) {
+            return "The resolution must be more than 0 and at most \(Int(Self.maximumDPI)) dpi."
+        }
+        return nil
+    }
+
+    var isRunning: Bool {
+        if case .running = phase { return true }
+        return false
+    }
+
+    // MARK: - Running
+
+    /// Check the pages, ask where to save, then run the export.
+    func chooseDestinationAndExport() {
+        guard !isDismissed, !isRunning else { return }
+        guard validatedPages() != nil else { return }
+        let format = choices.format
+        let panel = NSSavePanel()
+        panel.title = "Export \(format.title)"
+        panel.allowedContentTypes = [format.contentType]
+        panel.nameFieldStringValue = "\(documentName).\(format.fileExtension)"
+        panel.canCreateDirectories = true
+        if let directory { panel.directoryURL = directory }
+        let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            self?.destinationChosen(response == .OK ? panel.url : nil)
+        }
+        if let window = host?.view.window {
+            panel.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            completion(panel.runModal())
+        }
+    }
+
+    /// A cancelled save panel leaves the sheet usable; a late completion
+    /// from a dismissed sheet starts nothing.
+    func destinationChosen(_ url: URL?) {
+        guard !isDismissed, let url else { return }
+        run(to: url)
+    }
+
+    /// The pages' ids after the preflight, or `nil` with the reason shown.
+    private func validatedPages() -> [String]? {
+        if let problem { phase = .editing(message: problem); return nil }
+        let ids: [String]
+        do {
+            try preflight()
+            ids = try engine.resolvePageRange(pages: choices.pages)
+        } catch {
+            phase = .editing(message: ExportRunner.message(of: error))
+            return nil
+        }
+        if ids.isEmpty {
+            phase = .editing(message: "The document has no pages to export.")
+            return nil
+        }
+        if choices.format != .pdf, ids.count > 1 {
+            phase = .editing(message: Self.onePagePerFile)
+            return nil
+        }
+        return ids
+    }
+
+    func run(to url: URL) {
+        guard !isDismissed, !isRunning, let ids = validatedPages() else { return }
+        let choices = self.choices
+        guard let (id, relay) = beginOperation(format: choices.format) else { return }
+        let engine = self.engine
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let outcome: Result<([URL], [String]), Error>
+            do {
+                switch choices.format {
+                case .pdf:
+                    // Every page's frames and terrain are compiled under the
+                    // engine's lock; the PDF is written without it.
+                    let job = try engine.preparePagesExport(pages: choices.pages, includeBleed: choices.includeBleed)
+                    await self?.prepared(id: id)
+                    let json = try job.run(path: url.path, listener: relay)
+                    let result = try JSONDecoder().decode(PagesExportResult.self, from: Data(json.utf8))
+                    outcome = .success(([URL(fileURLWithPath: result.file)], result.warnings))
+                case .png, .svg:
+                    let job = try engine.preparePageExport(
+                        pageId: ids[0], svg: choices.format == .svg,
+                        dpi: choices.format == .png ? choices.dpi : 72,
+                        includeBleed: choices.includeBleed, svgUnit: choices.svgUnit.engine)
+                    await self?.prepared(id: id)
+                    let json = try job.run(path: url.path, listener: relay)
+                    let result = try JSONDecoder().decode(PageExportResult.self, from: Data(json.utf8))
+                    outcome = .success(([URL(fileURLWithPath: result.file)], result.warnings))
+                }
+            } catch {
+                outcome = .failure(error)
+            }
+            await self?.finish(outcome, id: id)
+        }
+    }
+
+    /// Cancel at the engine's next step: the PDF document is built in one
+    /// step that cannot be interrupted. Nothing is published after it.
+    func cancel() {
+        relay?.cancel()
+    }
+
+    /// Dismissal cancels this sheet's job and ignores its late callbacks.
+    func dismissed() {
+        guard !isDismissed else { return }
+        isDismissed = true
+        cancel()
+        operationID = nil
+    }
+
+    /// Back to the choices after a result.
+    func exportAgain() {
+        guard !isDismissed, !isRunning else { return }
+        operationID = nil
+        phase = .editing(message: nil)
+    }
+
+    func done() {
+        dismissed()
+        host?.dismiss(nil)
+    }
+
+    private func beginOperation(format: PageExportFormat) -> (UUID, ExportProgressRelay)? {
+        guard !isDismissed, !isRunning else { return nil }
+        let id = UUID()
+        operationID = id
+        operationPrepared = false
+        let relay = ExportProgressRelay { [weak self] done, total in
+            let status = PageExportRunner.status(format: format, done: done, total: total)
+            Task { @MainActor in self?.showProgress(done: done, total: total, status: status, id: id) }
+        }
+        self.relay = relay
+        phase = .running(status: "Preparing snapshot…", fraction: nil, cancellable: true)
+        return (id, relay)
+    }
+
+    /// The engine compiled the pages and released its lock.
+    func prepared(id: UUID) {
+        guard operationID == id else { return }
+        operationPrepared = true
+        phase = .running(status: "Rendering pages…", fraction: nil, cancellable: true)
+    }
+
+    func showProgress(done: UInt32, total: UInt32, status: String, id: UUID) {
+        guard operationID == id else { return }
+        guard case let .running(_, _, cancellable) = phase, total > 0 else { return }
+        phase = .running(status: status, fraction: Double(min(done, total)) / Double(total), cancellable: cancellable)
+    }
+
+    func finish(_ outcome: Result<([URL], [String]), Error>, id: UUID) {
+        guard operationID == id else { return }
+        let cancelled = operationPrepared && relay?.isCancelled == true
+        operationID = nil
+        relay = nil
+        switch outcome {
+        case let .success((files, warnings)):
+            phase = .finished(files: files, warnings: warnings)
+        case let .failure(error):
+            phase = .editing(message: cancelled ? Self.cancelledMessage : ExportRunner.message(of: error))
+        }
+    }
+
+    /// The stage after the engine reported `done` of `total` steps: a PDF
+    /// has two (the document built, the staged file written), a PNG one a
+    /// strip, an SVG two (the document, the file). Before the first step the
+    /// pages are being rendered; after the last the file is published.
+    nonisolated static func status(format: PageExportFormat, done: UInt32, total: UInt32) -> String {
+        if done >= total { return "Publishing…" }
+        switch format {
+        case .pdf: return done == 0 ? "Rendering pages…" : "Writing staged file…"
+        case .png: return "Writing strip \(min(done + 1, total)) of \(total)"
+        case .svg: return done == 0 ? "Rendering pages…" : "Writing staged file…"
+        }
+    }
+}

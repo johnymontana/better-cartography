@@ -244,6 +244,9 @@ pub(crate) enum ArtAction {
         #[command(subcommand)]
         action: crate::art_clip::ClipAction,
     },
+    /// `boolean` and `compound make|release` (#873).
+    #[command(flatten)]
+    Boolean(crate::art_boolean::BooleanAction),
 }
 
 #[derive(Subcommand, Debug)]
@@ -401,12 +404,12 @@ fn parse_fill_rule(text: &str) -> Result<FillRule, String> {
     text.parse()
 }
 
-fn parse_align(text: &str) -> Result<TextAlign, String> {
+pub(crate) fn parse_align(text: &str) -> Result<TextAlign, String> {
     text.parse()
 }
 
 /// Points to two decimals, without trailing zeros.
-fn pt(v: f64) -> String {
+pub(crate) fn pt(v: f64) -> String {
     let text = format!("{v:.2}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text == "-0" {
@@ -468,6 +471,7 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
             crate::art_group::geometry(children.len(), &r.bounds_pt)
                 + &crate::art_clip::geometry(*clip)
         }
+        ArtKind::Attribution { .. } => crate::page_attribution::geometry(&node.kind),
         ArtKind::Image {
             w,
             h,
@@ -517,7 +521,7 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
 
 /// `art get`'s extra lines for text: the face it is set in, the glyphs'
 /// page box and each line.
-fn text_lines(layout: &TextLayout) -> Vec<String> {
+pub(crate) fn text_lines(layout: &TextLayout) -> Vec<String> {
     let mut out = Vec::new();
     out.push(match (&layout.resolved_family, layout.substituted) {
         (Some(family), false) => format!("set in “{family}”"),
@@ -564,6 +568,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             }
         }
         ArtAction::Clip { action } => return crate::art_clip::run(action, events),
+        ArtAction::Boolean(action) => return crate::art_boolean::run(action, events),
         ArtAction::Add {
             package,
             kind:
@@ -826,7 +831,8 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::Frame { .. }
                 | ArtKind::Image { .. }
                 | ArtKind::Group { .. }
-                | ArtKind::ScaleBar { .. } => None,
+                | ArtKind::ScaleBar { .. }
+                | ArtKind::Attribution { .. } => None,
             };
             let text = match r.node.kind {
                 ArtKind::Text { .. } => Some(s.text_get(&art_id).context("reading the text")?),
@@ -835,7 +841,8 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::Frame { .. }
                 | ArtKind::Image { .. }
                 | ArtKind::Group { .. }
-                | ArtKind::ScaleBar { .. } => None,
+                | ArtKind::ScaleBar { .. }
+                | ArtKind::Attribution { .. } => None,
             };
             match (json, path, text) {
                 (true, Some(path), _) => println!("{}", serde_json::to_string(&path)?),

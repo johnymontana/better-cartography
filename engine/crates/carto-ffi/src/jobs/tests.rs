@@ -647,6 +647,52 @@ fn a_held_map_export_is_cancelled_through_its_control() {
     );
 }
 
+/// The same for a page range exported to one PDF (#901): Cancel in the
+/// page export sheet sets the listener's flag, and the held
+/// `export.pages.run` job ends as cancelled without a release.
+#[test]
+fn a_held_pages_export_is_cancelled_through_its_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::new();
+    for size in [[144.0, 72.0], [72.0, 144.0]] {
+        engine
+            .page_add(serde_json::json!({ "size_pt": size }).to_string())
+            .unwrap();
+    }
+    let recorder = Arc::new(Recorder::default());
+    engine.set_job_observer(Some(recorder.clone()));
+    engine.set_job_admission(Some(Policy::new(Admission::Hold)));
+    let path = dir.path().join("held.pdf");
+    let job = engine.prepare_pages_export("all".into(), false).unwrap();
+    let relay = Arc::new(Relay::default());
+    let listener: Arc<dyn ExportListener> = relay.clone();
+    let (done_tx, outcome) = mpsc::channel();
+    let target = path.to_string_lossy().into_owned();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(job.run(target, Some(listener)));
+    });
+    let held = first_job(&engine);
+    assert_eq!(held.operation_id.as_deref(), Some("export.pages.run"));
+    assert_eq!(held.state, JobState::Queued);
+    assert!(outcome.recv_timeout(Duration::from_millis(100)).is_err());
+    relay
+        .cancelled
+        .store(true, std::sync::atomic::Ordering::Release);
+    let result = outcome
+        .recv_timeout(Duration::from_secs(2))
+        .expect("cancel does not wait for a release");
+    assert!(result.is_err(), "cancelled");
+    assert!(!path.exists());
+    assert!(!relay.progressed.load(std::sync::atomic::Ordering::Acquire));
+    let record = engine.job_record(held.id.clone()).unwrap();
+    assert_eq!(record.state, JobState::Cancelled);
+    assert_eq!(
+        recorder.states(&held.id),
+        [JobState::Queued, JobState::Cancelled]
+    );
+    assert!(!engine.release_job(held.id), "no longer held");
+}
+
 #[test]
 fn retired_native_registration_cannot_clear_or_cancel_newer_same_registry_owner() {
     let engine = Engine::new();

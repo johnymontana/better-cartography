@@ -39,9 +39,12 @@
 //! whose asset is missing or does not decode (#874).
 //!
 //! CMYK, and a spot ink's CMYK alternate, is drawn through its ICC profile
-//! (#860, [`crate::color_profile::display_page`]): the document's working
+//! (#860, [`crate::color_profile::ColorManager`]): the document's working
 //! CMYK profile from the package's assets, or a profile of its own. Without
-//! a working CMYK profile it keeps #854's naive placeholder.
+//! a working CMYK profile it keeps #854's naive placeholder. Each paint
+//! keeps its CMYK or spot value and overprint flag beside the colour it is
+//! displayed in (`Paint::tagged`, `Paint::overprint`), so the PDF writer
+//! prints process colour and Separations (#868).
 //!
 //! A scale bar (#853, [`scale_bar`]) is one group too, measured on the map
 //! frame it is linked to each time the page is compiled; one that cannot
@@ -51,6 +54,7 @@
 //! [`crate::art_text::text_item_on_page`] sets: an area text's visible
 //! lines, a path text along its path artwork.
 
+use std::cell::RefCell;
 use std::fmt;
 
 use carto_core::Project;
@@ -166,8 +170,11 @@ pub fn compile_page_with(
         .page(page)
         .ok_or(PageCompileError::PageNotFound(page))?;
     let mut warnings = Vec::new();
-    // CMYK as its ICC profile displays it (#860); a borrow when nothing is.
-    let page = crate::color_profile::display_page(project, page, &scene.assets, &mut warnings);
+    // CMYK as its ICC profile displays it (#860), its value kept (#868).
+    let colors = RefCell::new(crate::color_profile::ColorManager::new(
+        project,
+        &scene.assets,
+    ));
     let mut root = Group::named(page.name.clone());
     if opts.include_bleed && page.bleed_pt > 0.0 {
         let b = page.bleed_pt as f32;
@@ -181,22 +188,31 @@ pub fn compile_page_with(
             db,
             scene,
             items: &page.items,
+            colors: &colors,
         };
         if let Some(group) = compile_node(node, &IDENTITY, &context, &mut warnings)? {
             root.push(Item::Group(group));
         }
     }
-    Ok(DisplayList { root, warnings })
+    // The colour warnings first, as when they were found before the rest.
+    let mut all = colors.into_inner().into_warnings();
+    all.extend(warnings);
+    Ok(DisplayList {
+        root,
+        warnings: all,
+    })
 }
 
 /// What compiling one node needs besides the node.
-struct Context<'a> {
+struct Context<'a, 'c> {
     project: &'a Project,
     db: Option<&'a carto_data::Database>,
     scene: &'a SceneOptions,
     /// The page's items, where a path text finds its path (#851) anywhere
     /// in the page's tree.
     items: &'a [ArtNode],
+    /// Colour management of each drawn node's paints (#860, #868).
+    colors: &'a RefCell<crate::color_profile::ColorManager<'c>>,
 }
 
 /// The group of one visible, validated node (a map frame with its map, a
@@ -206,7 +222,24 @@ struct Context<'a> {
 fn compile_node(
     node: &ArtNode,
     parent: &Affine,
-    context: &Context<'_>,
+    context: &Context<'_, '_>,
+    warnings: &mut Vec<String>,
+) -> Result<Option<Group>, PageCompileError> {
+    let mut group = compile_kind(node, parent, context, warnings)?;
+    // A group's children manage their own paints.
+    if !matches!(node.kind, ArtKind::Group { .. })
+        && let Some(g) = &mut group
+    {
+        context.colors.borrow_mut().manage(g, node);
+    }
+    Ok(group)
+}
+
+/// [`compile_node`] before colour management.
+fn compile_kind(
+    node: &ArtNode,
+    parent: &Affine,
+    context: &Context<'_, '_>,
     warnings: &mut Vec<String>,
 ) -> Result<Option<Group>, PageCompileError> {
     Ok(match &node.kind {
@@ -268,6 +301,17 @@ fn compile_node(
                     ..Group::default()
                 })
             }
+        }
+        // An attribution block (#884) is the point text of its credits:
+        // drawn as point text is, its substituted font reported the same way.
+        ArtKind::Attribution { .. } => {
+            let mut at_page = node.clone();
+            at_page.transform = compose(parent, &node.transform);
+            warnings.extend(crate::art_text::substitution_warning(
+                &at_page,
+                context.items,
+            ));
+            node_group(node)
         }
         // A placed image (#874): its asset's pixels between its fill and
         // stroke, clipped to its box.

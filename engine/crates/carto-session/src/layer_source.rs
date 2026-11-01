@@ -98,8 +98,9 @@ fn snapshot_of(layer: &Layer) -> Result<Option<SourceSnapshot>, SessionError> {
     })
 }
 
-/// [`snapshot_of`] with the bare parse error.
-fn parse_snapshot(layer: &Layer) -> Result<Option<SourceSnapshot>, serde_json::Error> {
+/// [`snapshot_of`] with the bare parse error. The attribution block's
+/// credits read it too (`art::attribution`, #884).
+pub(crate) fn parse_snapshot(layer: &Layer) -> Result<Option<SourceSnapshot>, serde_json::Error> {
     match &layer.source {
         None => Ok(None),
         Some(LayerSource::Catalog { snapshot }) => SourceSnapshot::deserialize(snapshot).map(Some),
