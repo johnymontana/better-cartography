@@ -70,6 +70,18 @@ def prune(target: Path, keep: int) -> list[Path]:
                 for stale in entries[keep:]:
                     shutil.rmtree(stale, ignore_errors=True)
                     removed.append(stale)
+        # Example binaries (the schemas and capabilities generators) are hashed per branch too.
+        examples = profile / "examples"
+        if examples.is_dir():
+            for hashes in executable_sets(examples).values():
+                ordered = sorted(hashes.values(), key=lambda files: max(mtime(f) for f in files), reverse=True)
+                for files in ordered[keep:]:
+                    for stale in files:
+                        if stale.is_dir():
+                            shutil.rmtree(stale, ignore_errors=True)
+                        else:
+                            stale.unlink(missing_ok=True)
+                        removed.append(stale)
         deps = profile / "deps"
         if deps.is_dir():
             # One artifact set per (crate, metadata hash): the rlib, the test binary, its
