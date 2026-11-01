@@ -38,9 +38,10 @@
 //! [`ArtKind::check_appearance`] and [`ArtNode::page_bounds`], so a slice
 //! adding a kind (`Group`) adds one arm to each. `Rect` (#837), `Path`
 //! (#842), point `Text` (#845, [`text`]) and the map frame `Frame`
-//! ([`frame`], #844) are the kinds so far, `Group` (#855, [`group`]):
-//! child nodes placed in the group's own space, and the frame-linked scale
-//! bar `ScaleBar` ([`furniture`], #853). The enum is
+//! ([`frame`], #844), the placed image `Image` ([`image`], #874) and the
+//! frame-linked scale bar `ScaleBar` ([`furniture`], #853) are the kinds so
+//! far, and `Group` (#855, [`group`]): child nodes placed in the group's own
+//! space. The enum is
 //! internally tagged by `"type"` with no catch-all variant: a build that
 //! meets a kind it does not know fails to read the file and never rewrites
 //! it. Every artwork object also refuses fields it does not know, for the
@@ -71,6 +72,7 @@ pub mod frame_overrides;
 pub mod furniture;
 pub mod group;
 pub mod hit;
+pub mod image;
 pub mod mask;
 pub mod path;
 mod rect;
@@ -92,6 +94,7 @@ pub use frame::{FRAME_ROTATION_ISSUE, FrameScale, FrameView};
 pub use frame_overrides::FrameLayerOverride;
 pub use furniture::{ScaleBarStyle, ScaleLabelFormat, ScaleUnits};
 pub use group::{ArtLocation, MAX_GROUP_DEPTH};
+pub use image::{MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE_PX};
 pub use mask::MAX_CLIP_DEPTH;
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign, TextFrame, VAlign};
@@ -376,6 +379,28 @@ pub enum ArtKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clip: Option<ArtId>,
     },
+    /// A placed image ([`image`], #874): the `crop_px` rectangle `[x, y, w,
+    /// h]` of the package asset `asset`'s `px` source pixels drawn into a
+    /// `w` × `h` point box spanning `(0, 0)–(w, h)` in the node's space.
+    /// Its fill draws under the pixels and its stroke over them.
+    Image {
+        /// The asset's plain name under `assets/`.
+        asset: String,
+        /// The asset's sha256, 64 lowercase hex digits.
+        sha256: String,
+        /// `[width, height]` of the source, in pixels.
+        px: [u32; 2],
+        /// `[x, y, w, h]` of the source pixels shown, from its top-left.
+        crop_px: [f64; 4],
+        w: f64,
+        h: f64,
+        /// The name of the ICC profile the source carries, recorded only;
+        /// drawn without colour management until M5-24.
+        #[serde(default)]
+        profile: Option<String>,
+        /// The file name the image was placed from.
+        source_name: String,
+    },
     /// A scale bar ([`furniture`], #853) measuring the map frame `frame`
     /// on the same page: its units, segments, the longest it may be
     /// (`length_hint_pt`), its style and its labels. Its lengths and labels
@@ -478,6 +503,18 @@ pub enum ArtField {
     /// A group's children (#855): too deep, a duplicate id or an invalid
     /// child.
     Children,
+    /// An image's asset name (#874).
+    Asset,
+    /// An image's asset fingerprint (#874).
+    Sha256,
+    /// An image's source size in pixels (#874).
+    Px,
+    /// An image's crop in source pixels (#874).
+    CropPx,
+    /// An image's ICC profile name (#874).
+    Profile,
+    /// The file name an image was placed from (#874).
+    SourceName,
     /// The map frame a scale bar is linked to (#853).
     LinkedFrame,
     /// A scale bar's units (#853).
@@ -507,7 +544,9 @@ impl ArtField {
     /// `"frame/inset"`, `"frame/path"`, `"frame/offset"`; an appearance's
     /// `"slots"`, and a slot's own fields (#866) as the slot spells them:
     /// `"id"`, `"paint"`, `"opacity"`, `"blend"`, `"width_pt"`, `"cap"`,
-    /// `"join"`, `"dash"`, `"align"`, `"enabled"`, `"kind"`.
+    /// `"join"`, `"dash"`, `"align"`, `"enabled"`, `"kind"`; an image's
+    /// `"asset"`, `"sha256"`, `"px"`, `"crop_px"`, `"profile"` or
+    /// `"source_name"` (#874).
     pub const fn name(self) -> &'static str {
         match self {
             ArtField::Name => "name",
@@ -557,6 +596,12 @@ impl ArtField {
             ArtField::SlotEnabled => "enabled",
             ArtField::SlotKind => "kind",
             ArtField::Children => "children",
+            ArtField::Asset => "asset",
+            ArtField::Sha256 => "sha256",
+            ArtField::Px => "px",
+            ArtField::CropPx => "crop_px",
+            ArtField::Profile => "profile",
+            ArtField::SourceName => "source_name",
             ArtField::LinkedFrame => "frame",
             ArtField::Units => "units",
             ArtField::Segments => "segments",
@@ -833,9 +878,9 @@ impl ArtNode {
     /// space they are in. A group's are its children's, through `t`.
     pub fn bounds_through(&self, t: &[f64; 6]) -> [f64; 4] {
         match &self.kind {
-            ArtKind::Rect { w, h, .. } | ArtKind::Frame { w, h, .. } => {
-                transformed_box(t, [0.0, 0.0, *w, *h])
-            }
+            ArtKind::Rect { w, h, .. }
+            | ArtKind::Frame { w, h, .. }
+            | ArtKind::Image { w, h, .. } => transformed_box(t, [0.0, 0.0, *w, *h]),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, t),
             ArtKind::Text { anchor, frame, .. } => transformed_box(t, text::bounds(*anchor, frame)),
             ArtKind::Group { children, clip } => match mask::clip_child(children, *clip) {
@@ -908,6 +953,7 @@ impl ArtKind {
             ArtKind::Text { .. } => "text",
             ArtKind::Frame { .. } => "frame",
             ArtKind::Group { .. } => "group",
+            ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale_bar",
         }
     }
@@ -920,6 +966,7 @@ impl ArtKind {
             ArtKind::Text { .. } => "text",
             ArtKind::Frame { .. } => "map frame",
             ArtKind::Group { .. } => "group",
+            ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale bar",
         }
     }
@@ -941,6 +988,25 @@ impl ArtKind {
             ArtKind::Group { children, clip } => {
                 group::validate(children).and_then(|()| mask::validate(children, *clip))
             }
+            ArtKind::Image {
+                asset,
+                sha256,
+                px,
+                crop_px,
+                w,
+                h,
+                profile,
+                source_name,
+            } => image::validate(&image::ImageFields {
+                asset,
+                sha256,
+                px: *px,
+                crop_px: *crop_px,
+                w: *w,
+                h: *h,
+                profile: profile.as_deref(),
+                source_name,
+            }),
             ArtKind::ScaleBar {
                 segments,
                 length_hint_pt,
@@ -956,7 +1022,10 @@ impl ArtKind {
     /// slot of its own (#855): its items carry their own.
     pub fn check_appearance(&self, appearance: &Appearance) -> Result<(), ArtError> {
         match self {
-            ArtKind::Rect { .. } | ArtKind::Path { .. } | ArtKind::Frame { .. } => Ok(()),
+            ArtKind::Rect { .. }
+            | ArtKind::Path { .. }
+            | ArtKind::Frame { .. }
+            | ArtKind::Image { .. } => Ok(()),
             ArtKind::Text { .. } => {
                 text::check_appearance(appearance).and_then(|()| appearance.check_one_plain_fill())
             }
@@ -985,6 +1054,7 @@ impl ArtKind {
                 Some(by) => by.bounds_in(&IDENTITY),
                 None => group::bounds(children, &IDENTITY),
             },
+            ArtKind::Image { w, h, .. } => rect::bounds(*w, *h),
             ArtKind::ScaleBar {
                 length_hint_pt,
                 label_format,
@@ -1000,7 +1070,8 @@ impl ArtKind {
     /// transform. Empty when nothing is drawn. Call it on a node that passed
     /// [`ArtNode::validate`], whose geometry is then finite as `f32`. A map
     /// frame's items are its fill and neatline only: its map needs the
-    /// project's data, which the page compiler draws between them. A
+    /// project's data, which the page compiler draws between them; an
+    /// image's likewise, its pixels being the package's asset. A
     /// group's are its visible children's, each a display-list group under
     /// its own transform, so a map frame inside one draws as just said
     /// (`carto_render::page` compiles groups itself, maps included).
@@ -1058,6 +1129,7 @@ impl ArtKind {
                     _ => items,
                 }
             }
+            ArtKind::Image { w, h, .. } => image::to_items(*w, *h, appearance),
             // Its lengths take the linked frame's measurement, which needs
             // PROJ: `carto_render::page::scale_bar` draws it.
             ArtKind::ScaleBar { .. } => Vec::new(),
@@ -1074,7 +1146,8 @@ impl ArtKind {
             | ArtKind::Path { .. }
             | ArtKind::Text { .. }
             | ArtKind::Frame { .. }
-            | ArtKind::Group { .. } => None,
+            | ArtKind::Group { .. }
+            | ArtKind::Image { .. } => None,
         }
     }
 }
