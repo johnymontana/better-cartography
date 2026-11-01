@@ -11896,6 +11896,11 @@ pub use art::{EffectKindName, EffectPatch, EffectRecord, EffectSpec};
 pub use art::{LayoutFrame, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 pub use art::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
+// Paragraph and character styles (#867).
+pub use art::{
+    ResolvedStyle, TextRunRecord, TextStyleLink, TextStyleProps, TextStyleRecord, TextStyleSpec,
+    TextStyleUpdate,
+};
 pub use carto_core::art::TextFrame;
 pub use carto_render::page::north_arrow::{NorthArrowLayout, NorthMeasure};
 pub use carto_render::page::scale_bar::{FrameMeasure, MeasureMethod, ScaleBarLayout};
