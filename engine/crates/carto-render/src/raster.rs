@@ -1275,11 +1275,15 @@ mod tests {
         let square =
             |x: f32| Path::polygon(&[[x, 0.0], [x + 32.0, 0.0], [x + 32.0, 32.0], [x, 32.0]]);
         let linear = Paint {
+            tagged: None,
+            overprint: false,
             pattern: None,
             color: Color::BLACK,
             gradient: Some(Gradient::linear_at_angle(90.0, two_stops(red, blue))),
         };
         let radial = Paint {
+            tagged: None,
+            overprint: false,
             pattern: None,
             color: Color::BLACK,
             gradient: Some(Gradient::radial_in_bounds(two_stops(red, blue))),
@@ -1335,6 +1339,8 @@ mod tests {
             end: [64.0, 0.0],
         };
         let paint = Paint {
+            tagged: None,
+            overprint: false,
             pattern: None,
             color: Color::BLACK,
             gradient: Some(points),
@@ -1359,6 +1365,8 @@ mod tests {
     fn gradient_strokes_and_their_fallback() {
         let (red, blue) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
         let paint = Paint {
+            tagged: None,
+            overprint: false,
             pattern: None,
             color: Color::rgb(0, 255, 0),
             gradient: Some(Gradient::linear_at_angle(0.0, two_stops(red, blue))),

@@ -27,6 +27,8 @@ mod art_group;
 mod art_clip;
 // Opacity and luminance masks of page artwork (#882).
 mod art_mask;
+// Compound paths and path booleans (#873).
+mod art_boolean;
 mod capability;
 mod catalog;
 mod catalog_3dep;
@@ -40,6 +42,7 @@ mod eval;
 mod jobs;
 mod label_tidy;
 mod page;
+mod page_attribution;
 mod page_scale_bar;
 mod proposal;
 mod terrain;

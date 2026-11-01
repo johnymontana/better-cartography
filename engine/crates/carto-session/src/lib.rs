@@ -11874,9 +11874,11 @@ pub use tile_table::{
 mod art;
 pub use art::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
 pub use art::{
-    ArtRecord, DEFAULT_TEXT_FILL, FramePatch, FrameRecord, FrameScalePolicy, FrameSpec, PageSize,
-    PageSpec, PageSummary, PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout,
-    TextLine, TextPatch, TextRecord, TextSpec,
+    ArtRecord, AttributionCode, AttributionDiagnostic, AttributionPatch, AttributionRecord,
+    AttributionRegeneration, AttributionSource, AttributionSpec, CreditOrigin, DEFAULT_TEXT_FILL,
+    FramePatch, FrameRecord, FrameScalePolicy, FrameSpec, PageSize, PageSpec, PageSummary,
+    PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout, TextLine, TextPatch,
+    TextRecord, TextSpec,
 };
 pub use art::{
     DEFAULT_IMAGE_PPI, ImageDetails, ImagePatch, ImageRecord, ImageSpec, MAX_IMAGE_FILE_BYTES,
@@ -11911,6 +11913,8 @@ pub use color::SwatchSpec;
 mod art_group;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Compound paths and path booleans (#873).
+mod art_boolean;
 // The document's colour profiles: inspect, assign and convert with ICC (#860).
 mod color_profile;
 pub use color_profile::{

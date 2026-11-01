@@ -154,7 +154,7 @@ fn hit_through(
     let reach = band.as_ref().map_or(0.0, |b| b.reach);
     let [x0, y0, x1, y1] = match &node.kind {
         // A text's model bounds are only its anchor; its glyphs take the box.
-        ArtKind::Text { .. } => transformed_box(t, text_box(node)?),
+        ArtKind::Text { .. } | ArtKind::Attribution { .. } => transformed_box(t, text_box(node)?),
         _ => node.bounds_through(t),
     };
     if p[0] < x0 - reach || p[0] > x1 + reach || p[1] < y0 - reach || p[1] > y1 + reach {
@@ -208,7 +208,8 @@ fn hit_through(
             let local = apply_transform(&invert(t)?, p);
             inside_rounded_rect(local, *w, *h, 0.0).then_some(HitPart::Fill)
         }
-        ArtKind::Text { .. } => {
+        // An attribution block is point text (#884).
+        ArtKind::Text { .. } | ArtKind::Attribution { .. } => {
             let [bx0, by0, bx1, by1] = text_box(node)?;
             if !fill {
                 return None;
@@ -261,7 +262,7 @@ pub fn hit_scope(
     text_box: impl Fn(&ArtNode) -> Option<[f64; 4]>,
 ) -> Vec<ArtHit> {
     let shaped = |n: &ArtNode| match n.kind {
-        ArtKind::Text { .. } => text_box(n),
+        ArtKind::Text { .. } | ArtKind::Attribution { .. } => text_box(n),
         _ => None,
     };
     nodes
@@ -299,7 +300,7 @@ pub fn hit_group(
         return hit_scope(children, world, p, tolerance_pt, include_locked, text_box);
     };
     let shaped = |n: &ArtNode| match n.kind {
-        ArtKind::Text { .. } => text_box(n),
+        ArtKind::Text { .. } | ArtKind::Attribution { .. } => text_box(n),
         _ => None,
     };
     let inside = inside_clip(by, &compose(world, &by.transform), p);
@@ -346,7 +347,8 @@ fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
         | ArtKind::Frame { .. }
         | ArtKind::Group { .. }
         | ArtKind::Image { .. }
-        | ArtKind::ScaleBar { .. } => false,
+        | ArtKind::ScaleBar { .. }
+        | ArtKind::Attribution { .. } => false,
     }
 }
 
@@ -360,7 +362,8 @@ fn outline_of(node: &ArtNode) -> Vec<Segment> {
         | ArtKind::Frame { .. }
         | ArtKind::Group { .. }
         | ArtKind::Image { .. }
-        | ArtKind::ScaleBar { .. } => Vec::new(),
+        | ArtKind::ScaleBar { .. }
+        | ArtKind::Attribution { .. } => Vec::new(),
     }
 }
 

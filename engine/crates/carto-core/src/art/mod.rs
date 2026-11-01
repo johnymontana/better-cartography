@@ -38,8 +38,9 @@
 //! [`ArtKind::check_appearance`] and [`ArtNode::page_bounds`], so a slice
 //! adding a kind (`Group`) adds one arm to each. `Rect` (#837), `Path`
 //! (#842), point `Text` (#845, [`text`]) and the map frame `Frame`
-//! ([`frame`], #844), the placed image `Image` ([`image`], #874) and the
-//! frame-linked scale bar `ScaleBar` ([`furniture`], #853) are the kinds so
+//! ([`frame`], #844), the placed image `Image` ([`image`], #874), the
+//! frame-linked scale bar `ScaleBar` ([`furniture`], #853) and the
+//! attribution block `Attribution` ([`attribution`], #884) are the kinds so
 //! far, and `Group` (#855, [`group`]): child nodes placed in the group's own
 //! space. The enum is
 //! internally tagged by `"type"` with no catch-all variant: a build that
@@ -67,6 +68,9 @@
 //! it is in.
 
 mod appearance;
+pub mod attribution;
+// Compound paths and the four path booleans (#873).
+pub mod boolean;
 pub mod frame;
 pub mod frame_overrides;
 pub mod furniture;
@@ -90,6 +94,7 @@ pub use appearance::{
     Appearance, AppearanceSlot, MAX_APPEARANCE_SLOTS, MAX_DASH_LENGTHS, Paint, SlotKind, Stroke,
     StrokeAlign,
 };
+pub use attribution::{AttributionScope, AttributionTextStyle};
 pub use frame::{FRAME_ROTATION_ISSUE, FrameScale, FrameView};
 pub use frame_overrides::FrameLayerOverride;
 pub use furniture::{ScaleBarStyle, ScaleLabelFormat, ScaleUnits};
@@ -383,6 +388,28 @@ pub enum ArtKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mask: Option<GroupMask>,
     },
+    /// An attribution block ([`attribution`], #884): point text whose
+    /// content is `prefix`, the credits of the sources `scope` shows joined
+    /// by `separator`, then `suffix`, set in `text_style` at `anchor`.
+    /// `credits` is what the session last regenerated, stored as it was.
+    /// Filled with the node's fill; no stroke.
+    Attribution {
+        scope: AttributionScope,
+        text_style: AttributionTextStyle,
+        /// `[x, y]` in the node's own space.
+        #[serde(default)]
+        anchor: [f64; 2],
+        /// A line break when absent: one credit a line.
+        #[serde(default = "attribution::default_separator")]
+        separator: String,
+        #[serde(default)]
+        prefix: String,
+        #[serde(default)]
+        suffix: String,
+        /// The distinct credits, in the order the sources first draw.
+        #[serde(default)]
+        credits: Vec<String>,
+    },
     /// A placed image ([`image`], #874): the `crop_px` rectangle `[x, y, w,
     /// h]` of the package asset `asset`'s `px` source pixels drawn into a
     /// `w` × `h` point box spanning `(0, 0)–(w, h)` in the node's space.
@@ -507,6 +534,13 @@ pub enum ArtField {
     /// A group's children (#855): too deep, a duplicate id or an invalid
     /// child.
     Children,
+    /// An attribution block's scope, separator, prefix, suffix and credit
+    /// lines (#884).
+    Scope,
+    Separator,
+    Prefix,
+    Suffix,
+    Credits,
     /// An image's asset name (#874).
     Asset,
     /// An image's asset fingerprint (#874).
@@ -542,10 +576,12 @@ impl ArtField {
     /// `"subpaths"`, `"svg_d"`, `"fill_rule"`, `"content"`, `"font"`, `"align"`,
     /// `"tracking_pt"`, `"anchor"`, `"stroke"`, `"center"`,
     /// `"scale_denominator"`, `"rotation_deg"`, `"clip"`, `"crs"`,
-    /// `"fit_extent"` or `"frame"`, or a scale bar's (#853) `"frame"` (its
-    /// linked map frame: the same JSON key as a text's frame, since each kind
-    /// owns one), `"units"`, `"segments"`, `"length_hint_pt"`, `"style"` and
-    /// `"label_format/show_note"`; a font's own fields are the JSON pointer
+    /// `"fit_extent"` or `"frame"`, an attribution block's (#884) `"scope"`,
+    /// `"separator"`, `"prefix"`, `"suffix"` or `"credits"`, or a scale
+    /// bar's (#853) `"frame"` (its linked map frame: the same JSON key as a
+    /// text's frame, since each kind owns one), `"units"`, `"segments"`,
+    /// `"length_hint_pt"`, `"style"` and `"label_format/show_note"`; a
+    /// font's own fields are the JSON pointer
     /// below `font`: `"font/family"`, `"font/size_pt"`, `"font/weight"`, a
     /// text frame's below `frame`: `"frame/w"`, `"frame/h"`,
     /// `"frame/inset"`, `"frame/path"`, `"frame/offset"`; an appearance's
@@ -603,6 +639,11 @@ impl ArtField {
             ArtField::SlotEnabled => "enabled",
             ArtField::SlotKind => "kind",
             ArtField::Children => "children",
+            ArtField::Scope => "scope",
+            ArtField::Separator => "separator",
+            ArtField::Prefix => "prefix",
+            ArtField::Suffix => "suffix",
+            ArtField::Credits => "credits",
             ArtField::Asset => "asset",
             ArtField::Sha256 => "sha256",
             ArtField::Px => "px",
@@ -895,6 +936,7 @@ impl ArtNode {
                 Some(by) => by.bounds_in(t),
                 None => group::bounds(children, t),
             },
+            ArtKind::Attribution { anchor, .. } => transformed_box(t, attribution::bounds(*anchor)),
             ArtKind::ScaleBar { .. } => transformed_box(t, self.kind.local_bounds()),
         }
     }
@@ -961,6 +1003,7 @@ impl ArtKind {
             ArtKind::Text { .. } => "text",
             ArtKind::Frame { .. } => "frame",
             ArtKind::Group { .. } => "group",
+            ArtKind::Attribution { .. } => "attribution",
             ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale_bar",
         }
@@ -974,6 +1017,7 @@ impl ArtKind {
             ArtKind::Text { .. } => "text",
             ArtKind::Frame { .. } => "map frame",
             ArtKind::Group { .. } => "group",
+            ArtKind::Attribution { .. } => "attribution",
             ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale bar",
         }
@@ -993,6 +1037,15 @@ impl ArtKind {
             } => text::validate(content, font, *tracking_pt, *anchor)
                 .and_then(|()| text::validate_frame(frame)),
             ArtKind::Frame { w, h, view, .. } => frame::validate(*w, *h, view),
+            ArtKind::Attribution {
+                text_style,
+                anchor,
+                separator,
+                prefix,
+                suffix,
+                credits,
+                ..
+            } => attribution::validate(text_style, *anchor, separator, prefix, suffix, credits),
             ArtKind::Group {
                 children,
                 clip,
@@ -1041,6 +1094,8 @@ impl ArtKind {
             ArtKind::Text { .. } => {
                 text::check_appearance(appearance).and_then(|()| appearance.check_one_plain_fill())
             }
+            // An attribution block is point text (#884).
+            ArtKind::Attribution { .. } => attribution::check_appearance(appearance),
             ArtKind::Group { .. } => {
                 let field = match (appearance.fill_paint(), appearance.stroke()) {
                     (None, None) => return Ok(()),
@@ -1066,6 +1121,7 @@ impl ArtKind {
                 Some(by) => by.bounds_in(&IDENTITY),
                 None => group::bounds(children, &IDENTITY),
             },
+            ArtKind::Attribution { anchor, .. } => attribution::bounds(*anchor),
             ArtKind::Image { w, h, .. } => rect::bounds(*w, *h),
             ArtKind::ScaleBar {
                 length_hint_pt,
@@ -1147,6 +1203,17 @@ impl ArtKind {
                     },
                 )]
             }
+            ArtKind::Attribution {
+                text_style,
+                anchor,
+                separator,
+                prefix,
+                suffix,
+                credits,
+                ..
+            } => attribution::to_items(
+                text_style, *anchor, separator, prefix, suffix, credits, appearance,
+            ),
             ArtKind::Image { w, h, .. } => image::to_items(*w, *h, appearance),
             // Its lengths take the linked frame's measurement, which needs
             // PROJ: `carto_render::page::scale_bar` draws it.
@@ -1165,7 +1232,8 @@ impl ArtKind {
             | ArtKind::Text { .. }
             | ArtKind::Frame { .. }
             | ArtKind::Group { .. }
-            | ArtKind::Image { .. } => None,
+            | ArtKind::Image { .. }
+            | ArtKind::Attribution { .. } => None,
         }
     }
 }

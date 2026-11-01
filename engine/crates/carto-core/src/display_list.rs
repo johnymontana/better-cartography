@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::color::ColorValue;
 use crate::project::LayerId;
 use crate::style::Color;
 
@@ -267,15 +268,81 @@ pub struct FeatureRef {
 
 /// What a fill, a stroke or text is painted with: a solid colour, or a
 /// gradient.
-#[derive(Debug, Clone, PartialEq, Hash)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Paint {
     /// The solid colour, and where a [`gradient`](Self::gradient) cannot be
-    /// drawn (see [`Gradient::applies_to`]) its fallback.
+    /// drawn (see [`Gradient::applies_to`]) its fallback. For a
+    /// [`tagged`](Self::tagged) paint, the sRGB it is displayed in.
     pub color: Color,
     /// Drawn instead of [`color`](Self::color) when set and applicable.
     pub gradient: Option<Gradient>,
     /// A repeating image in page coordinates; takes precedence over a gradient.
     pub pattern: Option<Pattern>,
+    /// The CMYK or spot-ink value page artwork is painted in (#868), which
+    /// the PDF writer prints as process colour or a Separation; the screen
+    /// and the other backends draw [`color`](Self::color). Only page
+    /// compilation sets it, and never to sRGB: map layers, images and
+    /// terrain stay untagged. A CMYK value's (or a spot's CMYK alternate's)
+    /// `profile` is the ICC profile it was resolved in (`asset:<name>.icc`),
+    /// or `None` when it is printed as DeviceCMYK. Boxed, so an untagged
+    /// paint, which is every paint of a map, stays as small as before.
+    pub tagged: Option<Box<ColorValue>>,
+    /// Overprint the inks under this paint instead of knocking them out
+    /// (#868): a fill's `op`, a stroke's `OP`, with `OPM 1`. Only a
+    /// [`tagged`](Self::tagged) paint overprints in PDF; the other backends
+    /// ignore it.
+    pub overprint: bool,
+}
+
+impl std::hash::Hash for Paint {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.color.hash(state);
+        self.gradient.hash(state);
+        self.pattern.hash(state);
+        self.tagged.is_some().hash(state);
+        if let Some(value) = &self.tagged {
+            hash_color_value(value, state);
+        }
+        self.overprint.hash(state);
+    }
+}
+
+/// `0.0` and `-0.0` are equal, so they hash alike.
+fn hash_f64<H: std::hash::Hasher>(v: f64, state: &mut H) {
+    use std::hash::Hash as _;
+    (v + 0.0).to_bits().hash(state);
+}
+
+fn hash_color_value<H: std::hash::Hasher>(value: &ColorValue, state: &mut H) {
+    use std::hash::Hash as _;
+    std::mem::discriminant(value).hash(state);
+    match value {
+        ColorValue::Rgb { color, profile } => {
+            color.hash(state);
+            profile.hash(state);
+        }
+        ColorValue::Cmyk {
+            c,
+            m,
+            y,
+            k,
+            profile,
+        } => {
+            for v in [c, m, y, k] {
+                hash_f64(*v, state);
+            }
+            profile.hash(state);
+        }
+        ColorValue::Spot {
+            name,
+            tint,
+            alternate,
+        } => {
+            name.hash(state);
+            hash_f64(*tint, state);
+            hash_color_value(alternate, state);
+        }
+    }
 }
 
 /// Shared unpremultiplied RGBA pixels of a pattern asset.
@@ -319,11 +386,22 @@ impl From<Color> for Paint {
             pattern: None,
             color,
             gradient: None,
+            tagged: None,
+            overprint: false,
         }
     }
 }
 
 impl Paint {
+    /// A solid paint displayed as `display` and printed as `value` (#868):
+    /// tagged when `value` is CMYK or a spot ink, plain `display` for sRGB.
+    pub fn tagged(display: Color, value: &ColorValue) -> Self {
+        Paint {
+            tagged: value.is_tagged().then(|| Box::new(value.clone())),
+            ..Paint::from(display)
+        }
+    }
+
     /// The gradient to draw an item whose path has `bounds` with, if any:
     /// `None` when there is none or it [does not apply](Gradient::applies_to),
     /// and the item is drawn in [`color`](Self::color).
@@ -940,9 +1018,8 @@ mod tests {
         assert!(!empty.applies_to(Some([0.0, 0.0, 1.0, 1.0])));
 
         let paint = Paint {
-            pattern: None,
-            color: Color::BLACK,
             gradient: Some(g.clone()),
+            ..Paint::from(Color::BLACK)
         };
         assert_eq!(paint.gradient_for(Some([0.0, 0.0, 1.0, 1.0])), Some(&g));
         assert_eq!(paint.gradient_for(Some([0.0, 0.0, 0.0, 1.0])), None);
@@ -958,19 +1035,16 @@ mod tests {
             color: Color::WHITE,
         };
         let a = Paint {
-            pattern: None,
-            color: Color::BLACK,
             gradient: Some(Gradient::radial_in_bounds(vec![stop(0.0)])),
+            ..Paint::from(Color::BLACK)
         };
         let negative_zero = Paint {
-            pattern: None,
-            color: Color::BLACK,
             gradient: Some(Gradient::radial_in_bounds(vec![stop(-0.0)])),
+            ..Paint::from(Color::BLACK)
         };
         let other = Paint {
-            pattern: None,
-            color: Color::BLACK,
             gradient: Some(Gradient::radial_in_bounds(vec![stop(0.5)])),
+            ..Paint::from(Color::BLACK)
         };
         assert_eq!(a, negative_zero);
         assert_eq!(hash(&a), hash(&negative_zero), "equal paints hash alike");
@@ -996,5 +1070,13 @@ mod tests {
             "unknown blend mode “dissolve” (expected one of normal, multiply, screen, overlay, \
              darken, lighten, soft_light, hard_light)"
         );
+    }
+
+    /// A tag (#868) costs an untagged paint, which is every paint of a map,
+    /// one pointer and a flag.
+    #[test]
+    fn a_paint_stays_small() {
+        assert_eq!(std::mem::size_of::<Option<Box<ColorValue>>>(), 8);
+        assert!(std::mem::size_of::<Paint>() <= 80);
     }
 }

@@ -7,21 +7,26 @@ use std::path::Path;
 use carto_core::art::{ArtKind, Page};
 use carto_core::display_list::DisplayList;
 use carto_render::pdf::{
-    PdfError, PdfFrame, PdfOptions, PdfPage, PdfPageLayers, check, write_pdf_document,
+    IccProfiles, PdfError, PdfFrame, PdfOptions, PdfPage, PdfPageLayers, check,
+    write_pdf_document_with,
 };
 
 use super::PageExportJob;
 use crate::{ExportProgress, SessionError, ValidationProblem};
 
 /// Refuse a page the PDF writer cannot write, before any job or file: a
-/// validation problem at `/format`, code `font_not_embeddable` naming a
-/// font whose licence forbids embedding (outlining arrives with #862) or
-/// whose glyphs are colour images, such as emoji (#857). Gradients and
-/// patterns are written since #875. Shapes the page's text to find its
-/// fonts.
+/// validation problem at `/format`, code `unsupported` for good naming
+/// the artwork for a spot ink under a gradient, a pattern or a blend mode
+/// other than normal, or named as a colorant PDF reserves (#868); or code
+/// `font_not_embeddable` naming a font whose licence forbids embedding
+/// (outlining arrives with #862) or whose glyphs are colour images, such
+/// as emoji (#857). Gradients and patterns are written since #875, CMYK
+/// and spot inks as process colour and Separations (#868). Shapes the
+/// page's text to find its fonts.
 pub(super) fn refuse_unsupported(dl: &DisplayList) -> Result<(), SessionError> {
     let (code, message) = match check(dl) {
         Ok(()) => return Ok(()),
+        Err(PdfError::Spot(refusal)) => ("unsupported", refusal.message()),
         Err(PdfError::Font(refusal)) => ("font_not_embeddable", refusal.message()),
         Err(e) => ("unsupported", e.to_string()),
     };
@@ -30,36 +35,6 @@ pub(super) fn refuse_unsupported(dl: &DisplayList) -> Result<(), SessionError> {
         code: code.into(),
         message,
     }]))
-}
-
-/// Refuse a page with a visible CMYK or spot-ink fill or stroke, before any
-/// job or file: the display list and the PDF writer are sRGB only, so the
-/// PDF would carry the naive display colour as DeviceRGB without a word
-/// (#854). A disabled slot draws nothing, so its paint does not count
-/// (#866). A validation problem at `/format`, code `unsupported`; PNG and
-/// SVG draw the display colour.
-pub(super) fn refuse_tagged(page: &Page) -> Result<(), SessionError> {
-    // Visible nodes in visible groups too (#855).
-    let tagged = carto_core::art::group::visible_nodes(&page.items)
-        .into_iter()
-        .find(|n| {
-            n.appearance
-                .slots()
-                .iter()
-                .any(|slot| slot.enabled && slot.paint.is_tagged())
-        });
-    match tagged {
-        Some(node) => Err(SessionError::Validation(vec![ValidationProblem {
-            path: "/format".into(),
-            code: "unsupported".into(),
-            message: format!(
-                "artwork “{}” is painted in CMYK or a spot colour: CMYK and spot colours in PDF \
-                 arrive with #868",
-                node.name
-            ),
-        }])),
-        None => Ok(()),
-    }
 }
 
 /// The page's drawn map frames, in drawing order, those in groups of
@@ -93,19 +68,21 @@ pub(super) fn pdf_page(size_pt: [f64; 2], bleed_pt: f64, include_bleed: bool) ->
     }
 }
 
-/// `pages` written as one PDF into `file`: two steps, the document and the
-/// file.
+/// `pages` written as one PDF into `file`, their tagged CMYK in the ICC
+/// `profiles` it was read in (#868): two steps, the document and the file.
 pub(super) fn write_pdf_file(
     file: &Path,
     pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
     title: Option<String>,
+    profiles: &IccProfiles,
     step: &mut dyn FnMut(ExportProgress) -> bool,
 ) -> Result<(), SessionError> {
     let options = PdfOptions {
         title,
         ..PdfOptions::default()
     };
-    let bytes = write_pdf_document(pages, &options).map_err(carto_render::RenderError::from)?;
+    let bytes = write_pdf_document_with(pages, &options, profiles)
+        .map_err(carto_render::RenderError::from)?;
     let mut go_on = |done_rows| {
         if step(ExportProgress {
             done_rows,
@@ -137,6 +114,7 @@ impl PageExportJob {
             file,
             &[(&self.dl, page, self.pdf_layers.clone())],
             (!self.page_name.is_empty()).then(|| self.page_name.clone()),
+            &self.pdf_profiles,
             step,
         )
     }

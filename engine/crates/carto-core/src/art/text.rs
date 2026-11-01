@@ -463,15 +463,12 @@ pub(super) fn to_items(
     if !frame.is_point() {
         return Vec::new();
     }
-    match appearance.fill_paint() {
-        Some(fill) => vec![Item::Text(text_item(
-            content,
-            font,
-            align,
-            tracking_pt,
-            anchor,
-            fill.color(),
-        ))],
+    match appearance.fill_ir_paint() {
+        // Tagged with a CMYK or spot value for PDF (#868).
+        Some(paint) => vec![Item::Text(TextItem {
+            paint,
+            ..text_item(content, font, align, tracking_pt, anchor, Color::BLACK)
+        })],
         None => Vec::new(),
     }
 }
