@@ -34,7 +34,7 @@ impl Session {
             .art(id)
             .ok_or_else(|| SessionError::ArtNotFound(art_id.to_string()))?;
         match &node.kind {
-            ArtKind::Group { children, clip } => Ok((id, children, *clip)),
+            ArtKind::Group { children, clip, .. } => Ok((id, children, *clip)),
             kind => Err(range(
                 "/art_id",
                 format!(
@@ -103,22 +103,32 @@ impl Session {
         if clip == Some(by_id) {
             return self.art_record(id);
         }
-        // Clipping groups nest at most MAX_CLIP_DEPTH deep, counting the
-        // clipped groups this one is in.
-        let above = self.project.art_chain(id).map_or(0, |chain| {
-            chain[..chain.len() - 1]
-                .iter()
-                .filter(|n| matches!(n.kind, ArtKind::Group { clip: Some(_), .. }))
-                .count()
-        });
+        // The mask child (#882) masks; it cannot clip too.
+        let masked = self
+            .project
+            .art(id)
+            .and_then(carto_core::art::mask::mask_of);
+        if masked.map(|m| m.by) == Some(by_id) {
+            return Err(range(
+                "/by",
+                format!(
+                    "“{}” is the mask of “{group_name}”; release the mask first",
+                    by_node.name
+                ),
+            ));
+        }
+        // Clipping and masked groups nest at most MAX_CLIP_DEPTH deep,
+        // counting the clip and mask layers of the groups this one is in
+        // and its own mask (#882).
+        let above = self.layers_above(id);
         let below = children.iter().map(clip_depth).max().unwrap_or(0);
-        let depth = above + 1 + below;
+        let depth = above + 1 + usize::from(masked.is_some()) + below;
         if depth > MAX_CLIP_DEPTH {
             return Err(range(
                 "/art_id",
                 format!(
-                    "clipping groups would nest {depth} deep; at most {MAX_CLIP_DEPTH} may be \
-                     inside one another"
+                    "clipping and masked groups would nest {depth} deep; at most \
+                     {MAX_CLIP_DEPTH} may be inside one another"
                 ),
             ));
         }
