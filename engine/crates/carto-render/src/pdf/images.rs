@@ -16,15 +16,28 @@
 //! fewer bytes than its size needs) or whose destination is empty draws
 //! nothing, as in the raster backend.
 //!
+//! A pattern's tile (#875) is an image XObject too, written the same way
+//! but with `/Interpolate false`, as Skia samples a pattern's image
+//! nearest (`raster::set_paint`); tiles with the same pixels (the same
+//! shared buffer) and size share one.
+//!
 //! [`ImagePixels::cache_identity`]: carto_core::display_list::ImagePixels::cache_identity
 
-use carto_core::display_list::ImageItem;
+use carto_core::display_list::{ImageData, ImageItem};
 use pdf_writer::{Content, Filter, Finish, Name, Ref};
 
 use super::{Res, Writer};
 
-/// What an image XObject is shared by: the pixels' identity and the size.
-pub(super) type ImageKey = (u64, u32, u32);
+/// What an image XObject is shared by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ImageKey {
+    /// An image item's: its pixels' identity and its size, interpolated.
+    Item(u64, u32, u32),
+    /// A pattern tile's (#875): its shared pixel buffer's address and its
+    /// size, not interpolated. The display list holds the buffer while it
+    /// is written, so the address names it.
+    Tile(usize, u32, u32),
+}
 
 impl Writer {
     pub(super) fn write_image(&mut self, item: &ImageItem, content: &mut Content, res: &mut Res) {
@@ -45,14 +58,39 @@ impl Writer {
 
     /// The image XObject of `item`, written the first time it is met.
     fn image(&mut self, item: &ImageItem) -> Option<Ref> {
-        let key = (item.rgba.cache_identity(), item.width, item.height);
+        let key = ImageKey::Item(item.rgba.cache_identity(), item.width, item.height);
+        self.image_xobject(key, item.width, item.height, &item.rgba)
+    }
+
+    /// The image XObject of a pattern's tile (#875), not interpolated,
+    /// written the first time it is met; `None` when its pixels do not form
+    /// an image.
+    pub(super) fn tile_image(&mut self, image: &ImageData) -> Option<Ref> {
+        let key = ImageKey::Tile(
+            std::sync::Arc::as_ptr(&image.rgba) as usize,
+            image.width,
+            image.height,
+        );
+        self.image_xobject(key, image.width, image.height, &image.rgba)
+    }
+
+    /// The image XObject of `key`: unpremultiplied RGBA `rgba` of
+    /// `width × height`, interpolated unless it is a tile.
+    fn image_xobject(
+        &mut self,
+        key: ImageKey,
+        width_px: u32,
+        height_px: u32,
+        rgba: &[u8],
+    ) -> Option<Ref> {
         if let Some(r) = self.images.get(&key) {
             return Some(*r);
         }
-        let width = i32::try_from(item.width).ok().filter(|v| *v > 0)?;
-        let height = i32::try_from(item.height).ok().filter(|v| *v > 0)?;
-        let count = (item.width as usize).checked_mul(item.height as usize)?;
-        let pixels = item.rgba.get(..count.checked_mul(4)?)?;
+        let interpolate = matches!(key, ImageKey::Item(..));
+        let width = i32::try_from(width_px).ok().filter(|v| *v > 0)?;
+        let height = i32::try_from(height_px).ok().filter(|v| *v > 0)?;
+        let count = (width_px as usize).checked_mul(height_px as usize)?;
+        let pixels = rgba.get(..count.checked_mul(4)?)?;
         let mut rgb = Vec::with_capacity(count * 3);
         let mut alpha = Vec::with_capacity(count);
         for p in pixels.chunks_exact(4) {
@@ -68,7 +106,7 @@ impl Writer {
             .width(width)
             .height(height)
             .bits_per_component(8)
-            .interpolate(true);
+            .interpolate(interpolate);
         xobject.filter(Filter::FlateDecode);
         xobject.color_space().device_rgb();
         if let Some(mask) = mask {
@@ -82,7 +120,7 @@ impl Writer {
                 .width(width)
                 .height(height)
                 .bits_per_component(8)
-                .interpolate(true);
+                .interpolate(interpolate);
             smask.filter(Filter::FlateDecode);
             smask.color_space().device_gray();
             smask.finish();

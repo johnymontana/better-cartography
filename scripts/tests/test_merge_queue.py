@@ -32,8 +32,11 @@ class MergeQueueTests(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir()
             shutil.copy2(SCRIPT, scripts / SCRIPT.name)
+            # Reads its stdin as the real tool does: a stub that exits
+            # first can close the pipe before jq writes the paths, and
+            # under pipefail the queue then exits 141 (SIGPIPE).
             (scripts / "local_ci_plan.py").write_text(
-                "import sys\nprint('yes' if sys.argv[1] == 'ci-needed' else "
+                "import sys\nsys.stdin.read()\nprint('yes' if sys.argv[1] == 'ci-needed' else "
                 + repr("yes" if app_needed else "no") + ")\n")
             binary = root / "bin"
             binary.mkdir()

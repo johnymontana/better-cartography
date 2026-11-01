@@ -286,15 +286,25 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Remove artwork nodes, from any pages, as one undo step; returns how many. A group goes with what is in it. Nothing is removed when any is missing or locked, is in a locked group or is a group holding a locked node.",
-        arguments: &[arg(
-            "art_ids",
-            ValueType::Array {
-                of: &ValueType::String,
-            },
-            Unit::None,
-            "The nodes' ids, as art.tree.list reports them; a repeated id counts once.",
-        )],
+        summary: "Remove artwork nodes, from any pages, as one undo step; returns how many. A group goes with what is in it. Nothing is removed when any is missing or locked, is in a locked group or is a group holding a locked node. Removing a map frame that a scale bar not removed with it is linked to (#853) is refused with the problem code linked, naming the bars and the choices; linked says what to do with them in the same step.",
+        arguments: &[
+            arg(
+                "art_ids",
+                ValueType::Array {
+                    of: &ValueType::String,
+                },
+                Unit::None,
+                "The nodes' ids, as art.tree.list reports them; a repeated id counts once.",
+            ),
+            opt(
+                "linked",
+                ValueType::Json {
+                    schema: "art.schema.json#/$defs/LinkedArt",
+                },
+                Unit::None,
+                "What to do with scale bars linked to a removed map frame (#853): \"remove\" removes them too; {\"retarget\": \"<frame id>\"} links them to another map frame on their page. Not used when nothing is linked.",
+            ),
+        ],
         result: ValueType::Integer,
         availability: Availability::Implemented,
         effect: Effect::StagedDestructiveEdit,
@@ -302,10 +312,15 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#837",
-        tests: TESTS,
+        tests: &[
+            "art_adapters_match_session_and_one_history_step",
+            "page_and_art_rows_report_missing_targets_and_locks",
+            "art_tree_remove_refuses_a_linked_frame_and_takes_a_choice",
+            "removing_a_linked_frame_offers_remove_or_retarget",
+        ],
         bindings: Bindings {
-            session: &["Session.remove_art"],
-            ffi: &["Engine.art_remove"],
+            session: &["Session.remove_art", "Session.remove_art_with"],
+            ffi: &["Engine.art_remove", "Engine.art_remove_with"],
             cli: &["art remove"],
             native: &["LayoutWorkspaceModel.deleteSelection"],
         },

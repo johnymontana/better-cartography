@@ -16,17 +16,15 @@ use crate::{ExportProgress, SessionError, ValidationProblem};
 
 /// Refuse a page the PDF writer cannot write under the font policy
 /// `fonts`, before any job or file: a validation problem at `/format`,
-/// code `unsupported` naming the slice that adds what it cannot encode yet
-/// ("gradients and patterns in PDF arrive with #875"), or code
-/// `font_not_embeddable` naming a font whose licence forbids embedding
-/// (unless the text is outlined, #862) or whose glyphs are colour images,
-/// such as emoji (#857); or under [`FontPolicy::Refuse`] a problem at
-/// `/fonts`, code `font_substituted` or `missing_glyphs`, naming the text
-/// not set as asked (#862). Shapes the page's text to find its fonts.
+/// code `font_not_embeddable` naming a font whose licence forbids
+/// embedding (unless the text is outlined, #862) or whose glyphs are
+/// colour images, such as emoji (#857); or under [`FontPolicy::Refuse`] a
+/// problem at `/fonts`, code `font_substituted` or `missing_glyphs`, naming
+/// the text not set as asked (#862). Gradients and patterns are written
+/// since #875. Shapes the page's text to find its fonts.
 pub(super) fn refuse_unsupported(dl: &DisplayList, fonts: FontPolicy) -> Result<(), SessionError> {
     let (path, code, message) = match check_with(dl, fonts) {
         Ok(()) => return Ok(()),
-        Err(PdfError::Unsupported(u)) => ("/format", "unsupported", u.message()),
         Err(PdfError::Font(refusal)) => ("/format", "font_not_embeddable", refusal.message()),
         Err(PdfError::FontPolicy(issue)) => ("/fonts", issue.code(), issue.message()),
         Err(e) => ("/format", "unsupported", e.to_string()),

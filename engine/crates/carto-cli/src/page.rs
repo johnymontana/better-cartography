@@ -79,9 +79,10 @@ pub(crate) enum PageAction {
     /// or a one-page vector PDF in points with MediaBox, BleedBox and
     /// TrimBox whose text is in embedded subset fonts and can be copied,
     /// or with `--fonts outline` filled glyph outlines and no font (#862),
-    /// images at their own pixel size and one optional content layer per
-    /// map frame layer (a font that forbids embedding, gradients and
-    /// patterns are refused, naming the font or the slice that adds them).
+    /// images at their own pixel size, gradients as shadings, patterns as
+    /// tiling patterns and one optional content layer per map frame layer
+    /// (a font that forbids embedding is refused unless outlined, naming
+    /// it).
     /// Prints `wrote <path> (<W>×<H> px at <dpi> dpi, <w>×<h> mm)`, or
     /// `(<w>×<h> mm)` for an SVG or a PDF, then `warning: <text>` on stderr for
     /// each thing drawn other than as asked (a font that is not installed,
