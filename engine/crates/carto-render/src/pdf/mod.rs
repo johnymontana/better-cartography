@@ -84,6 +84,12 @@
 //! The bytes depend only on the input: no creation date, no file
 //! identifier; the producer is "Better Cartography" and the title the
 //! caller's ([`PdfOptions::title`]).
+//!
+//! [`write_pdfx_document`] writes the same pages as a PDF/X-4 file (#899,
+//! ADR 0016): an output intent with the press's embedded ICC profile, XMP
+//! metadata, the PDF/X keys, a file identifier hashed from the content,
+//! and RGB in an ICCBased sRGB space ([`pdfx`](self::pdfx)). Without it,
+//! not a byte changes.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -103,6 +109,7 @@ mod glyf;
 mod images;
 mod ocg;
 mod pattern;
+mod pdfx;
 mod shading;
 mod text;
 
@@ -111,6 +118,10 @@ pub use color::{
     spot_refusal,
 };
 pub use ocg::{PdfFrame, PdfPageLayers, optional_content_names};
+pub use pdfx::{
+    OutputProfile, PDFX_VERSION, PdfxDate, PdfxProfile, PdfxRefusal, pdfx_content_refusal,
+    pdfx_refusal, read_output_profile, srgb_icc,
+};
 pub(crate) use text::embeddability;
 pub use text::{FontRefusal, FontRefusalReason};
 
@@ -228,6 +239,9 @@ pub enum PdfError {
     Page([f64; 2]),
     #[error("a PDF needs at least one page")]
     NoPages,
+    /// What PDF/X-4 cannot carry (#899).
+    #[error("{}", .0.message())]
+    Pdfx(PdfxRefusal),
     /// A group with a drop shadow or a blur (#885): the PDF mapping is #900.
     #[error("drop shadows and blurs in PDF arrive with #900")]
     Effects,
@@ -325,6 +339,29 @@ pub fn write_pdf_document_with(
     opts: &PdfOptions,
     profiles: &IccProfiles,
 ) -> Result<Vec<u8>, PdfError> {
+    write_document(pages, opts, profiles, None)
+}
+
+/// [`write_pdf_document_with`] as a PDF/X-4 file for the output condition
+/// of `pdfx` (#899, [`pdfx`](self::pdfx)). Refuses, before anything is
+/// written, what that refuses and what [`pdfx_refusal`] finds: an output
+/// profile that is not a 'prtr' CMYK or RGB profile, page boxes that do not
+/// nest, and spot inks or DeviceCMYK under an RGB output intent.
+pub fn write_pdfx_document(
+    pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
+    opts: &PdfOptions,
+    profiles: &IccProfiles,
+    pdfx: &PdfxProfile,
+) -> Result<Vec<u8>, PdfError> {
+    write_document(pages, opts, profiles, Some(pdfx))
+}
+
+fn write_document(
+    pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
+    opts: &PdfOptions,
+    profiles: &IccProfiles,
+    pdfx: Option<&PdfxProfile>,
+) -> Result<Vec<u8>, PdfError> {
     if pages.is_empty() {
         return Err(PdfError::NoPages);
     }
@@ -334,6 +371,9 @@ pub fn write_pdf_document_with(
         if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
             return Err(PdfError::Page(page.size_pt));
         }
+    }
+    if let Some(refusal) = pdfx.and_then(|p| pdfx_refusal(pages, profiles, p)) {
+        return Err(PdfError::Pdfx(refusal));
     }
     let count = i32::try_from(pages.len()).map_err(|_| PdfError::NoPages)?;
     let mut writer = Writer {
@@ -351,6 +391,7 @@ pub fn write_pdf_document_with(
         patterns: BTreeMap::new(),
         masks: BTreeMap::new(),
         colors: color::Spaces::new(profiles.clone()),
+        pdfx: None,
     };
     let (catalog, tree) = (Ref::new(1), Ref::new(2));
     let page_refs: Vec<(Ref, Ref)> = (0..count)
@@ -358,10 +399,15 @@ pub fn write_pdf_document_with(
         .collect();
     let plan = ocg::Plan::new(pages);
     writer.ocgs = plan.names.iter().map(|_| writer.alloc()).collect();
+    if let Some(p) = pdfx {
+        writer.begin_pdfx(p);
+    }
     {
+        let oc_name = writer.oc_config_name();
         let mut c = writer.pdf.catalog(catalog);
         c.pages(tree);
-        plan.write_properties(&mut c, &writer.ocgs);
+        plan.write_properties(&mut c, &writer.ocgs, oc_name);
+        pdfx::write_catalog(&mut c, writer.pdfx.as_ref());
     }
     writer
         .pdf
@@ -369,6 +415,7 @@ pub fn write_pdf_document_with(
         .kids(page_refs.iter().map(|(p, _)| *p))
         .count(count);
     plan.write_groups(&mut writer.pdf, &writer.ocgs);
+    writer.write_intent_profile();
 
     for (((dl, page, _), (page_ref, contents)), wraps) in
         pages.iter().zip(&page_refs).zip(plan.wraps)
@@ -378,6 +425,9 @@ pub fn write_pdf_document_with(
     }
     writer.write_fonts();
 
+    if writer.finish_pdfx(opts.title.as_deref()) {
+        return Ok(writer.pdf.finish());
+    }
     let info = writer.alloc();
     let mut doc = writer.pdf.document_info(info);
     doc.producer(TextStr("Better Cartography"));
@@ -407,8 +457,8 @@ impl Writer {
         let mut res = Res::default();
         // Tagged paint blends in CMYK (#868).
         self.colors.cmyk_groups = has_tagged(&dl.root);
-        let cmyk = self.colors.cmyk_groups;
         self.write_group(&dl.root, &mut content, &mut res);
+        let blend = self.blend_space();
         let bytes = self.encode(&content.finish());
 
         let pdf_rect = |[x0, y0, x1, y1]: [f64; 4]| {
@@ -422,7 +472,7 @@ impl Writer {
                 .trim_box(pdf_rect(page.trim_box))
                 .contents(contents);
             res.write(p.resources());
-            group_space(p.group().transparency().isolated(true).color_space(), cmyk);
+            blend.write(p.group().transparency().isolated(true).color_space());
         }
         let mut stream = self.pdf.stream(contents, &bytes);
         if self.compress {
@@ -612,6 +662,9 @@ struct Writer {
     masks: BTreeMap<shading::MaskKey, Ref>,
     /// CMYK and spot colour spaces (#868).
     colors: color::Spaces,
+    /// The PDF/X-4 output intent and sRGB space (#899); `None` for a plain
+    /// PDF.
+    pdfx: Option<pdfx::State>,
 }
 
 /// What a pattern is shared by (#875): what it paints and its matrix (as
@@ -757,6 +810,7 @@ impl Writer {
         self.write_items(&g.items, &mut inner, &mut inner_res);
         self.ctm = outer_ctm;
         let bytes = self.encode(&inner.finish());
+        let blend = self.blend_space();
         let mut xobject = self.pdf.form_xobject(form, &bytes);
         xobject.bbox(Rect::new(
             -FORM_EXTENT,
@@ -773,13 +827,12 @@ impl Writer {
         // the same. A form with another blend mode stays isolated, and
         // `overprint_warnings` says its overprint is knocked out.
         let isolated = !self.colors.cmyk_groups || color::first_blend(g).is_some();
-        group_space(
+        blend.write(
             xobject
                 .group()
                 .transparency()
                 .isolated(isolated)
                 .color_space(),
-            self.colors.cmyk_groups,
         );
         inner_res.write(xobject.resources());
         xobject.finish();
@@ -958,9 +1011,21 @@ impl Writer {
         res: &mut Res,
     ) {
         match ink {
-            Ink::Colour(c) => set_rgb(content, c, fill),
+            Ink::Colour(c) => self.set_srgb(c, fill, content, res),
             Ink::Own => self.set_color(p, fill, content, res),
             Ink::Pattern { .. } | Ink::Nothing => {}
+        }
+    }
+
+    /// Set the fill (`fill`) or stroke colour `c` in sRGB: DeviceRGB
+    /// (`rg`, `RG`), or the ICCBased sRGB space in a PDF/X file (#899).
+    fn set_srgb(&mut self, c: Color, fill: bool, content: &mut Content, res: &mut Res) {
+        match self.srgb_space() {
+            Some(space) => {
+                let rgb = [c.r, c.g, c.b].map(|v| f32::from(v) / 255.0);
+                color::set_in(content, res, space, fill, &rgb);
+            }
+            None => set_rgb(content, c, fill),
         }
     }
 
@@ -1018,16 +1083,6 @@ fn ink_alpha(ink: Ink, paint: &Paint) -> u8 {
 /// rule `raster::draw_group_with` draws a layer by.
 fn is_form(g: &Group) -> bool {
     g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some() || g.mask.is_some()
-}
-
-/// A transparency group's blending space: DeviceCMYK on a page with tagged
-/// paint (#868), DeviceRGB otherwise.
-fn group_space(space: pdf_writer::writers::ColorSpace<'_>, cmyk: bool) {
-    if cmyk {
-        space.device_cmyk();
-    } else {
-        space.device_rgb();
-    }
 }
 
 /// The item's stroke when it draws a line ([`Stroke::is_drawn`]).

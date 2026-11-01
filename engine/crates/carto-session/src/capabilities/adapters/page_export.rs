@@ -7,9 +7,41 @@ use std::path::PathBuf;
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
 use crate::invoke::Outcome;
 use crate::{
-    FontPolicy, PageExportFormat, PageExportOptions, PagesExportOptions, Session, SessionError,
-    Started, SvgUnit,
+    FontPolicy, PageExportFormat, PageExportOptions, PagesExportOptions, PdfxReport, PdfxRequest,
+    Session, SessionError, Started, SvgUnit,
 };
+
+/// The `pdfx` and `output_intent` arguments (#899), read (both, before
+/// either is refused): the PDF/X request, if any. `output_intent` without
+/// `pdfx` x4 is refused, never dropped.
+fn pdfx_request(a: &mut Arguments) -> Result<Option<PdfxRequest>, SessionError> {
+    let pdfx = a.opt_str("pdfx")?;
+    let output_intent = a.opt_str("output_intent")?;
+    match (pdfx.as_deref(), output_intent) {
+        (Some("x4"), output_intent) => Ok(Some(PdfxRequest {
+            output_intent,
+            ..PdfxRequest::x4()
+        })),
+        (_, Some(_)) => Err(a.refuse(
+            "output_intent",
+            "pdfx_incompatible",
+            "output_intent is the output intent of a PDF/X export: give pdfx x4 with it".into(),
+        )),
+        (Some("none") | None, None) => Ok(None),
+        (Some(_), None) => unreachable!("schema checked"),
+    }
+}
+
+/// `; PDF/X-4 for “<condition>” (<intent>)`, for a PDF/X export.
+fn pdfx_summary(pdfx: Option<&PdfxReport>) -> String {
+    pdfx.map(|p| {
+        format!(
+            " as {} for “{}” ({})",
+            p.version, p.output_condition, p.output_intent
+        )
+    })
+    .unwrap_or_default()
+}
 
 fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     // Every argument is read before any is refused, so none is dropped.
@@ -24,8 +56,10 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let dpi = a.opt_f64("dpi")?;
     let include_bleed = a.opt_bool("include_bleed")?.unwrap_or(false);
     let unit = a.opt_str("size_attribute_unit")?;
+    let pdfx = pdfx_request(a);
     let fonts = a.opt::<FontPolicy>("fonts")?;
     let request = super::data::job_request(a);
+    let pdfx = pdfx?;
     if !path.is_absolute() || path.file_name().is_none() {
         return Err(a.refuse(
             "path",
@@ -58,7 +92,11 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         },
         fonts: fonts.unwrap_or_default(),
     };
-    let done = match s.export_page(&page_id, &path, &options, request, &mut |_| true)? {
+    let started = match &pdfx {
+        Some(pdfx) => s.export_page_pdfx(&page_id, &path, &options, pdfx, request, &mut |_| true),
+        None => s.export_page(&page_id, &path, &options, request, &mut |_| true),
+    };
+    let done = match started? {
         Started::New(done) => done,
         Started::Existing(record) => {
             return Ok(Reply::Outcome(super::data::existing(s, &record)));
@@ -70,8 +108,9 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         _ => String::new(),
     };
     let mut summary = format!(
-        "Exported the page to {} ({size}{w:.1} × {h:.1} mm); map Undo does not restore an overwritten file",
-        path.display()
+        "Exported the page to {}{} ({size}{w:.1} × {h:.1} mm); map Undo does not restore an overwritten file",
+        path.display(),
+        pdfx_summary(done.pdfx.as_ref()),
     );
     // What was drawn other than as asked (#845), never silently.
     for warning in &done.warnings {
@@ -89,8 +128,10 @@ fn run_pages(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> 
     let path = PathBuf::from(a.str("path")?);
     let page_ids: Option<Vec<String>> = a.opt("page_ids")?;
     let include_bleed = a.opt_bool("include_bleed")?.unwrap_or(false);
+    let pdfx = pdfx_request(a);
     let fonts = a.opt::<FontPolicy>("fonts")?;
     let request = super::data::job_request(a);
+    let pdfx = pdfx?;
     if !path.is_absolute() || path.file_name().is_none() {
         return Err(a.refuse(
             "path",
@@ -109,7 +150,12 @@ fn run_pages(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> 
         include_bleed,
         fonts: fonts.unwrap_or_default(),
     };
-    let done = match s.export_pages(page_ids.as_deref(), &path, &options, request, &mut |_| true)? {
+    let ids = page_ids.as_deref();
+    let started = match &pdfx {
+        Some(pdfx) => s.export_pages_pdfx(ids, &path, &options, pdfx, request, &mut |_| true),
+        None => s.export_pages(ids, &path, &options, request, &mut |_| true),
+    };
+    let done = match started? {
         Started::New(done) => done,
         Started::Existing(record) => {
             return Ok(Reply::Outcome(super::data::existing(s, &record)));
@@ -117,11 +163,12 @@ fn run_pages(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> 
     };
     let layers: usize = done.pages.iter().map(|p| p.layers.len()).sum();
     let mut summary = format!(
-        "Exported {} page{} to {} with {layers} optional content layer{}; map Undo does not \
+        "Exported {} page{} to {}{} with {layers} optional content layer{}; map Undo does not \
          restore an overwritten file",
         done.pages.len(),
         if done.pages.len() == 1 { "" } else { "s" },
         path.display(),
+        pdfx_summary(done.pdfx.as_ref()),
         if layers == 1 { "" } else { "s" },
     );
     // What was drawn other than as asked, never silently.
