@@ -84,6 +84,8 @@ pub mod image;
 pub mod legend;
 pub mod mask;
 pub mod north_arrow;
+// Offset path and outline stroke (#889).
+pub mod offset;
 pub mod path;
 // Node editing of paths: move, modes, insert, delete, split, join (#861).
 pub mod path_edit;

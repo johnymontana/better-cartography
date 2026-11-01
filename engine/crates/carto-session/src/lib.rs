@@ -1643,6 +1643,8 @@ pub struct Session {
     changesets: changeset::ChangeSetLedger,
     proposals: proposal::ProposalLedger,
     label_visual: label_visual::LabelVisualLedger,
+    /// Offset and outline-stroke previews (#889): in memory only.
+    art_path_previews: art_offset::PathPreviews,
     #[cfg(test)]
     terrain_inspection_test_control: Option<carto_terrain::TerrainReadControl>,
     #[cfg(test)]
@@ -1730,6 +1732,7 @@ impl Session {
             changesets: changeset::ChangeSetLedger::default(),
             proposals: proposal::ProposalLedger::default(),
             label_visual: Default::default(),
+            art_path_previews: Default::default(),
             #[cfg(test)]
             terrain_inspection_test_control: None,
             #[cfg(test)]
@@ -2091,6 +2094,7 @@ impl Session {
             std::mem::replace(&mut self.approvals, approvals),
             std::mem::take(&mut self.proposals),
             std::mem::take(&mut self.label_visual),
+            std::mem::take(&mut self.art_path_previews),
             changesets.map(|ledger| std::mem::replace(&mut self.changesets, ledger)),
         );
         epoch.mark_invalidated();
@@ -11956,6 +11960,9 @@ mod art_boolean;
 // Node editing of page paths (#861).
 mod art_path_edit;
 pub use art::PageNode;
+// Offset path and outline stroke (#889).
+mod art_offset;
+pub use art_offset::{ArtPathPreview, MAX_PATH_PREVIEWS, PathEditDone, PathEditKind, PathEditWork};
 // The document's colour profiles: inspect, assign and convert with ICC (#860).
 mod color_profile;
 pub use color_profile::{

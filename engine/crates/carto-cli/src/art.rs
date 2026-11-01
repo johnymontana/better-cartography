@@ -306,6 +306,9 @@ pub(crate) enum ArtAction {
     /// `node move|mode|insert|delete` and `path split|join|close|open|reverse` (#861).
     #[command(flatten)]
     PathEdit(crate::art_path_edit::PathEditAction),
+    /// `offset` and `outline-stroke` (#889).
+    #[command(flatten)]
+    Offset(crate::art_offset::OffsetAction),
 }
 
 #[derive(Subcommand, Debug)]
@@ -654,6 +657,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         ArtAction::ImportSvg(a) => return crate::art_svg::run(a, events),
         ArtAction::Grid(o) => return crate::art_frame_grid::run(o, events),
         ArtAction::PathEdit(action) => return crate::art_path_edit::run(action, events),
+        ArtAction::Offset(action) => return crate::art_offset::run(action, events),
         ArtAction::Add {
             package,
             kind:

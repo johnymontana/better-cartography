@@ -281,7 +281,8 @@ pub fn rect_subpath(w: f64, h: f64, corner: f64) -> Subpath {
     }
 }
 
-fn map_subpaths(subpaths: &[Subpath], t: &[f64; 6]) -> Vec<Subpath> {
+/// `subpaths` with every node and handle mapped through `t`.
+pub(crate) fn map_subpaths(subpaths: &[Subpath], t: &[f64; 6]) -> Vec<Subpath> {
     let map = |p: [f64; 2]| apply_transform(t, p);
     subpaths
         .iter()
@@ -427,8 +428,9 @@ pub fn release(node: &ArtNode) -> Result<Vec<ArtKind>, BooleanError> {
 
 // --- Flattening ---------------------------------------------------------------
 
-type Contour = Vec<[f64; 2]>;
-type Shapes = Vec<Vec<Contour>>;
+pub(crate) type Contour = Vec<[f64; 2]>;
+/// `i_overlay`'s shapes: each an outer contour and its holes.
+pub(crate) type Shapes = Vec<Vec<Contour>>;
 
 fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     [a[0] - b[0], a[1] - b[1]]
@@ -599,7 +601,7 @@ fn polygon_area(c: &[[f64; 2]]) -> f64 {
 /// step, far below [`MATCH_PT`]): a vertex it adds where outlines cross is
 /// not in it, and is a corner.
 #[derive(Default)]
-struct Directions {
+pub(crate) struct Directions {
     cells: std::collections::HashMap<(i64, i64), Vec<Vertex>>,
 }
 
@@ -616,6 +618,17 @@ impl Directions {
 
     fn add(&mut self, v: Vertex) {
         self.cells.entry(Self::cell(v.p)).or_default().push(v);
+    }
+
+    /// Record that the outline runs along `tangent` (either way) through
+    /// `p`: a vertex added before the operands' own, so where one of
+    /// theirs is at the same place this one is found (`super::offset`'s
+    /// pieces meet at such points).
+    pub(crate) fn add_smooth(&mut self, p: [f64; 2], tangent: [f64; 2]) {
+        self.add(Vertex {
+            p,
+            tangent: unit(tangent),
+        });
     }
 
     /// The direction (either way) of the operand vertex nearest `p` within
@@ -644,14 +657,14 @@ fn options() -> OverlayOptions<f64> {
     }
 }
 
-/// An operand's outlines under its own rule, as `i_overlay` shapes (outer
-/// contours one way, holes the other); its vertices' directions go into
-/// `directions`.
-fn normalise(
+/// An operand's subpaths flattened into polygons (those of three vertices
+/// or more), the first step of [`normalise`]; their vertices' directions
+/// go into `directions`.
+pub(crate) fn flatten_operand(
     operand: &Operand,
     budget: &mut usize,
     directions: &mut Directions,
-) -> Result<Shapes, BooleanError> {
+) -> Result<Vec<Contour>, BooleanError> {
     let mut contours: Vec<Contour> = Vec::with_capacity(operand.subpaths.len());
     for s in &operand.subpaths {
         let vertices = flatten_vertices(s, FLATTEN_TOLERANCE_PT, budget)?;
@@ -662,6 +675,18 @@ fn normalise(
             }
         }
     }
+    Ok(contours)
+}
+
+/// An operand's outlines under its own rule, as `i_overlay` shapes (outer
+/// contours one way, holes the other); its vertices' directions go into
+/// `directions`.
+pub(crate) fn normalise(
+    operand: &Operand,
+    budget: &mut usize,
+    directions: &mut Directions,
+) -> Result<Shapes, BooleanError> {
+    let contours = flatten_operand(operand, budget, directions)?;
     if contours.is_empty() {
         return Ok(Vec::new());
     }
@@ -675,7 +700,8 @@ fn normalise(
     )
 }
 
-fn overlay(a: &Shapes, b: &Shapes, rule: OverlayRule) -> Shapes {
+/// `a` and `b`, each normalised, overlaid by `rule` under `nonzero`.
+pub(crate) fn overlay(a: &Shapes, b: &Shapes, rule: OverlayRule) -> Shapes {
     match (a.is_empty(), b.is_empty()) {
         (true, true) => Vec::new(),
         // The overlay of nothing with something, without i_overlay.
@@ -1001,6 +1027,22 @@ impl BooleanResult {
 /// `op` over `operands`, bottom first (see the module documentation).
 pub fn boolean(op: BooleanOp, operands: &[Operand]) -> Result<BooleanResult, BooleanError> {
     let (shapes, directions) = overlay_all(op, operands)?;
+    refit_shapes(&shapes, &directions, op.name(), MAX_BOOLEAN_ERROR_PT)
+}
+
+/// Steps 4 to 6 of the pipeline over `shapes` (an overlay's result): each
+/// contour refitted as curves along `directions` and measured, within
+/// `budget` points (at most [`MAX_BOOLEAN_ERROR_PT`]). An empty result is
+/// [`BooleanErrorKind::EmptyResult`], a contour over budget
+/// [`BooleanErrorKind::Precision`]; `what` names the operation in their
+/// messages. The offset and outline stroke of `super::offset` (#889) share
+/// it.
+pub(crate) fn refit_shapes(
+    shapes: &Shapes,
+    directions: &Directions,
+    what: &str,
+    budget: f64,
+) -> Result<BooleanResult, BooleanError> {
     let contours: Vec<&Contour> = shapes.iter().flatten().filter(|c| c.len() >= 3).collect();
     let area: f64 = shapes
         .iter()
@@ -1011,20 +1053,17 @@ pub fn boolean(op: BooleanOp, operands: &[Operand]) -> Result<BooleanResult, Boo
     if contours.is_empty() || area < MIN_RESULT_AREA_PT2 {
         return Err(BooleanError::new(
             BooleanErrorKind::EmptyResult,
-            format!(
-                "{} leaves nothing: the result is empty or has no area",
-                op.name()
-            ),
+            format!("{what} leaves nothing: the result is empty or has no area"),
         ));
     }
     let mut subpaths = Vec::with_capacity(contours.len());
     let mut worst: f64 = 0.0;
     for c in contours {
-        let fit = refit_contour(c, &directions, REFIT_ACCURACY_PT)
-            .filter(|(_, e)| *e <= MAX_BOOLEAN_ERROR_PT)
-            .or_else(|| refit_contour(c, &directions, REFIT_RETRY_ACCURACY_PT));
+        let fit = refit_contour(c, directions, REFIT_ACCURACY_PT)
+            .filter(|(_, e)| *e <= budget)
+            .or_else(|| refit_contour(c, directions, REFIT_RETRY_ACCURACY_PT));
         match fit {
-            Some((s, e)) if e <= MAX_BOOLEAN_ERROR_PT => {
+            Some((s, e)) if e <= budget => {
                 worst = worst.max(e);
                 subpaths.push(s);
             }
@@ -1032,9 +1071,8 @@ pub fn boolean(op: BooleanOp, operands: &[Operand]) -> Result<BooleanResult, Boo
                 return Err(BooleanError::new(
                     BooleanErrorKind::Precision,
                     format!(
-                        "{}: the curves cannot be refitted within {MAX_BOOLEAN_ERROR_PT} pt \
-                         (measured {e:.3} pt or more); nothing was changed",
-                        op.name()
+                        "{what}: the curves cannot be refitted within {budget} pt \
+                         (measured {e:.3} pt or more); nothing was changed"
                     ),
                 ));
             }
@@ -1046,8 +1084,7 @@ pub fn boolean(op: BooleanOp, operands: &[Operand]) -> Result<BooleanResult, Boo
                 return Err(BooleanError::new(
                     BooleanErrorKind::Precision,
                     format!(
-                        "{}: a contour of {:.6} pt² could not be refitted; nothing was changed",
-                        op.name(),
+                        "{what}: a contour of {:.6} pt² could not be refitted; nothing was changed",
                         polygon_area(c).abs()
                     ),
                 ));
@@ -1057,7 +1094,7 @@ pub fn boolean(op: BooleanOp, operands: &[Operand]) -> Result<BooleanResult, Boo
     if subpaths.is_empty() {
         return Err(BooleanError::new(
             BooleanErrorKind::EmptyResult,
-            format!("{} leaves nothing with area", op.name()),
+            format!("{what} leaves nothing with area"),
         ));
     }
     let total: usize = subpaths.iter().map(|s| s.nodes.len()).sum();
@@ -1068,7 +1105,7 @@ pub fn boolean(op: BooleanOp, operands: &[Operand]) -> Result<BooleanResult, Boo
     validate_subpaths(&subpaths).map_err(|e| {
         BooleanError::new(
             BooleanErrorKind::Precision,
-            format!("{}: the result is not a valid path: {e}", op.name()),
+            format!("{what}: the result is not a valid path: {e}"),
         )
     })?;
     Ok(BooleanResult {

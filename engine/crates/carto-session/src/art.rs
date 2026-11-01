@@ -431,6 +431,7 @@ struct ArtSchemas {
     legend_record: LegendRecord,
     length_or_none: legend::LengthOrNone,
     heading_or_none: legend::HeadingOrNone,
+    art_path_preview: crate::ArtPathPreview,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
