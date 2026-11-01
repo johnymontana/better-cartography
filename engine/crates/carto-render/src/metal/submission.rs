@@ -107,10 +107,19 @@ fn estimate(
     owned_only: bool,
 ) -> Result<(u64, bool), RenderError> {
     fn walk(group: &Group, images: &mut u64, isolated: &mut u64) -> Result<(), RenderError> {
-        if group.opacity < 1. || group.blend != BlendMode::Normal || group.clip.is_some() {
+        if group.opacity < 1.
+            || group.blend != BlendMode::Normal
+            || group.clip.is_some()
+            || group.mask.is_some()
+        {
             *isolated = plus(*isolated, 1)?;
         }
-        for item in &group.items {
+        // A mask (#882) is a second layer, and its items draw too.
+        if group.mask.is_some() {
+            *isolated = plus(*isolated, 1)?;
+        }
+        let masks = group.mask.iter().flat_map(|m| m.items.iter());
+        for item in group.items.iter().chain(masks) {
             match item {
                 Item::Group(group) => walk(group, images, isolated)?,
                 Item::Image(image) if image.rgba.has_owner() => {

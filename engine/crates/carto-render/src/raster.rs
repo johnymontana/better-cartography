@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use carto_core::display_list::{
     BlendMode, DisplayList, FillRule, Gradient, GradientKind, GradientUnits, Group, ImageItem,
-    Item, LineCap, LineJoin, Paint, Path, PathCmd, PathItem, TextItem,
+    Item, LineCap, LineJoin, Mask, MaskKind, Paint, Path, PathCmd, PathItem, TextItem,
 };
 use carto_core::style::Color;
 use skia_safe::canvas::SaveLayerRec;
@@ -708,9 +708,15 @@ pub(crate) fn draw_group_with(
     // then composited with its opacity and blend mode, through its effects'
     // image filter (#885, `crate::effects`). The layer has no bounds: Skia
     // grows it by the filter's reach, so a tile draws the halo of what lies
-    // outside it.
-    if g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some() || !g.effects.is_empty()
-    {
+    // outside it. A mask (#882) isolates its group too.
+    let isolated = g.opacity < 1.0
+        || g.blend != BlendMode::Normal
+        || g.clip.is_some()
+        || !g.effects.is_empty()
+        || g.mask.is_some();
+    // Whether the effects have a layer inside the group's, under its mask.
+    let mut effects_layer = false;
+    if isolated {
         let mut paint = SkPaint::default();
         paint.set_alpha_f(g.opacity.clamp(0.0, 1.0));
         paint.set_blend_mode(sk_blend(g.blend));
@@ -725,6 +731,15 @@ pub(crate) fn draw_group_with(
                 [m.scale_x().hypot(m.skew_y()), m.skew_x().hypot(m.scale_y())]
             });
             if let Some(filter) = crate::effects::image_filter(&g.effects, cpu_scale) {
+                // A masked group's effects apply before its mask, as SVG's
+                // `filter` does before its `mask`: the items are filtered
+                // in a layer of their own, which the mask then cuts in the
+                // group's layer. Unmasked, the group's layer filters them.
+                if g.mask.is_some() {
+                    canvas.save_layer(&SaveLayerRec::default().paint(&paint));
+                    paint = SkPaint::default();
+                    effects_layer = true;
+                }
                 paint.set_image_filter(filter);
             }
         }
@@ -735,6 +750,14 @@ pub(crate) fn draw_group_with(
             canvas.draw_picture(&p, None, None);
         }
         None => draw_item_list(canvas, &g.items, markers, picture),
+    }
+    // After the picture, so a cached group is masked too; after its
+    // effects' layer, so the mask cuts their halo as well.
+    if let Some(mask) = &g.mask {
+        if effects_layer {
+            canvas.restore();
+        }
+        draw_mask(canvas, mask, markers, picture);
     }
     canvas.restore_to_count(count);
 }
@@ -1150,6 +1173,64 @@ pub(crate) mod samples {
             root,
             ..Default::default()
         }
+    }
+}
+
+/// Mask what is drawn in the current layer, a masked group's content, by
+/// `mask` (#882): its items are drawn into a layer of their own that is
+/// composited onto the content with `DstIn`, which keeps each content pixel
+/// by the mask layer's alpha. The layer paint's colour filter turns the
+/// mask's drawing into that alpha first: its luminance times its alpha
+/// ([`MaskKind::Luminance`], Skia's luma filter, as SVG's luminance mask)
+/// or its alpha ([`MaskKind::Alpha`]), then `1 − alpha` when inverted. The
+/// filter covers the whole layer, transparent pixels included, so where
+/// a clipping mask draws nothing its value is 0, and 1 inverted. A mask
+/// that does not clip is drawn over opaque white, whose value is 1.
+fn draw_mask(
+    canvas: &Canvas,
+    mask: &Mask,
+    markers: Markers,
+    picture: &mut dyn FnMut(&Group) -> Option<Picture>,
+) {
+    let mut paint = SkPaint::default();
+    paint.set_blend_mode(SkBlend::DstIn);
+    if let Some(filter) = mask_filter(mask) {
+        paint.set_color_filter(filter);
+    }
+    canvas.save_layer(&SaveLayerRec::default().paint(&paint));
+    if !mask.clip {
+        canvas.draw_color(skia_safe::Color::WHITE, SkBlend::SrcOver);
+    }
+    draw_item_list(canvas, &mask.items, markers, picture);
+    canvas.restore();
+}
+
+/// The colour filter that makes a mask layer's alpha its value (see
+/// [`draw_mask`]); `None` for a plain alpha mask, whose alpha it is.
+fn mask_filter(mask: &Mask) -> Option<skia_safe::ColorFilter> {
+    use skia_safe::color_filters;
+    // A' = 1 − A; colour unchanged (it no longer matters under DstIn).
+    #[rustfmt::skip]
+    let invert = mask.invert.then(|| {
+        color_filters::matrix_row_major(
+            &[
+                1.0, 0.0, 0.0, 0.0, 0.0,
+                0.0, 1.0, 0.0, 0.0, 0.0,
+                0.0, 0.0, 1.0, 0.0, 0.0,
+                0.0, 0.0, 0.0, -1.0, 1.0,
+            ],
+            None,
+        )
+    });
+    match mask.kind {
+        MaskKind::Luminance => {
+            let luma = skia_safe::luma_color_filter::new();
+            match invert {
+                Some(invert) => invert.composed(luma),
+                None => Some(luma),
+            }
+        }
+        MaskKind::Alpha => invert,
     }
 }
 

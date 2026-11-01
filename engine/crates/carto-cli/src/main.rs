@@ -25,6 +25,8 @@ mod art_transform;
 mod art_group;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Opacity and luminance masks of page artwork (#882).
+mod art_mask;
 // Compound paths and path booleans (#873).
 mod art_boolean;
 // `carto art node …` and `carto art path …`: node editing (#861).

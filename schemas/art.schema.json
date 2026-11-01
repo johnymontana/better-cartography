@@ -2342,7 +2342,7 @@
           ]
         },
         {
-          "description": "A group ([`group`], #855): child nodes, bottom first, each placed in\nthe group's own space by its transform. It has no fill or stroke of\nits own (#866 adds that); hiding or locking it hides or locks them.\nA clipping group (#879, [`mask`]) names in `clip` the child, a\nrectangle or path directly in it, whose outline clips the others;\nthat child is not drawn while it clips.",
+          "description": "A group ([`group`], #855): child nodes, bottom first, each placed in\nthe group's own space by its transform. It has no fill or stroke of\nits own (#866 adds that); hiding or locking it hides or locks them.\nA clipping group (#879, [`mask`]) names in `clip` the child, a\nrectangle or path directly in it, whose outline clips the others;\nthat child is not drawn while it clips. A masked group (#882,\n[`mask`]) names in `mask` the child directly in it whose luminance or\nalpha modulates the others; that child is not drawn while it masks.",
           "type": "object",
           "properties": {
             "children": {
@@ -2355,6 +2355,16 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/ArtId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mask": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GroupMask"
                 },
                 {
                   "type": "null"
@@ -2697,6 +2707,49 @@
         }
       },
       "additionalProperties": false
+    },
+    "GroupMask": {
+      "description": "A group's soft mask (#882): the child `by` (directly in the group, not\na map frame) whose `kind` of value, inverted when `invert` is set,\nmodulates the group's other children. `by` is not drawn while it masks.",
+      "type": "object",
+      "properties": {
+        "by": {
+          "description": "The id of the child that masks.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "kind": {
+          "description": "Its luminance (the default) or its alpha.",
+          "$ref": "#/$defs/MaskKind",
+          "default": "luminance"
+        },
+        "invert": {
+          "description": "Take `1 − value`: hide what it covers.",
+          "type": "boolean",
+          "default": false
+        },
+        "clip": {
+          "description": "Clip to the mask (the default, Illustrator's “Clip”): what it does\nnot cover is hidden. Unset, a luminance mask is drawn over white,\nso what it does not cover is kept. Written only when unset, so a\nclipping mask's JSON has no `clip` key.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "required": [
+        "by"
+      ]
+    },
+    "MaskKind": {
+      "description": "What of a [`Mask`]'s drawing keeps its group (#882): its luminance, as\nIllustrator's opacity masks and SVG's default masks, or its alpha.",
+      "oneOf": [
+        {
+          "description": "The luminance of the mask's colour times its alpha: white keeps,\nblack hides.",
+          "type": "string",
+          "const": "luminance"
+        },
+        {
+          "description": "The mask's alpha: anything opaque keeps, whatever its colour.",
+          "type": "string",
+          "const": "alpha"
+        }
+      ]
     },
     "AttributionTextStyle": {
       "description": "An attribution block's typography: what point text has but its content.",

@@ -33,7 +33,14 @@ fn ellipse(x: f64, y: f64) -> ArtNode {
 }
 
 fn group(name: &str, children: Vec<ArtNode>, clip: Option<ArtId>) -> ArtNode {
-    let mut node = ArtNode::new(name, ArtKind::Group { children, clip });
+    let mut node = ArtNode::new(
+        name,
+        ArtKind::Group {
+            children,
+            clip,
+            mask: None,
+        },
+    );
     node.transform = translate(&IDENTITY, 100.0, 200.0);
     node
 }
@@ -90,7 +97,7 @@ fn a_clip_must_be_a_rect_or_path_directly_in_the_group() {
         _ => unreachable!(),
     };
     let inner_id = inner.id;
-    if let ArtKind::Group { children, clip } = &mut p.art_mut(g).unwrap().kind {
+    if let ArtKind::Group { children, clip, .. } = &mut p.art_mut(g).unwrap().kind {
         children.push(inner);
         *clip = Some(deep);
     }
@@ -124,6 +131,7 @@ fn nested(n: usize) -> ArtNode {
             ArtKind::Group {
                 children: vec![node, by],
                 clip: Some(by_id),
+                mask: None,
             },
         );
     }
@@ -150,6 +158,7 @@ fn clipping_groups_nest_at_most_sixteen_deep() {
         ArtKind::Group {
             children: vec![by],
             clip: Some(by_id),
+            mask: None,
         },
     );
     let outer_id = outer.id;
@@ -337,4 +346,122 @@ fn a_placed_image_does_not_clip_but_is_clipped() {
         (b[2] - 100.0).abs() < 1e-6 && (b[3] - 60.0).abs() < 1e-6,
         "{b:?}"
     );
+}
+
+/// Group “G” at (100, 200) of the two rectangles and the ellipse, masked
+/// (#882) by the ellipse: (project, group, [left, right, ellipse]).
+fn masked(kind: MaskKind, invert: bool) -> (Project, ArtId, [ArtId; 3]) {
+    let (mut p, g, ids) = clipped();
+    if let ArtKind::Group { clip, mask, .. } = &mut p.art_mut(g).unwrap().kind {
+        *clip = None;
+        *mask = Some(GroupMask::new(ids[2], kind, invert));
+    }
+    (p, g, ids)
+}
+
+#[test]
+fn a_masked_group_draws_its_mask_child_only_in_the_mask() {
+    let (p, g, [_, _, e]) = masked(MaskKind::Alpha, true);
+    crate::art::validate_pages(&p.pages).unwrap();
+    assert_eq!(p.masked_group(e).map(|n| n.id), Some(g));
+    assert_eq!(p.masked_group(g), None);
+    assert_eq!(p.clipping_group(e), None);
+    let node = p.art(g).unwrap();
+    let items = node.kind.to_items(&node.appearance);
+    let [Item::Group(wrapper)] = items.as_slice() else {
+        panic!("{items:?}");
+    };
+    assert!(wrapper.clip.is_none());
+    // The two rectangles draw; the ellipse is the mask, under its own
+    // transform, with its stroke.
+    assert_eq!(wrapper.items.len(), 2);
+    let mask = wrapper.mask.as_ref().unwrap();
+    assert_eq!((mask.kind, mask.invert), (MaskKind::Alpha, true));
+    let [Item::Group(by)] = mask.items.as_slice() else {
+        panic!("{:?}", mask.items);
+    };
+    assert_eq!(by.name.as_deref(), Some("Ellipse"));
+    assert_eq!(by.transform, [1.0, 0.0, 0.0, 1.0, 50.0, 20.0]);
+    // The bounds are the children's, the mask's included.
+    let b = node.page_bounds();
+    assert_eq!(b, [100.0, 200.0, 300.0, 300.0]);
+    // A hit on the ellipse's outline finds the rectangle under it, never
+    // the ellipse, which draws nothing while it masks.
+    assert_eq!(hit_page(&p.pages[0], [150.0, 250.0], 1.0)[0].art_id, g);
+    let world = node.transform;
+    let hits = hit_group(node, &world, [150.0, 250.0], 1.0, false, |_| None);
+    // In isolation the ellipse is picked to edit it.
+    assert_eq!(hits[0].art_id, e);
+}
+
+#[test]
+fn a_mask_must_be_directly_in_the_group_and_not_a_frame_or_the_clip() {
+    let (mut p, g, [a, _, e]) = masked(MaskKind::Luminance, false);
+    let set = |p: &mut Project, by: ArtId, clip: Option<ArtId>| {
+        if let ArtKind::Group {
+            clip: c, mask: m, ..
+        } = &mut p.art_mut(g).unwrap().kind
+        {
+            *c = clip;
+            m.as_mut().unwrap().by = by;
+        }
+        p.pages[0].validate()
+    };
+    // Dangling, and the group itself (a cycle).
+    for by in [ArtId::new(), g] {
+        let error = set(&mut p, by, None).unwrap_err();
+        assert_eq!(error.field, ArtField::Items);
+        assert!(error.message.contains("not directly in it"), "{error}");
+    }
+    // The clip child.
+    let error = set(&mut p, a, Some(a)).unwrap_err();
+    assert!(
+        error.message.contains("cannot both clip and mask"),
+        "{error}"
+    );
+    // Clipped by one rectangle, masked by the ellipse: fine.
+    set(&mut p, e, Some(a)).unwrap();
+    // A map frame cannot mask.
+    let frame = ArtNode::new(
+        "Map",
+        ArtKind::Frame {
+            w: 10.0,
+            h: 10.0,
+            view: crate::art::FrameView::fixed([0.0, 0.0], 25_000.0),
+            clip: true,
+        },
+    );
+    let frame_id = frame.id;
+    if let ArtKind::Group { children, .. } = &mut p.art_mut(g).unwrap().kind {
+        children.push(frame);
+    }
+    let error = set(&mut p, frame_id, None).unwrap_err();
+    assert!(error.message.contains("a map frame cannot mask"), "{error}");
+    // Nor a scale bar (#853), which draws from its frame's scale, nor a
+    // group holding one.
+    let bar = ArtNode::new(
+        "Scale",
+        ArtKind::ScaleBar {
+            frame: frame_id,
+            units: Default::default(),
+            segments: 4,
+            length_hint_pt: 100.0,
+            style: Default::default(),
+            label_format: crate::art::ScaleLabelFormat {
+                font: crate::art::FontSpec::new("Helvetica", 8.0),
+                show_note: true,
+            },
+        },
+    );
+    assert!(!can_mask(&bar));
+    let holder = ArtNode::new(
+        "Holder",
+        ArtKind::Group {
+            children: vec![bar],
+            clip: None,
+            mask: None,
+        },
+    );
+    assert!(!can_mask(&holder));
+    assert!(can_mask(p.art(e).unwrap()));
 }
