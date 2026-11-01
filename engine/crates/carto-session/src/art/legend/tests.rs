@@ -1,0 +1,659 @@
+//! Legends through the session (#856): one undo step each, linked only to
+//! a map frame on their page, their entries following the frame's styles
+//! each time they are read or drawn, kept across save and reopen, and never
+//! left without their frame by a removal. The Natural Earth acceptance runs
+//! when `make fixtures` has fetched the data (D-3) and skips otherwise.
+use std::path::Path;
+
+use carto_core::art::{ArtKind, PageSize};
+use carto_core::{Crs, Layer, VectorSource, VectorStyle};
+use carto_render::page::{PageCompileOptions, compile_page_with};
+
+use super::*;
+use crate::{
+    FrameSpec, JobRequest, LinkedArt, PageExportFormat, PageExportOptions, PageSpec, RectSpec,
+    Started,
+};
+
+fn page(s: &mut Session) -> String {
+    s.add_page(PageSpec {
+        name: None,
+        size_pt: PageSize::A4.size_pt(false),
+        margins_pt: None,
+        bleed_pt: None,
+        index: None,
+    })
+    .unwrap()
+    .id
+    .to_string()
+}
+
+fn frame_spec(name: &str, at: [f64; 2], size: [f64; 2], scale: f64) -> FrameSpec {
+    FrameSpec {
+        name: Some(name.into()),
+        at_pt: Some(at),
+        size_pt: Some(size),
+        center: Some([0.0, 0.0]),
+        scale_denominator: Some(scale),
+        rotation_deg: None,
+        clip: None,
+        fill: None,
+        stroke: Some(carto_core::Color::BLACK.into()),
+        stroke_width_pt: None,
+        index: None,
+    }
+}
+
+fn rule(name: &str, filter: Option<&str>, color: &str) -> serde_json::Value {
+    let mut r = serde_json::json!({"name": name, "symbol": {"layers": [
+        {"type": "fill", "color": color},
+        {"type": "stroke", "color": "#ffffff", "width": 0.25}]}});
+    if let Some(f) = filter {
+        r["filter"] = f.into();
+    }
+    r
+}
+
+/// Countries in three population classes (the Natural Earth acceptance's
+/// style; `POP_EST` is Natural Earth's column).
+fn three_rules() -> serde_json::Value {
+    serde_json::json!({"rules": [
+        rule("Under 10 million", Some("POP_EST < 1e7"), "#c7e9c0"),
+        rule("10 to 100 million", Some("POP_EST >= 1e7 AND POP_EST < 1e8"), "#74c476"),
+        rule("100 million or more", Some("POP_EST >= 1e8"), "#238b45"),
+    ]})
+}
+
+fn four_rules() -> serde_json::Value {
+    let mut style = three_rules();
+    style["rules"].as_array_mut().unwrap().push(rule(
+        "No estimate",
+        Some("POP_EST IS NULL"),
+        "#bdbdbd",
+    ));
+    style
+}
+
+/// An Equal Earth session with a synthetic countries layer (no data: a
+/// legend reads styles) styled in three classes, and two A4 pages: the
+/// first with a world frame and a rectangle, the second with a frame of its
+/// own: (session, page, frame, rectangle, other page's frame, layer id).
+fn session() -> (Session, String, String, String, String, String) {
+    let mut s = Session::new("Legends");
+    s.set_crs("EPSG:8857").unwrap();
+    let layer = Layer::vector(
+        "countries",
+        VectorSource::Table {
+            table: "countries".into(),
+            geometry_column: "geom".into(),
+            crs: Crs::WGS84,
+            derived: None,
+        },
+        VectorStyle::from_json(&three_rules().to_string()).unwrap(),
+    );
+    let layer_id = layer.id.to_string();
+    s.project.layers.push(layer);
+    let p1 = page(&mut s);
+    let frame = s
+        .add_frame(
+            &p1,
+            frame_spec("World", [40.0, 40.0], [515.0, 300.0], 180_000_000.0),
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let rect = s
+        .add_rect(
+            &p1,
+            RectSpec {
+                name: Some("Box".into()),
+                at_pt: [40.0, 700.0],
+                size_pt: [20.0, 20.0],
+                corner_pt: None,
+                fill: None,
+                stroke: None,
+                stroke_width_pt: None,
+                index: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let p2 = page(&mut s);
+    let other = s
+        .add_frame(&p2, frame_spec("Other", [40.0, 40.0], [200.0, 200.0], 1e8))
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    s.take_change_events();
+    (s, p1, frame, rect, other, layer_id)
+}
+
+fn spec(frame: &str) -> LegendSpec {
+    LegendSpec {
+        name: None,
+        frame: frame.into(),
+        at_pt: [40.0, 380.0],
+        entries_policy: None,
+        columns: None,
+        max_height_pt: None,
+        heading: Some("Population".into()),
+        font: None,
+        align: None,
+        tracking_pt: None,
+        fill: None,
+        index: None,
+    }
+}
+
+fn content(s: &Session) -> serde_json::Value {
+    crate::revision::content_json(&s.project_json().unwrap())
+}
+
+fn refusal(result: Result<impl std::fmt::Debug, SessionError>) -> ValidationProblem {
+    match result {
+        Err(SessionError::Validation(problems)) => problems[0].clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn labels(r: &LegendRecord) -> Vec<String> {
+    r.layout
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .map(|e| e.label.clone())
+        .collect()
+}
+
+/// A legend lists its frame's three rules; a style change through the
+/// session's own style command adds a fourth, which the next read lists
+/// and its undo takes away; the legend's stored node is untouched. Adding
+/// and each edit are one undo step; a locked legend refuses edits.
+#[test]
+fn a_legend_follows_its_frames_styles_and_is_one_step_each() {
+    let (mut s, p1, frame, _, _, layer) = session();
+    let before = content(&s);
+    let added = s.add_legend(&p1, spec(&frame)).unwrap();
+    assert_eq!(s.undo_label(), Some("Add legend “Legend 1”"));
+    let id = added.record.node.id.to_string();
+    assert_eq!(added.frame_id.to_string(), frame);
+    assert_eq!(
+        labels(&added),
+        [
+            "Under 10 million",
+            "10 to 100 million",
+            "100 million or more"
+        ]
+    );
+    let laid = added.layout.as_ref().unwrap();
+    assert_eq!(laid.entries[2].id.rule_index, 2);
+    assert_eq!(laid.entries[2].id.layer_id.to_string(), layer);
+    assert!(added.warning.is_none());
+    // The record's bounds are the laid-out box on the page.
+    let [x0, y0, x1, y1] = added.record.bounds_pt;
+    assert_eq!((x0, y0), (40.0, 380.0));
+    assert!((x1 - 40.0 - laid.local_bounds_pt[2]).abs() < 1e-9);
+    assert!((y1 - 380.0 - laid.local_bounds_pt[3]).abs() < 1e-9);
+
+    let node = added.record.node.clone();
+    s.set_style_json(&layer, &four_rules().to_string()).unwrap();
+    let got = s.legend_get(&id).unwrap();
+    assert_eq!(got.layout.as_ref().unwrap().entries.len(), 4);
+    assert_eq!(labels(&got)[3], "No estimate");
+    assert_eq!(got.record.node, node, "entries are never stored");
+    s.undo().unwrap();
+    assert_eq!(s.legend_get(&id).unwrap().layout.unwrap().entries.len(), 3);
+    s.undo().unwrap();
+    assert_eq!(content(&s), before, "one step adds it");
+    s.redo().unwrap();
+    assert_eq!(s.legend_get(&id).unwrap(), added);
+
+    // Each edit is one step; the same again is no step.
+    let revision = s.revision();
+    let patch = LegendPatch {
+        columns: Some(2),
+        heading: Some(Some("  ".into())),
+        entries_policy: Some(LegendPolicy::VisibleInFrame),
+        ..LegendPatch::default()
+    };
+    assert!(s.set_legend(&id, patch.clone()).unwrap());
+    assert_eq!(s.revision(), revision + 1);
+    assert!(!s.set_legend(&id, patch).unwrap());
+    let ArtKind::Legend {
+        columns, heading, ..
+    } = s.art_get(&id).unwrap().node.kind
+    else {
+        unreachable!()
+    };
+    assert_eq!((columns, heading), (2, None), "a blank heading is none");
+    s.undo().unwrap();
+    assert_eq!(s.legend_get(&id).unwrap(), added);
+    s.set_art_locked(&id, true).unwrap();
+    assert!(matches!(
+        s.set_legend(
+            &id,
+            LegendPatch {
+                columns: Some(3),
+                ..LegendPatch::default()
+            }
+        ),
+        Err(SessionError::Locked(_))
+    ));
+}
+
+/// The link is a map frame on the legend's page: a rectangle, a frame on
+/// another page and a missing id are refused at `/frame` with nothing
+/// changed, as are values out of range; `art.node.set` refuses a legend's
+/// own fields and a scale bar's read refuses a legend.
+#[test]
+fn a_link_must_be_a_map_frame_on_the_same_page_and_refusals_change_nothing() {
+    let (mut s, p1, frame, rect, other, _) = session();
+    let id = s
+        .add_legend(&p1, spec(&frame))
+        .unwrap()
+        .record
+        .node
+        .id
+        .to_string();
+    let before = content(&s);
+    let revision = s.revision();
+    for bad in [
+        &rect,
+        &other,
+        "nope",
+        "00000000-0000-0000-0000-000000000000",
+    ] {
+        let p = refusal(s.add_legend(&p1, spec(bad)));
+        assert_eq!(
+            (p.path.as_str(), p.code.as_str()),
+            ("/frame", "range"),
+            "{bad}"
+        );
+        assert!(
+            p.message.starts_with("a legend lists a map frame"),
+            "{}",
+            p.message
+        );
+        let p = refusal(s.set_legend(
+            &id,
+            LegendPatch {
+                frame: Some(bad.to_string()),
+                ..LegendPatch::default()
+            },
+        ));
+        assert_eq!(p.path, "/frame");
+    }
+    for (patch, path) in [
+        (
+            LegendPatch {
+                columns: Some(0),
+                ..LegendPatch::default()
+            },
+            "/columns",
+        ),
+        (
+            LegendPatch {
+                max_height_pt: Some(Some(-4.0)),
+                ..LegendPatch::default()
+            },
+            "/max_height_pt",
+        ),
+        (
+            LegendPatch {
+                tracking_pt: Some(f64::INFINITY),
+                ..LegendPatch::default()
+            },
+            "/tracking_pt",
+        ),
+    ] {
+        assert_eq!(refusal(s.set_legend(&id, patch)).path, path);
+    }
+    let p = refusal(s.add_legend(
+        &p1,
+        LegendSpec {
+            columns: Some(9),
+            ..spec(&frame)
+        },
+    ));
+    assert_eq!(p.path, "/columns");
+    let p = refusal(s.set_art(
+        &id,
+        ArtPatch {
+            legend: Some(LegendChange {
+                columns: Some(2),
+                ..LegendChange::default()
+            }),
+            ..ArtPatch::default()
+        },
+    ));
+    assert_eq!(p.path, "/legend");
+    let p = refusal(s.set_art(
+        &id,
+        ArtPatch {
+            linked_frame: Some(rect.parse().unwrap()),
+            ..ArtPatch::default()
+        },
+    ));
+    assert_eq!((p.path.as_str(), p.code.as_str()), ("/frame", "range"));
+    assert!(p.message.starts_with("a legend lists"), "{}", p.message);
+    let p = refusal(s.scale_bar_get(&id));
+    assert_eq!((p.path.as_str(), p.code.as_str()), ("/art_id", "type"));
+    let p = refusal(s.legend_get(&frame));
+    assert_eq!((p.path.as_str(), p.code.as_str()), ("/art_id", "type"));
+    // A scale is refused; a move and a turn are not.
+    let p = refusal(s.set_art(
+        &id,
+        ArtPatch {
+            transform: Some([2.0, 0.0, 0.0, 2.0, 40.0, 380.0]),
+            ..ArtPatch::default()
+        },
+    ));
+    assert_eq!(p.path, "/transform");
+    assert_eq!(content(&s), before, "nothing changed");
+    assert_eq!(s.revision(), revision);
+    assert!(
+        s.set_art(
+            &id,
+            ArtPatch {
+                transform: Some([0.0, 1.0, -1.0, 0.0, 300.0, 380.0]),
+                ..ArtPatch::default()
+            },
+        )
+        .unwrap()
+    );
+}
+
+/// Removing its frame needs the `linked` choice, as for a scale bar; a
+/// legend whose frame went another way reads back with a warning.
+#[test]
+fn removing_a_linked_frame_offers_remove_or_retarget() {
+    let (mut s, p1, frame, _, _, _) = session();
+    let id = s
+        .add_legend(&p1, spec(&frame))
+        .unwrap()
+        .record
+        .node
+        .id
+        .to_string();
+    let p = refusal(s.remove_art(&[&frame]));
+    assert_eq!(p.code, "linked");
+    assert!(p.message.contains(&id), "{}", p.message);
+    let second = s
+        .add_frame(
+            &p1,
+            frame_spec("Second", [40.0, 500.0], [200.0, 100.0], 1e8),
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    assert_eq!(
+        s.remove_art_with(&[&frame], Some(LinkedArt::Retarget(second.clone())))
+            .unwrap(),
+        1
+    );
+    assert_eq!(s.legend_get(&id).unwrap().frame_id.to_string(), second);
+    s.undo().unwrap();
+    assert_eq!(
+        s.remove_art_with(&[&frame], Some(LinkedArt::Remove))
+            .unwrap(),
+        2
+    );
+    assert!(s.legend_get(&id).is_err());
+    s.undo().unwrap();
+    // Dropped behind the session's back, the legend warns and lists nothing.
+    let frame_id: ArtId = frame.parse().unwrap();
+    s.project.pages[0].items.retain(|n| n.id != frame_id);
+    let got = s.legend_get(&id).unwrap();
+    assert_eq!(got.layout, None);
+    assert!(got.warning.unwrap().contains("not on its page"));
+}
+
+#[test]
+fn a_legend_survives_saving_and_reopening_the_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("p.bcarto");
+    let (mut s, p1, frame, _, _, _) = session();
+    // A package saves its layers' data, which the synthetic layer has not;
+    // the Natural Earth acceptance saves one with entries.
+    s.project.layers.clear();
+    let added = s.add_legend(&p1, spec(&frame)).unwrap();
+    s.save_package(&package).unwrap();
+    let reopened = Session::open_package(&package).unwrap();
+    let got = reopened
+        .legend_get(&added.record.node.id.to_string())
+        .unwrap();
+    assert_eq!(got, added);
+}
+
+/// A legend's hit test and selection box are its laid-out box.
+#[test]
+fn a_legend_is_hit_inside_its_laid_out_box() {
+    let (mut s, p1, frame, _, _, _) = session();
+    let added = s.add_legend(&p1, spec(&frame)).unwrap();
+    let [x0, y0, x1, y1] = added.record.bounds_pt;
+    let inside = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+    let hits = s.art_hit_scoped(&p1, inside, 0.0, None, false).unwrap();
+    assert_eq!(hits.hits[0].art_id, added.record.node.id);
+    let outside = [x1 + 5.0, y1 + 5.0];
+    let hits = s.art_hit_scoped(&p1, outside, 0.0, None, false).unwrap();
+    assert!(hits.hits.iter().all(|h| h.art_id != added.record.node.id));
+}
+
+fn natural_earth() -> Option<std::path::PathBuf> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/natural-earth/ne_110m_admin_0_countries.geojson");
+    if !path.exists() {
+        return None;
+    }
+    match carto_data::Database::open_in_memory() {
+        Ok(_) => Some(path),
+        Err(_) => None,
+    }
+}
+
+fn export(s: &Session, page: &str, path: &Path, format: PageExportFormat) {
+    let options = PageExportOptions {
+        format,
+        dpi: 150.0,
+        ..PageExportOptions::default()
+    };
+    match s
+        .export_page(page, path, &options, JobRequest::default(), &mut |_| true)
+        .unwrap()
+    {
+        Started::New(_) => {}
+        Started::Existing(record) => panic!("existing {record:?}"),
+    }
+}
+
+/// The `data-name="<name>"` group of an SVG document.
+fn named<'a, 'i>(doc: &'a roxmltree::Document<'i>, name: &str) -> roxmltree::Node<'a, 'i> {
+    doc.descendants()
+        .find(|n| n.has_tag_name("g") && n.attribute("data-name") == Some(name))
+        .unwrap_or_else(|| panic!("no group named {name}"))
+}
+
+fn svg_legend(path: &Path) -> (Vec<String>, usize) {
+    let text = std::fs::read_to_string(path).unwrap();
+    let doc = roxmltree::Document::parse(&text).unwrap();
+    let legend = named(&doc, "Legend");
+    let texts = legend
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .map(|n| {
+            n.descendants()
+                .filter(|d| d.is_text())
+                .filter_map(|d| d.text())
+                .collect::<String>()
+        })
+        .collect();
+    let paths = legend
+        .descendants()
+        .filter(|n| n.has_tag_name("path"))
+        .filter(|n| n.attribute("d").is_some_and(|d| !d.is_empty()))
+        .count();
+    (texts, paths)
+}
+
+/// The legend's group in a display list: its page group's item named
+/// "Legend".
+fn legend_group(dl: &carto_core::display_list::DisplayList) -> carto_core::display_list::Group {
+    dl.root
+        .items
+        .iter()
+        .find_map(|i| match i {
+            carto_core::display_list::Item::Group(g) if g.name.as_deref() == Some("Legend") => {
+                Some(g.clone())
+            }
+            _ => None,
+        })
+        .expect("a legend group")
+}
+
+/// #856's acceptance on Natural Earth (`make fixtures`): the 110 m countries
+/// styled in three population classes give a legend of three samples;
+/// `carto style set`'s path (`set_style_json`) adds a fourth rule and the
+/// re-export lists four. The SVG export holds each sample's path geometry
+/// and a `<text>` per label; the canvas compiles the same legend as the
+/// export, and the exported PNG draws what that display list draws.
+#[test]
+fn natural_earth_countries_list_three_rules_then_four() {
+    let Some(path) = natural_earth() else {
+        eprintln!(
+            "skipped natural_earth_countries_list_three_rules_then_four: run `make fixtures`"
+        );
+        return;
+    };
+    let mut s = Session::new("World");
+    s.set_crs("EPSG:8857").unwrap();
+    let layer = s.import_vector(&path, Some("countries")).unwrap().id;
+    s.set_style_json(&layer, &three_rules().to_string())
+        .unwrap();
+    let page = page(&mut s);
+    let frame = s
+        .add_frame(
+            &page,
+            frame_spec("World", [40.0, 40.0], [515.0, 300.0], 180_000_000.0),
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let legend = s
+        .add_legend(
+            &page,
+            LegendSpec {
+                name: Some("Legend".into()),
+                entries_policy: Some(LegendPolicy::VisibleInFrame),
+                ..spec(&frame)
+            },
+        )
+        .unwrap();
+    let id = legend.record.node.id.to_string();
+    assert_eq!(legend.layout.as_ref().unwrap().entries.len(), 3);
+    assert!(legend.layout.as_ref().unwrap().diagnostics.is_empty());
+
+    let dir = tempfile::tempdir().unwrap();
+    let svg = dir.path().join("three.svg");
+    export(&s, &page, &svg, PageExportFormat::Svg);
+    let (texts, paths) = svg_legend(&svg);
+    assert_eq!(
+        texts,
+        [
+            "Population",
+            "Under 10 million",
+            "10 to 100 million",
+            "100 million or more"
+        ]
+    );
+    assert_eq!(paths, 3, "one sample path (fill and outline) per entry");
+
+    // The canvas compiles the same legend as the export.
+    let (page_id, canvas) = s.compile_canvas_page(&page).unwrap();
+    let exported = compile_page_with(
+        &s.project,
+        s.db.as_ref(),
+        page_id,
+        &PageCompileOptions::default(),
+        &s.export_scene_options(),
+    )
+    .unwrap();
+    let group = legend_group(&canvas);
+    assert_eq!(group, legend_group(&exported));
+    assert_eq!(
+        canvas
+            .warnings
+            .iter()
+            .filter(|w| w.contains("legend"))
+            .count(),
+        0,
+        "{:?}",
+        canvas.warnings
+    );
+
+    // The PNG draws the legend's pixels as its display list does.
+    let png = dir.path().join("three.png");
+    export(&s, &page, &png, PageExportFormat::Png);
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&png).unwrap()));
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    let channels = info.color_type.samples();
+    let scale = 150.0 / 72.0;
+    let mut legend_only = carto_core::display_list::DisplayList {
+        root: carto_core::display_list::Group::default(),
+        warnings: Vec::new(),
+    };
+    legend_only
+        .root
+        .push(carto_core::display_list::Item::Group(group.clone()));
+    let size = (info.width, info.height);
+    let mut rgba = Vec::new();
+    carto_render::render_tiled(
+        &legend_only,
+        scale,
+        size,
+        Some(carto_core::Color::WHITE),
+        carto_render::DEFAULT_TILE,
+        &mut |strip| {
+            rgba.extend_from_slice(&strip.rgba);
+            Ok(true)
+        },
+    )
+    .unwrap();
+    let [bx0, by0, bx1, by1] = legend.record.bounds_pt.map(|v| v * scale);
+    let mut compared = 0;
+    for y in (by0.floor() as u32)..(by1.ceil() as u32).min(info.height) {
+        for x in (bx0.floor() as u32)..(bx1.ceil() as u32).min(info.width) {
+            let i = (y * info.width + x) as usize;
+            let png_px = &buf[i * channels..i * channels + 3];
+            let dl_px = &rgba[i * 4..i * 4 + 3];
+            assert_eq!(png_px, dl_px, "pixel {x},{y}");
+            compared += 1;
+        }
+    }
+    assert!(compared > 1000, "{compared}");
+
+    // A fourth rule, and the re-export lists four.
+    s.set_style_json(&layer, &four_rules().to_string()).unwrap();
+    let got = s.legend_get(&id).unwrap();
+    assert_eq!(got.layout.as_ref().unwrap().entries.len(), 4);
+    let svg = dir.path().join("four.svg");
+    export(&s, &page, &svg, PageExportFormat::Svg);
+    let (texts, paths) = svg_legend(&svg);
+    assert_eq!(texts.len(), 5);
+    assert_eq!(texts[4], "No estimate");
+    assert_eq!(paths, 4);
+
+    // Saved and reopened, it lists the same four.
+    let package = dir.path().join("world.bcarto");
+    s.save_package(&package).unwrap();
+    let reopened = Session::open_package(&package).unwrap();
+    assert_eq!(reopened.legend_get(&id).unwrap(), got);
+}

@@ -85,6 +85,8 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         bar_style: None,
         label_font: None,
         show_note: None,
+        // A legend's own fields are page.legend.set's (#856).
+        legend: None,
         // A north arrow's own fields are page.north_arrow.set's (#865).
         north_mode: None,
         north_reference: None,

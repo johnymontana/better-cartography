@@ -104,6 +104,9 @@ mod page_export;
 mod page_furniture;
 #[cfg(test)]
 mod page_furniture_tests;
+mod page_legend;
+#[cfg(test)]
+mod page_legend_tests;
 #[cfg(test)]
 mod page_north_arrow_tests;
 mod policy;
@@ -174,4 +177,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_effect::HANDLERS,
     art_mask::HANDLERS,
     art_svg::HANDLERS,
+    page_legend::HANDLERS,
 ];
