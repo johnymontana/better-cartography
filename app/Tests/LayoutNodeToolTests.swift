@@ -270,6 +270,24 @@ struct LayoutNodeToolTests {
         #expect(step(f) { f.model.joinNodes() })
         #expect(f.manager.undoActionName == "Join Path")
         #expect(f.model.anchorPath?.closed == [false])
+        // Delete with two nodes selected (the Join set-up) refuses and
+        // keeps the path; so does Delete during a node press.
+        let ends = try #require(f.model.anchorPath?.nodes.map(\.id))
+        f.model.selectNodes([try #require(ends.first), try #require(ends.last)])
+        let revision = f.document.engine.revision()
+        #expect(step(f) { f.model.canvasDelete() })
+        #expect(f.model.errorMessage != nil)
+        #expect(f.document.engine.revision() == revision)
+        #expect(f.model.anchorPath?.nodes.count == 3)
+        #expect(f.document.state.selectedArtIDs == [f.pathID])
+        f.model.selectNodes([])
+        f.model.clearError()
+        press(f, try #require(f.model.anchorPath?.nodes.first?.p), release: false)
+        #expect(f.model.nodeDrag != nil)
+        #expect(step(f) { f.model.canvasDelete() })
+        #expect(f.document.engine.revision() == revision)
+        #expect(f.model.anchorPath?.nodes.count == 3)
+        step(f) { f.model.canvasMouseUp() }
         // Delete removes the selected node, not the path.
         f.model.selectNodes([added])
         #expect(step(f) { f.model.canvasDelete() })

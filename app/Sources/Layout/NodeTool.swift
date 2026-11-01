@@ -412,13 +412,20 @@ extension LayoutWorkspaceModel {
         return done
     }
 
-    /// Delete the selected node, "Delete Anchor". `true` whenever a node is
-    /// selected (a refusal is in `errorMessage`), so Delete never removes
-    /// the path under a selected node; `false` without one, so Delete goes
-    /// on to the selection.
+    /// Delete the selected node, "Delete Anchor". `true` whenever the
+    /// anchor tool has a node selected or a node press in progress, so
+    /// Delete never removes the path under them: during a press it does
+    /// nothing, and with several nodes selected it refuses (in
+    /// `errorMessage`). `false` with no node selected, so Delete goes on to
+    /// the selection.
     @discardableResult
     func deleteNode() -> Bool {
-        guard tool == .anchor, nodeDrag == nil, let path = anchorPath, let node = selectedNode else { return false }
+        guard tool == .anchor, nodeDrag != nil || !selectedNodeIDs.isEmpty else { return false }
+        guard nodeDrag == nil, let path = anchorPath else { return true }
+        guard let node = selectedNode else {
+            refuse("Delete removes one anchor at a time: select a single anchor to delete it.")
+            return true
+        }
         let done = nodeEdit("Delete Anchor") { engine in
             try engine.artPathNodeDelete(artId: path.artID, nodeId: node.id)
         }
