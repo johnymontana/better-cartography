@@ -3648,3 +3648,6 @@ mod page_scale_bar;
 
 // Paragraph and character styles, as JSON text (#867).
 mod art_text_style;
+
+// Frame-linked north arrows on pages, as JSON text (#865).
+mod page_north_arrow;

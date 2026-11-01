@@ -94,6 +94,11 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         space_before_pt: None,
         space_after_pt: None,
         indent_pt: None,
+        // A north arrow's own fields are page.north_arrow.set's (#865).
+        north_mode: None,
+        north_reference: None,
+        arrow_style: None,
+        arrow_size_pt: None,
     };
     Ok(Reply::value(s.set_art(&id, patch)?, "Artwork edited"))
 }

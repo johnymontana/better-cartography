@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
 use crate::art::{
     ArtError, ArtField, ArtId, ArtKind, ArtNode, AttributionScope, FillRule, Guide,
-    MAX_ITEMS_PER_PAGE, Page, PageId, Paint, ScaleBarStyle, ScaleUnits, Stroke, Subpath, TextAlign,
-    TextFrame, TextProp, TextRun, TextStyleId, text_style, validate_pages,
+    MAX_ITEMS_PER_PAGE, NorthArrowStyle, NorthMode, NorthReference, Page, PageId, Paint,
+    ScaleBarStyle, ScaleUnits, Stroke, Subpath, TextAlign, TextFrame, TextProp, TextRun,
+    TextStyleId, text_style, validate_pages,
 };
 use crate::color::{PaintRef, Swatch};
 use crate::geo::Crs;
@@ -185,7 +186,8 @@ pub struct ArtPatch {
     /// A placed image's crop `[x, y, w, h]` in source pixels (#874).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub crop_px: Option<[f64; 4]>,
-    /// The map frame a scale bar measures, on the same page (#853).
+    /// The map frame a scale bar (#853) or a north arrow (#865) is linked
+    /// to, on the same page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linked_frame: Option<ArtId>,
     /// A scale bar's units (#853).
@@ -200,7 +202,8 @@ pub struct ArtPatch {
     /// A scale bar's style (#853).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bar_style: Option<ScaleBarStyle>,
-    /// A scale bar's label font: the fields given replace its own (#853).
+    /// A scale bar's (#853) or a north arrow's (#865) label font: the
+    /// fields given replace its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_font: Option<FontPatch>,
     /// Whether a scale bar draws the note saying where it measures (#853).
@@ -237,6 +240,18 @@ pub struct ArtPatch {
     pub space_after_pt: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indent_pt: Option<f64>,
+    /// Which north a north arrow shows (#865).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub north_mode: Option<NorthMode>,
+    /// Where a north arrow takes north (#865).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub north_reference: Option<NorthReference>,
+    /// A north arrow's style (#865).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arrow_style: Option<NorthArrowStyle>,
+    /// A north arrow's size, in points (#865).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arrow_size_pt: Option<f64>,
 }
 
 /// A change to a text's font; absent fields are left as they are.
@@ -394,20 +409,45 @@ impl ArtPatch {
         if self.crop_px.is_some() && !matches!(next.kind, ArtKind::Image { .. }) {
             return not_for(ArtField::CropPx);
         }
+        // Frame-linked furniture's link and label font (#853, #865),
+        // refused by every kind without a link.
+        let linked_field = [
+            (self.linked_frame.is_some(), ArtField::LinkedFrame),
+            (self.label_font.is_some(), ArtField::Font),
+        ]
+        .into_iter()
+        .find_map(|(given, field)| given.then_some(field));
+        if next.kind.linked_frame().is_none()
+            && let Some(field) = linked_field
+        {
+            return not_for(field);
+        }
         // A scale bar's fields (#853), refused by every other kind.
         let bar_field = [
-            (self.linked_frame.is_some(), ArtField::LinkedFrame),
             (self.units.is_some(), ArtField::Units),
             (self.segments.is_some(), ArtField::Segments),
             (self.length_hint_pt.is_some(), ArtField::LengthHintPt),
             (self.bar_style.is_some(), ArtField::BarStyle),
-            (self.label_font.is_some(), ArtField::Font),
             (self.show_note.is_some(), ArtField::ShowNote),
         ]
         .into_iter()
         .find_map(|(given, field)| given.then_some(field));
         if !matches!(next.kind, ArtKind::ScaleBar { .. })
             && let Some(field) = bar_field
+        {
+            return not_for(field);
+        }
+        // A north arrow's fields (#865), refused by every other kind.
+        let arrow_field = [
+            (self.north_mode.is_some(), ArtField::NorthMode),
+            (self.north_reference.is_some(), ArtField::NorthReference),
+            (self.arrow_style.is_some(), ArtField::ArrowStyle),
+            (self.arrow_size_pt.is_some(), ArtField::ArrowSizePt),
+        ]
+        .into_iter()
+        .find_map(|(given, field)| given.then_some(field));
+        if !matches!(next.kind, ArtKind::NorthArrow { .. })
+            && let Some(field) = arrow_field
         {
             return not_for(field);
         }
@@ -731,6 +771,46 @@ impl ArtPatch {
                 }
                 if let Some(new) = self.show_note {
                     label_format.show_note = new;
+                }
+            }
+            ArtKind::NorthArrow {
+                frame,
+                mode,
+                reference,
+                style,
+                size_pt,
+                font,
+            } => {
+                for (given, field) in [
+                    (self.size_pt.is_some(), ArtField::SizePt),
+                    (self.corner_pt.is_some(), ArtField::CornerPt),
+                    (self.subpaths.is_some(), ArtField::Subpaths),
+                    (self.fill_rule.is_some(), ArtField::FillRule),
+                ] {
+                    if given {
+                        return not_for(field);
+                    }
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
+                }
+                if let Some(new) = self.linked_frame {
+                    *frame = new;
+                }
+                if let Some(new) = self.north_mode {
+                    *mode = new;
+                }
+                if let Some(new) = &self.north_reference {
+                    reference.clone_from(new);
+                }
+                if let Some(new) = self.arrow_style {
+                    *style = new;
+                }
+                if let Some(new) = self.arrow_size_pt {
+                    *size_pt = new;
+                }
+                if let Some(patch) = &self.label_font {
+                    patch.apply(font);
                 }
             }
         }
@@ -1418,6 +1498,10 @@ mod tests {
             space_before_pt: None,
             space_after_pt: None,
             indent_pt: None,
+            north_mode: None,
+            north_reference: None,
+            arrow_style: None,
+            arrow_size_pt: None,
         };
         let mut edit = SetArt::new(a, patch.clone());
         edit.apply(&mut p.clone()).unwrap();
@@ -2044,6 +2128,151 @@ mod tests {
                     ..ArtPatch::default()
                 },
                 ArtField::Segments,
+            ),
+            (
+                ArtPatch {
+                    transform: Some([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]),
+                    ..ArtPatch::default()
+                },
+                ArtField::Transform,
+            ),
+        ] {
+            assert_eq!(error(id, patch), field);
+        }
+    }
+
+    /// #865: a north arrow's own fields, its link and its label font set
+    /// and revert exactly; every other kind refuses the arrow's fields, a
+    /// rectangle refuses the link, and an arrow refuses a scale bar's.
+    #[test]
+    fn north_arrow_patches_apply_revert_and_refuse_other_kinds_fields() {
+        use crate::art::{FontSpec, GeoPoint};
+        let (mut p, one, _, rect_id, other) = sample();
+        let mut arrow = ArtNode::new(
+            "North",
+            ArtKind::NorthArrow {
+                frame: other,
+                mode: NorthMode::True,
+                reference: NorthReference::FrameCentre,
+                style: NorthArrowStyle::Arrow,
+                size_pt: 40.0,
+                font: FontSpec::new("Helvetica", 10.0),
+            },
+        );
+        arrow.appearance = crate::art::Appearance::fill(Paint::solid(Color::BLACK));
+        let id = arrow.id;
+        let add = AddArt {
+            page: one,
+            node: arrow,
+            index: None,
+        };
+        assert_eq!(add.label(), "Add north arrow “North”");
+        round_trip(&mut p, Box::new(add));
+        let point = NorthReference::Point(GeoPoint {
+            crs: Crs::WGS84,
+            x: 11.0,
+            y: 47.0,
+        });
+        let patch = ArtPatch {
+            linked_frame: Some(rect_id),
+            north_mode: Some(NorthMode::Grid),
+            north_reference: Some(point.clone()),
+            arrow_style: Some(NorthArrowStyle::Split),
+            arrow_size_pt: Some(60.0),
+            label_font: Some(FontPatch {
+                size_pt: Some(12.0),
+                ..FontPatch::default()
+            }),
+            ..ArtPatch::default()
+        };
+        let after = round_trip(&mut p, Box::new(SetArt::new(id, patch)));
+        assert_eq!(
+            after.art(id).unwrap().kind,
+            ArtKind::NorthArrow {
+                frame: rect_id,
+                mode: NorthMode::Grid,
+                reference: point,
+                style: NorthArrowStyle::Split,
+                size_pt: 60.0,
+                font: FontSpec::new("Helvetica", 12.0),
+            }
+        );
+        // Only the mode changes: one step, the rest of the node as it was.
+        let mut q = after.clone();
+        let grid = round_trip(
+            &mut q,
+            Box::new(SetArt::new(
+                id,
+                ArtPatch {
+                    north_mode: Some(NorthMode::True),
+                    ..ArtPatch::default()
+                },
+            )),
+        );
+        let (mut was, now) = (after.art(id).unwrap().clone(), grid.art(id).unwrap());
+        if let ArtKind::NorthArrow { mode, .. } = &mut was.kind {
+            *mode = NorthMode::True;
+        }
+        assert_eq!(&was, now);
+        let error = |target: ArtId, patch: ArtPatch| {
+            patch
+                .apply_to(after.art(target).unwrap(), &[])
+                .unwrap_err()
+                .field
+        };
+        for (patch, field) in [
+            (
+                ArtPatch {
+                    north_mode: Some(NorthMode::Grid),
+                    ..ArtPatch::default()
+                },
+                ArtField::NorthMode,
+            ),
+            (
+                ArtPatch {
+                    arrow_size_pt: Some(3.0),
+                    ..ArtPatch::default()
+                },
+                ArtField::ArrowSizePt,
+            ),
+            (
+                ArtPatch {
+                    linked_frame: Some(id),
+                    ..ArtPatch::default()
+                },
+                ArtField::LinkedFrame,
+            ),
+        ] {
+            assert_eq!(error(rect_id, patch), field);
+        }
+        for (patch, field) in [
+            (
+                ArtPatch {
+                    segments: Some(3),
+                    ..ArtPatch::default()
+                },
+                ArtField::Segments,
+            ),
+            (
+                ArtPatch {
+                    size_pt: Some([1.0, 1.0]),
+                    ..ArtPatch::default()
+                },
+                ArtField::SizePt,
+            ),
+            (
+                ArtPatch {
+                    center: Some([0.0, 0.0]),
+                    ..ArtPatch::default()
+                },
+                ArtField::Center,
+            ),
+            (
+                ArtPatch {
+                    arrow_size_pt: Some(0.0),
+                    ..ArtPatch::default()
+                },
+                ArtField::ArrowSizePt,
             ),
             (
                 ArtPatch {

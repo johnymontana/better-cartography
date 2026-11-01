@@ -65,6 +65,10 @@ pub use text_style::{
     TextStyleUpdate,
 };
 
+// Frame-linked north arrows (#865).
+mod north_arrow;
+pub use north_arrow::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
+
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -383,6 +387,9 @@ struct ArtSchemas {
     text_style_record: TextStyleRecord,
     text_run: carto_core::art::TextRun,
     text_prop: carto_core::art::TextProp,
+    north_arrow_spec: NorthArrowSpec,
+    north_arrow_patch: NorthArrowPatch,
+    north_arrow_record: NorthArrowRecord,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
@@ -401,9 +408,10 @@ struct ArtSchemas {
 /// `DocumentColor`, `ColorProfileInfo`, `ProfileRequest` and `ProfileReport`
 /// (#860), `AttributionSpec`, `AttributionPatch`, `AttributionRecord` and
 /// `AttributionRegeneration` (#884), `ImageSpec`, `ImagePatch` and
-/// `ImageRecord` (#874), and `ScaleBarSpec`, `ScaleBarPatch`,
-/// `ScaleBarRecord` and `art.tree.remove`'s `LinkedArt` (#853), and
-/// `TextStyle`, `TextStyleSpec`, `TextStyleUpdate`, `TextStyleProps`,
+/// `ImageRecord` (#874), `ScaleBarSpec`, `ScaleBarPatch`, `ScaleBarRecord`
+/// and `art.tree.remove`'s `LinkedArt` (#853), `NorthArrowSpec`,
+/// `NorthArrowPatch` (with `NorthReferenceSpec`) and `NorthArrowRecord` (#865),
+/// and `TextStyle`, `TextStyleSpec`, `TextStyleUpdate`, `TextStyleProps`,
 /// `TextStyleRecord`, `TextRun` and `TextProp` (#867).
 pub(crate) fn schema_file_contents() -> String {
     let schema = schemars::generate::SchemaSettings::draft2020_12()
@@ -437,7 +445,14 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 fn refused(prefix: &str, error: ArtError) -> SessionError {
     let new_node = matches!(
         prefix,
-        "/rect" | "/path" | "/text" | "/frame" | "/image" | "/scale_bar" | "/attribution"
+        "/rect"
+            | "/path"
+            | "/text"
+            | "/frame"
+            | "/image"
+            | "/scale_bar"
+            | "/north_arrow"
+            | "/attribution"
     );
     let field = match error.field {
         ArtField::Transform if new_node => "at_pt",
@@ -771,7 +786,8 @@ impl Session {
             self.check_frame_crs(crs)?;
         }
         self.check_frame_scale(&next).map_err(|e| refused("", e))?;
-        // A scale bar measures a map frame on its page (#853).
+        // A scale bar (#853) or a north arrow (#865) is linked to a map
+        // frame on its page.
         if let Some((page, _)) = self.project.locate_art(id) {
             self.check_scale_bar_link(page, &next)?;
         }
