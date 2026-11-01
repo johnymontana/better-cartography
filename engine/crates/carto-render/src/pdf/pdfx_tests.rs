@@ -190,6 +190,7 @@ fn options(compress: bool) -> PdfOptions {
     PdfOptions {
         title: Some("Tetons".into()),
         compress,
+        ..PdfOptions::default()
     }
 }
 
