@@ -7,6 +7,8 @@
 #   - hosted CI (.github/workflows/ci.yml) has passed on its head commit, or
 #   - it changes only paths hosted CI ignores (scripts/local_ci_plan.py CI_IGNORED), so
 #     no run exists and none is needed.
+# Newer green pull requests wait while the oldest approved one's CI result is not in yet, or
+# for up to REPAIR_WINDOW_MIN (90) minutes while it is labelled ci-failed and being repaired.
 # Ready pull requests merge in number order with a merge commit, pinned to the head commit
 # the checks ran on, and the branch is deleted. A pull request whose checks failed, or that
 # does not merge cleanly, gets the `ci-failed` label and a comment saying why; remove the
@@ -50,6 +52,12 @@ prs=$(gh pr list --repo "$REPO" --label approved --state open --limit 50 \
 REPAIR_WINDOW_MIN=${REPAIR_WINDOW_MIN:-90}
 HELD=$ROOT/.claude/merge-queue-held
 mkdir -p "$HELD"
+# A stamp outlives its pull request only until the next pass: one for a pull request that is
+# no longer listed (merged, closed, unapproved) would cut a later repair window short.
+for stamp in "$HELD"/*; do
+  [ -e "$stamp" ] || continue
+  grep -qx "${stamp##*/}" <<<"$prs" || rm -f "$stamp"
+done
 hold=
 for pr in $prs; do
   view=$(gh pr view "$pr" --repo "$REPO" \
@@ -57,7 +65,7 @@ for pr in $prs; do
   if [ "$(jq -r .isDraft <<<"$view")" = true ]; then say "#$pr: draft; skipped"; continue; fi
   if jq -e '.labels[] | select(.name == "ci-failed")' <<<"$view" >/dev/null; then
     stamp=$HELD/$pr
-    [ -f "$stamp" ] || date +%s > "$stamp"
+    [[ $(cat "$stamp" 2>/dev/null) =~ ^[0-9]+$ ]] || date +%s > "$stamp"
     age=$(( ($(date +%s) - $(cat "$stamp")) / 60 ))
     if [ -z "$hold" ] && [ "$age" -lt "$REPAIR_WINDOW_MIN" ]; then
       hold=$pr

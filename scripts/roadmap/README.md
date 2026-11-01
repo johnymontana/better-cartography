@@ -61,7 +61,9 @@ explicitly to choose the batch yourself.
 ## After a round
 
 - Add the `approved` label to each approved pull request. That starts one hosted CI run, and
-  `scripts/merge-queue.sh` (on a timer) merges approved pull requests whose checks pass.
+  `scripts/merge-queue.sh` (on a timer) merges approved pull requests whose checks pass, oldest
+  first: a newer green one waits while the oldest's CI result is not in, or for up to ninety
+  minutes while it is labelled `ci-failed` and being repaired.
   Pull requests that change only `docs/`, `changelog.d/`, `website/` or root Markdown files
   merge without a run.
 - A failed run adds `ci-failed` with the reason. Fix it, push, and remove the label.
