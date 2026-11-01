@@ -27,6 +27,15 @@ WORKSPACE = re.compile(r"^(?:lib)?(carto(?:_[a-z0-9]+)?|uniffi_bindgen)-([0-9a-f
 HASHED = re.compile(r"^(.+?)-([0-9a-f]{16})(\..*)?$")
 
 
+def mtime(path: Path) -> float:
+    # A file can vanish between listing and stat: a build or another prune in the same
+    # target removed it. It then counts as oldest, and removing it again is a no-op.
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def executable_sets(deps: Path) -> dict[str, dict[str, list[Path]]]:
     sets: dict[str, dict[str, list[Path]]] = {}
     for entry in deps.iterdir():
@@ -38,7 +47,10 @@ def executable_sets(deps: Path) -> dict[str, dict[str, list[Path]]]:
         # Only whole sets with their executable: a companion whose executable is already
         # gone, or the .rmeta and .d that clippy leaves for a test target, is small and is
         # left alone rather than risk a dependency's file.
-        if not (executable.is_file() and executable.stat().st_mode & 0o111):
+        try:
+            if not (executable.is_file() and executable.stat().st_mode & 0o111):
+                continue
+        except OSError:
             continue
         sets.setdefault(name, {}).setdefault(digest, []).append(entry)
     return sets
@@ -54,7 +66,7 @@ def prune(target: Path, keep: int) -> list[Path]:
                 if entry.is_dir():
                     by_crate.setdefault(entry.name.rsplit("-", 1)[0], []).append(entry)
             for entries in by_crate.values():
-                entries.sort(key=lambda e: e.stat().st_mtime, reverse=True)
+                entries.sort(key=mtime, reverse=True)
                 for stale in entries[keep:]:
                     shutil.rmtree(stale, ignore_errors=True)
                     removed.append(stale)
@@ -70,7 +82,7 @@ def prune(target: Path, keep: int) -> list[Path]:
             for name, hashes in executable_sets(deps).items():
                 sets.setdefault(f"bin:{name}", {}).update(hashes)
             for hashes in sets.values():
-                ordered = sorted(hashes.values(), key=lambda files: max(f.stat().st_mtime for f in files), reverse=True)
+                ordered = sorted(hashes.values(), key=lambda files: max(mtime(f) for f in files), reverse=True)
                 for files in ordered[keep:]:
                     for stale in files:
                         if stale.is_dir():
