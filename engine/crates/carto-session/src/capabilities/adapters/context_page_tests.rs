@@ -48,6 +48,15 @@ struct Ids {
     slot: String,
     /// All of `card`'s slots, bottom first.
     slots: Vec<String>,
+    /// `card`'s drop shadow (#885).
+    effect: String,
+    /// A group masked by its top child (#882), not selected.
+    masked: String,
+    /// A north arrow for `frame` (#865), not selected.
+    arrow: String,
+    /// `route`'s node ids, as `art.path.get`'s `page_nodes` report them
+    /// (#861).
+    nodes: Vec<u64>,
 }
 
 fn ok(outcome: Outcome) -> Value {
@@ -154,6 +163,31 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         &mut s,
         InvokeRequest::new("art.lock.set", json!({"art_id": stamp, "locked": true})),
     ));
+    // What the effect, mask and north arrow rows edit, outside the
+    // selection so the context's pages stay as below.
+    ok(invoke_approved(
+        &mut s,
+        InvokeRequest::new(
+            "art.effect.add",
+            json!({"art_id": card, "kind": "drop_shadow"}),
+        ),
+    ));
+    let veil = rect(&mut s, "Veil", [400.0, 300.0]);
+    let shade = rect(&mut s, "Shade", [410.0, 310.0]);
+    let masked = add(
+        &mut s,
+        "art.tree.group",
+        json!({"art_ids": [veil, shade], "name": "Masked"}),
+    );
+    ok(invoke_approved(
+        &mut s,
+        InvokeRequest::new("art.mask.add", json!({"art_id": masked, "by": shade})),
+    ));
+    let arrow = add(
+        &mut s,
+        "page.north_arrow.add",
+        json!({"page_id": page, "frame": frame, "at_pt": [360.0, 400.0]}),
+    );
     s.take_change_events();
     let selected = [
         &card, &route, &panel, &group, &compound, &clipped, &title, &frame, &bar, &photo, &stamp,
@@ -199,11 +233,23 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         .iter()
         .map(|slot| slot["id"].as_str().unwrap().to_string())
         .collect();
+    let effects = ok(s.invoke(InvokeRequest::new(
+        "art.effect.get",
+        json!({"art_id": card}),
+    )));
+    let route = by_name("Route");
+    let path = ok(s.invoke(InvokeRequest::new("art.path.get", json!({"art_id": route}))));
+    let nodes: Vec<u64> = path["page_nodes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no page_nodes in {path}"))
+        .iter()
+        .map(|node| node["id"].as_u64().unwrap())
+        .collect();
     let ids = Ids {
         page: snap.page.as_ref().expect("the page card").id.clone(),
         layer: snap.selection.layers[0].id.clone(),
         card,
-        route: by_name("Route"),
+        route,
         panel: by_name("Panel"),
         group: by_name("Panel group"),
         compound: by_name("Compound"),
@@ -217,6 +263,10 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         image: image.to_string_lossy().into_owned(),
         slot: slots[0].clone(),
         slots,
+        effect: effects["effects"][0]["id"].as_str().unwrap().to_string(),
+        masked,
+        arrow,
+        nodes,
     };
     assert_eq!(ids.page, page);
     assert_eq!(
@@ -385,6 +435,76 @@ const TABLE: &[(&str, Template)] = &[
         order.reverse();
         json!({"art_id": i.card, "slot_ids": order})
     }),
+    // Effects (#885).
+    (
+        "art.effect.add",
+        |i| json!({"art_id": i.card, "kind": "blur", "radius_pt": 2.0}),
+    ),
+    ("art.effect.get", |i| json!({"art_id": i.card})),
+    (
+        "art.effect.set",
+        |i| json!({"art_id": i.card, "effect_id": i.effect, "dx_pt": 4.0}),
+    ),
+    (
+        "art.effect.remove",
+        |i| json!({"art_id": i.card, "effect_id": i.effect}),
+    ),
+    // Masks (#882).
+    (
+        "art.mask.add",
+        |i| json!({"art_id": i.group, "kind": "alpha"}),
+    ),
+    (
+        "art.mask.set",
+        |i| json!({"art_id": i.masked, "kind": "alpha"}),
+    ),
+    ("art.mask.remove", |i| json!({"art_id": i.masked})),
+    // Fonts (#862).
+    ("art.font_report.get", |_| json!({})),
+    (
+        "art.text.set_family",
+        |_| json!({"from_family": "Helvetica", "to_family": "Georgia"}),
+    ),
+    ("art.text_outline.add", |i| json!({"art_ids": [i.title]})),
+    // North arrows (#865).
+    (
+        "page.north_arrow.add",
+        |i| json!({"page_id": i.page, "frame": i.frame, "at_pt": [360.0, 480.0]}),
+    ),
+    ("page.north_arrow.get", |i| json!({"art_id": i.arrow})),
+    (
+        "page.north_arrow.set",
+        |i| json!({"art_id": i.arrow, "mode": "grid"}),
+    ),
+    // Node and subpath edits (#861).
+    (
+        "art.path_node.add",
+        |i| json!({"art_id": i.route, "node_id": i.nodes[0], "t": 0.5}),
+    ),
+    (
+        "art.path_node.move",
+        |i| json!({"art_id": i.route, "node_id": i.nodes[1], "x_pt": 210.0, "y_pt": 100.0}),
+    ),
+    (
+        "art.path_node.remove",
+        |i| json!({"art_id": i.route, "node_id": i.nodes[2]}),
+    ),
+    (
+        "art.path_node.set_mode",
+        |i| json!({"art_id": i.route, "node_id": i.nodes[1], "mode": "smooth"}),
+    ),
+    (
+        "art.subpath.apply",
+        |i| json!({"op": "reverse", "art_id": i.route}),
+    ),
+    (
+        "art.subpath.open",
+        |i| json!({"art_id": i.route, "node_id": i.nodes[0]}),
+    ),
+    (
+        "art.subpath.close",
+        |i| json!({"art_id": i.route, "node_id": i.nodes[0]}),
+    ),
 ];
 
 /// Rows the fixture's state refuses on purpose, and the refusal: the lock
