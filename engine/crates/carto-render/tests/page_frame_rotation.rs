@@ -412,6 +412,62 @@ fn a_box_turned_on_the_page_keeps_its_labels_upright_there() {
     assert!(wrapped(20.0 + path_deg(alpha)).abs() < 1e-3);
 }
 
+/// Boxes turned past 90° on the page (150° and 180° on their own
+/// transform, 120° in a group; views turned 0° and 10°): the river's line
+/// label, `upright`, reads left to right on the page, not in the box, and
+/// the town's straight label reads level there. Before the upright flip
+/// was decided on the page, the river read upside down in all three.
+#[test]
+fn line_labels_read_left_to_right_on_the_page_past_a_quarter_turn() {
+    let Some(db) = database("line_labels_read_left_to_right_on_the_page_past_a_quarter_turn")
+    else {
+        return;
+    };
+    // The river's direction on the page, `box_deg` plus its path's in the
+    // box: within 90° of the page's x axis when it reads left to right.
+    let reads_on_page = |box_deg: f64, river: &TextItem| {
+        let on_page = wrapped(box_deg + path_deg(river));
+        assert!(on_page.abs() < 90.0, "{box_deg}°: on the page {on_page}°");
+    };
+    for (view_deg, box_deg) in [(0.0, 150.0), (0.0, 180.0), (10.0, 180.0)] {
+        let mut node = frame(view_deg, box_deg);
+        // On the page: the box turns about its top-left corner.
+        (node.transform[4], node.transform[5]) = (400.0, 400.0);
+        let (p, page) = project(node);
+        let dl = compiled(&db, &p, page);
+        let g = frame_group(&dl);
+        let drawn = f64::from(g.transform[1])
+            .atan2(f64::from(g.transform[0]))
+            .to_degrees();
+        assert!((wrapped(drawn - box_deg)).abs() < 1e-4, "{drawn}");
+        reads_on_page(box_deg, text(&dl, "Riverside"));
+        let alpha = wrapped(box_deg + path_deg(text(&dl, "Alpha")));
+        assert!(alpha.abs() < 1e-3, "{box_deg}°: Alpha at {alpha}°");
+    }
+    // In a group turned 120°.
+    let (mut p, page) = project(frame(0.0, 0.0));
+    let node = p.pages[0].items.remove(0);
+    let mut group = ArtNode::new(
+        "Turned",
+        ArtKind::Group {
+            children: vec![node],
+            clip: None,
+        },
+    );
+    group.transform = rotation(120.0);
+    (group.transform[4], group.transform[5]) = (400.0, 400.0);
+    p.pages[0].items.push(group);
+    let dl = compiled(&db, &p, page);
+    let Some(Item::Group(inner)) = frame_group(&dl).items.first() else {
+        panic!()
+    };
+    let river = texts(inner)
+        .into_iter()
+        .find(|t| t.text.starts_with("Riverside"))
+        .expect("the river's label");
+    reads_on_page(120.0, river);
+}
+
 /// A raster turns as pixels: on a 30° geographic frame over the synthetic
 /// gradient, the raster layer's group under the turn is the unturned
 /// scene's for the covering viewport, image for image.

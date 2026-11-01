@@ -298,7 +298,10 @@ mod tests {
             [0.0, 40.0],
         ]]];
         for follow_shape in [false, true] {
-            let options = PolygonOptions { follow_shape };
+            let options = PolygonOptions {
+                follow_shape,
+                ..Default::default()
+            };
             assert_eq!(
                 polygon_candidates_bounded(EXTENT, &parts, options, &mut admit).unwrap(),
                 polygon_candidates(EXTENT, &parts, options)

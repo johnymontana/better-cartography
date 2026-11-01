@@ -19,9 +19,11 @@
 //! the box's space: every request's geometry and fixed anchor, and every
 //! obstacle, go through the turn's transform before placement, and labels
 //! are placed within the box. Point and area labels are therefore upright
-//! in the box, path labels follow the turned lines (`upright` still flips
-//! them), and a box turned on the page turns each straight text back by
-//! its page rotation. An override's angle is a page angle, drawn as given.
+//! in the box, path labels follow the turned lines, and a box turned on the
+//! page turns each straight text back by its page rotation and decides
+//! `upright` (left to right) and a shape's chord on the page, so every label
+//! reads up on the page. An override's angle is a page angle, drawn as
+//! given.
 
 use crate::{RenderError, export_admission::ExportSceneAdmission};
 use std::collections::{HashMap, HashSet};
@@ -431,7 +433,7 @@ impl LabelPass {
                 continue;
             }
             let radius = markers.get(&request.feature).copied().unwrap_or(0.0);
-            for group in positions(request, extent, radius, &view) {
+            for group in positions(request, extent, radius, &view, page_deg as f32) {
                 let id = owners.len() as u64;
                 let inside: Vec<Position> = group
                     .into_iter()
@@ -938,12 +940,15 @@ fn extent_of(r: &LabelRequest) -> Option<[f32; 4]> {
 }
 
 /// The candidate positions of a request, one group per label (lines with
-/// repeats get several labels).
+/// repeats get several labels). `up_deg` is the rotation on the page of the
+/// space they are placed in (#895): text along a line or a shape reads left
+/// to right on the page.
 fn positions(
     r: &LabelRequest,
     extent: [f32; 4],
     radius: f32,
     view: &[f32; 4],
+    up_deg: f32,
 ) -> Vec<Vec<Position>> {
     let g = &r.geometry;
     let point_options = |radius: f32| match r.placement {
@@ -967,9 +972,13 @@ fn positions(
         Some(Placement::Line { repeat, upright }) => LineOptions {
             repeat: repeat.map(|v| v as f32),
             upright,
+            up_deg,
             ..LineOptions::default()
         },
-        _ => LineOptions::default(),
+        _ => LineOptions {
+            up_deg,
+            ..LineOptions::default()
+        },
     };
     let inside =
         |p: &[f32; 2]| p[0] >= view[0] && p[0] <= view[2] && p[1] >= view[1] && p[1] <= view[3];
@@ -1009,7 +1018,10 @@ fn positions(
             Some(Placement::Polygon { follow_shape }) => vec![polygon_candidates(
                 extent,
                 &parts,
-                PolygonOptions { follow_shape },
+                PolygonOptions {
+                    follow_shape,
+                    up_deg,
+                },
             )],
             None => vec![polygon_candidates(
                 extent,
