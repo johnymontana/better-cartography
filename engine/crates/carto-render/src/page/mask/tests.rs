@@ -204,6 +204,7 @@ fn the_pdf_draws_a_clipping_group_as_an_isolated_form_clipped_by_w_n() {
             &crate::pdf::PdfOptions {
                 title: None,
                 compress: false,
+                ..Default::default()
             },
         )
         .unwrap();

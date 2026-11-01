@@ -524,6 +524,7 @@ mod tests {
             [
                 "geometry.analytic-shapes",
                 "page.blank-a4",
+                "page.font-substitution-a4",
                 "page.malformed-duplicate-art-id",
                 "page.malformed-negative-size",
                 "page.malformed-truncated",

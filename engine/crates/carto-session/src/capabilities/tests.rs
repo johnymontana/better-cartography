@@ -928,6 +928,7 @@ const INSPECTED_BY: &[(&str, &str)] = &[
     ("art.lock.set", "art.node.get"),
     ("art.order.set", "art.tree.list"),
     ("art.rect.add", "art.tree.list"),
+    ("art.text_outline.add", "art.tree.list"),
     ("art.transform.apply", "art.node.get"),
     ("catalog.refresh.apply", "catalog.source.describe"),
     ("data.join.apply", "data.layer.describe"),
