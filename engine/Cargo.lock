@@ -677,6 +677,7 @@ dependencies = [
  "criterion",
  "gdal",
  "geo-types",
+ "geographiclib-rs",
  "geojson",
  "jpeg-encoder",
  "lcms2",

@@ -3632,3 +3632,5 @@ mod art_group;
 mod art_clip;
 // The document's colour profiles: inspect, assign and convert, as JSON text (#860).
 mod color_profile;
+// Frame-linked scale bars on pages, as JSON text (#853).
+mod page_scale_bar;

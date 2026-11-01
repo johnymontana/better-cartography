@@ -5027,6 +5027,48 @@
             "type",
             "children"
           ]
+        },
+        {
+          "description": "A scale bar ([`furniture`], #853) measuring the map frame `frame`\non the same page: its units, segments, the longest it may be\n(`length_hint_pt`), its style and its labels. Its lengths and labels\nare derived from the frame when drawn, never stored. Drawn in the\nnode's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "units": {
+              "$ref": "#/$defs/ScaleUnits",
+              "default": "metric"
+            },
+            "segments": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 4
+            },
+            "length_hint_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "style": {
+              "$ref": "#/$defs/ScaleBarStyle",
+              "default": "alternating"
+            },
+            "label_format": {
+              "$ref": "#/$defs/ScaleLabelFormat"
+            },
+            "type": {
+              "type": "string",
+              "const": "scale_bar"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "frame",
+            "length_hint_pt",
+            "label_format"
+          ]
         }
       ]
     },
@@ -5353,6 +5395,40 @@
         }
       },
       "additionalProperties": false
+    },
+    "ScaleUnits": {
+      "description": "The units a scale bar reads in: metres and kilometres, or feet and\nmiles.",
+      "type": "string",
+      "enum": [
+        "metric",
+        "imperial"
+      ]
+    },
+    "ScaleBarStyle": {
+      "description": "How a scale bar is drawn: blocks alternately filled with its ink and\nwhite, or a line with a tick at each division.",
+      "type": "string",
+      "enum": [
+        "alternating",
+        "ticks"
+      ]
+    },
+    "ScaleLabelFormat": {
+      "description": "How a scale bar's labels are set: their font, and whether the note\nsaying where the bar measures is drawn under it.",
+      "type": "object",
+      "properties": {
+        "font": {
+          "$ref": "#/$defs/FontSpec"
+        },
+        "show_note": {
+          "description": "Draw \"measured at frame centre\" (or \"scale varies; measured at\ncentre\") under the bar; `true` when absent.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "font"
+      ]
     },
     "Swatch": {
       "description": "A named colour of the document. A paint applied from a `global` swatch\nstays linked to it: editing the swatch rewrites the paint. A spot\nswatch is always global.",

@@ -50,6 +50,10 @@
 //!   [`hit_group`] tests a group's children in isolation, the clip child on
 //!   its outline only.
 //!
+//! - a **scale bar** (#853) anywhere in its box `(0, 0)–(length_hint_pt,
+//!   height)` in its own space, the longest the bar can be (its measured
+//!   length takes PROJ), when it has a fill: it has no stroke.
+//!
 //! The stroke is drawn over the fill, so a point on both is a stroke hit.
 //! [`hit_page`] skips hidden and locked nodes and lists the rest topmost
 //! first (the page's last item first). The tolerance is in page points: a
@@ -205,6 +209,14 @@ fn hit_through(
             let [x, y] = apply_transform(&invert(t)?, p);
             ((bx0..=bx1).contains(&x) && (by0..=by1).contains(&y)).then_some(HitPart::Fill)
         }
+        ArtKind::ScaleBar { .. } => {
+            let [bx0, by0, bx1, by1] = node.kind.local_bounds();
+            if !fill {
+                return None;
+            }
+            let [x, y] = apply_transform(&invert(t)?, p);
+            ((bx0..=bx1).contains(&x) && (by0..=by1).contains(&y)).then_some(HitPart::Fill)
+        }
         // Hit through its children above.
         ArtKind::Group { .. } => None,
     }
@@ -323,7 +335,10 @@ fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
             subpaths,
             fill_rule,
         } => path_contains(subpaths, *fill_rule, t, p),
-        ArtKind::Text { .. } | ArtKind::Frame { .. } | ArtKind::Group { .. } => false,
+        ArtKind::Text { .. }
+        | ArtKind::Frame { .. }
+        | ArtKind::Group { .. }
+        | ArtKind::ScaleBar { .. } => false,
     }
 }
 
@@ -333,7 +348,10 @@ fn outline_of(node: &ArtNode) -> Vec<Segment> {
     match &node.kind {
         ArtKind::Rect { w, h, corner } => rect_outline(*w, *h, corner.min(w.min(*h) / 2.0)),
         ArtKind::Path { subpaths, .. } => subpaths.iter().flat_map(Subpath::segments).collect(),
-        ArtKind::Text { .. } | ArtKind::Frame { .. } | ArtKind::Group { .. } => Vec::new(),
+        ArtKind::Text { .. }
+        | ArtKind::Frame { .. }
+        | ArtKind::Group { .. }
+        | ArtKind::ScaleBar { .. } => Vec::new(),
     }
 }
 

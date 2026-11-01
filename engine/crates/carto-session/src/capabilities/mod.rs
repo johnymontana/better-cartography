@@ -73,6 +73,7 @@ mod model;
 mod offline;
 mod page;
 mod page_export;
+mod page_furniture;
 mod proposal;
 mod recipe;
 mod refresh;
@@ -580,6 +581,7 @@ pub fn manifest() -> &'static [Capability] {
             art_group::ROWS,
             art_frame_override::ROWS,
             art_clip::ROWS,
+            page_furniture::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));
