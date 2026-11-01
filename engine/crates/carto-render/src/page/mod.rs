@@ -19,7 +19,9 @@
 //!
 //! A clipping group (#879, [`mask`]) is that group with its clip child's
 //! outline as its [`Group::clip`], the clip child itself left out; every
-//! backend isolates and clips such a group (`Group::clip`).
+//! backend isolates and clips such a group (`Group::clip`). A masked group
+//! (#882) is that group with its mask child compiled as the
+//! [`Group::mask`]'s items, the child itself left out.
 //!
 //! A map frame (#844, [`frame`]) is one group too: its fill, the project's
 //! layers drawn by the scene builder for the frame's own centre and scale
@@ -288,19 +290,34 @@ fn compile_kind(
                 warnings,
             )?)
         }
-        ArtKind::Group { children, clip } => {
+        ArtKind::Group {
+            children,
+            clip,
+            mask: soft,
+        } => {
             let placed = compose(parent, &node.transform);
             let mut items = Vec::new();
-            // A clipping group's clip child draws nothing (#879, `mask`).
-            for child in children.iter().filter(|c| c.visible && Some(c.id) != *clip) {
+            // A clipping group's clip child draws nothing (#879, `mask`),
+            // nor a masked group's mask child, which is its mask (#882).
+            for child in children
+                .iter()
+                .filter(|c| carto_core::art::mask::draws_in_group(c, *clip, soft.as_ref()))
+            {
                 if let Some(group) = compile_node(child, &placed, context, warnings)? {
                     items.push(Item::Group(group));
                 }
             }
-            (!items.is_empty()).then(|| Group {
+            if items.is_empty() {
+                return Ok(None);
+            }
+            let soft = mask::group_mask(children, soft.as_ref(), |by| {
+                compile_node(by, &placed, context, warnings)
+            })?;
+            Some(Group {
                 name: Some(node.name.clone()),
                 transform: node.transform.map(|v| v as f32),
                 clip: mask::group_clip(children, *clip),
+                mask: soft,
                 items,
                 ..Group::default()
             })

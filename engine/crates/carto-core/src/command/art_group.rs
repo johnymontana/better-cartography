@@ -19,7 +19,8 @@
 //! than [`MAX_GROUP_DEPTH`] deep, and a result that is not a valid page;
 //! [`ReparentArt`] also a destination that is not a group, inside the node
 //! itself or on another page. [`GroupArt`] and [`ReparentArt`] refuse to
-//! take a clipping group's clip child out of it (#879). Each stores the
+//! take a clipping group's clip child out of it (#879), or a masked group's
+//! mask child (#882). Each stores the
 //! sibling list it changed (the nearest list holding every change) before
 //! `apply` and puts it back on `revert`, so undo restores the tree exactly.
 //!
@@ -179,6 +180,7 @@ impl Command for GroupArt {
             ArtKind::Group {
                 children: members.into_iter().map(|(_, n)| n).collect(),
                 clip: None,
+                mask: None,
             },
         );
         group.id = self.group_id;

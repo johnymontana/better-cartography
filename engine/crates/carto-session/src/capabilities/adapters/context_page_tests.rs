@@ -56,6 +56,8 @@ struct Ids {
     arrow: String,
     /// The drop shadow on `photo` (#885).
     effect: String,
+    /// A group masked by its top child, not selected (#882).
+    masked: String,
 }
 
 fn ok(outcome: Outcome) -> Value {
@@ -166,6 +168,19 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         "page.north_arrow.add",
         json!({"page_id": page, "name": "North", "frame": frame, "at_pt": [360.0, 400.0]}),
     );
+    // A masked group, for the mask rows to change and release (#882); not
+    // selected, so the selection card stays as below.
+    let veiled = rect(&mut s, "Veiled", [420.0, 300.0]);
+    let veil = rect(&mut s, "Veil", [430.0, 310.0]);
+    let masked = add(
+        &mut s,
+        "art.tree.group",
+        json!({"art_ids": [veiled, veil], "name": "Masked"}),
+    );
+    ok(invoke_approved(
+        &mut s,
+        InvokeRequest::new("art.mask.add", json!({"art_id": masked, "by": veil})),
+    ));
     let stamp = rect(&mut s, "Stamp", [500.0, 700.0]);
     let credits = add(
         &mut s,
@@ -262,6 +277,7 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         slots,
         arrow,
         effect,
+        masked,
     };
     assert_eq!(ids.page, page);
     assert_eq!(
@@ -471,6 +487,12 @@ const TABLE: &[(&str, Template)] = &[
         "art.effect.remove",
         |i| json!({"art_id": i.photo, "effect_id": i.effect}),
     ),
+    ("art.mask.add", |i| json!({"art_id": i.group})),
+    (
+        "art.mask.set",
+        |i| json!({"art_id": i.masked, "invert": true}),
+    ),
+    ("art.mask.remove", |i| json!({"art_id": i.masked})),
     ("art.appearance.set_order", |i| {
         let mut order = i.slots.clone();
         order.reverse();

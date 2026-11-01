@@ -131,8 +131,13 @@ fn hit_through(
 ) -> Option<HitPart> {
     // A group is hit through its visible children, topmost first (#855);
     // a clipping group only inside its clip, and never on its clip child,
-    // which draws nothing (#879).
-    if let ArtKind::Group { children, clip } = &node.kind {
+    // which draws nothing (#879), nor on a mask child (#882).
+    if let ArtKind::Group {
+        children,
+        clip,
+        mask: soft,
+    } = &node.kind
+    {
         if let Some(by) = mask::clip_child(children, *clip)
             && !inside_clip(by, &compose(t, &by.transform), p)
         {
@@ -141,7 +146,7 @@ fn hit_through(
         return children
             .iter()
             .rev()
-            .filter(|c| c.visible && Some(c.id) != *clip)
+            .filter(|c| mask::draws_in_group(c, *clip, soft.as_ref()))
             .find_map(|c| hit_through(c, &compose(t, &c.transform), p, tolerance_pt, text_box));
     }
     let band = node
@@ -299,7 +304,7 @@ pub fn hit_group(
     include_locked: bool,
     text_box: impl Fn(&ArtNode) -> Option<[f64; 4]>,
 ) -> Vec<ArtHit> {
-    let ArtKind::Group { children, clip } = &group.kind else {
+    let ArtKind::Group { children, clip, .. } = &group.kind else {
         return Vec::new();
     };
     let Some(by) = mask::clip_child(children, *clip) else {
