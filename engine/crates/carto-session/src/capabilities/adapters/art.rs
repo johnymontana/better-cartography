@@ -85,13 +85,22 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         bar_style: None,
         label_font: None,
         show_note: None,
-        // A legend's own fields are page.legend.set's (#856).
-        legend: None,
+        // A text's styles and paragraph values are art.text.apply_style's,
+        // set_range's and remove_override's (#867).
+        paragraph_style: None,
+        overrides: None,
+        runs: None,
+        leading_pt: None,
+        space_before_pt: None,
+        space_after_pt: None,
+        indent_pt: None,
         // A north arrow's own fields are page.north_arrow.set's (#865).
         north_mode: None,
         north_reference: None,
         arrow_style: None,
         arrow_size_pt: None,
+        // A legend's own fields are page.legend.set's (#856).
+        legend: None,
     };
     Ok(Reply::value(s.set_art(&id, patch)?, "Artwork edited"))
 }

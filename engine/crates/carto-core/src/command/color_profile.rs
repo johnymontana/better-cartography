@@ -37,7 +37,10 @@ fn nothing_to_restore() -> CommandError {
 /// assignment draws differently.
 fn pages_read_working_cmyk(project: &Project) -> bool {
     cmyk_values(project).into_iter().any(|(location, value)| {
-        !matches!(location, ColorLocation::Swatch { .. }) && reads_working_cmyk(value)
+        !matches!(
+            location,
+            ColorLocation::Swatch { .. } | ColorLocation::TextStyle { .. }
+        ) && reads_working_cmyk(value)
     })
 }
 
@@ -133,6 +136,8 @@ fn rewrite(
     let mut next = Project {
         swatches: project.swatches.clone(),
         pages: project.pages.clone(),
+        // Text style fills are converted too (#867).
+        text_styles: project.text_styles.clone(),
         ..Project::new("")
     };
     for r in rewrites {
@@ -142,16 +147,18 @@ fn rewrite(
     validate_links(&next.pages, &next.swatches).map_err(CommandError::Other)?;
     project.swatches = next.swatches;
     project.pages = next.pages;
+    project.text_styles = next.text_styles;
     Ok(())
 }
 
 impl Command for ConvertProfile {
     fn changes(&self) -> ChangeSet {
-        changes(
-            self.rewrites
-                .iter()
-                .any(|r| !matches!(r.location, ColorLocation::Swatch { .. })),
-        )
+        changes(self.rewrites.iter().any(|r| {
+            !matches!(
+                r.location,
+                ColorLocation::Swatch { .. } | ColorLocation::TextStyle { .. }
+            )
+        }))
     }
 
     fn label(&self) -> String {

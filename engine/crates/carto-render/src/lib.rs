@@ -4,6 +4,8 @@
 //! PDF writer follows.
 
 pub mod art_text;
+// Styled text: style runs, leading and paragraph spacing (#867).
+mod art_text_runs;
 pub mod cache;
 // Drop shadows and blurs of page artwork (#885).
 pub mod effects;

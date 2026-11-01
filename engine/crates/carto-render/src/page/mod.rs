@@ -56,6 +56,7 @@
 //! entry's sample and label, listed from its linked map frame's layers and
 //! styles each time the page is compiled; entries that do not fit are a
 //! warning, never dropped silently.
+//!
 //! A north arrow (#865, [`north_arrow`]) is one group too, turned to true or
 //! grid north of the map frame it is linked to, measured each time the page
 //! is compiled; one that cannot be measured is a warning and draws nothing.
@@ -333,17 +334,21 @@ fn compile_kind(
                 &at_page,
                 context.items,
             ));
-            if frame.is_point() {
+            if frame.is_point() && !carto_core::art::text::is_styled(&node.kind) {
                 node_group(node)
             } else {
                 // Area and path text (#851) need the shaper to break their
-                // lines; what does not fit is reported, never dropped
-                // silently.
+                // lines, and styled text (#867) its paragraph layout; what
+                // does not fit is reported, never dropped silently.
                 warnings.extend(crate::art_text::overset_warning(&at_page, context.items));
-                crate::art_text::text_item_on_page(&at_page, context.items).map(|t| Group {
+                let items: Vec<Item> = crate::art_text::text_items_on_page(&at_page, context.items)
+                    .into_iter()
+                    .map(Item::Text)
+                    .collect();
+                (!items.is_empty()).then(|| Group {
                     name: Some(node.name.clone()),
                     transform: node.transform.map(|v| v as f32),
-                    items: vec![Item::Text(t)],
+                    items,
                     ..Group::default()
                 })
             }

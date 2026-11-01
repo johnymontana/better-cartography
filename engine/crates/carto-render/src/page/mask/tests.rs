@@ -466,6 +466,13 @@ fn words(color: Color) -> ArtNode {
             tracking_pt: 0.0,
             anchor: [10.0, 85.0],
             frame: Default::default(),
+            paragraph_style: None,
+            overrides: Vec::new(),
+            runs: Vec::new(),
+            leading_pt: None,
+            space_before_pt: 0.0,
+            space_after_pt: 0.0,
+            indent_pt: 0.0,
         },
     );
     text.appearance = Appearance::fill(Paint::solid(color));

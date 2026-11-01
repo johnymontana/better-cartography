@@ -240,6 +240,8 @@ impl Key {
             swatches: _,
             // Nor the document's colour profiles, which only pages use (#860).
             color: _,
+            // Nor the text styles, which only page text uses (#867).
+            text_styles: _,
         } = &self.project;
         self.data_version == other.data_version
             && self.terrain_compatibility == other.terrain_compatibility
@@ -270,6 +272,8 @@ fn same_project(a: &Project, b: &Project) -> bool {
         swatches: _,
         // Nor the document's colour profiles, which only pages use (#860).
         color: _,
+        // Nor the text styles, which only page text uses (#867).
+        text_styles: _,
     } = a;
     *schema_version == b.schema_version
         && *name == b.name

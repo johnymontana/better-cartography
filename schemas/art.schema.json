@@ -178,6 +178,36 @@
     "effect_patch": {
       "$ref": "#/$defs/EffectPatch"
     },
+    "text_style": {
+      "$ref": "#/$defs/TextStyle"
+    },
+    "text_style_spec": {
+      "$ref": "#/$defs/TextStyleSpec"
+    },
+    "text_style_update": {
+      "$ref": "#/$defs/TextStyleUpdate"
+    },
+    "text_style_props": {
+      "$ref": "#/$defs/TextStyleProps"
+    },
+    "text_style_record": {
+      "$ref": "#/$defs/TextStyleRecord"
+    },
+    "text_run": {
+      "$ref": "#/$defs/TextRun"
+    },
+    "text_prop": {
+      "$ref": "#/$defs/TextProp"
+    },
+    "north_arrow_spec": {
+      "$ref": "#/$defs/NorthArrowSpec"
+    },
+    "north_arrow_patch": {
+      "$ref": "#/$defs/NorthArrowPatch"
+    },
+    "north_arrow_record": {
+      "$ref": "#/$defs/NorthArrowRecord"
+    },
     "legend_spec": {
       "$ref": "#/$defs/LegendSpec"
     },
@@ -192,15 +222,6 @@
     },
     "heading_or_none": {
       "$ref": "#/$defs/HeadingOrNone"
-    },
-    "north_arrow_spec": {
-      "$ref": "#/$defs/NorthArrowSpec"
-    },
-    "north_arrow_patch": {
-      "$ref": "#/$defs/NorthArrowPatch"
-    },
-    "north_arrow_record": {
-      "$ref": "#/$defs/NorthArrowRecord"
     }
   },
   "required": [
@@ -262,14 +283,21 @@
     "effect_record",
     "effect_spec",
     "effect_patch",
+    "text_style",
+    "text_style_spec",
+    "text_style_update",
+    "text_style_props",
+    "text_style_record",
+    "text_run",
+    "text_prop",
+    "north_arrow_spec",
+    "north_arrow_patch",
+    "north_arrow_record",
     "legend_spec",
     "legend_patch",
     "legend_record",
     "length_or_none",
-    "heading_or_none",
-    "north_arrow_spec",
-    "north_arrow_patch",
-    "north_arrow_record"
+    "heading_or_none"
   ],
   "$defs": {
     "PageSpec": {
@@ -1119,16 +1147,66 @@
             "null"
           ]
         },
-        "legend": {
-          "description": "A legend's own fields (#856): its entries policy, columns, maximum\nheight, heading and typography. Its link is `linked_frame`.",
+        "paragraph_style": {
+          "description": "A text's paragraph style (#867), or `null` to unlink it, the text\nkeeping its values. Its values are not applied here: the session\napplies them with the link (`Session::text_apply_style`).",
           "anyOf": [
             {
-              "$ref": "#/$defs/LegendChange"
+              "$ref": "#/$defs/TextStyleId"
             },
             {
               "type": "null"
             }
           ]
+        },
+        "overrides": {
+          "description": "The text's local overrides, replacing them (#867). When absent, an\nedit of a styled text's font, alignment, tracking, fill, leading,\nspacing or indent adds that property to them, so the style no longer\nchanges it.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/TextProp"
+          }
+        },
+        "runs": {
+          "description": "A text's style runs, replacing them (#867): normalized (merged,\nruns that change nothing dropped) against the edited text.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/TextRun"
+          }
+        },
+        "leading_pt": {
+          "description": "A text's leading in points, or `null` for the font's own (#867).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_before_pt": {
+          "description": "A text's space above and below paragraphs and its indent (#867).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "indent_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         },
         "north_mode": {
           "description": "Which north a north arrow shows (#865).",
@@ -1170,6 +1248,17 @@
             "null"
           ],
           "format": "double"
+        },
+        "legend": {
+          "description": "A legend's own fields (#856): its entries policy, columns, maximum\nheight, heading and typography. Its link is `linked_frame`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegendChange"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -1516,6 +1605,389 @@
         "ticks"
       ]
     },
+    "TextStyleId": {
+      "description": "A text style's stable identity.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "TextProp": {
+      "description": "One text property a style can set and a text can override.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "size_pt",
+            "weight",
+            "italic",
+            "tracking_pt",
+            "fill",
+            "leading_pt",
+            "align",
+            "space_before_pt",
+            "space_after_pt",
+            "indent_pt"
+          ]
+        },
+        {
+          "description": "The font family.",
+          "type": "string",
+          "const": "font"
+        }
+      ]
+    },
+    "TextRun": {
+      "description": "One style run of a text's content (see the module documentation).",
+      "type": "object",
+      "properties": {
+        "range": {
+          "description": "`[start, end)` in bytes of the content's UTF-8, on grapheme cluster\nboundaries.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "char_style": {
+          "description": "The character style the run is set in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "props": {
+          "description": "The run's effective character values where they differ from the\nparagraph's: its style's, then its overrides.",
+          "$ref": "#/$defs/CharProps"
+        },
+        "overrides": {
+          "description": "The properties set locally on purpose, kept when its style changes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextProp"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "range"
+      ]
+    },
+    "CharProps": {
+      "description": "Character properties: a run's own values, or what a style chain sets.\n`None` is the paragraph's value (for a run) or not set (for a style).",
+      "type": "object",
+      "properties": {
+        "font": {
+          "description": "The font family.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ColorValue": {
+      "description": "A tagged colour: a bare #rrggbb(aa) hex is sRGB; otherwise an object whose \"model\" is rgb (with a profile), cmyk or spot.",
+      "anyOf": [
+        {
+          "description": "sRGB without a profile: #rrggbb or #rrggbbaa.",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+        },
+        {
+          "description": "sRGB with a profile reference.",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "const": "rgb"
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            },
+            "profile": {
+              "description": "An ICC profile reference, resolved by #860.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "color"
+          ]
+        },
+        {
+          "description": "CMYK, each ink 0 to 100 percent, kept exactly.",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "const": "cmyk"
+            },
+            "c": {
+              "description": "Cyan, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "m": {
+              "description": "Magenta, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "y": {
+              "description": "Yellow, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "k": {
+              "description": "Black, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "profile": {
+              "description": "An ICC profile reference, resolved by #860.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "c",
+            "m",
+            "y",
+            "k"
+          ]
+        },
+        {
+          "description": "A named spot ink at a tint, shown as its alternate on screen and printed as a PDF Separation (#868).",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "const": "spot"
+            },
+            "name": {
+              "description": "The ink's name, unique per document among swatches (\"Reflex Blue\").",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "tint": {
+              "description": "The tint, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "alternate": {
+              "description": "The sRGB or CMYK colour the ink is shown as.",
+              "anyOf": [
+                {
+                  "description": "sRGB without a profile: #rrggbb or #rrggbbaa.",
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                },
+                {
+                  "description": "sRGB with a profile reference.",
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string",
+                      "const": "rgb"
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                    },
+                    "profile": {
+                      "description": "An ICC profile reference, resolved by #860.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "model",
+                    "color"
+                  ]
+                },
+                {
+                  "description": "CMYK, each ink 0 to 100 percent, kept exactly.",
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string",
+                      "const": "cmyk"
+                    },
+                    "c": {
+                      "description": "Cyan, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "m": {
+                      "description": "Magenta, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "y": {
+                      "description": "Yellow, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "k": {
+                      "description": "Black, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "profile": {
+                      "description": "An ICC profile reference, resolved by #860.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "model",
+                    "c",
+                    "m",
+                    "y",
+                    "k"
+                  ]
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "name",
+            "tint",
+            "alternate"
+          ]
+        }
+      ]
+    },
+    "NorthMode": {
+      "description": "Which north an arrow shows: true north (the meridian through its\nreference) or grid north (the frame CRS's y axis). Never magnetic.",
+      "type": "string",
+      "enum": [
+        "true",
+        "grid"
+      ]
+    },
+    "NorthReference": {
+      "description": "Where a north arrow takes north: the linked frame's resolved centre\n(`carto_core::art::frame::resolve`), or a geo-anchored point.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "frame_centre"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "point": {
+              "$ref": "#/$defs/GeoPoint"
+            }
+          },
+          "required": [
+            "point"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "GeoPoint": {
+      "description": "A place on the map in the CRS it was given in: an ADR 0015 geo-anchor\nwithout an offset. `x` is easting or longitude.",
+      "type": "object",
+      "properties": {
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "crs",
+        "x",
+        "y"
+      ]
+    },
+    "NorthArrowStyle": {
+      "description": "How a north arrow is drawn: a needle filled with its ink, or a needle\nsplit down its axis, one half in its ink and the other white, outlined\nin its ink.",
+      "type": "string",
+      "enum": [
+        "arrow",
+        "split"
+      ]
+    },
     "LegendChange": {
       "description": "A change to a legend's own fields; absent fields are left as they are.\nIts link is [`ArtPatch::linked_frame`](crate::command::ArtPatch), as a\nscale bar's.",
       "type": "object",
@@ -1601,68 +2073,6 @@
           "type": "string",
           "const": "visible_in_frame"
         }
-      ]
-    },
-    "NorthMode": {
-      "description": "Which north an arrow shows: true north (the meridian through its\nreference) or grid north (the frame CRS's y axis). Never magnetic.",
-      "type": "string",
-      "enum": [
-        "true",
-        "grid"
-      ]
-    },
-    "NorthReference": {
-      "description": "Where a north arrow takes north: the linked frame's resolved centre\n(`carto_core::art::frame::resolve`), or a geo-anchored point.",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "frame_centre"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "point": {
-              "$ref": "#/$defs/GeoPoint"
-            }
-          },
-          "required": [
-            "point"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "GeoPoint": {
-      "description": "A place on the map in the CRS it was given in: an ADR 0015 geo-anchor\nwithout an offset. `x` is easting or longitude.",
-      "type": "object",
-      "properties": {
-        "crs": {
-          "$ref": "#/$defs/Crs"
-        },
-        "x": {
-          "type": "number",
-          "format": "double"
-        },
-        "y": {
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "crs",
-        "x",
-        "y"
-      ]
-    },
-    "NorthArrowStyle": {
-      "description": "How a north arrow is drawn: a needle filled with its ink, or a needle\nsplit down its axis, one half in its ink and the other white, outlined\nin its ink.",
-      "type": "string",
-      "enum": [
-        "arrow",
-        "split"
       ]
     },
     "ArtRecord": {
@@ -1858,201 +2268,6 @@
           "required": [
             "type",
             "color"
-          ]
-        }
-      ]
-    },
-    "ColorValue": {
-      "description": "A tagged colour: a bare #rrggbb(aa) hex is sRGB; otherwise an object whose \"model\" is rgb (with a profile), cmyk or spot.",
-      "anyOf": [
-        {
-          "description": "sRGB without a profile: #rrggbb or #rrggbbaa.",
-          "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-        },
-        {
-          "description": "sRGB with a profile reference.",
-          "type": "object",
-          "properties": {
-            "model": {
-              "type": "string",
-              "const": "rgb"
-            },
-            "color": {
-              "type": "string",
-              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-            },
-            "profile": {
-              "description": "An ICC profile reference, resolved by #860.",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 256
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "model",
-            "color"
-          ]
-        },
-        {
-          "description": "CMYK, each ink 0 to 100 percent, kept exactly.",
-          "type": "object",
-          "properties": {
-            "model": {
-              "type": "string",
-              "const": "cmyk"
-            },
-            "c": {
-              "description": "Cyan, in percent.",
-              "type": "number",
-              "minimum": 0,
-              "maximum": 100
-            },
-            "m": {
-              "description": "Magenta, in percent.",
-              "type": "number",
-              "minimum": 0,
-              "maximum": 100
-            },
-            "y": {
-              "description": "Yellow, in percent.",
-              "type": "number",
-              "minimum": 0,
-              "maximum": 100
-            },
-            "k": {
-              "description": "Black, in percent.",
-              "type": "number",
-              "minimum": 0,
-              "maximum": 100
-            },
-            "profile": {
-              "description": "An ICC profile reference, resolved by #860.",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 256
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "model",
-            "c",
-            "m",
-            "y",
-            "k"
-          ]
-        },
-        {
-          "description": "A named spot ink at a tint, shown as its alternate on screen and printed as a PDF Separation (#868).",
-          "type": "object",
-          "properties": {
-            "model": {
-              "type": "string",
-              "const": "spot"
-            },
-            "name": {
-              "description": "The ink's name, unique per document among swatches (\"Reflex Blue\").",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 256
-            },
-            "tint": {
-              "description": "The tint, in percent.",
-              "type": "number",
-              "minimum": 0,
-              "maximum": 100
-            },
-            "alternate": {
-              "description": "The sRGB or CMYK colour the ink is shown as.",
-              "anyOf": [
-                {
-                  "description": "sRGB without a profile: #rrggbb or #rrggbbaa.",
-                  "type": "string",
-                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-                },
-                {
-                  "description": "sRGB with a profile reference.",
-                  "type": "object",
-                  "properties": {
-                    "model": {
-                      "type": "string",
-                      "const": "rgb"
-                    },
-                    "color": {
-                      "type": "string",
-                      "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-                    },
-                    "profile": {
-                      "description": "An ICC profile reference, resolved by #860.",
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 256
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "model",
-                    "color"
-                  ]
-                },
-                {
-                  "description": "CMYK, each ink 0 to 100 percent, kept exactly.",
-                  "type": "object",
-                  "properties": {
-                    "model": {
-                      "type": "string",
-                      "const": "cmyk"
-                    },
-                    "c": {
-                      "description": "Cyan, in percent.",
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 100
-                    },
-                    "m": {
-                      "description": "Magenta, in percent.",
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 100
-                    },
-                    "y": {
-                      "description": "Yellow, in percent.",
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 100
-                    },
-                    "k": {
-                      "description": "Black, in percent.",
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 100
-                    },
-                    "profile": {
-                      "description": "An ICC profile reference, resolved by #860.",
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 256
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "model",
-                    "c",
-                    "m",
-                    "y",
-                    "k"
-                  ]
-                }
-              ]
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "model",
-            "name",
-            "tint",
-            "alternate"
           ]
         }
       ]
@@ -2415,6 +2630,53 @@
               "description": "Point, area or path text (#851); point when absent.",
               "$ref": "#/$defs/TextFrame"
             },
+            "paragraph_style": {
+              "description": "The paragraph style the text is set in (#867, [`text_style`]):\nits values are in the text's own fields, but for `overrides`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TextStyleId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "overrides": {
+              "description": "The properties set on the text itself on purpose, kept when its\nparagraph style changes (#867).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TextProp"
+              }
+            },
+            "runs": {
+              "description": "Style runs over byte ranges of `content` (#867): character\nstyles and values for part of the text.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TextRun"
+              }
+            },
+            "leading_pt": {
+              "description": "Baseline to baseline, in points; the font's own line spacing when\nabsent (#867).",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "space_before_pt": {
+              "description": "Extra space above and below each paragraph after the first and\nbefore the last, in points (#867).",
+              "type": "number",
+              "format": "double"
+            },
+            "space_after_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "indent_pt": {
+              "description": "The left indent of every line, in points (#867).",
+              "type": "number",
+              "format": "double"
+            },
             "type": {
               "type": "string",
               "const": "text"
@@ -2670,6 +2932,45 @@
           ]
         },
         {
+          "description": "A north arrow ([`north_arrow`], #865) pointing to true or grid north\n(`mode`) of the map frame `frame` on the same page, taken at\n`reference`: the frame's centre or a geo-anchored point. Its\ndirection is derived from the frame when drawn, never stored. It\nturns in the square `(0, 0)–(size_pt, size_pt)`; its \"N\" is set in\n`font`. Drawn in the node's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "mode": {
+              "$ref": "#/$defs/NorthMode",
+              "default": "true"
+            },
+            "reference": {
+              "$ref": "#/$defs/NorthReference",
+              "default": "frame_centre"
+            },
+            "style": {
+              "$ref": "#/$defs/NorthArrowStyle",
+              "default": "arrow"
+            },
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "font": {
+              "$ref": "#/$defs/FontSpec"
+            },
+            "type": {
+              "type": "string",
+              "const": "north_arrow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "frame",
+            "size_pt",
+            "font"
+          ]
+        },
+        {
           "description": "A legend ([`legend`], #856) listing the style rules of the layers\nthe map frame `frame` on the same page shows, each with a sample of\nits symbol: which entries (`entries_policy`), in how many `columns`,\neach column at most `max_height_pt` tall, under an optional\n`heading`, set in `text_style`. Its entries are derived from the\nframe when drawn, never stored. Labels and heading are drawn in the\nnode's fill; no stroke.",
           "type": "object",
           "properties": {
@@ -2713,45 +3014,6 @@
             "type",
             "frame",
             "text_style"
-          ]
-        },
-        {
-          "description": "A north arrow ([`north_arrow`], #865) pointing to true or grid north\n(`mode`) of the map frame `frame` on the same page, taken at\n`reference`: the frame's centre or a geo-anchored point. Its\ndirection is derived from the frame when drawn, never stored. It\nturns in the square `(0, 0)–(size_pt, size_pt)`; its \"N\" is set in\n`font`. Drawn in the node's fill; no stroke.",
-          "type": "object",
-          "properties": {
-            "frame": {
-              "$ref": "#/$defs/ArtId"
-            },
-            "mode": {
-              "$ref": "#/$defs/NorthMode",
-              "default": "true"
-            },
-            "reference": {
-              "$ref": "#/$defs/NorthReference",
-              "default": "frame_centre"
-            },
-            "style": {
-              "$ref": "#/$defs/NorthArrowStyle",
-              "default": "arrow"
-            },
-            "size_pt": {
-              "type": "number",
-              "format": "double"
-            },
-            "font": {
-              "$ref": "#/$defs/FontSpec"
-            },
-            "type": {
-              "type": "string",
-              "const": "north_arrow"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "type",
-            "frame",
-            "size_pt",
-            "font"
           ]
         }
       ]
@@ -3638,6 +3900,31 @@
         },
         "layout": {
           "$ref": "#/$defs/TextLayout"
+        },
+        "paragraph_style": {
+          "description": "The paragraph style the text is set in, by id and name (#867).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "overrides": {
+          "description": "The properties the text keeps whatever its paragraph style says\n(#867).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextProp"
+          }
+        },
+        "runs": {
+          "description": "Its style runs, each with the text it covers (#867).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextRunRecord"
+          }
         }
       },
       "required": [
@@ -3646,7 +3933,9 @@
         "index",
         "node",
         "bounds_pt",
-        "layout"
+        "layout",
+        "overrides",
+        "runs"
       ]
     },
     "TextLayout": {
@@ -3784,6 +4073,75 @@
       "required": [
         "text",
         "baseline_y_pt"
+      ]
+    },
+    "TextStyleLink": {
+      "description": "A text style a text record names: its id and name.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/TextStyleId"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "TextRunRecord": {
+      "description": "One style run as `art.text.get` reports it: the run and the text it\ncovers.",
+      "type": "object",
+      "properties": {
+        "range": {
+          "description": "`[start, end)` in bytes of the content's UTF-8, on grapheme cluster\nboundaries.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "char_style": {
+          "description": "The character style the run is set in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "props": {
+          "description": "The run's effective character values where they differ from the\nparagraph's: its style's, then its overrides.",
+          "$ref": "#/$defs/CharProps"
+        },
+        "overrides": {
+          "description": "The properties set locally on purpose, kept when its style changes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextProp"
+          }
+        },
+        "text": {
+          "type": "string"
+        },
+        "char_style_name": {
+          "description": "The character style's name, when the run has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "range",
+        "text"
       ]
     },
     "FrameSpec": {
@@ -5371,6 +5729,48 @@
             "art",
             "effect"
           ]
+        },
+        {
+          "description": "A text style's fill (#867).",
+          "type": "object",
+          "properties": {
+            "style": {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "text_style"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "style"
+          ]
+        },
+        {
+          "description": "The fill of style run `run` (its index) of a text (#867).",
+          "type": "object",
+          "properties": {
+            "art": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "run": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "text_run"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "art",
+            "run"
+          ]
         }
       ]
     },
@@ -6667,6 +7067,935 @@
       },
       "additionalProperties": false
     },
+    "TextStyle": {
+      "description": "A named paragraph or character style of the document. Every property is\noptional; one that is absent is the `based_on` style's (see the module\ndocumentation).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/TextStyleId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TextStyleKind"
+        },
+        "based_on": {
+          "description": "The style this one takes its unset properties from: one of the same\nkind.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "font": {
+          "description": "The font family, as the system names it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "description": "CSS weight, 1–1000.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "leading_pt": {
+          "description": "The distance from one baseline to the next, in points (paragraph).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "align": {
+          "description": "Paragraph.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "space_before_pt": {
+          "description": "Extra space above and below each paragraph, in points (paragraph).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "indent_pt": {
+          "description": "The left indent of every line of each paragraph, in points\n(paragraph).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "description": "The glyphs' colour. A swatch given when the style is made or edited\nis copied in by value.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ]
+    },
+    "TextStyleKind": {
+      "description": "Whether a style is applied to a whole text (paragraph) or to a range of\nit (character).",
+      "type": "string",
+      "enum": [
+        "paragraph",
+        "character"
+      ]
+    },
+    "TextStyleSpec": {
+      "description": "A new text style: its name and kind, the style it is based on (an id or\na name) and the properties it sets. A fill given as a swatch takes the\nswatch's value.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`paragraph` when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "based_on": {
+          "description": "The id or the name of a style of the same kind.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "font": {
+          "description": "The font family.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": null
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "fill": {
+          "description": "A colour, or a document swatch whose value is copied.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "leading_pt": {
+          "description": "Paragraph styles only: baseline to baseline, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "space_before_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "indent_pt": {
+          "description": "The left indent of every line, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "TextStyleUpdate": {
+      "description": "A change to a text style: absent fields are left as they are; a\nproperty given as `null` is no longer set by the style.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "based_on": {
+          "description": "The id or name of the style it is based on, or `null` for none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "font": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": null
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "leading_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "space_before_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "indent_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "TextStyleProps": {
+      "description": "The properties a style sets, a range takes or a whole text takes, as\ngiven (#867): absent ones are not given. A fill is a colour or a\ndocument swatch, whose value is copied.",
+      "type": "object",
+      "properties": {
+        "font": {
+          "description": "The font family.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "leading_pt": {
+          "description": "Paragraph: baseline to baseline, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "align": {
+          "description": "Paragraph.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "space_before_pt": {
+          "description": "Paragraph: extra space above and below each paragraph, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "indent_pt": {
+          "description": "Paragraph: the left indent of every line, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TextStyleRecord": {
+      "description": "A style as `art.text_style.list` reports it: the style, its values with\nits chain's (`resolved`), and how many texts and style runs use it\ndirectly.",
+      "type": "object",
+      "properties": {
+        "style": {
+          "$ref": "#/$defs/TextStyle"
+        },
+        "resolved": {
+          "description": "What the style sets with the styles it is based on.",
+          "$ref": "#/$defs/ResolvedStyle"
+        },
+        "text_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "run_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "style",
+        "resolved",
+        "text_count",
+        "run_count"
+      ]
+    },
+    "ResolvedStyle": {
+      "description": "A style's values with its chain's: absent ones are set by no style in\nit.",
+      "type": "object",
+      "properties": {
+        "font": {
+          "description": "The font family.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "leading_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "space_before_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "indent_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "NorthArrowSpec": {
+      "description": "A new north arrow: the map frame it points for and where its box's\ntop-left corner goes on the page, and optionally its name, mode,\nreference, style, size, label font, ink and position among the page's\nitems.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "\"North arrow <n>\" when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "frame": {
+          "description": "The id of the map frame it points for, on the same page.",
+          "type": "string"
+        },
+        "at_pt": {
+          "description": "`[x, y]` of the top-left corner of the square the arrow turns in,\nfrom the trim box's top-left, y down, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "mode": {
+          "description": "`true` (when absent) or `grid`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reference": {
+          "description": "The frame's centre when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthReferenceSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "style": {
+          "description": "`arrow` (when absent) or `split`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthArrowStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "size_pt": {
+          "description": "The side of the square it turns in, in points; 15 mm when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "font": {
+          "description": "The \"N\"'s font; Helvetica 10 pt when absent, at most half the size.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fill": {
+          "description": "The ink of the arrow and its \"N\"; black when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the page's items (bottom first); on top\nwhen absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "frame",
+        "at_pt"
+      ]
+    },
+    "NorthReferenceSpec": {
+      "description": "Where a new or changed north arrow takes north: `\"frame_centre\"` (the\nlinked frame's resolved centre), or `{\"point\": {\"x\", \"y\", \"crs\"?}}`, a\nplace in `crs` (`\"EPSG:4326\"`, …; the frame's CRS when absent), stored\nin that CRS and reprojected to the frame's whenever it is read.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "frame_centre"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "point": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "y": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "crs": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "x",
+                "y"
+              ]
+            }
+          },
+          "required": [
+            "point"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "NorthArrowPatch": {
+      "description": "A change to a north arrow; absent fields are unchanged. Its position,\nname and ink are `art.node.set`'s.",
+      "type": "object",
+      "properties": {
+        "frame": {
+          "description": "Another map frame on the arrow's page to point for.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reference": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthReferenceSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NorthArrowStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "font": {
+          "description": "The fields given replace the label font's own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPatch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "NorthArrowRecord": {
+      "description": "A north arrow as `page.north_arrow.get` reports it: its record and what\nit measures on its frame now. Without a measurement (its frame is gone,\nor its reference has no place on the globe or is at a pole) the derived\nfields are absent and `warning` says why.",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "page_index": {
+          "description": "Zero-based position of its page among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "Zero-based position among its siblings, bottom first: the page's\nitems, or the children of the group it is in (`parent_id`, #855).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "node": {
+          "$ref": "#/$defs/ArtNode"
+        },
+        "bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn. A group's\nis the union of its children's (#855); a node inside a group is\nmeasured through the group's transform, on the page.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "parent_id": {
+          "description": "The group the node is in; `null` at the page's top level (#855).\n`art.tree.list` lists a group's children after it, depth first.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "frame_id": {
+          "description": "The map frame it points for.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "mode": {
+          "description": "The north the arrow shows.",
+          "$ref": "#/$defs/NorthMode"
+        },
+        "crs": {
+          "description": "The frame CRS, its own or the project's.",
+          "type": "string"
+        },
+        "reference_xy": {
+          "description": "`[x, y]` of the reference in `crs`.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "reference_lonlat": {
+          "description": "`[longitude, latitude]` of the reference in EPSG:4326, degrees.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "convergence_deg": {
+          "description": "The meridian convergence γ of `crs` at the reference, in degrees:\npositive when grid north lies east (clockwise) of true north; 0 in a\ngeographic CRS.",
+          "type": "number",
+          "format": "double"
+        },
+        "grid_north_deg": {
+          "description": "Grid north on the page, degrees clockwise from page up: the frame's\nrotation on the page plus its view's rotation.",
+          "type": "number",
+          "format": "double"
+        },
+        "true_north_deg": {
+          "description": "True north on the page: grid north − γ.",
+          "type": "number",
+          "format": "double"
+        },
+        "drawn_deg": {
+          "description": "What the arrow is turned by in its own space: the north its mode\nshows minus the arrow's own rotation on the page.",
+          "type": "number",
+          "format": "double"
+        },
+        "warning": {
+          "description": "Why there is no measurement; the arrow is not drawn.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "page_id",
+        "page_index",
+        "index",
+        "node",
+        "bounds_pt",
+        "frame_id"
+      ]
+    },
     "LegendSpec": {
       "description": "A new legend: the map frame it lists and where its top-left corner goes\non the page, and optionally its name, entries policy, columns, maximum\ncolumn height, heading, font, alignment, tracking, ink and position\namong the page's items.",
       "type": "object",
@@ -7103,344 +8432,6 @@
       "type": [
         "string",
         "null"
-      ]
-    },
-    "NorthArrowSpec": {
-      "description": "A new north arrow: the map frame it points for and where its box's\ntop-left corner goes on the page, and optionally its name, mode,\nreference, style, size, label font, ink and position among the page's\nitems.",
-      "type": "object",
-      "properties": {
-        "name": {
-          "description": "\"North arrow <n>\" when absent.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "frame": {
-          "description": "The id of the map frame it points for, on the same page.",
-          "type": "string"
-        },
-        "at_pt": {
-          "description": "`[x, y]` of the top-left corner of the square the arrow turns in,\nfrom the trim box's top-left, y down, in points.",
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "mode": {
-          "description": "`true` (when absent) or `grid`.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/NorthMode"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "reference": {
-          "description": "The frame's centre when absent.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/NorthReferenceSpec"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "style": {
-          "description": "`arrow` (when absent) or `split`.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/NorthArrowStyle"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "size_pt": {
-          "description": "The side of the square it turns in, in points; 15 mm when absent.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        },
-        "font": {
-          "description": "The \"N\"'s font; Helvetica 10 pt when absent, at most half the size.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FontSpec"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "fill": {
-          "description": "The ink of the arrow and its \"N\"; black when absent.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PaintRef"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "index": {
-          "description": "Zero-based position among the page's items (bottom first); on top\nwhen absent.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint",
-          "minimum": 0,
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "frame",
-        "at_pt"
-      ]
-    },
-    "NorthReferenceSpec": {
-      "description": "Where a new or changed north arrow takes north: `\"frame_centre\"` (the\nlinked frame's resolved centre), or `{\"point\": {\"x\", \"y\", \"crs\"?}}`, a\nplace in `crs` (`\"EPSG:4326\"`, …; the frame's CRS when absent), stored\nin that CRS and reprojected to the frame's whenever it is read.",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "frame_centre"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "point": {
-              "type": "object",
-              "properties": {
-                "x": {
-                  "type": "number",
-                  "format": "double"
-                },
-                "y": {
-                  "type": "number",
-                  "format": "double"
-                },
-                "crs": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "default": null
-                }
-              },
-              "additionalProperties": false,
-              "required": [
-                "x",
-                "y"
-              ]
-            }
-          },
-          "required": [
-            "point"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "NorthArrowPatch": {
-      "description": "A change to a north arrow; absent fields are unchanged. Its position,\nname and ink are `art.node.set`'s.",
-      "type": "object",
-      "properties": {
-        "frame": {
-          "description": "Another map frame on the arrow's page to point for.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "mode": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/NorthMode"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "reference": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/NorthReferenceSpec"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "style": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/NorthArrowStyle"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "size_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        },
-        "font": {
-          "description": "The fields given replace the label font's own.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FontPatch"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "NorthArrowRecord": {
-      "description": "A north arrow as `page.north_arrow.get` reports it: its record and what\nit measures on its frame now. Without a measurement (its frame is gone,\nor its reference has no place on the globe or is at a pole) the derived\nfields are absent and `warning` says why.",
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "$ref": "#/$defs/PageId"
-        },
-        "page_index": {
-          "description": "Zero-based position of its page among the pages.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "index": {
-          "description": "Zero-based position among its siblings, bottom first: the page's\nitems, or the children of the group it is in (`parent_id`, #855).",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "node": {
-          "$ref": "#/$defs/ArtNode"
-        },
-        "bounds_pt": {
-          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn. A group's\nis the union of its children's (#855); a node inside a group is\nmeasured through the group's transform, on the page.",
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 4,
-          "maxItems": 4
-        },
-        "parent_id": {
-          "description": "The group the node is in; `null` at the page's top level (#855).\n`art.tree.list` lists a group's children after it, depth first.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ArtId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "frame_id": {
-          "description": "The map frame it points for.",
-          "$ref": "#/$defs/ArtId"
-        },
-        "mode": {
-          "description": "The north the arrow shows.",
-          "$ref": "#/$defs/NorthMode"
-        },
-        "crs": {
-          "description": "The frame CRS, its own or the project's.",
-          "type": "string"
-        },
-        "reference_xy": {
-          "description": "`[x, y]` of the reference in `crs`.",
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "reference_lonlat": {
-          "description": "`[longitude, latitude]` of the reference in EPSG:4326, degrees.",
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "convergence_deg": {
-          "description": "The meridian convergence γ of `crs` at the reference, in degrees:\npositive when grid north lies east (clockwise) of true north; 0 in a\ngeographic CRS.",
-          "type": "number",
-          "format": "double"
-        },
-        "grid_north_deg": {
-          "description": "Grid north on the page, degrees clockwise from page up: the frame's\nrotation on the page plus its view's rotation.",
-          "type": "number",
-          "format": "double"
-        },
-        "true_north_deg": {
-          "description": "True north on the page: grid north − γ.",
-          "type": "number",
-          "format": "double"
-        },
-        "drawn_deg": {
-          "description": "What the arrow is turned by in its own space: the north its mode\nshows minus the arrow's own rotation on the page.",
-          "type": "number",
-          "format": "double"
-        },
-        "warning": {
-          "description": "Why there is no measurement; the arrow is not drawn.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "page_id",
-        "page_index",
-        "index",
-        "node",
-        "bounds_pt",
-        "frame_id"
       ]
     }
   }

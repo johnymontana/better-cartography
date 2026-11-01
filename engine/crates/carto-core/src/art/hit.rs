@@ -59,6 +59,7 @@
 //!   shaper, so the caller passes the box
 //!   (`carto_render::page::legend::layout`) through the same `text_box`
 //!   callback; without one a legend is not hit.
+//!
 //! - a **north arrow** (#865) anywhere in its square `(0, 0)–(size_pt,
 //!   size_pt)`, which the needle turns in, when it has a fill.
 //!
@@ -773,6 +774,13 @@ mod tests {
                 tracking_pt: 0.0,
                 anchor: [0.0, 0.0],
                 frame: crate::art::TextFrame::Point,
+                paragraph_style: None,
+                overrides: Vec::new(),
+                runs: Vec::new(),
+                leading_pt: None,
+                space_before_pt: 0.0,
+                space_after_pt: 0.0,
+                indent_pt: 0.0,
             },
         );
         n.appearance = Appearance::fill(Paint::solid(Color::BLACK));

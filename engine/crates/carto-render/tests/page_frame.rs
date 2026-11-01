@@ -418,6 +418,13 @@ fn text_and_frames_on_one_page_report_both_kinds_of_warning() {
             tracking_pt: 0.0,
             anchor: [0.0, 0.0],
             frame: carto_core::art::TextFrame::Point,
+            paragraph_style: None,
+            overrides: Vec::new(),
+            runs: Vec::new(),
+            leading_pt: None,
+            space_before_pt: 0.0,
+            space_after_pt: 0.0,
+            indent_pt: 0.0,
         },
     );
     title.transform = [1.0, 0.0, 0.0, 1.0, 60.0, 400.0];
