@@ -407,6 +407,13 @@
               "$ref": "#/$defs/FeatureOverride"
             }
           }
+        },
+        "conflicts": {
+          "description": "Overrides a refresh could not carry to exactly one feature (#883),\nin the order they arose, at most one per scope and key. Never\ndrawn.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FeatureOverrideConflict"
+          }
         }
       },
       "additionalProperties": false
@@ -461,6 +468,57 @@
       "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
       "type": "string",
       "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
+    },
+    "FeatureOverrideConflict": {
+      "description": "An override a refresh held back (see the module documentation): kept\nas it was, drawn nowhere, until it is kept, relinked or reset.",
+      "type": "object",
+      "properties": {
+        "scope": {
+          "description": "`layer`, or `frame:<id>`: the scope it applied in.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Its key, as stored before the refresh (a value of\n[`FeatureOverrides::key_column`], or a rowid of the table before it).",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/FeatureOverrideConflictReason"
+        },
+        "from_release": {
+          "description": "The release of the source the override was made against: the one\nthe refresh replaced.",
+          "type": "string"
+        },
+        "override": {
+          "$ref": "#/$defs/FeatureOverride"
+        },
+        "kept": {
+          "description": "Whether it was kept on purpose: left inactive, the decision made.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "key",
+        "reason",
+        "from_release",
+        "override"
+      ]
+    },
+    "FeatureOverrideConflictReason": {
+      "description": "Why a refresh could not carry an override to exactly one feature.",
+      "oneOf": [
+        {
+          "description": "Its feature is gone: no feature of the new release has its key\n(or the key named no feature before the refresh).",
+          "type": "string",
+          "const": "orphaned"
+        },
+        {
+          "description": "Its key names several features, before or after the refresh.",
+          "type": "string",
+          "const": "ambiguous"
+        }
+      ]
     },
     "VectorSource": {
       "oneOf": [
