@@ -33,6 +33,8 @@ mod art_mask;
 mod art_boolean;
 // Drop shadows and blurs of page artwork (#885).
 mod art_effect;
+// Editable SVG import with a compatibility report (#907).
+mod art_svg;
 mod capability;
 mod catalog;
 mod catalog_3dep;

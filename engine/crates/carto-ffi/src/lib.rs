@@ -3652,6 +3652,8 @@ mod page_scale_bar;
 
 // Opacity and luminance masks of page artwork, as JSON text (#882).
 mod art_mask;
+// Editable SVG import with a compatibility report, as JSON text (#907).
+mod art_svg;
 // A map frame's grids, as JSON text (#872).
 mod art_frame_grid;
 // Frame-linked north arrows on pages, as JSON text (#865).
