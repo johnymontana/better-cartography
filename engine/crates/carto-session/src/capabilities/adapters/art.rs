@@ -99,6 +99,8 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         north_reference: None,
         arrow_style: None,
         arrow_size_pt: None,
+        // A legend's own fields are page.legend.set's (#856).
+        legend: None,
     };
     Ok(Reply::value(s.set_art(&id, patch)?, "Artwork edited"))
 }

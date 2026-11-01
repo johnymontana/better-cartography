@@ -3654,3 +3654,6 @@ mod page_north_arrow;
 
 // Editable SVG import with a compatibility report, as JSON text (#907).
 mod art_svg;
+
+// Dynamic legends on pages, as JSON text (#856).
+mod page_legend;

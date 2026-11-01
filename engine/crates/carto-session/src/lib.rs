@@ -11889,15 +11889,18 @@ pub use art::{
 };
 pub use art::{LayoutFrame, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
+pub use art::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
 // Paragraph and character styles (#867).
 pub use art::{
     ResolvedStyle, TextRunRecord, TextStyleLink, TextStyleProps, TextStyleRecord, TextStyleSpec,
     TextStyleUpdate,
 };
-pub use art::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
 pub use carto_core::art::TextFrame;
 pub use carto_render::page::north_arrow::{NorthArrowLayout, NorthMeasure};
 pub use carto_render::page::scale_bar::{FrameMeasure, MeasureMethod, ScaleBarLayout};
+// Dynamic legends (#856).
+pub use art::{LegendPatch, LegendRecord, LegendSpec};
+pub use carto_render::page::legend::{LegendEntry, LegendLayout, SampleKind};
 mod page_export;
 pub use carto_core::command::{ArtPatch, FontPatch, PagePatch};
 pub use page_export::{
