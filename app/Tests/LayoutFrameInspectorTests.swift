@@ -45,6 +45,9 @@ struct LayoutFrameInspectorTests {
         #expect(LayoutFrameBoxPatch(origin: [10, 20]).jsonText == #"{"transform":[1,0,0,1,10,20]}"#)
         #expect(LayoutFrameBoxPatch(size: [100, 50]).jsonText == #"{"size_pt":[100,50]}"#)
         #expect(LayoutFrameBoxPatch().jsonText == nil)
+        // A box turned on the page (#895) keeps its turn when it moves.
+        #expect(LayoutFrameBoxPatch(origin: [10, 20], linear: [0, 1, -1, 0]).jsonText
+            == #"{"transform":[0,1,-1,0,10,20]}"#)
     }
 
     @Test func rotationIsShownButUnavailable() {
@@ -139,6 +142,17 @@ struct LayoutFrameInspectorTests {
         // A refused size changes nothing and shows the engine's words.
         #expect(!model.setFrameBox(id, LayoutFrameBoxPatch(origin: nil, size: [0, 10]), actionName: "Resize Map Frame"))
         #expect(model.errorMessage != nil)
+        // A box turned on the page (#895) keeps its turn when X or Y moves it.
+        let unturned = try #require(model.frameRecord(id))
+        let quarter: [Double] = [0, 1, -1, 0]
+        step {
+            #expect(model.setFrameBox(id, LayoutFrameBoxPatch(origin: [unturned.x, unturned.y], linear: quarter),
+                                      actionName: "Turn Map Frame"))
+        }
+        let turned = try #require(model.frameRecord(id))
+        #expect(turned.linear == quarter)
+        step { #expect(model.setFrameBox(id, .y(150, of: turned), actionName: "Move Map Frame")) }
+        #expect(model.frameRecord(id)?.y == 150 && model.frameRecord(id)?.linear == quarter)
 
         // The Map workspace's view never moved.
         #expect(extent(document.engine.viewExtent()) == view)
