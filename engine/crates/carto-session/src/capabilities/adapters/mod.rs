@@ -51,10 +51,13 @@ mod catalog_proposal;
 mod changeset;
 mod color;
 mod color_profile;
+// Every page/art row reachable from the context's selection (#911).
 #[cfg(test)]
 mod color_profile_tests;
 #[cfg(test)]
 mod color_tests;
+#[cfg(test)]
+mod context_page_tests;
 mod data;
 mod document;
 mod elevation;
