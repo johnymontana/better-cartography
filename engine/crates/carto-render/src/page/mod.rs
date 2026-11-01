@@ -50,6 +50,10 @@
 //! frame it is linked to each time the page is compiled; one that cannot
 //! be measured is a warning and draws nothing.
 //!
+//! A legend (#856, [`legend`]) is one group too: its heading, and each
+//! entry's sample and label, listed from its linked map frame's layers and
+//! styles each time the page is compiled; entries that do not fit are a
+//! warning, never dropped silently.
 //! A north arrow (#865, [`north_arrow`]) is one group too, turned to true or
 //! grid north of the map frame it is linked to, measured each time the page
 //! is compiled; one that cannot be measured is a warning and draws nothing.
@@ -72,6 +76,7 @@ pub mod frame;
 // Graticules and projected grids of a map frame (#872).
 pub mod grid;
 pub mod image;
+pub mod legend;
 pub mod mask;
 pub mod north_arrow;
 pub mod scale_bar;
@@ -345,6 +350,15 @@ fn compile_kind(
         ArtKind::ScaleBar { .. } => {
             scale_bar::scale_bar_group(context.project, node, context.items, warnings)
         }
+        // A legend (#856) lists its linked map frame's rules, each with a
+        // sample drawn by the scene's symbol drawer.
+        ArtKind::Legend { .. } => legend::legend_group(
+            context.project,
+            node,
+            context.items,
+            &context.scene.assets,
+            warnings,
+        ),
         // A north arrow (#865) is turned to its linked map frame's north,
         // less its own rotation on the page.
         ArtKind::NorthArrow { .. } => {

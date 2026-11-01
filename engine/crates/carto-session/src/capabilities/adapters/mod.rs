@@ -86,6 +86,9 @@ mod page_furniture_tests;
 mod page_frame_grid;
 #[cfg(test)]
 mod page_frame_grid_tests;
+mod page_legend;
+#[cfg(test)]
+mod page_legend_tests;
 #[cfg(test)]
 mod page_north_arrow_tests;
 mod policy;
@@ -151,4 +154,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_image::HANDLERS,
     page_furniture::HANDLERS,
     page_frame_grid::HANDLERS,
+    page_legend::HANDLERS,
 ];

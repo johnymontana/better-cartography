@@ -42,6 +42,10 @@ struct Ids {
     stamp: String,
     /// An attribution block crediting the page's sources (#884).
     credits: String,
+    /// A legend listing `frame`'s rules (#856).
+    legend: String,
+    /// A north arrow pointing to `frame`'s north (#865).
+    arrow: String,
     /// The image file `photo` was placed from.
     image: String,
     /// The first appearance slot of `card`.
@@ -150,6 +154,16 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         json!({"page_id": page, "name": "Credits", "at_pt": [40.0, 800.0],
                "font": {"family": "Helvetica", "size_pt": 7.0}}),
     );
+    let legend = add(
+        &mut s,
+        "page.legend.add",
+        json!({"page_id": page, "name": "Key", "frame": frame, "at_pt": [360.0, 400.0]}),
+    );
+    let arrow = add(
+        &mut s,
+        "page.north_arrow.add",
+        json!({"page_id": page, "name": "North", "frame": frame, "at_pt": [360.0, 560.0]}),
+    );
     ok(invoke_approved(
         &mut s,
         InvokeRequest::new("art.lock.set", json!({"art_id": stamp, "locked": true})),
@@ -157,7 +171,7 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
     s.take_change_events();
     let selected = [
         &card, &route, &panel, &group, &compound, &clipped, &title, &frame, &bar, &photo, &stamp,
-        &credits,
+        &credits, &legend, &arrow,
     ];
     s.set_host_context(HostContext {
         document_id: s.document_id().to_string(),
@@ -214,6 +228,8 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         photo: by_name("Photo"),
         stamp: by_name("Stamp"),
         credits: by_name("Credits"),
+        legend: by_name("Key"),
+        arrow: by_name("North"),
         image: image.to_string_lossy().into_owned(),
         slot: slots[0].clone(),
         slots,
@@ -255,6 +271,24 @@ const TABLE: &[(&str, Template)] = &[
     (
         "page.scale_bar.set",
         |i| json!({"art_id": i.bar, "segments": 2}),
+    ),
+    (
+        "page.legend.add",
+        |i| json!({"page_id": i.page, "frame": i.frame, "at_pt": [360.0, 700.0]}),
+    ),
+    ("page.legend.get", |i| json!({"art_id": i.legend})),
+    (
+        "page.legend.set",
+        |i| json!({"art_id": i.legend, "columns": 2}),
+    ),
+    (
+        "page.north_arrow.add",
+        |i| json!({"page_id": i.page, "frame": i.frame, "at_pt": [460.0, 700.0]}),
+    ),
+    ("page.north_arrow.get", |i| json!({"art_id": i.arrow})),
+    (
+        "page.north_arrow.set",
+        |i| json!({"art_id": i.arrow, "size_pt": 50.0}),
     ),
     ("page.attribution.add", |i| {
         json!({"page_id": i.page, "at_pt": [40.0, 780.0],
@@ -462,7 +496,7 @@ fn context_list_pages_selected_art_and_frames() {
     let direct = |s: &Session, q| result_json(&s.context_page(q).unwrap()).unwrap();
 
     let first = direct(&s, query(ContextSection::Art, Some(&ids.page), 1, 4));
-    assert_eq!(first["total"], 12);
+    assert_eq!(first["total"], 14);
     assert_eq!(first["items"][0]["id"], ids.card.as_str());
     let second = direct(&s, query(ContextSection::Art, Some(&ids.page), 2, 4));
     assert_inspect_matches(
@@ -477,7 +511,7 @@ fn context_list_pages_selected_art_and_frames() {
     assert_eq!(title["selected_text"], "Larkspur");
     assert_eq!(title["text_range"]["end"], 8);
     let all = direct(&s, query(ContextSection::Art, None, 1, 50));
-    assert_eq!(all["total"], 12);
+    assert_eq!(all["total"], 14);
     let stamp = &all["items"][10];
     assert_eq!(
         (stamp["id"].as_str(), stamp["locked"].as_bool()),
