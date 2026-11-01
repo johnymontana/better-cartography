@@ -235,6 +235,7 @@ pub(super) fn frame_group(
         )),
         None => {}
     }
+    items.extend(super::grid::grid_group(f, project, warnings));
     items.extend(frame::neatline_items(w, h, &node.appearance));
     Ok(Group {
         name: Some(node.name.clone()),

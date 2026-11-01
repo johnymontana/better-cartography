@@ -49,6 +49,18 @@
 //!
 //! The retired table stays in the database (Undo reads it), and so in the
 //! package after Save, until unreferenced tables are pruned.
+//!
+//! Feature overrides (#876) are carried by the same key (#883): one whose
+//! key names one feature on both sides is kept; one whose feature is gone
+//! is *orphaned*, one whose key names several features is *ambiguous*, and
+//! both are held back as inactive conflicts in the layer's
+//! `FeatureOverrides::conflicts` (never dropped, never drawn) until they are
+//! kept, relinked or reset (`Session::feature_override_resolve`). Overrides
+//! keyed by rowid (or by a column that is not the feature key) are carried
+//! as label overrides are: old key → feature key → the new table's row.
+//! The preview reports each with its scope, frame and key
+//! ([`RefreshFeatureOverrides`]); the apply replaces them in the same Undo
+//! step as the table and source record.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -60,7 +72,13 @@ use carto_catalog::{
     NetworkDisclosure, PlanRequest, Release, SourceSnapshot, Stage,
 };
 use carto_core::command::SetLayerSource;
-use carto_core::{Crs, LabelOverride, LayerId, LayerKind, LayerSource, VectorSource};
+use carto_core::feature_override::{
+    FeatureOverrideConflict, FeatureOverrideConflictReason, FeatureScope,
+};
+use carto_core::{
+    Crs, FeatureOverride, FeatureOverrides, LabelOverride, LayerId, LayerKind, LayerSource,
+    VectorSource,
+};
 use carto_data::{Database, quote_ident};
 use serde::{Deserialize, Serialize};
 
@@ -208,6 +226,35 @@ pub struct RefreshLabelOverrides {
     pub lost: Vec<String>,
 }
 
+/// One feature override a refresh carries or holds back (#883), with the
+/// objects it refers to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RefreshFeatureOverride {
+    pub layer_id: String,
+    /// `layer`, or `frame:<id>`.
+    pub scope: String,
+    /// The map frame's artwork id of a frame-local override.
+    pub frame_id: Option<String>,
+    /// Its key before the refresh.
+    pub key: String,
+    /// A kept override's key after the refresh when it differs (a layer
+    /// whose overrides are keyed by rowid).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_key: Option<String>,
+    #[serde(rename = "override")]
+    pub feature_override: FeatureOverride,
+}
+
+/// What happens to the layer's feature overrides: `kept` stay active,
+/// `orphaned` (their feature is gone) and `ambiguous` (their key names
+/// several features) are held back as inactive conflicts.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RefreshFeatureOverrides {
+    pub kept: Vec<RefreshFeatureOverride>,
+    pub orphaned: Vec<RefreshFeatureOverride>,
+    pub ambiguous: Vec<RefreshFeatureOverride>,
+}
+
 /// Why a preview cannot be applied as proposed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefreshBlocker {
@@ -251,6 +298,9 @@ pub struct RefreshPreview {
     pub label_overrides: RefreshLabelOverrides,
     pub blockers: Vec<RefreshBlocker>,
     pub applicable: bool,
+    /// What happens to the layer's feature overrides (#883).
+    #[serde(default)]
+    pub overrides: RefreshFeatureOverrides,
 }
 
 /// One explicit column choice: live column `from` reads candidate column
@@ -286,6 +336,9 @@ pub struct RefreshOutcome {
     /// The keys whose live values were kept.
     pub kept: Vec<String>,
     pub label_overrides: RefreshLabelOverrides,
+    /// What happened to the layer's feature overrides (#883).
+    #[serde(default)]
+    pub overrides: RefreshFeatureOverrides,
 }
 
 /// The live layer a refresh starts from.
@@ -298,6 +351,8 @@ struct Live {
     crs: Crs,
     style: serde_json::Value,
     label_overrides: BTreeMap<i64, LabelOverride>,
+    /// The layer's feature overrides (#883).
+    feature_overrides: FeatureOverrides,
     snapshot: SourceSnapshot,
     /// The layer's source record as read, which the apply's
     /// [`SetLayerSource`] requires still to be the layer's.
@@ -462,6 +517,7 @@ impl Session {
             crs: crs.clone(),
             style: serde_json::to_value(style)?,
             label_overrides: overrides.clone(),
+            feature_overrides: layer.feature_overrides.clone(),
             snapshot,
             record: layer.source.clone(),
             key,
@@ -733,6 +789,7 @@ impl Session {
             edits,
         )?;
         let (overrides, label_overrides) = remap_overrides(db, &live, &candidate_table)?;
+        let feature_overrides = carry_overrides(db, &live, &candidate_table)?;
         let kept = match edits {
             EditPolicy::KeepMine => changed_keys,
             EditPolicy::TakeTheirs => Vec::new(),
@@ -757,13 +814,16 @@ impl Session {
         let source = LayerSource::Catalog {
             snapshot: serde_json::to_value(&snapshot)?,
         };
-        let command = SetLayerSource::new(
+        let mut command = SetLayerSource::new(
             live.layer_id,
             candidate_table.clone(),
             live.record.clone(),
             Some(source),
             overrides,
         );
+        if let Some(next) = next_overrides(&live, &feature_overrides) {
+            command = command.with_feature_overrides(next);
+        }
         let label = format!("Refresh “{}”", live.name);
         let (_, database, linked, _, staging_path) = prepared.into_publication();
         let mut link = self.data.publication_slot();
@@ -810,6 +870,7 @@ impl Session {
             counts: preview.counts,
             kept,
             label_overrides,
+            overrides: feature_overrides,
         })
     }
 
@@ -981,6 +1042,7 @@ impl RefreshSnapshot {
             label_overrides: comparison.label_overrides,
             applicable: blockers.is_empty(),
             blockers,
+            overrides: comparison.overrides,
         };
         Ok(PreparedRefresh {
             job: Some(job),
@@ -1009,6 +1071,7 @@ struct Comparison {
     schema: RefreshSchema,
     references: Vec<RefreshReference>,
     label_overrides: RefreshLabelOverrides,
+    overrides: RefreshFeatureOverrides,
     candidate_table: String,
     candidate_geometry: String,
     candidate_columns: Vec<carto_data::ColumnInfo>,
@@ -1323,6 +1386,7 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
     }
     let references = references(&live.style, &schema.mapping);
     let label_overrides = lost_overrides(db, live, &unique_both)?;
+    let overrides = carry_overrides(db, live, c)?;
     added.truncate(LISTED);
     removed.truncate(LISTED);
     ambiguous.truncate(LISTED);
@@ -1336,6 +1400,7 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
         schema,
         references,
         label_overrides,
+        overrides,
         candidate_table,
         candidate_geometry,
         candidate_columns,
@@ -1727,4 +1792,325 @@ fn remap_overrides(
         }
     }
     Ok((overrides, report))
+}
+
+/// What one override key names in the live table.
+enum Named {
+    /// Exactly one row, with this feature key.
+    Key(String),
+    /// Several rows.
+    Several,
+    /// No row, or one without a feature key.
+    Nothing,
+}
+
+/// `values` as a SQL list of string literals.
+fn literals<'a>(values: impl IntoIterator<Item = &'a String>) -> String {
+    values
+        .into_iter()
+        .map(|v| literal(v))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// How the layer's overrides key rows of `table`: by `rowid`, or by the
+/// value of a column (quoted), as text; `None` when `table` has no such
+/// column. A rowid is compared as a number, never cast to text: DuckDB's
+/// R-tree scan optimiser fails on a cast `rowid` filter.
+enum KeyedBy {
+    Rowid,
+    Column(String),
+}
+
+fn keyed_by(
+    db: &Database,
+    table: &str,
+    key_column: Option<&str>,
+) -> Result<Option<KeyedBy>, SessionError> {
+    Ok(match key_column {
+        None => Some(KeyedBy::Rowid),
+        Some(c) if db.describe(table)?.iter().any(|col| col.name == c) => {
+            Some(KeyedBy::Column(quote_ident(c)))
+        }
+        Some(_) => None,
+    })
+}
+
+/// The feature key each stored override key names in the live table. A
+/// layer keyed by the feature key itself needs no query: the key is the
+/// feature key, and its multiplicity is checked with the others.
+fn override_feature_keys(
+    db: &Database,
+    live: &Live,
+    keys: &BTreeSet<&String>,
+) -> Result<BTreeMap<String, Named>, SessionError> {
+    let column = live.feature_overrides.key_column.as_deref();
+    if column == Some(live.key.column.as_str()) {
+        return Ok(keys
+            .iter()
+            .map(|k| ((*k).clone(), Named::Key((*k).clone())))
+            .collect());
+    }
+    let mut named: BTreeMap<String, Named> = keys
+        .iter()
+        .map(|k| ((*k).clone(), Named::Nothing))
+        .collect();
+    let Some(by) = keyed_by(db, &live.table, column)? else {
+        return Ok(named);
+    };
+    if keys.is_empty() {
+        return Ok(named);
+    }
+    let fk = format!("CAST({} AS VARCHAR)", quote_ident(&live.key.column));
+    let t = quote_ident(&live.table);
+    // Each row's stored key: the rowid's key as written (a rowid key is
+    // an integer, perhaps written `007`), or the column's value.
+    let mut by_key: BTreeMap<String, Vec<Option<String>>> = BTreeMap::new();
+    match by {
+        KeyedBy::Rowid => {
+            let ids: BTreeMap<i64, &String> = keys
+                .iter()
+                .filter_map(|k| Some((k.parse::<i64>().ok()?, *k)))
+                .collect();
+            if !ids.is_empty() {
+                let list: Vec<String> = ids.keys().map(i64::to_string).collect();
+                let found = rows(
+                    db,
+                    &format!(
+                        "SELECT rowid AS r, {fk} AS fk FROM {t} WHERE rowid IN ({})",
+                        list.join(", ")
+                    ),
+                )?;
+                for row in &found {
+                    if let Some(k) = row["r"].as_i64().and_then(|r| ids.get(&r)) {
+                        let fk = row["fk"].as_str().map(str::to_owned);
+                        by_key.entry((*k).clone()).or_default().push(fk);
+                    }
+                }
+            }
+        }
+        KeyedBy::Column(c) => {
+            let found = rows(
+                db,
+                &format!(
+                    "SELECT CAST({c} AS VARCHAR) AS k, {fk} AS fk FROM {t} WHERE CAST({c} AS \
+                     VARCHAR) IN ({})",
+                    literals(keys.iter().copied())
+                ),
+            )?;
+            for row in &found {
+                if let Some(k) = row["k"].as_str() {
+                    let fk = row["fk"].as_str().map(str::to_owned);
+                    by_key.entry(k.to_string()).or_default().push(fk);
+                }
+            }
+        }
+    }
+    for (k, fks) in by_key {
+        let n = match fks.as_slice() {
+            [Some(fk)] => Named::Key(fk.clone()),
+            [None] => Named::Nothing,
+            _ => Named::Several,
+        };
+        named.insert(k, n);
+    }
+    Ok(named)
+}
+
+/// How often each of `keys` (feature keys) occurs in the live table and in
+/// `table`.
+fn multiplicities(
+    db: &Database,
+    live: &Live,
+    table: &str,
+    keys: &BTreeSet<&String>,
+) -> Result<BTreeMap<String, (u64, u64)>, SessionError> {
+    if keys.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let k = format!("CAST({} AS VARCHAR)", quote_ident(&live.key.column));
+    let list = literals(keys.iter().copied());
+    let count = |t: &str| {
+        format!(
+            "SELECT {k} AS key, count(*) AS n FROM {} WHERE {k} IN ({list}) GROUP BY 1",
+            quote_ident(t)
+        )
+    };
+    let found = rows(
+        db,
+        &format!(
+            "WITH l AS ({}), c AS ({}) SELECT coalesce(l.key, c.key) AS key, coalesce(l.n, 0) AS \
+             ln, coalesce(c.n, 0) AS cn FROM l FULL OUTER JOIN c ON l.key = c.key",
+            count(&live.table),
+            count(table)
+        ),
+    )?;
+    Ok(found
+        .iter()
+        .filter_map(|r| {
+            let key = r["key"].as_str()?.to_string();
+            Some((key, (u64_of(&r["ln"]), u64_of(&r["cn"]))))
+        })
+        .collect())
+}
+
+/// The key each kept feature key has in `table`, as the layer's overrides
+/// are keyed: the feature key itself, the row's `rowid`, or its value of
+/// the layer's key column, which must then name that row only. A feature
+/// key without one is missing from the map.
+fn new_keys(
+    db: &Database,
+    live: &Live,
+    table: &str,
+    kept: &BTreeSet<&String>,
+) -> Result<BTreeMap<String, Result<String, FeatureOverrideConflictReason>>, SessionError> {
+    let column = live.feature_overrides.key_column.as_deref();
+    if column == Some(live.key.column.as_str()) {
+        return Ok(kept
+            .iter()
+            .map(|k| ((*k).clone(), Ok((*k).clone())))
+            .collect());
+    }
+    let Some(by) = keyed_by(db, table, column)? else {
+        return Ok(BTreeMap::new());
+    };
+    if kept.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let fk = format!("CAST({} AS VARCHAR)", quote_ident(&live.key.column));
+    let t = quote_ident(table);
+    let list = literals(kept.iter().copied());
+    let sql = match by {
+        // A rowid names its row only.
+        KeyedBy::Rowid => format!(
+            "SELECT {fk} AS fk, CAST(rowid AS BIGINT) AS r, 1 AS n FROM {t} WHERE {fk} IN ({list})"
+        ),
+        KeyedBy::Column(c) => format!(
+            "SELECT fk, k, n FROM (SELECT {fk} AS fk, CAST({c} AS VARCHAR) AS k, count(*) OVER \
+             (PARTITION BY {c}) AS n FROM {t} WHERE {c} IS NOT NULL) WHERE fk IN ({list})"
+        ),
+    };
+    let mut out = BTreeMap::new();
+    for row in &rows(db, &sql)? {
+        let key = row["k"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| row["r"].as_i64().map(|r| r.to_string()));
+        let (Some(fk), Some(k)) = (row["fk"].as_str(), key) else {
+            continue;
+        };
+        let next = if u64_of(&row["n"]) == 1 {
+            Ok(k)
+        } else {
+            Err(FeatureOverrideConflictReason::Ambiguous)
+        };
+        out.insert(fk.to_string(), next);
+    }
+    Ok(out)
+}
+
+/// Classify the layer's active feature overrides against `table` (the
+/// candidate for the preview, the merged table for the apply): kept when
+/// the key names one feature before and after, ambiguous when it names
+/// several on either side, orphaned otherwise.
+fn carry_overrides(
+    db: &Database,
+    live: &Live,
+    table: &str,
+) -> Result<RefreshFeatureOverrides, SessionError> {
+    let o = &live.feature_overrides;
+    let mut report = RefreshFeatureOverrides::default();
+    if o.active().next().is_none() {
+        return Ok(report);
+    }
+    let keys: BTreeSet<&String> = o.active().map(|(_, k, _)| k).collect();
+    let named = override_feature_keys(db, live, &keys)?;
+    let feature_keys: BTreeSet<&String> = named
+        .values()
+        .filter_map(|n| match n {
+            Named::Key(fk) => Some(fk),
+            _ => None,
+        })
+        .collect();
+    let counts = multiplicities(db, live, table, &feature_keys)?;
+    let kept_keys: BTreeSet<&String> = feature_keys
+        .iter()
+        .copied()
+        .filter(|fk| counts.get(*fk) == Some(&(1, 1)))
+        .collect();
+    let next = new_keys(db, live, table, &kept_keys)?;
+    for (scope, key, feature_override) in o.active() {
+        let class = match named.get(key) {
+            Some(Named::Key(fk)) => match counts.get(fk) {
+                Some((1, 1)) => match next.get(fk) {
+                    Some(Ok(new)) => Ok(new.clone()),
+                    Some(Err(reason)) => Err(*reason),
+                    None => Err(FeatureOverrideConflictReason::Orphaned),
+                },
+                Some((l, c)) if *l > 1 || *c > 1 => Err(FeatureOverrideConflictReason::Ambiguous),
+                _ => Err(FeatureOverrideConflictReason::Orphaned),
+            },
+            Some(Named::Several) => Err(FeatureOverrideConflictReason::Ambiguous),
+            _ => Err(FeatureOverrideConflictReason::Orphaned),
+        };
+        let mut entry = RefreshFeatureOverride {
+            layer_id: live.layer_id.to_string(),
+            scope: scope.name(),
+            frame_id: match scope {
+                FeatureScope::Layer => None,
+                FeatureScope::Frame(id) => Some(id.to_string()),
+            },
+            key: key.clone(),
+            new_key: None,
+            feature_override: feature_override.clone(),
+        };
+        match class {
+            Ok(new) => {
+                entry.new_key = (new != *key).then_some(new);
+                report.kept.push(entry);
+            }
+            Err(FeatureOverrideConflictReason::Orphaned) => report.orphaned.push(entry),
+            Err(FeatureOverrideConflictReason::Ambiguous) => report.ambiguous.push(entry),
+        }
+    }
+    Ok(report)
+}
+
+/// The layer's feature overrides after the refresh: the kept ones under
+/// their new keys, the others held back as conflicts after those already
+/// held; `None` when the layer has none.
+fn next_overrides(live: &Live, report: &RefreshFeatureOverrides) -> Option<FeatureOverrides> {
+    let o = &live.feature_overrides;
+    o.active().next()?;
+    let mut next = FeatureOverrides {
+        key_column: o.key_column.clone(),
+        conflicts: o.conflicts.clone(),
+        ..FeatureOverrides::default()
+    };
+    let scope_of = |e: &RefreshFeatureOverride| e.scope.parse::<FeatureScope>().ok();
+    for e in &report.kept {
+        if let Some(scope) = scope_of(e) {
+            let key = e.new_key.as_deref().unwrap_or(&e.key);
+            next.set(scope, key, Some(e.feature_override.clone()));
+        }
+    }
+    let held = [
+        (&report.orphaned, FeatureOverrideConflictReason::Orphaned),
+        (&report.ambiguous, FeatureOverrideConflictReason::Ambiguous),
+    ];
+    for (entries, reason) in held {
+        for e in entries {
+            if let Some(scope) = scope_of(e) {
+                next.push_conflict(FeatureOverrideConflict {
+                    scope,
+                    key: e.key.clone(),
+                    reason,
+                    from_release: live.snapshot.release.id.clone(),
+                    feature_override: e.feature_override.clone(),
+                    kept: false,
+                });
+            }
+        }
+    }
+    Some(next)
 }

@@ -166,6 +166,45 @@
     "linked_art": {
       "$ref": "#/$defs/LinkedArt"
     },
+    "effect": {
+      "$ref": "#/$defs/Effect"
+    },
+    "effect_record": {
+      "$ref": "#/$defs/EffectRecord"
+    },
+    "effect_spec": {
+      "$ref": "#/$defs/EffectSpec"
+    },
+    "effect_patch": {
+      "$ref": "#/$defs/EffectPatch"
+    },
+    "frame_grid": {
+      "$ref": "#/$defs/FrameGrid"
+    },
+    "frame_grids": {
+      "$ref": "#/$defs/FrameGrids"
+    },
+    "text_style": {
+      "$ref": "#/$defs/TextStyle"
+    },
+    "text_style_spec": {
+      "$ref": "#/$defs/TextStyleSpec"
+    },
+    "text_style_update": {
+      "$ref": "#/$defs/TextStyleUpdate"
+    },
+    "text_style_props": {
+      "$ref": "#/$defs/TextStyleProps"
+    },
+    "text_style_record": {
+      "$ref": "#/$defs/TextStyleRecord"
+    },
+    "text_run": {
+      "$ref": "#/$defs/TextRun"
+    },
+    "text_prop": {
+      "$ref": "#/$defs/TextProp"
+    },
     "north_arrow_spec": {
       "$ref": "#/$defs/NorthArrowSpec"
     },
@@ -174,6 +213,24 @@
     },
     "north_arrow_record": {
       "$ref": "#/$defs/NorthArrowRecord"
+    },
+    "legend_spec": {
+      "$ref": "#/$defs/LegendSpec"
+    },
+    "legend_patch": {
+      "$ref": "#/$defs/LegendPatch"
+    },
+    "legend_record": {
+      "$ref": "#/$defs/LegendRecord"
+    },
+    "length_or_none": {
+      "$ref": "#/$defs/LengthOrNone"
+    },
+    "heading_or_none": {
+      "$ref": "#/$defs/HeadingOrNone"
+    },
+    "art_path_preview": {
+      "$ref": "#/$defs/ArtPathPreview"
     }
   },
   "required": [
@@ -231,9 +288,28 @@
     "scale_bar_patch",
     "scale_bar_record",
     "linked_art",
+    "effect",
+    "effect_record",
+    "effect_spec",
+    "effect_patch",
+    "frame_grid",
+    "frame_grids",
+    "text_style",
+    "text_style_spec",
+    "text_style_update",
+    "text_style_props",
+    "text_style_record",
+    "text_run",
+    "text_prop",
     "north_arrow_spec",
     "north_arrow_patch",
-    "north_arrow_record"
+    "north_arrow_record",
+    "legend_spec",
+    "legend_patch",
+    "legend_record",
+    "length_or_none",
+    "heading_or_none",
+    "art_path_preview"
   ],
   "$defs": {
     "PageSpec": {
@@ -1083,6 +1159,67 @@
             "null"
           ]
         },
+        "paragraph_style": {
+          "description": "A text's paragraph style (#867), or `null` to unlink it, the text\nkeeping its values. Its values are not applied here: the session\napplies them with the link (`Session::text_apply_style`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "overrides": {
+          "description": "The text's local overrides, replacing them (#867). When absent, an\nedit of a styled text's font, alignment, tracking, fill, leading,\nspacing or indent adds that property to them, so the style no longer\nchanges it.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/TextProp"
+          }
+        },
+        "runs": {
+          "description": "A text's style runs, replacing them (#867): normalized (merged,\nruns that change nothing dropped) against the edited text.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/TextRun"
+          }
+        },
+        "leading_pt": {
+          "description": "A text's leading in points, or `null` for the font's own (#867).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_before_pt": {
+          "description": "A text's space above and below paragraphs and its indent (#867).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "indent_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "north_mode": {
           "description": "Which north a north arrow shows (#865).",
           "anyOf": [
@@ -1123,6 +1260,17 @@
             "null"
           ],
           "format": "double"
+        },
+        "legend": {
+          "description": "A legend's own fields (#856): its entries policy, columns, maximum\nheight, heading and typography. Its link is `linked_frame`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegendChange"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -1469,248 +1617,131 @@
         "ticks"
       ]
     },
-    "NorthMode": {
-      "description": "Which north an arrow shows: true north (the meridian through its\nreference) or grid north (the frame CRS's y axis). Never magnetic.",
+    "TextStyleId": {
+      "description": "A text style's stable identity.",
       "type": "string",
-      "enum": [
-        "true",
-        "grid"
-      ]
+      "format": "uuid"
     },
-    "NorthReference": {
-      "description": "Where a north arrow takes north: the linked frame's resolved centre\n(`carto_core::art::frame::resolve`), or a geo-anchored point.",
+    "TextProp": {
+      "description": "One text property a style can set and a text can override.",
       "oneOf": [
         {
           "type": "string",
           "enum": [
-            "frame_centre"
+            "size_pt",
+            "weight",
+            "italic",
+            "tracking_pt",
+            "fill",
+            "leading_pt",
+            "align",
+            "space_before_pt",
+            "space_after_pt",
+            "indent_pt"
           ]
         },
         {
-          "type": "object",
-          "properties": {
-            "point": {
-              "$ref": "#/$defs/GeoPoint"
-            }
-          },
-          "required": [
-            "point"
-          ],
-          "additionalProperties": false
+          "description": "The font family.",
+          "type": "string",
+          "const": "font"
         }
       ]
     },
-    "GeoPoint": {
-      "description": "A place on the map in the CRS it was given in: an ADR 0015 geo-anchor\nwithout an offset. `x` is easting or longitude.",
+    "TextRun": {
+      "description": "One style run of a text's content (see the module documentation).",
       "type": "object",
       "properties": {
-        "crs": {
-          "$ref": "#/$defs/Crs"
-        },
-        "x": {
-          "type": "number",
-          "format": "double"
-        },
-        "y": {
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "crs",
-        "x",
-        "y"
-      ]
-    },
-    "NorthArrowStyle": {
-      "description": "How a north arrow is drawn: a needle filled with its ink, or a needle\nsplit down its axis, one half in its ink and the other white, outlined\nin its ink.",
-      "type": "string",
-      "enum": [
-        "arrow",
-        "split"
-      ]
-    },
-    "ArtRecord": {
-      "description": "One artwork node and where it is, as `art.tree.list` and `art.node.get`\nreport it.",
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "$ref": "#/$defs/PageId"
-        },
-        "page_index": {
-          "description": "Zero-based position of its page among the pages.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "index": {
-          "description": "Zero-based position among its siblings, bottom first: the page's\nitems, or the children of the group it is in (`parent_id`, #855).",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "node": {
-          "$ref": "#/$defs/ArtNode"
-        },
-        "bounds_pt": {
-          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn. A group's\nis the union of its children's (#855); a node inside a group is\nmeasured through the group's transform, on the page.",
+        "range": {
+          "description": "`[start, end)` in bytes of the content's UTF-8, on grapheme cluster\nboundaries.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
           },
-          "minItems": 4,
-          "maxItems": 4
+          "minItems": 2,
+          "maxItems": 2
         },
-        "parent_id": {
-          "description": "The group the node is in; `null` at the page's top level (#855).\n`art.tree.list` lists a group's children after it, depth first.",
+        "char_style": {
+          "description": "The character style the run is set in.",
           "anyOf": [
             {
-              "$ref": "#/$defs/ArtId"
+              "$ref": "#/$defs/TextStyleId"
             },
             {
               "type": "null"
             }
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "page_id",
-        "page_index",
-        "index",
-        "node",
-        "bounds_pt"
-      ]
-    },
-    "ArtNode": {
-      "description": "One artwork object on a page.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/ArtId"
+          ]
         },
-        "name": {
-          "type": "string"
+        "props": {
+          "description": "The run's effective character values where they differ from the\nparagraph's: its style's, then its overrides.",
+          "$ref": "#/$defs/CharProps"
         },
-        "visible": {
-          "description": "A hidden node is not drawn and not exported.",
-          "type": "boolean"
-        },
-        "locked": {
-          "description": "A locked node refuses every edit except unlocking.",
-          "type": "boolean"
-        },
-        "transform": {
-          "description": "`[a, b, c, d, e, f]`, child to parent: `x' = a·x + c·y + e`,\n`y' = b·x + d·y + f`, in page points, y down (see the module\ndocumentation).",
+        "overrides": {
+          "description": "The properties set locally on purpose, kept when its style changes.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 6,
-          "maxItems": 6
-        },
-        "appearance": {
-          "$ref": "#/$defs/Appearance"
-        },
-        "kind": {
-          "$ref": "#/$defs/ArtKind"
+            "$ref": "#/$defs/TextProp"
+          }
         }
       },
       "additionalProperties": false,
       "required": [
-        "id",
-        "name",
-        "visible",
-        "locked",
-        "transform",
-        "appearance",
-        "kind"
+        "range"
       ]
     },
-    "Appearance": {
-      "description": "How a node is painted: at most one fill under at most one stroke as {fill, stroke} (each optional, null for none), or any stack of fill and stroke slots as {slots: [...]}, bottom first (#866).",
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "fill": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Paint"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
-            },
-            "stroke": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Stroke"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
-            }
-          },
-          "additionalProperties": false
+    "CharProps": {
+      "description": "Character properties: a run's own values, or what a style chain sets.\n`None` is the paragraph's value (for a run) or not set (for a style).",
+      "type": "object",
+      "properties": {
+        "font": {
+          "description": "The font family.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
-        {
-          "type": "object",
-          "properties": {
-            "slots": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/AppearanceSlot"
-              },
-              "maxItems": 64
-            }
-          },
-          "required": [
-            "slots"
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
           ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "Paint": {
-      "description": "What fills an area or a stroke: `{\"type\": \"solid\", \"color\": …}`.",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "color": {
+          "format": "double"
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "anyOf": [
+            {
               "$ref": "#/$defs/ColorValue"
             },
-            "swatch": {
-              "description": "The global swatch this paint follows (#854); absent when none.",
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/SwatchId"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "type": {
-              "type": "string",
-              "const": "solid"
+            {
+              "type": "null"
             }
-          },
-          "additionalProperties": false,
-          "required": [
-            "type",
-            "color"
           ]
         }
-      ]
+      },
+      "additionalProperties": false
     },
     "ColorValue": {
       "description": "A tagged colour: a bare #rrggbb(aa) hex is sRGB; otherwise an object whose \"model\" is rgb (with a profile), cmyk or spot.",
@@ -1907,6 +1938,352 @@
         }
       ]
     },
+    "NorthMode": {
+      "description": "Which north an arrow shows: true north (the meridian through its\nreference) or grid north (the frame CRS's y axis). Never magnetic.",
+      "type": "string",
+      "enum": [
+        "true",
+        "grid"
+      ]
+    },
+    "NorthReference": {
+      "description": "Where a north arrow takes north: the linked frame's resolved centre\n(`carto_core::art::frame::resolve`), or a geo-anchored point.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "frame_centre"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "point": {
+              "$ref": "#/$defs/GeoPoint"
+            }
+          },
+          "required": [
+            "point"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "GeoPoint": {
+      "description": "A place on the map in the CRS it was given in: an ADR 0015 geo-anchor\nwithout an offset. `x` is easting or longitude.",
+      "type": "object",
+      "properties": {
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "crs",
+        "x",
+        "y"
+      ]
+    },
+    "NorthArrowStyle": {
+      "description": "How a north arrow is drawn: a needle filled with its ink, or a needle\nsplit down its axis, one half in its ink and the other white, outlined\nin its ink.",
+      "type": "string",
+      "enum": [
+        "arrow",
+        "split"
+      ]
+    },
+    "LegendChange": {
+      "description": "A change to a legend's own fields; absent fields are left as they are.\nIts link is [`ArtPatch::linked_frame`](crate::command::ArtPatch), as a\nscale bar's.",
+      "type": "object",
+      "properties": {
+        "entries_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegendPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "description": "1 to 6.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "max_height_pt": {
+          "description": "The tallest a column may be, in points, or `null` for no limit.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "heading": {
+          "description": "The heading, lines separated by `\\n`, or `null` for none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "font": {
+          "description": "The fields given replace the font's own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "align": {
+          "description": "Where the heading sits over the entries.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tracking_pt": {
+          "description": "Extra advance after each character of the labels and heading.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "LegendPolicy": {
+      "description": "Which entries a legend lists.",
+      "oneOf": [
+        {
+          "description": "Every rule of every vector layer of the frame, and every single-band\nraster ramp, whatever its visibility and scale range.",
+          "type": "string",
+          "const": "all_rules"
+        },
+        {
+          "description": "The layers drawn at the frame's scale and visibility, and the rules\nwhose scale range holds the frame's scale.",
+          "type": "string",
+          "const": "visible_in_frame"
+        }
+      ]
+    },
+    "ArtRecord": {
+      "description": "One artwork node and where it is, as `art.tree.list` and `art.node.get`\nreport it.",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "page_index": {
+          "description": "Zero-based position of its page among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "Zero-based position among its siblings, bottom first: the page's\nitems, or the children of the group it is in (`parent_id`, #855).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "node": {
+          "$ref": "#/$defs/ArtNode"
+        },
+        "bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn. A group's\nis the union of its children's (#855); a node inside a group is\nmeasured through the group's transform, on the page.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "parent_id": {
+          "description": "The group the node is in; `null` at the page's top level (#855).\n`art.tree.list` lists a group's children after it, depth first.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "page_id",
+        "page_index",
+        "index",
+        "node",
+        "bounds_pt"
+      ]
+    },
+    "ArtNode": {
+      "description": "One artwork object on a page.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "visible": {
+          "description": "A hidden node is not drawn and not exported.",
+          "type": "boolean"
+        },
+        "locked": {
+          "description": "A locked node refuses every edit except unlocking.",
+          "type": "boolean"
+        },
+        "transform": {
+          "description": "`[a, b, c, d, e, f]`, child to parent: `x' = a·x + c·y + e`,\n`y' = b·x + d·y + f`, in page points, y down (see the module\ndocumentation).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "appearance": {
+          "$ref": "#/$defs/Appearance"
+        },
+        "kind": {
+          "$ref": "#/$defs/ArtKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "visible",
+        "locked",
+        "transform",
+        "appearance",
+        "kind"
+      ]
+    },
+    "Appearance": {
+      "description": "How a node is painted: at most one fill under at most one stroke as {fill, stroke} (each optional, null for none), or any stack of fill and stroke slots as {slots: [...]}, bottom first (#866); either with its effects, applied in order, as effects: [...] (#885).",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Paint"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "stroke": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Stroke"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "maxItems": 16,
+              "default": []
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "slots": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AppearanceSlot"
+              },
+              "maxItems": 64
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "maxItems": 16,
+              "default": []
+            }
+          },
+          "required": [
+            "slots"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Paint": {
+      "description": "What fills an area or a stroke: `{\"type\": \"solid\", \"color\": …}`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "swatch": {
+              "description": "The global swatch this paint follows (#854); absent when none.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SwatchId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "solid"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "color"
+          ]
+        }
+      ]
+    },
     "SwatchId": {
       "description": "A document swatch's stable identity.",
       "type": "string",
@@ -2075,6 +2452,101 @@
         "hard_light"
       ]
     },
+    "Effect": {
+      "description": "One effect of an appearance: its stable id, whether it draws, and what\nit does. Build it with [`Effect::new`].",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable within its appearance.",
+          "$ref": "#/$defs/EffectId"
+        },
+        "enabled": {
+          "description": "A disabled effect is kept but draws nothing; enabled when absent.",
+          "type": "boolean",
+          "default": true
+        },
+        "kind": {
+          "$ref": "#/$defs/EffectKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ]
+    },
+    "EffectId": {
+      "description": "An effect's stable identity, unique within its appearance (#885).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "EffectKind": {
+      "description": "What an effect does.",
+      "oneOf": [
+        {
+          "description": "A shadow of the drawing's shape, moved by `dx_pt`, `dy_pt` (y down)\nand softened by `blur_pt` (σ = `blur_pt` / 2), painted `color` at\n`opacity` under the drawing.",
+          "type": "object",
+          "properties": {
+            "dx_pt": {
+              "description": "−[`MAX_EFFECT_EXTENT_PT`] to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "dy_pt": {
+              "description": "−[`MAX_EFFECT_EXTENT_PT`] to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "blur_pt": {
+              "description": "0 (a hard shadow) to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "description": "0 to 1; 1 when absent.",
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "type": {
+              "type": "string",
+              "const": "drop_shadow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "dx_pt",
+            "dy_pt",
+            "blur_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "The drawing softened by a Gaussian blur, σ = `radius_pt` / 2.",
+          "type": "object",
+          "properties": {
+            "radius_pt": {
+              "description": "0 (no blur) to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "blur"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "radius_pt"
+          ]
+        }
+      ]
+    },
     "ArtKind": {
       "description": "What an artwork node is: its geometry in its own space.",
       "oneOf": [
@@ -2170,6 +2642,53 @@
               "description": "Point, area or path text (#851); point when absent.",
               "$ref": "#/$defs/TextFrame"
             },
+            "paragraph_style": {
+              "description": "The paragraph style the text is set in (#867, [`text_style`]):\nits values are in the text's own fields, but for `overrides`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TextStyleId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "overrides": {
+              "description": "The properties set on the text itself on purpose, kept when its\nparagraph style changes (#867).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TextProp"
+              }
+            },
+            "runs": {
+              "description": "Style runs over byte ranges of `content` (#867): character\nstyles and values for part of the text.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TextRun"
+              }
+            },
+            "leading_pt": {
+              "description": "Baseline to baseline, in points; the font's own line spacing when\nabsent (#867).",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "space_before_pt": {
+              "description": "Extra space above and below each paragraph after the first and\nbefore the last, in points (#867).",
+              "type": "number",
+              "format": "double"
+            },
+            "space_after_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "indent_pt": {
+              "description": "The left indent of every line, in points (#867).",
+              "type": "number",
+              "format": "double"
+            },
             "type": {
               "type": "string",
               "const": "text"
@@ -2215,7 +2734,7 @@
           ]
         },
         {
-          "description": "A group ([`group`], #855): child nodes, bottom first, each placed in\nthe group's own space by its transform. It has no fill or stroke of\nits own (#866 adds that); hiding or locking it hides or locks them.\nA clipping group (#879, [`mask`]) names in `clip` the child, a\nrectangle or path directly in it, whose outline clips the others;\nthat child is not drawn while it clips.",
+          "description": "A group ([`group`], #855): child nodes, bottom first, each placed in\nthe group's own space by its transform. It has no fill or stroke of\nits own (#866 adds that); hiding or locking it hides or locks them.\nA clipping group (#879, [`mask`]) names in `clip` the child, a\nrectangle or path directly in it, whose outline clips the others;\nthat child is not drawn while it clips. A masked group (#882,\n[`mask`]) names in `mask` the child directly in it whose luminance or\nalpha modulates the others; that child is not drawn while it masks.",
           "type": "object",
           "properties": {
             "children": {
@@ -2228,6 +2747,16 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/ArtId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mask": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GroupMask"
                 },
                 {
                   "type": "null"
@@ -2452,6 +2981,52 @@
             "size_pt",
             "font"
           ]
+        },
+        {
+          "description": "A legend ([`legend`], #856) listing the style rules of the layers\nthe map frame `frame` on the same page shows, each with a sample of\nits symbol: which entries (`entries_policy`), in how many `columns`,\neach column at most `max_height_pt` tall, under an optional\n`heading`, set in `text_style`. Its entries are derived from the\nframe when drawn, never stored. Labels and heading are drawn in the\nnode's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "entries_policy": {
+              "$ref": "#/$defs/LegendPolicy",
+              "default": "all_rules"
+            },
+            "columns": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 1
+            },
+            "max_height_pt": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "heading": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text_style": {
+              "$ref": "#/$defs/AttributionTextStyle"
+            },
+            "type": {
+              "type": "string",
+              "const": "legend"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "frame",
+            "text_style"
+          ]
         }
       ]
     },
@@ -2542,6 +3117,13 @@
           "additionalProperties": {
             "$ref": "#/$defs/FrameLayerOverride"
           }
+        },
+        "grids": {
+          "description": "Graticules and projected grids over the map (#872,\n[`super::frame_grid`]), bottom first. Not written when empty.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FrameGrid"
+          }
         }
       },
       "additionalProperties": false,
@@ -2570,6 +3152,148 @@
         }
       },
       "additionalProperties": false
+    },
+    "FrameGrid": {
+      "description": "One grid of a map frame (see the module documentation).",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/GridKind"
+        },
+        "interval": {
+          "description": "`\"auto\"` when absent.",
+          "$ref": "#/$defs/GridInterval",
+          "default": "auto"
+        },
+        "style": {
+          "description": "Stroke slots only; [`default_style`] when absent.",
+          "$ref": "#/$defs/Appearance",
+          "default": {
+            "fill": null,
+            "stroke": {
+              "paint": {
+                "type": "solid",
+                "color": "#808080"
+              },
+              "width_pt": 0.25
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "GridKind": {
+      "description": "What a grid's lines are.",
+      "oneOf": [
+        {
+          "description": "Meridians and parallels of WGS 84, every `interval` degrees. (A\nstruct variant, so a stray field such as `crs` is refused.)",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "graticule"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Lines of constant x and y of `crs` (the frame CRS when absent), every\n`interval` units of it. `crs` must be a projected CRS.",
+          "type": "object",
+          "properties": {
+            "crs": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Crs"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "projected"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "GridInterval": {
+      "description": "How far apart a grid's lines are: chosen from what the frame shows\n(`\"auto\"`, 3 to 12 lines an axis where the frame's aspect allows), or a\nfixed value (`{\"value\": 30}`): degrees for a graticule, grid-CRS units\nfor a projected grid.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "auto"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "GroupMask": {
+      "description": "A group's soft mask (#882): the child `by` (directly in the group, not\na map frame) whose `kind` of value, inverted when `invert` is set,\nmodulates the group's other children. `by` is not drawn while it masks.",
+      "type": "object",
+      "properties": {
+        "by": {
+          "description": "The id of the child that masks.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "kind": {
+          "description": "Its luminance (the default) or its alpha.",
+          "$ref": "#/$defs/MaskKind",
+          "default": "luminance"
+        },
+        "invert": {
+          "description": "Take `1 − value`: hide what it covers.",
+          "type": "boolean",
+          "default": false
+        },
+        "clip": {
+          "description": "Clip to the mask (the default, Illustrator's “Clip”): what it does\nnot cover is hidden. Unset, a luminance mask is drawn over white,\nso what it does not cover is kept. Written only when unset, so a\nclipping mask's JSON has no `clip` key.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "required": [
+        "by"
+      ]
+    },
+    "MaskKind": {
+      "description": "What of a [`Mask`]'s drawing keeps its group (#882): its luminance, as\nIllustrator's opacity masks and SVG's default masks, or its alpha.",
+      "oneOf": [
+        {
+          "description": "The luminance of the mask's colour times its alpha: white keeps,\nblack hides.",
+          "type": "string",
+          "const": "luminance"
+        },
+        {
+          "description": "The mask's alpha: anything opaque keeps, whatever its colour.",
+          "type": "string",
+          "const": "alpha"
+        }
+      ]
     },
     "AttributionTextStyle": {
       "description": "An attribution block's typography: what point text has but its content.",
@@ -2830,6 +3554,13 @@
           "items": {
             "type": "boolean"
           }
+        },
+        "page_nodes": {
+          "description": "Every node on the page, subpath by subpath (#861): what the Layout\npath bar shows, `carto art get` prints and `art.path_node.move`\ntakes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PageNode"
+          }
         }
       },
       "required": [
@@ -2841,7 +3572,69 @@
         "svg_d",
         "local_bounds_pt",
         "node_count",
-        "closed"
+        "closed",
+        "page_nodes"
+      ]
+    },
+    "PageNode": {
+      "description": "A path node on the page (#861): its anchor and handles through the\npath's transform to the page (its groups' and its own), in page points,\ny down. A pen-drawn path at the page's origin has the identity\ntransform, so these are its nodes as stored; a moved, rotated or\nscaled path's differ.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "subpath": {
+          "description": "Zero-based index of its subpath.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "mode": {
+          "$ref": "#/$defs/NodeMode"
+        },
+        "p": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "in": {
+          "description": "The handle towards the previous node; absent when it has none.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "out": {
+          "description": "The handle towards the next node; absent when it has none.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "id",
+        "subpath",
+        "mode",
+        "p"
       ]
     },
     "PageExport": {
@@ -2913,6 +3706,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "pdfx": {
+          "description": "A PDF/X export only (#899): the standard and output intent it was\nwritten to.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PdfxReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2933,6 +3737,51 @@
         "png",
         "svg",
         "pdf"
+      ]
+    },
+    "PdfxReport": {
+      "description": "What a PDF/X export was written to, in its result.",
+      "type": "object",
+      "properties": {
+        "standard": {
+          "$ref": "#/$defs/PdfxStandard"
+        },
+        "version": {
+          "description": "`PDF/X-4`: the file's `GTS_PDFXVersion`.",
+          "type": "string"
+        },
+        "output_intent": {
+          "description": "The output intent's profile reference (`asset:press.icc`).",
+          "type": "string"
+        },
+        "output_condition": {
+          "description": "Its `/OutputConditionIdentifier`: the profile's description, or its\nasset name without one.",
+          "type": "string"
+        },
+        "components": {
+          "description": "4 for a CMYK output intent, 3 for an RGB one.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "standard",
+        "version",
+        "output_intent",
+        "output_condition",
+        "components"
+      ]
+    },
+    "PdfxStandard": {
+      "description": "The PDF/X standard a PDF is written to.",
+      "oneOf": [
+        {
+          "description": "ISO 15930-7:2010 PDF/X-4, the output profile embedded.",
+          "type": "string",
+          "const": "x4"
+        }
       ]
     },
     "PageScene": {
@@ -2965,7 +3814,7 @@
           "minimum": 0
         },
         "bounds_pt": {
-          "description": "`[min_x, min_y, max_x, max_y]` in page points from the trim box's\ntop-left corner, y down, of every drawn path's control points\nthrough its node's transform (exact for straight segments, the\ncontrol hull for curves; stroke widths left out). `None` when\nnothing is drawn.",
+          "description": "`[min_x, min_y, max_x, max_y]` in page points from the trim box's\ntop-left corner, y down, of every drawn path's control points\nthrough its node's transform (exact for straight segments, the\ncontrol hull for curves; stroke widths left out), grown by the reach\nof a node's drop shadows and blurs (#885). `None` when\nnothing is drawn.",
           "type": [
             "array",
             "null"
@@ -3169,6 +4018,31 @@
         },
         "layout": {
           "$ref": "#/$defs/TextLayout"
+        },
+        "paragraph_style": {
+          "description": "The paragraph style the text is set in, by id and name (#867).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "overrides": {
+          "description": "The properties the text keeps whatever its paragraph style says\n(#867).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextProp"
+          }
+        },
+        "runs": {
+          "description": "Its style runs, each with the text it covers (#867).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextRunRecord"
+          }
         }
       },
       "required": [
@@ -3177,7 +4051,9 @@
         "index",
         "node",
         "bounds_pt",
-        "layout"
+        "layout",
+        "overrides",
+        "runs"
       ]
     },
     "TextLayout": {
@@ -3315,6 +4191,75 @@
       "required": [
         "text",
         "baseline_y_pt"
+      ]
+    },
+    "TextStyleLink": {
+      "description": "A text style a text record names: its id and name.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/TextStyleId"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "TextRunRecord": {
+      "description": "One style run as `art.text.get` reports it: the run and the text it\ncovers.",
+      "type": "object",
+      "properties": {
+        "range": {
+          "description": "`[start, end)` in bytes of the content's UTF-8, on grapheme cluster\nboundaries.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "char_style": {
+          "description": "The character style the run is set in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "props": {
+          "description": "The run's effective character values where they differ from the\nparagraph's: its style's, then its overrides.",
+          "$ref": "#/$defs/CharProps"
+        },
+        "overrides": {
+          "description": "The properties set locally on purpose, kept when its style changes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextProp"
+          }
+        },
+        "text": {
+          "type": "string"
+        },
+        "char_style_name": {
+          "description": "The character style's name, when the run has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "range",
+        "text"
       ]
     },
     "FrameSpec": {
@@ -4126,6 +5071,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "pdfx": {
+          "description": "A PDF/X export only (#899): the standard and output intent it was\nwritten to.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PdfxReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -4812,7 +5768,7 @@
           "$ref": "#/$defs/ColorLocation"
         },
         "what": {
-          "description": "`swatch`, `fill` or `stroke`.",
+          "description": "`swatch`, `fill`, `stroke` or `drop_shadow` (#885).",
           "type": "string"
         },
         "name": {
@@ -4837,7 +5793,7 @@
       ]
     },
     "ColorLocation": {
-      "description": "Where a colour value of the document is: a swatch's value, or the paint\nof one appearance slot (a fill or a stroke, #866) of an artwork node,\ninside a group or not (#855).",
+      "description": "Where a colour value of the document is: a swatch's value, the paint\nof one appearance slot (a fill or a stroke, #866) of an artwork node,\ninside a group or not (#855), or the colour of one of a node's effects\n(a drop shadow's, #885).",
       "oneOf": [
         {
           "type": "object",
@@ -4876,6 +5832,69 @@
             "art",
             "slot"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "art": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "effect": {
+              "$ref": "#/$defs/EffectId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "effect"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "art",
+            "effect"
+          ]
+        },
+        {
+          "description": "A text style's fill (#867).",
+          "type": "object",
+          "properties": {
+            "style": {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "text_style"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "style"
+          ]
+        },
+        {
+          "description": "The fill of style run `run` (its index) of a text (#867).",
+          "type": "object",
+          "properties": {
+            "art": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "run": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "text_run"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "art",
+            "run"
+          ]
         }
       ]
     },
@@ -4887,7 +5906,7 @@
           "$ref": "#/$defs/ColorLocation"
         },
         "what": {
-          "description": "`swatch`, `fill` or `stroke`.",
+          "description": "`swatch`, `fill`, `stroke` or `drop_shadow` (#885).",
           "type": "string"
         },
         "name": {
@@ -5984,6 +7003,935 @@
         }
       ]
     },
+    "EffectRecord": {
+      "description": "A node's effects as `art.effect.get` reports them: whose they are and\nthe effects, in the order they apply, with how far they reach past the\nnode's drawing.",
+      "type": "object",
+      "properties": {
+        "art_id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          }
+        },
+        "outset_pt": {
+          "description": "`[left, top, right, bottom]` in points: how far the enabled effects\ndraw past the node's drawing (about 3σ of each blur plus a shadow's\noffset).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "art_id",
+        "name",
+        "effects",
+        "outset_pt"
+      ]
+    },
+    "EffectSpec": {
+      "description": "A new effect: its kind, a drop shadow's offset, blur, colour and\nopacity or a blur's radius, and optionally whether it is enabled and\nits position among the effects. A field of the other kind is refused.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/EffectKindName"
+        },
+        "dx_pt": {
+          "description": "A drop shadow's offset to the right, in points; 2 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "dy_pt": {
+          "description": "A drop shadow's offset down, in points; 2 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "blur_pt": {
+          "description": "A drop shadow's softness in points (σ = blur_pt / 2); 4 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "color": {
+          "description": "A drop shadow's colour (a hex, or a CMYK or spot object); black\nwhen absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "opacity": {
+          "description": "A drop shadow's opacity, 0 to 1; 0.5 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "radius_pt": {
+          "description": "A blur's radius in points (σ = radius_pt / 2); 4 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "enabled": {
+          "description": "True when absent.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the effects, in the order they apply,\nclamped to the end; last when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "EffectKindName": {
+      "description": "What a new effect does.",
+      "type": "string",
+      "enum": [
+        "drop_shadow",
+        "blur"
+      ]
+    },
+    "EffectPatch": {
+      "description": "A change to one effect; absent fields are left as they are. A field of\nthe other kind is refused.",
+      "type": "object",
+      "properties": {
+        "dx_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "dy_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "blur_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "radius_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "FrameGrids": {
+      "description": "A map frame's grids, as `page.frame_grid.list` reports them.",
+      "type": "object",
+      "properties": {
+        "art_id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "name": {
+          "description": "The frame's name.",
+          "type": "string"
+        },
+        "crs": {
+          "description": "The frame CRS the grids are drawn in, as an authority string.",
+          "type": "string"
+        },
+        "grids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FrameGridRow"
+          }
+        }
+      },
+      "required": [
+        "art_id",
+        "name",
+        "crs",
+        "grids"
+      ]
+    },
+    "FrameGridRow": {
+      "description": "One of a map frame's grids, as `page.frame_grid.list` reports it.",
+      "type": "object",
+      "properties": {
+        "index": {
+          "description": "Its index in the frame's grids, bottom first.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/GridKind"
+        },
+        "interval": {
+          "$ref": "#/$defs/GridInterval"
+        },
+        "style": {
+          "$ref": "#/$defs/Appearance"
+        },
+        "resolved_interval": {
+          "description": "The interval drawn (an automatic one resolved), in `unit`s; absent\nwhen the grid draws nothing (`warnings` says why).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "unit": {
+          "description": "`degree` for a graticule; `metre`, or the size of the grid CRS's\nunit in metres (`0.3048 m`), for a projected grid.",
+          "type": "string"
+        },
+        "line_count": {
+          "description": "How many of its lines cross the frame's box.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "untransformable": {
+          "description": "The portions of its lines that do not project into the frame CRS,\nwhich are not drawn.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Untransformable"
+          }
+        },
+        "warnings": {
+          "description": "Why it draws nothing, as the page's warnings say it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "index",
+        "kind",
+        "interval",
+        "style",
+        "unit",
+        "line_count",
+        "untransformable"
+      ]
+    },
+    "Untransformable": {
+      "description": "A portion of a grid line that does not transform into the frame CRS:\nline `value` of `axis`, from `from` to `to` along it, in the grid's\nunits (degrees for a graticule).",
+      "type": "object",
+      "properties": {
+        "grid": {
+          "description": "The grid's index in the frame's grids.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "axis": {
+          "$ref": "#/$defs/GridAxis"
+        },
+        "value": {
+          "type": "number",
+          "format": "double"
+        },
+        "from": {
+          "type": "number",
+          "format": "double"
+        },
+        "to": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "grid",
+        "axis",
+        "value",
+        "from",
+        "to"
+      ]
+    },
+    "GridAxis": {
+      "description": "Which family a grid line belongs to.",
+      "oneOf": [
+        {
+          "description": "Constant longitude; its `from` and `to` are latitudes.",
+          "type": "string",
+          "const": "meridian"
+        },
+        {
+          "description": "Constant latitude; its `from` and `to` are longitudes.",
+          "type": "string",
+          "const": "parallel"
+        },
+        {
+          "description": "Constant x of a projected grid; its `from` and `to` are y values.",
+          "type": "string",
+          "const": "easting"
+        },
+        {
+          "description": "Constant y of a projected grid; its `from` and `to` are x values.",
+          "type": "string",
+          "const": "northing"
+        }
+      ]
+    },
+    "TextStyle": {
+      "description": "A named paragraph or character style of the document. Every property is\noptional; one that is absent is the `based_on` style's (see the module\ndocumentation).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/TextStyleId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TextStyleKind"
+        },
+        "based_on": {
+          "description": "The style this one takes its unset properties from: one of the same\nkind.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "font": {
+          "description": "The font family, as the system names it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "description": "CSS weight, 1–1000.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "leading_pt": {
+          "description": "The distance from one baseline to the next, in points (paragraph).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "align": {
+          "description": "Paragraph.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "space_before_pt": {
+          "description": "Extra space above and below each paragraph, in points (paragraph).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "indent_pt": {
+          "description": "The left indent of every line of each paragraph, in points\n(paragraph).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "description": "The glyphs' colour. A swatch given when the style is made or edited\nis copied in by value.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ]
+    },
+    "TextStyleKind": {
+      "description": "Whether a style is applied to a whole text (paragraph) or to a range of\nit (character).",
+      "type": "string",
+      "enum": [
+        "paragraph",
+        "character"
+      ]
+    },
+    "TextStyleSpec": {
+      "description": "A new text style: its name and kind, the style it is based on (an id or\na name) and the properties it sets. A fill given as a swatch takes the\nswatch's value.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`paragraph` when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "based_on": {
+          "description": "The id or the name of a style of the same kind.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "font": {
+          "description": "The font family.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": null
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "fill": {
+          "description": "A colour, or a document swatch whose value is copied.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "leading_pt": {
+          "description": "Paragraph styles only: baseline to baseline, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "space_before_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "indent_pt": {
+          "description": "The left indent of every line, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "TextStyleUpdate": {
+      "description": "A change to a text style: absent fields are left as they are; a\nproperty given as `null` is no longer set by the style.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "based_on": {
+          "description": "The id or name of the style it is based on, or `null` for none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "font": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": null
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "leading_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "space_before_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "indent_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "TextStyleProps": {
+      "description": "The properties a style sets, a range takes or a whole text takes, as\ngiven (#867): absent ones are not given. A fill is a colour or a\ndocument swatch, whose value is copied.",
+      "type": "object",
+      "properties": {
+        "font": {
+          "description": "The font family.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "leading_pt": {
+          "description": "Paragraph: baseline to baseline, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "align": {
+          "description": "Paragraph.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "space_before_pt": {
+          "description": "Paragraph: extra space above and below each paragraph, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "indent_pt": {
+          "description": "Paragraph: the left indent of every line, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TextStyleRecord": {
+      "description": "A style as `art.text_style.list` reports it: the style, its values with\nits chain's (`resolved`), and how many texts and style runs use it\ndirectly.",
+      "type": "object",
+      "properties": {
+        "style": {
+          "$ref": "#/$defs/TextStyle"
+        },
+        "resolved": {
+          "description": "What the style sets with the styles it is based on.",
+          "$ref": "#/$defs/ResolvedStyle"
+        },
+        "text_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "run_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "style",
+        "resolved",
+        "text_count",
+        "run_count"
+      ]
+    },
+    "ResolvedStyle": {
+      "description": "A style's values with its chain's: absent ones are set by no style in\nit.",
+      "type": "object",
+      "properties": {
+        "font": {
+          "description": "The font family.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "leading_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "space_before_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "indent_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      }
+    },
     "NorthArrowSpec": {
       "description": "A new north arrow: the map frame it points for and where its box's\ntop-left corner goes on the page, and optionally its name, mode,\nreference, style, size, label font, ink and position among the page's\nitems.",
       "type": "object",
@@ -6320,6 +8268,495 @@
         "node",
         "bounds_pt",
         "frame_id"
+      ]
+    },
+    "LegendSpec": {
+      "description": "A new legend: the map frame it lists and where its top-left corner goes\non the page, and optionally its name, entries policy, columns, maximum\ncolumn height, heading, font, alignment, tracking, ink and position\namong the page's items.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "\"Legend <n>\" when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "frame": {
+          "description": "The id of the map frame it lists, on the same page.",
+          "type": "string"
+        },
+        "at_pt": {
+          "description": "`[x, y]` of the legend's top-left corner from the trim box's\ntop-left, y down, in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "entries_policy": {
+          "description": "`all_rules` (when absent) or `visible_in_frame`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegendPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "columns": {
+          "description": "1 to 6; 1 when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
+        },
+        "max_height_pt": {
+          "description": "The tallest a column may be, heading included, in points; no limit\nwhen absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "heading": {
+          "description": "The heading, lines separated by `\\n`; none when absent or blank.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "font": {
+          "description": "The labels' font; Helvetica 8 pt when absent. The heading is set\nin it at 1.2 × and bold.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "align": {
+          "description": "Where the heading sits over the entries; `left` when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "description": "Extra advance after each character, in points; 0 when absent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "fill": {
+          "description": "The ink of the labels and heading; black when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "index": {
+          "description": "Zero-based position among the page's items (bottom first); on top\nwhen absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "frame",
+        "at_pt"
+      ]
+    },
+    "LegendPatch": {
+      "description": "A change to a legend; absent fields are unchanged. Its position, name\nand ink are `art.node.set`'s.",
+      "type": "object",
+      "properties": {
+        "frame": {
+          "description": "Another map frame on the legend's page to list.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "entries_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegendPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "columns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
+        },
+        "max_height_pt": {
+          "description": "The tallest a column may be, in points, or `null` for no limit.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "heading": {
+          "description": "The heading, or `null` (or a blank string) for none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "font": {
+          "description": "The fields given replace the font's own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPatch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "LegendRecord": {
+      "description": "A legend as `page.legend.get` reports it: its record and its entries as\nlaid out from its frame now. Without its frame the layout's fields are\nabsent and `warning` says why.",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "page_index": {
+          "description": "Zero-based position of its page among the pages.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "Zero-based position among its siblings, bottom first: the page's\nitems, or the children of the group it is in (`parent_id`, #855).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "node": {
+          "$ref": "#/$defs/ArtNode"
+        },
+        "bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the node's geometry on the page,\nthrough its transform, in points: exact (a path's curve extremes,\nnot its control points), without the stroke's width (#842). A\ntext's is the box the label shaper sets its glyphs in (its layout's\n`page_bounds_pt`, #845), its anchor when nothing is drawn. A group's\nis the union of its children's (#855); a node inside a group is\nmeasured through the group's transform, on the page.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "parent_id": {
+          "description": "The group the node is in; `null` at the page's top level (#855).\n`art.tree.list` lists a group's children after it, depth first.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "frame_id": {
+          "description": "The map frame it lists.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "entries": {
+          "description": "The entries drawn, column by column.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LegendEntry"
+          }
+        },
+        "entry_count": {
+          "description": "How many entries the policy lists, drawn or not.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "overflow": {
+          "description": "The entries that do not fit, in order: not drawn, and named in a page\nwarning.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LegendEntryId"
+          }
+        },
+        "columns_used": {
+          "description": "Columns drawn, and rows in the fullest.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "rows_per_column": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "local_bounds_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of what is laid out, in the legend's\nown space: what records, hit tests and selection use.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "diagnostics": {
+          "description": "What is drawn differently from what was asked (a colour given by\nSQL, a rule with nothing to sample, entries that do not fit), one\nline each, also a page warning when it is drawn.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warning": {
+          "description": "Why there is no layout; the legend is not drawn.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "page_id",
+        "page_index",
+        "index",
+        "node",
+        "bounds_pt",
+        "frame_id"
+      ]
+    },
+    "LegendEntry": {
+      "description": "One entry a legend draws, and where.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/LegendEntryId"
+        },
+        "layer_name": {
+          "description": "The layer's name.",
+          "type": "string"
+        },
+        "label": {
+          "description": "What the entry reads: the rule's name, or the layer's.",
+          "type": "string"
+        },
+        "sample_kind": {
+          "$ref": "#/$defs/SampleKind"
+        },
+        "column": {
+          "description": "Zero-based column and row.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "row": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "sample_box_pt": {
+          "description": "`[min_x, min_y, max_x, max_y]` of the sample box in the legend's own\nspace, points, y down.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "id",
+        "layer_name",
+        "label",
+        "sample_kind",
+        "column",
+        "row",
+        "sample_box_pt"
+      ]
+    },
+    "LegendEntryId": {
+      "description": "One legend entry's stable identity: the layer, the rule's index in the\nlayer's style and the rule's name (a raster ramp's is index 0 and the\nlayer's name). What manual overrides (#886) key on.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "rule_index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "rule_name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "rule_index",
+        "rule_name"
+      ]
+    },
+    "SampleKind": {
+      "description": "What an entry's sample shows.",
+      "oneOf": [
+        {
+          "description": "A patch: the symbol has a fill, hatch or pattern.",
+          "type": "string",
+          "const": "fill"
+        },
+        {
+          "description": "A line: the symbol strokes and has no fill.",
+          "type": "string",
+          "const": "line"
+        },
+        {
+          "description": "A point: the symbol only has markers.",
+          "type": "string",
+          "const": "marker"
+        },
+        {
+          "description": "A continuous colour ramp, drawn as a bar.",
+          "type": "string",
+          "const": "ramp"
+        }
+      ]
+    },
+    "LengthOrNone": {
+      "description": "A length in points, or null for none.",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "HeadingOrNone": {
+      "description": "A heading, lines separated by \\n, or null (or a blank string) for none.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ArtPathPreview": {
+      "description": "A computed path edit not yet committed, as `art.offset.preview` and\n`art.outline_stroke.preview` return it.",
+      "type": "object",
+      "properties": {
+        "preview_id": {
+          "description": "Names the preview to apply or cancel.",
+          "type": "string"
+        },
+        "operation": {
+          "$ref": "#/$defs/PathEditKind"
+        },
+        "art_id": {
+          "description": "The node it edits.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "revision": {
+          "description": "The document revision it was computed on: applying it is refused as\n`stale_revision` once the document has moved.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "nodes": {
+          "description": "The nodes that would take the node's place, bottom first: one path\nwith the node's id for an offset; for an outline stroke the\noutline, under which the node without that stroke stays when it has\nother enabled slots.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtNode"
+          }
+        },
+        "error_pt": {
+          "description": "The largest measured distance of the result from the exact one, in\npoints (at most 0.05).",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "preview_id",
+        "operation",
+        "art_id",
+        "revision",
+        "nodes",
+        "error_pt"
+      ]
+    },
+    "PathEditKind": {
+      "description": "Which path edit a preview holds.",
+      "type": "string",
+      "enum": [
+        "offset",
+        "outline_stroke"
       ]
     }
   }

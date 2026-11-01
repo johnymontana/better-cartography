@@ -67,9 +67,10 @@ pub(crate) enum ArtAction {
     /// for a placed image (#874) and
     /// `children <n> bounds <x0>,<y0>–<x1>,<y1> mm[ clip <id>]`
     /// for a group (#855; `clip` names the child a clipping group is
-    /// clipped by and the bounds are the clip's, #879), whose children
-    /// follow it, each line ending `in <group id>` and numbered among the
-    /// group's children, and
+    /// clipped by and the bounds are the clip's, #879; `mask <id>
+    /// luminance|alpha[ inverted][ unclipped]` names a masked group's mask,
+    /// #882), whose children follow it, each line ending `in <group id>`
+    /// and numbered among the group's children, and
     /// `frame <id> <units> <n> segments <style> length ≤<l> mm font “<family>” <size> pt[ no note]`
     /// for a scale bar (#853) and
     /// `frame <id> <mode> north at centre|<x>,<y> <crs> <style> size <s> mm font “<family>” <size> pt`
@@ -84,7 +85,9 @@ pub(crate) enum ArtAction {
         json: bool,
     },
     /// One artwork node: its `art list` line and, for a path, a second line
-    /// `svg-d <path data>` (absolute, in the path's own space, points); for
+    /// `svg-d <path data>` (absolute, in the path's own space, points) and
+    /// one line per node on the page (#861),
+    /// `node <id> subpath <n> <mode> at <x>,<y> mm in <x>,<y> mm|none out <x>,<y> mm|none`; for
     /// text, a line `set in “<family>”` (with `instead of “<requested>” (not
     /// installed)` when the font was substituted), a line
     /// `bounds <x0>,<y0>–<x1>,<y1> mm` (the glyphs' box on the page, as the
@@ -95,11 +98,15 @@ pub(crate) enum ArtAction {
     /// `ppi <x>×<y> sha256 <hex> source “<file>”[ profile “<name>”][ missing]`
     /// (#874); for a scale bar, what it measures on its frame now (#853):
     /// `scale bar 0–<n> <unit> at <l> mm, projected k=<k>|geodesic, <note>`
-    /// or `scale bar not drawn: <why>`; for a north arrow, where it points
-    /// and the convergence at its reference (#865): `north arrow <mode> north
-    /// at <drawn>°, convergence <γ>° at <lon>° E <lat>° N (<x>, <y> in
-    /// <crs>), grid north <g>°, true north <t>°` or `north arrow not drawn:
-    /// <why>`.
+    /// or `scale bar not drawn: <why>`; for a legend, its entries (#856):
+    /// `legend <n> of <m> entries in <c> column(s)[, <k> do not fit]`, one
+    /// `entry <column>,<row> <fill|line|marker|ramp> “<label>” layer
+    /// “<layer>” rule <index>` line each, one `over …` line per entry that
+    /// does not fit and one `note …` line per diagnostic; for a north arrow,
+    /// where it points and the convergence at its reference (#865): `north
+    /// arrow <mode> north at <drawn>°, convergence <γ>° at <lon>° E <lat>° N
+    /// (<x>, <y> in <crs>), grid north <g>°, true north <t>°` or `north arrow
+    /// not drawn: <why>`.
     /// With --layout, a text's layout instead (#851):
     /// `layout <frame> lines <drawn>/<total> glyphs <drawn>/<total>[ overset]`
     /// and one `line <n> “<text>”` per line drawn.
@@ -118,8 +125,9 @@ pub(crate) enum ArtAction {
         /// `units_per_point`, `scale_policy`, `center`, `scale_denominator`
         /// and `fit_extent`), an image's `ImageRecord` (its `ArtRecord` with
         /// `image`: `asset`, `sha256`, `px`, `crop_px`, `size_pt`,
-        /// `effective_ppi`, …), a scale bar's `ScaleBarRecord` (#853), a north
-        /// arrow's `NorthArrowRecord` (#865), another kind's `ArtRecord`.
+        /// `effective_ppi`, …), a scale bar's `ScaleBarRecord` (#853), a
+        /// legend's `LegendRecord` (#856), a north arrow's `NorthArrowRecord`
+        /// (#865), another kind's `ArtRecord`.
         #[arg(long)]
         json: bool,
     },
@@ -133,9 +141,11 @@ pub(crate) enum ArtAction {
     /// change a map frame's view in one more, and --frame, --units,
     /// --segments, --length, --style, --note/--no-note and, for a scale
     /// bar, the font options change a scale bar in one more (#853), and
-    /// --mode, --reference, --arrow-style, --arrow-size and, for a north
-    /// arrow, --frame and the font options change a north arrow in one more
-    /// (#865); --lock runs last.
+    /// --policy, --columns, --max-height, --heading and, for a legend,
+    /// --frame, the font options, --align and --tracking change a legend in
+    /// one more (#856), and --mode, --reference, --arrow-style, --arrow-size
+    /// and, for a north arrow, --frame and the font options change a north
+    /// arrow in one more (#865); --lock runs last.
     #[command(group(ArgGroup::new("visibility").args(["show", "hide"])))]
     #[command(group(ArgGroup::new("locking").args(["lock", "unlock"])))]
     Set {
@@ -199,6 +209,8 @@ pub(crate) enum ArtAction {
         #[command(flatten)]
         bar: Box<crate::page_scale_bar::SetScaleBar>,
         #[command(flatten)]
+        legend: Box<crate::page_legend::SetLegend>,
+        #[command(flatten)]
         arrow: Box<crate::page_north_arrow::SetNorthArrow>,
         #[arg(long)]
         show: bool,
@@ -255,6 +267,17 @@ pub(crate) enum ArtAction {
         #[command(subcommand)]
         action: crate::art_clip::ClipAction,
     },
+    /// A node's drop shadows and blurs (#885).
+    Effect {
+        #[command(subcommand)]
+        action: crate::art_effect::EffectAction,
+    },
+    /// Mask a group by one of its children's luminance or alpha, change the
+    /// mask, or release it (#882).
+    Mask {
+        #[command(subcommand)]
+        action: crate::art_mask::MaskAction,
+    },
     /// Outline texts (#862), as one undo step: each becomes one compound
     /// path of its glyphs directly above it, with its position and fill,
     /// and the text is hidden and kept. Prints
@@ -270,6 +293,22 @@ pub(crate) enum ArtAction {
     /// `boolean` and `compound make|release` (#873).
     #[command(flatten)]
     Boolean(crate::art_boolean::BooleanAction),
+    /// Paragraph and character styles and the text that uses them (#867).
+    #[command(subcommand)]
+    TextStyle(crate::art_text_style::TextStyleAction),
+    /// Import an SVG file's paths and groups onto a page as one group, one
+    /// undo step, and print what was imported, simplified or left out and
+    /// the external references (never read) (#907).
+    ImportSvg(crate::art_svg::ImportSvg),
+    /// List a map frame's graticules and projected grids, or set one or
+    /// clear them, as one undo step (#872).
+    Grid(crate::art_frame_grid::GridFrame),
+    /// `node move|mode|insert|delete` and `path split|join|close|open|reverse` (#861).
+    #[command(flatten)]
+    PathEdit(crate::art_path_edit::PathEditAction),
+    /// `offset` and `outline-stroke` (#889).
+    #[command(flatten)]
+    Offset(crate::art_offset::OffsetAction),
 }
 
 #[derive(Subcommand, Debug)]
@@ -399,6 +438,10 @@ pub(crate) enum ArtAddKind {
     /// A scale bar measuring a map frame on the same page (#853), and print
     /// its `art list` line and what it measures (`art get`'s second line).
     ScaleBar(crate::page_scale_bar::AddScaleBar),
+    /// A legend listing the style rules of a map frame on the same page,
+    /// each with a sample of its symbol (#856), and print its `art list`
+    /// line and its entries (`art get`'s lines).
+    Legend(crate::page_legend::AddLegend),
     /// A north arrow pointing to true or grid north of a map frame on the
     /// same page (#865), and print its `art list` line and what it measures
     /// (`art get`'s second line).
@@ -494,9 +537,14 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
             g
         }
         ArtKind::Frame { w, h, view, clip } => crate::art_frame::geometry(*w, *h, view, *clip),
-        ArtKind::Group { children, clip } => {
+        ArtKind::Group {
+            children,
+            clip,
+            mask,
+        } => {
             crate::art_group::geometry(children.len(), &r.bounds_pt)
                 + &crate::art_clip::geometry(*clip)
+                + &crate::art_mask::geometry(mask.as_ref())
         }
         ArtKind::Attribution { .. } => crate::page_attribution::geometry(&node.kind),
         ArtKind::Image {
@@ -508,6 +556,7 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
             ..
         } => crate::art_image::geometry(*w, *h, asset, *px, *crop_px),
         ArtKind::ScaleBar { .. } => crate::page_scale_bar::geometry(&node.kind),
+        ArtKind::Legend { .. } => crate::page_legend::geometry(&node.kind),
         ArtKind::NorthArrow { .. } => crate::page_north_arrow::geometry(&node.kind),
     };
     let fill = node
@@ -596,12 +645,19 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             }
         }
         ArtAction::Clip { action } => return crate::art_clip::run(action, events),
+        ArtAction::Effect { action } => return crate::art_effect::run(action, events),
+        ArtAction::Mask { action } => return crate::art_mask::run(action, events),
         ArtAction::Outline {
             package,
             art_ids,
             json,
         } => return crate::fonts::outline(package, art_ids, json, events),
         ArtAction::Boolean(action) => return crate::art_boolean::run(action, events),
+        ArtAction::TextStyle(action) => return crate::art_text_style::run(action, events),
+        ArtAction::ImportSvg(a) => return crate::art_svg::run(a, events),
+        ArtAction::Grid(o) => return crate::art_frame_grid::run(o, events),
+        ArtAction::PathEdit(action) => return crate::art_path_edit::run(action, events),
+        ArtAction::Offset(action) => return crate::art_offset::run(action, events),
         ArtAction::Add {
             package,
             kind:
@@ -784,6 +840,24 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 println!("{}", crate::page_scale_bar::measure_line(&added));
             }
         }
+        ArtAction::Add {
+            package,
+            kind: ArtAddKind::Legend(add),
+        } => {
+            let json = add.json;
+            let mut s = open_cli_session(&package)?;
+            let page = resolve_page(&s, &add.page)?;
+            let added = crate::page_legend::add(&mut s, &page, add)?;
+            save_cli_session(&mut s, &package, events)?;
+            if json {
+                println!("{}", serde_json::to_string(&added)?);
+            } else {
+                println!("added {}", art_line(&added.record));
+                for line in crate::page_legend::entry_lines(&added) {
+                    println!("{line}");
+                }
+            }
+        }
         ArtAction::Crop {
             package,
             art_id,
@@ -873,6 +947,18 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 }
                 return Ok(());
             }
+            if let ArtKind::Legend { .. } = r.node.kind {
+                let legend = s.legend_get(&art_id).context("reading the legend")?;
+                if json {
+                    println!("{}", serde_json::to_string(&legend)?);
+                } else {
+                    println!("{}", art_line(&r));
+                    for line in crate::page_legend::entry_lines(&legend) {
+                        println!("{line}");
+                    }
+                }
+                return Ok(());
+            }
             if let ArtKind::NorthArrow { .. } = r.node.kind {
                 let arrow = s
                     .north_arrow_get(&art_id)
@@ -893,6 +979,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::Image { .. }
                 | ArtKind::Group { .. }
                 | ArtKind::ScaleBar { .. }
+                | ArtKind::Legend { .. }
                 | ArtKind::NorthArrow { .. }
                 | ArtKind::Attribution { .. } => None,
             };
@@ -904,6 +991,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::Image { .. }
                 | ArtKind::Group { .. }
                 | ArtKind::ScaleBar { .. }
+                | ArtKind::Legend { .. }
                 | ArtKind::NorthArrow { .. }
                 | ArtKind::Attribution { .. } => None,
             };
@@ -915,6 +1003,9 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                     println!("{}", art_line(&r));
                     if let Some(path) = path {
                         println!("svg-d {}", path.svg_d);
+                        for line in crate::art_path_edit::node_lines(&path) {
+                            println!("{line}");
+                        }
                     }
                     if let Some(text) = text {
                         for line in text_lines(&text.layout) {
@@ -963,6 +1054,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             frame,
             text_frame,
             mut bar,
+            legend,
             arrow,
             show,
             hide,
@@ -970,10 +1062,12 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             unlock,
         } => {
             let mut s = open_cli_session(&package)?;
-            // A scale bar's (#853) or a north arrow's (#865) label font is
-            // its own step below, and so is a north arrow's --frame.
+            // A scale bar's label font is its own step below (#853), a
+            // legend's font, alignment, tracking and frame too (#856), and a
+            // north arrow's label font and --frame (#865).
             let kind = record(&s, &art_id)?.node.kind;
             let is_bar = matches!(kind, ArtKind::ScaleBar { .. });
+            let is_legend = matches!(kind, ArtKind::Legend { .. });
             let is_arrow = matches!(kind, ArtKind::NorthArrow { .. });
             let font_patch = Some(FontPatch {
                 family: font,
@@ -982,17 +1076,33 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 italic: (italic || upright).then_some(italic),
             })
             .filter(|f| !f.is_empty());
-            let (text_font, bar_font, arrow_font) = if is_bar {
+            let (text_font, bar_font, furniture_font) = if is_bar {
                 (None, font_patch, None)
-            } else if is_arrow {
+            } else if is_legend || is_arrow {
                 (None, None, font_patch)
             } else {
                 (font_patch, None, None)
+            };
+            let (legend_font, arrow_font) = if is_legend {
+                (furniture_font, None)
+            } else {
+                (None, furniture_font)
             };
             let arrow_frame = if is_arrow {
                 bar.linked_frame.take()
             } else {
                 None
+            };
+            let (align, tracking, legend_shared) = if is_legend {
+                let shared = crate::page_legend::LegendShared {
+                    frame: bar.linked_frame.take(),
+                    font: legend_font,
+                    align,
+                    tracking_pt: tracking,
+                };
+                (None, None, Some(shared))
+            } else {
+                (align, tracking, None)
             };
             let mut changes = Vec::new();
             if unlock && s.set_art_locked(&art_id, false).context("unlocking")? {
@@ -1057,6 +1167,11 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             }
             if crate::page_scale_bar::set(&mut s, &art_id, &bar, bar_font)? {
                 changes.push("scale bar changed");
+            }
+            // Another kind refuses a legend's own options in set_legend.
+            if crate::page_legend::set(&mut s, &art_id, &legend, legend_shared.unwrap_or_default())?
+            {
+                changes.push("legend changed");
             }
             if crate::page_north_arrow::set(&mut s, &art_id, &arrow, arrow_frame, arrow_font)? {
                 changes.push("north arrow changed");

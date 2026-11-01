@@ -41,16 +41,28 @@ mod art;
 mod art_appearance;
 // Compound paths and path booleans (#873).
 mod art_boolean;
+// Offset path and outline stroke (#889).
+mod art_offset;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Drop shadows and blurs of page artwork (#885).
+mod art_effect;
+// Opacity and luminance masks of page artwork (#882).
 mod art_frame;
+mod art_mask;
 // Groups of page artwork (#855).
 mod art_frame_override;
 mod art_group;
 mod art_image;
 mod art_path;
+// Node editing of page paths (#861).
+mod art_path_edit;
 mod art_select;
+// Editable SVG import with a compatibility report (#907).
+mod art_svg;
 mod art_text;
+// Paragraph and character styles (#867).
+mod art_text_style;
 mod asset;
 mod catalog;
 mod catalog_compare;
@@ -68,6 +80,7 @@ mod export;
 #[cfg(test)]
 pub(crate) mod fake;
 mod feature_override;
+mod feature_override_conflict;
 mod fonts;
 mod host;
 mod label;
@@ -80,6 +93,9 @@ mod page;
 mod page_attribution;
 mod page_export;
 mod page_furniture;
+// Graticules and projected grids of a map frame (#872).
+mod page_frame_grid;
+mod page_legend;
 mod proposal;
 mod recipe;
 mod refresh;
@@ -585,18 +601,27 @@ pub fn manifest() -> &'static [Capability] {
             page_export::ROWS,
             art_select::ROWS,
             art_text::ROWS,
+            art_text_style::ROWS,
             color::ROWS,
             art_appearance::ROWS,
             art_group::ROWS,
             art_frame_override::ROWS,
             art_clip::ROWS,
             feature_override::ROWS,
+            feature_override_conflict::ROWS,
             fonts::ROWS,
             page_attribution::ROWS,
             art_image::ROWS,
             page_furniture::ROWS,
+            art_effect::ROWS,
+            art_mask::ROWS,
+            page_legend::ROWS,
             page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
+            art_svg::ROWS,
+            page_frame_grid::ROWS,
+            art_path_edit::ROWS,
+            art_offset::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));
@@ -1002,7 +1027,7 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 13] {
+pub fn files() -> [(&'static str, String); 14] {
     [
         ("capabilities.json", to_file_contents()),
         (
@@ -1042,6 +1067,11 @@ pub fn files() -> [(&'static str, String); 13] {
         (
             "art-select.schema.json",
             crate::art_select::schema_file_contents(),
+        ),
+        // SVG import's spec, report and result (#907).
+        (
+            "art-svg.schema.json",
+            crate::svg_import::schema_file_contents(),
         ),
     ]
 }

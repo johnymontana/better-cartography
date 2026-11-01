@@ -158,6 +158,7 @@ mod tests {
             ArtKind::Group {
                 children: vec![a, b],
                 clip: None,
+                mask: None,
             },
         );
         group.transform = [1.0, 0.0, 0.0, 1.0, 50.0, 60.0];
@@ -229,6 +230,13 @@ mod tests {
                 tracking_pt: 0.0,
                 anchor: [0.0, 0.0],
                 frame: Default::default(),
+                paragraph_style: None,
+                overrides: Vec::new(),
+                runs: Vec::new(),
+                leading_pt: None,
+                space_before_pt: 0.0,
+                space_after_pt: 0.0,
+                indent_pt: 0.0,
             },
         );
         text.transform = IDENTITY;

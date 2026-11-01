@@ -1643,6 +1643,8 @@ pub struct Session {
     changesets: changeset::ChangeSetLedger,
     proposals: proposal::ProposalLedger,
     label_visual: label_visual::LabelVisualLedger,
+    /// Offset and outline-stroke previews (#889): in memory only.
+    art_path_previews: art_offset::PathPreviews,
     #[cfg(test)]
     terrain_inspection_test_control: Option<carto_terrain::TerrainReadControl>,
     #[cfg(test)]
@@ -1730,6 +1732,7 @@ impl Session {
             changesets: changeset::ChangeSetLedger::default(),
             proposals: proposal::ProposalLedger::default(),
             label_visual: Default::default(),
+            art_path_previews: Default::default(),
             #[cfg(test)]
             terrain_inspection_test_control: None,
             #[cfg(test)]
@@ -2091,6 +2094,7 @@ impl Session {
             std::mem::replace(&mut self.approvals, approvals),
             std::mem::take(&mut self.proposals),
             std::mem::take(&mut self.label_visual),
+            std::mem::take(&mut self.art_path_previews),
             changesets.map(|ledger| std::mem::replace(&mut self.changesets, ledger)),
         );
         epoch.mark_invalidated();
@@ -11852,6 +11856,7 @@ pub use acquisition::{
     RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
     RefreshSchema, RefreshSnapshot,
 };
+pub use acquisition::{RefreshFeatureOverride, RefreshFeatureOverrides};
 
 // #318: replace or relink a terrain layer's DEM, list the conflicts, and
 // prepare remote terrain offline.
@@ -11887,12 +11892,21 @@ pub use art::{
 pub use art::{
     DEFAULT_IMAGE_PPI, ImageDetails, ImagePatch, ImageRecord, ImageSpec, MAX_IMAGE_FILE_BYTES,
 };
+pub use art::{EffectKindName, EffectPatch, EffectRecord, EffectSpec};
 pub use art::{LayoutFrame, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 pub use art::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
+// Paragraph and character styles (#867).
+pub use art::{
+    ResolvedStyle, TextRunRecord, TextStyleLink, TextStyleProps, TextStyleRecord, TextStyleSpec,
+    TextStyleUpdate,
+};
 pub use carto_core::art::TextFrame;
 pub use carto_render::page::north_arrow::{NorthArrowLayout, NorthMeasure};
 pub use carto_render::page::scale_bar::{FrameMeasure, MeasureMethod, ScaleBarLayout};
+// Dynamic legends (#856).
+pub use art::{LegendPatch, LegendRecord, LegendSpec};
+pub use carto_render::page::legend::{LegendEntry, LegendLayout, SampleKind};
 mod page_export;
 pub use carto_core::command::{ArtPatch, FontPatch, PagePatch};
 pub use page_export::{
@@ -11903,11 +11917,16 @@ pub use page_export::{
 pub use page_export::{
     ExportedPage, PAGE_TERRAIN_DPI, PagesExport, PagesExportJob, PagesExportOptions,
 };
+// PDF/X-4 export options (#899).
+mod export_presets;
+pub use export_presets::{PdfxReport, PdfxRequest, PdfxStandard};
 // The Layout canvas draws a page's display list (#843).
 mod page_canvas;
 pub use page_canvas::{MAX_PAGE_CANVAS_ZOOM, PageScene};
 // Frame overrides and the locator frame (#859).
 pub use art::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
+// Graticules and projected grids of a map frame (#872).
+pub use art::{FrameGridRow, FrameGrids};
 // Hit-test, transform, align and order page artwork (#846).
 mod art_select;
 pub use art_select::{AlignEdge, AlignRequest, AlignTo, ArtHits, TransformOp, TransformRequest};
@@ -11919,6 +11938,13 @@ pub use feature_override::{
     FeatureOverrideEdit, FeatureOverrideEntry, FeatureOverrideField, FeatureOverrideFields,
     FeatureOverrideList, FeatureOverrideOrigin, FeatureOverridePatch, FeatureOverrideReport,
     FeatureOverrideValue,
+};
+// Feature overrides a refresh held back: list, keep, relink, reset (#883).
+mod feature_override_conflict;
+pub use carto_core::feature_override::{FeatureOverrideConflict, FeatureOverrideConflictReason};
+pub use feature_override_conflict::{
+    FeatureOverrideConflictEntry, FeatureOverrideConflictList, FeatureOverrideResolution,
+    FeatureOverrideResolveEdit,
 };
 // Tagged colour and document swatches (#854).
 mod color;
@@ -11939,9 +11965,25 @@ pub use fonts::{
 
 // Compound paths and path booleans (#873).
 mod art_boolean;
+// Node editing of page paths (#861).
+mod art_path_edit;
+pub use art::PageNode;
+// Offset path and outline stroke (#889).
+mod art_offset;
+pub use art_offset::{ArtPathPreview, MAX_PATH_PREVIEWS, PathEditDone, PathEditKind, PathEditWork};
 // The document's colour profiles: inspect, assign and convert with ICC (#860).
 mod color_profile;
 pub use color_profile::{
     ColorProfileInfo, ProfileChange, ProfileOperation, ProfileReport, ProfileRequest, ProfileSkip,
     ProfileState, ProfileStatus,
+};
+
+// Opacity and luminance masks of page artwork (#882).
+mod art_mask;
+
+// Editable SVG import: paths, groups and a compatibility report (#907).
+mod svg_import;
+pub use svg_import::{
+    MAX_SVG_BYTES, PreparedSvg, SvgExternalRef, SvgImportReport, SvgImportResult, SvgImportSpec,
+    SvgReportEntry, SvgStatus,
 };

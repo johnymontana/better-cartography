@@ -317,7 +317,11 @@ pub(crate) enum CatalogAction {
     /// line per schema change, `edits unknown: <reason>`, one `edited <key>`
     /// line per changed feature, one `reference <column> in <where>` line
     /// per style or label expression a dropped column breaks, the label
-    /// overrides kept and lost, and any `blocker <code>: <reason>`. Saves
+    /// overrides kept and lost, for a layer with feature overrides
+    /// `feature overrides kept <n>` and one `orphaned <scope> <key>` or
+    /// `ambiguous <scope> <key>` line per override the refresh holds back
+    /// (#883; `carto feature override conflicts|resolve` then lists and
+    /// resolves them), and any `blocker <code>: <reason>`. Saves
     /// nothing unless --apply, which applies it as one Undo step, prints
     /// `refreshed <layer_id> table <table>` and saves once; a preview that
     /// cannot be applied exits 1 with its blockers.
@@ -1914,6 +1918,17 @@ fn refresh_lines(p: &carto_session::RefreshPreview) -> Vec<String> {
         p.label_overrides.kept,
         p.label_overrides.lost.len()
     ));
+    // Feature overrides (#883), for a layer that has any.
+    let o = &p.overrides;
+    if !(o.kept.is_empty() && o.orphaned.is_empty() && o.ambiguous.is_empty()) {
+        out.push(format!("feature overrides kept {}", o.kept.len()));
+        for e in &o.orphaned {
+            out.push(format!("orphaned {} {}", e.scope, e.key));
+        }
+        for e in &o.ambiguous {
+            out.push(format!("ambiguous {} {}", e.scope, e.key));
+        }
+    }
     for b in &p.blockers {
         out.push(format!("blocker {}: {}", b.code, b.reason));
     }
@@ -2904,6 +2919,178 @@ mod tests {
         );
         let error = lines(action(&["refresh", p, "nope"]), open).unwrap_err();
         assert!(format!("{error:#}").contains("no layer nope"), "{error:#}");
+    }
+
+    /// #883: a refresh of a layer with feature overrides lists what it
+    /// keeps and holds back; the apply keeps the five matched overrides;
+    /// `feature override conflicts` lists the two held back and `resolve`
+    /// keeps, resets and refuses a relink onto a key with an override.
+    /// The revised release (C removed, F found twice) is v1 changed in the
+    /// test and served by the loopback fault server from an unpinned pack.
+    #[test]
+    fn catalog_cli_refresh_reports_feature_override_conflicts_and_resolves_them() {
+        use carto_catalog::{Catalog, FixtureProvider, ResolvedAsset};
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        let route = carto_session::FIXTURE_ASSET_PATH;
+        let v1 = carto_testkit::catalog::fixtures::read("vector/places-v1.geojson");
+        server.set_resource(
+            route,
+            Resource::new(v1.clone(), "\"v1\"", "application/geo+json"),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("o.bcarto");
+        let mut s = Session::new("Overrides");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(10.0, 50.0, 10.15, 50.08))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let base = server.base_url();
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+        let out = lines(
+            action(&["add", p, "fixture.places", "--fixture-base-url", &base]),
+            open,
+        )
+        .unwrap();
+        let layer = out
+            .last()
+            .unwrap()
+            .strip_prefix("added ")
+            .unwrap()
+            .to_string();
+        // Seven overrides: layer-wide on A, B, C, D and F, frame 1's on A
+        // and frame 2's on B.
+        let mut s = open(&package).unwrap();
+        let mut frames = Vec::new();
+        for _ in 0..2 {
+            let page = s
+                .add_page(carto_session::PageSpec {
+                    name: None,
+                    size_pt: carto_session::PageSize::A4.size_pt(false),
+                    margins_pt: None,
+                    bleed_pt: None,
+                    index: None,
+                })
+                .unwrap()
+                .id
+                .to_string();
+            let spec = serde_json::from_value(json!({"at_pt": [20.0, 20.0],
+                "size_pt": [400.0, 300.0], "center": [10.075, 50.04],
+                "scale_denominator": 100000.0}))
+            .unwrap();
+            frames.push(s.add_frame(&page, spec).unwrap().node.id.to_string());
+        }
+        let red = carto_session::FeatureOverridePatch {
+            fill: Some(carto_core::Color::rgb(0xcc, 0, 0)),
+            ..Default::default()
+        };
+        for key in ["A", "B", "C", "D", "F"] {
+            s.feature_override_set(&layer, key, None, red.clone())
+                .unwrap();
+        }
+        s.feature_override_set(&layer, "A", Some(&frames[0]), red.clone())
+            .unwrap();
+        s.feature_override_set(&layer, "B", Some(&frames[1]), red.clone())
+            .unwrap();
+        s.save_package(&package).unwrap();
+        // The revised release, from a pack that pins no digest.
+        let mut doc: serde_json::Value = serde_json::from_slice(&v1).unwrap();
+        let features = doc["features"].as_array_mut().unwrap();
+        features.retain(|f| f["id"] != "C");
+        features.push(json!({"type":"Feature","id":"F",
+            "geometry":{"type":"Point","coordinates":[10.13,50.035]},
+            "properties":{"class":"hamlet","name":"Fenwick Mill","population":40}}));
+        server.set_resource(
+            route,
+            Resource::new(
+                serde_json::to_vec(&doc).unwrap(),
+                "\"v2\"",
+                "application/geo+json",
+            ),
+        );
+        let unpinned = |p: &Path| {
+            let mut s = crate::open_cli_session_in(p, None)?;
+            let provider = FixtureProvider::new(
+                &base,
+                vec![ResolvedAsset {
+                    location: server.url(route),
+                    bytes: None,
+                    sha256: None,
+                    etag: None,
+                    last_modified: None,
+                    bbox: None,
+                    pinned: None,
+                    published_checksum: None,
+                    item: None,
+                }],
+                None,
+            );
+            s.set_acquisition_catalog(Arc::new(
+                Catalog::from_providers(vec![Box::new(provider)], "2026-10-19").unwrap(),
+            ));
+            Ok(s)
+        };
+        // The preview: 5 kept, C orphaned, F ambiguous; nothing saved.
+        let saved = std::fs::read(package.join("project.json")).unwrap();
+        let out = lines(action(&["refresh", p, &layer]), unpinned).unwrap();
+        let tail: Vec<&str> = out
+            .iter()
+            .skip_while(|l| !l.starts_with("label overrides"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            tail,
+            [
+                "label overrides kept 0 lost 0",
+                "feature overrides kept 5",
+                "orphaned layer C",
+                "ambiguous layer F",
+            ],
+            "{out:?}"
+        );
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), saved);
+        // --apply keeps the five matched ones active.
+        let out = lines(action(&["refresh", p, &layer, "--apply"]), unpinned).unwrap();
+        assert!(out.last().unwrap().starts_with("refreshed "), "{out:?}");
+        let reopened = open(&package).unwrap();
+        let active = reopened.feature_override_list(&layer).unwrap().overrides;
+        assert_eq!(active.len(), 5, "{active:?}");
+        // conflicts, then resolve.
+        let feature = |args: &[&str]| {
+            let mut command = vec!["carto", "feature", "override"];
+            command.extend_from_slice(args);
+            let Command::Feature { action } = Cli::try_parse_from(command).unwrap().command else {
+                panic!("expected carto feature")
+            };
+            let crate::feature::FeatureAction::Override { action } = action;
+            crate::feature::conflict_command_lines(action, false)
+        };
+        assert_eq!(
+            feature(&["conflicts", p, &layer]).unwrap(),
+            [
+                "layer C orphaned from v1 fill=#cc0000",
+                "layer F ambiguous from v1 fill=#cc0000",
+            ]
+        );
+        assert_eq!(
+            feature(&["resolve", p, &layer, "--key", "C", "keep"]).unwrap(),
+            ["kept C in layer (inactive)"]
+        );
+        assert_eq!(
+            feature(&["resolve", p, &layer, "--key", "F", "reset"]).unwrap(),
+            ["reset F in layer"]
+        );
+        let refused = feature(&["resolve", p, &layer, "--key", "C", "relink", "--to", "D"]);
+        assert!(
+            format!("{:#}", refused.unwrap_err()).contains("already has an override"),
+            "a relink onto a key with an override is refused"
+        );
+        assert!(feature(&["resolve", p, &layer, "--key", "C", "relink"]).is_err());
+        assert_eq!(
+            feature(&["conflicts", p, &layer]).unwrap(),
+            ["layer C orphaned from v1 fill=#cc0000 kept"]
+        );
     }
 
     #[test]

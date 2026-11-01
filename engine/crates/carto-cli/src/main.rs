@@ -18,15 +18,29 @@ mod art;
 mod art_appearance;
 mod art_frame;
 mod art_frame_override;
+// `carto art grid` (#872).
+mod art_frame_grid;
 mod art_image;
 mod art_text;
+// `carto art text-style` (#867).
+mod art_text_style;
 mod art_transform;
 // `carto art group|ungroup|reparent` (#855).
 mod art_group;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Opacity and luminance masks of page artwork (#882).
+mod art_mask;
 // Compound paths and path booleans (#873).
 mod art_boolean;
+// `carto art node …` and `carto art path …`: node editing (#861).
+mod art_path_edit;
+// Drop shadows and blurs of page artwork (#885).
+mod art_effect;
+// Editable SVG import with a compatibility report (#907).
+mod art_svg;
+// Offset path and outline stroke (#889).
+mod art_offset;
 mod capability;
 mod catalog;
 mod catalog_3dep;
@@ -43,6 +57,7 @@ mod jobs;
 mod label_tidy;
 mod page;
 mod page_attribution;
+mod page_legend;
 mod page_north_arrow;
 mod page_scale_bar;
 mod proposal;

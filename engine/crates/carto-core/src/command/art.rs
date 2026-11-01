@@ -11,9 +11,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
 use crate::art::{
-    ArtError, ArtField, ArtId, ArtKind, ArtNode, AttributionScope, FillRule, Guide,
+    ArtError, ArtField, ArtId, ArtKind, ArtNode, AttributionScope, FillRule, Guide, LegendChange,
     MAX_ITEMS_PER_PAGE, NorthArrowStyle, NorthMode, NorthReference, Page, PageId, Paint,
-    ScaleBarStyle, ScaleUnits, Stroke, Subpath, TextAlign, TextFrame, validate_pages,
+    ScaleBarStyle, ScaleUnits, Stroke, Subpath, TextAlign, TextFrame, TextProp, TextRun,
+    TextStyleId, text_style, validate_pages,
 };
 use crate::color::{PaintRef, Swatch};
 use crate::geo::Crs;
@@ -23,7 +24,7 @@ use crate::project::Project;
 pub const DEFAULT_STROKE_WIDTH_PT: f64 = 1.0;
 
 /// `Some(None)` for an explicit JSON `null`, `None` for an absent field.
-mod double_option {
+pub(super) mod double_option {
     use serde::{Deserialize, Deserializer};
 
     pub fn deserialize<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
@@ -209,6 +210,37 @@ pub struct ArtPatch {
     /// Whether a scale bar draws the note saying where it measures (#853).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_note: Option<bool>,
+    /// A text's paragraph style (#867), or `null` to unlink it, the text
+    /// keeping its values. Its values are not applied here: the session
+    /// applies them with the link (`Session::text_apply_style`).
+    #[serde(
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub paragraph_style: Option<Option<TextStyleId>>,
+    /// The text's local overrides, replacing them (#867). When absent, an
+    /// edit of a styled text's font, alignment, tracking, fill, leading,
+    /// spacing or indent adds that property to them, so the style no longer
+    /// changes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overrides: Option<Vec<TextProp>>,
+    /// A text's style runs, replacing them (#867): normalized (merged,
+    /// runs that change nothing dropped) against the edited text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runs: Option<Vec<TextRun>>,
+    /// A text's leading in points, or `null` for the font's own (#867).
+    #[serde(
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub leading_pt: Option<Option<f64>>,
+    /// A text's space above and below paragraphs and its indent (#867).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_before_pt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_after_pt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indent_pt: Option<f64>,
     /// Which north a north arrow shows (#865).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub north_mode: Option<NorthMode>,
@@ -221,6 +253,10 @@ pub struct ArtPatch {
     /// A north arrow's size, in points (#865).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arrow_size_pt: Option<f64>,
+    /// A legend's own fields (#856): its entries policy, columns, maximum
+    /// height, heading and typography. Its link is `linked_frame`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legend: Option<LegendChange>,
 }
 
 /// A change to a text's font; absent fields are left as they are.
@@ -348,6 +384,10 @@ impl ArtPatch {
                 }
             }
         }
+        // Styles and paragraph values are text's alone (#867).
+        if !is_text && let Some(field) = self.styling_field() {
+            return not_for(field);
+        }
         if !is_attribution {
             for (given, field) in [
                 (self.scope.is_some(), ArtField::Scope),
@@ -386,6 +426,10 @@ impl ArtPatch {
             && let Some(field) = linked_field
         {
             return not_for(field);
+        }
+        // A legend's fields (#856), refused by every other kind.
+        if self.legend.is_some() && !matches!(next.kind, ArtKind::Legend { .. }) {
+            return not_for(ArtField::EntriesPolicy);
         }
         // A scale bar's fields (#853), refused by every other kind.
         let bar_field = [
@@ -460,6 +504,13 @@ impl ArtPatch {
                 align,
                 tracking_pt,
                 frame,
+                paragraph_style,
+                overrides,
+                runs,
+                leading_pt,
+                space_before_pt,
+                space_after_pt,
+                indent_pt,
                 ..
             } => {
                 for (given, field) in [
@@ -489,6 +540,51 @@ impl ArtPatch {
                 }
                 if let Some(new) = &self.frame {
                     frame.clone_from(new);
+                }
+                // #867: a range edit gives the runs; a content edit must not
+                // cut the runs it keeps.
+                match &self.runs {
+                    Some(new) => runs.clone_from(new),
+                    None if self.content.is_some() => {
+                        let ArtKind::Text {
+                            content: before, ..
+                        } = &node.kind
+                        else {
+                            unreachable!("text")
+                        };
+                        text_style::runs_survive(before, content, runs)?;
+                    }
+                    None => {}
+                }
+                if let Some(new) = self.leading_pt {
+                    *leading_pt = new;
+                }
+                if let Some(new) = self.space_before_pt {
+                    *space_before_pt = new;
+                }
+                if let Some(new) = self.space_after_pt {
+                    *space_after_pt = new;
+                }
+                if let Some(new) = self.indent_pt {
+                    *indent_pt = new;
+                }
+                if let Some(new) = self.paragraph_style {
+                    *paragraph_style = new;
+                    if new.is_none() {
+                        overrides.clear();
+                    }
+                }
+                match &self.overrides {
+                    Some(new) => overrides.clone_from(new),
+                    // What is set on a styled text by hand stays set.
+                    None if paragraph_style.is_some() => {
+                        for prop in self.local_props() {
+                            if !overrides.contains(&prop) {
+                                overrides.push(prop);
+                            }
+                        }
+                    }
+                    None => {}
                 }
             }
             // A group has no geometry of its own (#855); its fill and stroke
@@ -686,6 +782,29 @@ impl ArtPatch {
                     label_format.show_note = new;
                 }
             }
+            ArtKind::Legend { frame, .. } => {
+                for (given, field) in [
+                    (self.size_pt.is_some(), ArtField::SizePt),
+                    (self.corner_pt.is_some(), ArtField::CornerPt),
+                    (self.subpaths.is_some(), ArtField::Subpaths),
+                    (self.fill_rule.is_some(), ArtField::FillRule),
+                    // A legend's font is its LegendChange's (#856).
+                    (self.label_font.is_some(), ArtField::Font),
+                ] {
+                    if given {
+                        return not_for(field);
+                    }
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
+                }
+                if let Some(new) = self.linked_frame {
+                    *frame = new;
+                }
+                if let Some(change) = &self.legend {
+                    change.apply(&mut next.kind);
+                }
+            }
             ArtKind::NorthArrow {
                 frame,
                 mode,
@@ -727,8 +846,51 @@ impl ArtPatch {
                 }
             }
         }
+        if self.runs.is_some()
+            && let Some(base) = text_style::CharBase::of(&next)
+            && let ArtKind::Text { content, runs, .. } = &mut next.kind
+        {
+            *runs = text_style::normalize_runs(content, std::mem::take(runs), &base)?;
+        }
         next.validate()?;
         Ok(next)
+    }
+
+    /// The first styling field given (#867), which only text takes.
+    fn styling_field(&self) -> Option<ArtField> {
+        [
+            (self.paragraph_style.is_some(), ArtField::ParagraphStyle),
+            (self.overrides.is_some(), ArtField::Overrides),
+            (self.runs.is_some(), ArtField::Runs),
+            (self.leading_pt.is_some(), ArtField::LeadingPt),
+            (self.space_before_pt.is_some(), ArtField::SpaceBeforePt),
+            (self.space_after_pt.is_some(), ArtField::SpaceAfterPt),
+            (self.indent_pt.is_some(), ArtField::IndentPt),
+        ]
+        .into_iter()
+        .find_map(|(given, field)| given.then_some(field))
+    }
+
+    /// The text properties the patch sets by hand (#867): what becomes an
+    /// override of a styled text.
+    pub fn local_props(&self) -> Vec<TextProp> {
+        let font = self.font.as_ref();
+        [
+            (font.is_some_and(|f| f.family.is_some()), TextProp::Font),
+            (font.is_some_and(|f| f.size_pt.is_some()), TextProp::SizePt),
+            (font.is_some_and(|f| f.weight.is_some()), TextProp::Weight),
+            (font.is_some_and(|f| f.italic.is_some()), TextProp::Italic),
+            (self.tracking_pt.is_some(), TextProp::TrackingPt),
+            (self.fill.is_some(), TextProp::Fill),
+            (self.leading_pt.is_some(), TextProp::LeadingPt),
+            (self.align.is_some(), TextProp::Align),
+            (self.space_before_pt.is_some(), TextProp::SpaceBeforePt),
+            (self.space_after_pt.is_some(), TextProp::SpaceAfterPt),
+            (self.indent_pt.is_some(), TextProp::IndentPt),
+        ]
+        .into_iter()
+        .filter_map(|(given, prop)| given.then_some(prop))
+        .collect()
     }
 }
 
@@ -913,6 +1075,7 @@ impl Command for AddArt {
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         self.node.validate().map_err(other)?;
+        text_style::check_tree_links(&self.node, &project.text_styles).map_err(other)?;
         if project.art(self.node.id).is_some() {
             return Err(CommandError::Other(format!(
                 "artwork id {} is already used",
@@ -988,6 +1151,7 @@ impl Command for SetArt {
             .patch
             .apply_to(node, &project.swatches)
             .map_err(other)?;
+        text_style::check_tree_links(&next, &project.text_styles).map_err(other)?;
         let node = project
             .art_mut(self.id)
             .ok_or_else(|| art_not_found(self.id))?;
@@ -1359,10 +1523,18 @@ mod tests {
             bar_style: None,
             label_font: None,
             show_note: None,
+            paragraph_style: None,
+            overrides: None,
+            runs: None,
+            leading_pt: None,
+            space_before_pt: None,
+            space_after_pt: None,
+            indent_pt: None,
             north_mode: None,
             north_reference: None,
             arrow_style: None,
             arrow_size_pt: None,
+            legend: None,
         };
         let mut edit = SetArt::new(a, patch.clone());
         edit.apply(&mut p.clone()).unwrap();

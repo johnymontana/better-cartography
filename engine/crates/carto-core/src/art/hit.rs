@@ -54,6 +54,12 @@
 //!   height)` in its own space, the longest the bar can be (its measured
 //!   length takes PROJ), when it has a fill: it has no stroke.
 //!
+//! - a **legend** (#856) anywhere in its laid-out box, when it has a fill,
+//!   as a text in its glyph box: its entries take the project and the
+//!   shaper, so the caller passes the box
+//!   (`carto_render::page::legend::layout`) through the same `text_box`
+//!   callback; without one a legend is not hit.
+//!
 //! - a **north arrow** (#865) anywhere in its square `(0, 0)–(size_pt,
 //!   size_pt)`, which the needle turns in, when it has a fill.
 //!
@@ -126,8 +132,13 @@ fn hit_through(
 ) -> Option<HitPart> {
     // A group is hit through its visible children, topmost first (#855);
     // a clipping group only inside its clip, and never on its clip child,
-    // which draws nothing (#879).
-    if let ArtKind::Group { children, clip } = &node.kind {
+    // which draws nothing (#879), nor on a mask child (#882).
+    if let ArtKind::Group {
+        children,
+        clip,
+        mask: soft,
+    } = &node.kind
+    {
         if let Some(by) = mask::clip_child(children, *clip)
             && !inside_clip(by, &compose(t, &by.transform), p)
         {
@@ -136,7 +147,7 @@ fn hit_through(
         return children
             .iter()
             .rev()
-            .filter(|c| c.visible && Some(c.id) != *clip)
+            .filter(|c| mask::draws_in_group(c, *clip, soft.as_ref()))
             .find_map(|c| hit_through(c, &compose(t, &c.transform), p, tolerance_pt, text_box));
     }
     let band = node
@@ -152,7 +163,9 @@ fn hit_through(
     let reach = band.as_ref().map_or(0.0, |b| b.reach);
     let [x0, y0, x1, y1] = match &node.kind {
         // A text's model bounds are only its anchor; its glyphs take the box.
-        ArtKind::Text { .. } | ArtKind::Attribution { .. } => transformed_box(t, text_box(node)?),
+        ArtKind::Text { .. } | ArtKind::Attribution { .. } | ArtKind::Legend { .. } => {
+            transformed_box(t, text_box(node)?)
+        }
         _ => node.bounds_through(t),
     };
     if p[0] < x0 - reach || p[0] > x1 + reach || p[1] < y0 - reach || p[1] > y1 + reach {
@@ -206,8 +219,9 @@ fn hit_through(
             let local = apply_transform(&invert(t)?, p);
             inside_rounded_rect(local, *w, *h, 0.0).then_some(HitPart::Fill)
         }
-        // An attribution block is point text (#884).
-        ArtKind::Text { .. } | ArtKind::Attribution { .. } => {
+        // An attribution block is point text (#884); a legend's box is
+        // laid out as a text's is set (#856).
+        ArtKind::Text { .. } | ArtKind::Attribution { .. } | ArtKind::Legend { .. } => {
             let [bx0, by0, bx1, by1] = text_box(node)?;
             if !fill {
                 return None;
@@ -260,7 +274,7 @@ pub fn hit_scope(
     text_box: impl Fn(&ArtNode) -> Option<[f64; 4]>,
 ) -> Vec<ArtHit> {
     let shaped = |n: &ArtNode| match n.kind {
-        ArtKind::Text { .. } | ArtKind::Attribution { .. } => text_box(n),
+        ArtKind::Text { .. } | ArtKind::Attribution { .. } | ArtKind::Legend { .. } => text_box(n),
         _ => None,
     };
     nodes
@@ -291,14 +305,14 @@ pub fn hit_group(
     include_locked: bool,
     text_box: impl Fn(&ArtNode) -> Option<[f64; 4]>,
 ) -> Vec<ArtHit> {
-    let ArtKind::Group { children, clip } = &group.kind else {
+    let ArtKind::Group { children, clip, .. } = &group.kind else {
         return Vec::new();
     };
     let Some(by) = mask::clip_child(children, *clip) else {
         return hit_scope(children, world, p, tolerance_pt, include_locked, text_box);
     };
     let shaped = |n: &ArtNode| match n.kind {
-        ArtKind::Text { .. } | ArtKind::Attribution { .. } => text_box(n),
+        ArtKind::Text { .. } | ArtKind::Attribution { .. } | ArtKind::Legend { .. } => text_box(n),
         _ => None,
     };
     let inside = inside_clip(by, &compose(world, &by.transform), p);
@@ -346,6 +360,7 @@ fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
         | ArtKind::Group { .. }
         | ArtKind::Image { .. }
         | ArtKind::ScaleBar { .. }
+        | ArtKind::Legend { .. }
         | ArtKind::NorthArrow { .. }
         | ArtKind::Attribution { .. } => false,
     }
@@ -362,6 +377,7 @@ fn outline_of(node: &ArtNode) -> Vec<Segment> {
         | ArtKind::Group { .. }
         | ArtKind::Image { .. }
         | ArtKind::ScaleBar { .. }
+        | ArtKind::Legend { .. }
         | ArtKind::NorthArrow { .. }
         | ArtKind::Attribution { .. } => Vec::new(),
     }
@@ -758,6 +774,13 @@ mod tests {
                 tracking_pt: 0.0,
                 anchor: [0.0, 0.0],
                 frame: crate::art::TextFrame::Point,
+                paragraph_style: None,
+                overrides: Vec::new(),
+                runs: Vec::new(),
+                leading_pt: None,
+                space_before_pt: 0.0,
+                space_after_pt: 0.0,
+                indent_pt: 0.0,
             },
         );
         n.appearance = Appearance::fill(Paint::solid(Color::BLACK));

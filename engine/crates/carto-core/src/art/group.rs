@@ -168,6 +168,13 @@ pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), 
                     ..e
                 })?
             }
+            // A legend stays rigid in a group too (#856).
+            ArtKind::Legend { .. } => {
+                super::legend::validate_transform(&world).map_err(|e| ArtError {
+                    message: format!("legend “{}” inside the group: {}", child.name, e.message),
+                    ..e
+                })?
+            }
             // A north arrow too (#865): it is resized by its size_pt.
             ArtKind::NorthArrow { .. } => {
                 super::furniture::check_rigid("north arrow", "size_pt", &world).map_err(|e| {

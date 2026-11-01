@@ -5,14 +5,19 @@
 //! for Natural Earth) or, for a layer without one, its `rowid`; `carto sql`
 //! finds it. Overrides apply after rule resolution; the source rows and
 //! their geometry are never changed.
+//!
+//! `carto feature override conflicts|resolve` (#883) list the overrides a
+//! `carto catalog refresh` held back (orphaned or ambiguous) and keep,
+//! relink or reset one, as one undo step.
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use carto_core::Color;
 use carto_session::{
-    FeatureOverride, FeatureOverrideEdit, FeatureOverrideField, FeatureOverridePatch,
-    FeatureOverrideReport,
+    FeatureOverride, FeatureOverrideConflictList, FeatureOverrideEdit, FeatureOverrideField,
+    FeatureOverridePatch, FeatureOverrideReport, FeatureOverrideResolution,
+    FeatureOverrideResolveEdit,
 };
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 
@@ -130,6 +135,41 @@ pub(crate) enum OverrideAction {
         #[arg(long)]
         json: bool,
     },
+    /// The overrides a source refresh held back (#883), one per line:
+    /// `<scope> <key> <orphaned|ambiguous> from <release> <fields>`, with
+    /// ` kept` once kept. They draw nothing until relinked.
+    Conflicts {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+        /// Print the `FeatureOverrideConflictList` JSON instead.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resolve one held-back override as one undo step, and save the
+    /// package: `keep` leaves it inactive and records the decision,
+    /// `relink --to <key>` makes it the override of that feature in its
+    /// scope, `reset` deletes it.
+    Resolve {
+        #[command(flatten)]
+        target: Target,
+        #[arg(value_enum)]
+        action: ResolveAction,
+        /// For relink: the key of the feature it applies to now.
+        #[arg(long, allow_hyphen_values = true)]
+        to: Option<String>,
+        /// Print the `FeatureOverrideResolveEdit` JSON instead.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// What `resolve` does with a held-back override.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResolveAction {
+    Keep,
+    Relink,
+    Reset,
 }
 
 fn parse_color(s: &str) -> Result<Color, String> {
@@ -222,9 +262,109 @@ fn report_lines(r: &FeatureOverrideReport) -> Vec<String> {
     ]
 }
 
+/// `<scope> <key> <reason> from <release> <fields>[ kept]`, one per
+/// held-back override.
+pub(crate) fn conflict_lines(list: &FeatureOverrideConflictList) -> Vec<String> {
+    list.conflicts
+        .iter()
+        .map(|c| {
+            let reason = serde_json::to_value(c.reason)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            format!(
+                "{} {} {reason} from {} {}{}",
+                c.scope,
+                c.key,
+                c.from_release,
+                fields(Some(&c.feature_override)),
+                if c.kept { " kept" } else { "" }
+            )
+        })
+        .collect()
+}
+
+/// What a resolve did, as one line.
+pub(crate) fn resolve_line(edit: &FeatureOverrideResolveEdit) -> String {
+    match (edit.changed, edit.relinked_to.as_deref()) {
+        (false, _) => format!("unchanged {} in {} (already kept)", edit.key, edit.scope),
+        (true, Some(to)) => format!(
+            "relinked {} in {} to {to}: {}",
+            edit.key,
+            edit.scope,
+            fields(edit.feature_override.as_ref())
+        ),
+        (true, None) if edit.action == "keep" => {
+            format!("kept {} in {} (inactive)", edit.key, edit.scope)
+        }
+        (true, None) => format!("reset {} in {}", edit.key, edit.scope),
+    }
+}
+
+/// `conflicts` and `resolve`: their lines, the package saved after a
+/// resolve that changed it.
+pub(crate) fn conflict_command_lines(action: OverrideAction, events: bool) -> Result<Vec<String>> {
+    match action {
+        OverrideAction::Conflicts {
+            package,
+            layer,
+            json,
+        } => {
+            let s = open_cli_session(&package)?;
+            let list = s
+                .feature_override_conflicts(&layer)
+                .context("reading the held-back feature overrides")?;
+            if json {
+                return Ok(vec![serde_json::to_string_pretty(&list)?]);
+            }
+            Ok(conflict_lines(&list))
+        }
+        OverrideAction::Resolve {
+            target,
+            action,
+            to,
+            json,
+        } => {
+            let resolution = match (action, to) {
+                (ResolveAction::Relink, Some(to)) => FeatureOverrideResolution::Relink { to },
+                (ResolveAction::Relink, None) => anyhow::bail!("relink needs --to <key>"),
+                (_, Some(_)) => anyhow::bail!("only relink takes --to"),
+                (ResolveAction::Keep, None) => FeatureOverrideResolution::Keep,
+                (ResolveAction::Reset, None) => FeatureOverrideResolution::Reset,
+            };
+            let mut s = open_cli_session(&target.package)?;
+            let edit = s
+                .feature_override_resolve(
+                    &target.layer,
+                    &target.key,
+                    target.frame.as_deref(),
+                    resolution,
+                )
+                .context("resolving the held-back feature override")?;
+            if edit.changed {
+                save_cli_session(&mut s, &target.package, events)?;
+            }
+            for w in &edit.warnings {
+                eprintln!("warning: {w}");
+            }
+            if json {
+                return Ok(vec![serde_json::to_string_pretty(&edit)?]);
+            }
+            Ok(vec![resolve_line(&edit)])
+        }
+        _ => anyhow::bail!("not a conflicts or resolve command"),
+    }
+}
+
 pub(crate) fn run(action: FeatureAction, events: bool) -> Result<()> {
     let FeatureAction::Override { action } = action;
     match action {
+        action @ (OverrideAction::Conflicts { .. } | OverrideAction::Resolve { .. }) => {
+            for line in conflict_command_lines(action, events)? {
+                println!("{line}");
+            }
+            Ok(())
+        }
         OverrideAction::Set {
             target,
             fill,

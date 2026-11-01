@@ -36,6 +36,10 @@ url = "2"
 # Reads WFS capabilities and schemas (#349). Its defaults refuse a DTD, so no
 # entity is expanded and nothing external is read.
 roxmltree = "0.20"
+# Editable SVG import (#907): converts the SVG carto-render's usvg reads into
+# art paths and groups. Same spec as carto-render's, so the lock is shared;
+# the XML is parsed through its own roxmltree (0.21) with bounded options.
+usvg = { version = "0.48", default-features = false }
 
 [features]
 # Per-session native read instrumentation for cross-crate correctness tests only.
@@ -49,7 +53,7 @@ offscreen = ["carto-render/offscreen"]
 # Captures log output in the credential redaction test (#338).
 tracing-subscriber = { workspace = true }
 # The #335 loopback fault server, fixture pack and conformance suite (#336).
-carto-testkit = { workspace = true, features = ["catalog"] }
+carto-testkit = { workspace = true, features = ["catalog", "pdfx"] }
 # Reads exported JPEGs and TIFFs back in tests; carto-data's revision.
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
 carto-render = { workspace = true, features = ["offscreen"] }

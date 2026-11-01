@@ -180,6 +180,7 @@ fn turning_the_arrow_keeps_it_pointing_north() {
         ArtKind::Group {
             children: vec![a.clone()],
             clip: None,
+            mask: None,
         },
     );
     g.transform = turned;

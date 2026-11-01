@@ -41,7 +41,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::art::{ArtId, ArtKind, ArtNode, Page, Paint, SlotId, group};
+use crate::art::{ArtId, ArtKind, ArtNode, EffectId, Page, Paint, SlotId, TextStyleId, group};
 use crate::assets::{Asset, is_plain_name};
 use crate::color::{ColorValue, SwatchId};
 use crate::project::Project;
@@ -254,14 +254,41 @@ impl DocumentColor {
     }
 }
 
-/// Where a colour value of the document is: a swatch's value, or the paint
+/// Where a colour value of the document is: a swatch's value, the paint
 /// of one appearance slot (a fill or a stroke, #866) of an artwork node,
-/// inside a group or not (#855).
+/// inside a group or not (#855), or the colour of one of a node's effects
+/// (a drop shadow's, #885).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ColorLocation {
-    Swatch { swatch: SwatchId },
-    Paint { art: ArtId, slot: SlotId },
+    Swatch {
+        swatch: SwatchId,
+    },
+    Paint {
+        art: ArtId,
+        slot: SlotId,
+    },
+    Effect {
+        art: ArtId,
+        effect: EffectId,
+    },
+    /// A text style's fill (#867).
+    TextStyle {
+        style: TextStyleId,
+    },
+    /// The fill of style run `run` (its index) of a text (#867).
+    TextRun {
+        art: ArtId,
+        run: usize,
+    },
+}
+
+/// The style runs of `node` when it is text (#867).
+fn runs_of(node: &ArtNode) -> &[crate::art::TextRun] {
+    match &node.kind {
+        ArtKind::Text { runs, .. } => runs,
+        _ => &[],
+    }
 }
 
 /// The CMYK part of a value: the value itself, or a spot ink's CMYK
@@ -324,12 +351,18 @@ pub fn repaint(paint: &Paint, value: ColorValue) -> Paint {
 
 /// Every colour value of the document with a CMYK part, where it is: the
 /// swatches in order, then each page's artwork (group children included,
-/// parents first) slot by slot, disabled slots too.
+/// parents first) slot by slot, disabled slots too, then the node's effect
+/// colours, disabled effects too.
 pub fn cmyk_values(project: &Project) -> Vec<(ColorLocation, &ColorValue)> {
     let mut out = Vec::new();
     for swatch in &project.swatches {
         if cmyk_part(&swatch.value).is_some() {
             out.push((ColorLocation::Swatch { swatch: swatch.id }, &swatch.value));
+        }
+    }
+    for style in &project.text_styles {
+        if let Some(fill) = style.fill.as_ref().filter(|v| cmyk_part(v).is_some()) {
+            out.push((ColorLocation::TextStyle { style: style.id }, fill));
         }
     }
     for node in project
@@ -346,6 +379,20 @@ pub fn cmyk_values(project: &Project) -> Vec<(ColorLocation, &ColorValue)> {
                 out.push((location, slot.paint.value()));
             }
         }
+        for (run, r) in runs_of(node).iter().enumerate() {
+            if let Some(fill) = r.props.fill.as_ref().filter(|v| cmyk_part(v).is_some()) {
+                out.push((ColorLocation::TextRun { art: node.id, run }, fill));
+            }
+        }
+        for effect in node.appearance.effects() {
+            if let Some(value) = effect.color().filter(|v| cmyk_part(v).is_some()) {
+                let location = ColorLocation::Effect {
+                    art: node.id,
+                    effect: effect.id(),
+                };
+                out.push((location, value));
+            }
+        }
     }
     out
 }
@@ -359,6 +406,16 @@ pub fn value_at(project: &Project, location: ColorLocation) -> Option<&ColorValu
             .appearance
             .slot(slot)
             .map(|s| s.paint.value()),
+        ColorLocation::Effect { art, effect } => {
+            project.art(art)?.appearance.effect(effect)?.color()
+        }
+        ColorLocation::TextStyle { style } => (project.text_styles.iter())
+            .find(|s| s.id == style)?
+            .fill
+            .as_ref(),
+        ColorLocation::TextRun { art, run } => {
+            runs_of(project.art(art)?).get(run)?.props.fill.as_ref()
+        }
     }
 }
 
@@ -366,7 +423,12 @@ pub fn value_at(project: &Project, location: ColorLocation) -> Option<&ColorValu
 pub fn location_name(project: &Project, location: ColorLocation) -> Option<String> {
     match location {
         ColorLocation::Swatch { swatch } => project.swatch(swatch).map(|s| s.name.clone()),
-        ColorLocation::Paint { art, .. } => project.art(art).map(|n| n.name.clone()),
+        ColorLocation::Paint { art, .. }
+        | ColorLocation::Effect { art, .. }
+        | ColorLocation::TextRun { art, .. } => project.art(art).map(|n| n.name.clone()),
+        ColorLocation::TextStyle { style } => (project.text_styles.iter())
+            .find(|s| s.id == style)
+            .map(|s| s.name.clone()),
     }
 }
 
@@ -392,12 +454,40 @@ pub fn set_value_at(project: &mut Project, location: ColorLocation, value: Color
             };
             node.appearance.set_slot_paint(slot, paint)
         }
+        ColorLocation::Effect { art, effect } => project
+            .art_mut(art)
+            .is_some_and(|node| node.appearance.set_effect_color(effect, value)),
+        ColorLocation::TextStyle { style } => {
+            match project.text_styles.iter_mut().find(|s| s.id == style) {
+                Some(s) if s.fill.is_some() => {
+                    s.fill = Some(value);
+                    true
+                }
+                _ => false,
+            }
+        }
+        ColorLocation::TextRun { art, run } => {
+            let Some(ArtNode {
+                kind: ArtKind::Text { runs, .. },
+                ..
+            }) = project.art_mut(art)
+            else {
+                return false;
+            };
+            match runs.get_mut(run) {
+                Some(r) if r.props.fill.is_some() => {
+                    r.props.fill = Some(value);
+                    true
+                }
+                _ => false,
+            }
+        }
     }
 }
 
-/// `node`, and the children of a group, with each slot's value `f` maps
-/// (through [`map_cmyk`]: only CMYK parts) replaced; `None` when `f`
-/// changes none.
+/// `node`, and the children of a group, with each slot's value and each
+/// effect's colour (#885) `f` maps (through [`map_cmyk`]: only CMYK parts)
+/// replaced; `None` when `f` changes none.
 pub fn map_node_cmyk(
     node: &ArtNode,
     f: &mut dyn FnMut(&ArtNode, &ColorValue) -> Option<ColorValue>,
@@ -409,6 +499,25 @@ pub fn map_node_cmyk(
             out.get_or_insert_with(|| node.clone())
                 .appearance
                 .set_slot_paint(slot.id, paint);
+        }
+    }
+    // A style run's fill (#867).
+    for (i, run) in runs_of(node).iter().enumerate() {
+        if let Some(value) =
+            (run.props.fill.as_ref()).and_then(|v| map_cmyk(v, &mut |v| f(node, v)))
+            && let ArtKind::Text { runs, .. } = &mut out.get_or_insert_with(|| node.clone()).kind
+        {
+            runs[i].props.fill = Some(value);
+        }
+    }
+    for effect in node.appearance.effects() {
+        if let Some(value) = effect
+            .color()
+            .and_then(|c| map_cmyk(c, &mut |v| f(node, v)))
+        {
+            out.get_or_insert_with(|| node.clone())
+                .appearance
+                .set_effect_color(effect.id(), value);
         }
     }
     if let ArtKind::Group { children, .. } = &node.kind {
@@ -578,6 +687,93 @@ mod tests {
         );
     }
 
+    /// A drop shadow's CMYK or spot colour (#885) is a place like a slot:
+    /// found (a disabled effect's too, a blur has none), mapped for the
+    /// display with the spot keeping its ink, and rewritten in place.
+    #[test]
+    fn effect_colours_are_places_mapped_and_rewritten() {
+        use crate::art::{Effect, EffectKind};
+        let navy = ColorValue::cmyk(100.0, 72.0, 0.0, 6.0);
+        let ink = ColorValue::spot("Black", 50.0, ColorValue::cmyk(0.0, 0.0, 0.0, 100.0));
+        let shadow = Effect::new(EffectKind::drop_shadow(2.0, 3.0, 4.0, navy.clone(), 0.5));
+        let off = Effect::new(EffectKind::drop_shadow(1.0, 1.0, 0.0, ink.clone(), 1.0))
+            .with_enabled(false);
+        let rgb = Effect::new(EffectKind::drop_shadow(
+            1.0,
+            1.0,
+            0.0,
+            ColorValue::rgb(Color::BLACK),
+            1.0,
+        ));
+        let blur = Effect::new(EffectKind::blur(2.0));
+        let (sid, oid) = (shadow.id(), off.id());
+        let node = rect(
+            "Shadowed",
+            Appearance::fill(Paint::solid(Color::WHITE)).with_effects(vec![
+                shadow,
+                blur.clone(),
+                off,
+                rgb.clone(),
+            ]),
+        );
+        let art = node.id;
+        // Inside a group, so the walk reaches it too (#855).
+        let g = ArtNode::new(
+            "G",
+            ArtKind::Group {
+                children: vec![node],
+                clip: None,
+                mask: None,
+            },
+        );
+        let mut p = Project::new("Effects");
+        let mut page = Page::new("One", [100.0, 100.0]);
+        page.items = vec![g];
+        p.pages = vec![page];
+        let at = |effect| ColorLocation::Effect { art, effect };
+        let found: Vec<_> = cmyk_values(&p)
+            .into_iter()
+            .map(|(l, v)| (l, v.clone()))
+            .collect();
+        assert_eq!(found, vec![(at(sid), navy.clone()), (at(oid), ink.clone())]);
+        assert_eq!(value_at(&p, at(blur.id())), None);
+        assert_eq!(location_name(&p, at(sid)).as_deref(), Some("Shadowed"));
+
+        // The display mapping reaches the shadow colours.
+        let grey = ColorValue::rgb(Color::rgb(9, 9, 9));
+        let mapped = map_page_cmyk(&p.pages[0], |_, _| Some(grey.clone())).unwrap();
+        let ArtKind::Group { children, .. } = &mapped.items[0].kind else {
+            panic!("not a group")
+        };
+        let effects = children[0].appearance.effects();
+        assert_eq!(effects[0].color(), Some(&grey));
+        assert_eq!(
+            effects[0].kind(),
+            &EffectKind::drop_shadow(2.0, 3.0, 4.0, grey.clone(), 0.5),
+            "the shadow keeps its offset, blur and opacity"
+        );
+        assert_eq!(effects[1], blur);
+        assert_eq!(
+            effects[2].color(),
+            Some(&ColorValue::spot("Black", 50.0, grey.clone()))
+        );
+        assert!(!effects[2].enabled());
+        assert_eq!(effects[3], rgb, "sRGB is untouched");
+
+        // A conversion writes it in place; a blur has no colour to write.
+        assert!(set_value_at(&mut p, at(sid), grey.clone()));
+        assert_eq!(value_at(&p, at(sid)), Some(&grey));
+        assert!(!set_value_at(&mut p, at(blur.id()), grey.clone()));
+        assert!(!set_value_at(
+            &mut p,
+            ColorLocation::Effect {
+                art: ArtId::new(),
+                effect: sid
+            },
+            grey
+        ));
+    }
+
     fn fill_at(art: ArtId) -> ColorLocation {
         ColorLocation::Paint {
             art,
@@ -636,6 +832,7 @@ mod tests {
             ArtKind::Group {
                 children: vec![d],
                 clip: None,
+                mask: None,
             },
         );
         let mut page = Page::new("One", [100.0, 100.0]);
@@ -721,6 +918,7 @@ mod tests {
             ArtKind::Group {
                 children: vec![inner, shape],
                 clip: Some(clip),
+                mask: None,
             },
         );
         let mut p = Project::new("Clip");
@@ -734,6 +932,7 @@ mod tests {
         let ArtKind::Group {
             children,
             clip: kept,
+            ..
         } = &mapped.items[0].kind
         else {
             panic!("not a group")

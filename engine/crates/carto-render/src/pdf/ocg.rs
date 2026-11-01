@@ -202,8 +202,14 @@ impl Plan {
         }
     }
 
-    /// The catalog's `/OCProperties`, when there is any OCG.
-    pub(super) fn write_properties(&self, catalog: &mut Catalog<'_>, refs: &[Ref]) {
+    /// The catalog's `/OCProperties`, when there is any OCG; its default
+    /// configuration named `name` when there is one (PDF/X-4, #899).
+    pub(super) fn write_properties(
+        &self,
+        catalog: &mut Catalog<'_>,
+        refs: &[Ref],
+        name: Option<&str>,
+    ) {
         if refs.is_empty() {
             return;
         }
@@ -213,6 +219,9 @@ impl Plan {
             .array()
             .items(refs.iter().copied());
         let mut config = props.insert(Name(b"D")).dict();
+        if let Some(name) = name {
+            config.pair(Name(b"Name"), TextStr(name));
+        }
         config
             .insert(Name(b"ON"))
             .array()

@@ -70,6 +70,13 @@
     "color": {
       "description": "The document's colour settings (#860): working RGB and CMYK\nprofiles and the rendering intent. Omitted from the file while they\nare the defaults, so a document that never set them is written as\nbefore.",
       "$ref": "#/$defs/DocumentColor"
+    },
+    "text_styles": {
+      "description": "The document's paragraph and character styles (#867). Omitted from\nthe file when empty, so a document without styles is written as\nbefore.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/TextStyle"
+      }
     }
   },
   "required": [
@@ -400,6 +407,13 @@
               "$ref": "#/$defs/FeatureOverride"
             }
           }
+        },
+        "conflicts": {
+          "description": "Overrides a refresh could not carry to exactly one feature (#883),\nin the order they arose, at most one per scope and key. Never\ndrawn.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FeatureOverrideConflict"
+          }
         }
       },
       "additionalProperties": false
@@ -454,6 +468,57 @@
       "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
       "type": "string",
       "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
+    },
+    "FeatureOverrideConflict": {
+      "description": "An override a refresh held back (see the module documentation): kept\nas it was, drawn nowhere, until it is kept, relinked or reset.",
+      "type": "object",
+      "properties": {
+        "scope": {
+          "description": "`layer`, or `frame:<id>`: the scope it applied in.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Its key, as stored before the refresh (a value of\n[`FeatureOverrides::key_column`], or a rowid of the table before it).",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/FeatureOverrideConflictReason"
+        },
+        "from_release": {
+          "description": "The release of the source the override was made against: the one\nthe refresh replaced.",
+          "type": "string"
+        },
+        "override": {
+          "$ref": "#/$defs/FeatureOverride"
+        },
+        "kept": {
+          "description": "Whether it was kept on purpose: left inactive, the decision made.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "key",
+        "reason",
+        "from_release",
+        "override"
+      ]
+    },
+    "FeatureOverrideConflictReason": {
+      "description": "Why a refresh could not carry an override to exactly one feature.",
+      "oneOf": [
+        {
+          "description": "Its feature is gone: no feature of the new release has its key\n(or the key named no feature before the refresh).",
+          "type": "string",
+          "const": "orphaned"
+        },
+        {
+          "description": "Its key names several features, before or after the refresh.",
+          "type": "string",
+          "const": "ambiguous"
+        }
+      ]
     },
     "VectorSource": {
       "oneOf": [
@@ -4530,7 +4595,7 @@
       "format": "uuid"
     },
     "Appearance": {
-      "description": "How a node is painted: at most one fill under at most one stroke as {fill, stroke} (each optional, null for none), or any stack of fill and stroke slots as {slots: [...]}, bottom first (#866).",
+      "description": "How a node is painted: at most one fill under at most one stroke as {fill, stroke} (each optional, null for none), or any stack of fill and stroke slots as {slots: [...]}, bottom first (#866); either with its effects, applied in order, as effects: [...] (#885).",
       "anyOf": [
         {
           "type": "object",
@@ -4556,6 +4621,14 @@
                 }
               ],
               "default": null
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "maxItems": 16,
+              "default": []
             }
           },
           "additionalProperties": false
@@ -4569,6 +4642,14 @@
                 "$ref": "#/$defs/AppearanceSlot"
               },
               "maxItems": 64
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "maxItems": 16,
+              "default": []
             }
           },
           "required": [
@@ -4943,6 +5024,101 @@
         "center"
       ]
     },
+    "Effect": {
+      "description": "One effect of an appearance: its stable id, whether it draws, and what\nit does. Build it with [`Effect::new`].",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable within its appearance.",
+          "$ref": "#/$defs/EffectId"
+        },
+        "enabled": {
+          "description": "A disabled effect is kept but draws nothing; enabled when absent.",
+          "type": "boolean",
+          "default": true
+        },
+        "kind": {
+          "$ref": "#/$defs/EffectKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ]
+    },
+    "EffectId": {
+      "description": "An effect's stable identity, unique within its appearance (#885).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "EffectKind": {
+      "description": "What an effect does.",
+      "oneOf": [
+        {
+          "description": "A shadow of the drawing's shape, moved by `dx_pt`, `dy_pt` (y down)\nand softened by `blur_pt` (σ = `blur_pt` / 2), painted `color` at\n`opacity` under the drawing.",
+          "type": "object",
+          "properties": {
+            "dx_pt": {
+              "description": "−[`MAX_EFFECT_EXTENT_PT`] to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "dy_pt": {
+              "description": "−[`MAX_EFFECT_EXTENT_PT`] to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "blur_pt": {
+              "description": "0 (a hard shadow) to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "description": "0 to 1; 1 when absent.",
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "type": {
+              "type": "string",
+              "const": "drop_shadow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "dx_pt",
+            "dy_pt",
+            "blur_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "The drawing softened by a Gaussian blur, σ = `radius_pt` / 2.",
+          "type": "object",
+          "properties": {
+            "radius_pt": {
+              "description": "0 (no blur) to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "blur"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "radius_pt"
+          ]
+        }
+      ]
+    },
     "ArtKind": {
       "description": "What an artwork node is: its geometry in its own space.",
       "oneOf": [
@@ -5038,6 +5214,53 @@
               "description": "Point, area or path text (#851); point when absent.",
               "$ref": "#/$defs/TextFrame"
             },
+            "paragraph_style": {
+              "description": "The paragraph style the text is set in (#867, [`text_style`]):\nits values are in the text's own fields, but for `overrides`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TextStyleId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "overrides": {
+              "description": "The properties set on the text itself on purpose, kept when its\nparagraph style changes (#867).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TextProp"
+              }
+            },
+            "runs": {
+              "description": "Style runs over byte ranges of `content` (#867): character\nstyles and values for part of the text.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TextRun"
+              }
+            },
+            "leading_pt": {
+              "description": "Baseline to baseline, in points; the font's own line spacing when\nabsent (#867).",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "space_before_pt": {
+              "description": "Extra space above and below each paragraph after the first and\nbefore the last, in points (#867).",
+              "type": "number",
+              "format": "double"
+            },
+            "space_after_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "indent_pt": {
+              "description": "The left indent of every line, in points (#867).",
+              "type": "number",
+              "format": "double"
+            },
             "type": {
               "type": "string",
               "const": "text"
@@ -5083,7 +5306,7 @@
           ]
         },
         {
-          "description": "A group ([`group`], #855): child nodes, bottom first, each placed in\nthe group's own space by its transform. It has no fill or stroke of\nits own (#866 adds that); hiding or locking it hides or locks them.\nA clipping group (#879, [`mask`]) names in `clip` the child, a\nrectangle or path directly in it, whose outline clips the others;\nthat child is not drawn while it clips.",
+          "description": "A group ([`group`], #855): child nodes, bottom first, each placed in\nthe group's own space by its transform. It has no fill or stroke of\nits own (#866 adds that); hiding or locking it hides or locks them.\nA clipping group (#879, [`mask`]) names in `clip` the child, a\nrectangle or path directly in it, whose outline clips the others;\nthat child is not drawn while it clips. A masked group (#882,\n[`mask`]) names in `mask` the child directly in it whose luminance or\nalpha modulates the others; that child is not drawn while it masks.",
           "type": "object",
           "properties": {
             "children": {
@@ -5096,6 +5319,16 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/ArtId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mask": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GroupMask"
                 },
                 {
                   "type": "null"
@@ -5319,6 +5552,52 @@
             "frame",
             "size_pt",
             "font"
+          ]
+        },
+        {
+          "description": "A legend ([`legend`], #856) listing the style rules of the layers\nthe map frame `frame` on the same page shows, each with a sample of\nits symbol: which entries (`entries_policy`), in how many `columns`,\neach column at most `max_height_pt` tall, under an optional\n`heading`, set in `text_style`. Its entries are derived from the\nframe when drawn, never stored. Labels and heading are drawn in the\nnode's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "entries_policy": {
+              "$ref": "#/$defs/LegendPolicy",
+              "default": "all_rules"
+            },
+            "columns": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 1
+            },
+            "max_height_pt": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "heading": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text_style": {
+              "$ref": "#/$defs/AttributionTextStyle"
+            },
+            "type": {
+              "type": "string",
+              "const": "legend"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "frame",
+            "text_style"
           ]
         }
       ]
@@ -5563,6 +5842,132 @@
         "bottom"
       ]
     },
+    "TextStyleId": {
+      "description": "A text style's stable identity.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "TextProp": {
+      "description": "One text property a style can set and a text can override.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "size_pt",
+            "weight",
+            "italic",
+            "tracking_pt",
+            "fill",
+            "leading_pt",
+            "align",
+            "space_before_pt",
+            "space_after_pt",
+            "indent_pt"
+          ]
+        },
+        {
+          "description": "The font family.",
+          "type": "string",
+          "const": "font"
+        }
+      ]
+    },
+    "TextRun": {
+      "description": "One style run of a text's content (see the module documentation).",
+      "type": "object",
+      "properties": {
+        "range": {
+          "description": "`[start, end)` in bytes of the content's UTF-8, on grapheme cluster\nboundaries.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "char_style": {
+          "description": "The character style the run is set in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "props": {
+          "description": "The run's effective character values where they differ from the\nparagraph's: its style's, then its overrides.",
+          "$ref": "#/$defs/CharProps"
+        },
+        "overrides": {
+          "description": "The properties set locally on purpose, kept when its style changes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextProp"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "range"
+      ]
+    },
+    "CharProps": {
+      "description": "Character properties: a run's own values, or what a style chain sets.\n`None` is the paragraph's value (for a run) or not set (for a style).",
+      "type": "object",
+      "properties": {
+        "font": {
+          "description": "The font family.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "FrameView": {
       "description": "What a frame shows: the frame-CRS point at the centre of its box, the\nnominal scale (ADR 0015: in CRS units, not true ground scale), the map's\nrotation inside the box (#895), and optionally the frame's own CRS and\nan extent to fit (#850).\n\nWhile `fit_extent` is set the frame fits it ([`FrameScale::FitExtent`]):\nthe box shows the extent's centre (which an edit through `ArtPatch` also\nstores in `center`) at the scale that fits it, and `scale_denominator`\nis kept for when the frame returns to a fixed scale. [`resolve`] gives\nthe centre and scale the frame shows either way.",
       "type": "object",
@@ -5618,6 +6023,13 @@
           "additionalProperties": {
             "$ref": "#/$defs/FrameLayerOverride"
           }
+        },
+        "grids": {
+          "description": "Graticules and projected grids over the map (#872,\n[`super::frame_grid`]), bottom first. Not written when empty.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FrameGrid"
+          }
         }
       },
       "additionalProperties": false,
@@ -5646,6 +6058,148 @@
         }
       },
       "additionalProperties": false
+    },
+    "FrameGrid": {
+      "description": "One grid of a map frame (see the module documentation).",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/GridKind"
+        },
+        "interval": {
+          "description": "`\"auto\"` when absent.",
+          "$ref": "#/$defs/GridInterval",
+          "default": "auto"
+        },
+        "style": {
+          "description": "Stroke slots only; [`default_style`] when absent.",
+          "$ref": "#/$defs/Appearance",
+          "default": {
+            "fill": null,
+            "stroke": {
+              "paint": {
+                "type": "solid",
+                "color": "#808080"
+              },
+              "width_pt": 0.25
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "GridKind": {
+      "description": "What a grid's lines are.",
+      "oneOf": [
+        {
+          "description": "Meridians and parallels of WGS 84, every `interval` degrees. (A\nstruct variant, so a stray field such as `crs` is refused.)",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "graticule"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Lines of constant x and y of `crs` (the frame CRS when absent), every\n`interval` units of it. `crs` must be a projected CRS.",
+          "type": "object",
+          "properties": {
+            "crs": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Crs"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "projected"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "GridInterval": {
+      "description": "How far apart a grid's lines are: chosen from what the frame shows\n(`\"auto\"`, 3 to 12 lines an axis where the frame's aspect allows), or a\nfixed value (`{\"value\": 30}`): degrees for a graticule, grid-CRS units\nfor a projected grid.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "auto"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "GroupMask": {
+      "description": "A group's soft mask (#882): the child `by` (directly in the group, not\na map frame) whose `kind` of value, inverted when `invert` is set,\nmodulates the group's other children. `by` is not drawn while it masks.",
+      "type": "object",
+      "properties": {
+        "by": {
+          "description": "The id of the child that masks.",
+          "$ref": "#/$defs/ArtId"
+        },
+        "kind": {
+          "description": "Its luminance (the default) or its alpha.",
+          "$ref": "#/$defs/MaskKind",
+          "default": "luminance"
+        },
+        "invert": {
+          "description": "Take `1 − value`: hide what it covers.",
+          "type": "boolean",
+          "default": false
+        },
+        "clip": {
+          "description": "Clip to the mask (the default, Illustrator's “Clip”): what it does\nnot cover is hidden. Unset, a luminance mask is drawn over white,\nso what it does not cover is kept. Written only when unset, so a\nclipping mask's JSON has no `clip` key.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "required": [
+        "by"
+      ]
+    },
+    "MaskKind": {
+      "description": "What of a [`Mask`]'s drawing keeps its group (#882): its luminance, as\nIllustrator's opacity masks and SVG's default masks, or its alpha.",
+      "oneOf": [
+        {
+          "description": "The luminance of the mask's colour times its alpha: white keeps,\nblack hides.",
+          "type": "string",
+          "const": "luminance"
+        },
+        {
+          "description": "The mask's alpha: anything opaque keeps, whatever its colour.",
+          "type": "string",
+          "const": "alpha"
+        }
+      ]
     },
     "AttributionScope": {
       "description": "Whose sources an attribution block credits.",
@@ -5803,6 +6357,21 @@
         "split"
       ]
     },
+    "LegendPolicy": {
+      "description": "Which entries a legend lists.",
+      "oneOf": [
+        {
+          "description": "Every rule of every vector layer of the frame, and every single-band\nraster ramp, whatever its visibility and scale range.",
+          "type": "string",
+          "const": "all_rules"
+        },
+        {
+          "description": "The layers drawn at the frame's scale and visibility, and the rules\nwhose scale range holds the frame's scale.",
+          "type": "string",
+          "const": "visible_in_frame"
+        }
+      ]
+    },
     "Swatch": {
       "description": "A named colour of the document. A paint applied from a `global` swatch\nstays linked to it: editing the swatch rewrites the paint. A spot\nswatch is always global.",
       "type": "object",
@@ -5869,6 +6438,136 @@
         "relative_colorimetric",
         "saturation",
         "absolute_colorimetric"
+      ]
+    },
+    "TextStyle": {
+      "description": "A named paragraph or character style of the document. Every property is\noptional; one that is absent is the `based_on` style's (see the module\ndocumentation).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/TextStyleId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TextStyleKind"
+        },
+        "based_on": {
+          "description": "The style this one takes its unset properties from: one of the same\nkind.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "font": {
+          "description": "The font family, as the system names it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "description": "CSS weight, 1–1000.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "leading_pt": {
+          "description": "The distance from one baseline to the next, in points (paragraph).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "align": {
+          "description": "Paragraph.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "space_before_pt": {
+          "description": "Extra space above and below each paragraph, in points (paragraph).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "indent_pt": {
+          "description": "The left indent of every line of each paragraph, in points\n(paragraph).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "description": "The glyphs' colour. A swatch given when the style is made or edited\nis copied in by value.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ]
+    },
+    "TextStyleKind": {
+      "description": "Whether a style is applied to a whole text (paragraph) or to a range of\nit (character).",
+      "type": "string",
+      "enum": [
+        "paragraph",
+        "character"
       ]
     }
   }

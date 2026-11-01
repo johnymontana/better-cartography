@@ -3519,6 +3519,9 @@ pub use art_group::{GroupArt, ReparentArt, UngroupArt};
 // one map frame, one exact, revertible step.
 mod frame_override;
 pub use frame_override::SetFrameOverride;
+// A map frame's graticules and projected grids (#872), one exact step.
+mod frame_grid;
+pub use frame_grid::SetFrameGrids;
 // A group's clip (#879): make, change or release a clipping group.
 mod art_clip;
 pub use art_clip::SetGroupClip;
@@ -3528,7 +3531,17 @@ pub use art_boolean::CombineArt;
 // The document's colour profiles: assign and convert (#860).
 mod color_profile;
 pub use color_profile::{AssignProfile, ColorRewrite, ConvertProfile};
+// Paragraph and character styles and the text that uses them (#867).
+mod text_style;
+pub use text_style::{AddTextStyle, RemoveTextStyle, SetTextStyle, TextStylePatch, restyled_by};
 
+// A group's soft mask (#882): make, change or release a masked group.
+mod art_mask;
+pub use art_mask::SetGroupMask;
 // One feature's fill, stroke, hidden and offset override (#876).
 mod feature_override;
 pub use feature_override::SetFeatureOverride;
+
+// Keep, relink or reset a feature override a refresh held back (#883).
+mod feature_override_conflict;
+pub use feature_override_conflict::{ConflictResolution, ResolveFeatureOverrideConflict};

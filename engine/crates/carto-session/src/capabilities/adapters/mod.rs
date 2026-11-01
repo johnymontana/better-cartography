@@ -17,16 +17,28 @@ mod art_appearance_tests;
 mod art_boolean;
 #[cfg(test)]
 mod art_boolean_tests;
+// Offset path and outline stroke (#889).
+mod art_offset;
+#[cfg(test)]
+mod art_offset_tests;
 // Clipping groups of page artwork (#879).
 mod art_clip;
 #[cfg(test)]
 mod art_clip_tests;
+// Drop shadows and blurs of page artwork (#885).
+mod art_effect;
+#[cfg(test)]
+mod art_effect_tests;
+// Opacity and luminance masks of page artwork (#882).
 mod art_frame;
 mod art_frame_override;
 #[cfg(test)]
 mod art_frame_override_tests;
 #[cfg(test)]
 mod art_frame_tests;
+mod art_mask;
+#[cfg(test)]
+mod art_mask_tests;
 // Groups of page artwork (#855).
 mod art_group;
 #[cfg(test)]
@@ -37,14 +49,26 @@ mod art_image_tests;
 mod art_path;
 #[cfg(test)]
 mod art_path_tests;
+// Node editing of page paths (#861).
+mod art_path_edit;
+#[cfg(test)]
+mod art_path_edit_tests;
 mod art_select;
 #[cfg(test)]
 mod art_select_tests;
+// Editable SVG import (#907).
+mod art_svg;
+#[cfg(test)]
+mod art_svg_tests;
 #[cfg(test)]
 mod art_tests;
 mod art_text;
 #[cfg(test)]
 mod art_text_tests;
+// Paragraph and character styles (#867).
+mod art_text_style;
+#[cfg(test)]
+mod art_text_style_tests;
 mod catalog;
 mod catalog_compare;
 mod catalog_proposal;
@@ -63,6 +87,9 @@ mod document;
 mod elevation;
 mod eval;
 mod feature_override;
+mod feature_override_conflict;
+#[cfg(test)]
+mod feature_override_conflict_tests;
 #[cfg(test)]
 mod feature_override_tests;
 mod fonts;
@@ -85,6 +112,13 @@ mod page_export;
 mod page_furniture;
 #[cfg(test)]
 mod page_furniture_tests;
+// Graticules and projected grids of a map frame (#872).
+mod page_frame_grid;
+#[cfg(test)]
+mod page_frame_grid_tests;
+mod page_legend;
+#[cfg(test)]
+mod page_legend_tests;
 #[cfg(test)]
 mod page_north_arrow_tests;
 mod policy;
@@ -138,6 +172,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page_export::HANDLERS,
     art_select::HANDLERS,
     art_text::HANDLERS,
+    art_text_style::HANDLERS,
     color::HANDLERS,
     art_appearance::HANDLERS,
     art_group::HANDLERS,
@@ -145,9 +180,17 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_clip::HANDLERS,
     fonts::HANDLERS,
     art_boolean::HANDLERS,
+    art_offset::HANDLERS,
     color_profile::HANDLERS,
     feature_override::HANDLERS,
+    feature_override_conflict::HANDLERS,
     page_attribution::HANDLERS,
     art_image::HANDLERS,
     page_furniture::HANDLERS,
+    art_path_edit::HANDLERS,
+    art_effect::HANDLERS,
+    art_mask::HANDLERS,
+    art_svg::HANDLERS,
+    page_frame_grid::HANDLERS,
+    page_legend::HANDLERS,
 ];

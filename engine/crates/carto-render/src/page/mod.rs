@@ -19,7 +19,9 @@
 //!
 //! A clipping group (#879, [`mask`]) is that group with its clip child's
 //! outline as its [`Group::clip`], the clip child itself left out; every
-//! backend isolates and clips such a group (`Group::clip`).
+//! backend isolates and clips such a group (`Group::clip`). A masked group
+//! (#882) is that group with its mask child compiled as the
+//! [`Group::mask`]'s items, the child itself left out.
 //!
 //! A map frame (#844, [`frame`]) is one group too: its fill, the project's
 //! layers drawn by the scene builder for the frame's own centre and scale
@@ -50,6 +52,11 @@
 //! frame it is linked to each time the page is compiled; one that cannot
 //! be measured is a warning and draws nothing.
 //!
+//! A legend (#856, [`legend`]) is one group too: its heading, and each
+//! entry's sample and label, listed from its linked map frame's layers and
+//! styles each time the page is compiled; entries that do not fit are a
+//! warning, never dropped silently.
+//!
 //! A north arrow (#865, [`north_arrow`]) is one group too, turned to true or
 //! grid north of the map frame it is linked to, measured each time the page
 //! is compiled; one that cannot be measured is a warning and draws nothing.
@@ -57,6 +64,12 @@
 //! Area and path text (#851) are one group too, holding the one text item
 //! [`crate::art_text::text_item_on_page`] sets: an area text's visible
 //! lines, a path text along its path artwork.
+//!
+//! A node with enabled effects (#885, [`crate::effects`]) is its group
+//! wrapped in one more, untransformed group that carries them, so a drop
+//! shadow's offset and every blur are in the space the node is placed in
+//! (page points at the top level) whatever the node's own transform, and a
+//! clipping group's shadow falls outside its clip.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -69,7 +82,10 @@ use carto_core::display_list::{DisplayList, Group, Item};
 use crate::SceneOptions;
 
 pub mod frame;
+// Graticules and projected grids of a map frame (#872).
+pub mod grid;
 pub mod image;
+pub mod legend;
 pub mod mask;
 pub mod north_arrow;
 pub mod scale_bar;
@@ -220,11 +236,24 @@ struct Context<'a, 'c> {
     colors: &'a RefCell<crate::color_profile::ColorManager<'c>>,
 }
 
+/// [`compile_drawing`] of one node under its enabled effects (#885): the
+/// drawing wrapped in a group carrying them ([`crate::effects::with_effects`]),
+/// so they apply in the space the node is placed in.
+fn compile_node(
+    node: &ArtNode,
+    parent: &Affine,
+    context: &Context<'_, '_>,
+    warnings: &mut Vec<String>,
+) -> Result<Option<Group>, PageCompileError> {
+    Ok(compile_drawing(node, parent, context, warnings)?
+        .map(|group| crate::effects::with_effects(node, group)))
+}
+
 /// The group of one visible, validated node (a map frame with its map, a
 /// group of artwork with its visible children's groups, #855) placed in a
 /// space whose transform to the page is `parent` (the identity at the top
 /// level); `None` when it paints nothing.
-fn compile_node(
+fn compile_drawing(
     node: &ArtNode,
     parent: &Affine,
     context: &Context<'_, '_>,
@@ -240,7 +269,7 @@ fn compile_node(
     Ok(group)
 }
 
-/// [`compile_node`] before colour management.
+/// [`compile_drawing`] before colour management.
 fn compile_kind(
     node: &ArtNode,
     parent: &Affine,
@@ -265,19 +294,34 @@ fn compile_kind(
                 warnings,
             )?)
         }
-        ArtKind::Group { children, clip } => {
+        ArtKind::Group {
+            children,
+            clip,
+            mask: soft,
+        } => {
             let placed = compose(parent, &node.transform);
             let mut items = Vec::new();
-            // A clipping group's clip child draws nothing (#879, `mask`).
-            for child in children.iter().filter(|c| c.visible && Some(c.id) != *clip) {
+            // A clipping group's clip child draws nothing (#879, `mask`),
+            // nor a masked group's mask child, which is its mask (#882).
+            for child in children
+                .iter()
+                .filter(|c| carto_core::art::mask::draws_in_group(c, *clip, soft.as_ref()))
+            {
                 if let Some(group) = compile_node(child, &placed, context, warnings)? {
                     items.push(Item::Group(group));
                 }
             }
-            (!items.is_empty()).then(|| Group {
+            if items.is_empty() {
+                return Ok(None);
+            }
+            let soft = mask::group_mask(children, soft.as_ref(), |by| {
+                compile_node(by, &placed, context, warnings)
+            })?;
+            Some(Group {
                 name: Some(node.name.clone()),
                 transform: node.transform.map(|v| v as f32),
                 clip: mask::group_clip(children, *clip),
+                mask: soft,
                 items,
                 ..Group::default()
             })
@@ -293,17 +337,21 @@ fn compile_kind(
                 &at_page,
                 context.items,
             ));
-            if frame.is_point() {
+            if frame.is_point() && !carto_core::art::text::is_styled(&node.kind) {
                 node_group(node)
             } else {
                 // Area and path text (#851) need the shaper to break their
-                // lines; what does not fit is reported, never dropped
-                // silently.
+                // lines, and styled text (#867) its paragraph layout; what
+                // does not fit is reported, never dropped silently.
                 warnings.extend(crate::art_text::overset_warning(&at_page, context.items));
-                crate::art_text::text_item_on_page(&at_page, context.items).map(|t| Group {
+                let items: Vec<Item> = crate::art_text::text_items_on_page(&at_page, context.items)
+                    .into_iter()
+                    .map(Item::Text)
+                    .collect();
+                (!items.is_empty()).then(|| Group {
                     name: Some(node.name.clone()),
                     transform: node.transform.map(|v| v as f32),
-                    items: vec![Item::Text(t)],
+                    items,
                     ..Group::default()
                 })
             }
@@ -344,6 +392,15 @@ fn compile_kind(
         ArtKind::ScaleBar { .. } => {
             scale_bar::scale_bar_group(context.project, node, context.items, warnings)
         }
+        // A legend (#856) lists its linked map frame's rules, each with a
+        // sample drawn by the scene's symbol drawer.
+        ArtKind::Legend { .. } => legend::legend_group(
+            context.project,
+            node,
+            context.items,
+            &context.scene.assets,
+            warnings,
+        ),
         // A north arrow (#865) is turned to its linked map frame's north,
         // less its own rotation on the page.
         ArtKind::NorthArrow { .. } => {

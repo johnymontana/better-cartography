@@ -421,13 +421,14 @@ fn keep_stroke(
             patch.subpaths = Some(baked);
             [0.0, 0.0]
         }
-        // A text, a scale bar (#853), a north arrow (#865) or an attribution
-        // block (#884) takes no stroke, so this is not reached for one, nor for
-        // a group, which has no appearance slot of its own; refuse rather than
-        // bake a scale into glyphs or children.
+        // A text, a scale bar (#853), a north arrow (#865), an attribution
+        // block (#884) or a legend (#856) takes no stroke, so this is not
+        // reached for one, nor for a group, which has no appearance slot of
+        // its own; refuse rather than bake a scale into glyphs or children.
         ArtKind::Text { .. }
         | ArtKind::ScaleBar { .. }
         | ArtKind::NorthArrow { .. }
+        | ArtKind::Legend { .. }
         | ArtKind::Attribution { .. }
         | ArtKind::Group { .. } => {
             return Err(range(
@@ -481,7 +482,12 @@ impl Session {
     /// groups it is in (#855).
     fn page_bounds_of(&self, id: ArtId) -> [f64; 4] {
         let parent = self.project.parent_transform(id).unwrap_or(IDENTITY);
-        shaped_bounds_in(self.node(id), &parent, self.page_items_of(id))
+        shaped_bounds_in(
+            &self.project,
+            self.node(id),
+            &parent,
+            self.page_items_of(id),
+        )
     }
 
     /// The visible, unlocked nodes of a page at `point_pt`, topmost first,

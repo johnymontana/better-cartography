@@ -16,8 +16,9 @@ use std::fmt::Write as _;
 
 use base64::Engine as _;
 use carto_core::display_list::{
-    BlendMode, DisplayList, FillRule, Gradient, GradientKind, GradientUnits, Group, ImageItem,
-    Item, LineCap, LineJoin, Paint, Path, PathCmd, PathItem, Stroke, TextAlign, TextItem,
+    BlendMode, DisplayList, Effect, FillRule, Gradient, GradientKind, GradientUnits, Group,
+    ImageItem, Item, LineCap, LineJoin, Mask, MaskKind, Paint, Path, PathCmd, PathItem, Stroke,
+    TextAlign, TextItem,
 };
 use carto_core::style::Color;
 use skia_safe::{EncodedImageFormat, Path as SkPath, PathVerb, Point};
@@ -281,6 +282,9 @@ fn write_svg_inner<'a>(
         group_ids: HashMap::new(),
         label_ids: HashMap::new(),
         clips: 0,
+        masks: 0,
+        mask_filters: HashMap::new(),
+        in_mask: 0,
         text_paths: 0,
         gradients: HashMap::new(),
         patterns: Vec::new(),
@@ -304,6 +308,7 @@ fn write_svg_inner<'a>(
         && root.opacity >= 1.0
         && root.blend == BlendMode::Normal
         && root.clip.is_none()
+        && root.mask.is_none()
         && !root.is_transformed();
     // Every group's id is settled before any feature, clip or text path
     // takes one, so it does not depend on how many of those come first; and
@@ -430,6 +435,13 @@ struct Writer<'a> {
     /// [`Writer::reserve_label_ids`].
     label_ids: HashMap<*const TextItem, String>,
     clips: usize,
+    /// `<mask>`s written so far (#882), for their ids.
+    masks: usize,
+    /// The id of each mask filter in the defs, by what it does.
+    mask_filters: HashMap<&'static str, String>,
+    /// How many masks are being written: their items go to the defs, so the
+    /// body is not flushed to the stream meanwhile.
+    in_mask: usize,
     text_paths: usize,
     /// The id of each gradient in the defs, by its definition without the
     /// id: one `<linearGradient>` serves every path painted alike.
@@ -460,7 +472,10 @@ impl Writer<'_> {
                 .map_or(0, |g| g.stops.len() as u64 * 2048)
         };
         let bytes = match item {
-            Item::Group(g) => g.clip.as_ref().map_or(4096, path_bytes),
+            // A mask's `<mask>` and filter; its items are charged as written.
+            Item::Group(g) => {
+                g.clip.as_ref().map_or(4096, path_bytes) + g.mask.as_ref().map_or(0, |_| 4096)
+            }
             Item::Path(p) => {
                 path_bytes(&p.path)
                     + p.fill.as_ref().map_or(0, paint_bytes)
@@ -513,6 +528,10 @@ impl Writer<'_> {
     }
 
     fn flush_body(&mut self) -> Result<(), RenderError> {
+        // A mask's items are bound for the defs (#882).
+        if self.in_mask > 0 {
+            return Ok(());
+        }
         if let Some(stream) = &mut self.stream {
             (stream.check)()?;
             // Admission precedes generation. This is a second invariant guard
@@ -607,7 +626,7 @@ impl Writer<'_> {
             let id = self.unique_id(&base);
             self.group_ids.insert(std::ptr::from_ref(g), id);
         }
-        for item in &g.items {
+        for item in mask_then_items(g) {
             if let Item::Group(child) = item {
                 self.reserve_layer_ids(child);
             }
@@ -634,7 +653,7 @@ impl Writer<'_> {
         }
         let own = self.group_ids.get(&key).cloned();
         let enclosing = own.as_deref().or(enclosing);
-        for item in &g.items {
+        for item in mask_then_items(g) {
             if let Item::Group(child) = item {
                 self.reserve_inner_group_ids(child, enclosing);
             }
@@ -651,7 +670,7 @@ impl Writer<'_> {
             g.id.as_ref()
                 .and(self.group_ids.get(&std::ptr::from_ref(g)).cloned());
         let scope = own.as_deref().or(scope);
-        for item in &g.items {
+        for item in mask_then_items(g) {
             match item {
                 Item::Group(child) => self.reserve_label_ids(child, scope),
                 Item::Text(t) => {
@@ -669,6 +688,11 @@ impl Writer<'_> {
     fn group(&mut self, g: &Group, scope: Option<&str>) -> Result<(), RenderError> {
         let id = self.group_ids.get(&std::ptr::from_ref(g)).cloned();
         let clip = g.clip.as_ref().map(|clip| self.clip_path(clip));
+        // The mask's items are named as the group's own are (below).
+        let mask = match &g.mask {
+            Some(mask) => Some(self.mask(mask, g.id.as_ref().and(id.as_deref()).or(scope))?),
+            None => None,
+        };
 
         self.body.push_str("<g");
         if let Some(id) = &id {
@@ -702,6 +726,14 @@ impl Writer<'_> {
         if let Some(clip) = clip {
             attr(&mut self.body, "clip-path", &format!("url(#{clip})"));
         }
+        // Drop shadows and blurs (#885, `crate::effects`), applied before
+        // the clip, the mask and the opacity, as Skia applies them.
+        if let Some(filter) = self.effect_filter(g) {
+            attr(&mut self.body, "filter", &format!("url(#{filter})"));
+        }
+        if let Some(mask) = mask {
+            attr(&mut self.body, "mask", &format!("url(#{mask})"));
+        }
         // Kept in the Illustrator profile too: if Illustrator ignores it the
         // attribute costs nothing, and dropping it would turn a multiply
         // hillshade into a normal one wherever Illustrator does read it.
@@ -715,7 +747,10 @@ impl Writer<'_> {
         self.flush_body()?;
         // Temporarily detach callback ownership while it emits into this
         // writer. The stream itself remains installed for image/body flushing.
-        if let Some(stream) = self.stream.take() {
+        // A mask's items hold no terrain (a map frame cannot mask, #882).
+        if self.in_mask == 0
+            && let Some(stream) = self.stream.take()
+        {
             let mut fragment_body = String::new();
             (stream.terrain)(g, &mut |fragment| {
                 (stream.check)()?;
@@ -740,6 +775,180 @@ impl Writer<'_> {
         }
         self.body.push_str("</g>\n");
         Ok(())
+    }
+
+    /// Add the `<filter>` of `g`'s effects (#885) to the defs and return
+    /// its id; `None` for a group without effects or without anything to
+    /// filter. Its region is in the group's user space, the items' bounds
+    /// grown by the effects' reach (`crate::effects::svg_filter_region`);
+    /// each effect filters the one before, starting from `SourceGraphic`.
+    fn effect_filter(&mut self, g: &Group) -> Option<String> {
+        if g.effects.is_empty() {
+            return None;
+        }
+        let [x0, y0, x1, y1] = crate::effects::svg_filter_region(g)?;
+        let id = self.unique_id("effect");
+        let precision = self.style_precision();
+        let n = |v: f32| fmt_num(f64::from(v), precision);
+        let mut f = String::from("<filter");
+        attr(&mut f, "id", &id);
+        attr(&mut f, "filterUnits", "userSpaceOnUse");
+        attr(&mut f, "x", &n(x0.floor()));
+        attr(&mut f, "y", &n(y0.floor()));
+        attr(&mut f, "width", &n((x1 - x0.floor()).ceil()));
+        attr(&mut f, "height", &n((y1 - y0.floor()).ceil()));
+        attr(&mut f, "color-interpolation-filters", "sRGB");
+        f.push_str(">\n");
+        let mut input = "SourceGraphic".to_string();
+        for (i, effect) in g.effects.iter().enumerate() {
+            let result = format!("effect-{}", i + 1);
+            match *effect {
+                Effect::Blur { sigma } => {
+                    f.push_str("<feGaussianBlur");
+                    attr(&mut f, "in", &input);
+                    attr(&mut f, "stdDeviation", &n(sigma.max(0.0)));
+                    attr(&mut f, "result", &result);
+                    f.push_str("/>\n");
+                }
+                Effect::DropShadow {
+                    offset: [dx, dy],
+                    sigma,
+                    color,
+                } => {
+                    let step = |name: &str| format!("{result}-{name}");
+                    f.push_str("<feGaussianBlur");
+                    attr(&mut f, "in", &input);
+                    attr(&mut f, "stdDeviation", &n(sigma.max(0.0)));
+                    attr(&mut f, "result", &step("blur"));
+                    f.push_str("/>\n<feOffset");
+                    attr(&mut f, "in", &step("blur"));
+                    attr(&mut f, "dx", &n(dx));
+                    attr(&mut f, "dy", &n(dy));
+                    attr(&mut f, "result", &step("offset"));
+                    f.push_str("/>\n<feFlood");
+                    paint_attrs(&mut f, "flood-color", Color { a: 255, ..color });
+                    attr(
+                        &mut f,
+                        "flood-opacity",
+                        &fmt_num(f64::from(color.a) / 255.0, 3),
+                    );
+                    attr(&mut f, "result", &step("color"));
+                    f.push_str("/>\n<feComposite");
+                    attr(&mut f, "in", &step("color"));
+                    attr(&mut f, "in2", &step("offset"));
+                    attr(&mut f, "operator", "in");
+                    attr(&mut f, "result", &step("shadow"));
+                    f.push_str("/>\n<feMerge");
+                    attr(&mut f, "result", &result);
+                    f.push_str("><feMergeNode");
+                    attr(&mut f, "in", &step("shadow"));
+                    f.push_str("/><feMergeNode");
+                    attr(&mut f, "in", &input);
+                    f.push_str("/></feMerge>\n");
+                }
+            }
+            input = result;
+        }
+        f.push_str("</filter>\n");
+        self.defs.push_str(&f);
+        Some(id)
+    }
+
+    /// Add a `<mask>` to the defs (#882) and return its id. Its items go in
+    /// it, written as the body's are (`scope` is the group's), so ids stay
+    /// unique and nested masks, clips and gradients go to the defs before
+    /// it. Every mask is a luminance mask, which Illustrator reads: an
+    /// alpha mask's items are painted white by a filter (luminance × alpha
+    /// is then their alpha), and an inverted mask is a white rectangle with
+    /// the items over it painted `1 − colour` (luminance) or black (alpha),
+    /// so `1 − value` where they draw and 1 elsewhere. A mask that does not
+    /// clip is drawn over white, so the rectangle is there exactly when it
+    /// clips and is inverted or neither: an unclipped inverted luminance
+    /// mask is `(1 − colour) × alpha` on nothing, `1 − (value over white)`.
+    /// The region is
+    /// explicit (`maskUnits="userSpaceOnUse"`): SVG's default, the bounding
+    /// box grown by 10 %, would crop what the group draws outside it.
+    fn mask(&mut self, mask: &Mask, scope: Option<&str>) -> Result<String, RenderError> {
+        self.masks += 1;
+        let id = self.unique_id(&format!("mask-{}", self.masks));
+        let filter = match (mask.kind, mask.invert) {
+            (MaskKind::Luminance, false) => None,
+            (MaskKind::Luminance, true) => {
+                Some(self.mask_filter("mask-invert", "-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0"))
+            }
+            (MaskKind::Alpha, false) => {
+                Some(self.mask_filter("mask-alpha", "0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"))
+            }
+            (MaskKind::Alpha, true) => Some(self.mask_filter(
+                "mask-alpha-invert",
+                "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0",
+            )),
+        };
+        let outer = std::mem::take(&mut self.body);
+        self.in_mask += 1;
+        let written = mask
+            .items
+            .iter()
+            .try_for_each(|item| self.item(item, scope));
+        self.in_mask -= 1;
+        let content = std::mem::replace(&mut self.body, outer);
+        written?;
+        let (lo, side) = (self.num(-MASK_EXTENT), self.num(2.0 * MASK_EXTENT));
+        let region = |out: &mut String| {
+            attr(out, "x", &lo);
+            attr(out, "y", &lo);
+            attr(out, "width", &side);
+            attr(out, "height", &side);
+        };
+        self.defs.push_str("<mask");
+        attr(&mut self.defs, "id", &id);
+        attr(&mut self.defs, "maskUnits", "userSpaceOnUse");
+        region(&mut self.defs);
+        self.defs.push_str(">\n");
+        if mask.invert == mask.clip {
+            self.defs.push_str("<rect");
+            region(&mut self.defs);
+            attr(&mut self.defs, "fill", "#ffffff");
+            self.defs.push_str("/>\n");
+        }
+        match &filter {
+            Some(filter) => {
+                self.defs.push_str("<g");
+                attr(&mut self.defs, "filter", &format!("url(#{filter})"));
+                self.defs.push_str(">\n");
+                self.defs.push_str(&content);
+                self.defs.push_str("</g>\n");
+            }
+            None => self.defs.push_str(&content),
+        }
+        self.defs.push_str("</mask>\n");
+        Ok(id)
+    }
+
+    /// The id of the `<filter>` named `base` that maps a mask's colours by
+    /// the `feColorMatrix` `values`, added to the defs the first time. In
+    /// sRGB (`color-interpolation-filters`), as the colours are written: the
+    /// default linearRGB would not invert them. Its region is the mask's.
+    fn mask_filter(&mut self, base: &'static str, values: &str) -> String {
+        if let Some(id) = self.mask_filters.get(base) {
+            return id.clone();
+        }
+        let id = self.unique_id(base);
+        let (lo, side) = (self.num(-MASK_EXTENT), self.num(2.0 * MASK_EXTENT));
+        self.defs.push_str("<filter");
+        attr(&mut self.defs, "id", &id);
+        attr(&mut self.defs, "filterUnits", "userSpaceOnUse");
+        attr(&mut self.defs, "x", &lo);
+        attr(&mut self.defs, "y", &lo);
+        attr(&mut self.defs, "width", &side);
+        attr(&mut self.defs, "height", &side);
+        attr(&mut self.defs, "color-interpolation-filters", "sRGB");
+        self.defs.push_str("><feColorMatrix");
+        attr(&mut self.defs, "type", "matrix");
+        attr(&mut self.defs, "values", values);
+        self.defs.push_str("/></filter>\n");
+        self.mask_filters.insert(base, id.clone());
+        id
     }
 
     /// Add a `<clipPath>` to the defs and return its id.
@@ -1319,6 +1528,16 @@ impl Writer<'_> {
         out.push_str("/>\n");
         Ok(())
     }
+}
+
+/// The half side of a `<mask>`'s region and its filters', in the masked
+/// group's space: as far as a validated node reaches (ADR 0015).
+const MASK_EXTENT: f64 = carto_core::art::MAX_ART_EXTENT_PT;
+
+/// A group's mask items (#882), then its own: the order [`Writer::group`]
+/// writes them in, which the id pre-passes follow.
+fn mask_then_items(g: &Group) -> impl Iterator<Item = &Item> {
+    g.mask.iter().flat_map(|m| m.items.iter()).chain(&g.items)
 }
 
 /// A CSS string, `'…'`: a family name quoted this way is read as written,

@@ -10,7 +10,10 @@
 
 use carto_core::Appearance;
 use carto_core::art::path::{self as core_path, parse_svg_d, to_svg_d};
-use carto_core::art::{ArtError, ArtField, ArtKind, ArtNode, FillRule, IDENTITY, Stroke, Subpath};
+use carto_core::art::{
+    ArtError, ArtField, ArtKind, ArtNode, FillRule, IDENTITY, NodeMode, Stroke, Subpath,
+    apply_transform,
+};
 use carto_core::color::PaintRef;
 use carto_core::command::{AddArt, ArtPatch, DEFAULT_STROKE_WIDTH_PT, SetArt};
 use serde::{Deserialize, Serialize};
@@ -88,6 +91,49 @@ pub struct PathRecord {
     pub node_count: usize,
     /// Each subpath's `closed`, in order.
     pub closed: Vec<bool>,
+    /// Every node on the page, subpath by subpath (#861): what the Layout
+    /// path bar shows, `carto art get` prints and `art.path_node.move`
+    /// takes.
+    pub page_nodes: Vec<PageNode>,
+}
+
+/// A path node on the page (#861): its anchor and handles through the
+/// path's transform to the page (its groups' and its own), in page points,
+/// y down. A pen-drawn path at the page's origin has the identity
+/// transform, so these are its nodes as stored; a moved, rotated or
+/// scaled path's differ.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PageNode {
+    pub id: u32,
+    /// Zero-based index of its subpath.
+    pub subpath: usize,
+    pub mode: NodeMode,
+    pub p: [f64; 2],
+    /// The handle towards the previous node; absent when it has none.
+    #[serde(rename = "in", default, skip_serializing_if = "Option::is_none")]
+    pub in_handle: Option<[f64; 2]>,
+    /// The handle towards the next node; absent when it has none.
+    #[serde(rename = "out", default, skip_serializing_if = "Option::is_none")]
+    pub out_handle: Option<[f64; 2]>,
+}
+
+/// The nodes of `subpaths` through `transform` (local to page).
+pub(crate) fn page_nodes(subpaths: &[Subpath], transform: &[f64; 6]) -> Vec<PageNode> {
+    let map = |p: [f64; 2]| apply_transform(transform, p);
+    subpaths
+        .iter()
+        .enumerate()
+        .flat_map(|(subpath, s)| {
+            s.nodes.iter().map(move |n| PageNode {
+                id: n.id,
+                subpath,
+                mode: n.mode,
+                p: map(n.p),
+                in_handle: n.in_handle.map(map),
+                out_handle: n.out_handle.map(map),
+            })
+        })
+        .collect()
 }
 
 fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
@@ -200,11 +246,16 @@ impl Session {
                 ),
             ));
         };
+        let world = self
+            .project
+            .world_transform(record.node.id)
+            .unwrap_or(IDENTITY);
         Ok(PathRecord {
             svg_d: to_svg_d(subpaths),
             local_bounds_pt: core_path::bounds(subpaths, &IDENTITY),
             node_count: subpaths.iter().map(|s| s.nodes.len()).sum(),
             closed: subpaths.iter().map(|s| s.closed).collect(),
+            page_nodes: page_nodes(subpaths, &world),
             record,
         })
     }

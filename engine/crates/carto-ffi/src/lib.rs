@@ -3627,6 +3627,8 @@ mod color;
 
 // A node's appearance stack, as JSON text (#866).
 mod art_appearance;
+// Drop shadows and blurs (#885).
+mod art_effect;
 // Group, ungroup and move page artwork into and out of groups (#855).
 mod art_group;
 
@@ -3637,15 +3639,34 @@ mod fonts;
 
 // Compound paths and path booleans, as JSON text (#873).
 mod art_boolean;
+// Node editing of page paths (#861).
+mod art_path_edit;
+// Offset path and outline stroke, as JSON text (#889).
+mod art_offset;
 // The document's colour profiles: inspect, assign and convert, as JSON text (#860).
 mod color_profile;
 // Per-feature fill, stroke, hidden and offset overrides, as JSON text (#876).
 mod feature_override;
+// Feature overrides a source refresh held back: list and resolve, as JSON text (#883).
+mod feature_override_conflict;
 
 // Attribution blocks on pages, as JSON text (#884).
 mod page_attribution;
 
 // Frame-linked scale bars on pages, as JSON text (#853).
 mod page_scale_bar;
+
+// Opacity and luminance masks of page artwork, as JSON text (#882).
+mod art_mask;
+// Editable SVG import with a compatibility report, as JSON text (#907).
+mod art_svg;
+// A map frame's grids, as JSON text (#872).
+mod art_frame_grid;
+// Paragraph and character styles, as JSON text (#867).
+mod art_text_style;
+
 // Frame-linked north arrows on pages, as JSON text (#865).
 mod page_north_arrow;
+
+// Dynamic legends on pages, as JSON text (#856).
+mod page_legend;

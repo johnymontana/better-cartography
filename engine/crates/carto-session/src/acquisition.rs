@@ -1584,6 +1584,7 @@ pub use refresh::{
     RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
     RefreshSchema, RefreshSnapshot,
 };
+pub use refresh::{RefreshFeatureOverride, RefreshFeatureOverrides};
 #[cfg(test)]
 mod refresh_tests;
 

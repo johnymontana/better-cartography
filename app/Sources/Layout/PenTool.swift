@@ -110,6 +110,8 @@ extension LayoutWorkspaceModel {
         penDraft = nil
         cancelDrag()
         exitCrop()
+        nodeDrag = nil; nodeSelection = LayoutNodeSelection()
+        exitFrameContents()
     }
 
     // MARK: Canvas dispatch
@@ -117,33 +119,40 @@ extension LayoutWorkspaceModel {
     /// The canvas's press: the pen's when the pen is chosen, else crop
     /// mode's (#874) or a selection gesture.
     func canvasMouseDown(at viewPoint: CGPoint, shift: Bool) {
+        if tool == .anchor { anchorDown(at: viewPoint, shift: shift); return }
         if tool == .pen { penDown(at: viewPoint, shift: shift) } else { pointerDown(at: viewPoint, extend: shift) }
     }
 
     func canvasMouseDragged(to viewPoint: CGPoint, shift: Bool) {
+        if tool == .anchor { anchorDragged(to: viewPoint, shift: shift); return }
         if tool == .pen { penDragged(to: viewPoint, shift: shift) } else { pointerDragged(to: viewPoint, constrained: shift) }
     }
 
     func canvasMouseUp() {
+        if tool == .anchor { anchorUp(); return }
         if tool == .pen { penUp() } else { pointerUp() }
     }
 
-    /// A double-click crops an image (#874) or isolates a group (#855); the
-    /// pen places nodes and does neither.
+    /// A double-click crops an image (#874), edits a map frame's contents
+    /// (#852) or isolates a group (#855); the pen places nodes and does
+    /// none of them, and the anchor tool inserts a node (#861).
     func canvasDoubleClick(at viewPoint: CGPoint) -> Bool {
-        tool == .pen ? false : (enterCrop(atView: viewPoint) || isolate(at: viewPoint))
+        if tool == .anchor { return insertNode(atView: viewPoint) }
+        return tool == .pen
+            ? false : (enterCrop(atView: viewPoint) || enterFrameContents(atView: viewPoint) || isolate(at: viewPoint))
     }
 
-    /// Escape: drops the pen's draft, else ends crop mode (#874), else does
-    /// what #849 does.
+    /// Escape: drops the pen's draft, else ends crop mode (#874) or
+    /// contents mode (#852), else does what #849 does.
     func canvasEscape() -> Bool {
-        discardPen() || escape()
+        anchorEscape() || discardPen() || escape()
     }
 
     /// Delete: takes back the draft's last node, so a misplaced click never
     /// deletes the selection under the draft; with no draft, deletes the
     /// selection (#849).
     func canvasDelete() -> Bool {
+        if deleteNode() { return true }
         guard var draft = penDraft else { return deleteSelection() }
         _ = draft.nodes.popLast()
         draft.press = nil

@@ -23,6 +23,14 @@
 //! symbol, not its label, by `[dx, dy]` points, x right and y down (ADR
 //! 0015). Label overrides (`LayerKind::Vector::label_overrides`) are
 //! separate and unchanged.
+//!
+//! A source refresh (#883) carries the overrides across by key: one whose
+//! key names exactly one feature on both sides stays where it is; one whose
+//! feature is gone, or whose key names several features after the refresh,
+//! moves to [`FeatureOverrides::conflicts`], where it draws nothing until it
+//! is kept (left inactive, the decision recorded), relinked to another key
+//! or reset. The renderer reads only `layer` and `frames`, so a conflict is
+//! inert, and a key a later release brings back does not quietly revive it.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -115,6 +123,70 @@ impl FeatureScope {
     }
 }
 
+impl std::str::FromStr for FeatureScope {
+    type Err = String;
+
+    /// The inverse of [`FeatureScope::name`].
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s == "layer" {
+            return Ok(FeatureScope::Layer);
+        }
+        s.strip_prefix("frame:")
+            .and_then(|id| id.parse().ok())
+            .map(FeatureScope::Frame)
+            .ok_or_else(|| format!("a scope is “layer” or “frame:<id>”, not “{s}”"))
+    }
+}
+
+/// A [`FeatureScope`] stored as its [`name`](FeatureScope::name).
+mod scope_text {
+    use super::FeatureScope;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(scope: &FeatureScope, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&scope.name())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<FeatureScope, D::Error> {
+        let text = String::deserialize(d)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// Why a refresh could not carry an override to exactly one feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FeatureOverrideConflictReason {
+    /// Its feature is gone: no feature of the new release has its key
+    /// (or the key named no feature before the refresh).
+    Orphaned,
+    /// Its key names several features, before or after the refresh.
+    Ambiguous,
+}
+
+/// An override a refresh held back (see the module documentation): kept
+/// as it was, drawn nowhere, until it is kept, relinked or reset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureOverrideConflict {
+    /// `layer`, or `frame:<id>`: the scope it applied in.
+    #[serde(with = "scope_text")]
+    #[schemars(with = "String")]
+    pub scope: FeatureScope,
+    /// Its key, as stored before the refresh (a value of
+    /// [`FeatureOverrides::key_column`], or a rowid of the table before it).
+    pub key: String,
+    pub reason: FeatureOverrideConflictReason,
+    /// The release of the source the override was made against: the one
+    /// the refresh replaced.
+    pub from_release: String,
+    #[serde(rename = "override")]
+    pub feature_override: FeatureOverride,
+    /// Whether it was kept on purpose: left inactive, the decision made.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
+}
+
 /// A vector layer's feature overrides (see the module documentation).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -131,17 +203,59 @@ pub struct FeatureOverrides {
     /// layer-wide ones in that frame only.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub frames: BTreeMap<ArtId, BTreeMap<String, FeatureOverride>>,
+    /// Overrides a refresh could not carry to exactly one feature (#883),
+    /// in the order they arose, at most one per scope and key. Never
+    /// drawn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<FeatureOverrideConflict>,
 }
 
 impl FeatureOverrides {
-    /// No override in any scope.
+    /// No override in any scope and no conflict.
     pub fn is_empty(&self) -> bool {
-        self.layer.is_empty() && self.frames.values().all(BTreeMap::is_empty)
+        self.layer.is_empty()
+            && self.frames.values().all(BTreeMap::is_empty)
+            && self.conflicts.is_empty()
     }
 
-    /// How many overrides there are, over every scope.
+    /// How many overrides there are, over every scope, conflicts included:
+    /// what [`MAX_FEATURE_OVERRIDES`] bounds.
     pub fn len(&self) -> usize {
-        self.layer.len() + self.frames.values().map(BTreeMap::len).sum::<usize>()
+        self.layer.len()
+            + self.frames.values().map(BTreeMap::len).sum::<usize>()
+            + self.conflicts.len()
+    }
+
+    /// Every active override with its scope: layer-wide first, then each
+    /// frame's, each in key order.
+    pub fn active(&self) -> impl Iterator<Item = (FeatureScope, &String, &FeatureOverride)> {
+        let layer = self.layer.iter().map(|(k, o)| (FeatureScope::Layer, k, o));
+        let frames = self.frames.iter().flat_map(|(frame, map)| {
+            map.iter()
+                .map(move |(k, o)| (FeatureScope::Frame(*frame), k, o))
+        });
+        layer.chain(frames)
+    }
+
+    /// The position of the conflict of `key` in `scope`, if there is one.
+    pub fn conflict_index(&self, scope: FeatureScope, key: &str) -> Option<usize> {
+        self.conflicts
+            .iter()
+            .position(|c| c.scope == scope && c.key == key)
+    }
+
+    /// The conflict of `key` in `scope`, if there is one.
+    pub fn conflict(&self, scope: FeatureScope, key: &str) -> Option<&FeatureOverrideConflict> {
+        self.conflict_index(scope, key).map(|i| &self.conflicts[i])
+    }
+
+    /// Hold `conflict` back, replacing an older conflict of the same scope
+    /// and key: the newer override is the one set last.
+    pub fn push_conflict(&mut self, conflict: FeatureOverrideConflict) {
+        match self.conflict_index(conflict.scope, &conflict.key) {
+            Some(i) => self.conflicts[i] = conflict,
+            None => self.conflicts.push(conflict),
+        }
     }
 
     /// The overrides of one scope, if it has any.
@@ -194,13 +308,15 @@ impl FeatureOverrides {
             key_column: self.key_column.clone(),
             layer,
             frames: BTreeMap::new(),
+            conflicts: Vec::new(),
         }
     }
 
     /// Check the overrides of a layer of kind `kind`: vector layers only,
-    /// at most [`MAX_FEATURE_OVERRIDES`], every key 1 to [`MAX_KEY_BYTES`]
-    /// printable bytes (an integer when keyed by `rowid`) and every
-    /// displacement finite and bounded.
+    /// at most [`MAX_FEATURE_OVERRIDES`] (conflicts included), every key 1
+    /// to [`MAX_KEY_BYTES`] printable bytes (an integer when keyed by
+    /// `rowid`), every displacement finite and bounded, and at most one
+    /// conflict per scope and key.
     pub fn validate_for(&self, kind: &LayerKind) -> Result<(), String> {
         if self.is_empty() {
             return Ok(());
@@ -226,6 +342,25 @@ impl FeatureOverrides {
             for (key, o) in map {
                 validate_key(key, self.key_column.is_none())?;
                 o.validate().map_err(|e| format!("feature “{key}”: {e}"))?;
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for c in &self.conflicts {
+            let key = &c.key;
+            validate_key(key, self.key_column.is_none())?;
+            c.feature_override
+                .validate()
+                .map_err(|e| format!("feature “{key}”: {e}"))?;
+            if c.from_release.len() > MAX_KEY_BYTES {
+                return Err(format!(
+                    "the release of the conflict of “{key}” is longer than {MAX_KEY_BYTES} bytes"
+                ));
+            }
+            if !seen.insert((c.scope, key.as_str())) {
+                return Err(format!(
+                    "feature “{key}” has two conflicts in scope {}",
+                    c.scope.name()
+                ));
             }
         }
         Ok(())
@@ -423,5 +558,97 @@ mod tests {
         o.set(FeatureScope::Frame(a), "2", None);
         assert!(o.frames.is_empty());
         assert!(!o.is_empty());
+    }
+    /// #883: held-back overrides round-trip with their scope as text, are
+    /// never drawn (`in_frame` leaves them out), count toward the cap and
+    /// are validated like active ones, at most one per scope and key.
+    #[test]
+    fn conflicts_round_trip_count_and_validate() {
+        let frame = ArtId::new();
+        let mut layer = vector("Places");
+        let o = &mut layer.feature_overrides;
+        o.key_column = Some("id".into());
+        o.set(FeatureScope::Layer, "A", Some(red()));
+        let held = |scope, key: &str, reason| FeatureOverrideConflict {
+            scope,
+            key: key.into(),
+            reason,
+            from_release: "v1".into(),
+            feature_override: red(),
+            kept: false,
+        };
+        o.push_conflict(held(
+            FeatureScope::Layer,
+            "C",
+            FeatureOverrideConflictReason::Orphaned,
+        ));
+        o.push_conflict(held(
+            FeatureScope::Frame(frame),
+            "F",
+            FeatureOverrideConflictReason::Ambiguous,
+        ));
+        assert_eq!(o.len(), 3);
+        assert!(!o.is_empty());
+        assert_eq!(o.active().count(), 1);
+        let mut p = Project::new("Conflicts");
+        p.layers.push(layer);
+        let json = p.to_json().unwrap();
+        assert!(
+            json.contains(&format!(r#""scope": "frame:{frame}""#)),
+            "{json}"
+        );
+        assert!(json.contains(r#""reason": "ambiguous""#), "{json}");
+        assert!(!json.contains(r#""kept""#), "{json}");
+        let back = Project::from_json(&json).unwrap();
+        assert_eq!(back, p);
+        let o = &mut p.layers[0].feature_overrides;
+        assert!(o.in_frame(frame).conflicts.is_empty());
+        assert!(o.in_frame(frame).layer.contains_key("A"));
+        // A newer conflict of the same scope and key replaces the older.
+        let mut newer = held(
+            FeatureScope::Layer,
+            "C",
+            FeatureOverrideConflictReason::Ambiguous,
+        );
+        newer.from_release = "v2".into();
+        o.push_conflict(newer);
+        assert_eq!(o.conflicts.len(), 2);
+        assert_eq!(
+            o.conflict(FeatureScope::Layer, "C").unwrap().from_release,
+            "v2"
+        );
+        p.validate_terrain_storage().unwrap();
+        // Two of one scope and key, a bad key and a bad scope are refused.
+        let o = &mut p.layers[0].feature_overrides;
+        let twin = o.conflicts[0].clone();
+        o.conflicts.push(twin);
+        let e = p.validate_terrain_storage().unwrap_err();
+        assert!(e.contains("two conflicts"), "{e}");
+        p.layers[0].feature_overrides.conflicts.pop();
+        p.layers[0].feature_overrides.conflicts[0].key = String::new();
+        assert!(p.validate_terrain_storage().is_err());
+        let bad = json.replace(&format!("frame:{frame}"), "frame:nope");
+        assert!(Project::from_json(&bad).is_err());
+        assert_eq!("layer".parse::<FeatureScope>(), Ok(FeatureScope::Layer));
+        assert_eq!(
+            format!("frame:{frame}").parse::<FeatureScope>(),
+            Ok(FeatureScope::Frame(frame))
+        );
+        // The cap counts conflicts.
+        let mut full = FeatureOverrides {
+            key_column: Some("id".into()),
+            ..FeatureOverrides::default()
+        };
+        for i in 0..MAX_FEATURE_OVERRIDES {
+            full.layer.insert(i.to_string(), red());
+        }
+        full.push_conflict(held(
+            FeatureScope::Layer,
+            "x",
+            FeatureOverrideConflictReason::Orphaned,
+        ));
+        let kind = &p.layers[0].kind;
+        let e = full.validate_for(kind).unwrap_err();
+        assert!(e.contains("at most 10000"), "{e}");
     }
 }

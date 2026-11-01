@@ -40,8 +40,9 @@
 //! (#842), point `Text` (#845, [`text`]) and the map frame `Frame`
 //! ([`frame`], #844), the placed image `Image` ([`image`], #874), the
 //! frame-linked scale bar `ScaleBar` ([`furniture`], #853), the north arrow
-//! `NorthArrow` ([`north_arrow`], #865) and the attribution block
-//! `Attribution` ([`attribution`], #884) are the kinds so far, and `Group`
+//! `NorthArrow` ([`north_arrow`], #865), the attribution block
+//! `Attribution` ([`attribution`], #884) and the frame-linked legend
+//! `Legend` ([`legend`], #856) are the kinds so far, and `Group`
 //! (#855, [`group`]): child nodes placed in the group's own space. The enum is
 //! internally tagged by `"type"` with no catch-all variant: a build that
 //! meets a kind it does not know fails to read the file and never rewrites
@@ -71,17 +72,27 @@ mod appearance;
 pub mod attribution;
 // Compound paths and the four path booleans (#873).
 pub mod boolean;
+pub mod effects;
 pub mod frame;
+// Graticules and projected grids of a map frame (#872).
+pub mod frame_grid;
 pub mod frame_overrides;
 pub mod furniture;
 pub mod group;
 pub mod hit;
 pub mod image;
+pub mod legend;
 pub mod mask;
 pub mod north_arrow;
+// Offset path and outline stroke (#889).
+pub mod offset;
 pub mod path;
+// Node editing of paths: move, modes, insert, delete, split, join (#861).
+pub mod path_edit;
 mod rect;
 pub mod text;
+// Paragraph and character styles and style runs (#867).
+pub mod text_style;
 pub mod transform;
 
 use std::collections::HashSet;
@@ -96,15 +107,21 @@ pub use appearance::{
     StrokeAlign,
 };
 pub use attribution::{AttributionScope, AttributionTextStyle};
+pub use effects::{Effect, EffectKind, MAX_EFFECT_EXTENT_PT, MAX_EFFECTS};
 pub use frame::{FrameScale, FrameView};
+pub use frame_grid::{FrameGrid, GridInterval, GridKind};
 pub use frame_overrides::FrameLayerOverride;
 pub use furniture::{ScaleBarStyle, ScaleLabelFormat, ScaleUnits};
 pub use group::{ArtLocation, MAX_GROUP_DEPTH};
 pub use image::{MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE_PX};
-pub use mask::MAX_CLIP_DEPTH;
+pub use legend::{LegendChange, LegendEntryId, LegendPolicy};
+pub use mask::{GroupMask, MAX_CLIP_DEPTH, MaskKind};
 pub use north_arrow::{GeoPoint, NorthArrowStyle, NorthMode, NorthReference};
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
 pub use text::{FontSpec, MAX_TEXT_BYTES, TextAlign, TextFrame, VAlign};
+pub use text_style::{
+    CharProps, MAX_TEXT_RUNS, TextProp, TextRun, TextStyle, TextStyleId, TextStyleKind,
+};
 
 use crate::project::Project;
 
@@ -183,6 +200,10 @@ uuid_id!(
     /// An appearance slot's stable identity, unique within its appearance
     /// (#866).
     SlotId
+);
+uuid_id!(
+    /// An effect's stable identity, unique within its appearance (#885).
+    EffectId
 );
 
 /// A named paper size. ISO sizes are defined in millimetres, US sizes in
@@ -363,6 +384,31 @@ pub enum ArtKind {
         /// Point, area or path text (#851); point when absent.
         #[serde(default, skip_serializing_if = "TextFrame::is_point")]
         frame: TextFrame,
+        /// The paragraph style the text is set in (#867, [`text_style`]):
+        /// its values are in the text's own fields, but for `overrides`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paragraph_style: Option<TextStyleId>,
+        /// The properties set on the text itself on purpose, kept when its
+        /// paragraph style changes (#867).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        overrides: Vec<TextProp>,
+        /// Style runs over byte ranges of `content` (#867): character
+        /// styles and values for part of the text.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        runs: Vec<TextRun>,
+        /// Baseline to baseline, in points; the font's own line spacing when
+        /// absent (#867).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leading_pt: Option<f64>,
+        /// Extra space above and below each paragraph after the first and
+        /// before the last, in points (#867).
+        #[serde(default, skip_serializing_if = "text::is_zero")]
+        space_before_pt: f64,
+        #[serde(default, skip_serializing_if = "text::is_zero")]
+        space_after_pt: f64,
+        /// The left indent of every line, in points (#867).
+        #[serde(default, skip_serializing_if = "text::is_zero")]
+        indent_pt: f64,
     },
     /// A map frame ([`frame`], #844): a `w` × `h` box spanning `(0, 0)–(w,
     /// h)` in the node's space that shows the project's layers as `view`
@@ -380,11 +426,15 @@ pub enum ArtKind {
     /// its own (#866 adds that); hiding or locking it hides or locks them.
     /// A clipping group (#879, [`mask`]) names in `clip` the child, a
     /// rectangle or path directly in it, whose outline clips the others;
-    /// that child is not drawn while it clips.
+    /// that child is not drawn while it clips. A masked group (#882,
+    /// [`mask`]) names in `mask` the child directly in it whose luminance or
+    /// alpha modulates the others; that child is not drawn while it masks.
     Group {
         children: Vec<ArtNode>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clip: Option<ArtId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mask: Option<GroupMask>,
     },
     /// An attribution block ([`attribution`], #884): point text whose
     /// content is `prefix`, the credits of the sources `scope` shows joined
@@ -462,6 +512,25 @@ pub enum ArtKind {
         style: NorthArrowStyle,
         size_pt: f64,
         font: FontSpec,
+    },
+    /// A legend ([`legend`], #856) listing the style rules of the layers
+    /// the map frame `frame` on the same page shows, each with a sample of
+    /// its symbol: which entries (`entries_policy`), in how many `columns`,
+    /// each column at most `max_height_pt` tall, under an optional
+    /// `heading`, set in `text_style`. Its entries are derived from the
+    /// frame when drawn, never stored. Labels and heading are drawn in the
+    /// node's fill; no stroke.
+    Legend {
+        frame: ArtId,
+        #[serde(default)]
+        entries_policy: LegendPolicy,
+        #[serde(default = "legend::default_columns")]
+        columns: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_height_pt: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        heading: Option<String>,
+        text_style: AttributionTextStyle,
     },
 }
 
@@ -580,6 +649,32 @@ pub enum ArtField {
     BarStyle,
     /// Whether a scale bar draws its note (#853).
     ShowNote,
+    /// An appearance's effects as a whole (#885).
+    Effects,
+    /// One effect's fields (#885), reported under `/effects/<i>`.
+    EffectId,
+    EffectDxPt,
+    EffectDyPt,
+    EffectBlurPt,
+    EffectColor,
+    EffectOpacity,
+    EffectRadiusPt,
+    /// A group's mask (#882): a child that is not directly in it, a map
+    /// frame, the clip child, or masked groups nested too deep.
+    Mask,
+    /// A map frame's graticules and projected grids (#872).
+    Grids,
+    /// A text's paragraph style, overrides, style runs and a run's range
+    /// (#867).
+    ParagraphStyle,
+    Overrides,
+    Runs,
+    RunsRange,
+    /// A text's leading, paragraph spacing and indent (#867).
+    LeadingPt,
+    SpaceBeforePt,
+    SpaceAfterPt,
+    IndentPt,
     /// Which north a north arrow shows (#865).
     NorthMode,
     /// Where a north arrow takes north (#865).
@@ -588,6 +683,14 @@ pub enum ArtField {
     ArrowStyle,
     /// A north arrow's size, in points (#865).
     ArrowSizePt,
+    /// Which entries a legend lists (#856).
+    EntriesPolicy,
+    /// A legend's columns (#856).
+    Columns,
+    /// The tallest a legend's column may be, in points (#856).
+    MaxHeightPt,
+    /// A legend's heading (#856).
+    Heading,
 }
 
 impl ArtField {
@@ -600,17 +703,21 @@ impl ArtField {
     /// `"separator"`, `"prefix"`, `"suffix"` or `"credits"`, a scale
     /// bar's (#853) `"frame"` (its linked map frame: the same JSON key as a
     /// text's frame, since each kind owns one), `"units"`, `"segments"`,
-    /// `"length_hint_pt"`, `"style"` and `"label_format/show_note"`, or a
-    /// north arrow's (#865) `"frame"`, `"mode"`, `"reference"`, `"style"`
-    /// and `"size_pt"`; a font's own fields are the JSON pointer
+    /// `"length_hint_pt"`, `"style"` and `"label_format/show_note"`, a
+    /// legend's (#856) `"frame"`, `"entries_policy"`, `"columns"`,
+    /// `"max_height_pt"` and `"heading"`, or a north arrow's (#865)
+    /// `"frame"`, `"mode"`, `"reference"`, `"style"` and `"size_pt"`; a
+    /// font's own fields are the JSON pointer
     /// below `font`: `"font/family"`, `"font/size_pt"`, `"font/weight"`, a
     /// text frame's below `frame`: `"frame/w"`, `"frame/h"`,
     /// `"frame/inset"`, `"frame/path"`, `"frame/offset"`; an appearance's
     /// `"slots"`, and a slot's own fields (#866) as the slot spells them:
     /// `"id"`, `"paint"`, `"opacity"`, `"blend"`, `"width_pt"`, `"cap"`,
-    /// `"join"`, `"dash"`, `"align"`, `"enabled"`, `"kind"`; an image's
-    /// `"asset"`, `"sha256"`, `"px"`, `"crop_px"`, `"profile"` or
-    /// `"source_name"` (#874).
+    /// `"join"`, `"dash"`, `"align"`, `"enabled"`, `"kind"`; an
+    /// appearance's `"effects"`, and an effect's own fields (#885) as the
+    /// effect spells them: `"id"`, `"dx_pt"`, `"dy_pt"`, `"blur_pt"`,
+    /// `"color"`, `"opacity"`, `"radius_pt"`; an image's `"asset"`,
+    /// `"sha256"`, `"px"`, `"crop_px"`, `"profile"` or `"source_name"` (#874).
     pub const fn name(self) -> &'static str {
         match self {
             ArtField::Name => "name",
@@ -677,10 +784,32 @@ impl ArtField {
             ArtField::LengthHintPt => "length_hint_pt",
             ArtField::BarStyle => "style",
             ArtField::ShowNote => "label_format/show_note",
+            ArtField::Effects => "effects",
+            ArtField::EffectId => "id",
+            ArtField::EffectDxPt => "dx_pt",
+            ArtField::EffectDyPt => "dy_pt",
+            ArtField::EffectBlurPt => "blur_pt",
+            ArtField::EffectColor => "color",
+            ArtField::EffectOpacity => "opacity",
+            ArtField::EffectRadiusPt => "radius_pt",
+            ArtField::Mask => "mask",
+            ArtField::Grids => "grids",
+            ArtField::ParagraphStyle => "paragraph_style",
+            ArtField::Overrides => "overrides",
+            ArtField::Runs => "runs",
+            ArtField::RunsRange => "runs/range",
+            ArtField::LeadingPt => "leading_pt",
+            ArtField::SpaceBeforePt => "space_before_pt",
+            ArtField::SpaceAfterPt => "space_after_pt",
+            ArtField::IndentPt => "indent_pt",
             ArtField::NorthMode => "mode",
             ArtField::NorthReference => "reference",
             ArtField::ArrowStyle => "style",
             ArtField::ArrowSizePt => "size_pt",
+            ArtField::EntriesPolicy => "entries_policy",
+            ArtField::Columns => "columns",
+            ArtField::MaxHeightPt => "max_height_pt",
+            ArtField::Heading => "heading",
         }
     }
 }
@@ -697,6 +826,9 @@ pub struct ArtError {
     /// The appearance slot the value is in, by index, for a slot's field
     /// (#866): reported at `/slots/<i>/<field>`.
     pub slot: Option<usize>,
+    /// The appearance effect the value is in, by index, for an effect's
+    /// field (#885): reported at `/effects/<i>/<field>`.
+    pub effect: Option<usize>,
 }
 
 impl ArtError {
@@ -706,6 +838,7 @@ impl ArtError {
             message: message.into(),
             unavailable_until: None,
             slot: None,
+            effect: None,
         }
     }
 
@@ -914,6 +1047,9 @@ impl ArtNode {
         if let ArtKind::NorthArrow { .. } = self.kind {
             furniture::check_rigid("north arrow", "size_pt", &self.transform).map_err(context)?;
         }
+        if let ArtKind::Legend { .. } = self.kind {
+            legend::validate_transform(&self.transform).map_err(context)?;
+        }
         // A clipping group's bounds are its clip's (#879); every child is
         // still bounded, so the reach is of everything in it.
         let reach = mask::content_bounds_through(self, &self.transform)
@@ -959,12 +1095,12 @@ impl ArtNode {
             | ArtKind::Image { w, h, .. } => transformed_box(t, [0.0, 0.0, *w, *h]),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, t),
             ArtKind::Text { anchor, frame, .. } => transformed_box(t, text::bounds(*anchor, frame)),
-            ArtKind::Group { children, clip } => match mask::clip_child(children, *clip) {
+            ArtKind::Group { children, clip, .. } => match mask::clip_child(children, *clip) {
                 Some(by) => by.bounds_in(t),
                 None => group::bounds(children, t),
             },
             ArtKind::Attribution { anchor, .. } => transformed_box(t, attribution::bounds(*anchor)),
-            ArtKind::ScaleBar { .. } | ArtKind::NorthArrow { .. } => {
+            ArtKind::ScaleBar { .. } | ArtKind::Legend { .. } | ArtKind::NorthArrow { .. } => {
                 transformed_box(t, self.kind.local_bounds())
             }
         }
@@ -1036,6 +1172,7 @@ impl ArtKind {
             ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale_bar",
             ArtKind::NorthArrow { .. } => "north_arrow",
+            ArtKind::Legend { .. } => "legend",
         }
     }
 
@@ -1051,6 +1188,7 @@ impl ArtKind {
             ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale bar",
             ArtKind::NorthArrow { .. } => "north arrow",
+            ArtKind::Legend { .. } => "legend",
         }
     }
 
@@ -1066,7 +1204,8 @@ impl ArtKind {
                 frame,
                 ..
             } => text::validate(content, font, *tracking_pt, *anchor)
-                .and_then(|()| text::validate_frame(frame)),
+                .and_then(|()| text::validate_frame(frame))
+                .and_then(|()| text::validate_styling(self)),
             ArtKind::Frame { w, h, view, .. } => frame::validate(*w, *h, view),
             ArtKind::Attribution {
                 text_style,
@@ -1077,9 +1216,13 @@ impl ArtKind {
                 credits,
                 ..
             } => attribution::validate(text_style, *anchor, separator, prefix, suffix, credits),
-            ArtKind::Group { children, clip } => {
-                group::validate(children).and_then(|()| mask::validate(children, *clip))
-            }
+            ArtKind::Group {
+                children,
+                clip,
+                mask,
+            } => group::validate(children)
+                .and_then(|()| mask::validate(children, *clip))
+                .and_then(|()| mask::validate_mask(children, *clip, mask.as_ref())),
             ArtKind::Image {
                 asset,
                 sha256,
@@ -1111,6 +1254,13 @@ impl ArtKind {
                 reference,
                 ..
             } => north_arrow::validate(*size_pt, font, reference),
+            ArtKind::Legend {
+                columns,
+                max_height_pt,
+                heading,
+                text_style,
+                ..
+            } => legend::validate(*columns, *max_height_pt, heading.as_deref(), text_style),
         }
     }
 
@@ -1142,6 +1292,7 @@ impl ArtKind {
             }
             ArtKind::ScaleBar { .. } => furniture::check_appearance(appearance),
             ArtKind::NorthArrow { .. } => furniture::check_ink("north arrow", appearance),
+            ArtKind::Legend { .. } => legend::check_appearance(appearance),
         }
     }
 
@@ -1151,7 +1302,7 @@ impl ArtKind {
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &IDENTITY),
             ArtKind::Text { anchor, frame, .. } => text::bounds(*anchor, frame),
             ArtKind::Frame { w, h, .. } => rect::bounds(*w, *h),
-            ArtKind::Group { children, clip } => match mask::clip_child(children, *clip) {
+            ArtKind::Group { children, clip, .. } => match mask::clip_child(children, *clip) {
                 Some(by) => by.bounds_in(&IDENTITY),
                 None => group::bounds(children, &IDENTITY),
             },
@@ -1163,6 +1314,7 @@ impl ArtKind {
                 ..
             } => furniture::bounds(*length_hint_pt, label_format),
             ArtKind::NorthArrow { size_pt, .. } => north_arrow::bounds(*size_pt),
+            ArtKind::Legend { .. } => legend::bounds(),
         }
     }
 
@@ -1192,20 +1344,32 @@ impl ArtKind {
                 tracking_pt,
                 anchor,
                 frame,
-            } => text::to_items(
-                content,
-                font,
-                *align,
-                *tracking_pt,
-                *anchor,
-                frame,
-                appearance,
-            ),
+                ..
+            } => {
+                // Styled text (#867) takes the shaper's paragraph layout,
+                // which `carto_render::art_text` draws.
+                if text::is_styled(self) {
+                    return Vec::new();
+                }
+                text::to_items(
+                    content,
+                    font,
+                    *align,
+                    *tracking_pt,
+                    *anchor,
+                    frame,
+                    appearance,
+                )
+            }
             ArtKind::Frame { w, h, .. } => frame::to_items(*w, *h, appearance),
-            ArtKind::Group { children, clip } => {
+            ArtKind::Group {
+                children,
+                clip,
+                mask,
+            } => {
                 let items: Vec<crate::display_list::Item> = children
                     .iter()
-                    .filter(|c| c.visible && Some(c.id) != *clip)
+                    .filter(|c| mask::draws_in_group(c, *clip, mask.as_ref()))
                     .filter_map(|c| {
                         let items = c.kind.to_items(&c.appearance);
                         (!items.is_empty()).then(|| {
@@ -1218,19 +1382,21 @@ impl ArtKind {
                         })
                     })
                     .collect();
-                // A clipping group's items draw inside its clip (#879).
-                match mask::clip_child(children, *clip).and_then(mask::clip_outline) {
-                    Some(outline) if !items.is_empty() => {
-                        vec![crate::display_list::Item::Group(
-                            crate::display_list::Group {
-                                clip: Some(outline),
-                                items,
-                                ..crate::display_list::Group::default()
-                            },
-                        )]
-                    }
-                    _ => items,
+                // A clipping group's items draw inside its clip (#879), a
+                // masked group's through its mask (#882).
+                let outline = mask::clip_child(children, *clip).and_then(mask::clip_outline);
+                let soft = mask::mask_items(children, mask.as_ref());
+                if items.is_empty() || (outline.is_none() && soft.is_none()) {
+                    return items;
                 }
+                vec![crate::display_list::Item::Group(
+                    crate::display_list::Group {
+                        clip: outline,
+                        mask: soft,
+                        items,
+                        ..crate::display_list::Group::default()
+                    },
+                )]
             }
             ArtKind::Attribution {
                 text_style,
@@ -1247,18 +1413,23 @@ impl ArtKind {
             // Its lengths take the linked frame's measurement, which needs
             // PROJ: `carto_render::page::scale_bar` draws it.
             ArtKind::ScaleBar { .. } => Vec::new(),
+            // Its entries take the project's layers and the shaper:
+            // `carto_render::page::legend` draws it.
+            ArtKind::Legend { .. } => Vec::new(),
             // Its direction takes the linked frame's convergence, which
             // needs PROJ: `carto_render::page::north_arrow` draws it.
             ArtKind::NorthArrow { .. } => Vec::new(),
         }
     }
 
-    /// The map frame this node is linked to: a scale bar's (#853) or a
-    /// north arrow's (#865) `frame`; `None` for a kind without a link.
-    /// Links are found here and nowhere else.
+    /// The map frame this node is linked to: a scale bar's (#853), a
+    /// legend's (#856) or a north arrow's (#865) `frame`; `None` for a kind
+    /// without a link. Links are found here and nowhere else.
     pub fn linked_frame(&self) -> Option<ArtId> {
         match self {
-            ArtKind::ScaleBar { frame, .. } | ArtKind::NorthArrow { frame, .. } => Some(*frame),
+            ArtKind::ScaleBar { frame, .. }
+            | ArtKind::Legend { frame, .. }
+            | ArtKind::NorthArrow { frame, .. } => Some(*frame),
             ArtKind::Rect { .. }
             | ArtKind::Path { .. }
             | ArtKind::Text { .. }

@@ -326,8 +326,13 @@ fn bezier_paths_from_the_cli_show_nodes_handles_and_exact_bounds() {
         );
     }
     let text = carto(&["art", "get", p, &id]);
-    assert_eq!(text.len(), 2, "{text:?}");
+    // Its line, the path data and one line per node on the page (#861).
+    assert_eq!(text.len(), 4, "{text:?}");
     assert_eq!(text[1], "svg-d M10 10 C40 0 60 40 90 10");
+    assert_eq!(
+        text[2],
+        "node 1 subpath 1 corner at 3.53,3.53 mm in none out 14.11,0 mm"
+    );
 
     // A closed ring, placed with --at, from Subpath JSON.
     let ring = json!([{"closed": true, "nodes": [

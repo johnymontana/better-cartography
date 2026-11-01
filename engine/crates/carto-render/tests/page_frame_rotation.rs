@@ -397,6 +397,7 @@ fn a_box_turned_on_the_page_keeps_its_labels_upright_there() {
         ArtKind::Group {
             children: vec![node],
             clip: None,
+            mask: None,
         },
     );
     group.transform = rotation(20.0);
@@ -452,6 +453,7 @@ fn line_labels_read_left_to_right_on_the_page_past_a_quarter_turn() {
         ArtKind::Group {
             children: vec![node],
             clip: None,
+            mask: None,
         },
     );
     group.transform = rotation(120.0);

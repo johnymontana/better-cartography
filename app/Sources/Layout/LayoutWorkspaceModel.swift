@@ -54,6 +54,9 @@ final class LayoutWorkspaceModel {
     /// Crop mode on one placed image (#874): its crop handles replace the
     /// selection's, and a handle drag is sent only when it ends.
     var crop: LayoutCrop?
+    /// Contents mode on one map frame (#852, `FrameContentsMode`): a drag
+    /// pans its map and a pinch zooms it, each sent only when it ends.
+    var frameContents: LayoutFrameContents?
     /// The pointer gesture on the page, if one is running (#849): drawn by
     /// the selection overlay, sent to the engine only when it ends.
     var drag: LayoutDrag?
@@ -71,6 +74,12 @@ final class LayoutWorkspaceModel {
     /// The path the pen is drawing (#858, `PenTool`): drawn by the pen
     /// overlay, sent to the engine only when it is finished.
     var penDraft: LayoutPenDraft?
+    /// The anchor tool's selected nodes and running drag (#861, `NodeTool`):
+    /// presentation only, a drag sent to the engine only when it ends.
+    var nodeSelection = LayoutNodeSelection()
+    var nodeDrag: LayoutNodeDrag?
+    /// The edited path's `PathRecord`, read once per page change (#861).
+    @ObservationIgnored var cachedAnchorPath: (key: String, path: LayoutAnchorPath?)?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var cachedPages: [LayoutPageSummary] = []
@@ -115,6 +124,10 @@ final class LayoutWorkspaceModel {
             drag = nil
             isolatedGroupID = nil
             crop = nil
+            // The anchor tool's nodes are of a path on that page (#861).
+            nodeDrag = nil
+            nodeSelection = LayoutNodeSelection()
+            frameContents = nil
             if !document.state.selectedArtIDs.isEmpty { document.state.selectedArtIDs = [] }
         }
         selectedPageID = id

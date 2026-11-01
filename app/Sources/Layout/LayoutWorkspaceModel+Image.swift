@@ -236,34 +236,41 @@ extension LayoutWorkspaceModel {
         return true
     }
 
-    // MARK: The canvas's pointer and Escape (#849 with crop mode)
+    // MARK: The canvas's pointer and Escape (#849 with crop mode and #852's contents mode)
 
-    /// A press: crop mode's handles first, then #849's selection gestures.
+    /// A press: crop mode's handles first, then contents mode's pan
+    /// (#852), then #849's selection gestures.
     func pointerDown(at viewPoint: CGPoint, extend: Bool) {
         if crop != nil, beginCropDrag(at: viewPoint) { return }
+        if frameContents != nil, beginContentsPan(at: viewPoint) { return }
         beginDrag(at: viewPoint, extend: extend)
     }
 
     func pointerDragged(to viewPoint: CGPoint, constrained: Bool) {
         if crop?.gesture != nil { updateCropDrag(to: viewPoint); return }
+        if case .pan = frameContents?.gesture { updateContentsPan(to: viewPoint); return }
         updateDrag(to: viewPoint, constrained: constrained)
     }
 
     @discardableResult
     func pointerUp() -> Bool {
         if crop?.gesture != nil { return commitCropDrag() }
+        if case .pan = frameContents?.gesture { return commitContentsPan() }
         return commitDrag()
     }
 
-    /// Escape: crop mode's first, then #849's.
+    /// Escape: crop mode's first, then contents mode's (#852), then #849's.
     @discardableResult
     func escape() -> Bool {
-        cancelCrop() || cancelSelectionOrDrag()
+        cancelCrop() || cancelFrameContents() || cancelSelectionOrDrag()
     }
 
     /// What the overlay draws: crop mode's source and crop handles, or the
     /// selection.
     func overlayDrawing(_ geometry: LayoutPageGeometry) -> LayoutSelectionDrawing {
+        // The anchor tool draws the edited path's nodes instead (#861).
+        if tool == .anchor, anchorPath != nil { return LayoutSelectionDrawing() }
+        if let contents = activeFrameContents { return frameContentsDrawing(contents, geometry: geometry) }
         guard let crop = activeCrop else { return selectionDrawing(geometry) }
         return LayoutSelectionDrawing.crop(crop, geometry: geometry)
     }
