@@ -7,8 +7,8 @@ use std::path::Path;
 use carto_core::art::{ArtKind, Page};
 use carto_core::display_list::DisplayList;
 use carto_render::pdf::{
-    FontPolicy, IccProfiles, PdfError, PdfFrame, PdfOptions, PdfPage, PdfPageLayers, check_with,
-    write_pdf_document_with,
+    FontPolicy, IccProfiles, PdfError, PdfFrame, PdfOptions, PdfPage, PdfPageLayers, PdfxProfile,
+    check_with, write_pdf_document_with, write_pdfx_document,
 };
 
 use super::PageExportJob;
@@ -74,13 +74,15 @@ pub(super) fn pdf_page(size_pt: [f64; 2], bleed_pt: f64, include_bleed: bool) ->
 
 /// `pages` written as one PDF into `file`, their text's fonts as `fonts`
 /// says (#862) and their tagged CMYK in the ICC `profiles` it was read in
-/// (#868): two steps, the document and the file.
+/// (#868), as PDF/X-4 for `pdfx` (#899): two steps, the document and the
+/// file.
 pub(super) fn write_pdf_file(
     file: &Path,
     pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
     title: Option<String>,
     fonts: FontPolicy,
     profiles: &IccProfiles,
+    pdfx: Option<&PdfxProfile>,
     step: &mut dyn FnMut(ExportProgress) -> bool,
 ) -> Result<(), SessionError> {
     let options = PdfOptions {
@@ -88,8 +90,11 @@ pub(super) fn write_pdf_file(
         fonts,
         ..PdfOptions::default()
     };
-    let bytes = write_pdf_document_with(pages, &options, profiles)
-        .map_err(carto_render::RenderError::from)?;
+    let bytes = match pdfx {
+        Some(pdfx) => write_pdfx_document(pages, &options, profiles, pdfx),
+        None => write_pdf_document_with(pages, &options, profiles),
+    }
+    .map_err(carto_render::RenderError::from)?;
     let mut go_on = |done_rows| {
         if step(ExportProgress {
             done_rows,
@@ -123,6 +128,7 @@ impl PageExportJob {
             (!self.page_name.is_empty()).then(|| self.page_name.clone()),
             self.options.fonts,
             &self.pdf_profiles,
+            self.pdfx.as_ref().map(|p| &p.profile),
             step,
         )
     }
