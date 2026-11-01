@@ -49,6 +49,12 @@ struct LayoutPagesSidebar: View {
                     .disabled(model.selectedPage == nil)
                     .help("Add a map frame of the current map view to the page's margin box")
                     .accessibilityLabel("Add Map Frame")
+                // #874: File ▸ Place….
+                Button { PlaceImage.choose(into: model) } label: { Label("Image", systemImage: "photo") }
+                    .labelStyle(.iconOnly)
+                    .disabled(model.selectedPage == nil)
+                    .help("Place a PNG, JPEG or TIFF image on the page (⇧⌘P)")
+                    .accessibilityLabel("Place Image")
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             LayoutFooter()

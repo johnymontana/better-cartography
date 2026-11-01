@@ -1,11 +1,12 @@
-//! The PDF writer's operators, boxes, groups and refusals, and two of the
-//! raster backend's compositing tests (`raster::tests`) mirrored through
-//! poppler's `pdftoppm` where it is installed.
+//! The PDF writer's operators, boxes, groups and refusals, and the raster
+//! backend's compositing tests (`raster::tests`) mirrored through poppler's
+//! `pdftoppm` where it is installed: group opacity, a clipped group, a
+//! clipped group in an opacity group and every blend mode (#875).
 use std::process::Command;
 
 use carto_core::display_list::{
-    BlendMode, DisplayList, FillRule, Gradient, GradientStop, Group, ImageItem, Item, LineCap,
-    LineJoin, Paint, Path, PathItem, Stroke, TextItem,
+    BlendMode, DisplayList, FillRule, Gradient, GradientStop, Group, Item, LineCap, LineJoin,
+    Paint, Path, PathItem, Stroke, TextItem,
 };
 use carto_core::style::Color;
 
@@ -13,11 +14,11 @@ use super::*;
 
 const GREY: Color = Color::rgb(128, 128, 128);
 
-fn square(side: f32) -> Path {
+pub(super) fn square(side: f32) -> Path {
     Path::polygon(&[[0.0, 0.0], [side, 0.0], [side, side], [0.0, side]])
 }
 
-fn filled(path: Path, color: Color) -> Item {
+pub(super) fn filled(path: Path, color: Color) -> Item {
     Item::Path(PathItem {
         path,
         fill: Some(color.into()),
@@ -26,7 +27,7 @@ fn filled(path: Path, color: Color) -> Item {
     })
 }
 
-fn list(items: Vec<Item>) -> DisplayList {
+pub(super) fn list(items: Vec<Item>) -> DisplayList {
     DisplayList {
         root: Group {
             items,
@@ -36,7 +37,7 @@ fn list(items: Vec<Item>) -> DisplayList {
     }
 }
 
-fn plain() -> PdfOptions {
+pub(super) fn plain() -> PdfOptions {
     PdfOptions {
         title: None,
         compress: false,
@@ -44,7 +45,7 @@ fn plain() -> PdfOptions {
 }
 
 /// The uncompressed PDF of `dl` on a page of `size`, as text.
-fn text(dl: &DisplayList, page: &PdfPage) -> String {
+pub(super) fn text(dl: &DisplayList, page: &PdfPage) -> String {
     String::from_utf8_lossy(&write_pdf_page(dl, page, &plain()).unwrap()).into_owned()
 }
 
@@ -309,57 +310,72 @@ fn the_same_list_writes_the_same_bytes() {
     assert!(a.contains("/Filter /FlateDecode"), "{a}");
 }
 
-#[test]
-fn gradients_and_patterns_are_refused_naming_their_slice() {
-    let refused = |dl: &DisplayList| {
-        let found = unsupported(dl).expect("refused");
-        let Err(PdfError::Unsupported(u)) =
-            write_pdf_page(dl, &PdfPage::trimmed([10.0, 10.0]), &plain())
-        else {
-            panic!("written");
-        };
-        assert_eq!(u, found);
-        (u.kind, u.slice, u.message())
-    };
-    // Images are written (#863): text and an image in a group are not
-    // refused.
-    let image = Item::Image(ImageItem {
-        width: 1,
-        height: 1,
-        rgba: std::sync::Arc::new(vec![0u8; 4]).into(),
-        dest: [0.0, 0.0, 1.0, 1.0],
-    });
-    let mut nested = Group::default();
-    nested.push(Item::Text(TextItem::new(
-        "A",
-        [0.0, 0.0],
-        12.0,
-        Color::BLACK,
-    )));
-    nested.push(image.clone());
-    assert_eq!(unsupported(&list(vec![Item::Group(nested), image])), None);
-    let gradient = Paint {
+fn two_stops(from: Color, to: Color) -> Vec<GradientStop> {
+    vec![
+        GradientStop {
+            offset: 0.0,
+            color: from,
+        },
+        GradientStop {
+            offset: 1.0,
+            color: to,
+        },
+    ]
+}
+
+/// A paint of `gradient` over a black fallback.
+pub(super) fn graded(gradient: Gradient) -> Paint {
+    Paint {
         tagged: None,
         overprint: false,
         color: Color::BLACK,
-        gradient: Some(Gradient::linear_at_angle(
-            0.0,
-            vec![
-                GradientStop {
-                    offset: 0.0,
-                    color: Color::BLACK,
-                },
-                GradientStop {
-                    offset: 1.0,
-                    color: Color::WHITE,
-                },
-            ],
-        )),
+        gradient: Some(gradient),
         pattern: None,
+    }
+}
+
+/// Gradients and patterns are written (#875), no longer refused: a linear
+/// gradient as an axial shading, a radial one as a radial shading, an
+/// image pattern as a coloured tiling pattern; each written once however
+/// many items paint it, the same bytes every time. Text with a gradient is
+/// painted in its colour, as the raster backend paints it.
+#[test]
+fn gradients_and_patterns_are_shadings_and_tiling_patterns_written_once() {
+    let linear = graded(Gradient::linear_at_angle(
+        0.0,
+        two_stops(Color::BLACK, Color::WHITE),
+    ));
+    let radial = graded(Gradient::radial_in_bounds(two_stops(
+        Color::rgb(255, 0, 0),
+        Color::rgb(0, 0, 255),
+    )));
+    let tile = carto_core::display_list::ImageData {
+        width: 2,
+        height: 2,
+        rgba: std::sync::Arc::new(vec![255; 16]),
+    };
+    let patterned = Paint {
+        tagged: None,
+        overprint: false,
+        color: Color::WHITE,
+        gradient: None,
+        pattern: Some(carto_core::display_list::Pattern {
+            image: std::sync::Arc::new(tile),
+            scale: 1.0,
+            origin: carto_core::display_list::PatternOrigin::Page,
+        }),
+    };
+    let fill = |paint: &Paint| {
+        Item::Path(PathItem {
+            path: square(10.0),
+            fill: Some(paint.clone()),
+            stroke: None,
+            feature: None,
+        })
     };
     let stroked = |paint: Paint, width: f32| {
         Item::Path(PathItem {
-            path: square(1.0),
+            path: square(10.0),
             fill: None,
             stroke: Some(Stroke {
                 paint,
@@ -368,28 +384,208 @@ fn gradients_and_patterns_are_refused_naming_their_slice() {
             feature: None,
         })
     };
+    let mut text = TextItem::new("A", [0.0, 0.0], 12.0, Color::rgb(0, 128, 0));
+    text.paint.gradient = linear.gradient.clone();
+    let dl = list(vec![
+        fill(&linear),
+        fill(&linear),
+        fill(&radial),
+        fill(&patterned),
+        fill(&patterned),
+        stroked(linear.clone(), 2.0),
+        // A stroke that draws nothing paints no gradient.
+        stroked(radial.clone(), 0.0),
+    ]);
+    assert!(check(&dl).is_ok());
+    assert!(check(&list(vec![Item::Text(text)])).is_ok());
+    let pdf = String::from_utf8_lossy(
+        &write_pdf_page(&dl, &PdfPage::trimmed([20.0, 20.0]), &plain()).unwrap(),
+    )
+    .into_owned();
+    assert_eq!(pdf.matches("/ShadingType 2").count(), 1, "{pdf}");
+    assert_eq!(pdf.matches("/ShadingType 3").count(), 1, "{pdf}");
+    // The two squares and the stroke share one box: one axial pattern.
+    assert_eq!(pdf.matches("/PatternType 2").count(), 2, "{pdf}");
+    assert_eq!(pdf.matches("/PatternType 1").count(), 1, "{pdf}");
+    assert!(pdf.contains("/PaintType 1"), "{pdf}");
+    assert!(pdf.contains("/TilingType 1"), "{pdf}");
+    assert!(pdf.contains("/Extend [true true]"), "{pdf}");
+    assert!(pdf.contains("/Interpolate false"), "{pdf}");
+    assert!(pdf.contains("/Pattern cs\n"), "{pdf}");
+    assert!(pdf.contains("/Pattern CS\n"), "{pdf}");
+    assert!(pdf.contains("/Pattern <<"), "{pdf}");
+    // No `B` with a pattern.
+    assert!(!pdf.contains("\nB\n"), "{pdf}");
+    assert_eq!(pdf.matches("\nS\n").count(), 1, "{pdf}");
+    let page = PdfPage::trimmed([20.0, 20.0]);
     assert_eq!(
-        refused(&list(vec![stroked(gradient.clone(), 1.0)])),
-        (
-            UnsupportedKind::Gradient,
-            "#875",
-            "gradients and patterns in PDF arrive with #875".into()
-        )
-    );
-    // Text painted with a gradient is refused as a path is.
-    let mut graded = TextItem::new("A", [0.0, 0.0], 12.0, Color::BLACK);
-    graded.paint = gradient.clone();
-    assert_eq!(refused(&list(vec![Item::Text(graded)])).1, "#875");
-    // A stroke that draws nothing paints no gradient.
-    assert_eq!(unsupported(&list(vec![stroked(gradient, 0.0)])), None);
-    assert_eq!(
-        unsupported(&list(vec![filled(square(1.0), Color::BLACK)])),
-        None
+        write_pdf_page(&dl, &page, &PdfOptions::default()).unwrap(),
+        write_pdf_page(&dl, &page, &PdfOptions::default()).unwrap()
     );
     assert!(matches!(
         write_pdf_page(&list(vec![]), &PdfPage::trimmed([0.0, 10.0]), &plain()),
         Err(PdfError::Page(_))
     ));
+}
+
+/// `dl` on a page of `size` points drawn by poppler at 72 dpi and by the
+/// raster backend on white, a pixel a point: (poppler's, the raster's)
+/// RGBA, or `None` (and a skip notice) without poppler.
+pub(super) fn poppler_and_raster(
+    test: &str,
+    dl: &DisplayList,
+    size: [u32; 2],
+) -> Option<(Vec<u8>, Vec<u8>)> {
+    let pdf = write_pdf_page(
+        dl,
+        &PdfPage::trimmed([f64::from(size[0]), f64::from(size[1])]),
+        &PdfOptions::default(),
+    )
+    .unwrap();
+    let (width, pixels) = poppler(test, &pdf)?;
+    assert_eq!(width, size[0], "{test}");
+    assert_eq!(pixels.len(), (size[0] * size[1] * 4) as usize, "{test}");
+    let raster = crate::render_rgba(dl, size[0], size[1], Some(Color::WHITE)).unwrap();
+    Some((pixels, raster))
+}
+
+/// Assert that poppler draws `dl` within the golden DSSIM of the raster
+/// backend (see [`poppler_and_raster`]); skips without poppler.
+pub(super) fn assert_poppler_matches_raster(test: &str, dl: &DisplayList, size: [u32; 2]) {
+    let Some((pdf, raster)) = poppler_and_raster(test, dl, size) else {
+        return;
+    };
+    let score = carto_testkit::golden::dssim(&raster, &pdf, size[0], size[1]);
+    eprintln!("{test}: poppler against the raster backend, DSSIM {score:e}");
+    assert!(
+        score < carto_testkit::golden::THRESHOLD,
+        "{test}: DSSIM {score} against the raster backend"
+    );
+}
+
+/// Every blend mode over a coloured base, a group of two colours (one of
+/// them translucent) blended onto two base colours: poppler's pixel is
+/// the raster backend's.
+#[test]
+fn every_blend_mode_matches_the_raster() {
+    for mode in BlendMode::ALL {
+        let mut g = Group {
+            blend: mode,
+            ..Default::default()
+        };
+        g.push(filled(
+            Path::polygon(&[[8.0, 0.0], [24.0, 0.0], [24.0, 8.0], [8.0, 8.0]]),
+            Color::rgb(100, 180, 90),
+        ));
+        g.push(filled(
+            Path::polygon(&[[8.0, 8.0], [24.0, 8.0], [24.0, 16.0], [8.0, 16.0]]),
+            Color::rgba(230, 40, 160, 160),
+        ));
+        let dl = list(vec![
+            filled(
+                Path::polygon(&[[0.0, 0.0], [16.0, 0.0], [16.0, 16.0], [0.0, 16.0]]),
+                Color::rgb(200, 80, 40),
+            ),
+            filled(
+                Path::polygon(&[[16.0, 0.0], [32.0, 0.0], [32.0, 16.0], [16.0, 16.0]]),
+                Color::rgb(40, 120, 200),
+            ),
+            Item::Group(g),
+        ]);
+        let test = format!("every_blend_mode_matches_the_raster ({mode})");
+        let Some((pdf, raster)) = poppler_and_raster(&test, &dl, [32, 16]) else {
+            return;
+        };
+        for (x, y) in [(4, 4), (12, 4), (20, 4), (28, 4), (12, 12), (20, 12)] {
+            let (p, r) = (pixel(&pdf, 32, x, y), pixel(&raster, 32, x, y));
+            assert!(
+                p.iter().zip(r).all(|(a, b)| a.abs_diff(b) <= 3),
+                "{mode} at ({x}, {y}): poppler {p:?}, raster {r:?}"
+            );
+        }
+    }
+}
+
+/// #875's acceptance: a clipped group inside a group at half opacity, as
+/// `a_clipped_group_is_isolated` with an outer group around it. Both
+/// groups are isolated, so the multiply group blends with nothing but the
+/// clipped group's own items, and the grey is composited at half its
+/// alpha over the red, as the raster backend composites it.
+#[test]
+fn a_clipped_group_inside_an_opacity_group_matches_the_raster() {
+    let render = |clip: Option<Path>| {
+        let mut multiply = Group {
+            blend: BlendMode::Multiply,
+            ..Default::default()
+        };
+        multiply.push(filled(square(16.0), GREY));
+        let mut clipped = Group {
+            clip,
+            ..Default::default()
+        };
+        clipped.push(Item::Group(multiply));
+        let mut outer = Group {
+            opacity: 0.5,
+            ..Default::default()
+        };
+        outer.push(Item::Group(clipped));
+        let dl = list(vec![
+            filled(square(16.0), Color::rgb(255, 0, 0)),
+            Item::Group(outer),
+        ]);
+        poppler_and_raster(
+            "a_clipped_group_inside_an_opacity_group_matches_the_raster",
+            &dl,
+            [16, 16],
+        )
+        .map(|(pdf, raster)| (pixel(&pdf, 16, 8, 8), pixel(&raster, 16, 8, 8)))
+    };
+    let near =
+        |p: [u8; 4], expected: [u8; 4]| p.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 2);
+    for clip in [Some(square(16.0)), Some(square(8.0)), None] {
+        let Some((pdf, raster)) = render(clip.clone()) else {
+            return;
+        };
+        assert!(
+            near(pdf, raster),
+            "{clip:?}: poppler {pdf:?}, raster {raster:?}"
+        );
+    }
+    let (pdf, _) = render(Some(square(16.0))).unwrap();
+    assert!(
+        near(pdf, [192, 64, 64, 255]),
+        "half the grey over the red, got {pdf:?}"
+    );
+    // Outside a smaller clip, only the red.
+    let mut multiply = Group {
+        blend: BlendMode::Multiply,
+        ..Default::default()
+    };
+    multiply.push(filled(square(16.0), GREY));
+    let mut clipped = Group {
+        clip: Some(square(4.0)),
+        ..Default::default()
+    };
+    clipped.push(Item::Group(multiply));
+    let mut outer = Group {
+        opacity: 0.5,
+        ..Default::default()
+    };
+    outer.push(Item::Group(clipped));
+    let dl = list(vec![
+        filled(square(16.0), Color::rgb(255, 0, 0)),
+        Item::Group(outer),
+    ]);
+    let (pdf, raster) = poppler_and_raster(
+        "a_clipped_group_inside_an_opacity_group_matches_the_raster",
+        &dl,
+        [16, 16],
+    )
+    .unwrap();
+    for (x, y) in [(2, 2), (12, 12)] {
+        assert!(near(pixel(&pdf, 16, x, y), pixel(&raster, 16, x, y)));
+    }
+    assert!(near(pixel(&pdf, 16, 12, 12), [255, 0, 0, 255]));
 }
 
 /// `pdf` rendered by poppler at 72 dpi as RGB rows, or `None` (and a
@@ -414,7 +610,7 @@ fn poppler(test: &str, pdf: &[u8]) -> Option<(u32, Vec<u8>)> {
     Some((png.width, png.rgba))
 }
 
-fn pixel(rgba: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+pub(super) fn pixel(rgba: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
     let i = ((y * width + x) * 4) as usize;
     [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
 }
@@ -521,7 +717,7 @@ fn shown_origins(content: &str) -> Vec<[f64; 2]> {
 }
 
 /// The page content stream (object 4) of an uncompressed PDF.
-fn page_content(pdf: &str) -> &str {
+pub(super) fn page_content(pdf: &str) -> &str {
     let obj = &pdf[pdf.find("\n4 0 obj").unwrap()..];
     let start = obj.find("stream\n").unwrap() + "stream\n".len();
     &obj[start..obj.find("\nendstream").unwrap()]
@@ -578,7 +774,7 @@ fn installed(test: &str, family: &str, weight: u16, sample: &str) -> Option<Text
 }
 
 /// The uncompressed object `n` of `pdf`, up to its `endobj`.
-fn object(pdf: &str, n: i32) -> &str {
+pub(super) fn object(pdf: &str, n: i32) -> &str {
     let obj = &pdf[pdf.find(&format!("\n{n} 0 obj")).unwrap()..];
     &obj[..obj.find("endobj").unwrap()]
 }
@@ -799,7 +995,6 @@ fn a_restricted_font_and_a_colour_font_are_refused_naming_them() {
         "Bangkok",
     ) {
         let dl = list(vec![filled(square(1.0), Color::BLACK), Item::Text(t)]);
-        assert_eq!(unsupported(&dl), None);
         let Err(PdfError::Font(refusal)) =
             write_pdf_page(&dl, &PdfPage::trimmed([10.0, 10.0]), &plain())
         else {

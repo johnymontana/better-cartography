@@ -294,3 +294,47 @@ fn a_clip_child_leaves_its_group_only_after_a_release() {
     release.apply(&mut p).unwrap();
     RemoveArt::new(e).apply(&mut p).unwrap();
 }
+
+/// #874 with #879: a placed image is never a clip (it has no outline to
+/// clip by and is refused as one), but draws as a clipping group's content.
+#[test]
+fn a_placed_image_does_not_clip_but_is_clipped() {
+    let mut photo = ArtNode::new(
+        "Photo",
+        ArtKind::Image {
+            asset: "photo.png".into(),
+            sha256: "0".repeat(64),
+            px: [100, 50],
+            crop_px: [0.0, 0.0, 100.0, 50.0],
+            w: 100.0,
+            h: 50.0,
+            profile: None,
+            source_name: "photo.png".into(),
+        },
+    );
+    photo.appearance = Appearance::fill(Paint::solid(Color::rgb(0x33, 0x66, 0x99)));
+    assert!(!can_clip(&photo));
+    assert!(clip_outline(&photo).is_none());
+    let pid = photo.id;
+    let refused = group(
+        "By image",
+        vec![photo.clone(), ellipse(0.0, 0.0)],
+        Some(pid),
+    );
+    let err = refused.validate().unwrap_err();
+    assert!(
+        err.message.contains("only a rectangle or a path clips"),
+        "{}",
+        err.message
+    );
+    let e = ellipse(0.0, 0.0);
+    let eid = e.id;
+    let g = group("Clipped image", vec![photo, e], Some(eid));
+    g.validate().unwrap();
+    // The ellipse's bounds, not the image's, are the group's.
+    let b = g.kind.local_bounds();
+    assert!(
+        (b[2] - 100.0).abs() < 1e-6 && (b[3] - 60.0).abs() < 1e-6,
+        "{b:?}"
+    );
+}

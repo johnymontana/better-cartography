@@ -738,3 +738,155 @@ fn a_spot_ink_with_two_alternates_across_pages_is_a_warning() {
         "{warnings:?}"
     );
 }
+
+/// An 8 × 8 checker of two warm colours as PNG bytes: a pattern tile.
+fn checker_png() -> Vec<u8> {
+    let mut rgba = Vec::with_capacity(8 * 8 * 4);
+    for y in 0..8 {
+        for x in 0..8 {
+            rgba.extend_from_slice(if (x / 4 + y / 4) % 2 == 0 {
+                &[232, 218, 179, 255]
+            } else {
+                &[121, 85, 72, 255]
+            });
+        }
+    }
+    let mut png = carto_render::PngWriter::new(Vec::new(), 8, 8, true, 72.0).unwrap();
+    png.write_strip(&carto_render::Strip {
+        y: 0,
+        width: 8,
+        height: 8,
+        depth: carto_render::SampleDepth::Eight,
+        rgba,
+    })
+    .unwrap();
+    png.finish().unwrap()
+}
+
+/// #875 on the session: an A4 page whose map frame draws a layer filled
+/// with a gradient (one stop translucent), a layer filled with an image
+/// pattern at the layer's opacity and a layer multiplied over them
+/// exports to PDF through export.page.run and export.pages.run, where it
+/// was refused before, as shadings, a tiling pattern and a blend mode; and
+/// poppler draws it within the golden DSSIM of the page's PNG export.
+#[test]
+fn a_frame_with_gradient_pattern_and_multiplied_layers_exports_to_pdf() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new("Fills");
+    s.project.crs = Crs::Epsg { code: 3857 };
+    let mut import = |name: &str, [x0, y0, x1, y1]: [f64; 4]| {
+        let path = dir.path().join(format!("{name}.geojson"));
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"type":"FeatureCollection","features":[{{"type":"Feature","properties":{{}},
+                "geometry":{{"type":"Polygon","coordinates":[[[{x0},{y0}],[{x1},{y0}],[{x1},{y1}],
+                [{x0},{y1}],[{x0},{y0}]]]}}}}]}}"#
+            ),
+        )
+        .unwrap();
+        s.import_vector(&path, Some(name)).unwrap().id
+    };
+    let graded = import("Graded", [9.93, 49.97, 10.05, 50.05]);
+    let patterned = import("Patterned", [9.99, 50.0, 10.1, 50.08]);
+    let multiplied = import("Multiplied", [9.96, 49.95, 10.06, 50.03]);
+    s.add_asset("checker.png", checker_png()).unwrap();
+    s.set_style_json(
+        &graded,
+        r##"{"rules": [{"name": "graded", "symbol": {"layers": [
+          {"type": "fill", "color": "#90caf9", "gradient": {"kind": {"type": "linear", "angle_deg": 90},
+           "stops": [{"offset": 0, "color": "#bbdefb"}, {"offset": 1, "color": "#1e88e580"}]}}]}}]}"##,
+    )
+    .unwrap();
+    s.set_style_json(
+        &patterned,
+        r##"{"rules": [{"name": "patterned", "symbol": {"layers": [
+          {"type": "pattern", "asset": "checker.png", "scale": 3.84, "opacity": 0.8}]}}]}"##,
+    )
+    .unwrap();
+    s.set_style_json(
+        &multiplied,
+        r##"{"rules": [{"name": "multiplied", "symbol": {"layers": [
+          {"type": "fill", "color": "#ef9a9a"}]}}]}"##,
+    )
+    .unwrap();
+    s.set_layer_blend(&multiplied, "multiply").unwrap();
+    let a4 = page(&mut s, "Fills", PageSize::A4);
+    frame(&mut s, &a4, "Map", [5.08, 5.08], [150.0, 150.0], 200_000.0);
+
+    let pdf = dir.path().join("fills.pdf");
+    let options = PageExportOptions {
+        format: PageExportFormat::Pdf,
+        ..PageExportOptions::default()
+    };
+    let Started::New(done) = s
+        .export_page(&a4, &pdf, &options, JobRequest::default(), &mut |_| true)
+        .unwrap()
+    else {
+        panic!("existing job");
+    };
+    assert_eq!(done.format, PageExportFormat::Pdf);
+    let job = s.job_record(&done.job_id).unwrap();
+    assert_eq!(job.state, JobState::Completed);
+    assert_eq!(job.operation_id.as_deref(), Some("export.page.run"));
+    let bytes = std::fs::read(&pdf).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("/ShadingType 2"), "the gradient");
+    assert!(text.contains("/S /Luminosity"), "its translucent stop");
+    assert!(text.contains("/PatternType 1"), "the pattern");
+    assert!(text.contains("/Interpolate false"), "sampled nearest");
+    assert!(text.contains("/BM /Multiply"), "the multiplied layer");
+
+    let all = dir.path().join("all.pdf");
+    let done = pages_export(&s, None, &all, &PagesExportOptions::default());
+    assert_eq!(done.pages.len(), 1);
+    assert_eq!(
+        done.pages[0].layers,
+        ["Map / Graded", "Map / Patterned", "Map / Multiplied"]
+    );
+    assert!(String::from_utf8_lossy(&std::fs::read(&all).unwrap()).contains("/ShadingType 2"));
+
+    let test = "a_frame_with_gradient_pattern_and_multiplied_layers_exports_to_pdf";
+    if !pdf_tools(test) {
+        return;
+    }
+    qpdf_check(&pdf);
+    qpdf_check(&all);
+    // Against the PNG export at 150 dpi, the whole page through Splash and
+    // Cairo at 150 dpi, cropped to the export's 1240 pixels (poppler
+    // rounds A4's 1240.16 up). Not scaled to fit as
+    // `assert_pdf_page_matches_png` does: Splash would move the pattern's
+    // nearest-sampled cell edges by a pixel there. The frame's corner is
+    // on a whole pixel (5.08 mm is 30 pixels) and a pattern pixel is 8, so
+    // no cell edge falls on half a pixel, where rounding decides.
+    let png = dir.path().join("fills.png");
+    let options = PageExportOptions {
+        format: PageExportFormat::Png,
+        dpi: 150.0,
+        ..PageExportOptions::default()
+    };
+    let Started::New(done) = s
+        .export_page(&a4, &png, &options, JobRequest::default(), &mut |_| true)
+        .unwrap()
+    else {
+        panic!("existing job");
+    };
+    let (w, h) = (done.width_px.unwrap(), done.height_px.unwrap());
+    let reference = carto_testkit::golden::read_png(&png).unwrap();
+    let bound = Tolerance::RasterDssim.bound();
+    for tool in ["pdftoppm", "pdftocairo"] {
+        let out = dir.path().join(tool);
+        let status = std::process::Command::new(tool)
+            .args(["-png", "-singlefile", "-r", "150"])
+            .arg(&pdf)
+            .arg(&out)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let drawn = carto_testkit::golden::read_png(&out.with_extension("png")).unwrap();
+        let drawn = crop(&drawn, [0, 0, w, h]);
+        let score = carto_testkit::golden::dssim(&reference.rgba, &drawn, w, h);
+        eprintln!("{tool} vs PNG at 150 dpi, DSSIM {score:e} (bound {bound})");
+        assert!(score <= bound, "{tool}: DSSIM {score} > {bound}");
+    }
+}

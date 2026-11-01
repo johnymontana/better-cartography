@@ -45,6 +45,7 @@ mod art_frame;
 // Groups of page artwork (#855).
 mod art_frame_override;
 mod art_group;
+mod art_image;
 mod art_path;
 mod art_select;
 mod art_text;
@@ -73,6 +74,7 @@ mod model;
 mod offline;
 mod page;
 mod page_export;
+mod page_furniture;
 mod proposal;
 mod recipe;
 mod refresh;
@@ -580,6 +582,8 @@ pub fn manifest() -> &'static [Capability] {
             art_group::ROWS,
             art_frame_override::ROWS,
             art_clip::ROWS,
+            art_image::ROWS,
+            page_furniture::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));

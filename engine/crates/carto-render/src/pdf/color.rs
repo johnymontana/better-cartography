@@ -458,10 +458,8 @@ impl Writer {
             return;
         }
         let gs = self.gstate(GsKey {
-            fill_alpha: None,
-            stroke_alpha: None,
-            blend: None,
             overprint: Some(flags),
+            ..GsKey::default()
         });
         let name = res.gstate(gs);
         content.set_parameters(Name(name.as_bytes()));

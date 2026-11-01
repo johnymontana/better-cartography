@@ -18,6 +18,7 @@ mod art;
 mod art_appearance;
 mod art_frame;
 mod art_frame_override;
+mod art_image;
 mod art_text;
 mod art_transform;
 // `carto art group|ungroup|reparent` (#855).
@@ -37,6 +38,7 @@ mod eval;
 mod jobs;
 mod label_tidy;
 mod page;
+mod page_scale_bar;
 mod proposal;
 mod terrain;
 

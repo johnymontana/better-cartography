@@ -109,32 +109,35 @@ extension LayoutWorkspaceModel {
         guard tool != old else { return }
         penDraft = nil
         cancelDrag()
+        exitCrop()
     }
 
     // MARK: Canvas dispatch
 
-    /// The canvas's press: the pen's when the pen is chosen, else a
-    /// selection gesture.
+    /// The canvas's press: the pen's when the pen is chosen, else crop
+    /// mode's (#874) or a selection gesture.
     func canvasMouseDown(at viewPoint: CGPoint, shift: Bool) {
-        if tool == .pen { penDown(at: viewPoint, shift: shift) } else { beginDrag(at: viewPoint, extend: shift) }
+        if tool == .pen { penDown(at: viewPoint, shift: shift) } else { pointerDown(at: viewPoint, extend: shift) }
     }
 
     func canvasMouseDragged(to viewPoint: CGPoint, shift: Bool) {
-        if tool == .pen { penDragged(to: viewPoint, shift: shift) } else { updateDrag(to: viewPoint, constrained: shift) }
+        if tool == .pen { penDragged(to: viewPoint, shift: shift) } else { pointerDragged(to: viewPoint, constrained: shift) }
     }
 
     func canvasMouseUp() {
-        if tool == .pen { penUp() } else { commitDrag() }
+        if tool == .pen { penUp() } else { pointerUp() }
     }
 
-    /// A double-click; the pen places nodes and never isolates a group.
+    /// A double-click crops an image (#874) or isolates a group (#855); the
+    /// pen places nodes and does neither.
     func canvasDoubleClick(at viewPoint: CGPoint) -> Bool {
-        tool == .pen ? false : isolate(at: viewPoint)
+        tool == .pen ? false : (enterCrop(atView: viewPoint) || isolate(at: viewPoint))
     }
 
-    /// Escape: drops the pen's draft, else does what #849 does.
+    /// Escape: drops the pen's draft, else ends crop mode (#874), else does
+    /// what #849 does.
     func canvasEscape() -> Bool {
-        discardPen() || cancelSelectionOrDrag()
+        discardPen() || escape()
     }
 
     /// Delete: takes back the draft's last node, so a misplaced click never

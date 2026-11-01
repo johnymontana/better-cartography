@@ -421,6 +421,58 @@ fn overprint_is_an_ext_g_state_for_tagged_paint_only() {
     );
 }
 
+/// A CMYK paint with a gradient is drawn as its gradient, an RGB shading
+/// (#875), never overprinting, while an opaque CMYK fill and stroke are one
+/// `B` in DeviceCMYK with their overprint: only a paint's own colour is
+/// printed in its inks.
+#[test]
+fn a_cmyk_paint_with_a_gradient_is_a_shading_and_its_own_colour_overprints() {
+    let k = ColorValue::cmyk(0.0, 0.0, 0.0, 100.0);
+    let graded = Paint {
+        overprint: true,
+        gradient: Some(Gradient::linear_at_angle(
+            0.0,
+            vec![
+                GradientStop {
+                    offset: 0.0,
+                    color: Color::BLACK,
+                },
+                GradientStop {
+                    offset: 1.0,
+                    color: Color::WHITE,
+                },
+            ],
+        )),
+        ..tagged(&navy())
+    };
+    let dl = list(vec![named(
+        "Wash",
+        vec![square(Some(graded.clone()), None)],
+    )]);
+    assert!(check(&dl).is_ok());
+    let pdf = write(&dl, &IccProfiles::default());
+    assert!(pdf.contains("/ShadingType 2"), "{pdf}");
+    assert!(!pdf.contains("/op true") && !pdf.contains(" k\n"), "{pdf}");
+
+    let both = list(vec![square(
+        Some(Paint {
+            overprint: true,
+            ..tagged(&navy())
+        }),
+        Some(Stroke {
+            paint: tagged(&k),
+            ..Stroke::new(Color::BLACK, 2.0)
+        }),
+    )]);
+    let pdf = write(&both, &IccProfiles::default());
+    assert!(pdf.contains("/OP false\n  /op true\n  /OPM 1"), "{pdf}");
+    assert!(
+        pdf.contains("1 0.72 0 0.06 k\n0 0 0 1 K\n0 0 m"),
+        "one B in CMYK: {pdf}"
+    );
+    assert!(pdf.contains("\nB\n"), "{pdf}");
+}
+
 /// A spot ink under a gradient, a pattern or a blend mode other than normal
 /// is refused naming the artwork and the ink; under opacity it is written.
 #[test]

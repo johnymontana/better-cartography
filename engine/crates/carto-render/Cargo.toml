@@ -42,6 +42,10 @@ subsetter = { version = "0.2.6", default-features = false }
 # lcms2-sys build its bundled C source and never ask pkg-config, so nothing
 # links Homebrew's liblcms2.dylib (deps/README.md).
 lcms2 = { version = "6", features = ["static"] }
+# A scale bar's ground distance at its frame's centre (`page::scale_bar`,
+# #853): already in the lock through geo, and built as geo builds it,
+# without the `accurate` summation the polygon areas use; MIT.
+geographiclib-rs = { version = "0.2", default-features = false }
 # Reads SVG assets into marker paths (`svg_symbol`); MPL-2.0. The features
 # resvg (a dev-dependency) builds it with: `<text>` becomes glyph outlines.
 usvg = { version = "0.48", default-features = false, features = ["text", "system-fonts"] }
