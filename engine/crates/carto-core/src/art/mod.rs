@@ -74,6 +74,8 @@ pub mod attribution;
 pub mod boolean;
 pub mod effects;
 pub mod frame;
+// Graticules and projected grids of a map frame (#872).
+pub mod frame_grid;
 pub mod frame_overrides;
 pub mod furniture;
 pub mod group;
@@ -105,6 +107,7 @@ pub use appearance::{
 pub use attribution::{AttributionScope, AttributionTextStyle};
 pub use effects::{Effect, EffectKind, MAX_EFFECT_EXTENT_PT, MAX_EFFECTS};
 pub use frame::{FRAME_ROTATION_ISSUE, FrameScale, FrameView};
+pub use frame_grid::{FrameGrid, GridInterval, GridKind};
 pub use frame_overrides::FrameLayerOverride;
 pub use furniture::{ScaleBarStyle, ScaleLabelFormat, ScaleUnits};
 pub use group::{ArtLocation, MAX_GROUP_DEPTH};
@@ -657,6 +660,8 @@ pub enum ArtField {
     /// A group's mask (#882): a child that is not directly in it, a map
     /// frame, the clip child, or masked groups nested too deep.
     Mask,
+    /// A map frame's graticules and projected grids (#872).
+    Grids,
     /// A text's paragraph style, overrides, style runs and a run's range
     /// (#867).
     ParagraphStyle,
@@ -786,6 +791,7 @@ impl ArtField {
             ArtField::EffectOpacity => "opacity",
             ArtField::EffectRadiusPt => "radius_pt",
             ArtField::Mask => "mask",
+            ArtField::Grids => "grids",
             ArtField::ParagraphStyle => "paragraph_style",
             ArtField::Overrides => "overrides",
             ArtField::Runs => "runs",

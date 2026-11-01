@@ -1,0 +1,701 @@
+//! Frame grids (#872): list a map frame's graticules and projected grids
+//! with what each draws, and replace them as one undo step
+//! (`SetFrameGrids`). The CLI (`carto art grid`), the FFI
+//! (`Engine.art_frame_grids`, `Engine.art_frame_grid_set`) and the
+//! `page.frame_grid.*` rows call these.
+//!
+//! What a grid draws comes from the renderer's own generator
+//! (`carto_render::page::grid`), so the listing reports exactly what the
+//! page draws: the interval an automatic grid resolves to, the lines that
+//! cross the frame and every portion that does not project. A grid that
+//! draws nothing (a projected grid without a CRS of its own in a geographic
+//! frame, an interval a later frame edit made too fine) is listed with the
+//! warning the page gives, and never blocks an edit of the frame.
+
+use carto_core::art::frame_grid::{self, MAX_GRID_LINES};
+use carto_core::art::{
+    AppearanceSlot, ArtId, ArtKind, FrameGrid, FrameView, GridInterval, GridKind, Paint,
+};
+use carto_core::command::SetFrameGrids;
+use carto_core::{Appearance, Crs};
+use carto_data::DataError;
+use carto_render::page::grid::{Untransformable, frame_grid_lines, planned_lines};
+use serde::{Deserialize, Serialize};
+
+use crate::{Session, SessionError, ValidationProblem};
+
+/// One of a map frame's grids, as `page.frame_grid.list` reports it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct FrameGridRow {
+    /// Its index in the frame's grids, bottom first.
+    pub index: usize,
+    pub kind: GridKind,
+    pub interval: GridInterval,
+    pub style: Appearance,
+    /// The interval drawn (an automatic one resolved), in `unit`s; absent
+    /// when the grid draws nothing (`warnings` says why).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_interval: Option<f64>,
+    /// `degree` for a graticule; `metre`, or the size of the grid CRS's
+    /// unit in metres (`0.3048 m`), for a projected grid.
+    pub unit: String,
+    /// How many of its lines cross the frame's box.
+    pub line_count: usize,
+    /// The portions of its lines that do not project into the frame CRS,
+    /// which are not drawn.
+    pub untransformable: Vec<Untransformable>,
+    /// Why it draws nothing, as the page's warnings say it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// A map frame's grids, as `page.frame_grid.list` reports them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct FrameGrids {
+    pub art_id: ArtId,
+    /// The frame's name.
+    pub name: String,
+    /// The frame CRS the grids are drawn in, as an authority string.
+    pub crs: String,
+    pub grids: Vec<FrameGridRow>,
+}
+
+fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
+    SessionError::Validation(vec![ValidationProblem {
+        path: path.into(),
+        code: code.into(),
+        message: message.into(),
+    }])
+}
+
+/// `style` with every paint's swatch link dropped (its value kept): a
+/// grid's colours are its own, as a swatch edit does not reach them.
+fn unlinked(style: &Appearance) -> Appearance {
+    Appearance::from_slots(
+        style
+            .slots()
+            .iter()
+            .map(|slot| AppearanceSlot {
+                paint: Paint::from_value(slot.paint.value().clone()),
+                ..slot.clone()
+            })
+            .collect(),
+    )
+}
+
+/// "Add Frame Grid", "Remove Frame Grids" or "Change Frame Grids".
+fn label(before: &[FrameGrid], after: &[FrameGrid]) -> &'static str {
+    match (before.len(), after.len()) {
+        (_, 0) => "Remove Frame Grids",
+        (b, a) if a > b && after.starts_with(before) => "Add Frame Grid",
+        _ => "Change Frame Grids",
+    }
+}
+
+impl Session {
+    /// The frame `art_id`: its id, name, box and view; a node of another
+    /// kind is refused at `/art_id`.
+    fn grid_frame(
+        &self,
+        art_id: &str,
+    ) -> Result<(ArtId, String, f64, f64, &FrameView), SessionError> {
+        let id = self.existing_art(art_id)?;
+        let node = self
+            .project
+            .art(id)
+            .ok_or_else(|| SessionError::ArtNotFound(art_id.to_string()))?;
+        match &node.kind {
+            ArtKind::Frame { w, h, view, .. } => Ok((id, node.name.clone(), *w, *h, view)),
+            other => Err(problem(
+                "/art_id",
+                "type",
+                format!(
+                    "artwork “{}” is a {}, not a map frame",
+                    node.name,
+                    other.noun()
+                ),
+            )),
+        }
+    }
+
+    /// The map frame `art_id`'s grids and what each draws ([`FrameGrids`]).
+    /// A node of another kind is refused at `/art_id`.
+    pub fn frame_grids(&self, art_id: &str) -> Result<FrameGrids, SessionError> {
+        let (id, name, w, h, view) = self.grid_frame(art_id)?;
+        let drawn = frame_grid_lines(view, w, h, &self.project.crs);
+        let grids = view
+            .grids
+            .iter()
+            .zip(drawn.grids)
+            .map(|(grid, d)| FrameGridRow {
+                index: d.index,
+                kind: grid.kind.clone(),
+                interval: grid.interval,
+                style: grid.style.clone(),
+                resolved_interval: d.interval,
+                unit: d.unit,
+                line_count: d.line_count,
+                untransformable: d.untransformable,
+                warnings: d.warnings,
+            })
+            .collect();
+        Ok(FrameGrids {
+            art_id: id,
+            name,
+            crs: view
+                .crs
+                .as_ref()
+                .unwrap_or(&self.project.crs)
+                .to_auth_string(),
+            grids,
+        })
+    }
+
+    /// Give the map frame `art_id` the grids `grids`, bottom first (none
+    /// removes them), as one undo step; `false`, and no step, when nothing
+    /// changes. Paints keep their colour without a swatch link. Refused,
+    /// with nothing changed, for a node that is not a frame (at `/art_id`),
+    /// a locked frame, and a grid that does not validate, at
+    /// `/grids/<i>/kind` (a grid CRS GDAL cannot read, or one that is
+    /// geographic), `/grids/<i>/interval` (not more than 0, or a fixed
+    /// interval making more than `MAX_GRID_LINES` lines in the frame) or
+    /// `/grids/<i>/style` (anything but valid, centred strokes).
+    pub fn set_frame_grids(
+        &mut self,
+        art_id: &str,
+        grids: Vec<FrameGrid>,
+    ) -> Result<bool, SessionError> {
+        let (id, _, w, h, view) = self.grid_frame(art_id)?;
+        frame_grid::validate(&grids).map_err(|e| problem(&e.path(), "range", e.message))?;
+        let grids: Vec<FrameGrid> = grids
+            .into_iter()
+            .map(|g| FrameGrid {
+                style: unlinked(&g.style),
+                ..g
+            })
+            .collect();
+        for (i, grid) in grids.iter().enumerate() {
+            if let GridKind::Projected { crs: Some(crs) } = &grid.kind {
+                check_grid_crs(i, crs)?;
+            }
+            // A changed fixed interval may not swamp the frame; one a later
+            // frame edit made too fine is kept, drawn as nothing, and warned.
+            if let GridInterval::Value(v) = grid.interval
+                && view.grids.get(i) != Some(grid)
+                && let Some((_, lines)) = planned_lines(view, w, h, &self.project.crs, grid)
+                && lines > MAX_GRID_LINES
+            {
+                return Err(problem(
+                    &format!("/grids/{i}/interval"),
+                    "range",
+                    format!(
+                        "an interval of {v} makes {lines} lines in this frame; a grid draws at \
+                         most {MAX_GRID_LINES}"
+                    ),
+                ));
+            }
+        }
+        self.check_art_unlocked(id)?;
+        if view.grids == grids {
+            return Ok(false);
+        }
+        let label = label(&view.grids, &grids);
+        self.execute_art_command(Box::new(SetFrameGrids::new(id, grids, label)))?;
+        Ok(true)
+    }
+}
+
+/// Refuse grid `index`'s CRS when GDAL cannot read it or it is geographic,
+/// at `/grids/<index>/kind`.
+fn check_grid_crs(index: usize, crs: &Crs) -> Result<(), SessionError> {
+    let path = format!("/grids/{index}/kind");
+    let definition = crs.to_auth_string();
+    match carto_data::validate_crs(&definition) {
+        Ok(()) => {}
+        Err(e @ DataError::InvalidCrs { .. }) => {
+            return Err(problem(&path, "range", e.to_string()));
+        }
+        Err(e) => return Err(e.into()),
+    }
+    if carto_data::is_geographic(&definition) {
+        return Err(problem(
+            &path,
+            "range",
+            format!(
+                "{definition} is a geographic CRS; a projected grid needs a projected CRS (a \
+                 graticule draws degrees)"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use carto_core::Color;
+    use carto_core::art::{PageSize, Stroke};
+    use carto_core::color::ColorValue;
+    use carto_core::display_list::{DisplayList, Group, Item};
+
+    use super::*;
+    use crate::{FramePatch, FrameSpec, JobRequest, PageExportFormat, PageExportOptions, PageSpec};
+
+    /// A frame spec at `at_pt`, `size_pt`, centred on `center` at 1:`scale`.
+    fn spec(
+        name: &str,
+        at_pt: [f64; 2],
+        size_pt: [f64; 2],
+        center: [f64; 2],
+        scale: f64,
+    ) -> FrameSpec {
+        FrameSpec {
+            name: Some(name.into()),
+            at_pt: Some(at_pt),
+            size_pt: Some(size_pt),
+            center: Some(center),
+            scale_denominator: Some(scale),
+            rotation_deg: None,
+            clip: None,
+            fill: None,
+            stroke: Some(Color::BLACK.into()),
+            stroke_width_pt: Some(0.5),
+            index: None,
+        }
+    }
+
+    /// A session in `crs` with an A4 page: (session, page).
+    pub(crate) fn session(crs: &str) -> (Session, String) {
+        let mut s = Session::new("Grids");
+        s.set_crs(crs).unwrap();
+        let page = s
+            .add_page(PageSpec {
+                name: None,
+                size_pt: PageSize::A4.size_pt(false),
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap()
+            .id
+            .to_string();
+        s.take_change_events();
+        (s, page)
+    }
+
+    /// A UTM session with a 1:25 000 frame on its page: (session, page,
+    /// frame).
+    pub(crate) fn utm_frame() -> (Session, String, String) {
+        let (mut s, page) = session("EPSG:32632");
+        let frame = s
+            .add_frame(
+                &page,
+                spec(
+                    "Map",
+                    [40.0, 40.0],
+                    [288.0, 216.0],
+                    [652_049.037, 5_207_105.327],
+                    25_000.0,
+                ),
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        s.take_change_events();
+        (s, page, frame)
+    }
+
+    fn content(s: &Session) -> serde_json::Value {
+        crate::revision::content_json(&s.project_json().unwrap())
+    }
+
+    fn refusal(result: Result<impl std::fmt::Debug, SessionError>) -> ValidationProblem {
+        match result {
+            Err(SessionError::Validation(problems)) => problems[0].clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn km(v: f64) -> FrameGrid {
+        FrameGrid::projected(None, GridInterval::Value(v * 1000.0))
+    }
+
+    #[test]
+    fn grids_are_set_listed_and_undone_one_step_each() {
+        let (mut s, _page, frame) = utm_frame();
+        let start = content(&s);
+        assert!(s.frame_grids(&frame).unwrap().grids.is_empty());
+        let revision = s.revision();
+        assert!(!s.set_frame_grids(&frame, Vec::new()).unwrap(), "no step");
+        assert_eq!(s.revision(), revision);
+
+        assert!(s.set_frame_grids(&frame, vec![km(1.0)]).unwrap());
+        assert_eq!(s.undo_label(), Some("Add Frame Grid"));
+        assert!(
+            !s.set_frame_grids(&frame, vec![km(1.0)]).unwrap(),
+            "unchanged"
+        );
+        let list = s.frame_grids(&frame).unwrap();
+        assert_eq!(
+            (list.name.as_str(), list.crs.as_str()),
+            ("Map", "EPSG:32632")
+        );
+        let [row] = list.grids.as_slice() else {
+            panic!("{list:?}")
+        };
+        assert_eq!(row.resolved_interval, Some(1000.0));
+        assert_eq!(row.unit, "metre");
+        // 288 × 216 pt at 1:25 000 is 2540 × 1905 m: 2 or 3 eastings and 2
+        // northings cross it.
+        assert!((4..=5).contains(&row.line_count), "{row:?}");
+        assert!(row.untransformable.is_empty() && row.warnings.is_empty());
+
+        let both = vec![km(0.5), FrameGrid::graticule(GridInterval::Auto)];
+        assert!(s.set_frame_grids(&frame, both.clone()).unwrap());
+        assert_eq!(s.undo_label(), Some("Change Frame Grids"));
+        let list = s.frame_grids(&frame).unwrap();
+        assert_eq!(list.grids[1].unit, "degree");
+        assert!(list.grids[1].resolved_interval.is_some());
+        assert!(list.grids[1].line_count >= 3, "{:?}", list.grids[1]);
+        assert!(s.set_frame_grids(&frame, Vec::new()).unwrap());
+        assert_eq!(s.undo_label(), Some("Remove Frame Grids"));
+        assert_eq!(content(&s), start, "byte-identical without grids");
+        s.undo().unwrap();
+        assert_eq!(s.frame_grids(&frame).unwrap().grids.len(), 2);
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert_eq!(content(&s), start);
+        s.redo().unwrap();
+        assert_eq!(s.frame_grids(&frame).unwrap().grids[0].kind, km(1.0).kind);
+    }
+
+    #[test]
+    fn bad_grids_locked_frames_and_other_kinds_change_nothing() {
+        let (mut s, page, frame) = utm_frame();
+        s.set_frame_grids(&frame, vec![km(1.0)]).unwrap();
+        let before = s.project_json().unwrap();
+        let (undo, revision) = (s.undo_label().map(str::to_owned), s.revision());
+        for (grids, path, words) in [
+            (
+                vec![FrameGrid::graticule(GridInterval::Value(0.0))],
+                "/grids/0/interval",
+                "more than 0",
+            ),
+            (
+                vec![km(1.0), FrameGrid::graticule(GridInterval::Value(f64::NAN))],
+                "/grids/1/interval",
+                "more than 0",
+            ),
+            // 1 m over 2.5 km: about 4 400 lines.
+            (
+                vec![FrameGrid::projected(None, GridInterval::Value(1.0))],
+                "/grids/0/interval",
+                "at most 1000",
+            ),
+            (
+                vec![FrameGrid::projected(
+                    Some(Crs::WGS84),
+                    GridInterval::Value(1000.0),
+                )],
+                "/grids/0/kind",
+                "geographic",
+            ),
+            (
+                vec![FrameGrid::projected(
+                    Some(Crs::Proj {
+                        definition: "+proj=nonsense".into(),
+                    }),
+                    GridInterval::Auto,
+                )],
+                "/grids/0/kind",
+                "",
+            ),
+            (
+                vec![FrameGrid {
+                    style: Appearance::fill(Paint::solid(Color::BLACK)),
+                    ..km(1.0)
+                }],
+                "/grids/0/style",
+                "not a fill",
+            ),
+        ] {
+            let p = refusal(s.set_frame_grids(&frame, grids));
+            assert_eq!(p.path, path, "{p:?}");
+            assert_eq!(p.code, "range", "{p:?}");
+            assert!(p.message.contains(words), "{p:?}");
+            assert_eq!(s.project_json().unwrap(), before, "byte-identical");
+            assert_eq!(s.undo_label().map(str::to_owned), undo, "no step");
+            assert_eq!(s.revision(), revision);
+        }
+        // Locked: refused, naming the lock.
+        s.set_art_locked(&frame, true).unwrap();
+        let locked = s.set_frame_grids(&frame, vec![km(2.0)]).unwrap_err();
+        assert!(matches!(locked, SessionError::Locked(_)), "{locked:?}");
+        s.set_art_locked(&frame, false).unwrap();
+        // A rectangle is not a frame.
+        let rect = s
+            .add_rect(
+                &page,
+                crate::RectSpec {
+                    name: None,
+                    at_pt: [0.0, 0.0],
+                    size_pt: [10.0, 10.0],
+                    corner_pt: None,
+                    fill: None,
+                    stroke: None,
+                    stroke_width_pt: None,
+                    index: None,
+                },
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let p = refusal(s.set_frame_grids(&rect, vec![km(1.0)]));
+        assert_eq!((p.path.as_str(), p.code.as_str()), ("/art_id", "type"));
+        assert_eq!(refusal(s.frame_grids(&rect)).path, "/art_id");
+        assert!(matches!(
+            s.frame_grids("00000000-0000-0000-0000-000000000000"),
+            Err(SessionError::ArtNotFound(_))
+        ));
+    }
+
+    /// Grids are kept across a frame CRS change (art.frame.set), which
+    /// they never block: a projected grid without a CRS of its own in a
+    /// geographic frame warns and draws nothing. A swatch link is dropped.
+    #[test]
+    fn grids_survive_a_frame_crs_change_and_a_geographic_frame_warns() {
+        let (mut s, page, frame) = utm_frame();
+        let swatch = s
+            .swatch_add(crate::SwatchSpec {
+                name: "Grid".into(),
+                value: ColorValue::cmyk(0.0, 0.0, 0.0, 60.0),
+                global: true,
+            })
+            .unwrap();
+        let linked = Paint::linked(ColorValue::cmyk(0.0, 0.0, 0.0, 60.0), swatch.id);
+        let grids = vec![
+            FrameGrid {
+                style: Appearance::none().with_stroke(Some(Stroke::new(linked, 0.3))),
+                ..km(1.0)
+            },
+            FrameGrid::graticule(GridInterval::Value(0.01)),
+        ];
+        s.set_frame_grids(&frame, grids).unwrap();
+        let stored = s.frame_grids(&frame).unwrap().grids[0].style.clone();
+        assert_eq!(stored.stroke().unwrap().paint().swatch(), None, "unlinked");
+        assert!(
+            stored.stroke().unwrap().paint().is_tagged(),
+            "the CMYK value stays"
+        );
+        assert!(
+            s.set_frame(
+                &frame,
+                FramePatch {
+                    crs: Some(Some("EPSG:4326".into())),
+                    ..FramePatch::default()
+                }
+            )
+            .unwrap()
+        );
+        let list = s.frame_grids(&frame).unwrap();
+        assert_eq!(list.crs, "EPSG:4326");
+        assert_eq!(list.grids.len(), 2, "kept across the CRS change");
+        let projected = &list.grids[0];
+        assert_eq!(projected.resolved_interval, None);
+        assert_eq!(projected.line_count, 0);
+        assert!(
+            projected.warnings[0].contains("geographic"),
+            "{projected:?}"
+        );
+        assert!(list.grids[1].line_count >= 3, "the graticule draws");
+        // The page says so, named after the frame and the grid.
+        let job = s
+            .prepare_page_export(&page, &PageExportOptions::default())
+            .unwrap();
+        let warnings = &job.display_list().warnings;
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with("map frame “Map”: grid 1: the frame is in EPSG:4326")),
+            "{warnings:?}"
+        );
+        // Back to UTM, both draw again.
+        s.undo().unwrap();
+        assert!(s.frame_grids(&frame).unwrap().grids[0].line_count > 0);
+    }
+
+    #[test]
+    fn grids_survive_saving_and_reopening_the_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("g.bcarto");
+        let (mut s, _page, frame) = utm_frame();
+        let grids = vec![
+            km(1.0),
+            FrameGrid::projected(Some(Crs::Epsg { code: 3035 }), GridInterval::Auto),
+            FrameGrid::graticule(GridInterval::Value(0.01)),
+        ];
+        s.set_frame_grids(&frame, grids).unwrap();
+        let listed = s.frame_grids(&frame).unwrap();
+        s.save_package(&package).unwrap();
+        let reopened = Session::open_package(&package).unwrap();
+        assert_eq!(reopened.frame_grids(&frame).unwrap(), listed);
+    }
+
+    fn frames(dl: &DisplayList) -> Vec<&Group> {
+        dl.root
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Group(g) => Some(g),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn pixels(group: &Group) -> Vec<u8> {
+        let dl = DisplayList {
+            root: Group {
+                items: vec![Item::Group(group.clone())],
+                ..Group::default()
+            },
+            warnings: Vec::new(),
+        };
+        let mut rgba = Vec::new();
+        carto_render::render_tiled(
+            &dl,
+            150.0 / 72.0,
+            (1240, 1754),
+            Some(Color::WHITE),
+            carto_render::DEFAULT_TILE,
+            &mut |strip| {
+                rgba.extend_from_slice(&strip.rgba);
+                Ok(true)
+            },
+        )
+        .unwrap();
+        rgba
+    }
+
+    /// #872's acceptance through the session: changing one frame's grid
+    /// interval re-renders only it. The other frame's group is equal and
+    /// its pixels byte-identical, and this frame's map is the same group.
+    #[test]
+    fn changing_the_interval_re_renders_only_that_frame() {
+        let (mut s, _dir, _layer) = crate::capabilities::conformance::session_with_layer();
+        s.set_crs("EPSG:3857").unwrap();
+        let page = s
+            .add_page(PageSpec {
+                name: None,
+                size_pt: PageSize::A4.size_pt(false),
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap()
+            .id
+            .to_string();
+        let centre = [55_660.0, 55_800.0];
+        let main = s
+            .add_frame(
+                &page,
+                spec("Main", [40.0, 40.0], [300.0, 200.0], centre, 1e6),
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let other = s
+            .add_frame(
+                &page,
+                spec("Other", [40.0, 300.0], [200.0, 200.0], centre, 2e6),
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        s.set_frame_grids(&main, vec![km(10.0)]).unwrap();
+        s.set_frame_grids(&other, vec![FrameGrid::graticule(GridInterval::Value(0.5))])
+            .unwrap();
+        let compile = |s: &Session| {
+            s.prepare_page_export(&page, &PageExportOptions::default())
+                .unwrap()
+                .display_list()
+                .clone()
+        };
+        let before = compile(&s);
+        assert!(before.warnings.is_empty(), "{:?}", before.warnings);
+        let [main_before, other_before] = frames(&before)[..] else {
+            panic!()
+        };
+        assert!(
+            matches!(&main_before.items[0], Item::Group(map) if !map.items.is_empty()),
+            "the square draws in the main frame"
+        );
+        let other_pixels = pixels(other_before);
+        assert!(s.set_frame_grids(&main, vec![km(20.0)]).unwrap());
+        let after = compile(&s);
+        let [main_after, other_after] = frames(&after)[..] else {
+            panic!()
+        };
+        assert_eq!(other_after, other_before, "the other frame is untouched");
+        assert_eq!(pixels(other_after), other_pixels, "byte-identical");
+        assert_eq!(main_after.items[0], main_before.items[0], "the same map");
+        assert_ne!(
+            main_after.items[1], main_before.items[1],
+            "its grid changed"
+        );
+    }
+
+    /// D-4: grids reach every output through the display list: an SVG
+    /// `<path>` in the grid's colour, and a PDF that prints its CMYK stroke
+    /// (the page blends in DeviceCMYK only with it).
+    #[test]
+    fn a_grid_is_in_the_svg_and_the_pdf() {
+        let (mut s, page, frame) = utm_frame();
+        let dir = tempfile::tempdir().unwrap();
+        let export = |s: &Session, name: &str, format| {
+            let path = dir.path().join(name);
+            s.export_page(
+                &page,
+                &path,
+                &PageExportOptions {
+                    format,
+                    ..PageExportOptions::default()
+                },
+                JobRequest::default(),
+                &mut |_| true,
+            )
+            .unwrap();
+            std::fs::read(path).unwrap()
+        };
+        let has = |bytes: &[u8], needle: &str| {
+            bytes.windows(needle.len()).any(|w| w == needle.as_bytes())
+        };
+        let plain_pdf = export(&s, "plain.pdf", PageExportFormat::Pdf);
+        let plain_svg = export(&s, "plain.svg", PageExportFormat::Svg);
+        assert!(!has(&plain_svg, "#ff00aa") && !has(&plain_pdf, "/CS /DeviceCMYK"));
+        let pink = FrameGrid {
+            style: Appearance::none()
+                .with_stroke(Some(Stroke::solid(Color::rgb(0xff, 0x00, 0xaa), 0.5))),
+            ..km(1.0)
+        };
+        let cmyk = FrameGrid {
+            style: Appearance::none().with_stroke(Some(Stroke::new(
+                Paint::from_value(ColorValue::cmyk(0.0, 0.0, 0.0, 60.0)),
+                0.25,
+            ))),
+            ..FrameGrid::graticule(GridInterval::Auto)
+        };
+        s.set_frame_grids(&frame, vec![pink, cmyk]).unwrap();
+        let svg = String::from_utf8(export(&s, "grid.svg", PageExportFormat::Svg)).unwrap();
+        assert!(
+            svg.lines()
+                .any(|l| l.contains("<path") && l.contains("stroke=\"#ff00aa\"")),
+            "{svg}"
+        );
+        let pdf = export(&s, "grid.pdf", PageExportFormat::Pdf);
+        assert!(has(&pdf, "/CS /DeviceCMYK"), "the CMYK grid prints in CMYK");
+        assert!(pdf.len() > plain_pdf.len());
+    }
+}

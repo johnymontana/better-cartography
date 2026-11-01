@@ -18,6 +18,8 @@ mod art;
 mod art_appearance;
 mod art_frame;
 mod art_frame_override;
+// `carto art grid` (#872).
+mod art_frame_grid;
 mod art_image;
 mod art_text;
 // `carto art text-style` (#867).

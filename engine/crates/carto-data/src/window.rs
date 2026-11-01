@@ -96,6 +96,51 @@ pub fn transform_points(
     .unwrap_or_else(|| vec![None; points.len()])
 }
 
+/// The latitudes, south to north, a map in `crs` shows when it stops short
+/// of a pole the projection puts at infinity: Web Mercator's ±85.0511°, a
+/// conformal conic's far side (the projection domains the layers are
+/// clipped to, `crate::domain`). `None` when it shows both poles, for a cap
+/// (azimuthal) or a geographic CRS, a method without a known domain and a
+/// CRS GDAL cannot read. A domain's hair's-breadth margin at a pole a conic
+/// draws as an arc is not a limit. Map frame grids (#872) stop their
+/// meridians there and report the parallels beyond it.
+pub fn latitude_limits(crs: &str) -> Option<(f64, f64)> {
+    let (south, north) =
+        crate::domain::ProjectionDomain::for_crs(crs, 0.0, 1.0, 0.0)?.latitude_limits()?;
+    let pole = |limit: f64, pole: f64| {
+        if (pole - limit).abs() < 0.01 {
+            pole
+        } else {
+            limit
+        }
+    };
+    let (south, north) = (pole(south, -90.0), pole(north, 90.0));
+    (south > -90.0 || north < 90.0).then_some((south, north))
+}
+
+#[cfg(test)]
+mod latitude_limit_tests {
+    #[test]
+    fn mercator_and_conformal_conics_stop_short_of_a_pole() {
+        assert_eq!(
+            super::latitude_limits("EPSG:3857"),
+            Some((-85.0511, 85.0511))
+        );
+        for shows_both in [
+            "EPSG:8857",
+            "EPSG:4326",
+            "EPSG:32632",
+            "ESRI:102003",
+            "not a CRS",
+        ] {
+            assert_eq!(super::latitude_limits(shows_both), None, "{shows_both}");
+        }
+        let (south, north) = super::latitude_limits("EPSG:3034").expect("a conformal conic");
+        assert_eq!(north, 90.0);
+        assert!(south > -90.0 && south < 0.0, "{south}");
+    }
+}
+
 /// `world` is set for a geographic layer, in its own units: the longitudes
 /// its world spans east and west of its prime meridian (`world_lon_reach`)
 /// and the latitude of its poles (`GeographicInfo::world`).
