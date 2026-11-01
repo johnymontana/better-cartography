@@ -256,6 +256,11 @@ pub(crate) enum ArtAction {
         #[command(subcommand)]
         action: crate::art_clip::ClipAction,
     },
+    /// A node's drop shadows and blurs (#885).
+    Effect {
+        #[command(subcommand)]
+        action: crate::art_effect::EffectAction,
+    },
     /// Mask a group by one of its children's luminance or alpha, change the
     /// mask, or release it (#882).
     Mask {
@@ -608,6 +613,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             }
         }
         ArtAction::Clip { action } => return crate::art_clip::run(action, events),
+        ArtAction::Effect { action } => return crate::art_effect::run(action, events),
         ArtAction::Mask { action } => return crate::art_mask::run(action, events),
         ArtAction::Outline {
             package,

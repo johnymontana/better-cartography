@@ -71,6 +71,7 @@ mod appearance;
 pub mod attribution;
 // Compound paths and the four path booleans (#873).
 pub mod boolean;
+pub mod effects;
 pub mod frame;
 pub mod frame_overrides;
 pub mod furniture;
@@ -96,6 +97,7 @@ pub use appearance::{
     StrokeAlign,
 };
 pub use attribution::{AttributionScope, AttributionTextStyle};
+pub use effects::{Effect, EffectKind, MAX_EFFECT_EXTENT_PT, MAX_EFFECTS};
 pub use frame::{FRAME_ROTATION_ISSUE, FrameScale, FrameView};
 pub use frame_overrides::FrameLayerOverride;
 pub use furniture::{ScaleBarStyle, ScaleLabelFormat, ScaleUnits};
@@ -183,6 +185,10 @@ uuid_id!(
     /// An appearance slot's stable identity, unique within its appearance
     /// (#866).
     SlotId
+);
+uuid_id!(
+    /// An effect's stable identity, unique within its appearance (#885).
+    EffectId
 );
 
 /// A named paper size. ISO sizes are defined in millimetres, US sizes in
@@ -584,6 +590,16 @@ pub enum ArtField {
     BarStyle,
     /// Whether a scale bar draws its note (#853).
     ShowNote,
+    /// An appearance's effects as a whole (#885).
+    Effects,
+    /// One effect's fields (#885), reported under `/effects/<i>`.
+    EffectId,
+    EffectDxPt,
+    EffectDyPt,
+    EffectBlurPt,
+    EffectColor,
+    EffectOpacity,
+    EffectRadiusPt,
     /// A group's mask (#882): a child that is not directly in it, a map
     /// frame, the clip child, or masked groups nested too deep.
     Mask,
@@ -615,9 +631,11 @@ impl ArtField {
     /// `"frame/inset"`, `"frame/path"`, `"frame/offset"`; an appearance's
     /// `"slots"`, and a slot's own fields (#866) as the slot spells them:
     /// `"id"`, `"paint"`, `"opacity"`, `"blend"`, `"width_pt"`, `"cap"`,
-    /// `"join"`, `"dash"`, `"align"`, `"enabled"`, `"kind"`; an image's
-    /// `"asset"`, `"sha256"`, `"px"`, `"crop_px"`, `"profile"` or
-    /// `"source_name"` (#874).
+    /// `"join"`, `"dash"`, `"align"`, `"enabled"`, `"kind"`; an
+    /// appearance's `"effects"`, and an effect's own fields (#885) as the
+    /// effect spells them: `"id"`, `"dx_pt"`, `"dy_pt"`, `"blur_pt"`,
+    /// `"color"`, `"opacity"`, `"radius_pt"`; an image's `"asset"`,
+    /// `"sha256"`, `"px"`, `"crop_px"`, `"profile"` or `"source_name"` (#874).
     pub const fn name(self) -> &'static str {
         match self {
             ArtField::Name => "name",
@@ -684,6 +702,14 @@ impl ArtField {
             ArtField::LengthHintPt => "length_hint_pt",
             ArtField::BarStyle => "style",
             ArtField::ShowNote => "label_format/show_note",
+            ArtField::Effects => "effects",
+            ArtField::EffectId => "id",
+            ArtField::EffectDxPt => "dx_pt",
+            ArtField::EffectDyPt => "dy_pt",
+            ArtField::EffectBlurPt => "blur_pt",
+            ArtField::EffectColor => "color",
+            ArtField::EffectOpacity => "opacity",
+            ArtField::EffectRadiusPt => "radius_pt",
             ArtField::Mask => "mask",
             ArtField::NorthMode => "mode",
             ArtField::NorthReference => "reference",
@@ -705,6 +731,9 @@ pub struct ArtError {
     /// The appearance slot the value is in, by index, for a slot's field
     /// (#866): reported at `/slots/<i>/<field>`.
     pub slot: Option<usize>,
+    /// The appearance effect the value is in, by index, for an effect's
+    /// field (#885): reported at `/effects/<i>/<field>`.
+    pub effect: Option<usize>,
 }
 
 impl ArtError {
@@ -714,6 +743,7 @@ impl ArtError {
             message: message.into(),
             unavailable_until: None,
             slot: None,
+            effect: None,
         }
     }
 

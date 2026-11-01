@@ -4530,7 +4530,7 @@
       "format": "uuid"
     },
     "Appearance": {
-      "description": "How a node is painted: at most one fill under at most one stroke as {fill, stroke} (each optional, null for none), or any stack of fill and stroke slots as {slots: [...]}, bottom first (#866).",
+      "description": "How a node is painted: at most one fill under at most one stroke as {fill, stroke} (each optional, null for none), or any stack of fill and stroke slots as {slots: [...]}, bottom first (#866); either with its effects, applied in order, as effects: [...] (#885).",
       "anyOf": [
         {
           "type": "object",
@@ -4556,6 +4556,14 @@
                 }
               ],
               "default": null
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "maxItems": 16,
+              "default": []
             }
           },
           "additionalProperties": false
@@ -4569,6 +4577,14 @@
                 "$ref": "#/$defs/AppearanceSlot"
               },
               "maxItems": 64
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "maxItems": 16,
+              "default": []
             }
           },
           "required": [
@@ -4941,6 +4957,101 @@
       "type": "string",
       "enum": [
         "center"
+      ]
+    },
+    "Effect": {
+      "description": "One effect of an appearance: its stable id, whether it draws, and what\nit does. Build it with [`Effect::new`].",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable within its appearance.",
+          "$ref": "#/$defs/EffectId"
+        },
+        "enabled": {
+          "description": "A disabled effect is kept but draws nothing; enabled when absent.",
+          "type": "boolean",
+          "default": true
+        },
+        "kind": {
+          "$ref": "#/$defs/EffectKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ]
+    },
+    "EffectId": {
+      "description": "An effect's stable identity, unique within its appearance (#885).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "EffectKind": {
+      "description": "What an effect does.",
+      "oneOf": [
+        {
+          "description": "A shadow of the drawing's shape, moved by `dx_pt`, `dy_pt` (y down)\nand softened by `blur_pt` (σ = `blur_pt` / 2), painted `color` at\n`opacity` under the drawing.",
+          "type": "object",
+          "properties": {
+            "dx_pt": {
+              "description": "−[`MAX_EFFECT_EXTENT_PT`] to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "dy_pt": {
+              "description": "−[`MAX_EFFECT_EXTENT_PT`] to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "blur_pt": {
+              "description": "0 (a hard shadow) to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "description": "0 to 1; 1 when absent.",
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "type": {
+              "type": "string",
+              "const": "drop_shadow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "dx_pt",
+            "dy_pt",
+            "blur_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "The drawing softened by a Gaussian blur, σ = `radius_pt` / 2.",
+          "type": "object",
+          "properties": {
+            "radius_pt": {
+              "description": "0 (no blur) to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "blur"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "radius_pt"
+          ]
+        }
       ]
     },
     "ArtKind": {

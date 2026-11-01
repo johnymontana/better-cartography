@@ -228,10 +228,22 @@ pub enum PdfError {
     Page([f64; 2]),
     #[error("a PDF needs at least one page")]
     NoPages,
+    /// A group with a drop shadow or a blur (#885): the PDF mapping is #900.
+    #[error("drop shadows and blurs in PDF arrive with #900")]
+    Effects,
     /// An opacity or luminance mask (#882), which the PDF writer maps to
     /// soft masks with #900.
     #[error("opacity and luminance masks in PDF arrive with #900")]
     Mask,
+}
+
+/// Whether `g` or a group under it carries effects (#885).
+fn has_effects(g: &Group) -> bool {
+    !g.effects.is_empty()
+        || g.items.iter().any(|item| match item {
+            Item::Group(child) => has_effects(child),
+            _ => false,
+        })
 }
 
 /// Whether [`write_pdf_document`] can write `dl` with its fonts embedded:
@@ -241,13 +253,17 @@ pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
 }
 
 /// Whether [`write_pdf_document`] can write `dl` under `fonts`: not when a
-/// group has an opacity or luminance mask ([`PdfError::Mask`], #900), nor
-/// what [`spot_refusal`] finds, then the first font its text is set in that
+/// group has effects ([`PdfError::Effects`], #885) or an opacity or
+/// luminance mask ([`PdfError::Mask`], #900), then what
+/// [`spot_refusal`] finds, then the first font its text is set in that
 /// cannot be embedded ([`FontRefusal`]; under [`FontPolicy::OutlineAll`]
 /// only one without outlines), then under [`FontPolicy::Refuse`] the first
 /// text that is not set as asked ([`crate::font_report::FontIssue`]).
 /// Shapes the text, as writing does; the page size is not checked.
 pub fn check_with(dl: &DisplayList, fonts: FontPolicy) -> Result<(), PdfError> {
+    if has_effects(&dl.root) {
+        return Err(PdfError::Effects);
+    }
     if masked(&dl.root) {
         return Err(PdfError::Mask);
     }

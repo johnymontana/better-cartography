@@ -705,12 +705,33 @@ pub(crate) fn draw_group_with(
         canvas.clip_path(&sk_path(clip), ClipOp::Intersect, true);
     }
     // An isolated group (see `Group::clip`) is drawn into a layer of its own,
-    // then composited with its opacity and blend mode.
-    // A mask (#882) isolates its group too.
-    if g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some() || g.mask.is_some() {
+    // then composited with its opacity and blend mode, through its effects'
+    // image filter (#885, `crate::effects`). The layer has no bounds: Skia
+    // grows it by the filter's reach, so a tile draws the halo of what lies
+    // outside it. A mask (#882) isolates its group too.
+    if g.opacity < 1.0
+        || g.blend != BlendMode::Normal
+        || g.clip.is_some()
+        || g.mask.is_some()
+        || !g.effects.is_empty()
+    {
         let mut paint = SkPaint::default();
         paint.set_alpha_f(g.opacity.clamp(0.0, 1.0));
         paint.set_blend_mode(sk_blend(g.blend));
+        if !g.effects.is_empty() {
+            // The CPU blur is sized to the device pixels it draws in; a GPU
+            // canvas, or a picture being recorded (no pixels, replayed at a
+            // scale not known yet), gets σ as it is.
+            let on_cpu = canvas.recording_context().is_none()
+                && canvas.image_info().color_type() != skia_safe::ColorType::Unknown;
+            let cpu_scale = on_cpu.then(|| {
+                let m = canvas.local_to_device_as_3x3();
+                [m.scale_x().hypot(m.skew_y()), m.skew_x().hypot(m.scale_y())]
+            });
+            if let Some(filter) = crate::effects::image_filter(&g.effects, cpu_scale) {
+                paint.set_image_filter(filter);
+            }
+        }
         canvas.save_layer(&SaveLayerRec::default().paint(&paint));
     }
     match picture(g) {
