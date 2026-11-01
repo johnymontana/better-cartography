@@ -3632,3 +3632,6 @@ mod art_group;
 mod art_clip;
 // Fonts: the report, replacing a family and outlining text, as JSON text (#862).
 mod fonts;
+
+// The document's colour profiles: inspect, assign and convert, as JSON text (#860).
+mod color_profile;

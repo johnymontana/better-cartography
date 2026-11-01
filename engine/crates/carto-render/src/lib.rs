@@ -85,3 +85,6 @@ pub mod export_admission;
 // Which fonts text is set in, and text as outlines (#862).
 pub mod font_report;
 pub mod text_outline;
+
+// ICC colour management with Little CMS: CMYK display and conversion (#860).
+pub mod color_profile;

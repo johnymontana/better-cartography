@@ -11914,3 +11914,10 @@ pub use fonts::{
     FontReplaceSpec, FontReplacement, FontReport, FontStatus, FontUse, OutlinedText, ReplacedText,
     RequestedFont, TextOutlines,
 };
+
+// The document's colour profiles: inspect, assign and convert with ICC (#860).
+mod color_profile;
+pub use color_profile::{
+    ColorProfileInfo, ProfileChange, ProfileOperation, ProfileReport, ProfileRequest, ProfileSkip,
+    ProfileState, ProfileStatus,
+};

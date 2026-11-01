@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::art::{Page, validate_pages};
 use crate::color::{Swatch, validate_links, validate_swatches};
+use crate::color_profile::DocumentColor;
 use crate::display_list::BlendMode;
 use crate::geo::{Bbox, Crs};
 use crate::style::{RasterStyle, VectorStyle};
@@ -153,6 +154,12 @@ pub struct Project {
     /// empty, so a document without swatches is written as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub swatches: Vec<Swatch>,
+    /// The document's colour settings (#860): working RGB and CMYK
+    /// profiles and the rendering intent. Omitted from the file while they
+    /// are the defaults, so a document that never set them is written as
+    /// before.
+    #[serde(default, skip_serializing_if = "DocumentColor::is_default")]
+    pub color: DocumentColor,
 }
 
 // A single version gate covers package loading, native document JSON, session
@@ -177,6 +184,8 @@ struct ProjectWire {
     pages: Vec<Page>,
     #[serde(default)]
     swatches: Vec<Swatch>,
+    #[serde(default)]
+    color: DocumentColor,
 }
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -318,6 +327,7 @@ impl<'de> Deserialize<'de> for Project {
             terrain_presets: wire.terrain_presets,
             pages: wire.pages,
             swatches: wire.swatches,
+            color: wire.color,
         };
         project
             .validate_terrain_storage()
@@ -344,6 +354,8 @@ impl Serialize for Project {
             pages: &'a [Page],
             #[serde(skip_serializing_if = "<[Swatch]>::is_empty")]
             swatches: &'a [Swatch],
+            #[serde(skip_serializing_if = "DocumentColor::is_default")]
+            color: &'a DocumentColor,
         }
         Wire {
             schema_version: self.schema_version,
@@ -357,6 +369,7 @@ impl Serialize for Project {
             terrain_presets: &self.terrain_presets,
             pages: &self.pages,
             swatches: &self.swatches,
+            color: &self.color,
         }
         .serialize(serializer)
     }
@@ -401,6 +414,7 @@ impl Project {
         validate_pages(&self.pages)?;
         validate_swatches(&self.swatches)?;
         validate_links(&self.pages, &self.swatches)?;
+        self.color.validate()?;
         Ok(())
     }
 
@@ -417,6 +431,7 @@ impl Project {
             terrain_presets: BTreeMap::new(),
             pages: Vec::new(),
             swatches: Vec::new(),
+            color: DocumentColor::default(),
         }
     }
 
