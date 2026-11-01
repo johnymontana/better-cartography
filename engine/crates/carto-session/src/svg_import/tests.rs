@@ -145,7 +145,7 @@ fn an_icon_imports_as_editable_paths_and_groups_in_one_undo_step() {
     let top = record_named(&records, "icon");
     assert_eq!(top.node.id, result.art_id);
     assert_eq!(top.node.transform, [0.75, 0.0, 0.0, 0.75, 100.0, 200.0]);
-    let ArtKind::Group { children, clip } = &top.node.kind else {
+    let ArtKind::Group { children, clip, .. } = &top.node.kind else {
         panic!("not a group")
     };
     assert_eq!(clip, &None);
@@ -582,7 +582,7 @@ fn a_one_shape_clip_path_makes_a_clipping_group_and_others_are_reported() {
     let result = import(&mut s, &page, svg);
     let records = s.art_list(Some(&page)).unwrap();
     let clipped = record_named(&records, "clipped");
-    let ArtKind::Group { children, clip } = &clipped.node.kind else {
+    let ArtKind::Group { children, clip, .. } = &clipped.node.kind else {
         panic!("not a group")
     };
     let by = clip.expect("a clipping group");

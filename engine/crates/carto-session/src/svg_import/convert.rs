@@ -154,6 +154,7 @@ fn convert(
         ArtKind::Group {
             children,
             clip: None,
+            mask: None,
         },
     );
     let place = [PT_PER_PX, 0.0, 0.0, PT_PER_PX, at[0], at[1]];
@@ -507,6 +508,7 @@ impl Converter<'_> {
             ArtKind::Group {
                 children,
                 clip: clip_id,
+                mask: None,
             },
         );
         node.transform = transform;
