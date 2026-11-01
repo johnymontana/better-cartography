@@ -178,6 +178,12 @@
     "effect_patch": {
       "$ref": "#/$defs/EffectPatch"
     },
+    "frame_grid": {
+      "$ref": "#/$defs/FrameGrid"
+    },
+    "frame_grids": {
+      "$ref": "#/$defs/FrameGrids"
+    },
     "text_style": {
       "$ref": "#/$defs/TextStyle"
     },
@@ -283,6 +289,8 @@
     "effect_record",
     "effect_spec",
     "effect_patch",
+    "frame_grid",
+    "frame_grids",
     "text_style",
     "text_style_spec",
     "text_style_update",
@@ -3105,6 +3113,13 @@
           "additionalProperties": {
             "$ref": "#/$defs/FrameLayerOverride"
           }
+        },
+        "grids": {
+          "description": "Graticules and projected grids over the map (#872,\n[`super::frame_grid`]), bottom first. Not written when empty.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FrameGrid"
+          }
         }
       },
       "additionalProperties": false,
@@ -3133,6 +3148,105 @@
         }
       },
       "additionalProperties": false
+    },
+    "FrameGrid": {
+      "description": "One grid of a map frame (see the module documentation).",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/GridKind"
+        },
+        "interval": {
+          "description": "`\"auto\"` when absent.",
+          "$ref": "#/$defs/GridInterval",
+          "default": "auto"
+        },
+        "style": {
+          "description": "Stroke slots only; [`default_style`] when absent.",
+          "$ref": "#/$defs/Appearance",
+          "default": {
+            "fill": null,
+            "stroke": {
+              "paint": {
+                "type": "solid",
+                "color": "#808080"
+              },
+              "width_pt": 0.25
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "GridKind": {
+      "description": "What a grid's lines are.",
+      "oneOf": [
+        {
+          "description": "Meridians and parallels of WGS 84, every `interval` degrees. (A\nstruct variant, so a stray field such as `crs` is refused.)",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "graticule"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Lines of constant x and y of `crs` (the frame CRS when absent), every\n`interval` units of it. `crs` must be a projected CRS.",
+          "type": "object",
+          "properties": {
+            "crs": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Crs"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "projected"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "GridInterval": {
+      "description": "How far apart a grid's lines are: chosen from what the frame shows\n(`\"auto\"`, 3 to 12 lines an axis where the frame's aspect allows), or a\nfixed value (`{\"value\": 30}`): degrees for a graticule, grid-CRS units\nfor a projected grid.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "auto"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "GroupMask": {
       "description": "A group's soft mask (#882): the child `by` (directly in the group, not\na map frame) whose `kind` of value, inverted when `invert` is set,\nmodulates the group's other children. `by` is not drawn while it masks.",
@@ -6997,6 +7111,156 @@
         }
       },
       "additionalProperties": false
+    },
+    "FrameGrids": {
+      "description": "A map frame's grids, as `page.frame_grid.list` reports them.",
+      "type": "object",
+      "properties": {
+        "art_id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "name": {
+          "description": "The frame's name.",
+          "type": "string"
+        },
+        "crs": {
+          "description": "The frame CRS the grids are drawn in, as an authority string.",
+          "type": "string"
+        },
+        "grids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FrameGridRow"
+          }
+        }
+      },
+      "required": [
+        "art_id",
+        "name",
+        "crs",
+        "grids"
+      ]
+    },
+    "FrameGridRow": {
+      "description": "One of a map frame's grids, as `page.frame_grid.list` reports it.",
+      "type": "object",
+      "properties": {
+        "index": {
+          "description": "Its index in the frame's grids, bottom first.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/GridKind"
+        },
+        "interval": {
+          "$ref": "#/$defs/GridInterval"
+        },
+        "style": {
+          "$ref": "#/$defs/Appearance"
+        },
+        "resolved_interval": {
+          "description": "The interval drawn (an automatic one resolved), in `unit`s; absent\nwhen the grid draws nothing (`warnings` says why).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "unit": {
+          "description": "`degree` for a graticule; `metre`, or the size of the grid CRS's\nunit in metres (`0.3048 m`), for a projected grid.",
+          "type": "string"
+        },
+        "line_count": {
+          "description": "How many of its lines cross the frame's box.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "untransformable": {
+          "description": "The portions of its lines that do not project into the frame CRS,\nwhich are not drawn.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Untransformable"
+          }
+        },
+        "warnings": {
+          "description": "Why it draws nothing, as the page's warnings say it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "index",
+        "kind",
+        "interval",
+        "style",
+        "unit",
+        "line_count",
+        "untransformable"
+      ]
+    },
+    "Untransformable": {
+      "description": "A portion of a grid line that does not transform into the frame CRS:\nline `value` of `axis`, from `from` to `to` along it, in the grid's\nunits (degrees for a graticule).",
+      "type": "object",
+      "properties": {
+        "grid": {
+          "description": "The grid's index in the frame's grids.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "axis": {
+          "$ref": "#/$defs/GridAxis"
+        },
+        "value": {
+          "type": "number",
+          "format": "double"
+        },
+        "from": {
+          "type": "number",
+          "format": "double"
+        },
+        "to": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "grid",
+        "axis",
+        "value",
+        "from",
+        "to"
+      ]
+    },
+    "GridAxis": {
+      "description": "Which family a grid line belongs to.",
+      "oneOf": [
+        {
+          "description": "Constant longitude; its `from` and `to` are latitudes.",
+          "type": "string",
+          "const": "meridian"
+        },
+        {
+          "description": "Constant latitude; its `from` and `to` are longitudes.",
+          "type": "string",
+          "const": "parallel"
+        },
+        {
+          "description": "Constant x of a projected grid; its `from` and `to` are y values.",
+          "type": "string",
+          "const": "easting"
+        },
+        {
+          "description": "Constant y of a projected grid; its `from` and `to` are x values.",
+          "type": "string",
+          "const": "northing"
+        }
+      ]
     },
     "TextStyle": {
       "description": "A named paragraph or character style of the document. Every property is\noptional; one that is absent is the `based_on` style's (see the module\ndocumentation).",
