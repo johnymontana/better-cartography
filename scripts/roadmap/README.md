@@ -128,11 +128,15 @@ relaunched, and the merge releases it; a pull request closed without merging fre
 A red run on a pull request that still merges cleanly is treated as a probable timing flake
 first: the scheduler re-runs its failed jobs once (`maxReruns`, default 1) and clears the
 `ci-failed` label; the queue re-labels it if the re-run fails, and only then does a repair run.
-A repair merges main into the pull request branch, then the heads of every older approved
-open pull request in number order (the train: the queue merges oldest first, so once they land
-this branch already carries their registration lines and merges with no further repair or CI
-run; identical additions merge cleanly even if an older branch is repaired again), and pushes
-normally; it never rebases,
+A repair merges main into the pull request branch, then the heads of every older approved,
+non-draft, not `ci-failed` slice pull request (`issue-*` branches) in number order: the train.
+The queue merges oldest first, so once they land this branch already carries their
+registration lines and usually merges with no further repair or CI run; if an older branch is
+repaired again and resolves the shared lists differently, this one conflicts once more and
+gets one more repair. A `ci-failed` pull request is never carried, since it may be genuinely
+red or abandoned, and forms its own train when its repair runs. If an older pull request is
+closed or loses approval after being carried, its content still reaches main through the newer
+one, whose PR comment names every merged branch. The repair then pushes normally; it never rebases,
 because the permission classifier refuses force-pushes. It runs for a refused pull request whose loop is not running in this scheduler (a
 finished, external or never-launched loop), for a conflicting one only once it is approved; a
 running loop rebases in its own fix round. A repair unblocks the merge stage, the serial part
