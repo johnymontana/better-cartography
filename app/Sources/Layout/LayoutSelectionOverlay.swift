@@ -15,6 +15,9 @@ struct LayoutSelectionDrawing: Equatable {
     var marquee: CGRect?
     /// Crop mode (#874): the whole source image, around the crop's handles.
     var source: CGRect?
+    /// Contents mode (#852): the frame's heavier edge, drawn without
+    /// handles while a drag pans its map.
+    var contentsEdge: CGRect?
 
     /// The side of a handle's square, in view points.
     static let handleSize = 7.0
@@ -67,6 +70,7 @@ final class LayoutSelectionOverlayView: NSView {
     private let marquee = CAShapeLayer()
     private let handles = CAShapeLayer()
     private let source = CAShapeLayer()
+    private let contents = CAShapeLayer()
     private(set) var drawing = LayoutSelectionDrawing()
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -86,7 +90,10 @@ final class LayoutSelectionOverlayView: NSView {
         handles.lineWidth = 1.2
         source.lineWidth = 1
         source.lineDashPattern = [4, 3]
-        for layer in [source, items, outline, preview, marquee, handles] { self.layer?.addSublayer(layer) }
+        // #852: board 19's heavier frame edge in contents mode.
+        contents.fillColor = nil
+        contents.lineWidth = Self.contentsEdgeWidth
+        for layer in [source, items, outline, preview, marquee, handles, contents] { self.layer?.addSublayer(layer) }
         setAccessibilityElement(false)
     }
     @available(*, unavailable)
@@ -120,8 +127,13 @@ final class LayoutSelectionOverlayView: NSView {
             if let crop = drawing.bounds { path.addRect(crop) }
             return path
         }
+        contents.strokeColor = accent
+        contents.path = drawing.contentsEdge.map { CGPath(rect: $0, transform: nil) }
         CATransaction.commit()
     }
+
+    /// The width of the contents-mode edge, in view points (#852).
+    static let contentsEdgeWidth = 2.5
 
     private static func path(_ rects: [CGRect]) -> CGPath? {
         guard !rects.isEmpty else { return nil }

@@ -131,3 +131,16 @@ extension MapWindowController {
         layoutWorkspace?.model.addLocatorFrame()
     }
 }
+
+/// Layout ▸ Edit Map Contents (#852): contents mode on the selected map
+/// frame, or back to the frame, through
+/// `LayoutWorkspaceModel.toggleFrameContents`.
+extension MapWindowController {
+    /// Enabled while the Layout workspace shows one selected unlocked frame
+    /// or is in contents mode.
+    var canEditMapContents: Bool { isLayoutVisible && layoutWorkspace?.model.canEditMapContents == true }
+
+    @IBAction func editMapContents(_ sender: Any?) {
+        guard canEditMapContents, layoutWorkspace?.model.toggleFrameContents() == true else { NSSound.beep(); return }
+    }
+}

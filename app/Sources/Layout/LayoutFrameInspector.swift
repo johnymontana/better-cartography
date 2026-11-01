@@ -9,9 +9,10 @@ import SwiftUI
 /// and Rotation shown as unavailable
 /// (#171; frame rotation is #895). Each accepted value is one engine undo
 /// step (`art.node.set` for the box, `art.frame.set` for the view); the
-/// project's map view is never touched. Board 19's Source picker, Scale
-/// policy picker, graticule and Edit Map Contents are not part of this
-/// build; Frame Overrides is `FrameOverridesSection` (#859).
+/// project's map view is never touched. Edit Map Contents (and Done) enter
+/// and leave contents mode (#852, `FrameContentsMode`). Board 19's Source
+/// picker, Scale policy picker and graticule are not part of this build;
+/// Frame Overrides is `FrameOverridesSection` (#859).
 @MainActor
 struct LayoutFrameInspector: View {
     @Bindable var model: LayoutWorkspaceModel
@@ -58,6 +59,12 @@ struct LayoutFrameInspector: View {
                 .accessibilityIdentifier("FrameRotation")
             }
             Section {
+                // #852: drag in the frame pans its map; Escape or Done returns.
+                let editing = model.activeFrameContents?.frameID == frame.id
+                Button(editing ? "Done" : "Edit Map Contents") { model.toggleFrameContents() }
+                    .help(editing ? "Return to moving the frame (Escape)"
+                                  : "Drag in the frame to pan its map and pinch to zoom it; Escape returns to the frame")
+                    .accessibilityIdentifier("EditMapContents")
                 LabeledContent("Scale policy", value: frame.scalePolicyTitle)
                     .help(frame.scalePolicy == "fit_extent"
                           ? "The frame fits an extent; typing a scale makes it a fixed scale again."
