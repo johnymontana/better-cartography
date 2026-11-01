@@ -21,3 +21,4 @@ One file per decision, numbered, never deleted. Superseded ADRs get a
 | 0013 | Next.js and Git-reviewed MDX on Vercel (`0013-website-nextjs-mdx-vercel.md`) | accepted by owner |
 | 0014 | Catalog descriptors, plans and the provider contract | accepted |
 | 0015 | Page and artwork coordinates: spaces, units, transform order, rotation sign, binding classes | accepted |
+| 0016 | PDF/X-4 (ISO 15930-7:2010) as the production PDF profile | accepted |

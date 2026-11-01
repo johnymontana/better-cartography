@@ -18,8 +18,12 @@ sql-probe = ["dep:duckdb"]
 # The M5 fixture manifest (`m5`, #839) reads JSON and checks sha256 without a
 # feature, so its sha2/serde dependencies are not optional any more.
 catalog = []
+# The internal PDF/X-4 checklist over `qpdf --json` (`pdfx`, #899): test
+# support only, enabled by carto-render's and carto-session's dev-dependency.
+pdfx = ["dep:base64"]
 
 [dependencies]
+base64 = { version = "0.22", optional = true }
 duckdb = { version = "1", features = ["vscalar"], optional = true }
 png = "0.18"
 serde = { workspace = true }
@@ -28,3 +32,7 @@ sha2 = "0.10"
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+[[example]]
+name = "pdfx_check"
+required-features = ["pdfx"]
