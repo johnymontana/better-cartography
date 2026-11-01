@@ -347,8 +347,9 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
 /// fill, or nothing of it is drawn (an area text whose first line does not
 /// fit, a path text off its path or without one).
 pub fn text_item_on_page(node: &ArtNode, items: &[ArtNode]) -> Option<TextItem> {
-    let fill = node.appearance.fill_paint()?;
-    drawn_item(node, items, fill.color())?.item
+    let fill = node.appearance.fill_ir_paint()?;
+    // The paint tagged with a CMYK or spot value for PDF (#868).
+    (drawn_item(node, items, fill.color)?.item).map(|t| TextItem { paint: fill, ..t })
 }
 
 /// The layout of `node` among the page's `items` (a path text's path is

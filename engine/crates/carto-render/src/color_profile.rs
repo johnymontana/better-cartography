@@ -8,12 +8,15 @@
 //!   missing asset, bytes Little CMS does not read as a profile, or a
 //!   profile of another colour space are each a structured
 //!   [`ProfileProblem`], never a silent fallback;
-//! - [`display_page`] is the one place page compilation turns CMYK into the
+//! - [`ColorManager`] is the one place page compilation turns CMYK into the
 //!   sRGB the display list draws: each CMYK value (and spot alternate) read
 //!   in the working CMYK profile, or in a profile of its own, goes through
 //!   that profile to sRGB with the document's rendering intent. Without a
 //!   working CMYK profile CMYK keeps #854's naive placeholder; a profile
-//!   that does not resolve keeps it too and adds a page warning;
+//!   that does not resolve keeps it too and adds a page warning. The
+//!   display list keeps each value beside its display colour, with the
+//!   profile it was read in, for PDF (#868). [`display_page`] gives the
+//!   same colours on the page's artwork;
 //! - [`convert_cmyk`] computes the values a conversion from one CMYK
 //!   profile to another writes (`carto_core::command::ConvertProfile`).
 //!
@@ -25,7 +28,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use carto_core::art::{ArtNode, Page};
 use carto_core::color::ColorValue;
-use carto_core::color_profile::{ProfileRef, RenderingIntent, map_page_cmyk, own_cmyk_profile};
+use carto_core::color_profile::{
+    ProfileRef, RenderingIntent, cmyk_part, map_cmyk, map_page_cmyk, own_cmyk_profile,
+};
+use carto_core::display_list::{self as dl, Group, Item};
 use carto_core::{Assets, Color, Project};
 use lcms2::{
     CIExyY, ColorSpaceSignature, GlobalContext, InfoType, Intent, Locale, PixelFormat, Profile,
@@ -254,32 +260,46 @@ fn inks(value: &ColorValue) -> Option<[f64; 4]> {
     }
 }
 
-/// `page` as page compilation draws it: every CMYK value, and every spot
-/// ink's CMYK alternate, as the sRGB its profile displays it in (see the
-/// module documentation). Borrowed when nothing changes. A profile that
-/// does not resolve leaves its values to the naive placeholder and adds one
-/// warning, naming the first artwork it paints.
-pub fn display_page<'a>(
-    project: &Project,
-    page: &'a Page,
-    assets: &Assets,
-    warnings: &mut Vec<String>,
-) -> Cow<'a, Page> {
-    let settings = &project.color;
-    // The display transform of the profile each CMYK value reads (`None`:
-    // the working one), made on first use, or why it cannot be.
-    let mut transforms: BTreeMap<Option<String>, Result<DisplayTransform, String>> =
-        BTreeMap::new();
-    let mut warned = BTreeSet::new();
-    let mut problems = Vec::new();
-    let mut display = |node: &ArtNode, value: &ColorValue| -> Option<ColorValue> {
+/// Resolves CMYK values in their ICC profiles for display: the one place
+/// [`display_page`] and [`ColorManager`] read the document's colour
+/// settings. Each profile's transform is made on first use; a profile that
+/// does not resolve is warned about once, naming the first artwork it
+/// paints.
+struct Resolver<'a> {
+    project: &'a Project,
+    assets: &'a Assets,
+    /// The profile each CMYK value reads (`None`: the working one), its
+    /// display transform, or why it cannot be used.
+    transforms: BTreeMap<Option<String>, Result<(ProfileRef, DisplayTransform), String>>,
+    warned: BTreeSet<Option<String>>,
+    problems: Vec<String>,
+}
+
+impl<'a> Resolver<'a> {
+    fn new(project: &'a Project, assets: &'a Assets) -> Self {
+        Resolver {
+            project,
+            assets,
+            transforms: BTreeMap::new(),
+            warned: BTreeSet::new(),
+            problems: Vec::new(),
+        }
+    }
+
+    /// The sRGB `value` (CMYK, painting `node`) is displayed in and the
+    /// profile it is read in; `None` keeps #854's naive placeholder: no
+    /// working CMYK profile and none of its own (silently), or a profile
+    /// that does not resolve (warned once).
+    fn display(&mut self, node: &ArtNode, value: &ColorValue) -> Option<(Color, ProfileRef)> {
+        let settings = &self.project.color;
         let own = own_cmyk_profile(value).map(str::to_string);
         // Without a working CMYK profile, a value without its own keeps the
         // placeholder, as before #860, and says nothing.
         if own.is_none() && settings.working_cmyk.is_none() {
             return None;
         }
-        let transform = transforms.entry(own.clone()).or_insert_with(|| {
+        let assets = self.assets;
+        let transform = self.transforms.entry(own.clone()).or_insert_with(|| {
             let (r, what) = match &own {
                 None => (
                     settings.working_cmyk.clone().expect("checked above"),
@@ -297,15 +317,16 @@ pub fn display_page<'a>(
             };
             let profile = open_as(&r, assets, ProfileSpace::Cmyk)
                 .map_err(|p| format!("{what} {}", p.describe(&r, ProfileSpace::Cmyk)))?;
-            DisplayTransform::new(&profile, settings.intent)
-                .map_err(|e| format!("Little CMS cannot transform {what} {r}: {e}"))
+            let t = DisplayTransform::new(&profile, settings.intent)
+                .map_err(|e| format!("Little CMS cannot transform {what} {r}: {e}"))?;
+            Ok((r, t))
         });
         match transform {
-            Ok(t) => Some(ColorValue::rgb(t.apply(&[inks(value)?])[0])),
+            Ok((r, t)) => Some((t.apply(&[inks(value)?])[0], r.clone())),
             Err(why) => {
                 let why = why.clone();
-                if warned.insert(own) {
-                    problems.push(format!(
+                if self.warned.insert(own) {
+                    self.problems.push(format!(
                         "artwork “{}” ({}) is painted in CMYK, but {why}: it is shown by the \
                          naive conversion, not colour-managed",
                         node.name, node.id
@@ -314,12 +335,110 @@ pub fn display_page<'a>(
                 None
             }
         }
-    };
-    let mapped = map_page_cmyk(page, &mut display);
-    warnings.extend(problems);
+    }
+}
+
+/// `page` as page compilation drew it before #868: every CMYK value, and
+/// every spot ink's CMYK alternate, replaced by the sRGB its profile
+/// displays it in (see the module documentation). Borrowed when nothing
+/// changes. A profile that does not resolve leaves its values to the naive
+/// placeholder and adds one warning, naming the first artwork it paints.
+/// Page compilation now keeps the values and sets the same display colours
+/// on the display list ([`ColorManager`]), so PDF can print them (#868).
+pub fn display_page<'a>(
+    project: &Project,
+    page: &'a Page,
+    assets: &Assets,
+    warnings: &mut Vec<String>,
+) -> Cow<'a, Page> {
+    let mut resolver = Resolver::new(project, assets);
+    let mapped = map_page_cmyk(page, &mut |node: &ArtNode, value: &ColorValue| {
+        resolver
+            .display(node, value)
+            .map(|(color, _)| ColorValue::rgb(color))
+    });
+    warnings.extend(resolver.problems);
     match mapped {
         Some(page) => Cow::Owned(page),
         None => Cow::Borrowed(page),
+    }
+}
+
+/// Colour management of a compiled page's display list (#860, #868): page
+/// compilation hands it each artwork's group, whose paints carry their
+/// CMYK or spot value ([`carto_core::display_list::Paint::tagged`]).
+///
+/// [`manage`](Self::manage) sets each tagged paint's display colour as
+/// [`display_page`] would have (a CMYK value, or a spot's CMYK alternate,
+/// through its ICC profile; the paint's alpha kept), and records in the tag
+/// the profile its CMYK was read in (`asset:<name>.icc`), or none when it
+/// keeps the naive placeholder, which PDF prints as DeviceCMYK.
+pub struct ColorManager<'a> {
+    resolver: Resolver<'a>,
+}
+
+impl<'a> ColorManager<'a> {
+    pub fn new(project: &'a Project, assets: &'a Assets) -> Self {
+        ColorManager {
+            resolver: Resolver::new(project, assets),
+        }
+    }
+
+    /// Manage every tagged paint in `group`, which draws `node`.
+    pub fn manage(&mut self, group: &mut Group, node: &ArtNode) {
+        for item in &mut group.items {
+            match item {
+                Item::Group(g) => self.manage(g, node),
+                Item::Path(p) => {
+                    if let Some(fill) = &mut p.fill {
+                        self.manage_paint(fill, node);
+                    }
+                    if let Some(stroke) = &mut p.stroke {
+                        self.manage_paint(&mut stroke.paint, node);
+                    }
+                }
+                Item::Text(t) => self.manage_paint(&mut t.paint, node),
+                Item::Image(_) => {}
+            }
+        }
+    }
+
+    fn manage_paint(&mut self, paint: &mut dl::Paint, node: &ArtNode) {
+        let Some(value) = paint.tagged.as_deref() else {
+            return;
+        };
+        let Some(cmyk) = cmyk_part(value) else { return };
+        let shown = self.resolver.display(node, cmyk);
+        let profile = shown.as_ref().map(|(_, r)| r.to_string());
+        if let Some((color, _)) = shown {
+            let displayed = match value {
+                ColorValue::Spot { name, tint, .. } => Color::from(&ColorValue::spot(
+                    name.clone(),
+                    *tint,
+                    ColorValue::rgb(color),
+                )),
+                _ => color,
+            };
+            paint.color = Color::rgba(displayed.r, displayed.g, displayed.b, paint.color.a);
+        }
+        let retagged = map_cmyk(value, &mut |v| match v {
+            ColorValue::Cmyk { c, m, y, k, .. } => Some(ColorValue::Cmyk {
+                c: *c,
+                m: *m,
+                y: *y,
+                k: *k,
+                profile: profile.clone(),
+            }),
+            _ => None,
+        });
+        if retagged.is_some() {
+            paint.tagged = retagged.map(Box::new);
+        }
+    }
+
+    /// The warnings of profiles that did not resolve, one per profile.
+    pub fn into_warnings(self) -> Vec<String> {
+        self.resolver.problems
     }
 }
 

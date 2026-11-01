@@ -159,6 +159,8 @@ pub struct PageExportJob {
     /// PDF only: the page's map frames, whose layers become optional
     /// content (#863).
     pdf_layers: carto_render::pdf::PdfPageLayers,
+    /// PDF only: the ICC profiles the page's CMYK is read in (#868).
+    pdf_profiles: carto_render::pdf::IccProfiles,
 }
 
 fn refuse(path: &str, message: impl Into<String>) -> SessionError {
@@ -224,12 +226,18 @@ impl Session {
         };
         let dl = self.compile_page_for_export(id, options.include_bleed)?;
         let mut pdf_layers = carto_render::pdf::PdfPageLayers::default();
+        let mut pdf_profiles = carto_render::pdf::IccProfiles::default();
+        let mut warnings = dl.warnings.clone();
         if options.format == PageExportFormat::Pdf {
-            pdf::refuse_tagged(page)?;
             pdf::refuse_unsupported(&dl)?;
             pdf_layers = pdf::page_layers(page);
+            pdf_profiles = carto_render::pdf::IccProfiles::of_lists([&dl], &self.assets);
+            // A knocked-out overprint, and a spot ink shown with two
+            // alternates, are never silent (#868).
+            warnings.extend(carto_render::pdf::overprint_warnings(&dl));
+            warnings.extend(carto_render::pdf::spot_alternate_warnings([&dl]));
         }
-        self.last_warnings.replace(dl.warnings.clone());
+        self.last_warnings.replace(warnings);
         Ok(PageExportJob {
             agent: self.agent_export_binding(),
             dl,
@@ -240,6 +248,7 @@ impl Session {
             options: *options,
             pixels,
             pdf_layers,
+            pdf_profiles,
         })
     }
 

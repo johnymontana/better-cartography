@@ -236,6 +236,10 @@ fn yes() -> bool {
     true
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 /// What a slot paints: the area (`{"type": "fill"}`) or a line along the
 /// outline (`{"type": "stroke", "width_pt": …}`), whose caps, joins and
 /// alignment default to butt, miter and centre (SVG's defaults, as art
@@ -304,6 +308,13 @@ pub struct AppearanceSlot {
     /// A disabled slot is kept but draws nothing; enabled when absent.
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// Overprint the inks under the slot in print instead of knocking them
+    /// out (#868): PDF's `op` for a fill, `OP` for a stroke, with `OPM 1`.
+    /// Only a CMYK or spot-ink paint overprints; the screen, PNG and SVG
+    /// draw the slot as they always do. Absent, and written only, when
+    /// false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub overprint: bool,
 }
 
 impl AppearanceSlot {
@@ -316,6 +327,17 @@ impl AppearanceSlot {
             opacity: 1.0,
             blend: BlendMode::Normal,
             enabled: true,
+            overprint: false,
+        }
+    }
+
+    /// The display-list paint of the slot: the colour it is displayed in,
+    /// tagged with its CMYK or spot-ink value (#868), and its overprint
+    /// flag.
+    pub fn ir_paint(&self) -> dl::Paint {
+        dl::Paint {
+            overprint: self.overprint,
+            ..dl::Paint::tagged(self.paint.color(), self.paint.value())
         }
     }
 
@@ -382,7 +404,7 @@ impl AppearanceSlot {
                 dash,
                 align: StrokeAlign::Center,
             } if *width_pt > 0.0 => Some(dl::Stroke {
-                paint: self.paint.color().into(),
+                paint: self.ir_paint(),
                 width: *width_pt as f32,
                 cap: *cap,
                 join: *join,
@@ -480,6 +502,16 @@ impl Appearance {
             .iter()
             .find(|s| s.kind.is_fill())
             .map(|s| &s.paint)
+    }
+
+    /// The first fill slot's display-list paint
+    /// ([`AppearanceSlot::ir_paint`]): what text is filled with, tagged
+    /// with its CMYK or spot-ink value (#868).
+    pub fn fill_ir_paint(&self) -> Option<dl::Paint> {
+        self.slots
+            .iter()
+            .find(|s| s.kind.is_fill())
+            .map(AppearanceSlot::ir_paint)
     }
 
     /// The first stroke slot's paint and width.
@@ -582,8 +614,8 @@ impl Appearance {
     /// The first fill and the first stroke when the stack is at most one
     /// plain fill with id [`SlotId::LEGACY_FILL`] under at most one plain,
     /// solid, centred, butt-capped and miter-joined stroke with id
-    /// [`SlotId::LEGACY_STROKE`]: the appearances `{"fill", "stroke"}`
-    /// writes. `None` for any other stack.
+    /// [`SlotId::LEGACY_STROKE`], neither overprinting (#868): the
+    /// appearances `{"fill", "stroke"}` writes. `None` for any other stack.
     fn legacy(&self) -> Option<(Option<&Paint>, Option<Stroke>)> {
         let mut rest = self.slots.as_slice();
         let mut fill = None;
@@ -591,6 +623,7 @@ impl Appearance {
             && first.id == SlotId::LEGACY_FILL
             && first.kind.is_fill()
             && first.is_plain()
+            && !first.overprint
         {
             fill = Some(&first.paint);
             rest = tail;
@@ -599,6 +632,7 @@ impl Appearance {
         if let [first, tail @ ..] = rest
             && first.id == SlotId::LEGACY_STROKE
             && first.is_plain()
+            && !first.overprint
             && let SlotKind::Stroke {
                 width_pt,
                 cap: LineCap::Butt,
@@ -802,7 +836,7 @@ pub(super) fn layer_items(
     let mut i = 0;
     while i < drawn.len() {
         let slot = drawn[i];
-        let fill = slot.kind.is_fill().then(|| slot.paint.color().into());
+        let fill = slot.kind.is_fill().then(|| slot.ir_paint());
         if fill.is_some()
             && slot.is_plain()
             && let Some(next) = drawn.get(i + 1)
@@ -1255,5 +1289,70 @@ mod tests {
             paths(&layer_items(&skip, square)),
             [(Some(Color::rgb(0x44, 0xaa, 0x77)), Some((2.0, grey)))]
         );
+    }
+
+    /// An overprinting slot (#868) leaves the `{"fill", "stroke"}` form and
+    /// writes `"overprint": true`; without it the JSON is as before.
+    #[test]
+    fn overprint_is_written_only_when_set_and_leaves_the_legacy_form() {
+        let navy = Paint::from_value(ColorValue::cmyk(100.0, 72.0, 0.0, 6.0));
+        let legacy =
+            Appearance::fill(navy.clone()).with_stroke(Some(Stroke::solid(Color::BLACK, 1.0)));
+        let json = serde_json::to_string(&legacy).unwrap();
+        assert!(
+            json.starts_with(r#"{"fill":"#) && !json.contains("overprint"),
+            "{json}"
+        );
+        let mut slots = legacy.slots().to_vec();
+        slots[1].overprint = true;
+        let over = Appearance::from_slots(slots);
+        let json = serde_json::to_string(&over).unwrap();
+        assert!(json.starts_with(r#"{"slots":"#), "{json}");
+        assert_eq!(json.matches(r#""overprint":true"#).count(), 1, "{json}");
+        let read: Appearance = serde_json::from_str(&json).unwrap();
+        assert_eq!(read, over);
+        assert!(read.slots()[1].overprint && !read.slots()[0].overprint);
+    }
+
+    /// Display-list paints carry the CMYK or spot value and the overprint
+    /// flag; sRGB stays untagged, so an sRGB list is what it always was.
+    #[test]
+    fn ir_paints_are_tagged_with_cmyk_and_spot_values() {
+        let navy = ColorValue::cmyk(100.0, 72.0, 0.0, 6.0);
+        let blue = ColorValue::spot("Reflex Blue", 40.0, ColorValue::cmyk(100.0, 73.0, 0.0, 2.0));
+        let red = Color::rgb(0xcc, 0x33, 0x33);
+        let appearance = Appearance::from_slots(vec![
+            slot(SlotKind::Fill, red),
+            AppearanceSlot::new(
+                SlotId::new(),
+                SlotKind::Fill,
+                Paint::from_value(navy.clone()),
+            ),
+            AppearanceSlot {
+                overprint: true,
+                ..AppearanceSlot::new(
+                    SlotId::new(),
+                    SlotKind::stroke(2.0),
+                    Paint::from_value(blue.clone()),
+                )
+            },
+        ]);
+        let items = layer_items(&appearance, square);
+        let paint = |i: usize| -> (Option<dl::Paint>, Option<dl::Paint>) {
+            match &items[i] {
+                Item::Path(p) => (p.fill.clone(), p.stroke.as_ref().map(|s| s.paint.clone())),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(paint(0), (Some(dl::Paint::from(red)), None));
+        let (fill, stroke) = paint(1);
+        let fill = fill.unwrap();
+        assert_eq!(fill.tagged.as_deref(), Some(&navy));
+        assert_eq!(fill.color, Color::from(&navy));
+        assert!(!fill.overprint);
+        let stroke = stroke.unwrap();
+        assert_eq!(stroke.tagged.as_deref(), Some(&blue));
+        assert!(stroke.overprint);
+        assert_eq!(appearance.fill_ir_paint(), Some(dl::Paint::from(red)));
     }
 }

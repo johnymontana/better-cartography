@@ -25,8 +25,9 @@
 //! adds ICC conversion it is a naive placeholder: CMYK is
 //! `round(255 · (1 − c/100) · (1 − k/100))` per channel (likewise m and y)
 //! with no profile, and a spot ink shows its alternate mixed toward white by
-//! its tint (tint 100 is the alternate exactly). Neither is colour-managed;
-//! print output with real CMYK and separations is #868's.
+//! its tint (tint 100 is the alternate exactly). Neither is colour-managed
+//! here; PDF prints CMYK as process colour and a spot ink as a Separation
+//! (#868).
 //!
 //! # Swatches
 //!
@@ -73,7 +74,8 @@ pub enum ColorValue {
         profile: Option<String>,
     },
     /// A named spot ink at `tint` percent (0 to 100), shown as `alternate`
-    /// (sRGB or CMYK, never another spot) until separations exist (#868).
+    /// (sRGB or CMYK, never another spot) on screen and printed on its own
+    /// plate as a PDF Separation (#868).
     Spot {
         name: String,
         tint: f64,
@@ -166,8 +168,8 @@ impl ColorValue {
         }
     }
 
-    /// Whether it is CMYK or a spot ink: a colour the sRGB-only PDF writer
-    /// cannot keep (#868).
+    /// Whether it is CMYK or a spot ink: a colour PDF prints in CMYK or as
+    /// a Separation (#868), which the display list tags its paint with.
     pub fn is_tagged(&self) -> bool {
         !matches!(self, ColorValue::Rgb { .. })
     }
@@ -469,7 +471,7 @@ fn cmyk_branch() -> Value {
 
 fn spot_branch() -> Value {
     json!({
-        "description": "A named spot ink at a tint, shown as its alternate until #868 separates it.",
+        "description": "A named spot ink at a tint, shown as its alternate on screen and printed as a PDF Separation (#868).",
         "type": "object",
         "properties": {
             "model": {"type": "string", "const": "spot"},

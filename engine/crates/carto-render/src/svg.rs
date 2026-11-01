@@ -2229,6 +2229,8 @@ mod tests {
             rgba: Arc::new(PIXELS.to_vec()),
         });
         let paint = Paint {
+            tagged: None,
+            overprint: false,
             color: Color::WHITE.with_alpha(128),
             gradient: None,
             pattern: Some(Pattern {
@@ -2303,6 +2305,8 @@ mod tests {
             ]
         };
         let lake = Paint {
+            tagged: None,
+            overprint: false,
             pattern: None,
             color: Color::rgb(0x90, 0xca, 0xf9),
             gradient: Some(Gradient::linear_at_angle(
@@ -2311,6 +2315,8 @@ mod tests {
             )),
         };
         let radial = Paint {
+            tagged: None,
+            overprint: false,
             pattern: None,
             color: Color::BLACK,
             gradient: Some(Gradient::radial_in_bounds(stops(Color::rgba(0, 0, 0, 128)))),
@@ -2386,6 +2392,8 @@ mod tests {
         };
         let mut root = Group::default();
         let paint = Paint {
+            tagged: None,
+            overprint: false,
             pattern: None,
             color: Color::BLACK,
             gradient: Some(points),
@@ -3170,6 +3178,8 @@ mod bounded_export_tests {
         dl.root.push(Item::Path(PathItem {
             path: Path::polygon(&[[0., 0.], [10., 0.], [10., 10.], [0., 10.]]),
             fill: Some(Paint {
+                tagged: None,
+                overprint: false,
                 color: Color::WHITE,
                 gradient: None,
                 pattern: Some(Pattern {
