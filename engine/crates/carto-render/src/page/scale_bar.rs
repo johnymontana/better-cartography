@@ -514,8 +514,9 @@ pub(super) fn scale_bar_group(
 }
 
 /// A warning when `item` is set in another family than `family`, as point
-/// text's (`crate::art_text::substitution_warning`).
-fn substitution(node: &ArtNode, item: &TextItem, family: &str) -> Option<String> {
+/// text's (`crate::art_text::substitution_warning`); a north arrow's "N"
+/// too (#865).
+pub(super) fn substitution(node: &ArtNode, item: &TextItem, family: &str) -> Option<String> {
     let resolved = crate::text::family(item);
     if resolved
         .as_deref()

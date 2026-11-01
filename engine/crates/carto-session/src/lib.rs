@@ -11885,7 +11885,9 @@ pub use art::{
 };
 pub use art::{LayoutFrame, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
+pub use art::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
 pub use carto_core::art::TextFrame;
+pub use carto_render::page::north_arrow::{NorthArrowLayout, NorthMeasure};
 pub use carto_render::page::scale_bar::{FrameMeasure, MeasureMethod, ScaleBarLayout};
 mod page_export;
 pub use carto_core::command::{ArtPatch, FontPatch, PagePatch};
@@ -11905,6 +11907,15 @@ pub use art::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
 // Hit-test, transform, align and order page artwork (#846).
 mod art_select;
 pub use art_select::{AlignEdge, AlignRequest, AlignTo, ArtHits, TransformOp, TransformRequest};
+// Per-feature fill, stroke, hidden and offset overrides (#876).
+mod feature_override;
+pub use carto_core::feature_override::FeatureScope;
+pub use carto_core::{FeatureOverride, FeatureOverrides};
+pub use feature_override::{
+    FeatureOverrideEdit, FeatureOverrideEntry, FeatureOverrideField, FeatureOverrideFields,
+    FeatureOverrideList, FeatureOverrideOrigin, FeatureOverridePatch, FeatureOverrideReport,
+    FeatureOverrideValue,
+};
 // Tagged colour and document swatches (#854).
 mod color;
 pub use carto_core::command::SwatchPatch;

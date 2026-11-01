@@ -230,6 +230,10 @@
               "type": "null"
             }
           ]
+        },
+        "feature_overrides": {
+          "description": "Fill, stroke, hidden and offset overrides of single features (#876),\nlayer-wide or for one map frame, keyed by the source's feature key;\nsee [`FeatureOverrides`]. Vector layers only. Omitted when empty.",
+          "$ref": "#/$defs/FeatureOverrides"
         }
       },
       "required": [
@@ -368,6 +372,88 @@
           ]
         }
       ]
+    },
+    "FeatureOverrides": {
+      "description": "A vector layer's feature overrides (see the module documentation).",
+      "type": "object",
+      "properties": {
+        "key_column": {
+          "description": "The column whose value (as text) keys every override: the layer's\ncatalog feature key when the first override was set. `None` keys\nthem by `rowid`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layer": {
+          "description": "Layer-wide overrides, per key.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FeatureOverride"
+          }
+        },
+        "frames": {
+          "description": "Overrides of one map frame, per frame id and key, drawn over the\nlayer-wide ones in that frame only.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/FeatureOverride"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "FeatureOverride": {
+      "description": "One feature's override. Every field is optional; one that is its\ndefault leaves the rule's value.",
+      "type": "object",
+      "properties": {
+        "fill": {
+          "description": "Replaces the colour of the feature's fills, hatches and marker fills.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Replaces the colour of its strokes and marker outlines.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hidden": {
+          "description": "Draws neither its symbol nor its label.",
+          "type": "boolean"
+        },
+        "offset_pt": {
+          "description": "Moves its symbol (not its label) by `[dx, dy]` points, x right and\ny down, each at most [`MAX_OFFSET_PT`] in magnitude.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false
+    },
+    "Color": {
+      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+      "type": "string",
+      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
     },
     "VectorSource": {
       "oneOf": [
@@ -1975,11 +2061,6 @@
           ]
         }
       ]
-    },
-    "Color": {
-      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
-      "type": "string",
-      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
     },
     "GradientSpec": {
       "description": "A colour gradient across each feature's bounding box, for a fill or a\nstroke: `{\"kind\": {\"type\": \"linear\", \"angle_deg\": 90}, \"stops\":\n[{\"offset\": 0, \"color\": \"#bbdefb\"}, {\"offset\": 1, \"color\": \"#1e88e5\"}]}`.\nStop colours are constants or SQL like any colour.",
@@ -5210,6 +5291,45 @@
             "length_hint_pt",
             "label_format"
           ]
+        },
+        {
+          "description": "A north arrow ([`north_arrow`], #865) pointing to true or grid north\n(`mode`) of the map frame `frame` on the same page, taken at\n`reference`: the frame's centre or a geo-anchored point. Its\ndirection is derived from the frame when drawn, never stored. It\nturns in the square `(0, 0)–(size_pt, size_pt)`; its \"N\" is set in\n`font`. Drawn in the node's fill; no stroke.",
+          "type": "object",
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "mode": {
+              "$ref": "#/$defs/NorthMode",
+              "default": "true"
+            },
+            "reference": {
+              "$ref": "#/$defs/NorthReference",
+              "default": "frame_centre"
+            },
+            "style": {
+              "$ref": "#/$defs/NorthArrowStyle",
+              "default": "arrow"
+            },
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "font": {
+              "$ref": "#/$defs/FontSpec"
+            },
+            "type": {
+              "type": "string",
+              "const": "north_arrow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "frame",
+            "size_pt",
+            "font"
+          ]
         }
       ]
     },
@@ -5672,6 +5792,68 @@
       "additionalProperties": false,
       "required": [
         "font"
+      ]
+    },
+    "NorthMode": {
+      "description": "Which north an arrow shows: true north (the meridian through its\nreference) or grid north (the frame CRS's y axis). Never magnetic.",
+      "type": "string",
+      "enum": [
+        "true",
+        "grid"
+      ]
+    },
+    "NorthReference": {
+      "description": "Where a north arrow takes north: the linked frame's resolved centre\n(`carto_core::art::frame::resolve`), or a geo-anchored point.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "frame_centre"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "point": {
+              "$ref": "#/$defs/GeoPoint"
+            }
+          },
+          "required": [
+            "point"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "GeoPoint": {
+      "description": "A place on the map in the CRS it was given in: an ADR 0015 geo-anchor\nwithout an offset. `x` is easting or longitude.",
+      "type": "object",
+      "properties": {
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "crs",
+        "x",
+        "y"
+      ]
+    },
+    "NorthArrowStyle": {
+      "description": "How a north arrow is drawn: a needle filled with its ink, or a needle\nsplit down its axis, one half in its ink and the other white, outlined\nin its ink.",
+      "type": "string",
+      "enum": [
+        "arrow",
+        "split"
       ]
     },
     "Swatch": {

@@ -63,6 +63,9 @@ mod data;
 mod document;
 mod elevation;
 mod eval;
+mod feature_override;
+#[cfg(test)]
+mod feature_override_tests;
 mod host;
 mod jobs;
 mod label;
@@ -80,6 +83,8 @@ mod page_export;
 mod page_furniture;
 #[cfg(test)]
 mod page_furniture_tests;
+#[cfg(test)]
+mod page_north_arrow_tests;
 mod policy;
 mod proposal;
 mod recipe;
@@ -138,6 +143,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_clip::HANDLERS,
     art_boolean::HANDLERS,
     color_profile::HANDLERS,
+    feature_override::HANDLERS,
     page_attribution::HANDLERS,
     art_image::HANDLERS,
     page_furniture::HANDLERS,
