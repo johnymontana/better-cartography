@@ -204,18 +204,33 @@ fn turning_the_arrow_keeps_it_pointing_north() {
 /// ADR 0015 E12 on E6's frame: a view turned 30° puts grid north at 30°
 /// and true north at 28.537° clockwise from page up. The frame node's own
 /// rotation adds to the view's once, never twice: 20° on the box and 10° in
-/// the view are the same 30°. Turning a frame is #895's and still refused
-/// by validation; the layout is built here without it, so the arrow is
-/// right when #895 lifts the refusal.
+/// the view are the same 30°. #895: both turned frames pass validation and
+/// compile, and the page draws the arrow at the angle the layout reports.
 #[test]
 fn a_turned_frame_turns_grid_and_true_north_once() {
+    // The page validates and compiles (without map data) and draws the
+    // arrow, its last item, turned as `l` says.
+    let compiled = |p: &Project, l: &NorthArrowLayout| {
+        p.pages[0].validate().unwrap();
+        let dl = compile_page(p, None, p.pages[0].id, &PageCompileOptions::default()).unwrap();
+        let Some(Item::Group(arrow_group)) = dl.root.items.last() else {
+            panic!("{:?}", dl.root.items)
+        };
+        let Some(Item::Group(inner)) = arrow_group.items.first() else {
+            panic!()
+        };
+        let drawn = f64::from(inner.transform[1]).atan2(f64::from(inner.transform[0]));
+        assert!((drawn.to_degrees() - l.drawn_deg).abs() < 1e-4, "{drawn}");
+    };
     let mut f = frame(Some(UTM32), [500_000.0, 5_205_000.0]);
     let ArtKind::Frame { view, .. } = &mut f.kind else {
         unreachable!()
     };
     view.rotation_deg = 30.0;
     let a = arrow(&f, NorthMode::True, at(11.0, 47.0));
-    let l = laid(&project(vec![f.clone(), a.clone()]), &a);
+    let p = project(vec![f.clone(), a.clone()]);
+    let l = laid(&p, &a);
+    compiled(&p, &l);
     assert_eq!(l.grid_north_deg, 30.0);
     assert!(
         (l.true_north_deg - 28.537).abs() < 1e-3,
@@ -223,6 +238,12 @@ fn a_turned_frame_turns_grid_and_true_north_once() {
         l.true_north_deg
     );
     assert_eq!(l.drawn_deg, l.true_north_deg);
+    // A grid-mode arrow on the same frame points 30° from page up.
+    let g = arrow(&f, NorthMode::Grid, at(11.0, 47.0));
+    let p = project(vec![f.clone(), g.clone()]);
+    let l = laid(&p, &g);
+    assert_eq!((l.grid_north_deg, l.drawn_deg), (30.0, 30.0));
+    compiled(&p, &l);
     let mut split = f.clone();
     let ArtKind::Frame { view, .. } = &mut split.kind else {
         unreachable!()
@@ -232,7 +253,9 @@ fn a_turned_frame_turns_grid_and_true_north_once() {
     (box_turn[4], box_turn[5]) = (56.0, 56.0);
     split.transform = box_turn;
     let a = arrow(&split, NorthMode::Grid, at(11.0, 47.0));
-    let l = laid(&project(vec![split, a.clone()]), &a);
+    let p = project(vec![split, a.clone()]);
+    let l = laid(&p, &a);
+    compiled(&p, &l);
     assert!(
         (l.grid_north_deg - 30.0).abs() < 1e-9,
         "{}",

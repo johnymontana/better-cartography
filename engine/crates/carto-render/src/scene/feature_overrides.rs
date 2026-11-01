@@ -121,9 +121,23 @@ pub(super) fn recolour<'a>(
 }
 
 /// The offset of `o` as a group translation, in points; `None` for none.
-pub(super) fn offset_of(o: Option<&FeatureOverride>) -> Option<[f32; 2]> {
+/// In a turned scene (#895) it is turned by `turn_deg` degrees clockwise,
+/// the view's rotation negated, so that once the scene is turned it lies
+/// along the frame box's axes as given (ADR 0015: a view rotation moves a
+/// geo-anchored item with the map but does not turn its offset).
+pub(super) fn offset_of(o: Option<&FeatureOverride>, turn_deg: Option<f64>) -> Option<[f32; 2]> {
     let [dx, dy] = o?.offset_pt?;
-    (dx != 0.0 || dy != 0.0).then_some([dx as f32, dy as f32])
+    if dx == 0.0 && dy == 0.0 {
+        return None;
+    }
+    let [dx, dy] = match turn_deg {
+        Some(deg) => {
+            let [a, b, c, d, ..] = carto_core::art::transform::rotation(deg);
+            [a * dx + c * dy, b * dx + d * dy]
+        }
+        None => [dx, dy],
+    };
+    Some([dx as f32, dy as f32])
 }
 
 /// Draw one feature's items into `group` with `push`: straight in, or,
@@ -464,6 +478,50 @@ mod tests {
                 assert_eq!(c, plain_c, "a moved symbol's label stays put");
             }
         }
+    }
+
+    /// #895: in a scene turned 30° (a turned map frame's), C's offset of
+    /// (5, −3) pt is turned back by the view's rotation, so once the scene
+    /// is turned it lies along the box's axes exactly as given (ADR 0015's
+    /// geo-anchored rule); its geometry is the plain scene's.
+    #[test]
+    fn a_turned_scene_keeps_an_offset_along_the_box_axes() {
+        let Some(db) = database() else {
+            return;
+        };
+        let turn = crate::SceneTurn {
+            transform: carto_core::art::transform::rotation(30.0),
+            box_pt: [400.0, 320.0],
+            view_deg: 30.0,
+            page_deg: 0.0,
+        };
+        let options = SceneOptions {
+            turn: Some(turn),
+            ..SceneOptions::default()
+        };
+        let dl = crate::build_scene_with(&db, &overridden(false), &view(), options).unwrap();
+        let paths = feature_paths(&dl);
+        let moved: Vec<_> = paths.iter().filter(|(f, ..)| *f == 2).collect();
+        assert!(!moved.is_empty());
+        let [a, b, c, d, ..] = turn.transform;
+        for (_, at, _) in &moved {
+            let [x, y] = at.map(f64::from);
+            let on_box = [a * x + c * y, b * x + d * y];
+            assert!(
+                (on_box[0] - 5.0).abs() < 1e-5 && (on_box[1] + 3.0).abs() < 1e-5,
+                "{at:?} → {on_box:?}"
+            );
+        }
+        // Unturned, offset_of gives the offset as given.
+        let o = FeatureOverride {
+            offset_pt: Some([5.0, -3.0]),
+            ..FeatureOverride::default()
+        };
+        assert_eq!(offset_of(Some(&o), None), Some([5.0, -3.0]));
+        assert_eq!(
+            offset_of(Some(&FeatureOverride::default()), Some(30.0)),
+            None
+        );
     }
 
     /// No override, or one whose key names no row, draws exactly the plain

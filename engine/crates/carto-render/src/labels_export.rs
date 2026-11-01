@@ -765,7 +765,7 @@ mod tests {
                 pass
             };
             let mut normal_warnings = Vec::new();
-            let ordinary = make(None).finish(&root, &vp, &mut normal_warnings);
+            let ordinary = make(None).finish(&root, &vp, None, &mut normal_warnings);
             assert!(ordinary.is_some());
             let a = admission(2 << 20);
             let mut warnings = Vec::new();

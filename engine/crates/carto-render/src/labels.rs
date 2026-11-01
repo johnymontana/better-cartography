@@ -14,6 +14,14 @@
 //! [`TextItem`]s (and leader lines) per layer with that layer's opacity and
 //! blend mode. Labels whose boxes would leave the viewport are not placed,
 //! so only the parts of obstacles in the view are cut into boxes.
+//!
+//! In a map frame turned in its box (#895, [`SceneTurn`]) the pass runs in
+//! the box's space: every request's geometry and fixed anchor, and every
+//! obstacle, go through the turn's transform before placement, and labels
+//! are placed within the box. Point and area labels are therefore upright
+//! in the box, path labels follow the turned lines (`upright` still flips
+//! them), and a box turned on the page turns each straight text back by
+//! its page rotation. An override's angle is a page angle, drawn as given.
 
 use crate::{RenderError, export_admission::ExportSceneAdmission};
 use std::collections::{HashMap, HashSet};
@@ -37,7 +45,7 @@ use carto_labels::{
 };
 use geo_types::{Coord, Geometry};
 
-use crate::scene::{Viewport, example_value, sql_on_one_line};
+use crate::scene::{SceneTurn, Viewport, example_value, sql_on_one_line};
 use crate::text;
 
 /// Values for label SQL that gives nothing usable for a feature.
@@ -130,6 +138,19 @@ impl LabelGeometry {
             Geometry::Rect(r) => self.polygons.push(polygon(&r.to_polygon())),
             Geometry::Triangle(t) => self.polygons.push(polygon(&t.to_polygon())),
             Geometry::GeometryCollection(gc) => gc.0.iter().for_each(|g| self.add(g, vp)),
+        }
+    }
+
+    /// Every point of it through `f`.
+    fn map_points(&mut self, f: impl Fn([f32; 2]) -> [f32; 2]) {
+        for p in &mut self.points {
+            *p = f(*p);
+        }
+        for p in self.lines.iter_mut().flatten() {
+            *p = f(*p);
+        }
+        for p in self.polygons.iter_mut().flatten().flatten() {
+            *p = f(*p);
         }
     }
 
@@ -342,10 +363,13 @@ impl LabelPass {
     /// above all layers (`None` when none is placed), with one group per
     /// layer inside it. Obstacles come from `root`, the layers already
     /// built. Adds one warning per layer with labels that found no room.
+    /// With a `turn` (#895) the labels are placed in its box, upright (see
+    /// the module documentation); without one, in the viewport.
     pub(crate) fn finish(
-        self,
+        mut self,
         root: &Group,
         vp: &Viewport,
+        turn: Option<&SceneTurn>,
         warnings: &mut Vec<String>,
     ) -> Option<Group> {
         if self.requests.is_empty() {
@@ -357,10 +381,31 @@ impl LabelPass {
             .enumerate()
             .map(|(i, l)| (l.id, i))
             .collect();
-        let view = [0.0, 0.0, vp.width_px as f32, vp.height_px as f32];
+        let view = match turn {
+            Some(t) => [0.0, 0.0, t.box_pt[0] as f32, t.box_pt[1] as f32],
+            None => [0.0, 0.0, vp.width_px as f32, vp.height_px as f32],
+        };
+        let to_box = turn.map(|t| t.transform);
+        if let Some(t) = &to_box {
+            for request in &mut self.requests {
+                request.geometry.map_points(|p| apply(t, p));
+                request.anchor_px = request.anchor_px.map(|p| apply(t, p));
+            }
+        }
+        // Straight text turns back by the box's rotation on the page, so it
+        // stays upright there; an override's angle is a page angle.
+        let page_deg = turn.map_or(0.0, |t| t.page_deg);
+        let angle_of = |r: &LabelRequest| text_angle(r, page_deg);
         let mut obstacles = Vec::new();
         let mut markers: HashMap<FeatureRef, f32> = HashMap::new();
-        self.collect_obstacles(root, &layer_index, &view, &mut obstacles, &mut markers);
+        self.collect_obstacles(
+            root,
+            &layer_index,
+            &view,
+            to_box.as_ref(),
+            &mut obstacles,
+            &mut markers,
+        );
 
         let mut candidates = Vec::new();
         // Per label id: the request it labels.
@@ -376,7 +421,7 @@ impl LabelPass {
             let Some(extent) = extent_of(request) else {
                 continue;
             };
-            let rotation = rotation_of(request);
+            let rotation = angle_of(request);
             if let Some(anchor) = request.anchor_px {
                 let position = turned(extent, anchor, rotation.unwrap_or(0.0));
                 if position.boxes.iter().any(|b| meets(b, &view)) {
@@ -458,7 +503,7 @@ impl LabelPass {
                     &request.geometry,
                     extent,
                     anchor,
-                    rotation_of(request).unwrap_or(0.0),
+                    angle_of(request).unwrap_or(0.0),
                 ),
                 _ => None,
             };
@@ -510,24 +555,36 @@ impl LabelPass {
     /// filled polygons inside it, covered with bands of boxes. The scene
     /// holds every feature however far out of view, so without this the
     /// number of boxes would grow without bound as the map zooms in.
+    ///
+    /// With `to_box` (#895) each path is taken through it first, so the
+    /// obstacles are in the turned frame's box, where the labels are placed.
     fn collect_obstacles(
         &self,
         group: &Group,
         layer_index: &HashMap<LayerId, usize>,
         view: &[f32; 4],
+        to_box: Option<&[f64; 6]>,
         obstacles: &mut Vec<Obstacle>,
         markers: &mut HashMap<FeatureRef, f32>,
     ) {
         for item in &group.items {
             let p = match item {
                 Item::Group(g) => {
-                    self.collect_obstacles(g, layer_index, view, obstacles, markers);
+                    self.collect_obstacles(g, layer_index, view, to_box, obstacles, markers);
                     continue;
                 }
                 Item::Path(p) => p,
                 Item::Text(_) | Item::Image(_) => continue,
             };
             let Some(feature) = p.feature else { continue };
+            let moved;
+            let path = match to_box {
+                Some(t) => {
+                    moved = map_path(&p.path, |q| apply(t, q));
+                    &moved
+                }
+                None => &p.path,
+            };
             let half_stroke = p
                 .stroke
                 .as_ref()
@@ -542,7 +599,7 @@ impl LabelPass {
                     b[3] + half_stroke,
                 ]
             };
-            let Some(bounds) = p.path.bounds().map(grown) else {
+            let Some(bounds) = path.bounds().map(grown) else {
                 continue;
             };
             if self.points.contains(&feature) {
@@ -560,7 +617,7 @@ impl LabelPass {
             if obstacle.is_off() || !meets(&bounds, view) {
                 continue;
             }
-            let subpaths = polylines(&p.path);
+            let subpaths = polylines(path);
             let filled =
                 obstacle.blocks_fills() && p.fill.is_some() && !self.points.contains(&feature);
             if filled {
@@ -589,6 +646,34 @@ impl LabelPass {
                 }
             }
         }
+    }
+}
+
+/// `p` through the affine `t` (`[a, b, c, d, e, f]`), in `f64`.
+fn apply(t: &[f64; 6], p: [f32; 2]) -> [f32; 2] {
+    let (x, y) = (f64::from(p[0]), f64::from(p[1]));
+    [
+        (t[0] * x + t[2] * y + t[4]) as f32,
+        (t[1] * x + t[3] * y + t[5]) as f32,
+    ]
+}
+
+/// `path` with every point, control points included, through `f`.
+fn map_path(path: &Path, f: impl Fn([f32; 2]) -> [f32; 2]) -> Path {
+    let commands = path
+        .commands
+        .iter()
+        .map(|cmd| match *cmd {
+            PathCmd::MoveTo(p) => PathCmd::MoveTo(f(p)),
+            PathCmd::LineTo(p) => PathCmd::LineTo(f(p)),
+            PathCmd::QuadTo(c, p) => PathCmd::QuadTo(f(c), f(p)),
+            PathCmd::CubicTo(c1, c2, p) => PathCmd::CubicTo(f(c1), f(c2), f(p)),
+            PathCmd::Close => PathCmd::Close,
+        })
+        .collect();
+    Path {
+        commands,
+        fill_rule: path.fill_rule,
     }
 }
 
@@ -639,6 +724,25 @@ fn rotation_of(r: &LabelRequest) -> Option<f32> {
         .and_then(|o| o.rotation_deg)
         .filter(|d| d.is_finite() && d.rem_euclid(360.0) != 0.0)
         .map(|d| d as f32)
+}
+
+/// The angle straight text of `r` is drawn at where labels are placed, in
+/// degrees clockwise; `None` for none. It is the override's angle (a page
+/// angle, [`rotation_of`]) less `page_deg`, the rotation on the page of the
+/// space labels are placed in (#895: a frame's box turned on the page), so
+/// the text keeps that angle on the page. Unturned, it is the override's.
+fn text_angle(r: &LabelRequest, page_deg: f64) -> Option<f32> {
+    if page_deg.rem_euclid(360.0) == 0.0 {
+        return rotation_of(r);
+    }
+    let page = r
+        .label_override
+        .as_ref()
+        .and_then(|o| o.rotation_deg)
+        .filter(|d| d.is_finite())
+        .unwrap_or(0.0);
+    let angle = (page - page_deg).rem_euclid(360.0);
+    (angle != 0.0 && angle < 360.0).then_some(angle as f32)
 }
 
 /// Where straight text with `extent` (around its anchor) goes, anchored at
@@ -1219,7 +1323,7 @@ mod tests {
             .collect();
         let (mut obstacles, mut markers) = (Vec::new(), HashMap::new());
         let view = [0.0, 0.0, 400.0, 200.0];
-        pass.collect_obstacles(&root, &index, &view, &mut obstacles, &mut markers);
+        pass.collect_obstacles(&root, &index, &view, None, &mut obstacles, &mut markers);
         obstacles
     }
 
@@ -1522,7 +1626,7 @@ mod tests {
             height_px: 200,
         };
         let mut warnings = Vec::new();
-        let items = match pass.finish(&root, &vp, &mut warnings) {
+        let items = match pass.finish(&root, &vp, None, &mut warnings) {
             Some(labels) => match labels.items.into_iter().next() {
                 Some(Item::Group(g)) => g.items,
                 other => panic!("a layer group, found {other:?}"),
@@ -1842,7 +1946,7 @@ mod tests {
         };
         let mut warnings = Vec::new();
         let labels = pass
-            .finish(&Group::named("map"), &vp, &mut warnings)
+            .finish(&Group::named("map"), &vp, None, &mut warnings)
             .expect("labels placed");
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(labels.name.as_deref(), Some("labels"));
