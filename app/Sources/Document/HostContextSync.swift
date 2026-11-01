@@ -31,6 +31,18 @@ struct HostContextPayload: Codable, Equatable, Sendable {
         }
     }
 
+    /// Characters selected in a text node (#911): `[start, end)` in
+    /// Unicode scalar values, as the engine counts them.
+    struct TextRange: Codable, Equatable, Sendable {
+        let artID: String
+        let start: Int
+        let end: Int
+
+        enum CodingKeys: String, CodingKey {
+            case artID = "art_id", start, end
+        }
+    }
+
     struct Extent: Codable, Equatable, Sendable {
         let minX: Double
         let minY: Double
@@ -50,6 +62,12 @@ struct HostContextPayload: Codable, Equatable, Sendable {
     /// The page items selected on the Layout canvas (#849); the engine
     /// reads an absent key as none.
     let selectedArtIDs: [String]
+    /// The page the Layout workspace shows (#911); `nil` elsewhere, and
+    /// then not written.
+    let activePageID: String?
+    /// The characters selected in a text node (#911); `nil` until the
+    /// Layout text tool (#864) selects some, and then not written.
+    let selectedTextRange: TextRange?
     let viewExtent: Extent
     /// `[width, height]` in points.
     let canvasSize: [UInt32]
@@ -61,32 +79,40 @@ struct HostContextPayload: Codable, Equatable, Sendable {
         case selectedFeatureIDs = "selected_feature_ids"
         case selectedLabelIDs = "selected_label_ids"
         case selectedArtIDs = "selected_art_ids"
+        case activePageID = "active_page_id"
+        case selectedTextRange = "selected_text_range"
         case viewExtent = "view_extent"
         case canvasSize = "canvas_size"
     }
 
     /// The same live facts with no attached selection: the composer's
     /// removable chip (#507) opts a request out without touching the map's
-    /// actual selection.
+    /// actual selection. The page shown is a view fact and stays; a text
+    /// range is a selection and goes (#911).
     func withoutSelection() -> HostContextPayload {
         HostContextPayload(documentID: documentID, revision: revision, selectedLayerIDs: [],
                            selectedFeatureIDs: [], selectedLabelIDs: [], selectedArtIDs: [],
+                           activePageID: activePageID, selectedTextRange: nil,
                            viewExtent: viewExtent, canvasSize: canvasSize)
     }
 
     init(documentID: String, revision: UInt64, selectedLayerIDs: [String], selectedFeatureIDs: [FeatureRef],
-         selectedLabelIDs: [FeatureRef], selectedArtIDs: [String], viewExtent: Extent, canvasSize: [UInt32]) {
+         selectedLabelIDs: [FeatureRef], selectedArtIDs: [String], activePageID: String? = nil,
+         selectedTextRange: TextRange? = nil, viewExtent: Extent, canvasSize: [UInt32]) {
         self.documentID = documentID
         self.revision = revision
         self.selectedLayerIDs = selectedLayerIDs
         self.selectedFeatureIDs = selectedFeatureIDs
         self.selectedLabelIDs = selectedLabelIDs
         self.selectedArtIDs = selectedArtIDs
+        self.activePageID = activePageID
+        self.selectedTextRange = selectedTextRange
         self.viewExtent = viewExtent
         self.canvasSize = canvasSize
     }
 
-    /// The engine writes `selected_art_ids` only when it is not empty.
+    /// The engine writes `selected_art_ids`, `active_page_id` and
+    /// `selected_text_range` only when they are set.
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         documentID = try c.decode(String.self, forKey: .documentID)
@@ -95,6 +121,8 @@ struct HostContextPayload: Codable, Equatable, Sendable {
         selectedFeatureIDs = try c.decode([FeatureRef].self, forKey: .selectedFeatureIDs)
         selectedLabelIDs = try c.decode([FeatureRef].self, forKey: .selectedLabelIDs)
         selectedArtIDs = try c.decodeIfPresent([String].self, forKey: .selectedArtIDs) ?? []
+        activePageID = try c.decodeIfPresent(String.self, forKey: .activePageID)
+        selectedTextRange = try c.decodeIfPresent(TextRange.self, forKey: .selectedTextRange)
         viewExtent = try c.decode(Extent.self, forKey: .viewExtent)
         canvasSize = try c.decode([UInt32].self, forKey: .canvasSize)
     }
@@ -163,6 +191,8 @@ final class HostContextSync {
             selectedFeatureIDs: features,
             selectedLabelIDs: labels,
             selectedArtIDs: state.selectedArtIDs,
+            activePageID: state.activePageID,
+            selectedTextRange: state.selectedTextRange,
             viewExtent: .init(minX: extent.minX, minY: extent.minY, maxX: extent.maxX, maxY: extent.maxY),
             canvasSize: [UInt32(clamping: Int(state.canvasSize.width.rounded())),
                          UInt32(clamping: Int(state.canvasSize.height.rounded()))])
