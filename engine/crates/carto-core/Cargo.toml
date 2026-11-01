@@ -17,6 +17,9 @@ serde = { workspace = true }
 # deeper than serde_json's 128-level guard, after bounding the depth itself.
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 thiserror = { workspace = true }
+# Style runs (#867) start and end on extended grapheme cluster boundaries;
+# already in Cargo.lock at 1.13.3.
+unicode-segmentation = "1.13"
 uuid = { workspace = true }
 
 [dev-dependencies]

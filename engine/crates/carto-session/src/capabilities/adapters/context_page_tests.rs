@@ -48,7 +48,7 @@ struct Ids {
     arrow: String,
     /// The image file `photo` was placed from.
     image: String,
-    /// An SVG file of one path, for the import rows (#907).
+    /// An SVG file to preview and import (#907).
     svg: String,
     /// The first appearance slot of `card`.
     slot: String,
@@ -83,10 +83,10 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
     let (mut s, dir, layer) = session_with_layer();
     let image = dir.path().join("q.png");
     std::fs::write(&image, quadrants("PNG", 8, 4, &[])).unwrap();
-    let svg = dir.path().join("icon.svg");
+    let svg = dir.path().join("badge.svg");
     std::fs::write(
         &svg,
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2 L22 2 L12 22 Z" fill="#336699"/></svg>"##,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><path d="M0 0 L20 0 L20 20 Z" fill="#336699"/></svg>"##,
     )
     .unwrap();
     let page = ok(invoke_approved(
@@ -197,6 +197,16 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         "page.north_arrow.add",
         json!({"page_id": page, "name": "North", "frame": frame, "at_pt": [360.0, 560.0]}),
     );
+    // A paragraph style and a character style the title can take (#867).
+    for style in [
+        json!({"name": "Heading", "size_pt": 36.0}),
+        json!({"name": "Emphasis", "kind": "character", "italic": true}),
+    ] {
+        ok(invoke_approved(
+            &mut s,
+            InvokeRequest::new("art.text_style.add", style),
+        ));
+    }
     ok(invoke_approved(
         &mut s,
         InvokeRequest::new("art.lock.set", json!({"art_id": stamp, "locked": true})),
@@ -334,6 +344,33 @@ const TABLE: &[(&str, Template)] = &[
         "page.north_arrow.set",
         |i| json!({"art_id": i.arrow, "size_pt": 50.0}),
     ),
+    ("art.svg.preview", |i| json!({"path": i.svg})),
+    (
+        "art.svg.import",
+        |i| json!({"page_id": i.page, "path": i.svg, "at_pt": [400.0, 600.0]}),
+    ),
+    ("art.text_style.list", |_| json!({})),
+    (
+        "art.text_style.add",
+        |_| json!({"name": "Caption", "size_pt": 9.0}),
+    ),
+    (
+        "art.text_style.set",
+        |_| json!({"style_id": "Heading", "size_pt": 40.0}),
+    ),
+    ("art.text_style.remove", |_| json!({"style_id": "Emphasis"})),
+    (
+        "art.text.apply_style",
+        |i| json!({"art_id": i.title, "style_id": "Heading"}),
+    ),
+    (
+        "art.text.set_range",
+        |i| json!({"art_id": i.title, "range": [0, 8], "italic": true}),
+    ),
+    (
+        "art.text.remove_override",
+        |i| json!({"art_id": i.title, "property": "size_pt", "range": [0, 8]}),
+    ),
     ("page.attribution.add", |i| {
         json!({"page_id": i.page, "at_pt": [40.0, 780.0],
                "font": {"family": "Helvetica", "size_pt": 7.0}})
@@ -450,11 +487,6 @@ const TABLE: &[(&str, Template)] = &[
     (
         "art.image.set",
         |i| json!({"art_id": i.photo, "crop_px": [0.0, 0.0, 4.0, 4.0]}),
-    ),
-    ("art.svg.preview", |i| json!({"path": i.svg})),
-    (
-        "art.svg.import",
-        |i| json!({"page_id": i.page, "path": i.svg, "at_pt": [10.0, 10.0]}),
     ),
     ("art.appearance.get", |i| json!({"art_id": i.card})),
     (

@@ -96,6 +96,16 @@ pub struct TextRecord {
     #[serde(flatten)]
     pub record: ArtRecord,
     pub layout: TextLayout,
+    /// The paragraph style the text is set in, by id and name (#867).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paragraph_style: Option<super::TextStyleLink>,
+    /// The properties the text keeps whatever its paragraph style says
+    /// (#867).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<carto_core::art::TextProp>,
+    /// Its style runs, each with the text it covers (#867).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<super::TextRunRecord>,
 }
 
 fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
@@ -219,6 +229,13 @@ impl Session {
                 tracking_pt: spec.tracking_pt.unwrap_or(0.0),
                 anchor: [0.0, 0.0],
                 frame: spec.frame.unwrap_or_default(),
+                paragraph_style: None,
+                overrides: Vec::new(),
+                runs: Vec::new(),
+                leading_pt: None,
+                space_before_pt: 0.0,
+                space_after_pt: 0.0,
+                indent_pt: 0.0,
             },
         );
         let [x, y] = spec.at_pt;
@@ -258,7 +275,43 @@ impl Session {
                 ),
             ));
         };
-        Ok(TextRecord { record, layout })
+        let (paragraph_style, overrides, runs) = match &record.node.kind {
+            ArtKind::Text {
+                content,
+                paragraph_style,
+                overrides,
+                runs,
+                ..
+            } => {
+                let name = |id: carto_core::art::TextStyleId| {
+                    (self.project.text_styles.iter())
+                        .find(|s| s.id == id)
+                        .map(|s| s.name.clone())
+                };
+                let link = paragraph_style
+                    .and_then(|id| name(id).map(|name| super::TextStyleLink { id, name }));
+                let runs = runs
+                    .iter()
+                    .map(|run| super::TextRunRecord {
+                        run: run.clone(),
+                        text: content
+                            .get(run.range[0]..run.range[1])
+                            .unwrap_or_default()
+                            .to_string(),
+                        char_style_name: run.char_style.and_then(name),
+                    })
+                    .collect();
+                (link, overrides.clone(), runs)
+            }
+            _ => (None, Vec::new(), Vec::new()),
+        };
+        Ok(TextRecord {
+            record,
+            layout,
+            paragraph_style,
+            overrides,
+            runs,
+        })
     }
 
     /// Change a text's content, font, alignment or tracking as one undo
@@ -461,6 +514,13 @@ mod tests {
                 tracking_pt: 0.0,
                 anchor: [0.0, 0.0],
                 frame: TextFrame::Point,
+                paragraph_style: None,
+                overrides: Vec::new(),
+                runs: Vec::new(),
+                leading_pt: None,
+                space_before_pt: 0.0,
+                space_after_pt: 0.0,
+                indent_pt: 0.0,
             }
         );
         let text = s.text_get(&node.id.to_string()).unwrap();
