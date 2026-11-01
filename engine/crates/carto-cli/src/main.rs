@@ -27,6 +27,8 @@ mod art_group;
 mod art_clip;
 // Compound paths and path booleans (#873).
 mod art_boolean;
+// Offset path and outline stroke (#889).
+mod art_offset;
 mod capability;
 mod catalog;
 mod catalog_3dep;

@@ -258,6 +258,9 @@ pub(crate) enum ArtAction {
     /// `boolean` and `compound make|release` (#873).
     #[command(flatten)]
     Boolean(crate::art_boolean::BooleanAction),
+    /// `offset` and `outline-stroke` (#889).
+    #[command(flatten)]
+    Offset(crate::art_offset::OffsetAction),
 }
 
 #[derive(Subcommand, Debug)]
@@ -585,6 +588,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         }
         ArtAction::Clip { action } => return crate::art_clip::run(action, events),
         ArtAction::Boolean(action) => return crate::art_boolean::run(action, events),
+        ArtAction::Offset(action) => return crate::art_offset::run(action, events),
         ArtAction::Add {
             package,
             kind:
