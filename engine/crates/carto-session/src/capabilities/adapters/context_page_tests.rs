@@ -49,6 +49,10 @@ struct Ids {
     slot: String,
     /// All of `card`'s slots, bottom first.
     slots: Vec<String>,
+    /// A north arrow linked to `frame`, not selected (#865).
+    arrow: String,
+    /// The drop shadow on `photo` (#885).
+    effect: String,
 }
 
 fn ok(outcome: Outcome) -> Value {
@@ -144,6 +148,21 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         json!({"page_id": page, "name": "Photo", "path": image, "at_pt": [400.0, 100.0],
                "width_pt": 80.0}),
     );
+    // A drop shadow on the photo, for the effect rows to edit (#885).
+    ok(invoke_approved(
+        &mut s,
+        InvokeRequest::new(
+            "art.effect.add",
+            json!({"art_id": photo, "kind": "drop_shadow"}),
+        ),
+    ));
+    // A north arrow on the frame, for the north arrow rows (#865); not
+    // selected, so the selection card stays as below.
+    let arrow = add(
+        &mut s,
+        "page.north_arrow.add",
+        json!({"page_id": page, "name": "North", "frame": frame, "at_pt": [360.0, 400.0]}),
+    );
     let stamp = rect(&mut s, "Stamp", [500.0, 700.0]);
     let credits = add(
         &mut s,
@@ -200,6 +219,14 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         .iter()
         .map(|slot| slot["id"].as_str().unwrap().to_string())
         .collect();
+    let effects = ok(s.invoke(InvokeRequest::new(
+        "art.effect.get",
+        json!({"art_id": by_name("Photo")}),
+    )));
+    let effect = effects["effects"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no effect in {effects}"))
+        .to_string();
     let ids = Ids {
         page: snap.page.as_ref().expect("the page card").id.clone(),
         layer: snap.selection.layers[0].id.clone(),
@@ -218,6 +245,8 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         image: image.to_string_lossy().into_owned(),
         slot: slots[0].clone(),
         slots,
+        arrow,
+        effect,
     };
     assert_eq!(ids.page, page);
     assert_eq!(
@@ -267,6 +296,15 @@ const TABLE: &[(&str, Template)] = &[
         |i| json!({"art_id": i.credits, "prefix": "Data: "}),
     ),
     ("page.attribution.apply", |i| json!({"art_id": i.credits})),
+    (
+        "page.north_arrow.add",
+        |i| json!({"page_id": i.page, "frame": i.frame, "at_pt": [360.0, 480.0]}),
+    ),
+    ("page.north_arrow.get", |i| json!({"art_id": i.arrow})),
+    (
+        "page.north_arrow.set",
+        |i| json!({"art_id": i.arrow, "mode": "grid"}),
+    ),
     ("art.tree.list", |i| json!({"page_id": i.page})),
     ("art.tree.group", |i| json!({"art_ids": [i.card, i.route]})),
     ("art.tree.ungroup", |i| json!({"art_id": i.group})),
@@ -341,6 +379,12 @@ const TABLE: &[(&str, Template)] = &[
         |i| json!({"art_id": i.title, "frame": {"type": "area", "w": 300.0, "h": 60.0}}),
     ),
     ("art.text_layout.get", |i| json!({"art_id": i.title})),
+    ("art.font_report.get", |_| json!({})),
+    (
+        "art.text.set_family",
+        |i| json!({"from_family": "Helvetica", "to_family": "Times New Roman", "page_id": i.page}),
+    ),
+    ("art.text_outline.add", |i| json!({"art_ids": [i.title]})),
     (
         "art.frame.add",
         |i| json!({"page_id": i.page, "at_pt": [40.0, 40.0], "size_pt": [100.0, 80.0]}),
@@ -380,6 +424,19 @@ const TABLE: &[(&str, Template)] = &[
     (
         "art.appearance.remove",
         |i| json!({"art_id": i.card, "slot_id": i.slot}),
+    ),
+    ("art.effect.get", |i| json!({"art_id": i.photo})),
+    (
+        "art.effect.add",
+        |i| json!({"art_id": i.card, "kind": "blur", "radius_pt": 2.0}),
+    ),
+    (
+        "art.effect.set",
+        |i| json!({"art_id": i.photo, "effect_id": i.effect, "enabled": false}),
+    ),
+    (
+        "art.effect.remove",
+        |i| json!({"art_id": i.photo, "effect_id": i.effect}),
     ),
     ("art.appearance.set_order", |i| {
         let mut order = i.slots.clone();
