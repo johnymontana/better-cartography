@@ -55,6 +55,8 @@ mod art_frame_override;
 mod art_group;
 mod art_image;
 mod art_path;
+// Node editing of page paths (#861).
+mod art_path_edit;
 mod art_select;
 // Editable SVG import with a compatibility report (#907).
 mod art_svg;
@@ -618,6 +620,7 @@ pub fn manifest() -> &'static [Capability] {
             art_boolean::ROWS,
             art_svg::ROWS,
             page_frame_grid::ROWS,
+            art_path_edit::ROWS,
             art_offset::ROWS,
         ]
         .concat();

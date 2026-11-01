@@ -33,6 +33,8 @@ mod art_clip;
 mod art_mask;
 // Compound paths and path booleans (#873).
 mod art_boolean;
+// `carto art node …` and `carto art path …`: node editing (#861).
+mod art_path_edit;
 // Drop shadows and blurs of page artwork (#885).
 mod art_effect;
 // Editable SVG import with a compatibility report (#907).

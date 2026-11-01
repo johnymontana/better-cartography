@@ -4094,163 +4094,6 @@
       }
     },
     {
-      "id": "art.offset.apply",
-      "version": 1,
-      "domain": "art",
-      "kind": "action",
-      "summary": "Offset a rectangle or a path whose subpaths are all closed by distance_pt in its parent's space, as one undo step: outward when positive (holes shrink), inward when negative; corners going outward take join (miter falls back to bevel past miter_limit). The result replaces the node in place, under the evenodd fill rule, keeping its id, name, appearance and transform; curves are refitted as Bézier curves within 0.05 pt. With preview_id it commits exactly that preview, refused as stale_revision once the document has moved. Returns the path's record (an array of one). Undo restores the node exactly. Refused, with nothing changed: a missing node (missing_target), text, a map frame, a group or an image (type at /art_id), an open subpath (range at /art_id; outline its stroke instead), a distance of 0, not finite or beyond the artwork extent (range at /distance_pt), a miter limit outside 1 to 100 (range at /miter_limit), an inset that collapses the shape (empty_result at /distance_pt, \"offset of −50 pt collapses …\") and a result that cannot be refitted within 0.05 pt (numeric_precision); a locked node or one in a locked group, or the clip of a clipping group, is refused too.",
-      "arguments": [
-        {
-          "name": "art_id",
-          "type": "string",
-          "unit": "none",
-          "required": true,
-          "doc": "The node's id, as art.tree.list reports it: a rectangle or a path."
-        },
-        {
-          "name": "distance_pt",
-          "type": "number",
-          "unit": "points",
-          "required": true,
-          "doc": "How far the outline moves, in points of the node's parent's space (page points at a page's top level): outward when positive, inward when negative; not 0."
-        },
-        {
-          "name": "join",
-          "type": "enum",
-          "values": [
-            "miter",
-            "round",
-            "bevel"
-          ],
-          "unit": "none",
-          "required": false,
-          "doc": "How corners going outward are joined; miter when absent."
-        },
-        {
-          "name": "miter_limit",
-          "type": "number",
-          "unit": "none",
-          "required": false,
-          "doc": "SVG's miter limit, 1 to 100: a miter longer than this times the band's width (2 × |distance_pt|) is beveled; 4 (the renderers') when absent."
-        },
-        {
-          "name": "preview_id",
-          "type": "string",
-          "unit": "none",
-          "required": false,
-          "doc": "A preview of this same edit (same arguments) to commit exactly; refused as stale_revision once the document has moved. Computed now when absent."
-        }
-      ],
-      "result": {
-        "type": "array",
-        "of": {
-          "type": "json",
-          "schema": "art.schema.json#/$defs/ArtRecord"
-        }
-      },
-      "availability": {
-        "state": "implemented"
-      },
-      "effect": "reversible_edit",
-      "prerequisites": [
-        "open_document",
-        "unlocked"
-      ],
-      "cancellable": false,
-      "undoable": true,
-      "owner": "#889",
-      "tests": [
-        "art_offset_adapters_match_session_and_one_history_step",
-        "art_offset_rows_refuse_bad_input_stale_previews_and_locks_without_a_change"
-      ],
-      "bindings": {
-        "session": [
-          "Session.art_offset_apply"
-        ],
-        "ffi": [
-          "Engine.art_offset_apply"
-        ],
-        "cli": [
-          "art offset"
-        ],
-        "native": []
-      }
-    },
-    {
-      "id": "art.offset.preview",
-      "version": 1,
-      "domain": "art",
-      "kind": "inspect",
-      "summary": "Preview offsetting a rectangle or a path whose subpaths are all closed by distance_pt (outward when positive) with miter, round or bevel joins, on the current revision, changing nothing: returns the preview (preview_id, the revision, the node that would replace it under the evenodd fill rule with its id, name, style and transform, and the measured error, at most 0.05 pt). art.offset.apply with the preview_id commits exactly it. Curves stay Bézier curves. A preview is kept in memory until applied or cancelled (at most 16; the oldest goes). Refused as art.offset.apply is, and as stale_revision when the document moves while it is computed.",
-      "arguments": [
-        {
-          "name": "art_id",
-          "type": "string",
-          "unit": "none",
-          "required": true,
-          "doc": "The node's id, as art.tree.list reports it: a rectangle or a path."
-        },
-        {
-          "name": "distance_pt",
-          "type": "number",
-          "unit": "points",
-          "required": true,
-          "doc": "How far the outline moves, in points of the node's parent's space (page points at a page's top level): outward when positive, inward when negative; not 0."
-        },
-        {
-          "name": "join",
-          "type": "enum",
-          "values": [
-            "miter",
-            "round",
-            "bevel"
-          ],
-          "unit": "none",
-          "required": false,
-          "doc": "How corners going outward are joined; miter when absent."
-        },
-        {
-          "name": "miter_limit",
-          "type": "number",
-          "unit": "none",
-          "required": false,
-          "doc": "SVG's miter limit, 1 to 100: a miter longer than this times the band's width (2 × |distance_pt|) is beveled; 4 (the renderers') when absent."
-        }
-      ],
-      "result": {
-        "type": "json",
-        "schema": "art.schema.json#/$defs/ArtPathPreview"
-      },
-      "availability": {
-        "state": "implemented"
-      },
-      "effect": "inspect",
-      "prerequisites": [
-        "open_document"
-      ],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#889",
-      "tests": [
-        "art_offset_adapters_match_session_and_one_history_step",
-        "art_offset_rows_refuse_bad_input_stale_previews_and_locks_without_a_change"
-      ],
-      "bindings": {
-        "session": [
-          "Session.art_offset_preview",
-          "Session.art_offset_prepare",
-          "Session.art_path_preview_finish"
-        ],
-        "ffi": [
-          "Engine.art_offset_preview"
-        ],
-        "cli": [
-          "art offset"
-        ],
-        "native": []
-      }
-    },
-    {
       "id": "art.order.set",
       "version": 1,
       "domain": "art",
@@ -4312,125 +4155,6 @@
         ],
         "cli": [
           "art order"
-        ],
-        "native": []
-      }
-    },
-    {
-      "id": "art.outline_stroke.apply",
-      "version": 1,
-      "domain": "art",
-      "kind": "action",
-      "summary": "Turn one stroke slot of a rectangle or a path into an editable filled compound path, as one undo step: the outline (evenodd, Bézier curves within 0.05 pt) has one fill slot with the stroke's paint, opacity, blend mode and overprint, and the node's transform. When the node has other enabled slots it stays, without that stroke, and the outline goes directly above it as a new node named \"<name> outline\"; otherwise the outline replaces the node and keeps its id. With preview_id it commits exactly that preview, refused as stale_revision once the document has moved. Returns the records of the nodes in the node's place, bottom first (the outline last). Refused, with nothing changed: a missing node or slot (missing_target), a fill slot (type at /slot_id), a stroke 0 wide or disabled (range at /slot_id), a dash pattern that cuts the stroke into more than 10000 dashes (range at /slot_id), text, a map frame, a group or an image (type at /art_id); a locked node or one in a locked group, or the clip of a clipping group, is refused too.",
-      "arguments": [
-        {
-          "name": "art_id",
-          "type": "string",
-          "unit": "none",
-          "required": true,
-          "doc": "The node's id, as art.tree.list reports it: a rectangle or a path."
-        },
-        {
-          "name": "slot_id",
-          "type": "string",
-          "unit": "none",
-          "required": true,
-          "doc": "The stroke slot's id (a UUID), as art.appearance.get reports it."
-        },
-        {
-          "name": "preview_id",
-          "type": "string",
-          "unit": "none",
-          "required": false,
-          "doc": "A preview of this same edit (same arguments) to commit exactly; refused as stale_revision once the document has moved. Computed now when absent."
-        }
-      ],
-      "result": {
-        "type": "array",
-        "of": {
-          "type": "json",
-          "schema": "art.schema.json#/$defs/ArtRecord"
-        }
-      },
-      "availability": {
-        "state": "implemented"
-      },
-      "effect": "reversible_edit",
-      "prerequisites": [
-        "open_document",
-        "unlocked"
-      ],
-      "cancellable": false,
-      "undoable": true,
-      "owner": "#889",
-      "tests": [
-        "art_offset_adapters_match_session_and_one_history_step",
-        "art_offset_rows_refuse_bad_input_stale_previews_and_locks_without_a_change"
-      ],
-      "bindings": {
-        "session": [
-          "Session.art_outline_stroke_apply"
-        ],
-        "ffi": [
-          "Engine.art_outline_stroke_apply"
-        ],
-        "cli": [
-          "art outline-stroke"
-        ],
-        "native": []
-      }
-    },
-    {
-      "id": "art.outline_stroke.preview",
-      "version": 1,
-      "domain": "art",
-      "kind": "inspect",
-      "summary": "Preview turning one stroke slot of a rectangle or a path into a filled compound path (evenodd, no self-overlap) on the current revision, changing nothing: the area the stroke paints with its width, caps, joins and dashes, in the node's space with its transform, filled with the stroke's paint, opacity, blend mode and overprint. Returns the preview (preview_id, revision, the nodes that would take the node's place bottom first, and the measured error, at most 0.05 pt); art.outline_stroke.apply with the preview_id commits exactly it. Refused as art.outline_stroke.apply is, and as stale_revision when the document moves while it is computed.",
-      "arguments": [
-        {
-          "name": "art_id",
-          "type": "string",
-          "unit": "none",
-          "required": true,
-          "doc": "The node's id, as art.tree.list reports it: a rectangle or a path."
-        },
-        {
-          "name": "slot_id",
-          "type": "string",
-          "unit": "none",
-          "required": true,
-          "doc": "The stroke slot's id (a UUID), as art.appearance.get reports it."
-        }
-      ],
-      "result": {
-        "type": "json",
-        "schema": "art.schema.json#/$defs/ArtPathPreview"
-      },
-      "availability": {
-        "state": "implemented"
-      },
-      "effect": "inspect",
-      "prerequisites": [
-        "open_document"
-      ],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#889",
-      "tests": [
-        "art_offset_adapters_match_session_and_one_history_step",
-        "art_offset_rows_refuse_bad_input_stale_previews_and_locks_without_a_change"
-      ],
-      "bindings": {
-        "session": [
-          "Session.art_outline_stroke_preview",
-          "Session.art_outline_stroke_prepare",
-          "Session.art_path_preview_finish"
-        ],
-        "ffi": [
-          "Engine.art_outline_stroke_preview"
-        ],
-        "cli": [
-          "art outline-stroke"
         ],
         "native": []
       }
@@ -4563,7 +4287,7 @@
       "version": 1,
       "domain": "art",
       "kind": "inspect",
-      "summary": "One path: its record (nodes with handles and modes, fill rule, transform, appearance, page and index, exact page bounds), its geometry as absolute SVG path data, its exact bounds in its own space, its node count and which subpaths are closed.",
+      "summary": "One path: its record (nodes with handles and modes, fill rule, transform, appearance, page and index, exact page bounds), its geometry as absolute SVG path data, its exact bounds in its own space, its node count, which subpaths are closed, and every node on the page (page_nodes: id, subpath, mode and anchor and handles in page points through the path's transform), as node edits take them.",
       "arguments": [
         {
           "name": "art_id",
@@ -4601,7 +4325,10 @@
         "cli": [
           "art get"
         ],
-        "native": []
+        "native": [
+          "LayoutAnchorPath.decode",
+          "LayoutAnchorReadout"
+        ]
       }
     },
     {
@@ -4680,18 +4407,116 @@
       }
     },
     {
-      "id": "art.path_preview.cancel",
+      "id": "art.path_node.add",
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Drop an offset or outline-stroke preview by its preview_id. Returns whether one was dropped (false when it was already applied, cancelled or replaced, or never made); through invoke the call is unchanged, since the document and its history do not change.",
+      "summary": "Insert a node into a path at t of the segment that starts at a node (to the next node, or for the last node of a closed subpath to the first), as one undo step, without changing the drawn geometry: the cubic is split exactly (de Casteljau), the new node is smooth (a corner on a straight segment), and a symmetric neighbour whose handle the split shortens becomes smooth. Returns the new node's id, the path's largest id plus one; no other id changes. Refused, with nothing changed, for a locked path or one in a locked group, a node that is not a path (/art_id, type), a node id the path does not have (/node_id, missing_target), the last node of an open subpath (/node_id, range) and t not strictly between 0 and 1 (/t, range).",
       "arguments": [
         {
-          "name": "preview_id",
+          "name": "art_id",
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "The preview_id art.offset.preview or art.outline_stroke.preview returned."
+          "doc": "The path's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "node_id",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "The node's id within the path, as art.path.get's page_nodes report it; ids are stable, not positions."
+        },
+        {
+          "name": "t",
+          "type": "number",
+          "unit": "fraction",
+          "required": true,
+          "doc": "Where on the segment, strictly between 0 (its start node) and 1 (the next node), by the curve's parameter."
+        }
+      ],
+      "result": {
+        "type": "integer"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#861",
+      "tests": [
+        "art_path_edit_adapters_match_session_and_one_history_step",
+        "art_path_edit_rows_refuse_bad_nodes_and_locks_without_a_change",
+        "each_node_edit_is_one_step_and_undo_restores_the_nodes_exactly",
+        "moves_take_page_points_through_a_moved_and_rotated_path"
+      ],
+      "bindings": {
+        "session": [
+          "Session.path_node_insert"
+        ],
+        "ffi": [
+          "Engine.art_path_node_insert"
+        ],
+        "cli": [
+          "art node insert"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.insertNode",
+          "LayoutPathBar"
+        ]
+      }
+    },
+    {
+      "id": "art.path_node.move",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Move a path node's anchor, or its in or out handle, to a point on the page (x, y or both; the other kept), as one undo step, through the path's transform. An anchor carries its handles; a handle keeps the node's mode: a smooth node turns its other handle to stay on one line through the anchor (keeping that handle's length), a symmetric node mirrors it, a corner node leaves it. A handle moved onto its anchor is removed. Returns false, with no step, when the point is already there. Refused, with nothing changed, for a locked path or one in a locked group, a node that is not a path (/art_id, type), a node id the path does not have (/node_id, missing_target), neither x_pt nor y_pt (missing_required) and a point the page cannot hold (/subpaths, range).",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The path's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "node_id",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "The node's id within the path, as art.path.get's page_nodes report it; ids are stable, not positions."
+        },
+        {
+          "name": "part",
+          "type": "enum",
+          "values": [
+            "anchor",
+            "in",
+            "out"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "What moves: the anchor (with its handles), the handle towards the previous node (in) or towards the next (out); anchor when omitted."
+        },
+        {
+          "name": "x_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "The new x on the page, from the trim box's left; kept when omitted."
+        },
+        {
+          "name": "y_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "The new y on the page, down from the trim box's top; kept when omitted."
         }
       ],
       "result": {
@@ -4700,26 +4525,162 @@
       "availability": {
         "state": "implemented"
       },
-      "effect": "settings_change",
+      "effect": "reversible_edit",
       "prerequisites": [
-        "open_document"
+        "open_document",
+        "unlocked"
       ],
       "cancellable": false,
-      "undoable": false,
-      "owner": "#889",
+      "undoable": true,
+      "owner": "#861",
       "tests": [
-        "art_offset_adapters_match_session_and_one_history_step",
-        "art_offset_rows_refuse_bad_input_stale_previews_and_locks_without_a_change"
+        "art_path_edit_adapters_match_session_and_one_history_step",
+        "art_path_edit_rows_refuse_bad_nodes_and_locks_without_a_change",
+        "each_node_edit_is_one_step_and_undo_restores_the_nodes_exactly",
+        "moves_take_page_points_through_a_moved_and_rotated_path"
       ],
       "bindings": {
         "session": [
-          "Session.art_path_preview_cancel"
+          "Session.path_node_move"
         ],
         "ffi": [
-          "Engine.art_path_preview_cancel"
+          "Engine.art_path_node_move"
         ],
-        "cli": [],
-        "native": []
+        "cli": [
+          "art node move"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.commitNodeDrag",
+          "LayoutPathBar"
+        ]
+      }
+    },
+    {
+      "id": "art.path_node.remove",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Delete a node from a path, as one undo step; its neighbours are joined by their own handles. A subpath keeps at least two nodes, so deleting one of its last two is refused (/node_id, range). Refused too, with nothing changed, for a locked path or one in a locked group, a node that is not a path (/art_id, type) and a node id the path does not have (/node_id, missing_target).",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The path's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "node_id",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "The node's id within the path, as art.path.get's page_nodes report it; ids are stable, not positions."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#861",
+      "tests": [
+        "art_path_edit_adapters_match_session_and_one_history_step",
+        "art_path_edit_rows_refuse_bad_nodes_and_locks_without_a_change",
+        "each_node_edit_is_one_step_and_undo_restores_the_nodes_exactly",
+        "moves_take_page_points_through_a_moved_and_rotated_path"
+      ],
+      "bindings": {
+        "session": [
+          "Session.path_node_delete"
+        ],
+        "ffi": [
+          "Engine.art_path_node_delete"
+        ],
+        "cli": [
+          "art node delete"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.deleteNode",
+          "LayoutPathBar"
+        ]
+      }
+    },
+    {
+      "id": "art.path_node.set_mode",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Set a path node's mode, as one undo step: corner (handles independent; they stay where they are), smooth (handles on one line through the anchor) or symmetric (on one line and equally long). Smooth and symmetric make the handles collinear from the ones the node has: two handles turn to the line that bisects them, keeping their lengths (symmetric: their mean); one handle stays and the other is made opposite it (symmetric: its mirror; smooth: a third of the way to the neighbour on that side); a node without handles takes the tangent from its previous neighbour to its next, each handle a third of the way to its neighbour. Returns false, with no step, when nothing changes. Refused, with nothing changed, for a locked path or one in a locked group, a node that is not a path (/art_id, type) and a node id the path does not have (/node_id, missing_target).",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The path's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "node_id",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "The node's id within the path, as art.path.get's page_nodes report it; ids are stable, not positions."
+        },
+        {
+          "name": "mode",
+          "type": "enum",
+          "values": [
+            "corner",
+            "smooth",
+            "symmetric"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "The node's new mode."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#861",
+      "tests": [
+        "art_path_edit_adapters_match_session_and_one_history_step",
+        "art_path_edit_rows_refuse_bad_nodes_and_locks_without_a_change",
+        "each_node_edit_is_one_step_and_undo_restores_the_nodes_exactly",
+        "moves_take_page_points_through_a_moved_and_rotated_path"
+      ],
+      "bindings": {
+        "session": [
+          "Session.path_node_set_mode"
+        ],
+        "ffi": [
+          "Engine.art_path_node_set_mode"
+        ],
+        "cli": [
+          "art node mode"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.setNodeMode",
+          "LayoutPathBar"
+        ]
       }
     },
     {
@@ -4831,6 +4792,208 @@
         ],
         "native": [
           "LayoutWorkspaceModel.addRectangle"
+        ]
+      }
+    },
+    {
+      "id": "art.subpath.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Split, join or reverse a path's subpaths, as one undo step, keeping every node's id; returns the path after it, as art.path.get does. split at a node: an open subpath becomes two that meet there (the node ends the first and a copy starts the second, after it), a closed one opens there (the node first and a copy last); the copy takes the path's largest id plus one and both keep their handles, so join gives the path back; refused at an end of an open subpath (/node_id, range). join two end nodes of open subpaths (node_id, other_node_id): one subpath where node_id's was, the nodes merged into node_id when their anchors are the same point, else joined by a segment through their handles; the two ends of one subpath close it; refused for a node that is not an open end (range). reverse the subpath that holds node_id, or every subpath without it: the nodes in reverse order with in and out swapped, a closed subpath keeping its first node. Refused, with nothing changed, for a locked path or one in a locked group, a node that is not a path (/art_id, type) and a node id the path does not have (/node_id or /other_node_id, missing_target).",
+      "arguments": [
+        {
+          "name": "op",
+          "type": "enum",
+          "values": [
+            "split",
+            "join",
+            "reverse"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "The edit."
+        },
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The path's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "node_id",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "The node: where split splits, the first end join joins, the subpath reverse reverses (every subpath when omitted). Needed by split and join."
+        },
+        {
+          "name": "other_node_id",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "join's second end node; only join takes it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/PathRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#861",
+      "tests": [
+        "art_path_edit_adapters_match_session_and_one_history_step",
+        "art_path_edit_rows_refuse_bad_nodes_and_locks_without_a_change",
+        "each_node_edit_is_one_step_and_undo_restores_the_nodes_exactly",
+        "moves_take_page_points_through_a_moved_and_rotated_path"
+      ],
+      "bindings": {
+        "session": [
+          "Session.path_split",
+          "Session.path_join",
+          "Session.path_reverse"
+        ],
+        "ffi": [
+          "Engine.art_path_split",
+          "Engine.art_path_join",
+          "Engine.art_path_reverse"
+        ],
+        "cli": [
+          "art path split",
+          "art path join",
+          "art path reverse"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.splitAtNode",
+          "LayoutWorkspaceModel.joinNodes",
+          "LayoutWorkspaceModel.reversePath",
+          "LayoutPathBar"
+        ]
+      }
+    },
+    {
+      "id": "art.subpath.close",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Close the open subpath that holds a node, as one undo step: a segment runs from its last node to its first through the handles they kept (the last's out, the first's in); when the two anchors are the same point and three or more nodes remain, the last merges into the first. Returns false, with no step, for a closed subpath. Refused, with nothing changed, for a locked path or one in a locked group, a node that is not a path (/art_id, type) and a node id the path does not have (/node_id, missing_target).",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The path's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "node_id",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "The node's id within the path, as art.path.get's page_nodes report it; ids are stable, not positions."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#861",
+      "tests": [
+        "art_path_edit_adapters_match_session_and_one_history_step",
+        "art_path_edit_rows_refuse_bad_nodes_and_locks_without_a_change",
+        "each_node_edit_is_one_step_and_undo_restores_the_nodes_exactly",
+        "moves_take_page_points_through_a_moved_and_rotated_path"
+      ],
+      "bindings": {
+        "session": [
+          "Session.path_close"
+        ],
+        "ffi": [
+          "Engine.art_path_close"
+        ],
+        "cli": [
+          "art path close"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.toggleSubpathClosed",
+          "LayoutPathBar"
+        ]
+      }
+    },
+    {
+      "id": "art.subpath.open",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Open the closed subpath that holds a node, as one undo step: the segment from its last node to its first goes, and the two keep their handles (which draw nothing), so closing it again gives the same curve. Returns false, with no step, for an open subpath. Refused, with nothing changed, for a locked path or one in a locked group, a node that is not a path (/art_id, type) and a node id the path does not have (/node_id, missing_target).",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The path's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "node_id",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "The node's id within the path, as art.path.get's page_nodes report it; ids are stable, not positions."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#861",
+      "tests": [
+        "art_path_edit_adapters_match_session_and_one_history_step",
+        "art_path_edit_rows_refuse_bad_nodes_and_locks_without_a_change",
+        "each_node_edit_is_one_step_and_undo_restores_the_nodes_exactly",
+        "moves_take_page_points_through_a_moved_and_rotated_path"
+      ],
+      "bindings": {
+        "session": [
+          "Session.path_open"
+        ],
+        "ffi": [
+          "Engine.art_path_open"
+        ],
+        "cli": [
+          "art path open"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.toggleSubpathClosed",
+          "LayoutPathBar"
         ]
       }
     },
@@ -8239,7 +8402,7 @@
       "version": 1,
       "domain": "catalog",
       "kind": "job",
-      "summary": "Refresh a layer added from the catalog as one Undo step, Refresh “<name>”: apply the staged preview refresh_id (or, without one, preview and apply in one job), keeping your values for differing features (keep_mine, the default) or taking the new release's (take_theirs). Matching is by the feature key only; ambiguous and unkeyed features are replaced. Renamed columns keep the layer's column name, so style and label SQL is never rewritten; label overrides follow their features; feature overrides whose key names one feature before and after stay, the others are held back, inactive, for feature.override_conflict.set_resolution. Refused when the document moved on since the preview (stale), or a column the style or labels use would go missing (missing_columns).",
+      "summary": "Refresh a layer added from the catalog as one Undo step, Refresh “<name>”: apply the staged preview refresh_id (or, without one, preview and apply in one job), keeping your values for differing features (keep_mine, the default) or taking the new release's (take_theirs). Matching is by the feature key only; ambiguous and unkeyed features are replaced. Renamed columns keep the layer's column name, so style and label SQL is never rewritten; label overrides follow their features. Refused when the document moved on since the preview (stale), or a column the style or labels use would go missing (missing_columns).",
       "arguments": [
         {
           "name": "layer_id",
@@ -8280,7 +8443,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "RefreshOutcome: job_id, layer_id, table (the table the layer now reads), snapshot (catalog.schema.json#/$defs/SourceSnapshot, the new source record), previous_release, counts, kept[] (keys whose values were kept), label_overrides {kept, lost[]}, overrides {kept[], orphaned[], ambiguous[]} (the feature overrides as carried: orphaned and ambiguous ones are now held back, listed by feature.override_conflict.list; Undo restores them all)."
+        "shape": "RefreshOutcome: job_id, layer_id, table (the table the layer now reads), snapshot (catalog.schema.json#/$defs/SourceSnapshot, the new source record), previous_release, counts, kept[] (keys whose values were kept), label_overrides {kept, lost[]}."
       },
       "availability": {
         "state": "implemented"
@@ -8310,12 +8473,7 @@
         "set_layer_source_refuses_a_layer_without_a_table",
         "catalog_refresh_rows_are_download_jobs_the_policy_gates",
         "catalog_ffi_refresh_previews_off_lock_and_applies",
-        "catalog_cli_refresh_prints_the_preview_and_applies_once",
-        "refresh_holds_back_orphaned_and_ambiguous_feature_overrides_in_one_undo_step",
-        "refresh_feature_override_conflicts_resolve_save_and_reopen",
-        "refresh_carries_rowid_keyed_overrides_to_the_new_rows",
-        "set_layer_source_swaps_and_reverts_feature_overrides",
-        "catalog_cli_refresh_reports_feature_override_conflicts_and_resolves_them"
+        "catalog_cli_refresh_prints_the_preview_and_applies_once"
       ],
       "bindings": {
         "session": [
@@ -8351,7 +8509,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "RefreshPreview: refresh_id, job_id, layer_id, layer_name, revision, dataset_id, provider_id, from_release, to_release, same_release, plan_id, area, clip, destination, download_bytes, feature_key, counts {live_total, candidate_total, added, removed, changed, changed_attributes, changed_geometry, unchanged, ambiguous, unkeyed_live, unkeyed_candidate}, added[], removed[], ambiguous[] (keys, at most 50), changed[] ({key, geometry_changed, attributes[{column, live, candidate}]}), edits {detection: unknown, reason, candidates[], default: keep_mine}, schema {geometry_column, crs_from, crs_to, mapping[{from, to, data_type_from, data_type_to, kind: same|renamed|type_changed|dropped, evidence}], added[{name, data_type}]}, references[{column, where: style|labels, expression}], label_overrides {kept, lost[]}, blockers[{code, reason}], applicable, overrides {kept[], orphaned[], ambiguous[]} (feature overrides, each {layer_id, scope: layer|frame:<id>, frame_id, key, new_key (when a rowid key changes), override}: kept stay active; orphaned (feature gone) and ambiguous (key names several features) are held back, inactive, for feature.override_conflict.set_resolution)."
+        "shape": "RefreshPreview: refresh_id, job_id, layer_id, layer_name, revision, dataset_id, provider_id, from_release, to_release, same_release, plan_id, area, clip, destination, download_bytes, feature_key, counts {live_total, candidate_total, added, removed, changed, changed_attributes, changed_geometry, unchanged, ambiguous, unkeyed_live, unkeyed_candidate}, added[], removed[], ambiguous[] (keys, at most 50), changed[] ({key, geometry_changed, attributes[{column, live, candidate}]}), edits {detection: unknown, reason, candidates[], default: keep_mine}, schema {geometry_column, crs_from, crs_to, mapping[{from, to, data_type_from, data_type_to, kind: same|renamed|type_changed|dropped, evidence}], added[{name, data_type}]}, references[{column, where: style|labels, expression}], label_overrides {kept, lost[]}, blockers[{code, reason}], applicable."
       },
       "availability": {
         "state": "implemented"
@@ -8380,12 +8538,7 @@
         "set_layer_source_refuses_a_layer_without_a_table",
         "catalog_refresh_rows_are_download_jobs_the_policy_gates",
         "catalog_ffi_refresh_previews_off_lock_and_applies",
-        "catalog_cli_refresh_prints_the_preview_and_applies_once",
-        "refresh_holds_back_orphaned_and_ambiguous_feature_overrides_in_one_undo_step",
-        "refresh_feature_override_conflicts_resolve_save_and_reopen",
-        "refresh_carries_rowid_keyed_overrides_to_the_new_rows",
-        "set_layer_source_swaps_and_reverts_feature_overrides",
-        "catalog_cli_refresh_reports_feature_override_conflicts_and_resolves_them"
+        "catalog_cli_refresh_prints_the_preview_and_applies_once"
       ],
       "bindings": {
         "session": [
@@ -12227,145 +12380,6 @@
         ],
         "cli": [
           "feature override set"
-        ],
-        "native": []
-      }
-    },
-    {
-      "id": "feature.override_conflict.list",
-      "version": 1,
-      "domain": "feature",
-      "kind": "inspect",
-      "summary": "A vector layer's feature overrides a source refresh held back, in the order they arose: each with its scope (layer or frame:<id>), key, reason (orphaned: its feature is gone; ambiguous: its key names several features), the release it was made against, the override and whether it was kept. Held-back overrides draw nothing until relinked.",
-      "arguments": [
-        {
-          "name": "layer_id",
-          "type": "layer_id",
-          "unit": "none",
-          "required": true,
-          "doc": "The layer's id, as layer.tree.list reports it."
-        }
-      ],
-      "result": {
-        "type": "object",
-        "shape": "FeatureOverrideConflictList: layer_id, key_column, conflicts [{scope, frame_id, key, reason: orphaned|ambiguous, from_release, override, kept}]."
-      },
-      "availability": {
-        "state": "implemented"
-      },
-      "effect": "inspect",
-      "prerequisites": [
-        "open_document",
-        "vector_layer"
-      ],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#883",
-      "tests": [
-        "feature_override_conflict_adapters_match_session_and_one_history_step",
-        "feature_override_conflict_rows_report_missing_conflicts_locks_and_bad_keys",
-        "refresh_holds_back_orphaned_and_ambiguous_feature_overrides_in_one_undo_step",
-        "refresh_feature_override_conflicts_resolve_save_and_reopen",
-        "keep_relink_and_reset_undo_and_redo_exactly",
-        "feature_override_conflict_ffi_round_trips_engine_json",
-        "catalog_cli_refresh_reports_feature_override_conflicts_and_resolves_them"
-      ],
-      "bindings": {
-        "session": [
-          "Session.feature_override_conflicts"
-        ],
-        "ffi": [
-          "Engine.feature_override_conflicts"
-        ],
-        "cli": [
-          "feature override conflicts"
-        ],
-        "native": []
-      }
-    },
-    {
-      "id": "feature.override_conflict.set_resolution",
-      "version": 1,
-      "domain": "feature",
-      "kind": "action",
-      "summary": "Resolve one feature override a refresh held back, in the layer-wide scope or one map frame, as one undo step: keep it (left inactive, the decision recorded; unchanged when already kept), relink it to key `to` in the same scope, where it draws again (`to` must name exactly one feature and have no override there yet), or reset it (delete it). A locked layer or frame refuses.",
-      "arguments": [
-        {
-          "name": "layer_id",
-          "type": "layer_id",
-          "unit": "none",
-          "required": true,
-          "doc": "The layer's id, as layer.tree.list reports it."
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "unit": "none",
-          "required": true,
-          "doc": "The held-back override's key, as feature.override_conflict.list lists it."
-        },
-        {
-          "name": "frame_id",
-          "type": "string",
-          "unit": "none",
-          "required": false,
-          "doc": "The map frame's artwork id of a frame-local override; layer-wide when omitted."
-        },
-        {
-          "name": "action",
-          "type": "enum",
-          "values": [
-            "keep",
-            "relink",
-            "reset"
-          ],
-          "unit": "none",
-          "required": true,
-          "doc": "keep, relink or reset."
-        },
-        {
-          "name": "to",
-          "type": "string",
-          "unit": "none",
-          "required": false,
-          "doc": "For relink: the key of the feature the override applies to now."
-        }
-      ],
-      "result": {
-        "type": "object",
-        "shape": "FeatureOverrideResolveEdit: changed, layer_id, scope, key, action, conflict (the kept conflict; null once relinked or reset), relinked_to, override (now active under relinked_to), warnings."
-      },
-      "availability": {
-        "state": "implemented"
-      },
-      "effect": "reversible_edit",
-      "prerequisites": [
-        "open_document",
-        "database",
-        "vector_layer",
-        "unlocked"
-      ],
-      "cancellable": false,
-      "undoable": true,
-      "owner": "#883",
-      "tests": [
-        "feature_override_conflict_adapters_match_session_and_one_history_step",
-        "feature_override_conflict_rows_report_missing_conflicts_locks_and_bad_keys",
-        "refresh_holds_back_orphaned_and_ambiguous_feature_overrides_in_one_undo_step",
-        "refresh_feature_override_conflicts_resolve_save_and_reopen",
-        "keep_relink_and_reset_undo_and_redo_exactly",
-        "feature_override_conflict_ffi_round_trips_engine_json",
-        "catalog_cli_refresh_reports_feature_override_conflicts_and_resolves_them"
-      ],
-      "bindings": {
-        "session": [
-          "Session.feature_override_resolve"
-        ],
-        "ffi": [
-          "Engine.feature_override_resolve"
-        ],
-        "cli": [
-          "feature override resolve"
         ],
         "native": []
       }
