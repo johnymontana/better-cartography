@@ -17,6 +17,8 @@ fn selection(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> 
             "selected_feature_ids": h.selected_feature_ids,
             "selected_label_ids": h.selected_label_ids,
             "selected_art_ids": h.selected_art_ids,
+            "active_page_id": h.active_page_id,
+            "selected_text_range": h.selected_text_range,
             "revision": h.revision,
             "stale": stale,
         }),
@@ -25,11 +27,13 @@ fn selection(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> 
             "selected_feature_ids": [],
             "selected_label_ids": [],
             "selected_art_ids": [],
+            "active_page_id": null,
+            "selected_text_range": null,
             "revision": null,
             "stale": stale,
         }),
     };
-    let summary = format!(
+    let mut summary = format!(
         "{} layer(s), {} feature(s), {} label(s), {} page item(s) selected",
         result["selected_layer_ids"].as_array().map_or(0, Vec::len),
         result["selected_feature_ids"]
@@ -38,6 +42,18 @@ fn selection(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> 
         result["selected_label_ids"].as_array().map_or(0, Vec::len),
         result["selected_art_ids"].as_array().map_or(0, Vec::len),
     );
+    if let Some(r) = s
+        .host_context()
+        .and_then(|h| h.selected_text_range.as_ref())
+    {
+        summary.push_str(&format!(
+            ", characters {}..{} of text {}",
+            r.start, r.end, r.art_id
+        ));
+    }
+    if let Some(page) = s.host_context().and_then(|h| h.active_page_id.as_deref()) {
+        summary.push_str(&format!("; page {page} shown"));
+    }
     Ok(Reply::value(result, summary))
 }
 
@@ -151,6 +167,8 @@ pub(crate) mod tests {
             selected_feature_ids: features.iter().map(|(l, f)| (l.to_string(), *f)).collect(),
             selected_label_ids: labels.iter().map(|(l, f)| (l.to_string(), *f)).collect(),
             selected_art_ids: Vec::new(),
+            active_page_id: None,
+            selected_text_range: None,
             view_extent: Bbox::new(-1.0, -1.0, 2.0, 2.0),
             canvas_size: (800, 600),
         }
@@ -175,7 +193,8 @@ pub(crate) mod tests {
         // Before any push: empty lists, no revision.
         let empty = json!({
             "selected_layer_ids": [], "selected_feature_ids": [], "selected_label_ids": [],
-            "selected_art_ids": [], "revision": null, "stale": [],
+            "selected_art_ids": [], "active_page_id": null, "selected_text_range": null,
+            "revision": null, "stale": [],
         });
         assert_inspect_matches(&mut s, "host.selection.get", json!({}), empty);
         assert_inspect_matches(&mut s, "host.context.get", json!({}), Value::Null);
@@ -203,6 +222,8 @@ pub(crate) mod tests {
             "selected_feature_ids": [[layer, 1]],
             "selected_label_ids": [[layer, 1]],
             "selected_art_ids": [],
+            "active_page_id": null,
+            "selected_text_range": null,
             "revision": 1,
             "stale": [],
         });

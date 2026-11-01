@@ -112,6 +112,7 @@ public struct PhaseRanking: Sendable {
         var hinted = words.sorted().flatMap { ToolPhase.hints[$0] ?? [] }
         if !words.isDisjoint(with: ToolPhase.colourWords) { hinted.append("layer.style.set") }
         add(hinted)
+        add(words.sorted().flatMap { ToolPhase.rankingHints[$0] ?? [] })
         add(Self.matchingRows(rows, words: words))
         let implemented = Set(rows.filter(\.isImplemented).map(\.id))
         add(phase.defaults.filter { implemented.contains($0) })
