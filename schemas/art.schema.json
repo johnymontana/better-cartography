@@ -986,7 +986,7 @@
           "format": "double"
         },
         "rotation_deg": {
-          "description": "A map frame's view rotation in degrees; only 0 until #895.",
+          "description": "A map frame's view rotation, degrees clockwise (#895): kept as\ngiven, used modulo 360.",
           "type": [
             "number",
             "null"
@@ -3063,7 +3063,7 @@
       ]
     },
     "FrameView": {
-      "description": "What a frame shows: the frame-CRS point at the centre of its box, the\nnominal scale (ADR 0015: in CRS units, not true ground scale), the map's\nrotation inside the box, which must be 0 until #895, and optionally the\nframe's own CRS and an extent to fit (#850).\n\nWhile `fit_extent` is set the frame fits it ([`FrameScale::FitExtent`]):\nthe box shows the extent's centre (which an edit through `ArtPatch` also\nstores in `center`) at the scale that fits it, and `scale_denominator`\nis kept for when the frame returns to a fixed scale. [`resolve`] gives\nthe centre and scale the frame shows either way.",
+      "description": "What a frame shows: the frame-CRS point at the centre of its box, the\nnominal scale (ADR 0015: in CRS units, not true ground scale), the map's\nrotation inside the box (#895), and optionally the frame's own CRS and\nan extent to fit (#850).\n\nWhile `fit_extent` is set the frame fits it ([`FrameScale::FitExtent`]):\nthe box shows the extent's centre (which an edit through `ArtPatch` also\nstores in `center`) at the scale that fits it, and `scale_denominator`\nis kept for when the frame returns to a fixed scale. [`resolve`] gives\nthe centre and scale the frame shows either way.",
       "type": "object",
       "properties": {
         "center": {
@@ -3082,7 +3082,7 @@
           "format": "double"
         },
         "rotation_deg": {
-          "description": "Degrees clockwise; only 0 until #895.",
+          "description": "Degrees clockwise on the page that the map turns in the box (#895):\nkept as given, used modulo 360.",
           "type": "number",
           "format": "double",
           "default": 0.0
@@ -4263,7 +4263,7 @@
       ]
     },
     "FrameSpec": {
-      "description": "A new map frame: where its top-left corner goes on the page, its size,\nthe map point at its centre and its scale, each with a default (#847,\nsee the module documentation), and optionally its name, rotation (0\nonly, until #895), clip, fill, stroke (its neatline) and position among\nthe page's items.",
+      "description": "A new map frame: where its top-left corner goes on the page, its size,\nthe map point at its centre and its scale, each with a default (#847,\nsee the module documentation), and optionally its name, rotation\n(#895), clip, fill, stroke (its neatline) and position among the page's\nitems.",
       "type": "object",
       "properties": {
         "name": {
@@ -4326,7 +4326,7 @@
           "default": null
         },
         "rotation_deg": {
-          "description": "Degrees; only 0 until #895, which any other value names.",
+          "description": "Degrees clockwise the map turns in the box (#895), kept as given\nand used modulo 360; 0 when absent.",
           "type": [
             "number",
             "null"
@@ -4415,7 +4415,7 @@
           "default": null
         },
         "rotation_deg": {
-          "description": "Only 0 until #895.",
+          "description": "Degrees clockwise the map turns in the box (#895), kept as given\nand used modulo 360.",
           "type": [
             "number",
             "null"
@@ -4502,7 +4502,7 @@
           "type": "string"
         },
         "extent": {
-          "description": "`[min_x, min_y, max_x, max_y]` in `crs` of the map the box shows.",
+          "description": "`[min_x, min_y, max_x, max_y]` in `crs` of the map the box shows:\nthe bounding box of the box's corners when its view is turned (#895).",
           "type": "array",
           "items": {
             "type": "number",
@@ -4547,6 +4547,12 @@
           },
           "minItems": 4,
           "maxItems": 4
+        },
+        "rotation_deg": {
+          "description": "Degrees clockwise the map turns in the box (#895), as stored (390\nstays 390; it draws as 30).",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
         }
       },
       "required": [

@@ -197,7 +197,7 @@ fn a_group_draws_its_visible_children_under_their_transforms() {
 }
 
 #[test]
-fn ids_are_unique_through_groups_and_a_map_frame_inside_one_only_moves() {
+fn ids_are_unique_through_groups_and_a_map_frame_inside_one_stays_rigid() {
     let (mut p, [a, outer, ..]) = page();
     // A duplicate id inside a group is refused.
     let duplicate = p.art(a).unwrap().clone();
@@ -212,7 +212,7 @@ fn ids_are_unique_through_groups_and_a_map_frame_inside_one_only_moves() {
     };
     children.pop();
     p.pages[0].validate().unwrap();
-    // A frame in a turned group would turn on the page: refused.
+    // A frame in a turned group turns on the page with it (#895): valid.
     let frame = ArtNode::new(
         "Map",
         ArtKind::Frame {
@@ -226,8 +226,16 @@ fn ids_are_unique_through_groups_and_a_map_frame_inside_one_only_moves() {
         unreachable!()
     };
     children.push(frame);
+    p.pages[0].validate().unwrap();
+    // A scaled group would scale it: refused, at the frame inside.
+    p.art_mut(outer).unwrap().transform = [2.0, 0.0, 0.0, 2.0, 10.0, 10.0];
     let error = p.pages[0].validate().unwrap_err();
-    assert!(error.message.contains("only moves"), "{error}");
+    assert!(
+        error.message.contains("map frame “Map” inside the group"),
+        "{error}"
+    );
+    assert!(error.message.contains("may move and turn"), "{error}");
+    assert_eq!(error.unavailable_until, None, "{error}");
     // In an unturned group it is fine.
     p.art_mut(outer).unwrap().transform = translate(&IDENTITY, 10.0, 10.0);
     p.pages[0].validate().unwrap();

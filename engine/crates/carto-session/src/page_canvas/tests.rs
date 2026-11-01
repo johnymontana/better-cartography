@@ -512,3 +512,212 @@ fn a_frame_crs_edit_rebuilds_the_canvas_page_and_leaves_the_other_frame() {
         "undo draws the first list"
     );
 }
+
+/// The pixels of `rgba` (`width` wide) inside `window` (`[x0, y0, x1, y1]`
+/// pixels), as RGBA, over white where they are not opaque.
+fn crop_on_white(rgba: &[u8], width: u32, window: [u32; 4]) -> Vec<u8> {
+    let [x0, y0, x1, y1] = window;
+    let mut out = Vec::with_capacity(((x1 - x0) * (y1 - y0) * 4) as usize);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = ((y * width + x) * 4) as usize;
+            let a = u32::from(rgba[i + 3]);
+            for c in 0..3 {
+                let v = u32::from(rgba[i + c]);
+                out.push(((v * a + 255 * (255 - a) + 127) / 255) as u8);
+            }
+            out.push(255);
+        }
+    }
+    out
+}
+
+/// The box `[x0, y0, x1, y1]` in pixels of the pixels of `rgba` (`width`
+/// wide) within 12 of `color` on every channel.
+fn ink_box(rgba: &[u8], width: u32, color: Color) -> [u32; 4] {
+    let mut b = [u32::MAX, u32::MAX, 0, 0];
+    for (i, p) in rgba.chunks_exact(4).enumerate() {
+        let near = [color.r, color.g, color.b]
+            .iter()
+            .zip(p)
+            .all(|(c, v)| c.abs_diff(*v) <= 12);
+        if near {
+            let (x, y) = (i as u32 % width, i as u32 / width);
+            b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+        }
+    }
+    assert!(b[0] < b[2], "no {color:?} ink");
+    b
+}
+
+/// #895's acceptance on the session: an A4 page in EPSG:32632 whose map
+/// frame (ADR 0015's, synthetic data, D-3) is turned 0°, 30°, 90° and 390°
+/// draws alike in the PNG export, in the SVG export drawn by resvg and, on
+/// a machine with a GPU, on the Layout canvas: over the frame, the lake's
+/// and the town marker's ink boxes within a pixel of the PNG's at every
+/// angle and, at 30°, the whole frame within #839's raster bound (DSSIM
+/// 0.02, measured once: it is slow in a debug build). 390° draws pixel for
+/// pixel as 30°, and every angle differs from 0°.
+#[test]
+fn a_turned_frame_draws_alike_on_the_canvas_png_and_svg() {
+    use carto_testkit::tolerance::Tolerance;
+    const LAKE: Color = Color::rgb(0xb3, 0xd9, 0xf2);
+    const MARKER: Color = Color::rgb(0xe5, 0x39, 0x35);
+    let gpu = Offscreen::for_test("a_turned_frame_draws_alike_on_the_canvas_png_and_svg");
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new("Turned");
+    s.set_crs("EPSG:32632").unwrap();
+    for (name, geojson, style) in [
+        (
+            "lake",
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Lake"},
+            "geometry":{"type":"Polygon","coordinates":[[[10.994,46.996],[11.006,46.997],[11.007,47.004],
+            [10.996,47.005],[10.994,46.996]]]}}]}"#,
+            r##"{"rules": [{"name": "lake", "symbol": {"layers": [
+              {"type": "fill", "color": "#b3d9f2"}]}}]}"##,
+        ),
+        (
+            "towns",
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Alpha"},
+            "geometry":{"type":"Point","coordinates":[11.009,47.0065]}}]}"#,
+            r##"{"rules": [{"name": "town", "symbol": {"layers": [
+              {"type": "marker", "shape": "circle", "size": 6, "fill": "#e53935"},
+              {"type": "label", "text": {"sql": "name"}, "size": 10, "color": "#1a237e",
+               "font": {"family": "Helvetica"}, "placement": {"type": "point"}}]}}]}"##,
+        ),
+    ] {
+        let path = dir.path().join(format!("{name}.geojson"));
+        std::fs::write(&path, geojson).unwrap();
+        let id = s.import_vector(&path, Some(name)).unwrap().id;
+        s.set_style_json(&id, style).unwrap();
+    }
+    let page = s
+        .add_page(PageSpec {
+            name: None,
+            size_pt: PageSize::A4.size_pt(false),
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    let frame = s
+        .add_frame(
+            &page,
+            crate::FrameSpec {
+                name: Some("Map".into()),
+                at_pt: Some([20.0 * PT_PER_MM, 20.0 * PT_PER_MM]),
+                size_pt: Some([288.0, 216.0]),
+                center: Some([652_049.037, 5_207_105.327]),
+                scale_denominator: Some(25_000.0),
+                rotation_deg: None,
+                clip: None,
+                fill: Some(Color::rgb(0xf7, 0xf4, 0xec).into()),
+                stroke: Some(Color::rgb(0, 0, 0).into()),
+                stroke_width_pt: None,
+                index: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    // One and a half pixels a point; the window around the frame's box
+    // (56.7–344.7 × 56.7–272.7 pt), in pixels.
+    let zoom = 1.5;
+    let window = [82, 82, 520, 412];
+    let (ww, wh) = (window[2] - window[0], window[3] - window[1]);
+    let mut pngs = Vec::new();
+    let mut usvg_options = resvg::usvg::Options::default();
+    usvg_options.fontdb_mut().load_system_fonts();
+    for deg in [0.0, 30.0, 90.0, 390.0] {
+        s.set_frame(
+            &frame,
+            crate::FramePatch {
+                rotation_deg: Some(deg),
+                ..crate::FramePatch::default()
+            },
+        )
+        .unwrap();
+        let carto_core::art::ArtKind::Frame { view, .. } = s.art_get(&frame).unwrap().node.kind
+        else {
+            panic!()
+        };
+        assert_eq!(view.rotation_deg, deg, "kept as given");
+        let export = |format, name: &str| {
+            let path = dir.path().join(format!("{deg}.{name}"));
+            let options = PageExportOptions {
+                format,
+                dpi: 72.0 * zoom,
+                ..PageExportOptions::default()
+            };
+            let Started::New(_) = s
+                .export_page(&page, &path, &options, JobRequest::default(), &mut |_| true)
+                .unwrap()
+            else {
+                panic!("a new export");
+            };
+            path
+        };
+        let png = carto_testkit::golden::read_png(&export(PageExportFormat::Png, "png")).unwrap();
+        let png_crop = crop_on_white(&png.rgba, png.width, window);
+        // The SVG, drawn by resvg at the same two pixels a point, only the
+        // window.
+        let svg = {
+            use resvg::{tiny_skia, usvg};
+            let text = std::fs::read_to_string(export(PageExportFormat::Svg, "svg")).unwrap();
+            let tree = usvg::Tree::from_str(&text, &usvg_options).unwrap();
+            let mut pixmap = tiny_skia::Pixmap::new(ww, wh).unwrap();
+            pixmap.fill(tiny_skia::Color::WHITE);
+            let scale = png.width as f32 / tree.size().width();
+            resvg::render(
+                &tree,
+                tiny_skia::Transform::from_scale(scale, scale)
+                    .post_translate(-(window[0] as f32), -(window[1] as f32)),
+                &mut pixmap.as_mut(),
+            );
+            let rgba: Vec<u8> = pixmap
+                .pixels()
+                .iter()
+                .flat_map(|p| {
+                    let c = p.demultiply();
+                    [c.red(), c.green(), c.blue(), c.alpha()]
+                })
+                .collect();
+            crop_on_white(&rgba, ww, [0, 0, ww, wh])
+        };
+        let mut drawn = vec![("SVG", svg)];
+        if let Some(gpu) = &gpu {
+            let texture = gpu.texture(ww, wh);
+            let offset = [-f64::from(window[0]), -f64::from(window[1])];
+            unsafe { s.render_page_into_texture(&page, &gpu.target(&texture), zoom, offset) }
+                .unwrap();
+            drawn.push((
+                "canvas",
+                crop_on_white(&gpu.read_rgba(&texture), ww, [0, 0, ww, wh]),
+            ));
+        }
+        for (what, rgba) in &drawn {
+            if deg == 30.0 {
+                let d = carto_testkit::golden::dssim(&png_crop, rgba, ww, wh);
+                assert!(
+                    d <= Tolerance::RasterDssim.bound(),
+                    "{deg}°: the {what} is {d} DSSIM from the PNG"
+                );
+            }
+            for color in [LAKE, MARKER] {
+                let (want, got) = (ink_box(&png_crop, ww, color), ink_box(rgba, ww, color));
+                assert!(
+                    want.iter().zip(got).all(|(a, b)| a.abs_diff(b) <= 1),
+                    "{deg}°: the {what}'s {color:?} ink {got:?}, the PNG's {want:?}"
+                );
+            }
+        }
+        pngs.push(png_crop);
+    }
+    assert_eq!(pngs[3], pngs[1], "390° draws as 30°");
+    for turned in &pngs[1..] {
+        assert_ne!(*turned, pngs[0]);
+    }
+}

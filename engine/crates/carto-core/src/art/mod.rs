@@ -108,7 +108,7 @@ pub use appearance::{
 };
 pub use attribution::{AttributionScope, AttributionTextStyle};
 pub use effects::{Effect, EffectKind, MAX_EFFECT_EXTENT_PT, MAX_EFFECTS};
-pub use frame::{FRAME_ROTATION_ISSUE, FrameScale, FrameView};
+pub use frame::{FrameScale, FrameView};
 pub use frame_grid::{FrameGrid, GridInterval, GridKind};
 pub use frame_overrides::FrameLayerOverride;
 pub use furniture::{ScaleBarStyle, ScaleLabelFormat, ScaleUnits};
@@ -582,7 +582,7 @@ pub enum ArtField {
     Center,
     /// A map frame's scale denominator (#844).
     ScaleDenominator,
-    /// A map frame's view rotation (#844; unavailable until #895).
+    /// A map frame's view rotation (#844, #895).
     RotationDeg,
     /// Whether a map frame clips its map (#844).
     Clip,
@@ -820,8 +820,8 @@ pub struct ArtError {
     pub field: ArtField,
     pub message: String,
     /// Set when the value is well formed but asks for something not
-    /// implemented yet: the issue that owns it (`"#895"` for a turned map
-    /// frame). Callers report it as unavailable rather than out of range.
+    /// implemented yet: the issue that owns it. Callers report it as
+    /// unavailable rather than out of range.
     pub unavailable_until: Option<&'static str>,
     /// The appearance slot the value is in, by index, for a slot's field
     /// (#866): reported at `/slots/<i>/<field>`.

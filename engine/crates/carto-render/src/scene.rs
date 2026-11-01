@@ -184,8 +184,36 @@ impl ViewTransform {
 /// feature.
 pub const VERTEX_BUDGET: usize = 2_000_000;
 
+/// The name of the group a turned scene's layers are drawn in
+/// ([`SceneTurn`]), under the scene's root.
+pub const TURNED_MAP_GROUP: &str = "turned map";
+
+/// A map frame's scene turned in its box (#895, ADR 0015's frame view
+/// equation): the scene is built upright for a viewport that covers the
+/// turned box, its layers are drawn in one group named
+/// [`TURNED_MAP_GROUP`] under `transform`, rasters and terrain turned as
+/// pixels with the rest (so hillshade stays lit from grid north and is
+/// never recomputed), and the label pass places every label in the box:
+/// point and area labels upright, path labels along the turned lines.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SceneTurn {
+    /// `[a, b, c, d, e, f]` from the viewport's points to the box's:
+    /// `T(w/2, h/2) · Rθ · T(−vw/2, −vh/2)` for a `vw` × `vh` viewport.
+    pub transform: [f64; 6],
+    /// `[w, h]` of the box, points: where labels are placed.
+    pub box_pt: [f64; 2],
+    /// θ, the view's rotation modulo 360 in degrees: a feature override's
+    /// offset (#876) turns back by it, so it keeps to the box's axes (ADR
+    /// 0015's geo-anchored rule: the offset does not turn with the map).
+    pub view_deg: f64,
+    /// The box's own rotation on the page, degrees clockwise: straight
+    /// label text turns back by it, so it stays upright on the page, and a
+    /// label override's angle (a page angle) is drawn as given.
+    pub page_deg: f64,
+}
+
 /// How [`build_scene_with`] builds a scene.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SceneOptions {
     /// Most coordinates one layer draws, as [`VERTEX_BUDGET`] is for the
     /// canvas: features in view first, then those around it, with a warning
@@ -207,6 +235,9 @@ pub struct SceneOptions {
     /// (a URL, XYZ, remote PMTiles, WMS/WMTS) is left out; each says so in
     /// a warning. Off by default: exports and `build_scene` fetch.
     pub offline: bool,
+    /// Draw the scene turned in a map frame's box (#895,
+    /// `page::frame`); `None`, the default, draws it as it is built.
+    pub turn: Option<SceneTurn>,
 }
 
 impl Default for SceneOptions {
@@ -217,6 +248,7 @@ impl Default for SceneOptions {
             assets: Assets::new(),
             package_dir: None,
             offline: false,
+            turn: None,
         }
     }
 }
@@ -250,35 +282,36 @@ pub fn build_scene_with(
 ) -> Result<DisplayList, RenderError> {
     vp.validate()?;
     let mut fragments = HashMap::new();
+    // A turned scene's feature-override offsets turn back by the view's
+    // rotation (#895), so they keep to the box's axes.
+    let unturn = options.turn.map(|t| -t.view_deg);
     for layer in drawn_layers(project, vp) {
-        let fragment = if options.offline {
-            build_fragment_with(
-                db,
-                project,
-                layer,
-                vp,
-                options.vertex_budget,
-                &options.assets,
-                options.package_dir.as_deref(),
-                None,
-                TileMode::Cached,
-            )?
+        let tile_mode = if options.offline {
+            TileMode::Cached
         } else {
-            build_fragment(
-                db,
-                project,
-                layer,
-                vp,
-                options.vertex_budget,
-                &options.assets,
-                options.package_dir.as_deref(),
-            )?
+            TileMode::Blocking(None)
         };
+        let fragment = build_fragment_turned(
+            db,
+            project,
+            layer,
+            vp,
+            options.vertex_budget,
+            &options.assets,
+            options.package_dir.as_deref(),
+            None,
+            tile_mode,
+            unturn,
+        )?;
         fragments.insert(layer.id, fragment);
     }
-    Ok(assemble(project, vp, options.labels, &mut |layer| {
-        fragments.remove(&layer.id)
-    }))
+    Ok(assemble(
+        project,
+        vp,
+        options.labels,
+        options.turn.as_ref(),
+        &mut |layer| fragments.remove(&layer.id),
+    ))
 }
 
 /// Lay out vector overlays and labels once for a frozen export. Terrain groups
@@ -519,6 +552,13 @@ fn build_admitted_scene(
     legacy_tiles: bool,
 ) -> Result<DisplayList, RenderError> {
     vp.validate()?;
+    if options.turn.is_some() {
+        // Map frames build through `build_scene_with`; this path never
+        // turns, and says so rather than drawing a turned frame upright.
+        return Err(RenderError::Build(
+            "an admitted export scene cannot be turned in a map frame".into(),
+        ));
+    }
     let mut fragments = HashMap::new();
     let mut assets = export_assets::ExportAssets::default();
     for layer in drawn_layers(project, vp) {
@@ -650,11 +690,14 @@ pub(crate) fn drawn_layers<'a>(project: &'a Project, vp: &Viewport) -> Vec<&'a L
 /// Put a scene together from its layers' fragments: the layer tree as
 /// groups, each table-backed vector layer's from `fragment` (`None` draws
 /// it empty), then, when `label_pass` is set, the label pass over every
-/// layer's labels.
+/// layer's labels. With a `turn` (#895) the layer groups are drawn in one
+/// group under its transform and the labels are placed in its box
+/// ([`SceneTurn`]); without one the scene is exactly what it always was.
 pub(crate) fn assemble(
     project: &Project,
     vp: &Viewport,
     label_pass: bool,
+    turn: Option<&SceneTurn>,
     fragment: &mut dyn FnMut(&Layer) -> Option<Fragment>,
 ) -> DisplayList {
     let mut root = Group::named("map");
@@ -667,7 +710,21 @@ pub(crate) fn assemble(
         }
     }
     // The label pass: every layer's labels placed together, above them all.
-    if label_pass && let Some(g) = labels.finish(&root, vp, &mut warnings) {
+    let placed = if label_pass {
+        labels.finish(&root, vp, turn, &mut warnings)
+    } else {
+        None
+    };
+    if let Some(turn) = turn {
+        let layers = std::mem::take(&mut root.items);
+        root.push(Item::Group(Group {
+            name: Some(TURNED_MAP_GROUP.into()),
+            transform: turn.transform.map(|v| v as f32),
+            items: layers,
+            ..Group::default()
+        }));
+    }
+    if let Some(g) = placed {
         root.push(Item::Group(g));
     }
     DisplayList { root, warnings }
@@ -848,8 +905,38 @@ fn build_fragment_with(
     budget: usize,
     assets: &Assets,
     package_dir: Option<&std::path::Path>,
+    export: Option<(&Arc<ExportSceneAdmission>, &mut export_assets::ExportAssets)>,
+    tile_mode: TileMode<'_>,
+) -> Result<Fragment, RenderError> {
+    build_fragment_turned(
+        db,
+        project,
+        layer,
+        vp,
+        budget,
+        assets,
+        package_dir,
+        export,
+        tile_mode,
+        None,
+    )
+}
+
+/// [`build_fragment_with`] for a scene drawn turned (#895, [`SceneTurn`]):
+/// a feature override's offset turns by `offset_turn_deg` degrees, the
+/// view's rotation negated, so it keeps to the frame box's axes.
+#[allow(clippy::too_many_arguments)]
+fn build_fragment_turned(
+    db: &Database,
+    project: &Project,
+    layer: &Layer,
+    vp: &Viewport,
+    budget: usize,
+    assets: &Assets,
+    package_dir: Option<&std::path::Path>,
     mut export: Option<(&Arc<ExportSceneAdmission>, &mut export_assets::ExportAssets)>,
     tile_mode: TileMode<'_>,
+    offset_turn_deg: Option<f64>,
 ) -> Result<Fragment, RenderError> {
     vp.validate()?;
     if let LayerKind::Raster { source, .. } = &layer.kind
@@ -1126,7 +1213,7 @@ fn build_fragment_with(
             if over.is_some_and(|o| o.hidden) {
                 continue;
             }
-            let offset = feature_overrides::offset_of(over);
+            let offset = feature_overrides::offset_of(over, offset_turn_deg);
             let symbol = feature_overrides::recolour(template.resolve(&feature.values), over);
             if style.symbol_levels {
                 if levels.len() < symbol.layers.len() {
@@ -4375,7 +4462,7 @@ mod tests {
             ),
         ];
         let vp = Viewport::fit(Bbox::new(0.0, 0.0, 10.0, 10.0), 100, 100);
-        let dl = assemble(&project, &vp, true, &mut |_| None);
+        let dl = assemble(&project, &vp, true, None, &mut |_| None);
         assert_eq!(dl.warnings.len(), 2, "{:?}", dl.warnings);
         for (name, kind) in [("Roads file", "roads.geojson"), ("Relief", "terrain")] {
             let matching: Vec<_> = dl

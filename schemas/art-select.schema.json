@@ -131,7 +131,7 @@
           ]
         },
         {
-          "description": "Scale by `sx` across and `sy` down, in page axes; a negative factor\nreflects, zero is refused (the transform would be singular). With\n`keep_stroke_width` every stroke slot keeps its width and dash on\nthe page: a uniform scale divides each slot's width and dash\nlengths, a non-uniform one bakes the\nscale into the geometry of a node whose axes are along the page's\n(a rectangle's size, a path's nodes); a rotated or sheared node\nrefuses it. A map frame's box is resized instead (its transform\nstays a translation, ADR 0015), with or without `keep_stroke_width`,\nand a negative factor is refused for it.",
+          "description": "Scale by `sx` across and `sy` down, in page axes; a negative factor\nreflects, zero is refused (the transform would be singular). With\n`keep_stroke_width` every stroke slot keeps its width and dash on\nthe page: a uniform scale divides each slot's width and dash\nlengths, a non-uniform one bakes the\nscale into the geometry of a node whose axes are along the page's\n(a rectangle's size, a path's nodes); a rotated or sheared node\nrefuses it. A map frame's box is resized instead (its transform\nstays rigid, ADR 0015), with or without `keep_stroke_width`, and a\nnegative factor is refused for it; a turned frame (#895) resizes\nalong its own sides, so a scale that would shear it is refused.",
           "type": "object",
           "properties": {
             "sx": {

@@ -26,7 +26,7 @@
 //!
 //! Angles are degrees clockwise from page up (ADR 0015 §Rotation): grid
 //! north on the page is the frame node's rotation on the page plus its
-//! `view.rotation_deg` (both 0 until #895 turns frames), true north is grid
+//! `view.rotation_deg` (#895 turns frames both ways), true north is grid
 //! north − γ, and the arrow is drawn turned by the north its mode shows
 //! minus its own rotation on the page, so turning its box never changes
 //! where it points.

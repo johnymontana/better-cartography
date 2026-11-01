@@ -10,9 +10,11 @@
 //! extent fitted to the box (#850, `carto_core::art::frame::resolve`), and
 //! it is placed by ADR 0015's frame view equation. A frame never writes the
 //! project's map view, and after it is added never reads it: two frames on
-//! a page and the map window are independent. Turning a frame, by its
-//! view's rotation or by a transform that turns its box, is #895's and
-//! refused as `unavailable`, naming it.
+//! a page and the map window are independent. A frame turns (#895) by its
+//! view's rotation, which turns the map inside the box (kept as given, used
+//! modulo 360), or by a rigid transform that turns the box on the page
+//! (`art.node.set`, `art.transform`); its record reports the rotation as
+//! given and the extent of the turned box.
 //!
 //! A new frame without a box or a view (#847) takes defaults, once, at
 //! creation: the page's margin box, and the project's map view's centre at
@@ -55,9 +57,9 @@ where
 
 /// A new map frame: where its top-left corner goes on the page, its size,
 /// the map point at its centre and its scale, each with a default (#847,
-/// see the module documentation), and optionally its name, rotation (0
-/// only, until #895), clip, fill, stroke (its neatline) and position among
-/// the page's items.
+/// see the module documentation), and optionally its name, rotation
+/// (#895), clip, fill, stroke (its neatline) and position among the page's
+/// items.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FrameSpec {
@@ -80,7 +82,8 @@ pub struct FrameSpec {
     /// smallest round scale at which the map view's extent fits the box.
     #[serde(default)]
     pub scale_denominator: Option<f64>,
-    /// Degrees; only 0 until #895, which any other value names.
+    /// Degrees clockwise the map turns in the box (#895), kept as given
+    /// and used modulo 360; 0 when absent.
     #[serde(default)]
     pub rotation_deg: Option<f64>,
     /// Clip the map to the box; `true` when absent.
@@ -118,7 +121,8 @@ pub struct FramePatch {
     pub center: Option<[f64; 2]>,
     #[serde(default)]
     pub scale_denominator: Option<f64>,
-    /// Only 0 until #895.
+    /// Degrees clockwise the map turns in the box (#895), kept as given
+    /// and used modulo 360.
     #[serde(default)]
     pub rotation_deg: Option<f64>,
     #[serde(default)]
@@ -159,7 +163,8 @@ pub struct FrameRecord {
     /// The CRS the map is drawn in: the frame's own (#850), or the
     /// project's when it has none.
     pub crs: String,
-    /// `[min_x, min_y, max_x, max_y]` in `crs` of the map the box shows.
+    /// `[min_x, min_y, max_x, max_y]` in `crs` of the map the box shows:
+    /// the bounding box of the box's corners when its view is turned (#895).
     pub extent: [f64; 4],
     /// CRS units one point of the box spans (ADR 0015's `m`).
     pub units_per_point: f64,
@@ -173,6 +178,10 @@ pub struct FrameRecord {
     /// The extent the frame fits, under `fit_extent` (#850).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit_extent: Option<[f64; 4]>,
+    /// Degrees clockwise the map turns in the box (#895), as stored (390
+    /// stays 390; it draws as 30).
+    #[serde(default)]
+    pub rotation_deg: f64,
 }
 
 /// The smallest "round" scale denominator, 1, 2, 2.5 or 5 × 10ⁿ, that is
@@ -376,6 +385,7 @@ impl Session {
             center,
             scale_denominator,
             fit_extent: view.fit_extent,
+            rotation_deg: view.rotation_deg,
             crs,
             record,
         })
@@ -397,8 +407,8 @@ impl Session {
         }
     }
 
-    /// Change a frame's centre, scale, scale policy, CRS, rotation (0 only,
-    /// until #895) or clip as one undo step ([`FramePatch`]); `false`, and
+    /// Change a frame's centre, scale, scale policy, CRS, rotation (#895)
+    /// or clip as one undo step ([`FramePatch`]); `false`, and
     /// no step, when nothing changes. Refused for a locked node and for a
     /// node that is not a frame; a refused value (an unknown CRS, one the
     /// view cannot be reprojected into, a degenerate or non-finite extent,
@@ -665,47 +675,99 @@ mod tests {
         assert_eq!(s.art_get(&near_id).unwrap(), near);
     }
 
-    /// A turned frame, by its view or by its transform, is `unavailable`
-    /// naming #895 and changes nothing; out-of-range values are `range` at
-    /// their field; a rectangle is not a frame.
+    /// #895: a frame turns by its view (set or added, kept as given, one
+    /// undo step that restores 0 exactly, and kept through save and
+    /// reopen) or by a rigid transform of its box; its record reports the
+    /// rotation and the turned box's extent. A scaled box, a non-finite
+    /// angle and other out-of-range values are `range` at their field and
+    /// change nothing; a rectangle is not a frame.
     #[test]
-    fn rotation_is_unavailable_until_895_and_bad_values_change_nothing() {
+    fn a_frame_turns_by_its_view_or_its_box_and_undo_and_reopen_keep_it() {
         let (mut s, page) = session();
         let frame = s.add_frame(&page, adr_frame(25_000.0)).unwrap();
         let id = frame.node.id.to_string();
+        let flat = s.frame_get(&id).unwrap();
+        assert_eq!(flat.rotation_deg, 0.0);
         let before = content(&s);
-        let revision = s.revision();
         let turned = FramePatch {
-            rotation_deg: Some(30.0),
+            rotation_deg: Some(390.0),
             ..FramePatch::default()
         };
-        let p = refusal(s.set_frame(&id, turned));
+        assert!(s.set_frame(&id, turned.clone()).unwrap());
+        assert_eq!(s.undo_label(), Some("Edit “Map 1”"));
+        let got = s.frame_get(&id).unwrap();
+        assert_eq!(got.rotation_deg, 390.0, "kept as given");
         assert_eq!(
-            (p.path.as_str(), p.code.as_str()),
-            ("/rotation_deg", "unavailable")
+            (got.center, got.scale_denominator),
+            (flat.center, flat.scale_denominator)
         );
-        assert!(p.message.contains("#895"), "{}", p.message);
+        // The extent bounds the box turned 30°: wider and taller than the
+        // unturned one, about the same centre.
+        let side = |e: [f64; 4]| [e[2] - e[0], e[3] - e[1]];
+        let m = got.units_per_point;
         let (c, sn) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+        let [ew, eh] = side(got.extent);
+        assert!((ew / m - (288.0 * c + 216.0 * sn)).abs() < 1e-6, "{ew}");
+        assert!((eh / m - (288.0 * sn + 216.0 * c)).abs() < 1e-6, "{eh}");
+        assert!(!s.set_frame(&id, turned).unwrap(), "unchanged");
+        s.undo().unwrap();
+        assert_eq!(content(&s), before, "undo restores 0 exactly");
+        assert_eq!(s.frame_get(&id).unwrap(), flat);
+        s.redo().unwrap();
+        // Save and reopen keep 390 as given.
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("turned.bcarto");
+        s.save_package(&package).unwrap();
+        let reopened = Session::open_package(&package).unwrap();
+        assert_eq!(reopened.frame_get(&id).unwrap().rotation_deg, 390.0);
+
+        // The box turned on the page by a rigid transform.
+        let (c, sn) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+        assert!(
+            s.set_art(
+                &id,
+                ArtPatch {
+                    transform: Some([c, sn, -sn, c, 50.0, 50.0]),
+                    ..ArtPatch::default()
+                },
+            )
+            .unwrap()
+        );
+        // A frame added turned.
+        let added = s
+            .add_frame(
+                &page,
+                FrameSpec {
+                    rotation_deg: Some(30.0),
+                    ..adr_frame(25_000.0)
+                },
+            )
+            .unwrap();
+        let ArtKind::Frame { view, .. } = &added.node.kind else {
+            panic!()
+        };
+        assert_eq!(view.rotation_deg, 30.0);
+
+        let before = content(&s);
+        let revision = s.revision();
         let p = refusal(s.set_art(
             &id,
             ArtPatch {
-                transform: Some([c, sn, -sn, c, 50.0, 50.0]),
+                transform: Some([2.0 * c, 2.0 * sn, -2.0 * sn, 2.0 * c, 50.0, 50.0]),
                 ..ArtPatch::default()
+            },
+        ));
+        assert_eq!((p.path.as_str(), p.code.as_str()), ("/transform", "range"));
+        let p = refusal(s.set_frame(
+            &id,
+            FramePatch {
+                rotation_deg: Some(f64::INFINITY),
+                ..FramePatch::default()
             },
         ));
         assert_eq!(
             (p.path.as_str(), p.code.as_str()),
-            ("/transform", "unavailable")
-        );
-        assert!(p.message.contains("#895"), "{}", p.message);
-        let spec = FrameSpec {
-            rotation_deg: Some(30.0),
-            ..adr_frame(25_000.0)
-        };
-        let p = refusal(s.add_frame(&page, spec));
-        assert_eq!(
-            (p.path.as_str(), p.code.as_str()),
-            ("/rotation_deg", "unavailable")
+            ("/rotation_deg", "range")
         );
         for (spec, path) in [
             (

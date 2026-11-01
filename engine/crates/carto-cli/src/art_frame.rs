@@ -8,8 +8,10 @@
 //! `--at`, `--size`, `--center` and `--scale` may be omitted (#847): the
 //! frame then fills the page's margin box and shows the map view's centre
 //! at a round scale that fits the view's extent, read once
-//! (`Session::add_frame`). A frame's map is turned by #895, so there is no
-//! rotation option.
+//! (`Session::add_frame`). `--rotation <deg>` turns the map in the box
+//! (#895), degrees clockwise, kept as given (390 draws as 30); `art list`
+//! and `art get` print a turned frame's angle, and `art rotate` turns its
+//! box on the page.
 
 use anyhow::{Context, Result};
 use carto_core::art::FrameView;
@@ -39,6 +41,9 @@ pub(crate) struct AddFrame {
     /// scale at which the map view's extent fits the box.
     #[arg(long)]
     pub scale: Option<f64>,
+    /// Degrees clockwise the map turns in the box (#895); 0 when omitted.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rotation: Option<f64>,
     /// Draw the whole map scene instead of clipping it to the box.
     #[arg(long)]
     pub no_clip: bool,
@@ -70,6 +75,10 @@ pub(crate) struct SetFrame {
     /// A map frame's fixed scale, the N of 1 : N; ends a fit.
     #[arg(long, conflicts_with = "fit_extent")]
     pub scale: Option<f64>,
+    /// Degrees clockwise a map frame's map turns in its box (#895), kept
+    /// as given; 0 turns it back.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rotation: Option<f64>,
     /// Whether a map frame clips its map to its box: `true` or `false`.
     #[arg(long)]
     pub clip: Option<bool>,
@@ -127,7 +136,8 @@ fn num(v: f64, places: usize) -> String {
 
 /// `art list`'s geometry for a frame: `size <w>×<h> mm` then `centre
 /// <x>,<y> scale 1:<n>` for a fixed scale or `fit <x0>,<y0>–<x1>,<y1>` for
-/// a fit (#850), then `crs <crs>` when it has its own and `unclipped`.
+/// a fit (#850), then `turned <deg>°` when its view is turned (#895), `crs
+/// <crs>` when it has its own and `unclipped`.
 pub(crate) fn geometry(w: f64, h: f64, view: &FrameView, clip: bool) -> String {
     let mut g = format!("size {}×{} mm ", mm(w), mm(h));
     match view.fit_extent {
@@ -144,6 +154,9 @@ pub(crate) fn geometry(w: f64, h: f64, view: &FrameView, clip: bool) -> String {
                 num(view.scale_denominator, 3)
             ));
         }
+    }
+    if view.rotation_deg != 0.0 {
+        g.push_str(&format!(" turned {}°", num(view.rotation_deg, 3)));
     }
     if let Some(crs) = &view.crs {
         g.push_str(&format!(" crs {}", crs.to_auth_string()));
@@ -163,16 +176,20 @@ pub(crate) fn map_line(frame: &FrameRecord) -> String {
 
 /// `art get`'s third line for a frame (#850): its scale policy and the
 /// scale it resolves to, `scale fixed 1:<n>` or `scale fit 1:<n> centre
-/// <x>,<y>`.
+/// <x>,<y>`, then ` turned <deg>°` when its view is turned (#895).
 pub(crate) fn scale_line(frame: &FrameRecord) -> String {
     let scale = num(frame.scale_denominator, 3);
-    match frame.scale_policy {
+    let mut line = match frame.scale_policy {
         FrameScalePolicy::Fixed => format!("scale fixed 1:{scale}"),
         FrameScalePolicy::FitExtent => {
             let [x, y] = frame.center.map(|v| num(v, 3));
             format!("scale fit 1:{scale} centre {x},{y}")
         }
+    };
+    if frame.rotation_deg != 0.0 {
+        line.push_str(&format!(" turned {}°", num(frame.rotation_deg, 3)));
     }
+    line
 }
 
 /// Add the frame `add` describes on page `page` (an id).
@@ -185,7 +202,7 @@ pub(crate) fn add(s: &mut Session, page: &str, add: AddFrame) -> Result<ArtRecor
             size_pt: add.size,
             center: add.center,
             scale_denominator: add.scale,
-            rotation_deg: None,
+            rotation_deg: add.rotation,
             clip: Some(!add.no_clip),
             fill: add.fill,
             stroke: add.stroke,
@@ -208,7 +225,7 @@ pub(crate) fn set(s: &mut Session, art_id: &str, set: SetFrame) -> Result<bool> 
     let patch = FramePatch {
         center: set.center,
         scale_denominator: set.scale,
-        rotation_deg: None,
+        rotation_deg: set.rotation,
         clip: set.clip,
         crs,
         fit_extent: set.fit_extent.map(Some),
@@ -261,6 +278,14 @@ mod tests {
             "size 101.6×76.2 mm fit 1,2–3,4.5 crs EPSG:3035 unclipped"
         );
         assert!(geometry(10.0, 10.0, &view, false).ends_with(" unclipped"));
+        let turned = FrameView {
+            rotation_deg: 390.0,
+            ..view.clone()
+        };
+        assert_eq!(
+            geometry(288.0, 216.0, &turned, true),
+            "size 101.6×76.2 mm centre 652049.037,5207105.327 scale 1:25000 turned 390°"
+        );
         assert_eq!(num(-0.0001, 3), "0");
         assert_eq!(num(1200.0, 3), "1200");
     }

@@ -108,6 +108,28 @@ fn a_utm_frame_on_its_central_meridian_reads_one_km_at_forty_mm() {
     assert!((l.length_pt - 40.0 * PT_PER_MM).abs() < TOLERANCE_PT);
 }
 
+/// #895: a frame turned in its box is measured along the box's x axis at
+/// its corners and edges, not at the corners of its turned extent: the
+/// conformal UTM frame reads the same k, and the same bar, at 30° and 390°
+/// as unturned.
+#[test]
+fn a_turned_utm_frame_reads_the_same_bar() {
+    let (mut p, _, b) = utm(25_000.0);
+    let flat = laid(&p, &b);
+    for deg in [30.0, 390.0] {
+        let ArtKind::Frame { view, .. } = &mut p.pages[0].items[0].kind else {
+            unreachable!()
+        };
+        view.rotation_deg = deg;
+        let l = laid(&p, &b);
+        let k = l.measure.scale_factor.unwrap();
+        assert!((k - 0.9996).abs() < 1e-6, "{deg}°: k = {k}");
+        assert!(!l.measure.scale_varies, "{deg}°");
+        assert!((l.length_pt - flat.length_pt).abs() < 1e-6, "{deg}°");
+        assert_eq!(l.labels, flat.labels);
+    }
+}
+
 /// Imperial units take feet below a mile; a bar's length is a maximum.
 #[test]
 fn imperial_bars_read_feet_below_a_mile() {

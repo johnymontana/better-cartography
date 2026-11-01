@@ -36,8 +36,8 @@ pub use raster::{
     has_alpha, render_png, render_rgba, render_tiled, write_jpeg,
 };
 pub use scene::{
-    SceneOptions, VERTEX_BUDGET, ViewTransform, Viewport, build_scene, build_scene_with,
-    map_scale_denominator, query_rect,
+    SceneOptions, SceneTurn, TURNED_MAP_GROUP, VERTEX_BUDGET, ViewTransform, Viewport, build_scene,
+    build_scene_with, map_scale_denominator, query_rect,
 };
 pub use svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit, write_svg};
 pub use svg_symbol::{SvgSymbol, SvgSymbolError};

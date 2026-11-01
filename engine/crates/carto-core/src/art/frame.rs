@@ -4,12 +4,14 @@
 //!
 //! A frame's map is in the frame CRS: `view.crs` when the frame has one of
 //! its own (#850), the project CRS otherwise. It is placed in the box by ADR
-//! 0015's frame view equation: a frame-CRS point (X, Y) is at frame-local
-//! `[u, v] = [w/2, h/2] + [(X − Cx)/m, −(Y − Cy)/m]`, where `m` is
+//! 0015's frame view equation ([`to_local`], [`from_local`]): a frame-CRS
+//! point (X, Y) is at frame-local
+//! `[u, v] = [w/2, h/2] + Rθ · [(X − Cx)/m, −(Y − Cy)/m]`, where `m` is
 //! [`units_per_point`] (`S × 0.0254 / 72` CRS units per point, for a
-//! geographic CRS divided by `degrees_per_unit × 111 320`). The scene is
-//! built for that box at its physical size (`carto_render::page`), so its
-//! strokes, symbols and labels keep their point sizes at any output DPI.
+//! geographic CRS divided by `degrees_per_unit × 111 320`) and Rθ turns by
+//! the view's rotation θ, clockwise on the page. The scene is built at the
+//! box's physical size (`carto_render::page`), so its strokes, symbols and
+//! labels keep their point sizes at any output DPI.
 //!
 //! The centre C and scale S come from the frame's scale policy (#850,
 //! [`FrameView::scale_policy`], resolved by [`resolve`]): a fixed scale is
@@ -18,10 +20,14 @@
 //! the box's aspect wins and the extent widens on one axis, never cropped.
 //! A resize therefore refits a fitted frame and keeps a fixed frame's scale.
 //!
-//! Turning a frame is #895's: a non-zero `view.rotation_deg`, and a frame
-//! node whose transform turns, scales or reflects its box (ADR 0015 makes a
-//! frame's transform rigid; turning it is a rotation of the map), are
-//! refused as unavailable, naming #895.
+//! A frame turns two ways (#895, ADR 0015 §Rotation): `view.rotation_deg`
+//! turns the map inside the box, and the node's transform may turn the box
+//! on the page (it is rigid: a scale, reflection or shear is refused, since
+//! resizing changes `w` and `h`). The angle is stored as given and used
+//! modulo 360 ([`turn_deg`]), so 390 stays 390 and draws as 30. Under a
+//! turned view, [`extent`] is the bounding box of the turned box (the query
+//! window), and a fit keeps the whole extent inside the turned box, still
+//! widening it, never cropping. At θ = 0 every value is what it was before.
 //!
 //! A frame's [`FrameView::overrides`] (#859) hide layers or their labels in
 //! that frame only ([`super::frame_overrides`]); a frame without any is
@@ -33,14 +39,12 @@ use serde::{Deserialize, Serialize};
 
 use super::frame_grid::FrameGrid;
 use super::frame_overrides::FrameLayerOverride;
+use super::transform::rotation;
 use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT};
 use crate::display_list::Item;
 use crate::geo::{Bbox, Crs};
 use crate::project::LayerId;
 
-/// The issue that owns frame rotation, which every refusal of a turned
-/// frame names.
-pub const FRAME_ROTATION_ISSUE: &str = "#895";
 /// The smallest scale denominator of a frame: 1:1.
 pub const MIN_FRAME_SCALE: f64 = 1.0;
 /// The largest scale denominator of a frame: 1:10 000 000 000, far smaller
@@ -57,8 +61,8 @@ const METRES_PER_DEGREE: f64 = 111_320.0;
 
 /// What a frame shows: the frame-CRS point at the centre of its box, the
 /// nominal scale (ADR 0015: in CRS units, not true ground scale), the map's
-/// rotation inside the box, which must be 0 until #895, and optionally the
-/// frame's own CRS and an extent to fit (#850).
+/// rotation inside the box (#895), and optionally the frame's own CRS and
+/// an extent to fit (#850).
 ///
 /// While `fit_extent` is set the frame fits it ([`FrameScale::FitExtent`]):
 /// the box shows the extent's centre (which an edit through `ArtPatch` also
@@ -72,7 +76,8 @@ pub struct FrameView {
     pub center: [f64; 2],
     /// The N of 1 : N, [`MIN_FRAME_SCALE`] to [`MAX_FRAME_SCALE`].
     pub scale_denominator: f64,
-    /// Degrees clockwise; only 0 until #895.
+    /// Degrees clockwise on the page that the map turns in the box (#895):
+    /// kept as given, used modulo 360.
     #[serde(default)]
     pub rotation_deg: f64,
     /// The frame's own CRS (#850); the project CRS when absent.
@@ -138,9 +143,28 @@ pub fn units_per_point(scale_denominator: f64, degrees_per_unit: Option<f64>) ->
     }
 }
 
+/// The angle `view`'s map turns in its box, degrees clockwise in
+/// `[0, 360)`: its `rotation_deg` modulo 360 (ADR 0015 §Rotation), so 390
+/// gives exactly what 30 gives.
+pub fn turn_deg(view: &FrameView) -> f64 {
+    let turned = view.rotation_deg.rem_euclid(360.0);
+    // A tiny negative angle rounds up to a whole turn.
+    if turned >= 360.0 { 0.0 } else { turned }
+}
+
+/// The sides of the bounding box of a `w` × `h` box turned `deg` degrees:
+/// `(w |cos| + h |sin|, w |sin| + h |cos|)`, exactly `(w, h)` at 0.
+pub fn turned_sides(w: f64, h: f64, deg: f64) -> (f64, f64) {
+    let [cos, sin, ..] = rotation(deg);
+    let (c, s) = (cos.abs(), sin.abs());
+    (w * c + h * s, w * s + h * c)
+}
+
 /// The centre and `m` (frame-CRS units per point) a `w` × `h` point box
 /// shows `view` at: the view's own under a fixed scale; under a fit the
-/// extent's centre and `max(extent w / w, extent h / h)`.
+/// extent's centre and the smallest `m` at which the extent, turned by the
+/// view, lies inside the box: `max((ew |cos| + eh |sin|) / w, (ew |sin| +
+/// eh |cos|) / h)`, which is `max(ew / w, eh / h)` unturned.
 fn centre_and_m(
     view: &FrameView,
     w: f64,
@@ -149,7 +173,10 @@ fn centre_and_m(
 ) -> ([f64; 2], f64) {
     match view.scale_policy() {
         FrameScale::Fixed(s) => (view.center, units_per_point(s, degrees_per_unit)),
-        FrameScale::FitExtent(b) => (b.center(), (b.width() / w).max(b.height() / h)),
+        FrameScale::FitExtent(b) => {
+            let (ew, eh) = turned_sides(b.width(), b.height(), turn_deg(view));
+            (b.center(), (ew / w).max(eh / h))
+        }
     }
 }
 
@@ -168,13 +195,51 @@ pub fn resolve(view: &FrameView, w: f64, h: f64, degrees_per_unit: Option<f64>) 
 }
 
 /// `[min_x, min_y, max_x, max_y]` in the frame CRS of what a `w` × `h` point
-/// box shows of `view` (unrotated): `w × m` by `h × m` about the
-/// [resolved](resolve) centre. A fitted extent lies inside it, touching it
+/// box shows of `view`: the bounding box of the box's corners taken to the
+/// frame CRS ([`from_local`]), `w × m` by `h × m` about the
+/// [resolved](resolve) centre when the view is not turned. It is the query
+/// window of the frame's map. A fitted extent lies inside it, touching it
 /// on at least one axis.
 pub fn extent(view: &FrameView, w: f64, h: f64, degrees_per_unit: Option<f64>) -> [f64; 4] {
     let ([cx, cy], m) = centre_and_m(view, w, h, degrees_per_unit);
-    let (hw, hh) = (w / 2.0 * m, h / 2.0 * m);
+    let (sw, sh) = turned_sides(w, h, turn_deg(view));
+    let (hw, hh) = (sw / 2.0 * m, sh / 2.0 * m);
     [cx - hw, cy - hh, cx + hw, cy + hh]
+}
+
+/// ADR 0015's frame view equation: the frame-local point `[u, v]` (points
+/// from the box's top-left corner, y down) at which a `w` × `h` box showing
+/// `view` draws the frame-CRS point `xy`:
+/// `[w/2, h/2] + Rθ · [(X − Cx)/m, −(Y − Cy)/m]`, C and m
+/// [resolved](resolve), θ the view's [`turn_deg`].
+pub fn to_local(
+    view: &FrameView,
+    w: f64,
+    h: f64,
+    degrees_per_unit: Option<f64>,
+    xy: [f64; 2],
+) -> [f64; 2] {
+    let ([cx, cy], m) = centre_and_m(view, w, h, degrees_per_unit);
+    let [a, b, c, d, ..] = rotation(turn_deg(view));
+    let (dx, dy) = ((xy[0] - cx) / m, -(xy[1] - cy) / m);
+    [w / 2.0 + a * dx + c * dy, h / 2.0 + b * dx + d * dy]
+}
+
+/// The frame-CRS point a `w` × `h` box showing `view` draws at frame-local
+/// `uv`: the inverse of [`to_local`].
+pub fn from_local(
+    view: &FrameView,
+    w: f64,
+    h: f64,
+    degrees_per_unit: Option<f64>,
+    uv: [f64; 2],
+) -> [f64; 2] {
+    let ([cx, cy], m) = centre_and_m(view, w, h, degrees_per_unit);
+    let [a, b, c, d, ..] = rotation(turn_deg(view));
+    let (du, dv) = (uv[0] - w / 2.0, uv[1] - h / 2.0);
+    // Rθ is orthogonal: its inverse is its transpose.
+    let (dx, dy) = (a * du + b * dv, c * du + d * dv);
+    [cx + dx * m, cy - dy * m]
 }
 
 /// The frame-CRS units per point of what `view` shows in a `w` × `h` box:
@@ -188,24 +253,12 @@ pub fn resolved_units_per_point(
     centre_and_m(view, w, h, degrees_per_unit).1
 }
 
-/// The structured refusal of a turned frame, at `field`.
-fn rotation_unavailable(field: ArtField, what: &str) -> ArtError {
-    ArtError::unavailable(
-        field,
-        FRAME_ROTATION_ISSUE,
-        format!(
-            "{what}: rotating a map frame is not available yet ({FRAME_ROTATION_ISSUE}); \
-             it must be 0"
-        ),
-    )
-}
-
 /// The box `w` × `h` more than 0 and at most [`MAX_ART_EXTENT_PT`]; the
 /// view's centre finite and within ±[`MAX_FRAME_CENTER`]; its scale
 /// denominator [`MIN_FRAME_SCALE`] to [`MAX_FRAME_SCALE`]; a fit extent
 /// finite, within ±[`MAX_FRAME_CENTER`], with min < max on both axes and a
-/// finite `m` in the box; a CRS definition not empty; its rotation 0
-/// (anything else is unavailable until #895). This is structure only: the
+/// finite `m` in the box; a CRS definition not empty; its rotation finite
+/// (any angle, used modulo 360, #895). This is structure only: the
 /// CRS itself, and the scale a fit resolves to (which needs the CRS's unit),
 /// are checked by `carto_session`, which knows PROJ.
 pub(super) fn validate(w: f64, h: f64, view: &FrameView) -> Result<(), ArtError> {
@@ -284,12 +337,6 @@ pub(super) fn validate(w: f64, h: f64, view: &FrameView) -> Result<(), ArtError>
             ),
         ));
     }
-    if view.rotation_deg != 0.0 {
-        return Err(rotation_unavailable(
-            ArtField::RotationDeg,
-            &format!("the frame's view is turned {}°", view.rotation_deg),
-        ));
-    }
     super::frame_grid::validate(&view.grids).map_err(super::frame_grid::GridError::into_art_error)
 }
 
@@ -320,26 +367,24 @@ pub fn validate_resolved(
     ))
 }
 
-/// A frame's transform is a translation only: ADR 0015 makes it rigid (a
-/// resize changes `w` and `h`, never a scale), and a turned box is a
-/// rotated map, which is #895's.
+/// A frame's transform is rigid, a rotation and a translation (ADR 0015:
+/// a resize changes `w` and `h`, never a scale): `a = d`, `b = −c` and
+/// `a² + b² = 1`, each within 1e-9. Turning the box turns its map with it
+/// (#895); a scale, a reflection or a shear is refused.
 pub(super) fn validate_transform(t: &[f64; 6]) -> Result<(), ArtError> {
     let [a, b, c, d, _, _] = *t;
-    if [a, b, c, d] == [1.0, 0.0, 0.0, 1.0] {
+    let rigid =
+        (a - d).abs() <= 1e-9 && (b + c).abs() <= 1e-9 && (a * a + b * b - 1.0).abs() <= 1e-9;
+    if rigid {
         return Ok(());
     }
-    if b == 0.0 && c == 0.0 {
-        return Err(ArtError::new(
-            ArtField::Transform,
-            format!(
-                "a map frame's transform must not scale or reflect it (ADR 0015); resize the \
-                 frame instead (its a and d are {a} and {d}, not 1)"
-            ),
-        ));
-    }
-    Err(rotation_unavailable(
+    Err(ArtError::new(
         ArtField::Transform,
-        "the frame's box is turned on the page",
+        format!(
+            "a map frame's transform may move and turn it but must not scale, reflect or shear \
+             it (ADR 0015); resize the frame instead (its transform's linear part is {a}, {b}, \
+             {c}, {d})"
+        ),
     ))
 }
 
@@ -508,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn bad_frames_are_refused_with_their_field_and_rotation_names_895() {
+    fn bad_frames_are_refused_with_their_field_and_turned_frames_are_valid() {
         let refused = |node: ArtNode| node.validate().unwrap_err();
         for (node, field, words) in [
             (frame(0.0, 10.0, view(1e4)), ArtField::SizePt, "width"),
@@ -637,47 +682,189 @@ mod tests {
             assert!(error.message.contains(words), "{error}");
             assert_eq!(error.unavailable_until, None, "{error}");
         }
-        // Rotation, of the view or of the box, is #895's.
-        for turned in [
-            frame(
+        // #895: a turned frame, by its view (any finite angle, kept as
+        // given) or by a rigid rotation of its box, is valid.
+        for deg in [30.0, -30.0, 90.0, 360.0, 390.0, 1e6] {
+            let turned = frame(
                 10.0,
                 10.0,
                 FrameView {
-                    rotation_deg: 30.0,
+                    rotation_deg: deg,
                     ..view(1e4)
                 },
-            ),
-            frame(
-                10.0,
-                10.0,
-                FrameView {
-                    rotation_deg: 360.0,
-                    ..view(1e4)
-                },
-            ),
+            );
+            turned.validate().unwrap();
+        }
+        let mut boxed = frame(10.0, 10.0, view(1e4));
+        boxed.transform = crate::art::transform::rotation(30.0);
+        (boxed.transform[4], boxed.transform[5]) = (5.0, 5.0);
+        boxed.validate().unwrap();
+        // A scale, a reflection or a shear is not a rotation: refused at
+        // the transform, out of range, never unavailable.
+        for linear in [
+            [2.0, 0.0, 0.0, 1.0],
+            [-1.0, 0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.5, 1.0],
             {
-                let mut n = frame(10.0, 10.0, view(1e4));
-                let (c, s) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
-                n.transform = [c, s, -s, c, 5.0, 5.0];
-                n
+                let [a, b, c, d, ..] = crate::art::transform::rotation(30.0);
+                [a * 1.01, b * 1.01, c * 1.01, d * 1.01]
             },
         ] {
-            let error = refused(turned);
-            assert_eq!(error.unavailable_until, Some("#895"), "{error}");
-            assert!(error.message.contains("#895"), "{error}");
+            let mut bad = frame(10.0, 10.0, view(1e4));
+            bad.transform[..4].copy_from_slice(&linear);
+            let error = refused(bad);
+            assert_eq!(
+                (error.field, error.unavailable_until),
+                (ArtField::Transform, None),
+                "{error}"
+            );
+            assert!(error.message.contains("must not scale"), "{error}");
         }
-        // A scale or reflection is not a rotation: refused, not unavailable.
-        let mut scaled = frame(10.0, 10.0, view(1e4));
-        scaled.transform = [2.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-        let error = refused(scaled);
-        assert_eq!(
-            (error.field, error.unavailable_until),
-            (ArtField::Transform, None)
-        );
         let mut moved = frame(10.0, 10.0, view(1e4));
         moved.transform = [1.0, 0.0, 0.0, 1.0, 40.0, -3.0];
         moved.validate().unwrap();
         assert_eq!(moved.page_bounds(), [40.0, -3.0, 50.0, 7.0]);
+    }
+
+    /// ADR0015-E6: E2's anchor in a frame turned 30° is at frame-local
+    /// (249.852, 93.821); the inverse takes it back to the anchor, and an
+    /// unturned view gives E2's (228.582, 42.795).
+    #[test]
+    fn adr0015_e6_the_turned_frame_view_places_the_anchor() {
+        let anchor = [652_049.037 + 745.962, 5_207_105.327 + 575.073];
+        let turned = FrameView {
+            rotation_deg: 30.0,
+            ..view(25_000.0)
+        };
+        let [u, v] = to_local(&turned, 288.0, 216.0, None, anchor);
+        assert!(
+            (u - 249.852).abs() < 1e-3 && (v - 93.821).abs() < 1e-3,
+            "{u}, {v}"
+        );
+        let [x, y] = from_local(&turned, 288.0, 216.0, None, [u, v]);
+        assert!((x - anchor[0]).abs() < 1e-6 && (y - anchor[1]).abs() < 1e-6);
+        let [u, v] = to_local(&view(25_000.0), 288.0, 216.0, None, anchor);
+        assert!(
+            (u - 228.582).abs() < 1e-3 && (v - 42.795).abs() < 1e-3,
+            "{u}, {v}"
+        );
+        // 390° is 30°, exactly.
+        let again = FrameView {
+            rotation_deg: 390.0,
+            ..turned.clone()
+        };
+        assert_eq!(turn_deg(&again), 30.0);
+        assert_eq!(
+            to_local(&again, 288.0, 216.0, None, anchor),
+            to_local(&turned, 288.0, 216.0, None, anchor)
+        );
+        assert_eq!(
+            turn_deg(&FrameView {
+                rotation_deg: -30.0,
+                ..turned.clone()
+            }),
+            330.0
+        );
+        assert_eq!(
+            turn_deg(&FrameView {
+                rotation_deg: -1e-300,
+                ..turned
+            }),
+            0.0
+        );
+        // The box's centre is the view's centre whatever the angle.
+        for deg in [0.0, 30.0, 90.0, 217.5] {
+            let v = FrameView {
+                rotation_deg: deg,
+                ..view(25_000.0)
+            };
+            let c = from_local(&v, 288.0, 216.0, None, [144.0, 108.0]);
+            assert!((c[0] - 652_049.037).abs() < 1e-6 && (c[1] - 5_207_105.327).abs() < 1e-6);
+        }
+    }
+
+    /// #895: unturned, the extent is bit for bit what it was (`w/2 × m`
+    /// about the centre); turned, it is the bounding box of the box's four
+    /// corners in the frame CRS, the turned map's query window.
+    #[test]
+    fn a_turned_extent_bounds_the_turned_box_and_zero_is_unchanged() {
+        let ([cx, cy], m) = centre_and_m(&view(25_000.0), 288.4, 216.3, None);
+        let (hw, hh) = (288.4 / 2.0 * m, 216.3 / 2.0 * m);
+        assert_eq!(
+            extent(&view(25_000.0), 288.4, 216.3, None),
+            [cx - hw, cy - hh, cx + hw, cy + hh]
+        );
+        for deg in [30.0, 90.0, 390.0, -45.0] {
+            let v = FrameView {
+                rotation_deg: deg,
+                ..view(25_000.0)
+            };
+            let [x0, y0, x1, y1] = extent(&v, 288.0, 216.0, None);
+            let corners = [[0.0, 0.0], [288.0, 0.0], [288.0, 216.0], [0.0, 216.0]]
+                .map(|uv| from_local(&v, 288.0, 216.0, None, uv));
+            let lo = |i: usize| corners.iter().map(|p| p[i]).fold(f64::INFINITY, f64::min);
+            let hi = |i: usize| {
+                corners
+                    .iter()
+                    .map(|p| p[i])
+                    .fold(f64::NEG_INFINITY, f64::max)
+            };
+            for (got, want) in [(x0, lo(0)), (y0, lo(1)), (x1, hi(0)), (y1, hi(1))] {
+                assert!((got - want).abs() < 1e-6, "{deg}°: {got} vs {want}");
+            }
+        }
+        // A quarter turn swaps the sides exactly.
+        let quarter = FrameView {
+            rotation_deg: 90.0,
+            ..view(25_000.0)
+        };
+        let [x0, y0, x1, y1] = extent(&quarter, 288.0, 216.0, None);
+        assert!(((x1 - x0) / m - 216.0).abs() < 1e-9 && ((y1 - y0) / m - 288.0).abs() < 1e-9);
+    }
+
+    /// #895: a turned fit keeps #850's rule, widen, never crop: every
+    /// corner of the fitted extent lies inside the box, one of them on its
+    /// edge.
+    #[test]
+    fn a_turned_fit_keeps_the_whole_extent_in_the_box() {
+        let fit = [1000.0, 2000.0, 5000.0, 4000.0];
+        for deg in [0.0, 30.0, 90.0, 135.0] {
+            let v = FrameView {
+                fit_extent: Some(fit),
+                rotation_deg: deg,
+                ..view(25_000.0)
+            };
+            let (w, h) = (200.0, 150.0);
+            let local: Vec<[f64; 2]> = [
+                [fit[0], fit[1]],
+                [fit[2], fit[1]],
+                [fit[2], fit[3]],
+                [fit[0], fit[3]],
+            ]
+            .into_iter()
+            .map(|p| to_local(&v, w, h, None, p))
+            .collect();
+            let eps = 1e-9;
+            assert!(
+                local
+                    .iter()
+                    .all(|[u, v]| (-eps..=w + eps).contains(u) && (-eps..=h + eps).contains(v)),
+                "{deg}°: {local:?}"
+            );
+            let touches = local.iter().any(|[u, v]| {
+                u.abs() < 1e-6 || (u - w).abs() < 1e-6 || v.abs() < 1e-6 || (v - h).abs() < 1e-6
+            });
+            assert!(touches, "{deg}°: {local:?}");
+        }
+        // Unturned, the fit's m is the old max(ew / w, eh / h), bit for bit.
+        let v = FrameView {
+            fit_extent: Some(fit),
+            ..view(1.0)
+        };
+        assert_eq!(
+            resolved_units_per_point(&v, 200.0, 150.0, None),
+            (4000.0 / 200.0f64).max(2000.0 / 150.0)
+        );
     }
 
     #[test]

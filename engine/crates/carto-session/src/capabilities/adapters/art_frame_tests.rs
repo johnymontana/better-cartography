@@ -1,9 +1,9 @@
 //! Conformance for the `art.frame.*` adapters (#844, #850): each row's path
 //! through `invoke` does what the direct `Session` call does, as one undo
-//! step, reads every argument it declares, refuses a turned frame as
-//! `unavailable` naming #895 and bad values (an unknown CRS, a degenerate
-//! fit extent) at the argument that holds them without a change, and never
-//! moves the project's map view.
+//! step, reads every argument it declares, turns a frame (#895) as the
+//! direct call does, refuses bad values (an unknown CRS, a degenerate fit
+//! extent, a scaled box) at the argument that holds them without a change,
+//! and never moves the project's map view.
 use serde_json::{Value, json};
 
 use carto_core::art::PageSize;
@@ -270,7 +270,7 @@ fn art_frame_add_without_a_box_or_view_takes_the_defaults() {
 }
 
 #[test]
-fn art_frame_rows_refuse_rotation_and_bad_values_without_a_change() {
+fn art_frame_rows_turn_the_map_and_refuse_bad_values_without_a_change() {
     let (mut s, page, art) = session();
     let rect = s
         .add_rect(
@@ -305,26 +305,20 @@ fn art_frame_rows_refuse_rotation_and_bad_values_without_a_change() {
     let revision = s.revision();
     for (operation, args, path, code) in [
         (
-            "art.frame.add",
-            add(json!({"rotation_deg": 30})),
-            "/rotation_deg",
-            "unavailable",
-        ),
-        (
             "art.frame.set",
-            json!({"art_id": art, "rotation_deg": 30}),
+            json!({"art_id": art, "rotation_deg": "thirty"}),
             "/rotation_deg",
-            "unavailable",
-        ),
-        (
-            "art.node.set",
-            json!({"art_id": art, "transform": [c, sn, -sn, c, 50, 50]}),
-            "/transform",
-            "unavailable",
+            "type",
         ),
         (
             "art.node.set",
             json!({"art_id": art, "transform": [2, 0, 0, 1, 0, 0]}),
+            "/transform",
+            "range",
+        ),
+        (
+            "art.node.set",
+            json!({"art_id": art, "transform": [2.0 * c, 2.0 * sn, -2.0 * sn, 2.0 * c, 50, 50]}),
             "/transform",
             "range",
         ),
@@ -394,9 +388,7 @@ fn art_frame_rows_refuse_rotation_and_bad_values_without_a_change() {
             "{operation} {args}: {}",
             errors[0].message
         );
-        if code == "unavailable" {
-            assert!(errors[0].message.contains("#895"), "{}", errors[0].message);
-        }
+        assert_ne!(code, "unavailable", "a turned frame is available (#895)");
     }
     assert_eq!(state(&s), before, "nothing changed");
     assert_eq!(s.view_extent(), view);
@@ -414,6 +406,50 @@ fn art_frame_rows_refuse_rotation_and_bad_values_without_a_change() {
             scope: "art.frame.set".into(),
         }
     );
+    // #895: the rows turn the map in the box (kept as given) and the box on
+    // the page as the direct calls do, each one undo step, and
+    // art.frame.get reports the rotation; a frame is added turned.
+    s.set_art_locked(&art, false).unwrap();
+    assert_edit_matches(
+        &mut s,
+        "art.frame.set",
+        json!({"art_id": art, "rotation_deg": 390}),
+        |s| {
+            let art = s.art_list(None).unwrap()[0].node.id.to_string();
+            let patch = FramePatch {
+                rotation_deg: Some(390.0),
+                ..FramePatch::default()
+            };
+            assert!(s.set_frame(&art, patch).unwrap());
+        },
+        state,
+    );
+    let got = successful(invoke_approved(
+        &mut s,
+        InvokeRequest::new("art.frame.get", json!({"art_id": art})),
+    ));
+    assert_eq!(got["rotation_deg"], 390.0);
+    assert_eq!(got["node"]["kind"]["view"]["rotation_deg"], 390.0);
+    assert_edit_matches(
+        &mut s,
+        "art.node.set",
+        json!({"art_id": art, "transform": [c, sn, -sn, c, 50, 50]}),
+        |s| {
+            let art = s.art_list(None).unwrap()[0].node.id.to_string();
+            let (c, sn) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+            let patch = carto_core::command::ArtPatch {
+                transform: Some([c, sn, -sn, c, 50.0, 50.0]),
+                ..carto_core::command::ArtPatch::default()
+            };
+            assert!(s.set_art(&art, patch).unwrap());
+        },
+        state,
+    );
+    let added = successful(invoke_approved(
+        &mut s,
+        InvokeRequest::new("art.frame.add", add(json!({"rotation_deg": 30}))),
+    ));
+    assert_eq!(added["node"]["kind"]["view"]["rotation_deg"], 30.0);
 }
 
 /// #850: `art.frame.set` gives a frame its own CRS and a fit extent as the

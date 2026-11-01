@@ -5969,7 +5969,7 @@
       "additionalProperties": false
     },
     "FrameView": {
-      "description": "What a frame shows: the frame-CRS point at the centre of its box, the\nnominal scale (ADR 0015: in CRS units, not true ground scale), the map's\nrotation inside the box, which must be 0 until #895, and optionally the\nframe's own CRS and an extent to fit (#850).\n\nWhile `fit_extent` is set the frame fits it ([`FrameScale::FitExtent`]):\nthe box shows the extent's centre (which an edit through `ArtPatch` also\nstores in `center`) at the scale that fits it, and `scale_denominator`\nis kept for when the frame returns to a fixed scale. [`resolve`] gives\nthe centre and scale the frame shows either way.",
+      "description": "What a frame shows: the frame-CRS point at the centre of its box, the\nnominal scale (ADR 0015: in CRS units, not true ground scale), the map's\nrotation inside the box (#895), and optionally the frame's own CRS and\nan extent to fit (#850).\n\nWhile `fit_extent` is set the frame fits it ([`FrameScale::FitExtent`]):\nthe box shows the extent's centre (which an edit through `ArtPatch` also\nstores in `center`) at the scale that fits it, and `scale_denominator`\nis kept for when the frame returns to a fixed scale. [`resolve`] gives\nthe centre and scale the frame shows either way.",
       "type": "object",
       "properties": {
         "center": {
@@ -5988,7 +5988,7 @@
           "format": "double"
         },
         "rotation_deg": {
-          "description": "Degrees clockwise; only 0 until #895.",
+          "description": "Degrees clockwise on the page that the map turns in the box (#895):\nkept as given, used modulo 360.",
           "type": "number",
           "format": "double",
           "default": 0.0

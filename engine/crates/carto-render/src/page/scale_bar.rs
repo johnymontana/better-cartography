@@ -20,7 +20,9 @@
 //!   meridian has k = 0.9996, so its 1 km is 0.9996 km of grid.
 //!
 //! The same ratio is sampled at the midpoints of the frame extent's edges
-//! and at its corners. When those differ from the centre's by more than
+//! and at its corners (a turned frame's, #895: its box's, each measured
+//! along the box's x axis, which its view turns on the map). When those
+//! differ from the centre's by more than
 //! [`SCALE_VARIES_THRESHOLD`] (1 %), or one of them has no place in
 //! EPSG:4326 (a world map's corner off the globe), the scale varies over
 //! the frame: the bar is still the centre's, and its note says "scale
@@ -174,25 +176,46 @@ pub fn measure_frame(project: &Project, node: &ArtNode) -> Option<Result<FrameMe
     let degrees = carto_data::geographic_degrees_per_unit(&crs);
     let (center, _) = frame::resolve(view, *w, *h, degrees);
     let m = frame::resolved_units_per_point(view, *w, *h, degrees);
-    let [x0, y0, x1, y1] = frame::extent(view, *w, *h, degrees);
-    let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-    // The centre first, then the edges' midpoints and the corners.
-    let samples = [
-        center,
-        [x0, ym],
-        [x1, ym],
-        [xm, y0],
-        [xm, y1],
-        [x0, y0],
-        [x1, y0],
-        [x0, y1],
-        [x1, y1],
-    ];
-    let half = m / 2.0;
-    let points: Vec<[f64; 2]> = samples
+    let points: Vec<[f64; 2]> = if frame::turn_deg(view) != 0.0 {
+        // A turned view (#895): the box's centre, edges' midpoints and
+        // corners, each half a point either way along the box's x axis.
+        let (hw, hh) = (*w / 2.0, *h / 2.0);
+        let local = |u: f64, v: f64| frame::from_local(view, *w, *h, degrees, [u, v]);
+        [
+            [hw, hh],
+            [0.0, hh],
+            [*w, hh],
+            [hw, 0.0],
+            [hw, *h],
+            [0.0, 0.0],
+            [*w, 0.0],
+            [0.0, *h],
+            [*w, *h],
+        ]
         .iter()
-        .flat_map(|&[x, y]| [[x - half, y], [x + half, y]])
-        .collect();
+        .flat_map(|&[u, v]| [local(u - 0.5, v), local(u + 0.5, v)])
+        .collect()
+    } else {
+        let [x0, y0, x1, y1] = frame::extent(view, *w, *h, degrees);
+        let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        // The centre first, then the edges' midpoints and the corners.
+        let samples = [
+            center,
+            [x0, ym],
+            [x1, ym],
+            [xm, y0],
+            [xm, y1],
+            [x0, y0],
+            [x1, y0],
+            [x0, y1],
+            [x1, y1],
+        ];
+        let half = m / 2.0;
+        samples
+            .iter()
+            .flat_map(|&[x, y]| [[x - half, y], [x + half, y]])
+            .collect()
+    };
     let mapped = carto_data::transform_points(&points, &crs, "EPSG:4326");
     // A projection's inverse may give a place for a point off its map (an
     // Equal Earth x past the world's edge wraps its longitude): a point is

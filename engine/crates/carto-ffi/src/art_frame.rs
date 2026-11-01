@@ -15,8 +15,8 @@ impl Engine {
     /// Put a map frame from a `FrameSpec` JSON object on a page, as one
     /// undo step; its `ArtRecord` as JSON. `{}` takes the defaults (#847):
     /// the page's margin box, the map view's centre and a round scale that
-    /// fits the view. The map view is unchanged; a non-zero rotation is
-    /// refused, naming #895.
+    /// fits the view. The map view is unchanged; `rotation_deg` turns the
+    /// map in the box (#895).
     pub fn art_add_frame(&self, page_id: String, spec_json: String) -> Result<String, EngineError> {
         let spec: FrameSpec = serde_json::from_str(&spec_json).map_err(failed)?;
         let record = self.with(|s| s.add_frame(&page_id, spec))?;
@@ -26,7 +26,8 @@ impl Engine {
     /// One map frame's `FrameRecord` as JSON: its record, frame CRS (its
     /// own or the project's), the extent its map shows, the CRS units per
     /// point, its scale policy (`fixed` or `fit_extent`) with the resolved
-    /// `center` and `scale_denominator`, and the `fit_extent` (#850).
+    /// `center` and `scale_denominator`, the `fit_extent` (#850) and the
+    /// `rotation_deg` as stored (#895).
     pub fn art_frame_get(&self, art_id: String) -> Result<String, EngineError> {
         let frame = self.with(|s| s.frame_get(&art_id))?;
         serde_json::to_string(&frame).map_err(failed)
@@ -84,12 +85,18 @@ mod tests {
         assert_ne!(engine.art_get(art.clone()).unwrap(), before);
         engine.undo().unwrap();
         assert_eq!(engine.art_get(art.clone()).unwrap(), before);
-        // Rotation, bad values and malformed JSON are errors, not panics or
-        // changes.
-        let turned = engine
-            .art_frame_set(art.clone(), json!({"rotation_deg": 30}).to_string())
-            .unwrap_err();
-        assert!(turned.to_string().contains("#895"), "{turned}");
+        // #895: a turn is one undo step, read back as stored.
+        assert!(
+            engine
+                .art_frame_set(art.clone(), json!({"rotation_deg": 390}).to_string())
+                .unwrap()
+        );
+        let turned: Value =
+            serde_json::from_str(&engine.art_frame_get(art.clone()).unwrap()).unwrap();
+        assert_eq!(turned["rotation_deg"], 390.0);
+        engine.undo().unwrap();
+        assert_eq!(engine.art_get(art.clone()).unwrap(), before);
+        // Bad values and malformed JSON are errors, not panics or changes.
         assert!(engine.art_frame_set(art.clone(), "{".into()).is_err());
         assert!(
             engine

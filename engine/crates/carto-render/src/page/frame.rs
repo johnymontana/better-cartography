@@ -33,17 +33,33 @@
 //! the neatline, over the map. The scene's warnings join the page's, named
 //! after the frame. The project's map view (`project.view`) is never read:
 //! each frame shows only what its own view says.
+//!
+//! A turned frame (#895) is drawn by the same scene builder through a
+//! [`SceneTurn`]. Its view's rotation θ (modulo 360) builds the scene
+//! upright for a whole-point viewport centred on the view that covers the
+//! turned box at the same `m` ([`frame_viewport`]); the layers go in one
+//! group under [`frame_turn`], `T(w/2, h/2) · Rθ · T(−vw/2, −vh/2)`, which
+//! is ADR 0015's frame view equation, and the map's clip cuts it back to
+//! the box. Rasters and terrain turn as pixels with it, so a hillshade's
+//! light stays relative to grid north and is never recomputed. The labels
+//! are placed in the box, upright (`labels`), and when the box itself is
+//! turned on the page (its transform, or a group's), each straight text
+//! turns back by that rotation so it is upright on the page. An unturned
+//! frame, θ = 0 in a box that is not turned, gets no turn and is drawn
+//! exactly as before.
 
 use std::borrow::Cow;
 
 use carto_core::art::frame_overrides::apply_overrides;
-use carto_core::art::{ArtNode, FrameView, frame};
+use carto_core::art::transform::{Affine, compose, rotation, translation};
+use carto_core::art::{ArtNode, FrameView, IDENTITY, frame};
 use carto_core::display_list::{Group, Item, Path};
 use carto_core::geo::Bbox;
 use carto_core::{LayerId, Project};
 use carto_data::Database;
 
 use super::PageCompileError;
+use crate::scene::SceneTurn;
 use crate::{SceneOptions, Viewport, build_scene_with};
 
 /// A frame's box drawn as the frame says: what [`frame_group`] needs of
@@ -54,6 +70,17 @@ pub(super) struct FrameNode<'a> {
     pub h: f64,
     pub view: &'a FrameView,
     pub clip: bool,
+    /// The box's rotation on the page, degrees clockwise: its transform's
+    /// after its groups' (#895), 0 for a box that is not turned.
+    pub page_deg: f64,
+}
+
+/// The rotation on the page, degrees clockwise, of a box placed by `world`
+/// (its transform after its groups'): `atan2(b, a)`, 0 within 1e-9° (the
+/// residue of composing unturned transforms).
+pub fn page_rotation_deg(world: &Affine) -> f64 {
+    let deg = world[1].atan2(world[0]).to_degrees();
+    if deg.abs() < 1e-9 { 0.0 } else { deg }
 }
 
 /// The viewport, in points, a frame's scene is built for: `ceil(w)` ×
@@ -62,9 +89,26 @@ pub(super) struct FrameNode<'a> {
 /// the box is the viewport's `(0, 0)–(w, h)`. The centre and `m` are the
 /// view's [resolved](frame::resolve) ones: its own under a fixed scale, the
 /// fit's under a fit extent.
+///
+/// A view turned θ (#895, modulo 360) gets a viewport centred on the view
+/// that covers the turned box: its sides are those of the turned box's
+/// bounding box (`w |cos θ| + h |sin θ|` by `w |sin θ| + h |cos θ|`),
+/// rounded up to whole points, at the same `m`; [`frame_turn`] places it.
 pub fn frame_viewport(view: &FrameView, w: f64, h: f64, degrees_per_unit: Option<f64>) -> Viewport {
     let m = frame::resolved_units_per_point(view, w, h, degrees_per_unit);
     let whole = |v: f64| (v - 1e-6).ceil().max(1.0);
+    let turn = frame::turn_deg(view);
+    if turn != 0.0 {
+        let (sw, sh) = frame::turned_sides(w, h, turn);
+        let (vw, vh) = (whole(sw), whole(sh));
+        let ([cx, cy], _) = frame::resolve(view, w, h, degrees_per_unit);
+        let (hw, hh) = (vw / 2.0 * m, vh / 2.0 * m);
+        return Viewport {
+            extent: Bbox::new(cx - hw, cy - hh, cx + hw, cy + hh),
+            width_px: vw as u32,
+            height_px: vh as u32,
+        };
+    }
     let (vw, vh) = (whole(w), whole(h));
     let [x0, _, _, y1] = frame::extent(view, w, h, degrees_per_unit);
     Viewport {
@@ -72,6 +116,22 @@ pub fn frame_viewport(view: &FrameView, w: f64, h: f64, degrees_per_unit: Option
         width_px: vw as u32,
         height_px: vh as u32,
     }
+}
+
+/// The transform from the points of `vp`, the [`frame_viewport`] of a `w`
+/// × `h` box showing `view`, to the box's: `T(w/2, h/2) · Rθ · T(−vw/2,
+/// −vh/2)` for a view turned θ (#895), so a frame-CRS point lands where
+/// ADR 0015's frame view equation puts it; the identity unturned.
+pub fn frame_turn(view: &FrameView, w: f64, h: f64, vp: &Viewport) -> Affine {
+    let turn = frame::turn_deg(view);
+    if turn == 0.0 {
+        return IDENTITY;
+    }
+    let (vw, vh) = (f64::from(vp.width_px), f64::from(vp.height_px));
+    compose(
+        &compose(&translation(w / 2.0, h / 2.0), &rotation(turn)),
+        &translation(-vw / 2.0, -vh / 2.0),
+    )
 }
 
 /// `project` as the frame draws it: with the frame's CRS as its map CRS
@@ -124,6 +184,7 @@ pub(super) fn frame_group(
         h,
         view,
         clip,
+        page_deg,
     } = *f;
     let mut items = frame::background_items(w, h, &node.appearance);
     match db {
@@ -141,13 +202,22 @@ pub(super) fn frame_group(
             let project = carto_core::feature_override::for_frame(project, node.id);
             let degrees = carto_data::geographic_degrees_per_unit(&project.crs.to_auth_string());
             let vp = frame_viewport(view, w, h, degrees);
-            let dl = build_scene_with(db, &project, &vp, scene.clone()).map_err(|e| {
-                PageCompileError::Map {
+            let view_deg = frame::turn_deg(view);
+            let mut scene = scene.clone();
+            if view_deg != 0.0 || page_deg != 0.0 {
+                scene.turn = Some(SceneTurn {
+                    transform: frame_turn(view, w, h, &vp),
+                    box_pt: [w, h],
+                    view_deg,
+                    page_deg,
+                });
+            }
+            let dl =
+                build_scene_with(db, &project, &vp, scene).map_err(|e| PageCompileError::Map {
                     id: node.id,
                     name: node.name.clone(),
                     message: e.to_string(),
-                }
-            })?;
+                })?;
             warnings.extend(
                 dl.warnings
                     .into_iter()
@@ -280,6 +350,77 @@ mod tests {
             "the project is untouched"
         );
         assert_eq!(missing, [gone]);
+    }
+
+    /// ADR0015-E6 (#895): a view turned 30° gets a viewport centred on the
+    /// view that covers the turned 288 × 216 pt box at the same scale, and
+    /// through [`frame_turn`] E2's anchor lands at E6's frame-local
+    /// (249.852, 93.821); 390° gives exactly what 30° gives, and an
+    /// unturned view keeps its viewport and gets no turn.
+    #[test]
+    fn adr0015_e6_a_turned_viewport_covers_the_box_and_places_the_anchor() {
+        use carto_core::art::apply_transform;
+        use carto_core::art::transform::invert;
+        let anchor = (652_049.037 + 745.962, 5_207_105.327 + 575.073);
+        let turned = FrameView {
+            rotation_deg: 30.0,
+            ..view(25_000.0)
+        };
+        let vp = frame_viewport(&turned, 288.0, 216.0, None);
+        // 288 cos 30° + 216 sin 30° = 357.415, 288 sin 30° + 216 cos 30° =
+        // 331.061, rounded up.
+        assert_eq!((vp.width_px, vp.height_px), (358, 332));
+        assert!((vp.scale_denominator(None) - 25_000.0).abs() < 1e-6);
+        let c = vp.extent.center();
+        assert!((c[0] - 652_049.037).abs() < 1e-6 && (c[1] - 5_207_105.327).abs() < 1e-6);
+        let t = frame_turn(&turned, 288.0, 216.0, &vp);
+        let [px, py] = vp.to_px(anchor.0, anchor.1);
+        let [u, v] = apply_transform(&t, [f64::from(px), f64::from(py)]);
+        assert!(
+            (u - 249.852).abs() < 1e-3 && (v - 93.821).abs() < 1e-3,
+            "{u}, {v}"
+        );
+        // Every corner of the box is inside the viewport.
+        let back = invert(&t).unwrap();
+        for corner in [[0.0, 0.0], [288.0, 0.0], [288.0, 216.0], [0.0, 216.0]] {
+            let [x, y] = apply_transform(&back, corner);
+            assert!(
+                (0.0..=358.0).contains(&x) && (0.0..=332.0).contains(&y),
+                "{corner:?}"
+            );
+        }
+        let again = FrameView {
+            rotation_deg: 390.0,
+            ..turned
+        };
+        assert_eq!(frame_viewport(&again, 288.0, 216.0, None), vp);
+        assert_eq!(frame_turn(&again, 288.0, 216.0, &vp), t);
+        let flat = frame_viewport(&view(25_000.0), 288.0, 216.0, None);
+        assert_eq!((flat.width_px, flat.height_px), (288, 216));
+        assert_eq!(frame_turn(&view(25_000.0), 288.0, 216.0, &flat), IDENTITY);
+        // A quarter turn swaps the sides exactly.
+        let quarter = FrameView {
+            rotation_deg: 90.0,
+            ..view(25_000.0)
+        };
+        let vp = frame_viewport(&quarter, 288.0, 216.0, None);
+        assert_eq!((vp.width_px, vp.height_px), (216, 288));
+        assert_eq!(
+            frame_turn(&quarter, 288.0, 216.0, &vp),
+            [0.0, 1.0, -1.0, 0.0, 288.0, 0.0]
+        );
+    }
+
+    /// A box's rotation on the page is its world transform's, and the
+    /// residue of composing unturned transforms is none.
+    #[test]
+    fn the_page_rotation_of_a_box_snaps_its_residue_to_zero() {
+        let mut turned = rotation(30.0);
+        turned[4] = 50.0;
+        assert!((page_rotation_deg(&turned) - 30.0).abs() < 1e-12);
+        assert_eq!(page_rotation_deg(&IDENTITY), 0.0);
+        assert_eq!(page_rotation_deg(&[1.0, 1e-17, -1e-17, 1.0, 3.0, 4.0]), 0.0);
+        assert!((page_rotation_deg(&rotation(-90.0)) + 90.0).abs() < 1e-12);
     }
 
     #[test]

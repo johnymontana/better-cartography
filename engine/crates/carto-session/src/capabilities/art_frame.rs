@@ -3,8 +3,9 @@
 //! change its view, CRS and scale policy (#850). Positions and sizes are
 //! page points, y down; centres and extents are frame-CRS units (the
 //! project CRS until a frame has its own). A frame never changes the
-//! project's map view. Rotation is #895's: any non-zero rotation, of the
-//! view or of the frame's box, is refused as `unavailable`, naming it.
+//! project's map view. A frame turns (#895) by its view's rotation, which
+//! turns the map in the box (labels stay upright), or by a rigid transform
+//! of its box (`art.node.set`, `art.transform`).
 
 use super::prelude::*;
 
@@ -28,7 +29,7 @@ const ROTATION: Parameter = opt(
     "rotation_deg",
     ValueType::Number,
     Unit::Degrees,
-    "The map's rotation in the frame; only 0 until #895, and any other value is refused as unavailable.",
+    "Degrees clockwise the map turns in the frame's box (#895): point and area labels stay upright, line labels follow the turned lines, and a linked north arrow turns with it. Kept as given and used modulo 360 (390 draws as 30); 0 when a new frame omits it. A non-finite value is refused.",
 );
 
 const CLIP: Parameter = opt(
@@ -40,7 +41,7 @@ const CLIP: Parameter = opt(
 
 const TESTS: &[&str] = &[
     "art_frame_adapters_match_session_and_one_history_step",
-    "art_frame_rows_refuse_rotation_and_bad_values_without_a_change",
+    "art_frame_rows_turn_the_map_and_refuse_bad_values_without_a_change",
     "art_frame_set_takes_a_crs_and_fit_extent_and_null_clears_them",
     "art_frame_add_without_a_box_or_view_takes_the_defaults",
     "a_frame_without_a_view_takes_the_map_view_once_in_a_projected_crs",
@@ -54,7 +55,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Put a map frame on a page: a box that shows the project's layers in the project CRS (art.frame.set gives it a CRS of its own or a fit-to-extent scale) at its own centre and fixed scale, clipped to the box, its fill under the map and its stroke (the neatline) over it. Labels and strokes keep their point sizes at any export DPI. Without a box it fills the page's margin box; without a centre or scale it shows the map view's centre at a round scale that fits the view's extent (#847). The project's map view is unchanged. A non-zero rotation is unavailable until #895.",
+        summary: "Put a map frame on a page: a box that shows the project's layers in the project CRS (art.frame.set gives it a CRS of its own or a fit-to-extent scale) at its own centre and fixed scale, clipped to the box, its fill under the map and its stroke (the neatline) over it. Labels and strokes keep their point sizes at any export DPI. Without a box it fills the page's margin box; without a centre or scale it shows the map view's centre at a round scale that fits the view's extent (#847). The project's map view is unchanged. rotation_deg turns the map in the box (#895).",
         arguments: &[
             arg(
                 "page_id",
@@ -146,7 +147,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Inspect,
-        summary: "One map frame: its record (box, view, rotation, clip, transform, appearance, page and index, page bounds), the CRS its map is drawn in (its own, or the project's), its scale policy (fixed or fit_extent) with the centre and scale it resolves to and the extent it fits, the extent of the map it shows and the CRS units one point of its box spans.",
+        summary: "One map frame: its record (box, view, rotation, clip, transform, appearance, page and index, page bounds), the CRS its map is drawn in (its own, or the project's), its scale policy (fixed or fit_extent) with the centre and scale it resolves to and the extent it fits, the extent of the map it shows (the bounding box of the box turned by its view's rotation, #895), its rotation as stored, and the CRS units one point of its box spans.",
         arguments: &[arg(
             "art_id",
             ValueType::String,
@@ -175,7 +176,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Change a map frame's centre, scale, CRS, scale policy, rotation (0 only, until #895) or clip as one undo step; its size, position, fill and neatline are art.node.set's. fit_extent fits an extent in the box (its aspect wins: the extent widens, never crops, and a resize refits it) and is not given with center or scale_denominator; scale_denominator returns to a fixed scale. A new CRS without a centre or fit extent keeps the same place in view, reprojected. An unknown CRS, a degenerate or non-finite extent, or a fit outside 1:1 to 1:1e10 is refused with nothing changed. The project's map view and other frames are unchanged. Unchanged when nothing changes; refused while the node is locked and for a node that is not a frame.",
+        summary: "Change a map frame's centre, scale, CRS, scale policy, rotation (#895: the map turns in the box, labels stay upright) or clip as one undo step; its size, position, fill and neatline are art.node.set's. fit_extent fits an extent in the box (its aspect wins: the extent widens, never crops, and a resize refits it) and is not given with center or scale_denominator; scale_denominator returns to a fixed scale. A new CRS without a centre or fit extent keeps the same place in view, reprojected. An unknown CRS, a degenerate or non-finite extent, or a fit outside 1:1 to 1:1e10 is refused with nothing changed. The project's map view and other frames are unchanged. Unchanged when nothing changes; refused while the node is locked and for a node that is not a frame.",
         arguments: &[
             arg(
                 "art_id",

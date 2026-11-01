@@ -8,6 +8,7 @@
 //! that hold a group named `"map"` (`page::frame`: the frame's fill, its
 //! map, its neatline), at the top or in a group of artwork (#855); a frame
 //! without a map (no map data open) has no layers. In a frame's map, each group with an id is a drawn layer
+//! (a turned frame's, #895, are in its [`TURNED_MAP_GROUP`](crate::TURNED_MAP_GROUP))
 //! (`scene::assemble_layer`: id the layer id, name the layer name), a group
 //! layer's children nested in it; the `"labels"` group holds a group per
 //! labelled layer, id `"<layer id>-labels"`, whose text carries the
@@ -133,7 +134,16 @@ impl Plan {
         // Layer id → the OCGs a label of it is wrapped in.
         let mut chains = HashMap::new();
         let mut layers = Vec::new();
-        for item in &map.items {
+        // A turned frame's layers are in one group under its turn (#895).
+        let drawn = map.items.iter().flat_map(|item| match item {
+            Item::Group(g)
+                if g.id.is_none() && g.name.as_deref() == Some(crate::TURNED_MAP_GROUP) =>
+            {
+                g.items.iter()
+            }
+            item => std::slice::from_ref(item).iter(),
+        });
+        for item in drawn {
             if let Item::Group(g) = item
                 && g.id.is_some()
             {

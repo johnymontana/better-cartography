@@ -560,7 +560,10 @@ fn positions_export(
             Some(Placement::Polygon { follow_shape }) => Ok(vec![polygon_candidates_bounded(
                 extent,
                 &parts,
-                PolygonOptions { follow_shape },
+                PolygonOptions {
+                    follow_shape,
+                    ..Default::default()
+                },
                 admit,
             )?]),
             None => Ok(vec![polygon_candidates_bounded(
@@ -701,7 +704,7 @@ mod tests {
             Some(Placement::point()),
         ] {
             request.placement = placement;
-            let ordinary = positions(&request, extent, 0., &view);
+            let ordinary = positions(&request, extent, 0., &view, 0.);
             let a = admission(2 << 20);
             let bounded = positions_export(&request, extent, 0., &view, &mut |bytes| {
                 a.charge(bytes, "test").map_err(|e| e.to_string())
@@ -732,7 +735,7 @@ mod tests {
         let view = [0., 0., 100., 100.];
         let extent = [-5., -3., 5., 3.];
         let a = admission(2 << 20);
-        let ordinary = positions(&request, extent, 0., &view);
+        let ordinary = positions(&request, extent, 0., &view, 0.);
         assert!(!ordinary.is_empty());
         let bounded = positions_export(&request, extent, 0., &view, &mut |bytes| {
             a.charge(bytes, "test").map_err(|e| e.to_string())
@@ -765,7 +768,7 @@ mod tests {
                 pass
             };
             let mut normal_warnings = Vec::new();
-            let ordinary = make(None).finish(&root, &vp, &mut normal_warnings);
+            let ordinary = make(None).finish(&root, &vp, None, &mut normal_warnings);
             assert!(ordinary.is_some());
             let a = admission(2 << 20);
             let mut warnings = Vec::new();

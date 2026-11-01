@@ -990,10 +990,12 @@ fn frame_state(s: &Session, id: &str) -> ([f64; 2], f64, [f64; 6]) {
 /// like any node, and a scale resizes its box with its transform kept
 /// exactly a translation (ADR 0015), with or without a stroke and
 /// `keep_stroke_width`, uniform or not; its map keeps its own scale. A
-/// turn, a reflection and a set transform that scales are refused without
-/// a change: a rotation is `unavailable` until #895, the others `range`.
+/// reflection and a set transform that scales are refused without a
+/// change, as `range`. #895: a turn is one undo step, the turned box is
+/// hit inside and not in the corners of its bounding box, and it resizes
+/// along its own sides.
 #[test]
-fn a_map_frame_is_hit_moved_and_resized_but_not_turned_or_scaled() {
+fn a_map_frame_is_hit_moved_resized_and_turned_but_not_scaled() {
     let mut s = Session::new("Frame");
     let page = a4(&mut s);
     let id = frame(
@@ -1013,7 +1015,6 @@ fn a_map_frame_is_hit_moved_and_resized_but_not_turned_or_scaled() {
         [(id.clone(), HitPart::Stroke)]
     );
     let original = page_of(&s);
-    let revision = s.revision();
     let request = |id: &str, op| TransformRequest {
         art_ids: vec![id.to_string()],
         origin_pt: matches!(
@@ -1023,6 +1024,63 @@ fn a_map_frame_is_hit_moved_and_resized_but_not_turned_or_scaled() {
         .then_some([100.0, 100.0]),
         op,
     };
+    // #895: turned 30° about its top-left corner, one undo step.
+    let turned = s
+        .art_transform(request(&id, TransformOp::Rotate { angle_deg: 30.0 }))
+        .unwrap();
+    assert_eq!(s.undo_label(), Some("Rotate artwork"));
+    let [a, b, ..] = turned[0].node.transform;
+    assert!((b.atan2(a).to_degrees() - 30.0).abs() < 1e-9);
+    // Its centre, (100, 100) + R30 · (100, 50), is hit; the top-right
+    // corner region of its bounding box, outside the turned box, is not.
+    let (c, sn) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+    let centre = [100.0 + 100.0 * c - 50.0 * sn, 100.0 + 100.0 * sn + 50.0 * c];
+    assert_eq!(
+        hit_ids(&s, &page, centre, 0.0),
+        [(id.clone(), HitPart::Fill)]
+    );
+    // Its bounding box: from the left corner (100 − 100 sin 30°) to the
+    // right one (100 + 200 cos 30°), the top-left corner on top.
+    let [x0, y0, x1, _] = turned[0].bounds_pt;
+    assert!(
+        (x0 - (100.0 - 100.0 * sn)).abs() < 1e-9
+            && (y0 - 100.0).abs() < 1e-9
+            && (x1 - (100.0 + 200.0 * c)).abs() < 1e-9,
+        "{:?}",
+        turned[0].bounds_pt
+    );
+    assert!(hit_ids(&s, &page, [x1 - 2.0, y0 + 2.0], 0.0).is_empty());
+    assert!(hit_ids(&s, &page, [x0 + 2.0, y0 + 2.0], 0.0).is_empty());
+    // A uniform scale resizes the turned box and keeps its turn; a
+    // non-uniform one would shear it and is refused.
+    s.art_transform(request(
+        &id,
+        TransformOp::Scale {
+            sx: 0.5,
+            sy: 0.5,
+            keep_stroke_width: false,
+        },
+    ))
+    .unwrap();
+    let (size, scale, transform) = frame_state(&s, &id);
+    assert_eq!((size, scale), ([100.0, 50.0], 25_000.0));
+    assert_eq!(transform[..4], turned[0].node.transform[..4]);
+    s.undo().unwrap();
+    let Err(SessionError::Validation(problems)) = s.art_transform(request(
+        &id,
+        TransformOp::Scale {
+            sx: 2.0,
+            sy: 1.0,
+            keep_stroke_width: false,
+        },
+    )) else {
+        panic!("refused")
+    };
+    assert_eq!(problems[0].code, "range", "{problems:?}");
+    assert!(problems[0].message.contains("own sides"), "{problems:?}");
+    s.undo().unwrap();
+    assert_eq!(page_of(&s), original, "undo restores the unturned frame");
+    let revision = s.revision();
     let refused = |s: &mut Session, op, code: &str| {
         let Err(SessionError::Validation(problems)) = s.art_transform(request(&id, op)) else {
             panic!("refused")
@@ -1032,12 +1090,6 @@ fn a_map_frame_is_hit_moved_and_resized_but_not_turned_or_scaled() {
         assert_eq!(s.revision(), revision);
         problems[0].message.clone()
     };
-    let message = refused(
-        &mut s,
-        TransformOp::Rotate { angle_deg: 30.0 },
-        "unavailable",
-    );
-    assert!(message.contains("#895"), "{message}");
     refused(
         &mut s,
         TransformOp::Set {

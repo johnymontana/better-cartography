@@ -139,7 +139,8 @@ pub struct ArtPatch {
     /// A map frame's scale denominator, the N of 1 : N (#844).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale_denominator: Option<f64>,
-    /// A map frame's view rotation in degrees; only 0 until #895.
+    /// A map frame's view rotation, degrees clockwise (#895): kept as
+    /// given, used modulo 360.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotation_deg: Option<f64>,
     /// Whether a map frame clips its map to its box (#844).
@@ -1754,8 +1755,9 @@ mod tests {
 
     /// #844: a frame's view, size and clip edit in one step and undo
     /// exactly; a frame field on a rectangle and a rectangle's corner on a
-    /// frame are refused with their field; a turned view names #895 and
-    /// changes nothing.
+    /// frame are refused with their field; a turned view (#895) is one step
+    /// that keeps its angle as given and undoes to 0 exactly, and a
+    /// non-finite one changes nothing.
     #[test]
     fn frame_patches_apply_revert_and_refuse_other_kinds_fields() {
         use crate::art::FrameView;
@@ -1831,12 +1833,26 @@ mod tests {
                 &mut p,
                 id,
                 ArtPatch {
-                    rotation_deg: Some(30.0),
+                    rotation_deg: Some(f64::NAN),
                     ..ArtPatch::default()
                 }
             )
-            .contains("#895")
+            .contains("finite")
         );
+        let turned = round_trip(
+            &mut p,
+            Box::new(SetArt::new(
+                id,
+                ArtPatch {
+                    rotation_deg: Some(390.0),
+                    ..ArtPatch::default()
+                },
+            )),
+        );
+        let ArtKind::Frame { view, .. } = &turned.art(id).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(view.rotation_deg, 390.0, "kept as given");
         let field = ArtPatch {
             scale_denominator: Some(0.0),
             ..ArtPatch::default()

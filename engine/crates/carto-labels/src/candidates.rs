@@ -184,6 +184,11 @@ pub struct LineOptions {
     /// Turn labels on stretches running right to left so they read left to
     /// right.
     pub upright: bool,
+    /// The rotation on the page, degrees clockwise (y down), of the space
+    /// the line is given in: a map frame's box turned on the page (#895).
+    /// `upright` then decides right to left as the text is read on the
+    /// page, not along the space's own x axis. 0 for none.
+    pub up_deg: f32,
     /// The sharpest bend allowed under a label, in radians: at each vertex,
     /// between the stretches half a text height long either side of it.
     pub max_angle: f32,
@@ -194,6 +199,7 @@ impl Default for LineOptions {
         LineOptions {
             repeat: None,
             upright: true,
+            up_deg: 0.0,
             max_angle: std::f32::consts::FRAC_PI_4,
         }
     }
@@ -361,7 +367,8 @@ fn along(
         }
         turning += bend;
     }
-    let reversed = options.upright && piece.last()?[0] < piece.first()?[0];
+    let reversed =
+        options.upright && reads_backwards(&piece.first()?, &piece.last()?, options.up_deg);
     if reversed {
         path.reverse();
     }
@@ -373,6 +380,17 @@ fn along(
         path: Some(path),
         leader: None,
     })
+}
+
+/// Whether text from `a` to `b` runs right to left on a page the space of
+/// `a` and `b` is turned `up_deg` degrees clockwise on (y down): the page's
+/// x of `b - a` is `dx cos θ − dy sin θ`. Unturned, it compares x alone.
+fn reads_backwards(a: &[f32; 2], b: &[f32; 2], up_deg: f32) -> bool {
+    if up_deg.rem_euclid(360.0) == 0.0 || !up_deg.is_finite() {
+        return b[0] < a[0];
+    }
+    let (s, c) = up_deg.to_radians().sin_cos();
+    (b[0] - a[0]) * c - (b[1] - a[1]) * s < 0.0
 }
 
 /// Boxes covering a band `h` wide centred on `line`: one per `h / 2` along
@@ -456,6 +474,11 @@ pub struct PolygonOptions {
     /// interior chord through its pole of inaccessibility (see
     /// [`polygon_candidates`]).
     pub follow_shape: bool,
+    /// The rotation on the page, degrees clockwise (y down), of the space
+    /// the polygon is given in (#895, as [`LineOptions::up_deg`]): text
+    /// along the shape reads left to right on the page, and the chord is
+    /// sought within 60° of the page's horizontal. 0 for none.
+    pub up_deg: f32,
 }
 
 /// Shifts of the text's centre from the pole, in text widths and heights.
@@ -559,6 +582,7 @@ fn polygon_candidates_at(
         if let Some(line) = centreline(pole, rings, h, &axis) {
             let options = LineOptions {
                 upright: true,
+                up_deg: options.up_deg,
                 ..LineOptions::default()
             };
             // The whole text inside, not only its baseline: a position
@@ -576,7 +600,7 @@ fn polygon_candidates_at(
                     }),
             );
         }
-        if let Some(mut p) = along_chord(pole, rings, extent, w, h) {
+        if let Some(mut p) = along_chord(pole, rings, extent, w, h, options.up_deg) {
             p.cost = next_tier(&out);
             out.push(p);
         }
@@ -856,7 +880,11 @@ fn along_chord(
     extent: Box2,
     w: f32,
     h: f32,
+    up_deg: f32,
 ) -> Option<Position> {
+    // Angles are the page's: in a space turned `up_deg` on it, the chord
+    // `d` degrees from the page's horizontal is `d − up_deg` in the space.
+    let up = if up_deg.is_finite() { up_deg } else { 0.0 };
     let mut best: Option<([f32; 2], f32, f32)> = None;
     // 0°, then ±5°, ±10°, … so that the most horizontal of equal chords wins.
     let degrees = std::iter::once(0).chain(
@@ -865,7 +893,7 @@ fn along_chord(
             .flat_map(|d| [-d, d]),
     );
     for d in degrees {
-        let (s, c) = (d as f32).to_radians().sin_cos();
+        let (s, c) = (d as f32 - up).to_radians().sin_cos();
         let u = [c, s];
         let Some((a, b)) = geom::chord_through(pole, u, rings) else {
             continue;
@@ -1145,6 +1173,44 @@ mod tests {
     }
 
     #[test]
+    fn upright_reads_left_to_right_on_the_page_of_a_turned_space() {
+        // #895: in a space turned 180° on the page a rightward line runs
+        // right to left there, so its label is flipped; a leftward one is
+        // kept as drawn. Either way the text runs leftwards in the space,
+        // rightwards on the page. Turned 90°, a line running down the space runs right to
+        // left on the page; 390° decides as 30° does.
+        let first_to_last = |line: &[[f32; 2]], up_deg: f32| {
+            let groups = line_candidates(
+                EXTENT,
+                line,
+                LineOptions {
+                    up_deg,
+                    ..Default::default()
+                },
+            );
+            let path = groups[0][0].path.clone().unwrap();
+            [
+                path[path.len() - 1][0] - path[0][0],
+                path[path.len() - 1][1] - path[0][1],
+            ]
+        };
+        let rightwards = straight(0.0, 400.0, 50.0);
+        let leftwards = straight(400.0, 0.0, 50.0);
+        assert!(first_to_last(&rightwards, 180.0)[0] < 0.0);
+        assert!(first_to_last(&leftwards, 180.0)[0] < 0.0);
+        assert!(first_to_last(&rightwards, 150.0)[0] < 0.0);
+        assert!(first_to_last(&rightwards, 0.0)[0] > 0.0);
+        assert!(first_to_last(&rightwards, 360.0)[0] > 0.0);
+        let down = vec![[50.0, 0.0], [50.0, 400.0]];
+        assert!(
+            first_to_last(&down, 90.0)[1] < 0.0,
+            "read upwards in the space"
+        );
+        assert!(first_to_last(&down, -90.0)[1] > 0.0);
+        assert_eq!(first_to_last(&down, 390.0), first_to_last(&down, 30.0));
+    }
+
+    #[test]
     fn sharp_bends_are_avoided() {
         // A right angle at x = 100, then a leg too short for the text: only
         // positions clear of the corner remain, on the long leg.
@@ -1217,7 +1283,10 @@ mod tests {
         assert!(polygon_candidates(EXTENT, &[], PolygonOptions::default()).is_empty());
     }
 
-    const FOLLOW: PolygonOptions = PolygonOptions { follow_shape: true };
+    const FOLLOW: PolygonOptions = PolygonOptions {
+        follow_shape: true,
+        up_deg: 0.0,
+    };
 
     /// The direction of `path` from its first point to its last, in degrees.
     fn heading(path: &[[f32; 2]]) -> f32 {
@@ -1255,6 +1324,31 @@ mod tests {
             ps.len() > chord + 1,
             "straight positions remain as fallbacks"
         );
+    }
+
+    #[test]
+    fn follow_shape_reads_left_to_right_on_the_page_of_a_turned_space() {
+        // #895: the strip of `follow_shape_runs_along_a_straight_strip` in a
+        // space turned 180° on the page: the curve and the chord both run
+        // right to left in the space, so they read left to right on the
+        // page.
+        let lean = vec![vec![vec![
+            [0.0, 200.0],
+            [200.0, 0.0],
+            [230.0, 0.0],
+            [30.0, 200.0],
+        ]]];
+        let turned = PolygonOptions {
+            up_deg: 180.0,
+            ..FOLLOW
+        };
+        let ps = polygon_candidates(EXTENT, &lean, turned);
+        let paths: Vec<_> = ps.iter().filter_map(|p| p.path.as_ref()).collect();
+        assert!(paths.iter().any(|path| path.len() == 2), "the chord");
+        for path in paths {
+            assert!(path[0][0] > path[path.len() - 1][0], "{path:?}");
+            assert!((heading(path) - 135.0).abs() < 1.0, "{}", heading(path));
+        }
     }
 
     /// An annulus sector arching over (200, 300) between radii `inner` and

@@ -65,8 +65,9 @@ extension LayoutWorkspaceModel {
     }
 
     /// Move or resize the frame's box (`art.node.set`'s `transform` and
-    /// `size_pt`; a frame's transform is a translation only), as one undo
-    /// step named `actionName`; `true` when accepted, changed or not.
+    /// `size_pt`; a frame's transform is rigid, a move that keeps its turn,
+    /// #895), as one undo step named `actionName`; `true` when accepted,
+    /// changed or not.
     @discardableResult
     func setFrameBox(_ artID: String, _ patch: LayoutFrameBoxPatch, actionName: String) -> Bool {
         guard let json = patch.jsonText else { return true }
@@ -124,8 +125,8 @@ struct LayoutFrameRecord: Decodable, Equatable, Sendable {
     let id: String
     let name: String
     let locked: Bool
-    /// `[a, b, c, d, e, f]`; a frame's is a translation: `e`, `f` are its
-    /// top-left corner on the page.
+    /// `[a, b, c, d, e, f]`; a frame's is rigid, a translation and a turn
+    /// of its box (#895): `e`, `f` are its top-left corner on the page.
     let transform: [Double]
     let width: Double
     let height: Double
@@ -147,6 +148,8 @@ struct LayoutFrameRecord: Decodable, Equatable, Sendable {
 
     var x: Double { transform.count == 6 ? transform[4] : 0 }
     var y: Double { transform.count == 6 ? transform[5] : 0 }
+    /// `[a, b, c, d]`: the box's turn on the page (#895), kept when it moves.
+    var linear: [Double]? { transform.count == 6 ? Array(transform[0..<4]) : nil }
 
     private enum CodingKeys: String, CodingKey {
         case node, crs, extent, center, scaleDenominator = "scale_denominator", scalePolicy = "scale_policy"
@@ -271,20 +274,31 @@ struct LayoutFramePatch: Equatable, Sendable {
 }
 
 /// A change to a frame's box through `art.node.set` (`ArtPatch`): its
-/// top-left corner as a translation (`transform` `[1, 0, 0, 1, x, y]`) or
-/// its `size_pt`. Never a scale: a frame's transform is rigid (ADR 0015).
+/// top-left corner (`transform` `[a, b, c, d, x, y]`, keeping the box's
+/// turn `[a, b, c, d]`, #895; unturned without one) or its `size_pt`.
+/// Never a scale: a frame's transform is rigid (ADR 0015).
 struct LayoutFrameBoxPatch: Equatable, Sendable {
     var origin: [Double]?
     var size: [Double]?
+    /// The `[a, b, c, d]` of the frame's transform an `origin` keeps: its
+    /// turn on the page. `nil` (or not four values) is unturned.
+    var linear: [Double]? = nil
 
-    static func x(_ x: Double, of f: LayoutFrameRecord) -> LayoutFrameBoxPatch { .init(origin: [x, f.y]) }
-    static func y(_ y: Double, of f: LayoutFrameRecord) -> LayoutFrameBoxPatch { .init(origin: [f.x, y]) }
+    static func x(_ x: Double, of f: LayoutFrameRecord) -> LayoutFrameBoxPatch {
+        .init(origin: [x, f.y], linear: f.linear)
+    }
+    static func y(_ y: Double, of f: LayoutFrameRecord) -> LayoutFrameBoxPatch {
+        .init(origin: [f.x, y], linear: f.linear)
+    }
     static func width(_ w: Double, of f: LayoutFrameRecord) -> LayoutFrameBoxPatch { .init(size: [w, f.height]) }
     static func height(_ h: Double, of f: LayoutFrameRecord) -> LayoutFrameBoxPatch { .init(size: [f.width, h]) }
 
     var jsonText: String? {
         var object: [String: Any] = [:]
-        if let origin, origin.count == 2 { object["transform"] = [1, 0, 0, 1, origin[0], origin[1]] }
+        if let origin, origin.count == 2 {
+            let turn = linear.flatMap { $0.count == 4 ? $0 : nil } ?? [1, 0, 0, 1]
+            object["transform"] = turn + [origin[0], origin[1]]
+        }
         if let size, size.count == 2 { object["size_pt"] = size }
         guard !object.isEmpty,
               let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return nil }

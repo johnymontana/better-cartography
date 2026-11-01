@@ -284,6 +284,7 @@ fn compile_kind(
                 h: *h,
                 view,
                 clip: *clip,
+                page_deg: frame::page_rotation_deg(&compose(parent, &node.transform)),
             };
             Some(frame::frame_group(
                 &f,
