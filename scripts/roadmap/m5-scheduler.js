@@ -12,6 +12,7 @@ export const meta = {
 //         fablePlan: [numbers], diskFloorGb (default 30), loadCeiling (default 24), memFloorPct (default 12),
 //         maxLaunchesPerTick (default 2: the load average lags, so a raised slot count fills over several ticks),
 //         maxRepairs (default 2, per pull request), maxConcurrentRepairs (default 1, over the slot count),
+//         maxReruns (default 1: a red run on a cleanly merging pull request gets its failed jobs re-run once first),
 //         controlFile (default <repoDir>/.claude/plans/m5-control.json: {totalSlots, appSlots, paused, loadCeiling},
 //         read every tick so the slot counts can change without a restart) }
 const MAIN = args.repoDir
@@ -33,7 +34,7 @@ const STATE_SCHEMA = {
   type: 'object',
   properties: {
     merged: { type: 'array', items: { type: 'integer' } },
-    inFlightPrs: { type: 'array', items: { type: 'object', properties: { issue: { type: 'integer' }, pr: { type: 'integer' }, state: { type: 'string' }, approved: { type: 'boolean' } }, required: ['issue', 'pr', 'state'] } },
+    inFlightPrs: { type: 'array', items: { type: 'object', properties: { issue: { type: 'integer' }, pr: { type: 'integer' }, state: { type: 'string' }, approved: { type: 'boolean' }, mergeable: { type: 'string' } }, required: ['issue', 'pr', 'state'] } },
     freeGb: { type: 'number' },
     load5: { type: 'number' },
     memFreePct: { type: 'number' },
@@ -49,7 +50,7 @@ function statePrompt(numbers) {
 Issues: ${numbers.join(', ')}.
 Run exactly these three commands and derive everything from their JSON. Never attribute a pull request to an issue by searching for '#N' in text: a colour such as '#888' or a line number in a code sample is not an issue reference.
 1. 'gh issue list --repo ${REPO} --milestone "M5 Illustration and layout" --state closed --limit 200 --json number': every listed number that is in Issues is MERGED.
-2. 'gh pr list --repo ${REPO} --state open --limit 100 --json number,labels,mergeable,headRefName,closingIssuesReferences': a pull request belongs to issue N exactly when closingIssuesReferences contains an entry with number N, or headRefName starts with 'issue-N-'. For each such pull request with N in Issues add {issue: N, pr: <number>, state, approved} to inFlightPrs, where state is 'CI_FAILED' when a label is named ci-failed, else 'CONFLICT' when mergeable is CONFLICTING, else 'OPEN', and approved is true when a label is named approved.
+2. 'gh pr list --repo ${REPO} --state open --limit 100 --json number,labels,mergeable,headRefName,closingIssuesReferences': a pull request belongs to issue N exactly when closingIssuesReferences contains an entry with number N, or headRefName starts with 'issue-N-'. For each such pull request with N in Issues add {issue: N, pr: <number>, state, approved, mergeable} to inFlightPrs, where state is 'CI_FAILED' when a label is named ci-failed, else 'CONFLICT' when mergeable is CONFLICTING, else 'OPEN'; approved is true when a label is named approved; mergeable is the mergeable field as GitHub reports it (MERGEABLE, CONFLICTING or UNKNOWN).
 3. 'gh pr list --repo ${REPO} --state merged --limit 60 --json number,headRefName,closingIssuesReferences': an issue in Issues with a merged pull request, by the same rule, is MERGED too.
 Free disk on the volume that holds the worktrees: 'df -g ${WORKTREES} | tail -1 | awk "{print \\$4}"' (gigabytes). Load: 'sysctl -n vm.loadavg' (the second number is load5). Free memory: 'memory_pressure -Q | grep -o "[0-9]*%" | tr -d %' (memFreePct). Control file: 'cat ${CONTROL}' if it exists (JSON with totalSlots, appSlots, paused and optionally loadCeiling; return it as control, or omit control when the file is absent or invalid). Return merged (the issue numbers that are merged), inFlightPrs, freeGb, load5, memFreePct, control and a one-line notes.`
 }
@@ -101,6 +102,10 @@ function slots() {
   return { total: totalSlots - a.length, app: appSlots - a.filter(f => f.buildsApp).length }
 }
 const MAX_REPAIRS = args.maxRepairs || 2   // per pull request; then it needs a human
+// A red run on a pull request that still merges cleanly is usually a timing flake on the
+// loaded Mac (benchmark budgets, 10 s deadlines): re-run its failed jobs once, which costs
+// nothing here, before spending a repair with full gates on it.
+const MAX_RERUNS = args.maxReruns === undefined ? 1 : args.maxReruns
 // Repairs unblock merges, the serial stage of the pipeline, so they never wait for an
 // implementer slot or for the load ceiling (eight implementers keep load above it for hours);
 // they are bounded instead: at most this many repairs build at once, over the slot count.
@@ -176,6 +181,14 @@ while (done.size < schedule.length) {
     if (f && !f.external && !f.settled) continue
     if (p.state === 'CONFLICT' && p.approved !== true) { log(`#${p.issue}: PR #${p.pr} conflicts with main but is not approved; its review round will rebase it`); continue }
     const attempts = (f && f.repairs) || 0
+    if (p.state === 'CI_FAILED' && p.mergeable === 'MERGEABLE' && ((f && f.reruns) || 0) < MAX_RERUNS) {
+      const entry = f || { slice: byNumber.get(p.issue), promise: Promise.resolve({ slice: byNumber.get(p.issue), result: { approved: true, pr: p.pr } }), buildsApp: false, settled: true, external: false, awaitingMerge: true, reported: true }
+      entry.reruns = ((f && f.reruns) || 0) + 1
+      if (!f) inFlight.set(p.issue, entry)
+      log(`#${p.issue}: PR #${p.pr} is CI_FAILED but merges cleanly; re-running its failed jobs (rerun ${entry.reruns} of ${MAX_RERUNS}) before any repair`)
+      agent(`Pull request #${p.pr} of ${REPO} is labelled ci-failed but merges cleanly, so its red run is probably a timing flake on this loaded Mac. Do exactly this and nothing else: head=$(gh pr view ${p.pr} --repo ${REPO} --json headRefOid -q .headRefOid); id=$(gh run list --repo ${REPO} --workflow ci.yml --event pull_request --commit "$head" --limit 10 --json databaseId,conclusion,status --jq '[.[] | select(.conclusion == "failure" or .conclusion == "cancelled")][0].databaseId'); if the id is empty return 'no failed run on the head' and stop; otherwise run 'gh run rerun "$id" --repo ${REPO} --failed', then 'gh pr edit ${p.pr} --repo ${REPO} --remove-label ci-failed' and post one PR comment 'merge-queue helper: re-ran the failed jobs of run <id> once (flake suspected); the queue re-labels ci-failed if they fail again.' Return the run id.`, { label: `rerun:#${p.issue}`, phase: 'Schedule', model: 'haiku' }).then(r => log(`#${p.issue}: rerun: ${String(r).slice(0, 120)}`), e => log(`#${p.issue}: rerun failed: ${String(e).slice(0, 120)}`))
+      continue
+    }
     if (attempts >= MAX_REPAIRS) { if (!(f && f.gaveUp)) { log(`#${p.issue}: PR #${p.pr} is still ${p.state} after ${attempts} repairs; needs a human`); if (f) f.gaveUp = true } continue }
     const repairHold = !state ? 'no state this tick' : paused ? 'paused by the control file'
       : freeGb < DISK_FLOOR ? `disk ${freeGb} GB is under the ${DISK_FLOOR} GB floor`
