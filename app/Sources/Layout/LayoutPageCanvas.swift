@@ -81,6 +81,10 @@ struct LayoutPageCanvas: View {
                         LayoutPenOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
                             .map(model.penDrawing) ?? LayoutPenDrawing())
                             .allowsHitTesting(false)
+                        // The anchor tool's nodes and handles (#861).
+                        LayoutNodeOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
+                            .map(model.nodeDrawing) ?? LayoutNodeDrawing())
+                            .allowsHitTesting(false)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .accessibilityElement()
@@ -117,6 +121,10 @@ struct LayoutPageCanvas: View {
                             .buttonStyle(.bordered)
                         }
                         .padding(16)
+                    }
+                    // The anchor tool's path bar (#861, board 07).
+                    .overlay(alignment: .top) {
+                        if model.tool == .anchor { LayoutPathBar(model: model).padding(.top, 16) }
                     }
                 }
             } else if let message = model.pageListError {
