@@ -72,6 +72,9 @@ criterion ={ version = "0.5", default-features = false, features = ["cargo_bench
 resvg = { version = "0.48", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 objc2 = "0.6"
 objc2-metal = "0.3"
+# The legend's SVG groups in `tests/page_legend.rs` (#856); already in the
+# lock.
+roxmltree = "0.20"
 tempfile = { workspace = true }
 
 [[bench]]
