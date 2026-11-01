@@ -43,6 +43,8 @@ mod art_appearance;
 mod art_boolean;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+// Drop shadows and blurs of page artwork (#885).
+mod art_effect;
 mod art_frame;
 // Groups of page artwork (#855).
 mod art_frame_override;
@@ -597,6 +599,7 @@ pub fn manifest() -> &'static [Capability] {
             page_attribution::ROWS,
             art_image::ROWS,
             page_furniture::ROWS,
+            art_effect::ROWS,
             page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
             art_svg::ROWS,

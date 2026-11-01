@@ -21,6 +21,10 @@ mod art_boolean_tests;
 mod art_clip;
 #[cfg(test)]
 mod art_clip_tests;
+// Drop shadows and blurs of page artwork (#885).
+mod art_effect;
+#[cfg(test)]
+mod art_effect_tests;
 mod art_frame;
 mod art_frame_override;
 #[cfg(test)]
@@ -154,5 +158,6 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page_attribution::HANDLERS,
     art_image::HANDLERS,
     page_furniture::HANDLERS,
+    art_effect::HANDLERS,
     art_svg::HANDLERS,
 ];

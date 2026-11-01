@@ -269,7 +269,8 @@ impl Session {
         let mut slots = before.slots().to_vec();
         let index = spec.index.map_or(slots.len(), |i| i.min(slots.len()));
         slots.insert(index, slot.clone());
-        self.commit_appearance(id, before, Appearance::from_slots(slots), Some(index))?;
+        let after = before.clone().with_slots(slots);
+        self.commit_appearance(id, before, after, Some(index))?;
         Ok(slot)
     }
 
@@ -337,7 +338,8 @@ impl Session {
         slot.validate().map_err(|e| refused("", e))?;
         let mut slots = before.slots().to_vec();
         slots[index] = slot;
-        self.commit_appearance(id, before, Appearance::from_slots(slots), Some(index))
+        let after = before.clone().with_slots(slots);
+        self.commit_appearance(id, before, after, Some(index))
     }
 
     /// Remove slot `slot_id` from artwork `art_id`'s appearance as one undo
@@ -353,7 +355,8 @@ impl Session {
         let index = slot_index(&before, slot_id)?;
         let mut slots = before.slots().to_vec();
         slots.remove(index);
-        self.commit_appearance(id, before, Appearance::from_slots(slots), None)
+        let after = before.clone().with_slots(slots);
+        self.commit_appearance(id, before, after, None)
     }
 
     /// Put artwork `art_id`'s slots in the order `slot_ids` gives, bottom
@@ -393,10 +396,11 @@ impl Session {
             }
             slots.push(slot.clone());
         }
-        self.commit_appearance(id, before, Appearance::from_slots(slots), None)
+        let after = before.clone().with_slots(slots);
+        self.commit_appearance(id, before, after, None)
     }
 
-    fn appearance_of(&self, id: ArtId) -> Appearance {
+    pub(super) fn appearance_of(&self, id: ArtId) -> Appearance {
         self.project
             .art(id)
             .map(|n| n.appearance.clone())
@@ -417,7 +421,7 @@ impl Session {
     /// Check `after` (the slot at `edited` reported at its own fields) and
     /// that the node's kind takes it, then replace `before` with it as one
     /// undo step; `false`, and no step, when it is `before`.
-    fn commit_appearance(
+    pub(super) fn commit_appearance(
         &mut self,
         id: ArtId,
         before: Appearance,

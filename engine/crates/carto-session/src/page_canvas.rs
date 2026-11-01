@@ -46,7 +46,8 @@ pub struct PageScene {
     /// `[min_x, min_y, max_x, max_y]` in page points from the trim box's
     /// top-left corner, y down, of every drawn path's control points
     /// through its node's transform (exact for straight segments, the
-    /// control hull for curves; stroke widths left out). `None` when
+    /// control hull for curves; stroke widths left out), grown by the reach
+    /// of a node's drop shadows and blurs (#885). `None` when
     /// nothing is drawn.
     pub bounds_pt: Option<[f64; 4]>,
 }
@@ -236,6 +237,38 @@ fn concat(child: [f64; 6], parent: [f64; 6]) -> [f64; 6] {
 
 fn walk(group: &Group, parent: [f64; 6], paths: &mut usize, bounds: &mut Option<[f64; 4]>) {
     let t = concat(group.transform.map(f64::from), parent);
+    // A group with effects (#885) draws past its paths by their reach: its
+    // paths' bounds in its own space, grown by it, then mapped to the page.
+    if !group.effects.is_empty() {
+        let mut own = None;
+        walk_items(group, IDENTITY, paths, &mut own);
+        if let Some([x0, y0, x1, y1]) = own {
+            let b = carto_core::display_list::effects_bounds(
+                &group.effects,
+                [x0, y0, x1, y1].map(|v| v as f32),
+            )
+            .map(f64::from);
+            for corner in [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]] {
+                extend(bounds, carto_core::art::apply_transform(&t, corner));
+            }
+        }
+        return;
+    }
+    walk_items(group, t, paths, bounds);
+}
+
+const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+fn extend(bounds: &mut Option<[f64; 4]>, [x, y]: [f64; 2]) {
+    *bounds = Some(match *bounds {
+        None => [x, y, x, y],
+        Some([x0, y0, x1, y1]) => [x0.min(x), y0.min(y), x1.max(x), y1.max(y)],
+    });
+}
+
+/// [`walk`] of `group`'s items, `t` being the group's own space to the
+/// space `bounds` is in.
+fn walk_items(group: &Group, t: [f64; 6], paths: &mut usize, bounds: &mut Option<[f64; 4]>) {
     for item in &group.items {
         match item {
             Item::Group(g) => walk(g, t, paths, bounds),
@@ -249,11 +282,10 @@ fn walk(group: &Group, parent: [f64; 6], paths: &mut usize, bounds: &mut Option<
                         PathCmd::Close => &[],
                     };
                     for q in points {
-                        let [x, y] = carto_core::art::apply_transform(&t, q.map(f64::from));
-                        *bounds = Some(match *bounds {
-                            None => [x, y, x, y],
-                            Some([x0, y0, x1, y1]) => [x0.min(x), y0.min(y), x1.max(x), y1.max(y)],
-                        });
+                        extend(
+                            bounds,
+                            carto_core::art::apply_transform(&t, q.map(f64::from)),
+                        );
                     }
                 }
             }
