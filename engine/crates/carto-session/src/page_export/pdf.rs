@@ -18,9 +18,10 @@ use crate::{ExportProgress, SessionError, ValidationProblem};
 /// `fonts`, before any job or file: a validation problem at `/format`,
 /// code `unsupported` for good naming the artwork for a spot ink under a
 /// gradient, a pattern or a blend mode other than normal, or named as a
-/// colorant PDF reserves (#868); code `font_not_embeddable` naming a font
-/// whose licence forbids embedding (unless the text is outlined, #862) or
-/// whose glyphs are colour images, such as emoji (#857); or under
+/// colorant PDF reserves (#868), or for a drop shadow or blur (#885; the
+/// PDF mapping is #900); code `font_not_embeddable` naming a font whose
+/// licence forbids embedding (unless the text is outlined, #862) or whose
+/// glyphs are colour images, such as emoji (#857); or under
 /// [`FontPolicy::Refuse`] a problem at `/fonts`, code `font_substituted` or
 /// `missing_glyphs`, naming the text not set as asked (#862). Gradients and
 /// patterns are written since #875, CMYK and spot inks as process colour

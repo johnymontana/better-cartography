@@ -5,6 +5,8 @@
 
 pub mod art_text;
 pub mod cache;
+// Drop shadows and blurs of page artwork (#885).
+pub mod effects;
 pub mod geometry;
 mod hatch;
 mod image_resource;
