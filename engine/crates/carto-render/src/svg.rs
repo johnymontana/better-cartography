@@ -18,8 +18,7 @@ use base64::Engine as _;
 use carto_core::display_list::{
     BlendMode, DisplayList, Effect, FillRule, Gradient, GradientKind, GradientUnits, Group,
     ImageItem, Item, LineCap, LineJoin, Mask, MaskKind, Paint, Path, PathCmd, PathItem, Stroke,
-    TextAlign,
-    TextItem,
+    TextAlign, TextItem,
 };
 use carto_core::style::Color;
 use skia_safe::{EncodedImageFormat, Path as SkPath, PathVerb, Point};
