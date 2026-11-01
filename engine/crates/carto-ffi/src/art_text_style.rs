@@ -7,7 +7,9 @@
 //! The typography inspector (#870) reads and edits styles through these.
 
 use carto_core::art::TextProp;
-use carto_session::{SessionError, TextStyleProps, TextStyleSpec, TextStyleUpdate};
+use carto_session::{
+    SessionError, TextStyleProps, TextStyleSpec, TextStyleUpdate, ValidationProblem,
+};
 
 use crate::{Engine, EngineError};
 
@@ -95,9 +97,14 @@ impl Engine {
         range_json: Option<String>,
     ) -> Result<bool, EngineError> {
         let range = range(range_json)?;
-        let prop: TextProp = property
-            .parse()
-            .map_err(|e: String| EngineError::from(SessionError::Other(e)))?;
+        // An unknown property is the caller's problem, at `/property`.
+        let prop: TextProp = property.parse().map_err(|message: String| {
+            EngineError::from(SessionError::Validation(vec![ValidationProblem {
+                path: "/property".into(),
+                code: "enum".into(),
+                message,
+            }]))
+        })?;
         self.with(|s| s.text_reset_override(&art_id, prop, range))
     }
 }
