@@ -55,6 +55,9 @@
     "text_record": {
       "$ref": "#/$defs/TextRecord"
     },
+    "typography_edit": {
+      "$ref": "#/$defs/TypographyEdit"
+    },
     "frame_spec": {
       "$ref": "#/$defs/FrameSpec"
     },
@@ -263,6 +266,7 @@
     "text_spec",
     "text_patch",
     "text_record",
+    "typography_edit",
     "frame_spec",
     "frame_patch",
     "frame_record",
@@ -4473,6 +4477,17 @@
         "layout": {
           "$ref": "#/$defs/TextLayout"
         },
+        "selection": {
+          "description": "Effective character values for an optional inspector range.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TypographySelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "paragraph_style": {
           "description": "The paragraph style the text is set in, by id and name (#867).",
           "anyOf": [
@@ -4647,6 +4662,120 @@
         "baseline_y_pt"
       ]
     },
+    "TypographySelection": {
+      "description": "Character values common to the inspected UTF-8 range. Every mixed property\nis named explicitly. `range` is also the range a subsequent edit will use.",
+      "type": "object",
+      "properties": {
+        "range": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "caret": {
+          "type": "boolean"
+        },
+        "common": {
+          "$ref": "#/$defs/CharProps"
+        },
+        "mixed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextProp"
+          }
+        },
+        "char_style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mixed_style": {
+          "type": "boolean"
+        },
+        "overrides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextProp"
+          }
+        },
+        "substitutions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TypographyFontSubstitution"
+          }
+        },
+        "expanded_frame": {
+          "description": "Area box with the exact height required by the shared line shaper.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextFrame"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "range",
+        "caret",
+        "common",
+        "mixed",
+        "mixed_style",
+        "overrides",
+        "substitutions"
+      ]
+    },
+    "TypographyFontSubstitution": {
+      "description": "A requested face in the selected characters that the shaper replaced.",
+      "type": "object",
+      "properties": {
+        "requested": {
+          "$ref": "#/$defs/RequestedFont"
+        },
+        "resolved_family": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "requested"
+      ]
+    },
+    "RequestedFont": {
+      "description": "A font as text asks for it.",
+      "type": "object",
+      "properties": {
+        "family": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "family",
+        "weight",
+        "italic"
+      ]
+    },
     "TextStyleLink": {
       "description": "A text style a text record names: its id and name.",
       "type": "object",
@@ -4715,6 +4844,545 @@
         "range",
         "text"
       ]
+    },
+    "TypographyEdit": {
+      "description": "Typed, revision-bound inspector edits. Each variant delegates one operation\nto the same session method used by the corresponding public CLI capability.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "art_id": {
+              "type": "string"
+            },
+            "range": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "props": {
+              "$ref": "#/$defs/TextStyleProps"
+            },
+            "action": {
+              "type": "string",
+              "const": "set_range"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "art_id",
+            "props"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "art_id": {
+              "type": "string"
+            },
+            "range": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "style_id": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string",
+              "const": "apply"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "art_id",
+            "style_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "art_id": {
+              "type": "string"
+            },
+            "range": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "property": {
+              "$ref": "#/$defs/TextProp"
+            },
+            "action": {
+              "type": "string",
+              "const": "reset"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "art_id",
+            "property"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "spec": {
+              "$ref": "#/$defs/TextStyleSpec"
+            },
+            "action": {
+              "type": "string",
+              "const": "add_style"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "spec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "style_id": {
+              "type": "string"
+            },
+            "update": {
+              "$ref": "#/$defs/TextStyleUpdate"
+            },
+            "action": {
+              "type": "string",
+              "const": "redefine"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "style_id",
+            "update"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "style_id": {
+              "type": "string"
+            },
+            "replacement": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "action": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "style_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "art_id": {
+              "type": "string"
+            },
+            "frame": {
+              "$ref": "#/$defs/TextFrame"
+            },
+            "action": {
+              "type": "string",
+              "const": "set_frame"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "art_id",
+            "frame"
+          ]
+        }
+      ]
+    },
+    "TextStyleProps": {
+      "description": "The properties a style sets, a range takes or a whole text takes, as\ngiven (#867): absent ones are not given. A fill is a colour or a\ndocument swatch, whose value is copied.",
+      "type": "object",
+      "properties": {
+        "font": {
+          "description": "The font family.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "leading_pt": {
+          "description": "Paragraph: baseline to baseline, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "align": {
+          "description": "Paragraph.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "space_before_pt": {
+          "description": "Paragraph: extra space above and below each paragraph, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "indent_pt": {
+          "description": "Paragraph: the left indent of every line, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TextStyleSpec": {
+      "description": "A new text style: its name and kind, the style it is based on (an id or\na name) and the properties it sets. A fill given as a swatch takes the\nswatch's value.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`paragraph` when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyleKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "based_on": {
+          "description": "The id or the name of a style of the same kind.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "font": {
+          "description": "The font family.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": null
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "fill": {
+          "description": "A colour, or a document swatch whose value is copied.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "leading_pt": {
+          "description": "Paragraph styles only: baseline to baseline, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "space_before_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "indent_pt": {
+          "description": "The left indent of every line, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "TextStyleKind": {
+      "description": "Whether a style is applied to a whole text (paragraph) or to a range of\nit (character).",
+      "type": "string",
+      "enum": [
+        "paragraph",
+        "character"
+      ]
+    },
+    "TextStyleUpdate": {
+      "description": "A change to a text style: absent fields are left as they are; a\nproperty given as `null` is no longer set by the style.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "based_on": {
+          "description": "The id or name of the style it is based on, or `null` for none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "font": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": null
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "tracking_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaintRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "leading_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "space_before_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "space_after_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "indent_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        }
+      },
+      "additionalProperties": false
     },
     "FrameSpec": {
       "description": "A new map frame: where its top-left corner goes on the page, its size,\nthe map point at its centre and its scale, each with a default (#847,\nsee the module documentation), and optionally its name, rotation\n(#895), clip, fill, stroke (its neatline) and position among the page's\nitems.",
@@ -5693,29 +6361,6 @@
         "missing_glyphs",
         "missing_characters",
         "embeddable"
-      ]
-    },
-    "RequestedFont": {
-      "description": "A font as text asks for it.",
-      "type": "object",
-      "properties": {
-        "family": {
-          "type": "string"
-        },
-        "weight": {
-          "type": "integer",
-          "format": "uint16",
-          "minimum": 0,
-          "maximum": 65535
-        },
-        "italic": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "family",
-        "weight",
-        "italic"
       ]
     },
     "FontStatus": {
@@ -7939,356 +8584,6 @@
         "name",
         "kind"
       ]
-    },
-    "TextStyleKind": {
-      "description": "Whether a style is applied to a whole text (paragraph) or to a range of\nit (character).",
-      "type": "string",
-      "enum": [
-        "paragraph",
-        "character"
-      ]
-    },
-    "TextStyleSpec": {
-      "description": "A new text style: its name and kind, the style it is based on (an id or\na name) and the properties it sets. A fill given as a swatch takes the\nswatch's value.",
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "kind": {
-          "description": "`paragraph` when absent.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TextStyleKind"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "based_on": {
-          "description": "The id or the name of a style of the same kind.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "font": {
-          "description": "The font family.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "size_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        },
-        "weight": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint16",
-          "minimum": 0,
-          "maximum": 65535,
-          "default": null
-        },
-        "italic": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "default": null
-        },
-        "tracking_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        },
-        "fill": {
-          "description": "A colour, or a document swatch whose value is copied.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PaintRef"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "leading_pt": {
-          "description": "Paragraph styles only: baseline to baseline, in points.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        },
-        "align": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TextAlign"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "space_before_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        },
-        "space_after_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        },
-        "indent_pt": {
-          "description": "The left indent of every line, in points.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "name"
-      ]
-    },
-    "TextStyleUpdate": {
-      "description": "A change to a text style: absent fields are left as they are; a\nproperty given as `null` is no longer set by the style.",
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "based_on": {
-          "description": "The id or name of the style it is based on, or `null` for none.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "font": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "size_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        },
-        "weight": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint16",
-          "minimum": 0,
-          "maximum": 65535,
-          "default": null
-        },
-        "italic": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "default": null
-        },
-        "tracking_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        },
-        "fill": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PaintRef"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "leading_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        },
-        "align": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TextAlign"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "space_before_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        },
-        "space_after_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        },
-        "indent_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "TextStyleProps": {
-      "description": "The properties a style sets, a range takes or a whole text takes, as\ngiven (#867): absent ones are not given. A fill is a colour or a\ndocument swatch, whose value is copied.",
-      "type": "object",
-      "properties": {
-        "font": {
-          "description": "The font family.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "size_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "weight": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint16",
-          "minimum": 0,
-          "maximum": 65535
-        },
-        "italic": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "tracking_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "fill": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PaintRef"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "leading_pt": {
-          "description": "Paragraph: baseline to baseline, in points.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "align": {
-          "description": "Paragraph.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TextAlign"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "space_before_pt": {
-          "description": "Paragraph: extra space above and below each paragraph, in points.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "space_after_pt": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "indent_pt": {
-          "description": "Paragraph: the left indent of every line, in points.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        }
-      },
-      "additionalProperties": false
     },
     "TextStyleRecord": {
       "description": "A style as `art.text_style.list` reports it: the style, its values with\nits chain's (`resolved`), and how many texts and style runs use it\ndirectly.",
