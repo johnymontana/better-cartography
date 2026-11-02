@@ -11,6 +11,10 @@ import SwiftUI
 /// dots. Pure, so tests read it without a window.
 struct LayoutNodeDrawing: Equatable {
     var outline: CGPath?
+    /// Optional source geometry and frame boundary for live GIS features (#904).
+    var sourceOutline: CGPath?
+    var clipPath: CGPath?
+    var ancestorClips: [RepresentationAnchorClip] = []
     var corners: [CGPoint] = []
     var circles: [CGPoint] = []
     var diamonds: [CGPoint] = []
@@ -22,7 +26,7 @@ struct LayoutNodeDrawing: Equatable {
     static let anchorSize = 8.0
 
     static func == (a: LayoutNodeDrawing, b: LayoutNodeDrawing) -> Bool {
-        a.outline == b.outline && a.corners == b.corners && a.circles == b.circles && a.diamonds == b.diamonds
+        a.outline == b.outline && a.sourceOutline == b.sourceOutline && a.clipPath == b.clipPath && a.ancestorClips == b.ancestorClips && a.corners == b.corners && a.circles == b.circles && a.diamonds == b.diamonds
             && a.selected == b.selected && a.handleDots == b.handleDots
             && a.handleLines.elementsEqual(b.handleLines, by: { $0.0 == $1.0 && $0.1 == $1.1 })
     }
@@ -88,6 +92,8 @@ struct LayoutNodeDrawing: Equatable {
 /// draft: it draws only; the pasteboard view under it takes the pointer.
 final class LayoutNodeOverlayView: NSView {
     private let outline = CAShapeLayer()
+    private let source = CAShapeLayer()
+    private var clipMasks: [CAShapeLayer] = []
     private let handleLines = CAShapeLayer()
     private let handleDots = CAShapeLayer()
     private let anchors = CAShapeLayer()
@@ -107,11 +113,22 @@ final class LayoutNodeOverlayView: NSView {
         handleDots.lineWidth = 1
         anchors.lineWidth = 1.3
         selected.lineWidth = 1.3
-        for layer in [outline, handleLines, handleDots, anchors, selected] { self.layer?.addSublayer(layer) }
+        source.fillColor = nil
+        source.lineWidth = 1.6
+        source.lineDashPattern = [5, 4]
+        for layer in [outline, source, handleLines, handleDots, anchors, selected] { self.layer?.addSublayer(layer) }
         setAccessibilityElement(false)
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for mask in clipMasks { mask.frame = bounds }
+        CATransaction.commit()
+    }
 
     func show(_ drawing: LayoutNodeDrawing) {
         guard drawing != self.drawing else { return }
@@ -128,6 +145,22 @@ final class LayoutNodeOverlayView: NSView {
         selected.strokeColor = accent
         selected.fillColor = accent
         outline.path = drawing.outline
+        source.strokeColor = NSColor(srgbRed: 0.80, green: 0.04, blue: 0.64, alpha: 1).cgColor
+        source.path = drawing.sourceOutline
+        let clips = (drawing.clipPath.map { [RepresentationAnchorClip(path: $0)] } ?? []) + drawing.ancestorClips
+        // A mask on each mask intersects all boundaries without flattening
+        // curves or losing an ancestor's even-odd holes.
+        if clips.count != clipMasks.count {
+            layer?.mask = nil
+            clipMasks = clips.map { _ in CAShapeLayer() }
+            for (parent, child) in zip(clipMasks, clipMasks.dropFirst()) { parent.mask = child }
+            layer?.mask = clipMasks.first
+        }
+        for (mask, clip) in zip(clipMasks, clips) {
+            mask.frame = bounds
+            mask.path = clip.path
+            mask.fillRule = clip.evenOdd ? .evenOdd : .nonZero
+        }
         let lines = CGMutablePath()
         for (a, b) in drawing.handleLines { lines.move(to: a); lines.addLine(to: b) }
         handleLines.path = drawing.handleLines.isEmpty ? nil : lines

@@ -906,28 +906,33 @@ fn draw_path(canvas: &Canvas, item: &PathItem) {
     }
     // A zero width would be Skia's hairline; the IR draws no line instead.
     if let Some(stroke) = stroke {
-        let mut paint = SkPaint::default();
-        paint.set_anti_alias(true);
-        paint.set_style(PaintStyle::Stroke);
+        let mut paint = stroke_shape_paint(stroke);
         set_paint(&mut paint, &stroke.paint, bounds);
-        paint.set_stroke_width(stroke.width);
-        paint.set_stroke_cap(match stroke.cap {
-            LineCap::Butt => PaintCap::Butt,
-            LineCap::Round => PaintCap::Round,
-            LineCap::Square => PaintCap::Square,
-        });
-        paint.set_stroke_join(match stroke.join {
-            LineJoin::Miter => PaintJoin::Miter,
-            LineJoin::Round => PaintJoin::Round,
-            LineJoin::Bevel => PaintJoin::Bevel,
-        });
-        if let Some(dash) = &stroke.dash
-            && let Some(effect) = PathEffect::dash(dash, 0.0)
-        {
-            paint.set_path_effect(effect);
-        }
         canvas.draw_path(&path, &paint);
     }
+}
+
+pub(crate) fn stroke_shape_paint(stroke: &carto_core::display_list::Stroke) -> SkPaint {
+    let mut paint = SkPaint::default();
+    paint.set_anti_alias(true);
+    paint.set_style(PaintStyle::Stroke);
+    paint.set_stroke_width(stroke.width);
+    paint.set_stroke_cap(match stroke.cap {
+        LineCap::Butt => PaintCap::Butt,
+        LineCap::Round => PaintCap::Round,
+        LineCap::Square => PaintCap::Square,
+    });
+    paint.set_stroke_join(match stroke.join {
+        LineJoin::Miter => PaintJoin::Miter,
+        LineJoin::Round => PaintJoin::Round,
+        LineJoin::Bevel => PaintJoin::Bevel,
+    });
+    if let Some(dash) = &stroke.dash
+        && let Some(effect) = PathEffect::dash(dash, 0.0)
+    {
+        paint.set_path_effect(effect);
+    }
+    paint
 }
 
 /// Paint with `p`'s gradient where it applies to an item with `bounds`

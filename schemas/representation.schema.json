@@ -3,6 +3,15 @@
   "title": "RepresentationSchemas",
   "type": "object",
   "properties": {
+    "anchor_query": {
+      "$ref": "#/$defs/AnchorQuery"
+    },
+    "anchor_edit": {
+      "$ref": "#/$defs/AnchorEdit"
+    },
+    "anchor_inspection": {
+      "$ref": "#/$defs/AnchorSelection"
+    },
     "inspection": {
       "$ref": "#/$defs/FeatureGeometryInspection"
     },
@@ -11,10 +20,312 @@
     }
   },
   "required": [
+    "anchor_query",
+    "anchor_edit",
+    "anchor_inspection",
     "inspection",
     "result"
   ],
   "$defs": {
+    "AnchorQuery": {
+      "type": "object",
+      "properties": {
+        "surface": {
+          "$ref": "#/$defs/AnchorSurface"
+        },
+        "selector": {
+          "$ref": "#/$defs/AnchorSelector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "surface",
+        "selector"
+      ]
+    },
+    "AnchorSurface": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "height": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "map"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "width",
+            "height"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "frame"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "page_id",
+            "frame_id"
+          ]
+        }
+      ]
+    },
+    "AnchorSelector": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "point": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "tolerance": {
+              "type": "number",
+              "format": "double"
+            },
+            "layer_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "hit"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "point",
+            "tolerance"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "layer_id": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "feature"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "layer_id",
+            "key"
+          ]
+        }
+      ]
+    },
+    "AnchorEdit": {
+      "type": "object",
+      "properties": {
+        "surface": {
+          "$ref": "#/$defs/AnchorSurface"
+        },
+        "layer_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "document_id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "base_hash": {
+          "type": "string"
+        },
+        "action": {
+          "$ref": "#/$defs/AnchorAction"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "surface",
+        "layer_id",
+        "key",
+        "document_id",
+        "revision",
+        "base_hash",
+        "action"
+      ]
+    },
+    "AnchorAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "vertex": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "point": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "snap_radius": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "move"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "vertex",
+            "point",
+            "snap_radius"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "reset"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "AnchorSelection": {
+      "type": "object",
+      "properties": {
+        "selection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnchorInspection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "AnchorInspection": {
+      "type": "object",
+      "properties": {
+        "geometry": {
+          "$ref": "#/$defs/FeatureGeometryInspection"
+        },
+        "source_display": {
+          "$ref": "#/$defs/SourcePath"
+        },
+        "drawn_display": {
+          "$ref": "#/$defs/SourcePath"
+        },
+        "display_offset": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "clip_display": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "ancestor_clips": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AnchorClip"
+          }
+        },
+        "deviation_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "deviation_note": {
+          "type": "string"
+        },
+        "edit_blocked": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "geometry",
+        "source_display",
+        "drawn_display",
+        "display_offset",
+        "ancestor_clips",
+        "deviation_note"
+      ]
+    },
     "FeatureGeometryInspection": {
       "type": "object",
       "properties": {
@@ -353,6 +664,116 @@
           "description": "The key still matches but its source path differs from the accepted base.",
           "type": "string",
           "const": "geometry_changed"
+        }
+      ]
+    },
+    "AnchorClip": {
+      "type": "object",
+      "properties": {
+        "even_odd": {
+          "type": "boolean"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AnchorClipCommand"
+          }
+        }
+      },
+      "required": [
+        "even_odd",
+        "commands"
+      ]
+    },
+    "AnchorClipCommand": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "close"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "move": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "move"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "line": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "line"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "quad": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "quad"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "cubic": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          },
+          "required": [
+            "cubic"
+          ],
+          "additionalProperties": false
         }
       ]
     },

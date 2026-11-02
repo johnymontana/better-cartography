@@ -454,3 +454,52 @@ fn controlled_geometry_inspect_edit_reset_and_stale_guard() {
     ));
     assert_eq!(s.revision(), revision);
 }
+
+#[test]
+fn controlled_anchor_edits_are_guarded_and_undoable() {
+    let Some((mut s, _dir, layer, _frame)) = session() else {
+        return;
+    };
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_view_extent(carto_core::Bbox::new(0., 0., 10., 10.))
+        .unwrap();
+    s.take_change_events(); // discard setup changes before proving inspection is read-only
+    let surface = json!({"type":"map","width":100,"height":100});
+    let query = json!({"surface":surface,"selector":{"type":"feature","layer_id":layer,"key":"0"}});
+    let result = s
+        .feature_anchor_inspect(serde_json::from_value(query.clone()).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_inspect_matches(
+        &mut s,
+        "feature.anchor.get",
+        json!({"request":query}),
+        json!({"selection":result}),
+    );
+    let old = state(&s);
+    let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let edit = |action| {
+        InvokeRequest::new(
+            "feature.anchor.set",
+            json!({
+                "layer_id":layer, "key":"0", "surface":surface, "document_id":result.geometry.document_id,
+                "expected_revision":result.geometry.revision, "base_hash":result.geometry.base_hash, "action":action
+            }),
+        )
+    };
+    assert!(
+        !s.invoke_agent_controlled(
+            &control,
+            edit(json!({"type":"move","vertex":99,"point":[10,85],"snap_radius":0}))
+        )
+        .is_ok()
+    );
+    assert_eq!(s.revision(), result.geometry.revision);
+    let valid = json!({"type":"move","vertex":0,"point":[10,85],"snap_radius":0});
+    let outcome = s.invoke_agent_controlled(&control, edit(valid.clone()));
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert_eq!(s.revision(), result.geometry.revision + 1);
+    assert!(!s.invoke_agent_controlled(&control, edit(valid)).is_ok());
+    s.undo().unwrap();
+    assert_eq!(state(&s), old);
+}

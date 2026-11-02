@@ -11946,6 +11946,7 @@ mod feature_override;
 pub use carto_core::feature_override::FeatureScope;
 pub use carto_core::{FeatureOverride, FeatureOverrides};
 pub use feature_override::{
+    AnchorAction, AnchorEdit, AnchorInspection, AnchorQuery, AnchorSelector, AnchorSurface,
     FeatureGeometryEdit, FeatureGeometryInspection, FeatureOverrideEdit, FeatureOverrideEntry,
     FeatureOverrideField, FeatureOverrideFields, FeatureOverrideList, FeatureOverrideOrigin,
     FeatureOverridePatch, FeatureOverrideReport, FeatureOverrideValue,

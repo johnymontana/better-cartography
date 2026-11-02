@@ -63,6 +63,49 @@ extension LayoutWorkspaceModel {
     /// Leave contents mode; nothing is sent.
     func exitFrameContents() { frameContents = nil }
 
+    /// Feature anchors and map navigation are separate tools inside the same frame.
+    /// The editor receives trim-page coordinates, including the frame's position.
+    func beginFrameAnchorEditing() {
+        guard let frame = activeFrameContents, frame.gesture == nil,
+              let page = selectedPage, frameAnchorEditor == nil else { return }
+        let editor = RepresentationAnchorEditor(document: document)
+        frameAnchorEditor = editor
+        editor.activate(.frame(pageID: page.id, frameID: frame.frameID))
+    }
+
+    func endFrameAnchorEditing() {
+        guard let frameAnchorEditor else { return }
+        frameAnchorEditor.retire()
+        self.frameAnchorEditor = nil
+    }
+
+    var activeFrameAnchorEditor: RepresentationAnchorEditor? {
+        guard let frameAnchorEditor, let frame = activeFrameContents, let page = selectedPage,
+              frameAnchorEditor.surface == .frame(pageID: page.id, frameID: frame.frameID) else { return nil }
+        return frameAnchorEditor
+    }
+
+    func refreshFrameAnchorEditing() {
+        guard let editor = activeFrameAnchorEditor else { endFrameAnchorEditing(); return }
+        editor.refresh()
+        if editor.surface == nil { endFrameAnchorEditing() }
+    }
+
+    /// A press beyond the selected frame leaves contents mode and resumes ordinary
+    /// page selection. The engine checks the precise transformed frame when picking.
+    func frameAnchorDown(at viewPoint: CGPoint) -> Bool {
+        guard frameAnchorEditor != nil else { return false }
+        guard let editor = activeFrameAnchorEditor, let frame = activeFrameContents, let geometry = pageGeometry else {
+            exitFrameContents()
+            return false
+        }
+        let point = geometry.pagePoint(viewPoint)
+        let bounds = pageItems.first { $0.id == frame.frameID }?.bounds ?? frame.box
+        guard bounds.contains(point) else { exitFrameContents(); return false }
+        editor.down(point, scale: geometry.scale)
+        return true
+    }
+
     /// Whether Layout ▸ Edit Map Contents and the accessibility action
     /// apply: one unlocked frame is selected, or contents mode is on.
     var canEditMapContents: Bool {
@@ -102,6 +145,7 @@ extension LayoutWorkspaceModel {
     /// outside, contents mode ends and the press is an ordinary one
     /// (`false`), as crop mode's does.
     func beginContentsPan(at viewPoint: CGPoint) -> Bool {
+        if frameAnchorEditor != nil { return false }
         guard var session = activeFrameContents, let geometry = pageGeometry else { frameContents = nil; return false }
         let point = geometry.pagePoint(viewPoint)
         guard session.box.contains(point) else { frameContents = nil; return false }
@@ -137,6 +181,7 @@ extension LayoutWorkspaceModel {
     @discardableResult
     func panContents(dx: Double, dy: Double) -> Bool {
         guard let session = activeFrameContents else { return false }
+        if frameAnchorEditor != nil { return true }
         guard session.gesture == nil, dx != 0 || dy != 0 else { return true }
         _ = commitContents(session.frameID, session.panPatch(dxPt: dx, dyPt: dy), actionName: "Pan Map")
         return true
@@ -152,6 +197,7 @@ extension LayoutWorkspaceModel {
     @discardableResult
     func zoomContents(by magnification: Double, at viewPoint: CGPoint, phase: NSEvent.Phase) -> Bool {
         guard var session = activeFrameContents, let geometry = pageGeometry else { return false }
+        if frameAnchorEditor != nil { return true }
         let ends = phase.contains(.ended) || phase.contains(.cancelled)
         if session.ignoringPinch {
             if phase.contains(.began) {
@@ -208,6 +254,10 @@ extension LayoutWorkspaceModel {
     @discardableResult
     func cancelFrameContents() -> Bool {
         guard var session = activeFrameContents else { frameContents = nil; return false }
+        if let editor = frameAnchorEditor {
+            if !editor.cancel() { endFrameAnchorEditing() }
+            return true
+        }
         if let gesture = session.gesture {
             if case .zoom = gesture { session.ignoringPinch = true }
             session.end()
