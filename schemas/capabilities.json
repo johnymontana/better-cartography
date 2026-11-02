@@ -1817,6 +1817,27 @@
           "doc": "A stroke's dash and gap lengths, an even number (2 to 64) of them, not all 0; solid when omitted. Not for a fill."
         },
         {
+          "name": "width_profile",
+          "type": "array",
+          "of": {
+            "type": "array",
+            "of": {
+              "type": "number"
+            }
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "Increasing [fraction of length, width in points] stops from 0 to 1. An empty array restores constant width."
+        },
+        {
+          "name": "markers",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/StrokeMarkers",
+          "unit": "none",
+          "required": false,
+          "doc": "Start and end symbol shapes and sizes in points. An empty object removes both."
+        },
+        {
           "name": "align",
           "type": "enum",
           "values": [
@@ -1826,7 +1847,7 @@
           ],
           "unit": "none",
           "required": false,
-          "doc": "A stroke's alignment on the outline; center when omitted. inside and outside are unavailable until #894. Not for a fill."
+          "doc": "A stroke's alignment on the outline; center when omitted. open paths use center; closed paths also support inside and outside. Not for a fill."
         },
         {
           "name": "opacity",
@@ -1898,12 +1919,15 @@
           "Session.art_appearance_add"
         ],
         "ffi": [
-          "Engine.art_appearance_add"
+          "Engine.art_appearance_add",
+          "Engine.art_appearance_stroke_native"
         ],
         "cli": [
           "art appearance add"
         ],
-        "native": []
+        "native": [
+          "LayoutStrokeInspector"
+        ]
       }
     },
     {
@@ -2073,6 +2097,27 @@
           "doc": "A stroke's dash and gap lengths, an even number of them, or null for a solid line."
         },
         {
+          "name": "width_profile",
+          "type": "array",
+          "of": {
+            "type": "array",
+            "of": {
+              "type": "number"
+            }
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "Increasing [fraction of length, width in points] stops from 0 to 1. An empty array restores constant width."
+        },
+        {
+          "name": "markers",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/StrokeMarkers",
+          "unit": "none",
+          "required": false,
+          "doc": "Start and end symbol shapes and sizes in points. An empty object removes both."
+        },
+        {
           "name": "align",
           "type": "enum",
           "values": [
@@ -2082,7 +2127,7 @@
           ],
           "unit": "none",
           "required": false,
-          "doc": "A stroke's alignment; inside and outside are unavailable until #894."
+          "doc": "A stroke's alignment; open paths use center; closed paths also support inside and outside."
         },
         {
           "name": "opacity",
@@ -2146,12 +2191,15 @@
           "Session.art_appearance_set"
         ],
         "ffi": [
-          "Engine.art_appearance_set"
+          "Engine.art_appearance_set",
+          "Engine.art_appearance_stroke_native"
         ],
         "cli": [
           "art appearance set"
         ],
-        "native": []
+        "native": [
+          "LayoutStrokeInspector"
+        ]
       }
     },
     {

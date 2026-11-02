@@ -23,12 +23,15 @@ const VISIBILITY_SCHEMA_VERSION: u32 = 7;
 const TERRAIN_SURFACE_SCHEMA_VERSION: u32 = 8;
 const MEASUREMENT_SCHEMA_VERSION: u32 = 9;
 const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
-pub const SCHEMA_VERSION: u32 = REPRESENTATION_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9 and 12";
+/// The first reader which preserves detailed stroke geometry on page artwork.
+const STROKE_SCHEMA_VERSION: u32 = 15;
+pub const SCHEMA_VERSION: u32 = STROKE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12 and 15";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(MEASUREMENT_SCHEMA_VERSION)).contains(&version)
         || version == u64::from(REPRESENTATION_SCHEMA_VERSION)
+        || version == u64::from(STROKE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -140,26 +143,34 @@ impl FromStr for DocumentId {
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(extend("oneOf" = [
-    {"properties":{"schema_version":{"const":6},"measurement_policy":false,"layers":{"not":{"contains":{"anyOf":[{"$ref":"#surfaceLayer"},{"$ref":"#representationLayer"}]}}}},
+    {"properties":{"schema_version":{"const":6},"measurement_policy":false,"pages":{"not":{"contains":{"$ref":"#strokeDetailPage"}}},"layers":{"not":{"contains":{"anyOf":[{"$ref":"#surfaceLayer"},{"$ref":"#representationLayer"}]}}}},
      "not":{"required":["visibility"]}},
-    {"properties":{"schema_version":{"const":7},"measurement_policy":false,"visibility":{"type":"object"},"layers":{"not":{"contains":{"anyOf":[{"$ref":"#surfaceLayer"},{"$ref":"#representationLayer"}]}}}},
+    {"properties":{"schema_version":{"const":7},"measurement_policy":false,"visibility":{"type":"object"},"pages":{"not":{"contains":{"$ref":"#strokeDetailPage"}}},"layers":{"not":{"contains":{"anyOf":[{"$ref":"#surfaceLayer"},{"$ref":"#representationLayer"}]}}}},
      "required":["visibility"]},
-    {"properties":{"schema_version":{"const":8},"measurement_policy":false,"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"surfaceLayer","anyOf":[
+    {"properties":{"schema_version":{"const":8},"measurement_policy":false,"visibility":{"type":"object"},"pages":{"not":{"contains":{"$ref":"#strokeDetailPage"}}},"layers":{"contains":{"$anchor":"surfaceLayer","anyOf":[
         {"required":["provenance"],"properties":{"provenance":{"type":"object","required":["kind"],"properties":{"kind":{"const":"terrain_surface_v1"}}}}},
         {"required":["children"],"properties":{"children":{"type":"array","contains":{"$ref":"#surfaceLayer"}}}}
    ]},"not":{"contains":{"$ref":"#representationLayer"}}}}},
-    {"properties":{"schema_version":{"const":9},"visibility":{"type":"object"},"measurement_policy":{"type":"object"},"layers":{"not":{"contains":{"$ref":"#representationLayer"}}}},"required":["measurement_policy"]},
-    {"properties":{"schema_version":{"const":12},"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"representationLayer","anyOf":[
+    {"properties":{"schema_version":{"const":9},"pages":{"not":{"contains":{"$ref":"#strokeDetailPage"}}},"visibility":{"type":"object"},"measurement_policy":{"type":"object"},"layers":{"not":{"contains":{"$ref":"#representationLayer"}}}},"required":["measurement_policy"]},
+    {"properties":{"schema_version":{"const":12},"pages":{"not":{"contains":{"$ref":"#strokeDetailPage"}}},"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"representationLayer","anyOf":[
         {"required":["children"],"properties":{"children":{"contains":{"$ref":"#representationLayer"}}}},
         {"required":["feature_overrides"],"properties":{"feature_overrides":{"anyOf":[
             {"required":["layer"],"properties":{"layer":{"$anchor":"representationMap","not":{"additionalProperties":{"not":{"required":["geometry"],"properties":{"geometry":{"type":"object"}}}}}}}},
             {"required":["frames"],"properties":{"frames":{"not":{"additionalProperties":{"not":{"$ref":"#representationMap"}}}}}},
             {"required":["conflicts"],"properties":{"conflicts":{"contains":{"required":["override"],"properties":{"override":{"required":["geometry"],"properties":{"geometry":{"type":"object"}}}}}}}}
         ]}}}
-    ]}}},"required":["layers"]}
+    ]}}},"required":["layers"]},
+    {"properties":{"schema_version":{"const":15},"visibility":{"type":"object"},"pages":{"contains":{"$anchor":"strokeDetailPage","required":["items"],"properties":{"items":{"contains":{"$anchor":"strokeDetailNode","anyOf":[
+        {"required":["appearance"],"properties":{"appearance":{"required":["slots"],"properties":{"slots":{"contains":{"required":["kind"],"properties":{"kind":{"required":["type"],"properties":{"type":{"const":"stroke"}},"anyOf":[
+            {"required":["align"],"properties":{"align":{"enum":["inside","outside"]}}},
+            {"required":["width_profile"],"properties":{"width_profile":{"minItems":1}}},
+            {"required":["markers"],"properties":{"markers":{"anyOf":[{"required":["start"],"properties":{"start":{"type":"object"}}},{"required":["end"],"properties":{"end":{"type":"object"}}}]}}}
+        ]}}}}}}}},
+        {"required":["kind"],"properties":{"kind":{"required":["type","children"],"properties":{"type":{"const":"group"},"children":{"contains":{"$ref":"#strokeDetailNode"}}}}}}
+    ]}}}}}},"required":["pages"]}
 ]))]
 pub struct Project {
-    #[schemars(range(min = 6, max = 12))]
+    #[schemars(range(min = 6, max = 15))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -457,19 +468,34 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        fn detailed(node: &crate::art::ArtNode) -> bool {
+            node.appearance
+                .slots()
+                .iter()
+                .any(|s| s.kind.uses_stroke_detail())
+                || matches!(&node.kind, crate::art::ArtKind::Group { children, .. } if children.iter().any(detailed))
+        }
         let layer_minimum = self
             .layers
             .iter()
             .map(Layer::minimum_schema_version)
             .max()
             .unwrap_or(BASE_SCHEMA_VERSION);
-        layer_minimum.max(if self.measurement_policy.is_some() {
-            MEASUREMENT_SCHEMA_VERSION
-        } else if self.visibility.is_some() {
-            VISIBILITY_SCHEMA_VERSION
-        } else {
-            BASE_SCHEMA_VERSION
-        })
+        layer_minimum.max(
+            if self
+                .pages
+                .iter()
+                .any(|page| page.items.iter().any(detailed))
+            {
+                STROKE_SCHEMA_VERSION
+            } else if self.measurement_policy.is_some() {
+                MEASUREMENT_SCHEMA_VERSION
+            } else if self.visibility.is_some() {
+                VISIBILITY_SCHEMA_VERSION
+            } else {
+                BASE_SCHEMA_VERSION
+            },
+        )
     }
 
     pub fn refresh_schema_version(&mut self) {
@@ -488,7 +514,7 @@ impl Project {
         let required = self.required_schema_version();
         if self.schema_version != required {
             return Err(format!(
-                "project schema version {} does not match its visibility settings, terrain lineage and representation geometry (expected {required})",
+                "project schema version {} does not match its visibility settings, terrain lineage, representation geometry and page strokes (expected {required})",
                 self.schema_version
             ));
         }

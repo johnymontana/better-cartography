@@ -33,6 +33,24 @@ const JOIN: ValueType = ValueType::Enum {
     values: &["miter", "round", "bevel"],
 };
 
+const PROFILE: Parameter = opt(
+    "width_profile",
+    ValueType::Array {
+        of: &ValueType::Array {
+            of: &ValueType::Number,
+        },
+    },
+    Unit::None,
+    "Increasing [fraction of length, width in points] stops from 0 to 1. An empty array restores constant width.",
+);
+const MARKERS: Parameter = opt(
+    "markers",
+    ValueType::Json {
+        schema: "art.schema.json#/$defs/StrokeMarkers",
+    },
+    Unit::None,
+    "Start and end symbol shapes and sizes in points. An empty object removes both.",
+);
 const ALIGN: ValueType = ValueType::Enum {
     values: &["center", "inside", "outside"],
 };
@@ -128,11 +146,13 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::Points,
                 "A stroke's dash and gap lengths, an even number (2 to 64) of them, not all 0; solid when omitted. Not for a fill.",
             ),
+            PROFILE,
+            MARKERS,
             opt(
                 "align",
                 ALIGN,
                 Unit::None,
-                "A stroke's alignment on the outline; center when omitted. inside and outside are unavailable until #894. Not for a fill.",
+                "A stroke's alignment on the outline; center when omitted. open paths use center; closed paths also support inside and outside. Not for a fill.",
             ),
             opt(
                 "opacity",
@@ -177,9 +197,12 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.art_appearance_add"],
-            ffi: &["Engine.art_appearance_add"],
+            ffi: &[
+                "Engine.art_appearance_add",
+                "Engine.art_appearance_stroke_native",
+            ],
             cli: &["art appearance add"],
-            native: &[],
+            native: &["LayoutStrokeInspector"],
         },
     },
     Capability {
@@ -213,11 +236,13 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::Points,
                 "A stroke's dash and gap lengths, an even number of them, or null for a solid line.",
             ),
+            PROFILE,
+            MARKERS,
             opt(
                 "align",
                 ALIGN,
                 Unit::None,
-                "A stroke's alignment; inside and outside are unavailable until #894.",
+                "A stroke's alignment; open paths use center; closed paths also support inside and outside.",
             ),
             opt("opacity", ValueType::Number, Unit::Fraction, "0 to 1."),
             opt("blend", BLEND, Unit::None, "The slot's blend mode."),
@@ -244,9 +269,12 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.art_appearance_set"],
-            ffi: &["Engine.art_appearance_set"],
+            ffi: &[
+                "Engine.art_appearance_set",
+                "Engine.art_appearance_stroke_native",
+            ],
             cli: &["art appearance set"],
-            native: &[],
+            native: &["LayoutStrokeInspector"],
         },
     },
     Capability {
