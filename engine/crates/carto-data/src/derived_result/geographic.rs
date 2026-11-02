@@ -302,6 +302,26 @@ fn update_values(
 ) -> Result<(), DataError> {
     validate_values(attrs, fields)?;
     for (field, value) in attrs {
+        let data_type = &fields
+            .iter()
+            .find(|f| &f.name == field)
+            .ok_or_else(|| invalid("Unknown geographic attribute."))?
+            .data_type;
+        if let Some(input) = value
+            && data_type != "VARCHAR"
+        {
+            // Every type here was admitted from the physical schema by inspect().
+            let sql = format!("SELECT CAST(? AS {data_type})::VARCHAR");
+            let stored: String = db.conn().query_row(&sql, [input], |r| r.get(0))?;
+            let numeric = integral(data_type)
+                || matches!(data_type.as_str(), "DOUBLE" | "FLOAT")
+                || data_type.starts_with("DECIMAL(");
+            if input != &stored && !(numeric && crate::db::same_decimal_value(input, &stored)) {
+                return Err(invalid(format!(
+                    "The value for {field} would be stored as {stored} ({data_type}). Enter that representation or change the input."
+                )));
+            }
+        }
         db.conn().execute(
             &format!(
                 "UPDATE {table} SET {}=? WHERE {LOCAL_ID}=?",

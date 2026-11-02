@@ -3,6 +3,15 @@
   "title": "ResultSchemas",
   "type": "object",
   "properties": {
+    "geographic_request": {
+      "$ref": "#/$defs/GeographicRequest"
+    },
+    "geographic_query": {
+      "$ref": "#/$defs/GeographicQuery"
+    },
+    "geographic_outcome": {
+      "$ref": "#/$defs/GeographicOutcome"
+    },
     "request": {
       "$ref": "#/$defs/ExtractResultRequest"
     },
@@ -29,6 +38,9 @@
     }
   },
   "required": [
+    "geographic_request",
+    "geographic_query",
+    "geographic_outcome",
     "request",
     "repair_request",
     "inspection",
@@ -39,6 +51,909 @@
     "result"
   ],
   "$defs": {
+    "GeographicRequest": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "action": {
+          "$ref": "#/$defs/GeographicAction"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "action"
+      ]
+    },
+    "GeographicAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "source_key": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "fork"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "source",
+            "source_key",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "layer": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "kind": {
+              "type": "string",
+              "const": "compare_source"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "layer"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "layer": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "choices": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/ResolveGeography"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "resolve_source"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "layer",
+            "choices"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "layer": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "kind": {
+              "type": "string",
+              "const": "discard_comparison"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "layer"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "layer": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "edit": {
+              "$ref": "#/$defs/FeatureEdit"
+            },
+            "kind": {
+              "type": "string",
+              "const": "edit"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "layer",
+            "edit"
+          ]
+        }
+      ]
+    },
+    "ResolveGeography": {
+      "type": "string",
+      "enum": [
+        "keep_local",
+        "use_incoming"
+      ]
+    },
+    "FeatureEdit": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "wkt": {
+              "type": "string"
+            },
+            "attributes": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "operation": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "wkt",
+            "attributes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "feature": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "feature"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "feature": {
+              "type": "string"
+            },
+            "edit": {
+              "$ref": "#/$defs/GeographicEdit"
+            },
+            "operation": {
+              "type": "string",
+              "const": "geometry"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "feature",
+            "edit"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "feature": {
+              "type": "string"
+            },
+            "values": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "operation": {
+              "type": "string",
+              "const": "attributes"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "feature",
+            "values"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "first": {
+              "type": "string"
+            },
+            "second": {
+              "type": "string"
+            },
+            "resolutions": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "operation": {
+              "type": "string",
+              "const": "merge_polygons"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "first",
+            "second",
+            "resolutions"
+          ]
+        }
+      ]
+    },
+    "GeographicEdit": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/VertexPath"
+            },
+            "vertex": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "xy": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "operation": {
+              "type": "string",
+              "const": "move_vertex"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "path",
+            "vertex",
+            "xy"
+          ]
+        },
+        {
+          "description": "Split a segment at the same fractional distance in every declared ordinate.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/VertexPath"
+            },
+            "segment": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "fraction": {
+              "type": "number",
+              "format": "double"
+            },
+            "operation": {
+              "type": "string",
+              "const": "insert_vertex"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "path",
+            "segment",
+            "fraction"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/VertexPath"
+            },
+            "vertex": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "operation": {
+              "type": "string",
+              "const": "remove_vertex"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "path",
+            "vertex"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "part": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "minimum": 0
+            },
+            "line_wkt": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "add_ring"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "line_wkt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "part": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "minimum": 0
+            },
+            "ring": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "operation": {
+              "type": "string",
+              "const": "remove_ring"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "ring"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "part_wkt": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "add_part"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "part_wkt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "part": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "operation": {
+              "type": "string",
+              "const": "remove_part"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "part"
+          ]
+        },
+        {
+          "description": "Both new line features inherit the shared endpoint and all ordinates.",
+          "type": "object",
+          "properties": {
+            "vertex": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "operation": {
+              "type": "string",
+              "const": "split_line"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "vertex"
+          ]
+        }
+      ]
+    },
+    "VertexPath": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "description": "Required for multi-geometries. Zero is the first component.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "ring": {
+          "description": "Required for polygons. Zero selects the exterior ring.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "GeographicQuery": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "$ref": "#/$defs/GeographicVersion"
+            },
+            "after": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source_key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "features"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "version"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "$ref": "#/$defs/GeographicVersion"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "feature"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "version",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "after": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "conflicts"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "GeographicVersion": {
+      "type": "string",
+      "enum": [
+        "base",
+        "local",
+        "incoming"
+      ]
+    },
+    "GeographicOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "revision": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "page": {
+              "$ref": "#/$defs/GeographicPage"
+            },
+            "state": {
+              "type": "string",
+              "const": "inspection"
+            }
+          },
+          "required": [
+            "state",
+            "revision",
+            "page"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "review": {
+              "$ref": "#/$defs/ForkReview"
+            },
+            "state": {
+              "type": "string",
+              "const": "preview"
+            }
+          },
+          "required": [
+            "state",
+            "review"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "layer": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "state": {
+              "type": "string",
+              "const": "applied"
+            }
+          },
+          "required": [
+            "state",
+            "layer"
+          ]
+        }
+      ]
+    },
+    "GeographicPage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "next": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "ids"
+            }
+          },
+          "required": [
+            "kind",
+            "ids"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "feature": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GeographicFeature"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "record"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "GeographicFeature": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "source_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "geometry_wkt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "source_keys",
+        "parents",
+        "attributes"
+      ]
+    },
+    "ForkReview": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "fork": {
+          "$ref": "#/$defs/GeographicFork"
+        },
+        "affected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "fork",
+        "affected",
+        "revision",
+        "digest"
+      ]
+    },
+    "GeographicFork": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "source_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "geometry_column": {
+          "type": "string"
+        },
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "base_generation": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "base_sha256": {
+          "type": "string"
+        },
+        "local_sha256": {
+          "type": "string"
+        },
+        "incoming": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IncomingGeography"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "applied": {
+          "description": "Replaying the same approved request can never allocate a second set of children.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "source_id",
+        "key_column",
+        "geometry_column",
+        "crs",
+        "base_generation",
+        "generation",
+        "base_sha256",
+        "local_sha256",
+        "applied"
+      ]
+    },
+    "Crs": {
+      "description": "Coordinate reference system: an EPSG code, or a PROJ string / WKT definition.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "epsg"
+            }
+          },
+          "required": [
+            "kind",
+            "code"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "definition": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "proj"
+            }
+          },
+          "required": [
+            "kind",
+            "definition"
+          ]
+        }
+      ]
+    },
+    "IncomingGeography": {
+      "description": "A reviewed incoming snapshot is retained separately until the user applies or discards it.",
+      "type": "object",
+      "properties": {
+        "generation": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "source_added": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_removed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_changed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "conflicts": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "generation",
+        "sha256",
+        "source_added",
+        "source_removed",
+        "source_changed",
+        "conflicts"
+      ]
+    },
     "ExtractResultRequest": {
       "type": "object",
       "properties": {

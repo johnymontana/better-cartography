@@ -299,6 +299,22 @@ impl<'a> DecimalIdentity<'a> {
     }
 }
 
+/// Compare two numeric strings returned or accepted by the SQL type conversion. The
+/// SQL parser also accepts non-decimal forms; those require the literal canonical spelling.
+pub(crate) fn same_decimal_value(input: &str, stored: &str) -> bool {
+    let decimal = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'+' | b'e' | b'E'))
+            && s.bytes().any(|b| b.is_ascii_digit())
+    };
+    if !decimal(input) || !decimal(stored) {
+        return false;
+    }
+    let input = input.strip_prefix('+').unwrap_or(input);
+    matches!((DecimalIdentity::of(input), DecimalIdentity::of(stored)), (Some(a), Some(b)) if a.same_value(&b))
+}
+
 /// A checked candidate conversion is admitted only if its serialized decimal
 /// value exactly equals the borrowed source lexeme and the existing Swift JSON
 /// carrier can preserve it. That carrier decodes Int64 before Double: unsigned
