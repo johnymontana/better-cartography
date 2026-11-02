@@ -441,6 +441,15 @@ const TABLE: &[(&str, Template)] = &[
     ),
     ("art.node.get", |i| json!({"art_id": i.card})),
     (
+        "art.shape.add",
+        |i| json!({"page_id":i.page,"spec":{"at_pt":[12,20],"geometry":{"type":"star","w":30,"h":30,"points":5,"inner":0.4}}}),
+    ),
+    (
+        "art.shape.set",
+        |i| json!({"art_id":i.card,"geometry":{"type":"rect","w":50,"h":30,"corner":4}}),
+    ),
+    ("art.shape.expand", |i| json!({"art_id":i.card})),
+    (
         "art.node.set",
         |i| json!({"art_id": i.card, "name": "Card 2"}),
     ),

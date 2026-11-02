@@ -68,7 +68,7 @@ struct LayoutPageCanvas: View {
                             guard let geometry = pasteboard.geometry(page, in: size) else { return }
                             Self.drawPaper(&context, geometry: geometry)
                         }
-                        LayoutPageArtworkView(model: model, request: model.drawRequest, crosshair: model.tool == .pen)
+                        LayoutPageArtworkView(model: model, request: model.drawRequest, crosshair: model.tool == .pen || model.tool.drawsShape)
                         Canvas { context, size in
                             guard let geometry = pasteboard.geometry(page, in: size) else { return }
                             Self.drawGuides(&context, page: page, geometry: geometry)
@@ -87,6 +87,10 @@ struct LayoutPageCanvas: View {
                         LayoutPenOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
                             .map(model.penDrawing) ?? LayoutPenDrawing())
                             .allowsHitTesting(false)
+                        if let draft = model.shapeDraft, let geometry = pasteboard.geometry(page, in: proxy.size) {
+                            LayoutShapeDraftOverlay(draft: draft, geometry: geometry, unit: model.unit)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
                         // The anchor tool's nodes and handles (#861).
                         LayoutNodeOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
                             .map { geometry in
@@ -181,11 +185,17 @@ struct LayoutPageCanvas: View {
                                 Button { showingGuides = true } label: { Image(systemName: "ruler") }
                                     .accessibilityLabel("Rulers and Guides").help("Rulers, guides and grid spacing")
                                     .popover(isPresented: $showingGuides) { LayoutGuideControls(model: model) }
-                                Button { model.addRectangle() } label: {
-                                    Label("Add Rectangle", systemImage: "rectangle")
+                                if model.tool.drawsShape {
+                                    Button { _ = model.placeShapeAtCentre() } label: { Text("Place \(model.tool.title)") }
+                                        .help("Place a shape at the centre of the page (Return), then edit its dimensions")
+                                        .buttonStyle(.bordered)
+                                } else {
+                                    Button { model.addRectangle() } label: {
+                                        Label("Add Rectangle", systemImage: "rectangle")
+                                    }
+                                    .help("Add a 50 × 30 mm rectangle at the centre of the page")
+                                    .buttonStyle(.bordered)
                                 }
-                                .help("Add a 50 × 30 mm rectangle at the centre of the page")
-                                .buttonStyle(.bordered)
                             }
                             .padding(.leading, 30).padding(.top, 30)
                         }

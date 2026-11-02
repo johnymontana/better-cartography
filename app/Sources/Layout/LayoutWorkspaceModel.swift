@@ -18,6 +18,7 @@ final class LayoutWorkspaceModel {
     var selectedPageID: String? {
         didSet {
             if let draft = penDraft, draft.pageID != selectedPage?.id { penDraft = nil }
+            if let shapeDraft, shapeDraft.pageID != selectedPage?.id { self.shapeDraft = nil }
             publishActivePage()
         }
     }
@@ -25,7 +26,10 @@ final class LayoutWorkspaceModel {
     /// the page it shows is then the document's active page (#911).
     @ObservationIgnored var isShown = false {
         didSet {
-            if !isShown { exitFrameContents() }
+            if !isShown {
+                shapeDraft = nil
+                exitFrameContents()
+            }
             publishActivePage()
         }
     }
@@ -101,6 +105,7 @@ final class LayoutWorkspaceModel {
         }
     }
     var penReview: LayoutPenReview?
+    var shapeDraft: LayoutShapeDraft?
     var textPress: LayoutTextPress?
     var textDraft: LayoutTextDraft?
     @ObservationIgnored var focusPageCanvas: (() -> Void)?
@@ -115,6 +120,10 @@ final class LayoutWorkspaceModel {
     @ObservationIgnored private var cachedPages: [LayoutPageSummary] = []
     @ObservationIgnored private var cachedListError: String?
     @ObservationIgnored private var cachedGeneration: Int?
+    /// The document that supplied the page geometry displayed for this refresh.
+    /// Replacement can complete on a worker before the next main-actor refresh.
+    @ObservationIgnored private(set) var pageSnapshotOwner: DocumentLifecycleControl?
+    @ObservationIgnored private(set) var pageSnapshotRevision: UInt64 = 0
     static let unitKey = "LayoutWorkspace.displayUnit"
 
     init(document: MapDocument, defaults: UserDefaults = .standard) {
@@ -129,7 +138,13 @@ final class LayoutWorkspaceModel {
     var pages: [LayoutPageSummary] {
         let generation = document.state.refreshGeneration
         if generation != cachedGeneration {
-            (cachedPages, cachedListError) = LayoutPageSummary.decodeList(document.engine.pageList())
+            let engine = document.engine
+            let owner = engine.documentLifecycleControl()
+            let revision = engine.revision()
+            (cachedPages, cachedListError) = LayoutPageSummary.decodeList(engine.pageList())
+            pageSnapshotOwner = !owner.isClosed() && owner.incarnationId() == engine.documentLifecycleControl().incarnationId()
+                && revision == engine.revision() ? owner : nil
+            pageSnapshotRevision = revision
             cachedGeneration = generation
         }
         return cachedPages
@@ -153,6 +168,7 @@ final class LayoutWorkspaceModel {
             textPress = nil
             guideDrag = nil
             snapFeedback = nil
+            shapeDraft = nil
             pasteboard = .fit
             // The page item selection is of one page (#849).
             drag = nil

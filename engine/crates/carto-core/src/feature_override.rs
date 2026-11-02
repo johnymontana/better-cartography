@@ -551,6 +551,37 @@ mod tests {
         let v = serde_json::to_value(&p).unwrap();
         assert!(schema.is_valid(&v), "nested frame path requires reader 12");
         assert_eq!(serde_json::from_value::<Project>(v).unwrap(), p);
+        // The page reader composes with nested representation geometry, and
+        // removing the last new kind restores exactly the old required reader.
+        let mut page = crate::art::Page::new("Shapes", [200., 200.]);
+        let line = crate::art::ArtNode::new("Line", crate::art::ArtKind::Line { to: [-10., 0.] });
+        let group = crate::art::ArtNode::new(
+            "Nested shapes",
+            crate::art::ArtKind::Group {
+                children: vec![line],
+                clip: None,
+                mask: None,
+            },
+        );
+        page.items.push(group);
+        p.pages.push(page);
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 17);
+        let mut wire = serde_json::to_value(&p).unwrap();
+        assert!(
+            schema.is_valid(&wire),
+            "nested v17 shapes plus v12 overrides"
+        );
+        assert_eq!(serde_json::from_value::<Project>(wire.clone()).unwrap(), p);
+        for bad in [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18] {
+            wire["schema_version"] = serde_json::json!(bad);
+            assert!(!schema.is_valid(&wire), "forged schema {bad}");
+            assert!(serde_json::from_value::<Project>(wire.clone()).is_err());
+        }
+        p.pages.clear();
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 12);
+
         let visibility = crate::visibility::VisibilitySettings::montana_atlas(p.document_id);
         p.set_visibility(Some(visibility));
         assert_eq!(p.schema_version, 12);

@@ -24,7 +24,9 @@ pub use snap::{GuideEdit, SnapRequest, SnapResult, SnapSettings, SnapSource, Sna
 
 // Bézier paths (#842).
 mod path;
+mod shape;
 pub use path::{PageNode, PathNodes, PathRecord, PathSpec};
+pub use shape::{ShapeGeometry, ShapeSpec};
 // Point text (#845).
 mod text;
 pub use text::{
@@ -366,6 +368,8 @@ struct ArtSchemas {
     page_summary: PageSummary,
     page_patch: PagePatch,
     rect_spec: RectSpec,
+    shape_spec: ShapeSpec,
+    shape_geometry: ShapeGeometry,
     art_patch: ArtPatch,
     art_record: ArtRecord,
     color_or_none: ColorOrNone,
@@ -502,6 +506,7 @@ fn refused(prefix: &str, error: ArtError) -> SessionError {
     let new_node = matches!(
         prefix,
         "/rect"
+            | "/shape"
             | "/path"
             | "/text"
             | "/frame"
@@ -767,56 +772,24 @@ impl Session {
         page_id: &str,
         spec: RectSpec,
     ) -> Result<AddArt, SessionError> {
-        let page = self.existing_page(page_id)?;
-        let name = match spec.name.as_deref().map(str::trim) {
-            Some(name) => name.to_string(),
-            None => {
-                let rects = self
-                    .project
-                    .pages
-                    .iter()
-                    .flat_map(|p| carto_core::art::group::all_nodes(&p.items))
-                    .filter(|n| matches!(n.kind, ArtKind::Rect { .. }))
-                    .count();
-                format!("Rectangle {}", rects + 1)
-            }
-        };
-        if spec.stroke.is_none() && spec.stroke_width_pt.is_some() {
-            return Err(invalid(
-                "/stroke_width_pt",
-                "a stroke width needs a stroke colour",
-            ));
-        }
         let [w, h] = spec.size_pt;
-        let mut node = ArtNode::new(
-            name,
-            ArtKind::Rect {
-                w,
-                h,
-                corner: spec.corner_pt.unwrap_or(0.0),
+        self.shape_command(
+            page_id,
+            ShapeSpec {
+                name: spec.name,
+                at_pt: spec.at_pt,
+                geometry: ShapeGeometry::Rect {
+                    w,
+                    h,
+                    corner: spec.corner_pt.unwrap_or_default(),
+                },
+                fill: spec.fill,
+                stroke: spec.stroke,
+                stroke_width_pt: spec.stroke_width_pt,
+                index: spec.index,
             },
-        );
-        let [x, y] = spec.at_pt;
-        let mut transform = IDENTITY;
-        (transform[4], transform[5]) = (x, y);
-        node.transform = transform;
-        node.appearance = Appearance::none()
-            .with_fill(self.resolve_paint(spec.fill.as_ref(), ArtField::Fill)?)
-            .with_stroke(
-                self.resolve_paint(spec.stroke.as_ref(), ArtField::Stroke)?
-                    .map(|paint| {
-                        Stroke::new(
-                            paint,
-                            spec.stroke_width_pt.unwrap_or(DEFAULT_STROKE_WIDTH_PT),
-                        )
-                    }),
-            );
-        node.validate().map_err(|e| refused("/rect", e))?;
-        Ok(AddArt {
-            page,
-            node,
-            index: spec.index,
-        })
+            "/rect",
+        )
     }
 
     /// Edit one artwork node as one undo step; `false`, and no step, when

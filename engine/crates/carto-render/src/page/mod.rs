@@ -462,7 +462,12 @@ fn compile_kind(
         ArtKind::NorthArrow { .. } => {
             north_arrow::north_arrow_group(context.project, node, parent, context.items, warnings)
         }
-        ArtKind::Rect { .. } | ArtKind::Path { .. } => node_group(node),
+        ArtKind::Rect { .. }
+        | ArtKind::Path { .. }
+        | ArtKind::Ellipse { .. }
+        | ArtKind::Polygon { .. }
+        | ArtKind::Star { .. }
+        | ArtKind::Line { .. } => node_group(node),
     })
 }
 

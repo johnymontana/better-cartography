@@ -85,6 +85,9 @@ impl PagePatch {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ArtPatch {
+    /// Internal typed shape command; public adapters expose art.shape.set / expand.
+    #[serde(skip)]
+    pub shape_edit: Option<crate::art::shape::ShapeEdit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -312,6 +315,9 @@ impl ArtPatch {
     /// colour is refused at the fill or stroke.
     pub fn apply_to(&self, node: &ArtNode, swatches: &[Swatch]) -> Result<ArtNode, ArtError> {
         let mut next = node.clone();
+        if let Some(edit) = &self.shape_edit {
+            next.kind = edit.apply(&node.kind)?;
+        }
         if let Some(name) = &self.name {
             next.name = name.clone();
         }
@@ -357,7 +363,11 @@ impl ArtPatch {
             // The paint stays as it is, tagged colour and swatch link too.
             stroke = Some(Stroke::new(current.paint().clone(), width));
         }
-        next.appearance = appearance.with_stroke(stroke);
+        next.appearance = if self.stroke.is_some() || self.stroke_width_pt.is_some() {
+            appearance.with_stroke(stroke)
+        } else {
+            appearance
+        };
         let not_for = |field: ArtField| {
             Err(ArtError::new(
                 field,
@@ -461,6 +471,33 @@ impl ArtPatch {
             return not_for(field);
         }
         match &mut next.kind {
+            ArtKind::Line { .. } if self.size_pt.is_some() => return not_for(ArtField::SizePt),
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. } => {
+                if self.corner_pt.is_some() {
+                    return not_for(ArtField::CornerPt);
+                }
+                if self.subpaths.is_some() {
+                    return not_for(ArtField::Subpaths);
+                }
+                if self.fill_rule.is_some() {
+                    return not_for(ArtField::FillRule);
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
+                }
+                if let (
+                    Some([new_w, new_h]),
+                    ArtKind::Ellipse { w, h }
+                    | ArtKind::Polygon { w, h, .. }
+                    | ArtKind::Star { w, h, .. },
+                ) = (self.size_pt, &mut next.kind)
+                {
+                    (*w, *h) = (new_w, new_h);
+                }
+            }
             ArtKind::Rect { w, h, corner } => {
                 if self.subpaths.is_some() {
                     return not_for(ArtField::Subpaths);
@@ -1138,7 +1175,11 @@ impl Command for SetArt {
             (None, Some(name)) => name.as_str(),
             (None, None) => "",
         };
-        format!("Edit “{name}”")
+        match &self.patch.shape_edit {
+            Some(crate::art::shape::ShapeEdit::Expand) => format!("Expand “{name}” to path"),
+            Some(crate::art::shape::ShapeEdit::Set(_)) => format!("Edit shape “{name}”"),
+            None => format!("Edit “{name}”"),
+        }
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
@@ -1489,6 +1530,7 @@ mod tests {
         }
         // Every field of a patch, one step.
         let patch = ArtPatch {
+            shape_edit: None,
             name: Some("Renamed".into()),
             visible: Some(false),
             transform: Some([1.0, 0.0, 0.0, 1.0, 5.0, 6.0]),

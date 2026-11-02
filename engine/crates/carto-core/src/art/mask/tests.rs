@@ -109,7 +109,9 @@ fn a_clip_must_be_a_rect_or_path_directly_in_the_group() {
     }
     let error = p.pages[0].validate().unwrap_err();
     assert!(
-        error.message.contains("only a rectangle or a path clips"),
+        error
+            .message
+            .contains("only a closed parametric shape or a path clips"),
         "{error}"
     );
     // A rectangle does.
@@ -332,7 +334,8 @@ fn a_placed_image_does_not_clip_but_is_clipped() {
     );
     let err = refused.validate().unwrap_err();
     assert!(
-        err.message.contains("only a rectangle or a path clips"),
+        err.message
+            .contains("only a closed parametric shape or a path clips"),
         "{}",
         err.message
     );

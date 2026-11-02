@@ -200,7 +200,7 @@ fn bad_input_and_locks_are_refused_without_a_change() {
     let (path, message) = path_of(s.art_clip_make(&outer_id, Some(&g)));
     assert_eq!(path, "/by");
     assert!(
-        message.contains("only a rectangle or a path clips"),
+        message.contains("only a closed parametric shape or a path clips"),
         "{message}"
     );
     s.undo().unwrap();

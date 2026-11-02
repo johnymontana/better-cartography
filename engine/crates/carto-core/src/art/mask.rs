@@ -79,9 +79,16 @@ pub fn clip_of(node: &ArtNode) -> Option<ArtId> {
     }
 }
 
-/// Whether `node` can clip a group: a rectangle or a path.
+/// Whether `node` can clip a group with the outline of a closed shape or a path.
 pub fn can_clip(node: &ArtNode) -> bool {
-    matches!(node.kind, ArtKind::Rect { .. } | ArtKind::Path { .. })
+    matches!(
+        node.kind,
+        ArtKind::Rect { .. }
+            | ArtKind::Path { .. }
+            | ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+    )
 }
 
 /// How deep clipping and masked groups nest in `node`: 0 when there is
@@ -118,7 +125,7 @@ pub(super) fn validate(children: &[ArtNode], clip: Option<ArtId>) -> Result<(), 
         }
         Some(by) if !can_clip(by) => {
             return fail(format!(
-                "the group is clipped by “{}”, a {}; only a rectangle or a path clips",
+                "the group is clipped by “{}”, a {}; only a closed parametric shape or a path clips",
                 by.name,
                 by.kind.noun()
             ));
@@ -154,8 +161,15 @@ pub fn clip_outline(node: &ArtNode) -> Option<display_list::Path> {
             let closed: Vec<_> = subpaths.iter().filter(|s| s.closed).cloned().collect();
             path::to_ir_path(&closed, *fill_rule)
         }
+        ArtKind::Ellipse { .. } | ArtKind::Polygon { .. } | ArtKind::Star { .. } => {
+            path::to_ir_path(
+                &[node.kind.shape_geometry().expect("closed shape").subpath()],
+                super::FillRule::Nonzero,
+            )
+        }
         // A scale bar (#853) or a north arrow (#865) is not a clip shape.
-        ArtKind::Text { .. }
+        ArtKind::Line { .. }
+        | ArtKind::Text { .. }
         | ArtKind::Frame { .. }
         | ArtKind::Group { .. }
         | ArtKind::Image { .. }

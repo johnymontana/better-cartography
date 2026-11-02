@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 12
+      "maximum": 17
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -353,6 +353,94 @@
       "required": [
         "layers"
       ]
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 17
+        },
+        "pages": {
+          "contains": {
+            "$ref": "#shapePage"
+          }
+        }
+      },
+      "required": [
+        "pages"
+      ]
+    }
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "pages": {
+            "contains": {
+              "properties": {
+                "items": {
+                  "contains": {
+                    "properties": {
+                      "kind": {
+                        "anyOf": [
+                          {
+                            "properties": {
+                              "type": {
+                                "enum": [
+                                  "ellipse",
+                                  "polygon",
+                                  "star",
+                                  "line"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          },
+                          {
+                            "properties": {
+                              "type": {
+                                "const": "group"
+                              },
+                              "children": {
+                                "contains": {
+                                  "$ref": "#shapeNode"
+                                }
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "children"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "$anchor": "shapeNode",
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                }
+              },
+              "$anchor": "shapePage",
+              "required": [
+                "items"
+              ]
+            }
+          }
+        },
+        "required": [
+          "pages"
+        ]
+      },
+      "then": {
+        "properties": {
+          "schema_version": {
+            "const": 17
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -5676,6 +5764,117 @@
             "type",
             "w",
             "h"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "ellipse"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "sides": {
+              "type": "integer",
+              "format": "uint16",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "type": {
+              "type": "string",
+              "const": "polygon"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h",
+            "sides"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "points": {
+              "type": "integer",
+              "format": "uint16",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "inner": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "star"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h",
+            "points",
+            "inner"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "type": {
+              "type": "string",
+              "const": "line"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "to"
           ]
         },
         {

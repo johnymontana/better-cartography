@@ -305,12 +305,16 @@ struct LayoutDrag: Equatable, Sendable {
 /// An artwork node's kind as the engine names it (`ArtKind`'s `type`), with
 /// the symbol the Items on This Page list shows (#847, board 19).
 enum LayoutArtKind: String, Sendable {
-    case rect, path, text, frame, group, image, legend
+    case rect, ellipse, polygon, star, line, path, text, frame, group, image, legend
     /// A kind this build does not know yet (a later engine's).
     case other
 
     var symbol: String {
         switch self {
+        case .ellipse: "oval"
+        case .polygon: "pentagon"
+        case .star: "star"
+        case .line: "line.diagonal"
         case .rect: "rectangle"
         case .path: "scribble"
         case .text: "textformat"
@@ -325,6 +329,7 @@ enum LayoutArtKind: String, Sendable {
     /// "map frame", for VoiceOver.
     var noun: String {
         switch self {
+        case .ellipse, .polygon, .star, .line: rawValue
         case .rect: "rectangle"
         case .path: "path"
         case .text: "text"

@@ -190,6 +190,26 @@ fn hit_through(
             }
             None
         }
+        ArtKind::Ellipse { .. }
+        | ArtKind::Polygon { .. }
+        | ArtKind::Star { .. }
+        | ArtKind::Line { .. } => {
+            let shape = node
+                .kind
+                .shape_geometry()
+                .expect("parametric shape")
+                .subpath();
+            if band
+                .as_ref()
+                .is_some_and(|b| b.hits(t, p, shape.segments()))
+            {
+                Some(HitPart::Stroke)
+            } else if fill && shape.closed && path_contains(&[shape], FillRule::Nonzero, t, p) {
+                Some(HitPart::Fill)
+            } else {
+                None
+            }
+        }
         ArtKind::Path {
             subpaths,
             fill_rule,
@@ -355,14 +375,13 @@ fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
             subpaths,
             fill_rule,
         } => path_contains(subpaths, *fill_rule, t, p),
-        ArtKind::Text { .. }
-        | ArtKind::Frame { .. }
-        | ArtKind::Group { .. }
-        | ArtKind::Image { .. }
-        | ArtKind::ScaleBar { .. }
-        | ArtKind::Legend { .. }
-        | ArtKind::NorthArrow { .. }
-        | ArtKind::Attribution { .. } => false,
+        ArtKind::Ellipse { .. } | ArtKind::Polygon { .. } | ArtKind::Star { .. } => path_contains(
+            &[by.kind.shape_geometry().expect("closed shape").subpath()],
+            FillRule::Nonzero,
+            t,
+            p,
+        ),
+        _ => false,
     }
 }
 
@@ -372,14 +391,14 @@ fn outline_of(node: &ArtNode) -> Vec<Segment> {
     match &node.kind {
         ArtKind::Rect { w, h, corner } => rect_outline(*w, *h, corner.min(w.min(*h) / 2.0)),
         ArtKind::Path { subpaths, .. } => subpaths.iter().flat_map(Subpath::segments).collect(),
-        ArtKind::Text { .. }
-        | ArtKind::Frame { .. }
-        | ArtKind::Group { .. }
-        | ArtKind::Image { .. }
-        | ArtKind::ScaleBar { .. }
-        | ArtKind::Legend { .. }
-        | ArtKind::NorthArrow { .. }
-        | ArtKind::Attribution { .. } => Vec::new(),
+        ArtKind::Ellipse { .. } | ArtKind::Polygon { .. } | ArtKind::Star { .. } => node
+            .kind
+            .shape_geometry()
+            .expect("closed shape")
+            .subpath()
+            .segments()
+            .collect(),
+        _ => Vec::new(),
     }
 }
 

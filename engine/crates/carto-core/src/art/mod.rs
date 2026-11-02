@@ -90,6 +90,7 @@ pub mod path;
 // Node editing of paths: move, modes, insert, delete, split, join (#861).
 pub mod path_edit;
 mod rect;
+pub mod shape;
 pub mod text;
 // Paragraph and character styles and style runs (#867).
 pub mod text_style;
@@ -359,6 +360,24 @@ pub enum ArtKind {
         #[serde(default)]
         corner: f64,
     },
+    Ellipse {
+        w: f64,
+        h: f64,
+    },
+    Polygon {
+        w: f64,
+        h: f64,
+        sides: u16,
+    },
+    Star {
+        w: f64,
+        h: f64,
+        points: u16,
+        inner: f64,
+    },
+    Line {
+        to: [f64; 2],
+    },
     /// Open and closed subpaths of Bézier nodes and the rule that decides
     /// what their fill covers ([`path`]).
     Path {
@@ -549,6 +568,11 @@ fn clip_by_default() -> bool {
 /// point at the argument that holds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArtField {
+    Geometry,
+    Sides,
+    Points,
+    Inner,
+    To,
     Name,
     SizePt,
     MarginsPt,
@@ -724,6 +748,11 @@ impl ArtField {
     pub const fn name(self) -> &'static str {
         match self {
             ArtField::Name => "name",
+            ArtField::Geometry => "geometry",
+            ArtField::Sides => "sides",
+            ArtField::Points => "points",
+            ArtField::Inner => "inner",
+            ArtField::To => "to",
             ArtField::SizePt => "size_pt",
             ArtField::MarginsPt => "margins_pt",
             ArtField::BleedPt => "bleed_pt",
@@ -1097,6 +1126,14 @@ impl ArtNode {
             ArtKind::Rect { w, h, .. }
             | ArtKind::Frame { w, h, .. }
             | ArtKind::Image { w, h, .. } => transformed_box(t, [0.0, 0.0, *w, *h]),
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. } => self
+                .kind
+                .shape_geometry()
+                .expect("parametric shape")
+                .bounds(t),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, t),
             ArtKind::Text { anchor, frame, .. } => transformed_box(t, text::bounds(*anchor, frame)),
             ArtKind::Group { children, clip, .. } => match mask::clip_child(children, *clip) {
@@ -1168,6 +1205,10 @@ impl ArtKind {
     pub fn kind_name(&self) -> &'static str {
         match self {
             ArtKind::Rect { .. } => "rect",
+            ArtKind::Ellipse { .. } => "ellipse",
+            ArtKind::Polygon { .. } => "polygon",
+            ArtKind::Star { .. } => "star",
+            ArtKind::Line { .. } => "line",
             ArtKind::Path { .. } => "path",
             ArtKind::Text { .. } => "text",
             ArtKind::Frame { .. } => "frame",
@@ -1184,6 +1225,10 @@ impl ArtKind {
     pub fn noun(&self) -> &'static str {
         match self {
             ArtKind::Rect { .. } => "rectangle",
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. } => self.kind_name(),
             ArtKind::Path { .. } => "path",
             ArtKind::Text { .. } => "text",
             ArtKind::Frame { .. } => "map frame",
@@ -1199,6 +1244,10 @@ impl ArtKind {
     pub fn validate(&self) -> Result<(), ArtError> {
         match self {
             ArtKind::Rect { w, h, corner } => rect::validate(*w, *h, *corner),
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. } => self.shape_geometry().expect("parametric shape").validate(),
             ArtKind::Path { subpaths, .. } => path::validate_subpaths(subpaths),
             ArtKind::Text {
                 content,
@@ -1279,6 +1328,10 @@ impl ArtKind {
     pub fn check_appearance(&self, appearance: &Appearance) -> Result<(), ArtError> {
         match self {
             ArtKind::Rect { .. }
+            | ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. }
             | ArtKind::Path { .. }
             | ArtKind::Frame { .. }
             | ArtKind::Image { .. } => Ok(()),
@@ -1307,6 +1360,13 @@ impl ArtKind {
     pub fn local_bounds(&self) -> [f64; 4] {
         match self {
             ArtKind::Rect { w, h, .. } => rect::bounds(*w, *h),
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. } => self
+                .shape_geometry()
+                .expect("parametric shape")
+                .bounds(&IDENTITY),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &IDENTITY),
             ArtKind::Text { anchor, frame, .. } => text::bounds(*anchor, frame),
             ArtKind::Frame { w, h, .. } => rect::bounds(*w, *h),
@@ -1341,6 +1401,14 @@ impl ArtKind {
     pub fn to_items(&self, appearance: &Appearance) -> Vec<crate::display_list::Item> {
         match self {
             ArtKind::Rect { w, h, corner } => rect::to_items(*w, *h, *corner, appearance),
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. } => path::to_items(
+                &[self.shape_geometry().expect("parametric shape").subpath()],
+                FillRule::Nonzero,
+                appearance,
+            ),
             ArtKind::Path {
                 subpaths,
                 fill_rule,
@@ -1438,7 +1506,11 @@ impl ArtKind {
             ArtKind::ScaleBar { frame, .. }
             | ArtKind::Legend { frame, .. }
             | ArtKind::NorthArrow { frame, .. } => Some(*frame),
-            ArtKind::Rect { .. }
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. }
+            | ArtKind::Rect { .. }
             | ArtKind::Path { .. }
             | ArtKind::Text { .. }
             | ArtKind::Frame { .. }

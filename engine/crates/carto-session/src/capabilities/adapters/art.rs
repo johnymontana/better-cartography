@@ -41,6 +41,7 @@ fn rect(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.str("art_id")?;
     let patch = ArtPatch {
+        shape_edit: None,
         name: a.opt_str("name")?,
         visible: a.opt_bool("visible")?,
         transform: a.opt::<[f64; 6]>("transform")?,

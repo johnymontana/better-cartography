@@ -201,7 +201,9 @@ impl PageCheck<'_> {
                 art_id: node.id,
             };
             let slots = node.appearance.slots();
-            let painted = slots.iter().any(paints);
+            let painted = slots.iter().any(|slot| {
+                paints(slot) && !(matches!(node.kind, ArtKind::Line { .. }) && slot.kind.is_fill())
+            });
             let filled = slots.iter().any(|s| s.kind.is_fill() && paints(s));
             let mut ink = Some(bounds);
             match &node.kind {
@@ -329,7 +331,13 @@ impl PageCheck<'_> {
                 // well. Offer a slot edit only on an object whose appearance
                 // supplies all of its ink, and only for a single affected slot.
                 let all_slot_inks = match &node.kind {
-                    ArtKind::Rect { .. } | ArtKind::Path { .. } | ArtKind::Image { .. } => true,
+                    ArtKind::Rect { .. }
+                    | ArtKind::Path { .. }
+                    | ArtKind::Image { .. }
+                    | ArtKind::Ellipse { .. }
+                    | ArtKind::Polygon { .. }
+                    | ArtKind::Star { .. }
+                    | ArtKind::Line { .. } => true,
                     ArtKind::Text { runs, .. } => runs.is_empty(),
                     _ => false,
                 };

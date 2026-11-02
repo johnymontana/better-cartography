@@ -23,12 +23,14 @@ const VISIBILITY_SCHEMA_VERSION: u32 = 7;
 const TERRAIN_SURFACE_SCHEMA_VERSION: u32 = 8;
 const MEASUREMENT_SCHEMA_VERSION: u32 = 9;
 const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
-pub const SCHEMA_VERSION: u32 = REPRESENTATION_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9 and 12";
+const SHAPE_SCHEMA_VERSION: u32 = 17;
+pub const SCHEMA_VERSION: u32 = SHAPE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12 and 17";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(MEASUREMENT_SCHEMA_VERSION)).contains(&version)
         || version == u64::from(REPRESENTATION_SCHEMA_VERSION)
+        || version == u64::from(SHAPE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -156,10 +158,18 @@ impl FromStr for DocumentId {
             {"required":["frames"],"properties":{"frames":{"not":{"additionalProperties":{"not":{"$ref":"#representationMap"}}}}}},
             {"required":["conflicts"],"properties":{"conflicts":{"contains":{"required":["override"],"properties":{"override":{"required":["geometry"],"properties":{"geometry":{"type":"object"}}}}}}}}
         ]}}}
-    ]}}},"required":["layers"]}
+    ]}}},"required":["layers"]},
+    {"required":["pages"],"properties":{"schema_version":{"const":17},"pages":{"contains":{"$ref":"#shapePage"}}}}
+], "allOf" = [
+    {"if":{"required":["pages"],"properties":{"pages":{"contains":{"$anchor":"shapePage","required":["items"],"properties":{
+        "items":{"contains":{"$anchor":"shapeNode","required":["kind"],"properties":{"kind":{"anyOf":[
+            {"required":["type"],"properties":{"type":{"enum":["ellipse","polygon","star","line"]}}},
+            {"required":["type","children"],"properties":{"type":{"const":"group"},"children":{"contains":{"$ref":"#shapeNode"}}}}
+        ]}}}}
+    }}}}},"then":{"properties":{"schema_version":{"const":17}}}}
 ]))]
 pub struct Project {
-    #[schemars(range(min = 6, max = 12))]
+    #[schemars(range(min = 6, max = 17))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -457,6 +467,20 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        fn contains_shape(nodes: &[crate::art::ArtNode]) -> bool {
+            use crate::art::ArtKind;
+            nodes.iter().any(|node| match &node.kind {
+                ArtKind::Ellipse { .. }
+                | ArtKind::Polygon { .. }
+                | ArtKind::Star { .. }
+                | ArtKind::Line { .. } => true,
+                ArtKind::Group { children, .. } => contains_shape(children),
+                _ => false,
+            })
+        }
+        if self.pages.iter().any(|page| contains_shape(&page.items)) {
+            return SHAPE_SCHEMA_VERSION;
+        }
         let layer_minimum = self
             .layers
             .iter()
@@ -488,7 +512,7 @@ impl Project {
         let required = self.required_schema_version();
         if self.schema_version != required {
             return Err(format!(
-                "project schema version {} does not match its visibility settings, terrain lineage and representation geometry (expected {required})",
+                "project schema version {} does not match its visibility settings, terrain lineage representation geometry and artwork (expected {required})",
                 self.schema_version
             ));
         }

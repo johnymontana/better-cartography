@@ -65,9 +65,11 @@ extension LayoutWorkspaceModel {
     static let rulerWidth = 22.0
 
     func gestureOrigin() -> LayoutGestureOrigin? {
-        let history = document.engine.documentLifecycleControl()
-        guard !history.isClosed(), let page = selectedPage else { return nil }
-        return LayoutGestureOrigin(history: history, revision: document.engine.revision(), pageID: page.id)
+        let engine = document.engine
+        guard let page = selectedPage, let history = pageSnapshotOwner, !history.isClosed(),
+              history.incarnationId() == engine.documentLifecycleControl().incarnationId(),
+              pageSnapshotRevision == engine.revision() else { return nil }
+        return LayoutGestureOrigin(history: history, revision: pageSnapshotRevision, pageID: page.id)
     }
 
     /// The exact coordinate corrected by Session::snap. Lines are cleared on every miss.

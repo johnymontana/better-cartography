@@ -620,3 +620,68 @@ fn area_and_path_text_from_the_cli_report_overset_and_export_a_text_path() {
     let again = json_of(&["art", "get", p, &curved, "--json"]);
     assert_eq!(again["node"]["kind"]["frame"]["path"], arc.as_str());
 }
+
+#[test]
+fn cli_parametric_shape_round_trips_physical_size_and_expands_in_place() {
+    let temp = tempfile::tempdir().unwrap();
+    let package = temp.path().join("shapes.bcarto");
+    let p = path(&package);
+    carto(&["new", p]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    let added = json_of(&[
+        "art",
+        "shape",
+        "add",
+        p,
+        "--page",
+        "1",
+        "--at",
+        "20mm,30mm",
+        "--fill",
+        "#0080aa",
+        "--json",
+        "ellipse",
+        "--size",
+        "20mm,20mm",
+    ]);
+    let id = added["node"]["id"].as_str().unwrap();
+    assert_eq!(
+        json_of(&[
+            "art",
+            "shape",
+            "set",
+            p,
+            id,
+            "--json",
+            "ellipse",
+            "--size",
+            "40mm,40mm"
+        ]),
+        true
+    );
+    let saved = json_of(&["art", "get", p, id, "--json"]);
+    assert_eq!(saved["node"]["kind"]["type"], "ellipse");
+    assert!(close(&saved["node"]["kind"]["w"], 40. * 72. / 25.4));
+    let file = package.join("project.json");
+    let bytes = std::fs::read(&file).unwrap();
+    let refused = run(&[
+        "art",
+        "shape",
+        "set",
+        p,
+        id,
+        "polygon",
+        "--size",
+        "10mm,20mm",
+        "--sides",
+        "4",
+    ]);
+    assert!(!refused.status.success());
+    assert_eq!(std::fs::read(file).unwrap(), bytes);
+    assert_eq!(json_of(&["art", "shape", "expand", p, id, "--json"]), true);
+    let listed = json_of(&["art", "list", p, "--json"]);
+    assert_eq!(listed[0]["node"]["id"], id);
+    assert_eq!(listed[0]["node"]["kind"]["type"], "path");
+    assert_eq!(listed[0]["node"]["appearance"], saved["node"]["appearance"]);
+    assert_eq!(listed[0]["bounds_pt"], saved["bounds_pt"]);
+}

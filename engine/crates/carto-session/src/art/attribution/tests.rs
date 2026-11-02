@@ -1262,7 +1262,8 @@ fn a_block_in_a_clipping_group_is_credited_and_drawn_inside_the_clip_but_never_c
         SessionError::Validation(p) => {
             assert_eq!(p[0].path, "/by");
             assert!(
-                p[0].message.contains("only a rectangle or a path clips"),
+                p[0].message
+                    .contains("only a closed parametric shape or a path clips"),
                 "{p:?}"
             );
         }

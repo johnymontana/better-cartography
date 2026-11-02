@@ -39,6 +39,7 @@ pub(crate) use adapters::{
 };
 mod art;
 mod art_appearance;
+mod art_shape;
 // Compound paths and path booleans (#873).
 mod art_boolean;
 // Offset path and outline stroke (#889).
@@ -132,7 +133,7 @@ pub const VERBS: &[&str] = &[
     "get", "list", "set", "add", "remove", "move", "rename", "group", "ungroup", "import",
     "export", "render", "preview", "check", "apply", "save", "open", "close", "revert", "undo",
     "redo", "cancel", "retry", "verify", "begin", "commit", "query", "describe", "observe", "run",
-    "pick", "toggle",
+    "pick", "toggle", "expand",
 ];
 
 /// Action rows whose `effect` is a placeholder because each run takes the
@@ -608,6 +609,7 @@ pub fn manifest() -> &'static [Capability] {
             art_text_style::ROWS,
             color::ROWS,
             art_appearance::ROWS,
+            art_shape::ROWS,
             art_group::ROWS,
             art_frame_override::ROWS,
             art_clip::ROWS,

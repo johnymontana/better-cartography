@@ -274,6 +274,7 @@ extension LayoutWorkspaceModel {
     /// contents mode on the one selected frame. `false` when it did
     /// neither, so the key goes on.
     func canvasReturn() -> Bool {
+        if tool.drawsShape { return shapeDraft == nil && placeShapeAtCentre() }
         if finishPen() { return true }
         guard penDraft == nil, tool != .pen, activeFrameContents == nil,
               let item = selectedFrameItem, !item.locked else { return false }

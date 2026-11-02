@@ -250,7 +250,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("only a rectangle or a path clips"),
+            error.contains("only a closed parametric shape or a path clips"),
             "{error}"
         );
         assert_eq!(content(&p), before);

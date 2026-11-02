@@ -395,6 +395,7 @@ fn keep_stroke(
     let mut patch = ArtPatch::default();
     // The baked geometry is K·p + shift; its transform takes it back:
     // T(p) · S · T(−p) · M · K⁻¹ · T(−shift), whose linear part is M's.
+    let mut baked = [kx, ky];
     let shift = match &node.kind {
         // A valid map frame is resized by `frame_resize` instead; one whose
         // transform is not a translation is baked as a rectangle and then
@@ -406,6 +407,19 @@ fn keep_stroke(
                 if kx < 0.0 { w } else { 0.0 },
                 if ky < 0.0 { h } else { 0.0 },
             ]
+        }
+        ArtKind::Ellipse { w, h } | ArtKind::Polygon { w, h, .. } | ArtKind::Star { w, h, .. } => {
+            // Keep any reflection in the placement so a north-pointing star retains its orientation.
+            baked = [kx.abs(), ky.abs()];
+            patch.size_pt = Some([w * baked[0], h * baked[1]]);
+            [0., 0.]
+        }
+        ArtKind::Line { to } => {
+            use carto_core::art::shape::{ShapeEdit, ShapeGeometry};
+            patch.shape_edit = Some(ShapeEdit::Set(ShapeGeometry::Line {
+                to: [to[0] * kx, to[1] * ky],
+            }));
+            [0., 0.]
         }
         ArtKind::Path { subpaths, .. } => {
             let map = |p: [f64; 2]| [p[0] * kx, p[1] * ky];
@@ -446,7 +460,7 @@ fn keep_stroke(
         }
     };
     let back = compose(
-        &scaling(1.0 / kx, 1.0 / ky),
+        &scaling(1.0 / baked[0], 1.0 / baked[1]),
         &translation(-shift[0], -shift[1]),
     );
     let s = about(origin, &scaling(sx, sy));

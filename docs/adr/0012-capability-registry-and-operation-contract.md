@@ -152,7 +152,7 @@ exempt.
   `open_blank`). The vocabulary is fixed at `get, list, set, add, remove, move,
   rename, group, ungroup, import, export, render, preview, check, apply, save, open,
   close, revert, undo, redo, cancel, retry, verify, begin, commit, query, describe,
-  observe, run, pick, toggle`; one meaning has one verb (removal is always `remove`,
+  observe, run, pick, toggle, expand`; one meaning has one verb (removal is always `remove`,
   never `delete`; creation is `add`; search is `query`). Extending it changes this
   contract and needs an amendment of this ADR. Examples: `layer.style.set`, `layer.tree.move`, `data.column.add`,
   `label.override.set`, `view.extent.set`, `projection.crs.set`, `export.raster.run`,
@@ -1771,3 +1771,8 @@ Inspection remains available, and regeneration preserves explicit manual label
 overrides. This conservative refusal does not complete broader v1 constraint or
 model/native qualification under #50; Terrain v2 and the separate #328 remote
 generation counterparts remain outside this admission.
+
+### Parametric artwork expansion (#871, 2026-11-02)
+
+The `expand` verb converts an authored parametric object into explicit editable geometry.
+`art.shape.expand` replaces the shape with a path under the same artwork ID in one undo step.

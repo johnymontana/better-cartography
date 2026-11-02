@@ -3646,6 +3646,7 @@ mod art_boolean;
 mod art_path_edit;
 // Offset path and outline stroke, as JSON text (#889).
 mod art_offset;
+mod art_shape;
 // The document's colour profiles: inspect, assign and convert, as JSON text (#860).
 mod color_profile;
 // Per-feature fill, stroke, hidden and offset overrides, as JSON text (#876).

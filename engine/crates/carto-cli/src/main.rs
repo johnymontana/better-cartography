@@ -42,6 +42,7 @@ mod art_effect;
 mod art_svg;
 // Offset path and outline stroke (#889).
 mod art_offset;
+mod art_shape;
 mod capability;
 mod catalog;
 mod catalog_3dep;

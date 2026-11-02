@@ -128,14 +128,14 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     /// The active text editor retains focus when it cannot commit.
     var admitPointer: (() -> Bool)?
     /// A press, a drag and a release; the flag is Shift.
-    var onMouseDown: ((CGPoint, Bool) -> Void)?
+    var onMouseDown: ((CGPoint, Bool, Bool) -> Void)?
     /// A double-click; `true` when it isolated a group (#855) or entered
     /// crop mode on an image (#874).
     var onDoubleClick: ((CGPoint) -> Bool)?
     var onControlModifier: ((Bool) -> Void)?
-    var onFinalDragPoint: ((CGPoint, Bool) -> Void)?
-    var onMouseDragged: ((CGPoint, Bool) -> Void)?
-    var onMouseUp: ((CGPoint) -> Void)?
+    var onFinalDragPoint: ((CGPoint, Bool, Bool) -> Void)?
+    var onMouseDragged: ((CGPoint, Bool, Bool) -> Void)?
+    var onMouseUp: ((CGPoint, Bool, Bool) -> Void)?
     /// An arrow key's nudge in page points; `false` when nothing moved, so
     /// the key goes on up the responder chain.
     var onNudge: ((Double, Double) -> Bool)?
@@ -235,24 +235,24 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
         // A double-click isolates a group (#855) or crops an image (#874);
         // on anything else it is a press like any other.
         if event.clickCount == 2, onDoubleClick?(viewPoint(event)) == true { return }
-        onMouseDown?(viewPoint(event), event.modifierFlags.contains(.shift))
+        onMouseDown?(viewPoint(event), event.modifierFlags.contains(.shift), event.modifierFlags.contains(.option))
     }
 
     override func mouseDragged(with event: NSEvent) {
         onControlModifier?(event.modifierFlags.contains(.control))
-        onMouseDragged?(viewPoint(event), event.modifierFlags.contains(.shift))
+        onMouseDragged?(viewPoint(event), event.modifierFlags.contains(.shift), event.modifierFlags.contains(.option))
     }
 
     override func flagsChanged(with event: NSEvent) {
         super.flagsChanged(with: event)
         onControlModifier?(event.modifierFlags.contains(.control))
-        onFinalDragPoint?(viewPoint(event), event.modifierFlags.contains(.shift))
+        onFinalDragPoint?(viewPoint(event), event.modifierFlags.contains(.shift), event.modifierFlags.contains(.option))
     }
 
     override func mouseUp(with event: NSEvent) {
         onControlModifier?(event.modifierFlags.contains(.control))
-        onFinalDragPoint?(viewPoint(event), event.modifierFlags.contains(.shift))
-        onMouseUp?(viewPoint(event))
+        onFinalDragPoint?(viewPoint(event), event.modifierFlags.contains(.shift), event.modifierFlags.contains(.option))
+        onMouseUp?(viewPoint(event), event.modifierFlags.contains(.shift), event.modifierFlags.contains(.option))
     }
 
     // MARK: Pen (#858)
@@ -351,16 +351,17 @@ struct LayoutPageArtworkView: NSViewRepresentable {
         // The chosen tool's gesture: the pen's (#858) or a selection's (#849).
         view.admitPointer = { [weak model] in model?.finishTextEditing() != false }
         view.onControlModifier = { [weak model] in model?.controlSuppressesSnap = $0 }
-        view.onFinalDragPoint = { [weak model] point, shift in
+        view.onFinalDragPoint = { [weak model] point, shift, option in
             guard let model else { return }
             if model.guideDrag != nil { model.dragGuide(to: point) }
+            else if model.shapeDraft != nil { model.updateShape(to: point, shift: shift, option: option) }
             else if model.drag?.isActive == true { model.updateDrag(to: point, constrained: shift) }
             else if model.penDraft?.press?.dragging == true { model.penDragged(to: point, shift: shift) }
         }
-        view.onMouseDown = { [weak model] point, shift in model?.canvasMouseDown(at: point, shift: shift) }
+        view.onMouseDown = { [weak model] point, shift, option in model?.canvasMouseDown(at: point, shift: shift, option: option) }
         view.onDoubleClick = { [weak model] point in model?.canvasDoubleClick(at: point) ?? false }
-        view.onMouseDragged = { [weak model] point, shift in model?.canvasMouseDragged(to: point, shift: shift) }
-        view.onMouseUp = { [weak model] point in model?.canvasMouseUp(at: point) }
+        view.onMouseDragged = { [weak model] point, shift, option in model?.canvasMouseDragged(to: point, shift: shift, option: option) }
+        view.onMouseUp = { [weak model] point, shift, option in model?.canvasMouseUp(at: point, shift: shift, option: option) }
         view.onMouseMoved = { [weak model] point, shift in model?.penMoved(to: point, shift: shift) }
         view.onTool = { [weak model] tool in model?.chooseTool(tool) ?? false }
         view.onReturn = { [weak model] in model?.canvasReturn() ?? false }

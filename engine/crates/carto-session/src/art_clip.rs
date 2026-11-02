@@ -94,7 +94,7 @@ impl Session {
             return Err(range(
                 "/by",
                 format!(
-                    "{which} is a {}; only a rectangle or a path clips",
+                    "{which} is a {}; only a closed parametric shape or a path clips",
                     by_node.kind.noun()
                 ),
             ));
