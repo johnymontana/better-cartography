@@ -2,13 +2,20 @@
 
 | Script | Purpose |
 |---|---|
-| `m3-round.js` | Runs one round of the implementation loop: plan, implement, review and fix a batch of issues. |
+| `m3-round.js` | Runs one round of the implementation loop: plan, implement, review and fix a batch of issues. Used for M3 and M3.1. |
+| `m4-round.js` | The M4 successor of `m3-round.js`: implements each issue in a persistent worktree it keeps for the fix rounds, reviews on disk, and with `mergeGate: "hosted"` (the default) labels approved pull requests itself. The M5 scheduler runs it once per slice. |
+| `m5-scheduler.js` | Pipelined M5 driver: keeps several slices in flight and repairs refused pull requests (below). |
+| `m5-schedule.json` | The M5 slice table the scheduler reads (number, round, lane, dependencies, parents, pointers). |
 | `generate_issues.py` | Created the labels, milestones and issues from `PLAN.md` (October 2026). Idempotent (it matches by title and skips existing items); not part of normal work. `python3 scripts/roadmap/generate_issues.py [--repo owner/name] [--dry-run]` |
 
 Process rules, the milestone sequence and the design references are in `AGENTS.md`; this file
 covers only how to run the loop.
 
 ## Running a round
+
+This section describes `m3-round.js`; `m4-round.js` takes the same arguments (its `milestone`
+defaults to `M4 Data acquisition`) plus `mergeGate` (`"hosted"` or `"local"`), `fablePlan`
+(issue numbers whose planner runs on Fable), `planModel` and `maxReviewRounds` (default 2).
 
 `m3-round.js` is a script for the Claude Code `Workflow` tool, not a Node program. From a
 Claude Code session in an up-to-date `main` checkout, with `gh` authenticated:
@@ -67,8 +74,17 @@ explicitly to choose the batch yourself.
   repaired; tooling and documentation pull requests neither wait nor hold.
   Pull requests that change only `docs/`, `changelog.d/`, `website/` or root Markdown files
   merge without a run.
-- A failed run adds `ci-failed` with the reason. Fix it, push, and remove the label.
-  `scripts/local-ci.sh <pr> [<pr>...]` is the fallback only when hosted runs cannot start.
+- A failed run adds `ci-failed` with the reason. If the pull request still merges cleanly the
+  failure is probably a load flake: re-run the failed jobs once (`gh run rerun <run> --failed`)
+  and remove the `ci-failed` label, since the queue skips a labelled pull request. Otherwise
+  repair it, push, and remove the label. A repair of an approved pull request merges
+  `origin/main` into the branch and pushes plainly, never rebasing or force-pushing; only a
+  loop's own fix round on its not-yet-approved branch rebases and pushes with
+  `--force-with-lease`. Adding any label while a run is in progress cancels that run
+  (AGENTS.md, *Build and test*); removing one does not.
+- `scripts/local-ci.sh <pr> [<pr>...]` is the fallback when hosted runs cannot start, or the
+  way to test a batch together as a train before it merges: merge the train in order by hand
+  and check main's tree against the receipt.
 - Out-of-scope findings go as one line on the triage issue. Nobody files issues from a
   branch, and there are no per-issue evidence documents.
 - UI pull requests name the native concept board (`design/native-v0.2/boards/`) and carry an
@@ -77,17 +93,18 @@ explicitly to choose the batch yourself.
 
 ## Moving to the next milestone
 
-Pass `milestone` explicitly once M3.1 closes. The sequence and exact titles are:
+The execution sequence and exact milestone titles are:
 
-1. `M3.1 - Full Agent`
-2. `M4 Data acquisition`
-3. `M5 Illustration and layout`
-4. `M3.5 - Terrain v2`
-5. `M5.5 - Cartographic production and spatial data workflows`
+1. `M3.1 - Full Agent` (implemented; acceptance #50 open)
+2. `M4 Data acquisition` (implemented; acceptance #58 open)
+3. `M5 Illustration and layout` (active, driven by `m5-scheduler.js`)
+4. `M5.1 - Studio production`
+5. `M3.5 - Terrain v2`
+6. `M5.5 - Cartographic production and spatial data workflows`
 
-The prompts were written for M3. They call the work "the M3 Agent v1 implementation loop"
-and send agents to `docs/m3-readiness-review.md` for architecture decisions. Review and
-update them before the first M4 round.
+`m5-scheduler.js` hard-codes the M5 milestone and the slicing plan, and the `m4-round.js`
+prompts name M4 and the catalog design review. Review and update both before the first
+round of the next milestone.
 
 ## Without the Workflow tool
 
@@ -140,10 +157,13 @@ gets one more repair. A `ci-failed` pull request is never carried, since it may 
 red or abandoned, and forms its own train when its repair runs; if it lands later, the newer
 pull request conflicts once more and spends one of its repairs. If an older pull request is
 closed or loses approval after being carried, its content still reaches main through the newer
-one, whose PR comment names every merged branch. The repair then pushes normally; it never rebases,
-because the permission classifier refuses force-pushes. It runs for a refused pull request whose loop is not running in this scheduler (a
-finished, external or never-launched loop), for a conflicting one only once it is approved; a
-running loop rebases in its own fix round. A repair unblocks the merge stage, the serial part
+one, whose PR comment names every merged branch. The repair then pushes plainly; it never
+rebases or force-pushes an approved pull request, and the permission classifier refuses
+force-pushes there. It runs for a refused pull request whose loop is not running in this
+scheduler (a finished, external or never-launched loop), for a conflicting one only once it is
+approved. A running loop instead updates its own not-yet-approved branch in its fix round:
+it rebases onto `origin/main` and pushes with `--force-with-lease` (`m4-round.js`), which is
+safe because nobody else has merged that head. A repair unblocks the merge stage, the serial part
 of the pipeline, so it waits for neither an implementer slot nor the load ceiling (eight
 implementers keep load above it for hours); it obeys the disk and memory floors and the pause,
 and at most `maxConcurrentRepairs` (default 1) repairs build at once, over the slot count. The first repair of a pull request runs light gates (format, clippy, schema

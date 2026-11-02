@@ -1,5 +1,10 @@
 # M3 Agent v1 — execution and evidence
 
+**2026-11-01 checkpoint:** the M3 Interactive Agent Preview milestone is closed, and M3.1's
+implementation is complete; only its acceptance epic
+[#50](https://github.com/johnymontana/better-cartography/issues/50) (`needs-human`) remains.
+See [M3.1 status](m3.1-status.md). This record is historical.
+
 **Current scope, owner-approved 2026-10-14:** [M3 Interactive Agent Preview](https://github.com/johnymontana/better-cartography/milestone/4)
 uses acceptance [#670](https://github.com/johnymontana/better-cartography/issues/670).
 The original full-agent requirements and #50 now remain in

@@ -40,24 +40,33 @@ plan; `docs/adr/` holds the architecture decisions. GitHub milestones M0–M7, t
 intermediate milestones and issues track execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names
 the issues it depends on. Pick issues labelled `agent-ready` in the earliest open milestone in
 the execution sequence below, not by GitHub milestone number.
-`docs/m1-status.md` records the accepted baseline, retained limitations and local merge policy.
-`docs/m2-status.md` tracks the active terrain work and its engineering/native/human gates.
-Read both first. The execution sequence, revised by the owner on 2026-10-16, is
+Each milestone has a status record (`docs/m1-status.md` to `docs/m5-status.md`, with
+`docs/m3.1-status.md`): what it delivered, what remains, retained limitations and the merge
+policy of its time. Read `docs/m1-status.md` and the active milestone's record,
+`docs/m5-status.md`, first. The execution sequence, revised by the owner on 2026-10-16, is
 **M3.1 Full Agent → M4 Data acquisition → M5 Illustration and layout → M5.1 Studio production →
 M3.5 Terrain v2 → M5.5 → M6 → M7**. M5 was re-sliced on 2026-10-25 into 79 "A tester can …"
 issues (#837–#915, label `m5-slice`); the original M5 issues are their parents, labelled `type:epic`,
-and the loop picks slices only. The plan and the owner's decisions D-1 to D-8 are recorded on #68. M3.1 is being implemented now. M2 Terrain v1
+and the loop picks slices only. The plan and the owner's decisions D-1 to D-8 are recorded on #68.
+Milestone 18, "Map 1 - Fire tower viewshed reference map" (27 open issues on 2026-11-01),
+exists; the owner has not placed it in the sequence.
+M5 is being implemented now: on 2026-11-01, 47 of the 79 slices were merged
+(`docs/m5-status.md`). M2 Terrain v1
 ([#40](https://github.com/johnymontana/better-cartography/issues/40)) and the M3 Interactive
 Agent Preview ([#670](https://github.com/johnymontana/better-cartography/issues/670)) are done.
-Full-agent acceptance [#50](https://github.com/johnymontana/better-cartography/issues/50) and
-the deferred requirements remain in [M3.1, milestone 14](https://github.com/johnymontana/better-cartography/milestone/14).
+M3.1 and M4 are implemented; only their owner acceptance epics remain open, both
+`needs-human`: [#50](https://github.com/johnymontana/better-cartography/issues/50) in
+[M3.1, milestone 14](https://github.com/johnymontana/better-cartography/milestone/14) and
+[#58](https://github.com/johnymontana/better-cartography/issues/58) in
+[M4, milestone 5](https://github.com/johnymontana/better-cartography/milestone/5). Their
+release qualification moved to M6: #509 and #511 for the agent, #363 for acquisition.
 Milestone 12 (Terrain v2, [#479](https://github.com/johnymontana/better-cartography/issues/479))
 now follows M5, except #318 (source refresh, relink and offline preparation), which moved into
 M4 because M4's source refresh #360 builds on it. Milestone 10 (optional neural research)
 stays deferred.
 
 #317/#477/#478/#479 are retained pre-1.0 requirements scheduled after M5; #318 is in M4.
-M2 retains local-input integrity #476 and baseline qualification #320. Older M3 #328/#50
+M2's local-input integrity #476 and baseline qualification #320 are closed. Older M3 #328/#50
 references to required M2 mean revised #40. M3.1 retains complete v1 capability coverage;
 M3 preview exposes a bounded host-selected subset, with unsupported operations unavailable.
 Enforce the subset in controlled engine dispatch (#672); active constraints with unfinished
@@ -66,7 +75,9 @@ every implemented v1 capability,
 report unavailable v2 operations honestly, and add their coverage through #477 when they
 ship. The exact mapping and proposed M3 issue wording are in `docs/m2-status.md`.
 The exact current preview and deferral mapping is in `docs/m3/671-interactive-preview-scope.md`
-and `docs/m3.1-status.md`. The missing actual 16 GB qualification is an unmet M3.1 gate.
+and `docs/m3.1-status.md`. The missing actual 16 GB qualification is unmet; it is now part
+of M6 release qualification #511 (with named-hardware resource and latency qualification
+#509), not an M3.1 gate (#50 was rewritten on 2026-10-16).
 Explicit issue dependencies, current review/CI/native rules and owner authorization still
 apply; a scope move or this documentation handoff does not authorize code or release work.
 
@@ -78,6 +89,8 @@ pins the reviewed specifications, prototypes and requirement IDs. For M3.1, prio
 the shell and collaboration/recovery packages and the
 [native readiness review](docs/design/reviews/698-native-readiness.md); where the readiness review and
 the adoption plan differ (layout, compact behaviour, design reference), the adoption plan wins.
+For M5, concept boards 18 to 23 (`18-layout` to `23-export`) are the design reference
+(decision D-6 on #68); note deviations in each pull request.
 
 Use these references within the current issue scope and owner-directed execution plan.
 Accepted design direction is distinct from native qualification; simulated prototypes
@@ -136,21 +149,52 @@ renders and a CLI smoke export on Natural Earth, then builds the app. `xcodebuil
 harmless CoreSimulator noise on this toolchain; ignore it. The app links MLX, whose Metal
 shaders need Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per
 Xcode install.
-Hosted CI runs once per pull request, when the `approved` label is added, and on every push
-to main; a Linux guard job (deployment targets, local-only guard, `cargo fmt`) runs first and
+Hosted CI runs on every push to main and on a pull request's `labeled` and `synchronize`
+events: adding the `approved` label starts the real run, and a push to an approved pull
+request runs it again (other labels start a run whose jobs skip; see below). A Linux guard job (deployment targets, local-only guard, `cargo fmt`) runs first and
 the App job is skipped when no app-affecting path changed. The two macOS jobs run side by
-side, since 2026-10-24 on two self-hosted runners on the owner's Mac (`~/actions-runner/
-{engine,app}`, launchd services, labels `carto-engine` and `carto-app`; each keeps its build
-directories under the runner's tool cache, so runs are incremental and cost nothing). The
-repository variables `CI_GUARD_RUNNER`, `CI_ENGINE_RUNNER` and `CI_APP_RUNNER` choose the
-runners (the guard job shares the engine runner); delete them to fall back to GitHub's
-images, where a run bills about three dollars and an exhausted budget refuses even the
-Linux guard job. A
-self-hosted runner is one build slot on the Mac (about 35 GB at peak). When neither can be
-used, `scripts/local-ci.sh <pr> [<pr>...]` is the fallback: it builds the merge commit GitHub
-would test and runs every `run:` step of `ci.yml` from it in a persistent worktree
-(`.claude/worktrees/localci`). Several approved
-pull requests form a train: each head is merged in turn and the steps run once. It runs the engine
+side on self-hosted runners on the owner's Mac, two of each since 2026-10-31. Jobs go by
+label: either `carto-engine` runner takes an engine (or guard) job, either `carto-app` runner
+an app job.
+
+| Runners | Directory | Started by |
+|---|---|---|
+| `m3max-engine`, `m3max-app` (since 2026-10-24) | `~/actions-runner/{engine,app}` | launchd services |
+| `m3max-engine2`, `m3max-app2` (since 2026-10-31) | `~/actions-runner/{engine2,app2}`, `_work` on `/Volumes/Samsung2T` | a terminal: `cd ~/actions-runner/<r> && nohup ./run.sh >> run.log 2>&1 &` |
+
+launchd jobs cannot reach the removable volume, so the second two run from a terminal and
+does not survive a reboot or logout; restart it by hand. Each runner keeps its build
+directories under its tool cache, so runs are incremental and cost nothing; at job start CI
+prunes stale workspace artifact sets, incremental directories and test, binary and example
+executables with `scripts/prune-incremental.py <target> --keep 1`, which keeps dependency
+artifacts warm. The repository variables `CI_GUARD_RUNNER`, `CI_ENGINE_RUNNER` and
+`CI_APP_RUNNER` choose the runners (the guard job shares the engine label); delete them to
+fall back to GitHub's images, where a run bills about three dollars and an exhausted budget
+refuses even the Linux guard job. A self-hosted runner is one build slot on the Mac (about
+35 GB at peak).
+
+`.github/workflows/ci.yml` runs on the `labeled` and `synchronize` pull-request events and
+sets `concurrency: ci-${{ github.ref }}` with `cancel-in-progress: true`. Adding any label
+to a pull request (`ci-failed`, `in-progress`, …) therefore starts a new run, whose jobs skip
+unless the label is `approved`, and that run cancels the pull request's run in progress; the
+merge queue then labels the pull request `ci-failed`. Add labels only when no run is in
+progress on that pull request. Removing a label and commenting start no run.
+
+Under load the hosted jobs flake a few times a day: a SIGSEGV in the `carto_session` test
+binary (runs 41313095471 on #984 and 41357060162 attempt 3 on #988, 2026-11-01), temp-dir
+fixtures vanishing (`Could not open GDAL dataset …/T/.tmp…`, main run 41355179831 attempt
+2), timing budgets, and 10–20 s `eventually` deadlines in the app tests
+(`NativeAgentChatTests` now allows 40 s, #968). All of those passed on re-run. Before any
+repair, re-run the failed jobs once (`gh run rerun <run> --failed`) and remove the
+`ci-failed` label, since the merge queue skips a labelled pull request; the M5 scheduler
+does both itself when the pull request still merges cleanly.
+
+`scripts/local-ci.sh <pr> [<pr>...]` builds the merge commit GitHub would test and runs every
+`run:` step of `ci.yml` from it in a persistent worktree (`.claude/worktrees/localci`). It is
+the fallback when the hosted runners cannot be used, or the way to test a batch of approved
+pull requests together before they merge: several form a train, each head is merged in turn
+and the steps run once. Merge the train by hand in the receipt's order and check that main's
+tree equals its `LOCAL CI tree`. It runs the engine
 and app jobs concurrently unless the train changes `engine/` or `vendor/`: those runs are serial
 because the scene A/B gate temporarily checks out the base in the shared worktree (#697).
 `CARTO_LOCAL_CI_SERIAL=1` forces serial execution for any change. It skips the app job when no
@@ -165,7 +209,13 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 ## How work moves
 
 - One issue, one branch, one pull request whose commit says `Closes #N`. Work in a git worktree
-  under `.claude/worktrees/` (gitignored). Check `df -h /` first. Documentation-only work
+  under `.claude/worktrees/` (gitignored); create it from the main checkout
+  (`cd <main checkout> && git worktree add …`), not from inside another worktree. Since
+  2026-10-30 `.claude/worktrees` and `.claude/cache` in the main checkout are symlinks to
+  `/Volumes/Samsung2T/better-cartography/{worktrees,cache}` on an external drive, and
+  `.claude/settings.local.json` lists both under `permissions.additionalDirectories` so
+  agents can write there. Check free space where the worktree lives (`df -h .` from it), not
+  `df -h /`. Documentation-only work
   needs no build-cache seed. When builds are required, seed its build caches:
   `python3 scripts/worktree-cache.py seed <worktree>`. This APFS-clones an immutable snapshot
   published after successful local CI, under `.claude/cache/worktree-build`. Do not copy a
@@ -176,10 +226,19 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   mtimes cannot reuse another checkout's code; external dependency caches stay warm. To
   bootstrap manually, stop all builds in the source checkout first, then run
   `python3 scripts/worktree-cache.py publish <source-checkout>`; do not restart its app build
-  until publication finishes. A fresh worktree build can take 10 GB or more. Delete
-  `engine/target` and `app/build` from the worktree when you are done.
+  until publication finishes. A fresh worktree build can take 10 GB or more. Seeding also
+  writes a gitignored `.cargo/config.toml` capping cargo at 6 jobs
+  (`CARTO_WORKTREE_CARGO_JOBS`); run long builds under `nice -n 10` so the CI runners on the
+  same Mac win the CPU. Delete `engine/target` and `app/build` from the worktree when you are
+  done.
 - Start from current `origin/main` (`git fetch origin` and rebase onto it). If `git rev-parse
   --is-shallow-repository` prints `true`, run `git fetch --unshallow origin` before rebasing.
+  A loop's own fix round on its not-yet-approved branch still rebases onto `origin/main` and
+  pushes with `--force-with-lease` (`scripts/roadmap/m4-round.js`); nobody else has merged
+  that head. A repair of an approved pull request, by the M5 scheduler's repair child or by
+  hand, merges `origin/main` (and, in the scheduler, the heads of older approved slice pull
+  requests: the train, `scripts/roadmap/README.md`) into the branch and pushes plainly; it
+  never rebases or force-pushes, and the permission classifier refuses force-pushes there.
 - A reviewed pull request gets the `approved` label from whoever ran the review loop: since
   2026-10-25 the orchestrating agent adds it itself once the correctness review has no
   must-fix finding, so the owner is not needed for routine merges. That label starts hosted CI on it
@@ -187,14 +246,19 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   the App job only when an app-affecting path changed), and `scripts/merge-queue.sh`
   (#732), run on a timer, merges it once the checks are green. Pull requests that change
   only `docs/`, `changelog.d/`, `website/` or root Markdown files get no run and merge
-  without one. A failed run labels the pull request `ci-failed` with the reason; fix,
-  push, and remove the label. Hosted CI tests each pull request against main as it was
+  without one. The queue merges oldest first and holds newer slice pull requests (`issue-*`
+  branches) while the oldest approved slice's CI is pending or it is being repaired
+  (`scripts/roadmap/README.md`). A failed run labels the pull request `ci-failed` with the
+  reason; if it looks like a load flake, re-run the failed jobs once and remove the label
+  (see Build and test), otherwise fix, push, and remove the label. Adding a label while a run is in progress
+  cancels that run (see Build and test). Hosted CI tests each pull request against main as it was
   when the run started; the run on main after the merge, which also carries the scene
   regression gate, catches what two merges in a row break together. `scripts/local-ci.sh
   <pr> [<pr>...]` is the fallback when the hosted runners cannot be used, or when a batch
   should be tested together as a train before it merges: merge the train in order, then
-  check that `main`'s tree equals the `LOCAL CI tree` the receipt printed. Run it again if `main` moved after the
-  `docs/m1-status.md` lists the files that usually conflict and how to resolve them.
+  check that `main`'s tree equals the `LOCAL CI tree` the receipt printed. Run it again if
+  `main` moved after the run. `docs/m1-status.md` lists the files that usually conflict and
+  how to resolve them.
 - App changes need a check in the running app before or soon after merging. The developer's
   screen may be in use: don't drive the GUI (System Events, synthetic clicks) unless the Mac
   has been idle for a while, and never while someone is typing. Put exact click-by-click steps
@@ -219,6 +283,11 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 - Tests: unit tests next to the code; golden-image tests for rendering (committed PNGs under
   `carto-render/tests/golden/`); keep fixtures small or fetched by `testdata/fetch.sh`, and
   make tests that need fetched fixtures skip and pass when they are absent.
+- Every capability row in the `page` or `art` domain (`page.*`, `art.*`) needs an entry in
+  `TABLE` in `engine/crates/carto-session/src/capabilities/adapters/context_page_tests.rs`
+  (#911): the conformance test fails, naming the missing rows, until it has one. Two slices
+  that each add rows can merge green side by side and still turn main red together (#976 and
+  #958 did on 2026-11-01), so check the table after merging main.
 - Decisions that change §4.2 of the plan get an ADR in `docs/adr/` (template there).
 - Commit messages: imperative subject, body explains why; reference the issue (`Closes #N`).
 - The changelog entry from a branch goes in a new file `changelog.d/<issue>-<slug>.md`
@@ -234,9 +303,9 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 - Minimum macOS is 27 (ADR 0006): the app (`app/project.yml`), the engine
   (`engine/.cargo/config.toml`), its Swift package (`app/Packages/CartoEngine/Package.swift`),
   the agent package (`app/Packages/CartoAgent/Package.swift`) and the static vcpkg dependencies
-  (`deps/triplets/arm64-osx-release.cmake`) all target 27.0, and both CI jobs run on the
-  macOS 27 image (`xcode-27`). Keep the five equal and raise them
-  together; `scripts/check-deployment-target.sh` (run by CI and `make test`) fails if they differ.
+  (`deps/triplets/arm64-osx-release.cmake`) all target 27.0, and both CI jobs run on macOS 27
+  (the self-hosted runners, or the `xcode-27` image when the runner variables are deleted).
+  Keep the five equal and raise them together; `scripts/check-deployment-target.sh` (run by CI and `make test`) fails if they differ.
 - The `gdal` crate is pinned to a git revision until a crates.io release supports GDAL 3.13.
 - `skia-bindings` is vendored in `vendor/` with a build-script patch that keeps Skia's
   hidden `std::exception` typeinfo from breaking DuckDB's error handling (#95); a `skia-safe`

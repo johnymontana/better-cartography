@@ -6,8 +6,9 @@
 > and leaves the rest here as the record. The process rules below are now the standing rules
 > for every milestone; [AGENTS.md](../AGENTS.md#process-rules-standing-since-2026-10-16) is
 > canonical. Rule 1's pick order is replaced: pick from the earliest open milestone in
-> **M3.1 → M4 → M5 → M3.5 → M5.5 → M6 → M7**, with #318 moved into M4. The rest of this
-> document is the original definition, kept as history.
+> **M3.1 → M4 → M5 → M5.1 → M3.5 → M5.5 → M6 → M7** (M5.1 Studio production added
+> 2026-10-25), with #318 moved into M4. The rest of this document is the original
+> definition, kept as history.
 
 Owner decision, 2026-10-15. Target: **2026-10-29**.
 GitHub: [milestone Beta 0.5](https://github.com/johnymontana/better-cartography/milestone/15),
@@ -105,7 +106,7 @@ not done. It does not block the build.
 Originally these overrode AGENTS.md while the beta was open; AGENTS.md now carries them for every milestone.
 
 1. **Pick order** *(replaced 2026-10-16)*. Pick from the earliest open milestone in
-   M3.1 → M4 → M5 → M3.5 → M5.5 → M6 → M7. Beta 0.5 groups feedback and is not picked from
+   M3.1 → M4 → M5 → M5.1 → M3.5 → M5.5 → M6 → M7. Beta 0.5 groups feedback and is not picked from
    unless the owner moves an issue into the active milestone. `needs-human` marks an owner
    step inside an issue, not an exclusion.
 2. **No new issues from the loop.** Implementers and reviewers do not file issues. A finding
