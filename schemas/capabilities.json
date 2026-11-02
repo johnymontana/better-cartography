@@ -5163,7 +5163,11 @@
           "Engine.art_shape_add_native"
         ],
         "cli": [
-          "art shape add"
+          "art shape add rect",
+          "art shape add ellipse",
+          "art shape add polygon",
+          "art shape add star",
+          "art shape add line"
         ],
         "native": [
           "LayoutWorkspaceModel.commitShape"
@@ -5265,7 +5269,11 @@
           "Engine.art_shape_set_native"
         ],
         "cli": [
-          "art shape set"
+          "art shape set rect",
+          "art shape set ellipse",
+          "art shape set polygon",
+          "art shape set star",
+          "art shape set line"
         ],
         "native": [
           "LayoutWorkspaceModel.setShapeGeometry",

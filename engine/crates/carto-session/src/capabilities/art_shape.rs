@@ -53,7 +53,13 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &["Session.add_shape"],
             ffi: &["Engine.art_shape_add_native"],
-            cli: &["art shape add"],
+            cli: &[
+                "art shape add rect",
+                "art shape add ellipse",
+                "art shape add polygon",
+                "art shape add star",
+                "art shape add line",
+            ],
             native: &["LayoutWorkspaceModel.commitShape"],
         },
     },
@@ -75,7 +81,13 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &["Session.set_shape"],
             ffi: &["Engine.art_shape_set_native"],
-            cli: &["art shape set"],
+            cli: &[
+                "art shape set rect",
+                "art shape set ellipse",
+                "art shape set polygon",
+                "art shape set star",
+                "art shape set line",
+            ],
             native: &[
                 "LayoutWorkspaceModel.setShapeGeometry",
                 "LayoutShapeInspector",
