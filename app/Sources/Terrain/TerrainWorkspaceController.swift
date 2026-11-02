@@ -182,7 +182,7 @@ private struct TerrainRecipeEditor: View {
             ScrollView([.horizontal, .vertical]) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(workspace.recipe.rawValue).font(.title2.bold())
-                    if workspace.recipe != .extract && workspace.recipe != .surface && workspace.recipe != .importDEM {
+                    if [.settings, .classes, .contours].contains(workspace.recipe) {
                         Picker("Elevation input", selection: Binding(get: { workspace.sourceID ?? "" }, set: {
                             workspace.onChoose?(workspace.recipe, $0)
                         })) {
