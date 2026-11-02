@@ -301,6 +301,7 @@ fn style_symbol_default_get_matches_session() {
     for (kind, name) in [
         (K::Fill, "fill"),
         (K::Hatch, "hatch"),
+        (K::Knockout, "knockout"),
         (K::Pattern, "pattern"),
         (K::Stroke, "stroke"),
         (K::Marker, "marker"),

@@ -285,6 +285,8 @@ fn write_svg_inner<'a>(
         masks: 0,
         mask_filters: HashMap::new(),
         in_mask: 0,
+        has_knockouts: dl.root.contains_knockout(),
+        open_knockout_masks: 0,
         text_paths: 0,
         gradients: HashMap::new(),
         patterns: Vec::new(),
@@ -304,13 +306,7 @@ fn write_svg_inner<'a>(
         w.body.push_str("/>\n");
     }
     let root = &dl.root;
-    let plain = root.id.is_none()
-        && root.opacity >= 1.0
-        && root.blend == BlendMode::Normal
-        && root.clip.is_none()
-        && root.mask.is_none()
-        && root.effects.is_empty()
-        && !root.is_transformed();
+    let plain = root.id.is_none() && !root.isolates() && !root.is_transformed();
     // Every group's id is settled before any feature, clip or text path
     // takes one, so it does not depend on how many of those come first; and
     // every layer's before the groups inside layers take theirs.
@@ -338,12 +334,24 @@ fn write_svg_inner<'a>(
             w.reserve_label_ids(g, None);
         }
     }
-    if plain {
-        for item in &root.items {
-            w.item(item, None)?;
+    // With a knockout the CPU composites all map paint on a transparent
+    // layer before laying it over the matte. Later blend groups must also
+    // see that transparent backdrop inside an erased area.
+    let isolate_matte = background.is_some_and(|bg| bg.a > 0) && root.erases_backdrop();
+    if isolate_matte {
+        w.body.push_str("<g style=\"isolation:isolate\">\n");
+    }
+    if !root.knockout {
+        if plain {
+            w.contents(&root.items, None, None)?;
+        } else {
+            w.group(root, None)?;
         }
-    } else {
-        w.group(root, None)?;
+    }
+
+    if isolate_matte {
+        w.body.push_str("</g>\n");
+        w.flush_body()?;
     }
 
     let (size_w, size_h, unit) = match opts.unit {
@@ -421,6 +429,17 @@ fn admit_id_tree(
     Ok(())
 }
 
+// usvg stops at depth 1024. Allow room for ordinary artwork (up to 64
+// nested groups), frame/layer/symbol wrappers and filter/clip content.
+const MAX_KNOCKOUT_MASK_DEPTH: usize = 768;
+
+enum KnockoutStep<'g> {
+    Enter(&'g Group),
+    Paint(&'g Item),
+    Erase(&'g Item),
+    Leave,
+}
+
 struct Writer<'a> {
     opts: &'a SvgOptions,
     body: String,
@@ -443,6 +462,8 @@ struct Writer<'a> {
     /// How many masks are being written: their items go to the defs, so the
     /// body is not flushed to the stream meanwhile.
     in_mask: usize,
+    has_knockouts: bool,
+    open_knockout_masks: usize,
     text_paths: usize,
     /// The id of each gradient in the defs, by its definition without the
     /// id: one `<linearGradient>` serves every path painted alike.
@@ -687,6 +708,19 @@ impl Writer<'_> {
     }
 
     fn group(&mut self, g: &Group, scope: Option<&str>) -> Result<(), RenderError> {
+        let id = self.open_group(g, scope, true)?;
+        let scope = g.id.as_ref().and(id.as_deref()).or(scope);
+        self.contents(&g.items, Some(g), scope)?;
+        self.body.push_str("</g>\n");
+        Ok(())
+    }
+
+    fn open_group(
+        &mut self,
+        g: &Group,
+        scope: Option<&str>,
+        write_id: bool,
+    ) -> Result<Option<String>, RenderError> {
         let id = self.group_ids.get(&std::ptr::from_ref(g)).cloned();
         let clip = g.clip.as_ref().map(|clip| self.clip_path(clip));
         // The mask's items are named as the group's own are (below).
@@ -696,7 +730,7 @@ impl Writer<'_> {
         };
 
         self.body.push_str("<g");
-        if let Some(id) = &id {
+        if write_id && let Some(id) = &id {
             attr(&mut self.body, "id", id);
         }
         if let Some(name) = &g.name {
@@ -742,10 +776,11 @@ impl Writer<'_> {
             attr(&mut self.body, "style", &format!("mix-blend-mode:{mode}"));
         }
         self.body.push_str(">\n");
-        // Features are named after their layer, not after a symbol level or
-        // another group inside it, whose id may change with other layers.
-        let scope = g.id.as_ref().and(id.as_deref()).or(scope);
         self.flush_body()?;
+        Ok(id)
+    }
+
+    fn terrain_fragments(&mut self, g: &Group, scope: Option<&str>) -> Result<(), RenderError> {
         // Temporarily detach callback ownership while it emits into this
         // writer. The stream itself remains installed for image/body flushing.
         // A mask's items hold no terrain (a map frame cannot mask, #882).
@@ -771,10 +806,137 @@ impl Writer<'_> {
             })?;
             self.stream = Some(stream);
         }
-        for item in &g.items {
-            self.item(item, scope)?;
+        Ok(())
+    }
+
+    /// Each mask encloses the complete preceding composite within this boundary.
+    /// A transform-only layer passes the knockout through. Its group tags are
+    /// split at the marker, preserving feature scope and emitting its ID once.
+    fn contents(
+        &mut self,
+        items: &[Item],
+        terrain: Option<&Group>,
+        outer: Option<&str>,
+    ) -> Result<(), RenderError> {
+        if !self.has_knockouts
+            || !items
+                .iter()
+                .any(|item| matches!(item, Item::Group(g) if g.erases_backdrop()))
+        {
+            if let Some(g) = terrain {
+                self.terrain_fragments(g, outer)?;
+            }
+            return items.iter().try_for_each(|item| self.item(item, outer));
         }
-        self.body.push_str("</g>\n");
+        let mut steps = Vec::new();
+        self.knockout_steps(items, &mut steps)?;
+        let mut masks = Vec::new();
+        for (index, step) in steps.iter().enumerate() {
+            if matches!(step, KnockoutStep::Erase(_))
+                && (index == 0 || !matches!(steps[index - 1], KnockoutStep::Erase(_)))
+            {
+                if self.open_knockout_masks + masks.len() >= MAX_KNOCKOUT_MASK_DEPTH {
+                    return Err(RenderError::Build(format!(
+                        "SVG has more than {MAX_KNOCKOUT_MASK_DEPTH} nested knockout masks. Enable Symbol Levels for the affected layer to group its knockout passes, or export a raster image to retain the present draw order."
+                    )));
+                }
+                masks.push(self.next_mask_id());
+            }
+        }
+        // Open from last to first. Streaming can now emit the earlier artwork
+        // directly to its spool before a single knockout definition is written.
+        self.open_knockout_masks += masks.len();
+        for id in masks.iter().rev() {
+            self.body.push_str("<g");
+            attr(&mut self.body, "mask", &format!("url(#{id})"));
+            self.body.push_str(">\n");
+        }
+        self.flush_body()?;
+        if let Some(g) = terrain {
+            self.terrain_fragments(g, outer)?;
+        }
+        let mut open: Vec<(&Group, Option<String>)> = Vec::new();
+        let mut masks = masks.iter();
+        let mut steps = steps.iter().peekable();
+        while let Some(step) = steps.next() {
+            let scope = open.last().and_then(|(_, id)| id.as_deref()).or(outer);
+            match step {
+                KnockoutStep::Paint(item) => self.item(item, scope)?,
+                KnockoutStep::Enter(group) => {
+                    let id = self.open_group(group, scope, true)?;
+                    let inner = group.id.as_ref().and(id.as_deref()).or(scope);
+                    self.terrain_fragments(group, inner)?;
+                    open.push((group, inner.map(str::to_owned)));
+                }
+                KnockoutStep::Leave => {
+                    self.body.push_str("</g>\n");
+                    open.pop();
+                }
+                KnockoutStep::Erase(first) => {
+                    let id = masks.next().expect("one mask per consecutive eraser run");
+                    self.mask_contents(id, MaskKind::Alpha, true, true, |w| {
+                        // The mask uses boundary coordinates. Reapply only the
+                        // transforms skipped while crossing pass-through groups.
+                        for (g, _) in &open {
+                            if g.is_transformed() {
+                                let matrix = w.matrix(&g.transform);
+                                w.body.push_str("<g");
+                                attr(&mut w.body, "transform", &matrix);
+                                w.body.push('>');
+                            }
+                        }
+                        w.item(first, scope)?;
+                        while let Some(KnockoutStep::Erase(item)) = steps.peek() {
+                            w.item(item, scope)?;
+                            steps.next();
+                        }
+                        for (g, _) in open.iter().rev() {
+                            if g.is_transformed() {
+                                w.body.push_str("</g>");
+                            }
+                        }
+                        Ok(())
+                    })?;
+                    for _ in &open {
+                        self.body.push_str("</g>\n");
+                    }
+                    self.body.push_str("</g>\n");
+                    self.open_knockout_masks -= 1;
+                    for (group, inner) in &open {
+                        if let Some(a) = &self.admission {
+                            a.charge(
+                                4096 + group.name.as_ref().map_or(0, |s| s.len() as u64 * 8),
+                                "SVG split knockout group",
+                            )?;
+                        }
+                        self.open_group(group, inner.as_deref().or(outer), false)?;
+                    }
+                    self.flush_body()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn knockout_steps<'g>(
+        &self,
+        items: &'g [Item],
+        steps: &mut Vec<KnockoutStep<'g>>,
+    ) -> Result<(), RenderError> {
+        for item in items {
+            if let Some(a) = &self.admission {
+                a.charge(128, "SVG knockout traversal")?;
+            }
+            match item {
+                Item::Group(g) if g.knockout => steps.push(KnockoutStep::Erase(item)),
+                Item::Group(g) if g.erases_backdrop() => {
+                    steps.push(KnockoutStep::Enter(g));
+                    self.knockout_steps(&g.items, steps)?;
+                    steps.push(KnockoutStep::Leave);
+                }
+                _ => steps.push(KnockoutStep::Paint(item)),
+            }
+        }
         Ok(())
     }
 
@@ -944,9 +1106,27 @@ impl Writer<'_> {
     /// explicit (`maskUnits="userSpaceOnUse"`): SVG's default, the bounding
     /// box grown by 10 %, would crop what the group draws outside it.
     fn mask(&mut self, mask: &Mask, scope: Option<&str>) -> Result<String, RenderError> {
+        let id = self.next_mask_id();
+        self.mask_contents(&id, mask.kind, mask.invert, mask.clip, |w| {
+            w.contents(&mask.items, None, scope)
+        })?;
+        Ok(id)
+    }
+
+    fn next_mask_id(&mut self) -> String {
         self.masks += 1;
-        let id = self.unique_id(&format!("mask-{}", self.masks));
-        let filter = match (mask.kind, mask.invert) {
+        self.unique_id(&format!("mask-{}", self.masks))
+    }
+
+    fn mask_contents(
+        &mut self,
+        id: &str,
+        kind: MaskKind,
+        invert: bool,
+        clip: bool,
+        emit: impl FnOnce(&mut Self) -> Result<(), RenderError>,
+    ) -> Result<(), RenderError> {
+        let filter = match (kind, invert) {
             (MaskKind::Luminance, false) => None,
             (MaskKind::Luminance, true) => {
                 Some(self.mask_filter("mask-invert", "-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0"))
@@ -961,10 +1141,10 @@ impl Writer<'_> {
         };
         let outer = std::mem::take(&mut self.body);
         self.in_mask += 1;
-        let written = mask
-            .items
-            .iter()
-            .try_for_each(|item| self.item(item, scope));
+        // A definition is a separate subtree in <defs>.
+        let outer_depth = std::mem::take(&mut self.open_knockout_masks);
+        let written = emit(self);
+        self.open_knockout_masks = outer_depth;
         self.in_mask -= 1;
         let content = std::mem::replace(&mut self.body, outer);
         written?;
@@ -976,11 +1156,11 @@ impl Writer<'_> {
             attr(out, "height", &side);
         };
         self.defs.push_str("<mask");
-        attr(&mut self.defs, "id", &id);
+        attr(&mut self.defs, "id", id);
         attr(&mut self.defs, "maskUnits", "userSpaceOnUse");
         region(&mut self.defs);
         self.defs.push_str(">\n");
-        if mask.invert == mask.clip {
+        if invert == clip {
             self.defs.push_str("<rect");
             region(&mut self.defs);
             attr(&mut self.defs, "fill", "#ffffff");
@@ -997,7 +1177,7 @@ impl Writer<'_> {
             None => self.defs.push_str(&content),
         }
         self.defs.push_str("</mask>\n");
-        Ok(id)
+        Ok(())
     }
 
     /// The id of the `<filter>` named `base` that maps a mask's colours by
@@ -3582,3 +3762,7 @@ mod bounded_export_tests {
         assert_eq!(control.used_bytes(), 0);
     }
 }
+
+#[cfg(test)]
+#[path = "svg/knockout_tests.rs"]
+mod knockout_tests;

@@ -234,7 +234,7 @@ fn sql_colors<'a>(layer: &'a SymbolLayer) -> Vec<(&'static str, &'a str)> {
                 m.stroke.as_ref().and_then(|e| e.sql()),
             );
         }
-        SymbolLayer::Pattern(_) | SymbolLayer::Label(_) => {}
+        SymbolLayer::Knockout(_) | SymbolLayer::Pattern(_) | SymbolLayer::Label(_) => {}
     }
     out
 }

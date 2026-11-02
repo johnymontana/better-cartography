@@ -15,6 +15,12 @@ struct SymbolLayerControls: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(layer.title).font(.subheadline.weight(.semibold))
             switch layer {
+            case .knockout:
+                NumberProperty(title: "Knockout width", unit: "pt", value: knockoutWidth, defaultValue: 4,
+                               range: 0...144, step: 0.1)
+                Stepper("Feather: \(knockoutFeather.wrappedValue.formatted()) pt", value: knockoutFeather, in: 0...144, step: 0.25)
+                Text("Width 0 erases a polygon interior. Lines require a positive width. The band erases earlier marks in this group.")
+                    .font(.caption).foregroundStyle(.secondary)
             case .fill:
                 ColorProperty(title: "Color", value: fillColor, defaultColor: defaults.fillColor, swatches: swatches)
             case let .hatch(_, _, _, _, _, background):
@@ -102,6 +108,22 @@ struct SymbolLayerControls: View {
             if case let .hatch(_, width, spacing, angle, cross, background) = layer {
                 .hatch(color: value, width: width, spacing: spacing, angleDeg: angle, cross: cross, background: background)
             } else { nil }
+        }
+    }
+
+    private var knockoutWidth: Binding<NumberValue> {
+        part(.constant(4)) {
+            if case let .knockout(width, _) = $0 { width } else { nil }
+        } set: { layer, value in
+            if case let .knockout(_, feather) = layer { .knockout(widthPt: value, featherPt: feather) } else { nil }
+        }
+    }
+
+    private var knockoutFeather: Binding<Double> {
+        part(0) {
+            if case let .knockout(_, feather) = $0 { feather } else { nil }
+        } set: { layer, value in
+            if case let .knockout(width, _) = layer { .knockout(widthPt: width, featherPt: value) } else { nil }
         }
     }
 
