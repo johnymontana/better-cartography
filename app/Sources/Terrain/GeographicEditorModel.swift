@@ -59,17 +59,34 @@ final class GeographicEditorModel {
     let document: MapDocument
     let io = MetadataRequest()
     var layers: [GeographicLayerInfo] = []
-    var source = "", layer = "", key = "", name = "Editable features"
+    var source = ""
+    var layer = ""
+    var key = ""
+    var name = "Editable features"
     var keys: [String] = []
     var operation = GeographicChoice.move
-    var feature = "", second = "", part = "", ring = "", vertex = "0", fraction = "0.5"
-    var x = "", y = "", wkt = ""
-    var attribute = "", value = "", isNull = false
+    var feature = ""
+    var second = ""
+    var part = ""
+    var ring = ""
+    var vertex = "0"
+    var fraction = "0.5"
+    var x = ""
+    var y = ""
+    var wkt = ""
+    var attribute = ""
+    var value = ""
+    var isNull = false
     var values: [String: String?] = [:]
-    var version = "local", sourceFilter = "", inspectConflicts = false
-    var ids: [String] = [], next: String?, record: GeographicRecord?
+    var version = "local"
+    var sourceFilter = ""
+    var inspectConflicts = false
+    var ids: [String] = []
+    var next: String?
+    var record: GeographicRecord?
     var choices: [String: String] = [:]
-    var conflict = "", message = ""
+    var conflict = ""
+    var message = ""
     var review: GeographicReview?
     @ObservationIgnored private var prepared: PreparedGeographicEdit?
     @ObservationIgnored private var history: DocumentLifecycleControl?
