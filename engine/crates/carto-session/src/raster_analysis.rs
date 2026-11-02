@@ -153,6 +153,7 @@ impl Session {
                 .filter(|l| matches!(l.kind, LayerKind::Raster { .. }))
                 .cloned()
                 .ok_or_else(|| err("The original output layer was removed"))?;
+            old.outputs[0].validate_live_layer(&layer).map_err(err)?;
             sources.push(id);
             Some(layer)
         } else {
@@ -628,6 +629,108 @@ mod tests {
         );
     }
     #[test]
+    fn raster_analysis_delivery_preserves_original_on_relink_and_on_reopen_after_removal() {
+        let (dir, mut session, r) = fixture();
+        let original = dir.path().join("input.tif");
+        let bytes = std::fs::read(&original).unwrap();
+        let stage = prepare(&session, r.clone());
+        let digest = stage.preview.preview_digest.clone();
+        let id = session
+            .commit_prepared_raster(stage, &digest)
+            .unwrap()
+            .result_id;
+        let different_name = dir.path().join("linked-again.tif");
+        std::fs::copy(&original, &different_name).unwrap();
+        let layer = session.project.layer_mut(r.input.layer).unwrap();
+        let LayerKind::Raster {
+            source: RasterSource::File { path, .. },
+            ..
+        } = &mut layer.kind
+        else {
+            unreachable!()
+        };
+        *path = different_name;
+        fn export(
+            s: &Session,
+            id: ResultId,
+            path: PathBuf,
+        ) -> Result<RasterDeliveryReceipt, SessionError> {
+            let BeginRasterDelivery::New(run) = s.begin_raster_delivery(
+                id,
+                s.revision(),
+                path,
+                Default::default(),
+                TerrainReadControl::new(32 << 20)?,
+                true,
+            )?
+            else {
+                unreachable!()
+            };
+            run.run()
+        }
+        assert!(export(&session, id, original.clone()).is_err());
+        session.remove_layer(&r.input.layer.to_string()).unwrap();
+        let pkg = dir.path().join("Removed.bcarto");
+        session.save_package(&pkg).unwrap();
+        let reopened = Session::open_package(&pkg).unwrap();
+        assert!(export(&reopened, id, original.clone()).is_err());
+        assert_eq!(bytes, std::fs::read(original).unwrap());
+        assert!(matches!(
+            export(&reopened, id, dir.path().join("New.tif")).unwrap(),
+            RasterDeliveryReceipt::Published { .. }
+        ));
+    }
+
+    #[test]
+    fn raster_analysis_refuses_redirected_output_uuid_or_file_on_reopen_and_refresh() {
+        let (dir, mut s, r) = fixture();
+        let grid = prepare(&s, r.clone());
+        let digest = grid.preview.preview_digest.clone();
+        let id = s.commit_prepared_raster(grid, &digest).unwrap().result_id;
+        let pkg = dir.path().join("Original.bcarto");
+        s.save_package(&pkg).unwrap();
+        let json = pkg.join("project.json");
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+        let mut wrong = doc.clone();
+        wrong["derived_results"][id.to_string()]["outputs"][0]["layer_id"] =
+            serde_json::json!(r.input.layer);
+        std::fs::write(&json, wrong.to_string()).unwrap();
+        assert!(Session::open_package(&pkg).is_err());
+
+        let mut wrong = doc;
+        let layer = wrong["layers"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|l| l["id"] == id.to_string())
+            .unwrap();
+        layer["source"]["path"] = "other.tif".into();
+        std::fs::write(&json, wrong.to_string()).unwrap();
+        assert!(Session::open_package(&pkg).is_err());
+
+        let layer = s.project.layer_mut(LayerId(id)).unwrap();
+        let LayerKind::Raster {
+            source: RasterSource::File { path, .. },
+            ..
+        } = &mut layer.kind
+        else {
+            unreachable!()
+        };
+        *path = "other.tif".into();
+        assert!(s.project_json().is_err());
+        assert!(
+            s.begin_prepare_raster(PrepareRasterRequest {
+                expected_revision: s.revision(),
+                operation_id: ResultId::new_v4(),
+                replace: Some(id),
+                ..r
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
     fn raster_analysis_refreshes_same_layer_after_changed_samples_and_undo_restores_original_grid()
     {
         let (dir, mut session, first) = fixture();
@@ -697,7 +800,7 @@ mod tests {
             let owner = s.begin_agent_run(&s.document_id().to_string()).unwrap();
             let mut out = s.invoke_agent_controlled(&owner, req.clone());
             if let Outcome::NeedsApproval { approval_id, .. } = out {
-                s.grant_approval(&approval_id).unwrap();
+                s.grant_agent_approval(&owner, &approval_id).unwrap();
                 out = s.invoke_agent_controlled(
                     &owner,
                     InvokeRequest {

@@ -300,7 +300,7 @@ impl Session {
                 .layer(id)
                 .ok_or_else(|| error("The previous result layer was removed"))?;
             old.validate().map_err(error)?;
-            old.outputs[0].validate_live_table(layer).map_err(error)?;
+            old.outputs[0].validate_live_layer(layer).map_err(error)?;
             Some(layer.clone())
         } else {
             None

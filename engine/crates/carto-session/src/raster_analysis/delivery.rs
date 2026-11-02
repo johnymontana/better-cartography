@@ -35,6 +35,8 @@ pub struct RasterDelivery {
     id: ResultId,
     file: crate::terrain_assets::ManagedAssetLease,
     input: Option<PathBuf>,
+    source_digest: String,
+    source_bytes: u64,
     output: PathBuf,
     job: JobHandle,
     read: crate::terrain::TerrainReadLease,
@@ -62,6 +64,11 @@ fn check_target(path: &Path, source: Option<&Path>) -> Result<(), SessionError> 
             .is_some_and(|ext| ext.eq_ignore_ascii_case("bcarto"))
     }) {
         return Err(err("Export outside a map package"));
+    }
+    if source.is_none() && path.try_exists().map_err(err)? {
+        return Err(err(
+            "The original source layer is unavailable. Export to a new filename to preserve the original.",
+        ));
     }
     if let Some(source) = source {
         let destination = fs::canonicalize(path).ok();
@@ -146,6 +153,8 @@ impl Session {
             id,
             file,
             input,
+            source_digest: record.input.source_sha256.clone(),
+            source_bytes: record.input.source_bytes,
             output: path,
             job,
             read,
@@ -164,7 +173,18 @@ impl RasterDelivery {
                     || self.owner.as_ref().is_some_and(AgentExportBinding::stopped)
             };
             self.job.start_unless_cancelled(&cancelled)?;
+            // StagedExport pins the destination identity and content at creation,
+            // then verifies that exact basis before issuing any overwrite.
             let stage = StagedExport::new(&self.output, &self.control).map_err(err)?;
+            if self.output.try_exists().map_err(err)?
+                && fs::metadata(&self.output).map_err(err)?.len() == self.source_bytes
+                && carto_data::raster_prepare::source_digest(&self.output, &self.control)?
+                    == self.source_digest
+            {
+                return Err(err(
+                    "A prepared raster cannot overwrite its original source snapshot",
+                ));
+            }
             let mut source = fs::File::open(self.file.path()).map_err(err)?;
             let mut dest = fs::File::create_new(stage.main()).map_err(err)?;
             let mut hash = Sha256::new();

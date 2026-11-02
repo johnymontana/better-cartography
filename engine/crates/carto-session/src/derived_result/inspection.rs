@@ -16,13 +16,9 @@ impl Session {
             .into_iter()
             .filter_map(|r| {
                 let (operation, key) = match &r.recipe.parameters {
-                    DerivedOperation::ExtractByKeyV1 {
-                        key_column,
-                        ..
-                    } => (
-                        "extract_by_key_v1",
-                        Some(key_column.clone()),
-                    ),
+                    DerivedOperation::ExtractByKeyV1 { key_column, .. } => {
+                        ("extract_by_key_v1", Some(key_column.clone()))
+                    }
                     DerivedOperation::PrepareRasterV1 { .. } => ("prepare_raster_v1", None),
                 };
                 let first = r.outputs.first()?;

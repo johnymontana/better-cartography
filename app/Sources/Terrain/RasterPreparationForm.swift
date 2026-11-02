@@ -87,7 +87,9 @@ final class RasterPreparationModel {
     fileprivate private(set) var header: SourceReport?
     fileprivate private(set) var preview: GridPreview?
     private(set) var selected: PreparationInput?
-    private(set) var savedId = "", message = "", status = ""
+    private(set) var savedId = ""
+    private(set) var message = ""
+    private(set) var status = ""
     private var revision: UInt64?
     init(document: MapDocument) { self.document = document }
     var busy: Bool { io.isLoading }

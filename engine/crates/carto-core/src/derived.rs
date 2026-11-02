@@ -211,7 +211,7 @@ impl DerivedResult {
                     || !matches!(&input.snapshot, DerivedStorage::File {file} if file.sha256 == input.content_sha256 && file.bytes == record.input.source_bytes)
                     || !matches!(&out.storage,DerivedStorage::File {file} if file.sha256==out.content_sha256 && file.path==format!("assets/rasters/{}.tif",file.sha256))
                     || out.role != "grid"
-                    || out.layer_id.is_none()
+                    || out.layer_id != Some(LayerId(self.id))
                     || out.schema.len() != record.spec.bands.len()
                     || out.records
                         != u64::from(record.input.grid.size[0])
@@ -271,7 +271,7 @@ impl DerivedResult {
 impl DerivedOutput {
     /// A removed output may still be inspected through its retained generation.
     /// A live destination must actually read the materialization it claims.
-    pub fn validate_live_table(&self, layer: &crate::Layer) -> Result<(), String> {
+    pub fn validate_live_layer(&self, layer: &crate::Layer) -> Result<(), String> {
         if let DerivedStorage::Table { table } = &self.storage
             && !matches!(&layer.kind, crate::LayerKind::Vector {
                 source: crate::VectorSource::Table { table: live, geometry_column, .. }, ..
@@ -279,6 +279,13 @@ impl DerivedOutput {
                 (f.data_type == "GEOMETRY" || f.data_type.starts_with("GEOMETRY("))))
         {
             return Err("The result layer no longer reads its recorded geometry table".into());
+        }
+        if let DerivedStorage::File { file } = &self.storage
+            && !matches!(&layer.kind, crate::LayerKind::Raster {
+                source: crate::RasterSource::File { path, managed: Some(live) }, ..
+            } if live == file && path.as_path() == std::path::Path::new(&file.path))
+        {
+            return Err("The result layer no longer reads its recorded managed raster".into());
         }
         Ok(())
     }
