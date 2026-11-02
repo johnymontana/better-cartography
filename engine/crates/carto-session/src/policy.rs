@@ -340,7 +340,7 @@ fn implicit_layer_ids(
     }
     // Extraction reads its input. Only refreshing a result writes existing
     // layers, whose identities come from the saved descriptor, never the caller.
-    if row.id == "data.result.apply" {
+    if matches!(row.id, "data.result.apply" | "data.raster.apply_preparation") {
         if let Some(result) = arguments
             .pointer("/request/replace")
             .and_then(Value::as_str)

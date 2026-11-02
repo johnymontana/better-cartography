@@ -1023,6 +1023,11 @@ const SAFE_JOBS: &[&str] = &[
     // Apply resolves its output protection and enters the History publication gate.
     "data.result.preview",
     "data.result.apply",
+    // Prepared rasters share the job Stop token through GDAL and staged History
+    // publication. GeoTIFF delivery uses the run-owned external effect permit.
+    "data.raster.preview_preparation",
+    "data.raster.apply_preparation",
+    "data.raster.export",
     // #506 attaches the exact run/registry owner through immutable preparation,
     // staged files and #579 issue/completion. File approval grants no network
     // authority; the network-capable variants have their own prerequisite.

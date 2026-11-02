@@ -22,9 +22,12 @@ pub enum DerivedSelection {
         values: Vec<String>,
     },
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DerivedOperation {
+    PrepareRasterV1 {
+        record: Box<crate::raster_preparation::RasterPreparationRecord>,
+    },
     ExtractByKeyV1 {
         key_column: String,
         selection: DerivedSelection,
@@ -142,6 +145,7 @@ impl DerivedStorage {
 impl DerivedOperation {
     pub fn validate(&self) -> Result<(), String> {
         match self {
+            Self::PrepareRasterV1 { record } => record.validate(),
             Self::ExtractByKeyV1 {
                 key_column,
                 selection,
@@ -195,6 +199,28 @@ impl DerivedResult {
             }
         }
         match &self.recipe.parameters {
+            DerivedOperation::PrepareRasterV1 { record } => {
+                let [input] = self.recipe.sources.as_slice() else {
+                    return Err("Raster preparation needs its exact source".into());
+                };
+                let [out] = self.outputs.as_slice() else {
+                    return Err("Raster preparation needs one grid output".into());
+                };
+                if input.content_sha256 != record.input.source_sha256
+                    || input.crs != record.input.source_crs.to_auth_string()
+                    || !matches!(&input.snapshot, DerivedStorage::File {file} if file.sha256 == input.content_sha256 && file.bytes == record.input.source_bytes)
+                    || !matches!(&out.storage,DerivedStorage::File {file} if file.sha256==out.content_sha256 && file.path==format!("assets/rasters/{}.tif",file.sha256))
+                    || out.role != "grid"
+                    || out.layer_id.is_none()
+                    || out.schema.len() != record.spec.bands.len()
+                    || out.records
+                        != u64::from(record.input.grid.size[0])
+                            * u64::from(record.input.grid.size[1])
+                    || out.lineage != DerivedLineage::SourceSet
+                {
+                    return Err("Inconsistent raster source, grid or output manifest".into());
+                }
+            }
             DerivedOperation::ExtractByKeyV1 { .. } => {
                 let input = result_table(self.run_id, "input");
                 let output = result_table(self.run_id, "output");

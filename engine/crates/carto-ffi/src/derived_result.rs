@@ -72,7 +72,15 @@ impl Engine {
         Ok(table.key_columns(&control.control)?)
     }
     pub fn list_analysis_results(&self) -> Result<String, EngineError> {
-        self.with(|s| Ok(serde_json::to_string(&s.result_summaries())?))
+        // Existing extraction UI reads this list. Each operation editor lists its own records.
+        self.with(|s| {
+            Ok(serde_json::to_string(
+                &s.result_summaries()
+                    .into_iter()
+                    .filter(|r| r.source_key.is_some())
+                    .collect::<Vec<_>>(),
+            )?)
+        })
     }
     pub fn analysis_result_descriptor(&self, result_id: String) -> Result<String, EngineError> {
         let id: result::ResultId = result_id.parse().map_err(failed)?;

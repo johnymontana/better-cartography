@@ -22,7 +22,10 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &["analysis_adapters_compare_and_apply_the_reviewed_output_once"],
         bindings: Bindings {
             session: &["Session.result_summaries"],
-            ffi: &["Engine.list_analysis_results"],
+            ffi: &[
+                "Engine.list_analysis_results",
+                "Engine.prepared_raster_results",
+            ],
             cli: &["capability invoke"],
             native: &["SpatialResultForm"],
         },

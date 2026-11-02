@@ -3,6 +3,9 @@
   "title": "ResultSchemas",
   "type": "object",
   "properties": {
+    "raster": {
+      "$ref": "#/$defs/RasterSchemas"
+    },
     "request": {
       "$ref": "#/$defs/ExtractResultRequest"
     },
@@ -23,6 +26,7 @@
     }
   },
   "required": [
+    "raster",
     "request",
     "summary",
     "status",
@@ -31,29 +35,52 @@
     "result"
   ],
   "$defs": {
-    "ExtractResultRequest": {
+    "RasterSchemas": {
       "type": "object",
       "properties": {
-        "operation_id": {
-          "description": "A fresh UUID per intended change; retries reuse this ID and the identical request.",
+        "input": {
+          "$ref": "#/$defs/RasterInput"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RasterChoice"
+          }
+        },
+        "header": {
+          "$ref": "#/$defs/RasterHeader"
+        },
+        "estimate": {
+          "$ref": "#/$defs/RasterEstimate"
+        },
+        "request": {
+          "$ref": "#/$defs/PrepareRasterRequest"
+        },
+        "run": {
+          "$ref": "#/$defs/RasterRunOutcome"
+        },
+        "delivery": {
+          "$ref": "#/$defs/RasterDeliveryReceipt"
+        }
+      },
+      "required": [
+        "input",
+        "inputs",
+        "header",
+        "estimate",
+        "request",
+        "run",
+        "delivery"
+      ]
+    },
+    "RasterInput": {
+      "type": "object",
+      "properties": {
+        "layer": {
           "type": "string",
           "format": "uuid"
         },
-        "source": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "name": {
-          "type": "string"
-        },
-        "key_column": {
-          "type": "string"
-        },
-        "selection": {
-          "$ref": "#/$defs/DerivedSelection"
-        },
-        "replace": {
-          "description": "None creates a new independent result. A refresh leaves the old\ngeneration intact unless the user accepts the preview.",
+        "terrain_source": {
           "type": [
             "string",
             "null"
@@ -63,95 +90,25 @@
       },
       "additionalProperties": false,
       "required": [
-        "operation_id",
-        "source",
-        "name",
-        "key_column",
-        "selection"
+        "layer"
       ]
     },
-    "DerivedSelection": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "all"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Sorted unique values of an explicit source column. Never DuckDB rowids.",
-          "type": "object",
-          "properties": {
-            "values": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "kind": {
-              "type": "string",
-              "const": "keys"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "values"
-          ]
-        }
-      ]
-    },
-    "ResultSummary": {
+    "RasterChoice": {
       "type": "object",
       "properties": {
-        "result_id": {
-          "type": "string",
-          "format": "uuid"
+        "input": {
+          "$ref": "#/$defs/RasterInput"
         },
         "name": {
           "type": "string"
-        },
-        "operation_id": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "source": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "source_key": {
-          "type": "string"
-        },
-        "output_layer": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "uuid"
-        },
-        "records": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
         }
       },
       "required": [
-        "result_id",
-        "name",
-        "operation_id",
-        "source",
-        "source_key",
-        "records"
+        "input",
+        "name"
       ]
     },
-    "ResultStatus": {
+    "RasterHeader": {
       "type": "object",
       "properties": {
         "revision": {
@@ -159,112 +116,668 @@
           "format": "uint64",
           "minimum": 0
         },
-        "source": {
-          "$ref": "#/$defs/ResultSourceState"
+        "header": {
+          "$ref": "#/$defs/RasterSourceInfo"
         }
       },
       "required": [
         "revision",
-        "source"
+        "header"
       ]
     },
-    "ResultSourceState": {
+    "RasterSourceInfo": {
+      "description": "A read-only source inspection for the native grid editor. Unsupported band\nmetadata stays visible even when another band can be prepared.",
+      "type": "object",
+      "properties": {
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "affine": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "bands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InspectedBand"
+          }
+        }
+      },
+      "required": [
+        "size",
+        "affine",
+        "crs",
+        "bands"
+      ]
+    },
+    "Crs": {
+      "description": "Coordinate reference system: an EPSG code, or a PROJ string / WKT definition.",
       "oneOf": [
         {
           "type": "object",
           "properties": {
-            "state": {
+            "code": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
               "type": "string",
-              "const": "current"
+              "const": "epsg"
             }
           },
           "required": [
-            "state"
+            "kind",
+            "code"
           ]
         },
         {
           "type": "object",
           "properties": {
-            "reason": {
+            "definition": {
               "type": "string"
             },
-            "state": {
+            "kind": {
               "type": "string",
-              "const": "stale"
+              "const": "proj"
             }
           },
           "required": [
-            "state",
-            "reason"
+            "kind",
+            "definition"
+          ]
+        }
+      ]
+    },
+    "InspectedBand": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "band": {
+              "$ref": "#/$defs/PreparedBandInfo"
+            },
+            "status": {
+              "type": "string",
+              "const": "available"
+            }
+          },
+          "required": [
+            "status",
+            "band"
           ]
         },
         {
           "type": "object",
           "properties": {
+            "source_band": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
             "reason": {
               "type": "string"
             },
-            "state": {
+            "status": {
               "type": "string",
-              "const": "unavailable"
+              "const": "unsupported"
             }
           },
           "required": [
-            "state",
+            "status",
+            "source_band",
             "reason"
           ]
         }
       ]
     },
-    "ExtractEstimate": {
+    "PreparedBandInfo": {
       "type": "object",
       "properties": {
-        "input_rows": {
+        "source_band": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "data_type": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "units": {
+          "type": "string"
+        },
+        "scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "offset": {
+          "type": "number",
+          "format": "double"
+        },
+        "nodata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RasterMissing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color_interpretation": {
+          "type": "string"
+        },
+        "omitted_metadata": {
+          "description": "Auxiliary GDAL band metadata domains not copied to the output (for\nexample source statistics, which no longer describe a cropped grid).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "mask": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_band",
+        "data_type",
+        "description",
+        "units",
+        "scale",
+        "offset",
+        "color_interpretation",
+        "omitted_metadata",
+        "mask"
+      ]
+    },
+    "RasterMissing": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "nan"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "value"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RasterEstimate": {
+      "type": "object",
+      "properties": {
+        "revision": {
           "type": "integer",
           "format": "uint64",
           "minimum": 0
+        },
+        "info": {
+          "$ref": "#/$defs/PreparedRasterInfo"
+        }
+      },
+      "required": [
+        "revision",
+        "info"
+      ]
+    },
+    "PreparedRasterInfo": {
+      "type": "object",
+      "properties": {
+        "source_sha256": {
+          "type": "string"
         },
         "source_bytes": {
           "type": "integer",
           "format": "uint64",
           "minimum": 0
         },
-        "fields": {
+        "source_size": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/DerivedField"
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "source_affine": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "source_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "grid": {
+          "$ref": "#/$defs/RasterGridLayout"
+        },
+        "operation": {
+          "$ref": "#/$defs/ResolvedHorizontalOperation"
+        },
+        "bands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PreparedBandInfo"
           }
+        },
+        "staging_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [
-        "input_rows",
+        "source_sha256",
         "source_bytes",
-        "fields"
+        "source_size",
+        "source_affine",
+        "source_crs",
+        "grid",
+        "operation",
+        "bands",
+        "staging_bytes"
       ]
     },
-    "DerivedField": {
+    "RasterGridLayout": {
+      "type": "object",
+      "properties": {
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "affine": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "size",
+        "affine"
+      ]
+    },
+    "ResolvedHorizontalOperation": {
+      "description": "Direction is processing XY -> source horizontal XY, traditional GIS axis\norder, with no transformed Z and no PROJ network access. Operation text uses\nresource basenames resolved against the verified resource list, never an\nabsolute user path or a credential-bearing URL.",
+      "type": "object",
+      "properties": {
+        "source_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "processing_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "area_of_interest_wgs84": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "source_epoch": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "processing_epoch": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "proj_version": {
+          "type": "string"
+        },
+        "proj_db_sha256": {
+          "type": "string"
+        },
+        "grids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainProjectionResource"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_crs",
+        "processing_crs",
+        "pipeline",
+        "area_of_interest_wgs84",
+        "proj_version",
+        "proj_db_sha256",
+        "grids"
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "TerrainProjectionResource": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string"
         },
-        "data_type": {
+        "sha256": {
           "type": "string"
+        },
+        "managed_file": {
+          "description": "None means a pinned bundled resource; Some is a package-managed resource.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManagedTerrainFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
         "name",
-        "data_type"
+        "sha256"
       ]
     },
-    "ResultRunOutcome": {
+    "ManagedTerrainFile": {
+      "description": "Large durable data stays in managed files. A snapshot retains those files\nuntil all current/history/export references are released; caches do not own them.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Relative to the project package, beneath `assets/terrain/`.",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "bytes"
+      ]
+    },
+    "PrepareRasterRequest": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "operation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "input": {
+          "$ref": "#/$defs/RasterInput"
+        },
+        "spec": {
+          "$ref": "#/$defs/RasterPreparation"
+        },
+        "replace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "operation_id",
+        "name",
+        "input",
+        "spec"
+      ]
+    },
+    "RasterPreparation": {
+      "type": "object",
+      "properties": {
+        "grid": {
+          "$ref": "#/$defs/RasterGrid"
+        },
+        "bands": {
+          "description": "One-based band numbers in requested output order.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "meaning": {
+          "$ref": "#/$defs/RasterMeaning"
+        },
+        "resampling": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RasterInterpolation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output_type": {
+          "$ref": "#/$defs/RasterSampleType"
+        },
+        "output_nodata": {
+          "$ref": "#/$defs/RasterMissing"
+        },
+        "values": {
+          "$ref": "#/$defs/RasterValueMode"
+        },
+        "alpha": {
+          "$ref": "#/$defs/RasterAlphaPolicy"
+        },
+        "allow_rounding": {
+          "description": "Explicit consent to representable rounding, recorded with the actual\ncount of changed samples and maximum absolute loss. Overflow always fails.",
+          "type": "boolean",
+          "default": false
+        },
+        "polygon_wkt": {
+          "description": "An optional polygon or multipolygon in the output grid CRS. Rasterized\nagainst destination pixel centres, with every ring/hole retained.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "grid",
+        "bands",
+        "meaning",
+        "output_type",
+        "output_nodata",
+        "values",
+        "alpha"
+      ]
+    },
+    "RasterGrid": {
+      "type": "object",
+      "properties": {
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "origin": {
+          "description": "A shared lattice anchor. The output may start many pixels away.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "resolution": {
+          "description": "Positive [pixel width, pixel height]; rows run from north to south.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "extent": {
+          "$ref": "#/$defs/Bbox"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "crs",
+        "origin",
+        "resolution",
+        "extent"
+      ]
+    },
+    "RasterMeaning": {
+      "type": "string",
+      "enum": [
+        "categorical",
+        "continuous"
+      ]
+    },
+    "RasterInterpolation": {
+      "type": "string",
+      "enum": [
+        "nearest",
+        "bilinear"
+      ]
+    },
+    "RasterSampleType": {
+      "type": "string",
+      "enum": [
+        "uint8",
+        "int16",
+        "uint16",
+        "int32",
+        "uint32",
+        "float32",
+        "float64"
+      ]
+    },
+    "RasterValueMode": {
+      "type": "string",
+      "enum": [
+        "preserve_raw",
+        "apply_scale_offset"
+      ]
+    },
+    "RasterAlphaPolicy": {
+      "oneOf": [
+        {
+          "description": "Alpha is presentation. Its samples are available as an ordinary\nselected band. The source nodata and ordinary validity mask still apply.",
+          "type": "string",
+          "const": "separate"
+        },
+        {
+          "description": "Alpha contributes GDAL source coverage, including fractional opacity.",
+          "type": "string",
+          "const": "coverage"
+        }
+      ]
+    },
+    "RasterRunOutcome": {
       "oneOf": [
         {
           "type": "object",
           "properties": {
             "preview": {
-              "$ref": "#/$defs/ExtractPreview"
+              "$ref": "#/$defs/RasterPreview"
             },
             "outcome": {
               "type": "string",
@@ -320,45 +833,32 @@
         }
       ]
     },
-    "ExtractPreview": {
+    "RasterPreview": {
       "type": "object",
       "properties": {
         "result": {
           "$ref": "#/$defs/DerivedResult"
-        },
-        "estimate": {
-          "$ref": "#/$defs/ExtractEstimate"
-        },
-        "delta": {
-          "$ref": "#/$defs/ExtractDelta"
-        },
-        "schema_changed": {
-          "type": "boolean"
-        },
-        "source_changed": {
-          "type": "boolean"
-        },
-        "requires_review": {
-          "type": "boolean"
         },
         "revision": {
           "type": "integer",
           "format": "uint64",
           "minimum": 0
         },
+        "source_changed": {
+          "type": "boolean"
+        },
+        "grid_changed": {
+          "type": "boolean"
+        },
         "preview_digest": {
-          "description": "A deterministic acceptance token for CLI/agent prepare and commit in different processes.",
           "type": "string"
         }
       },
       "required": [
         "result",
-        "estimate",
-        "delta",
-        "schema_changed",
-        "source_changed",
-        "requires_review",
         "revision",
+        "source_changed",
+        "grid_changed",
         "preview_digest"
       ]
     },
@@ -511,31 +1011,25 @@
         }
       ]
     },
-    "ManagedTerrainFile": {
-      "description": "Large durable data stays in managed files. A snapshot retains those files\nuntil all current/history/export references are released; caches do not own them.",
-      "type": "object",
-      "properties": {
-        "path": {
-          "description": "Relative to the project package, beneath `assets/terrain/`.",
-          "type": "string"
-        },
-        "sha256": {
-          "type": "string"
-        },
-        "bytes": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "path",
-        "sha256",
-        "bytes"
-      ]
-    },
     "DerivedOperation": {
       "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "record": {
+              "$ref": "#/$defs/RasterPreparationRecord"
+            },
+            "operation": {
+              "type": "string",
+              "const": "prepare_raster_v1"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "record"
+          ]
+        },
         {
           "type": "object",
           "properties": {
@@ -555,6 +1049,395 @@
             "operation",
             "key_column",
             "selection"
+          ]
+        }
+      ]
+    },
+    "RasterPreparationRecord": {
+      "description": "Durable sample evidence from the exact input snapshot and materialization.",
+      "type": "object",
+      "properties": {
+        "spec": {
+          "$ref": "#/$defs/RasterPreparation"
+        },
+        "input": {
+          "$ref": "#/$defs/PreparedRasterInfo"
+        },
+        "terrain": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerrainRasterIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BandResult"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec",
+        "input",
+        "samples"
+      ]
+    },
+    "TerrainRasterIdentity": {
+      "type": "object",
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "elevation_band": {
+          "$ref": "#/$defs/TerrainBand"
+        },
+        "provenance": {
+          "$ref": "#/$defs/TerrainProvenance"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "elevation_band",
+        "provenance"
+      ]
+    },
+    "TerrainBand": {
+      "type": "object",
+      "properties": {
+        "band": {
+          "description": "One-based source band. Decode packed RGB before resampling, independently\nof this numeric-band path. Compare raw nodata before scale/offset.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sample_type": {
+          "description": "None preserves unprepared v1 metadata; execution requires inspection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerrainSampleType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "offset": {
+          "type": "number",
+          "format": "double"
+        },
+        "nodata": {
+          "$ref": "#/$defs/TerrainNodata"
+        },
+        "vertical_unit": {
+          "description": "Physical metres = (raw * scale + offset) * metres_per_unit.",
+          "$ref": "#/$defs/VerticalUnit"
+        },
+        "vertical_reference": {
+          "description": "Unit conversion never transforms a vertical datum.",
+          "$ref": "#/$defs/VerticalReference"
+        }
+      },
+      "required": [
+        "band",
+        "scale",
+        "offset",
+        "nodata",
+        "vertical_unit",
+        "vertical_reference"
+      ]
+    },
+    "TerrainSampleType": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "uint8",
+            "int8",
+            "uint16",
+            "int16",
+            "uint32",
+            "int32",
+            "uint64",
+            "int64",
+            "float32",
+            "float64"
+          ]
+        },
+        {
+          "description": "RGB is decoded into metres before any numeric interpolation.",
+          "type": "string",
+          "const": "packed_rgb"
+        }
+      ]
+    },
+    "TerrainNodata": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "value"
+            },
+            "value": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "nan"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Decimal strings on the wire avoid loss in clients with float JSON numbers.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "int64"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "uint64"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        }
+      ]
+    },
+    "VerticalUnit": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "international_feet",
+        "us_survey_feet",
+        "unknown"
+      ]
+    },
+    "VerticalReference": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "const": "named"
+            }
+          },
+          "required": [
+            "status",
+            "name"
+          ]
+        }
+      ]
+    },
+    "TerrainProvenance": {
+      "type": "object",
+      "properties": {
+        "dataset": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "license": {
+          "type": "string"
+        },
+        "attribution": {
+          "type": "string"
+        },
+        "source_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "acquired_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainAssumption"
+          }
+        }
+      },
+      "required": [
+        "dataset",
+        "provider",
+        "license",
+        "attribution",
+        "assumptions"
+      ]
+    },
+    "TerrainAssumption": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "value",
+        "reason"
+      ]
+    },
+    "BandResult": {
+      "type": "object",
+      "properties": {
+        "valid": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "missing": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rounded": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "max_rounding_error": {
+          "type": "number",
+          "format": "double"
+        },
+        "stored_range": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "valid",
+        "missing",
+        "rounded",
+        "max_rounding_error"
+      ]
+    },
+    "DerivedSelection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "all"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Sorted unique values of an explicit source column. Never DuckDB rowids.",
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "keys"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "values"
           ]
         }
       ]
@@ -586,7 +1469,7 @@
           "format": "double"
         },
         "vertical_unit": {
-          "$ref": "#/$defs/VerticalUnit"
+          "$ref": "#/$defs/VerticalUnit2"
         },
         "vertical_datum": {
           "type": [
@@ -609,7 +1492,7 @@
         "planar"
       ]
     },
-    "VerticalUnit": {
+    "VerticalUnit2": {
       "type": "string",
       "enum": [
         "unknown",
@@ -662,6 +1545,22 @@
         "lineage"
       ]
     },
+    "DerivedField": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data_type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "data_type"
+      ]
+    },
     "DerivedLineage": {
       "oneOf": [
         {
@@ -709,6 +1608,402 @@
         "split",
         "aggregate",
         "many_to_many"
+      ]
+    },
+    "ResultReceipt": {
+      "type": "object",
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "operation_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "result_id",
+        "operation_id"
+      ]
+    },
+    "JobState": {
+      "description": "Where a job is. Terminal: `completed`, `failed`, `cancelled`,\n`unknown_effect`. Transitions: queued → running | cancelled | failed;\nrunning → cancelling | completed | failed | cancelled | unknown_effect;\ncancelling → cancelled | completed | failed | unknown_effect.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        {
+          "description": "Cancel was acknowledged; teardown has not finished yet.",
+          "type": "string",
+          "const": "cancelling"
+        },
+        {
+          "description": "The job's external effect cannot be proven absent (a failed\nrollback, or the session closed while it ran).",
+          "type": "string",
+          "const": "unknown_effect"
+        }
+      ]
+    },
+    "RasterDeliveryReceipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "result_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "path": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "bytes": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "state": {
+              "type": "string",
+              "const": "published"
+            }
+          },
+          "required": [
+            "state",
+            "result_id",
+            "path",
+            "sha256",
+            "bytes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "state_name": {
+              "$ref": "#/$defs/JobState"
+            },
+            "diagnostic": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "const": "previous_job"
+            }
+          },
+          "required": [
+            "state",
+            "id",
+            "state_name"
+          ]
+        }
+      ]
+    },
+    "ExtractResultRequest": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "description": "A fresh UUID per intended change; retries reuse this ID and the identical request.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "source": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "selection": {
+          "$ref": "#/$defs/DerivedSelection"
+        },
+        "replace": {
+          "description": "None creates a new independent result. A refresh leaves the old\ngeneration intact unless the user accepts the preview.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "source",
+        "name",
+        "key_column",
+        "selection"
+      ]
+    },
+    "ResultSummary": {
+      "type": "object",
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "operation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "source": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "source_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DerivedSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output_layer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "records": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "result_id",
+        "name",
+        "operation_id",
+        "source",
+        "operation",
+        "records"
+      ]
+    },
+    "ResultStatus": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source": {
+          "$ref": "#/$defs/ResultSourceState"
+        }
+      },
+      "required": [
+        "revision",
+        "source"
+      ]
+    },
+    "ResultSourceState": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "current"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "stale"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "unavailable"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "ExtractEstimate": {
+      "type": "object",
+      "properties": {
+        "input_rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedField"
+          }
+        }
+      },
+      "required": [
+        "input_rows",
+        "source_bytes",
+        "fields"
+      ]
+    },
+    "ResultRunOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "preview": {
+              "$ref": "#/$defs/ExtractPreview"
+            },
+            "outcome": {
+              "type": "string",
+              "const": "preview"
+            }
+          },
+          "required": [
+            "outcome",
+            "preview"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "receipt": {
+              "$ref": "#/$defs/ResultReceipt"
+            },
+            "outcome": {
+              "type": "string",
+              "const": "applied"
+            }
+          },
+          "required": [
+            "outcome",
+            "receipt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/JobState"
+            },
+            "diagnostic": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "outcome": {
+              "type": "string",
+              "const": "existing_job"
+            }
+          },
+          "required": [
+            "outcome",
+            "id",
+            "state"
+          ]
+        }
+      ]
+    },
+    "ExtractPreview": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/DerivedResult"
+        },
+        "estimate": {
+          "$ref": "#/$defs/ExtractEstimate"
+        },
+        "delta": {
+          "$ref": "#/$defs/ExtractDelta"
+        },
+        "schema_changed": {
+          "type": "boolean"
+        },
+        "source_changed": {
+          "type": "boolean"
+        },
+        "requires_review": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "preview_digest": {
+          "description": "A deterministic acceptance token for CLI/agent prepare and commit in different processes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result",
+        "estimate",
+        "delta",
+        "schema_changed",
+        "source_changed",
+        "requires_review",
+        "revision",
+        "preview_digest"
       ]
     },
     "ExtractDelta": {
@@ -763,48 +2058,6 @@
         "examples",
         "affected_label_ids",
         "affected_override_keys"
-      ]
-    },
-    "ResultReceipt": {
-      "type": "object",
-      "properties": {
-        "result_id": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "operation_id": {
-          "type": "string",
-          "format": "uuid"
-        }
-      },
-      "required": [
-        "result_id",
-        "operation_id"
-      ]
-    },
-    "JobState": {
-      "description": "Where a job is. Terminal: `completed`, `failed`, `cancelled`,\n`unknown_effect`. Transitions: queued → running | cancelled | failed;\nrunning → cancelling | completed | failed | cancelled | unknown_effect;\ncancelling → cancelled | completed | failed | unknown_effect.",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "queued",
-            "running",
-            "completed",
-            "failed",
-            "cancelled"
-          ]
-        },
-        {
-          "description": "Cancel was acknowledged; teardown has not finished yet.",
-          "type": "string",
-          "const": "cancelling"
-        },
-        {
-          "description": "The job's external effect cannot be proven absent (a failed\nrollback, or the session closed while it ran).",
-          "type": "string",
-          "const": "unknown_effect"
-        }
       ]
     }
   }

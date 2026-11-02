@@ -384,7 +384,10 @@ pub fn prepare_extract(
     let DerivedOperation::ExtractByKeyV1 {
         key_column,
         selection,
-    } = s.operation;
+    } = s.operation
+    else {
+        return Err(invalid("Select an Extract features recipe"));
+    };
     db.conn().execute_batch("BEGIN TRANSACTION")?;
     let mut prepared = PreparedExtract {
         db,

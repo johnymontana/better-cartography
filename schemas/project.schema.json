@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 18
+      "maximum": 20
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -373,7 +373,62 @@
         "derived_results": {
           "type": "object",
           "minProperties": 1,
-          "maxProperties": 4096
+          "maxProperties": 4096,
+          "additionalProperties": {
+            "not": {
+              "$ref": "#preparedRasterResult"
+            }
+          }
+        },
+        "visibility": {
+          "type": "object"
+        },
+        "measurement_policy": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "derived_results"
+      ]
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 20
+        },
+        "derived_results": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 4096,
+          "not": {
+            "additionalProperties": {
+              "not": {
+                "properties": {
+                  "recipe": {
+                    "properties": {
+                      "parameters": {
+                        "properties": {
+                          "operation": {
+                            "const": "prepare_raster_v1"
+                          }
+                        },
+                        "required": [
+                          "operation"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "parameters"
+                    ]
+                  }
+                },
+                "$anchor": "preparedRasterResult",
+                "required": [
+                  "recipe"
+                ]
+              }
+            }
+          }
         },
         "visibility": {
           "type": "object"
@@ -7744,6 +7799,23 @@
         {
           "type": "object",
           "properties": {
+            "record": {
+              "$ref": "#/$defs/RasterPreparationRecord"
+            },
+            "operation": {
+              "type": "string",
+              "const": "prepare_raster_v1"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "record"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "key_column": {
               "type": "string"
             },
@@ -7762,6 +7834,441 @@
             "selection"
           ]
         }
+      ]
+    },
+    "RasterPreparationRecord": {
+      "description": "Durable sample evidence from the exact input snapshot and materialization.",
+      "type": "object",
+      "properties": {
+        "spec": {
+          "$ref": "#/$defs/RasterPreparation"
+        },
+        "input": {
+          "$ref": "#/$defs/PreparedRasterInfo"
+        },
+        "terrain": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerrainRasterIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BandResult"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec",
+        "input",
+        "samples"
+      ]
+    },
+    "RasterPreparation": {
+      "type": "object",
+      "properties": {
+        "grid": {
+          "$ref": "#/$defs/RasterGrid"
+        },
+        "bands": {
+          "description": "One-based band numbers in requested output order.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "meaning": {
+          "$ref": "#/$defs/RasterMeaning"
+        },
+        "resampling": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RasterInterpolation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output_type": {
+          "$ref": "#/$defs/RasterSampleType"
+        },
+        "output_nodata": {
+          "$ref": "#/$defs/RasterMissing"
+        },
+        "values": {
+          "$ref": "#/$defs/RasterValueMode"
+        },
+        "alpha": {
+          "$ref": "#/$defs/RasterAlphaPolicy"
+        },
+        "allow_rounding": {
+          "description": "Explicit consent to representable rounding, recorded with the actual\ncount of changed samples and maximum absolute loss. Overflow always fails.",
+          "type": "boolean",
+          "default": false
+        },
+        "polygon_wkt": {
+          "description": "An optional polygon or multipolygon in the output grid CRS. Rasterized\nagainst destination pixel centres, with every ring/hole retained.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "grid",
+        "bands",
+        "meaning",
+        "output_type",
+        "output_nodata",
+        "values",
+        "alpha"
+      ]
+    },
+    "RasterGrid": {
+      "type": "object",
+      "properties": {
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "origin": {
+          "description": "A shared lattice anchor. The output may start many pixels away.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "resolution": {
+          "description": "Positive [pixel width, pixel height]; rows run from north to south.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "extent": {
+          "$ref": "#/$defs/Bbox"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "crs",
+        "origin",
+        "resolution",
+        "extent"
+      ]
+    },
+    "RasterMeaning": {
+      "type": "string",
+      "enum": [
+        "categorical",
+        "continuous"
+      ]
+    },
+    "RasterInterpolation": {
+      "type": "string",
+      "enum": [
+        "nearest",
+        "bilinear"
+      ]
+    },
+    "RasterSampleType": {
+      "type": "string",
+      "enum": [
+        "uint8",
+        "int16",
+        "uint16",
+        "int32",
+        "uint32",
+        "float32",
+        "float64"
+      ]
+    },
+    "RasterMissing": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "nan"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "value"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "value"
+          ]
+        }
+      ]
+    },
+    "RasterValueMode": {
+      "type": "string",
+      "enum": [
+        "preserve_raw",
+        "apply_scale_offset"
+      ]
+    },
+    "RasterAlphaPolicy": {
+      "oneOf": [
+        {
+          "description": "Alpha is presentation. Its samples are available as an ordinary\nselected band. The source nodata and ordinary validity mask still apply.",
+          "type": "string",
+          "const": "separate"
+        },
+        {
+          "description": "Alpha contributes GDAL source coverage, including fractional opacity.",
+          "type": "string",
+          "const": "coverage"
+        }
+      ]
+    },
+    "PreparedRasterInfo": {
+      "type": "object",
+      "properties": {
+        "source_sha256": {
+          "type": "string"
+        },
+        "source_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_size": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "source_affine": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "source_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "grid": {
+          "$ref": "#/$defs/RasterGridLayout"
+        },
+        "operation": {
+          "$ref": "#/$defs/ResolvedHorizontalOperation"
+        },
+        "bands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PreparedBandInfo"
+          }
+        },
+        "staging_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "source_sha256",
+        "source_bytes",
+        "source_size",
+        "source_affine",
+        "source_crs",
+        "grid",
+        "operation",
+        "bands",
+        "staging_bytes"
+      ]
+    },
+    "RasterGridLayout": {
+      "type": "object",
+      "properties": {
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "affine": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "size",
+        "affine"
+      ]
+    },
+    "PreparedBandInfo": {
+      "type": "object",
+      "properties": {
+        "source_band": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "data_type": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "units": {
+          "type": "string"
+        },
+        "scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "offset": {
+          "type": "number",
+          "format": "double"
+        },
+        "nodata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RasterMissing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color_interpretation": {
+          "type": "string"
+        },
+        "omitted_metadata": {
+          "description": "Auxiliary GDAL band metadata domains not copied to the output (for\nexample source statistics, which no longer describe a cropped grid).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "mask": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_band",
+        "data_type",
+        "description",
+        "units",
+        "scale",
+        "offset",
+        "color_interpretation",
+        "omitted_metadata",
+        "mask"
+      ]
+    },
+    "TerrainRasterIdentity": {
+      "type": "object",
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "elevation_band": {
+          "$ref": "#/$defs/TerrainBand"
+        },
+        "provenance": {
+          "$ref": "#/$defs/TerrainProvenance"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "elevation_band",
+        "provenance"
+      ]
+    },
+    "BandResult": {
+      "type": "object",
+      "properties": {
+        "valid": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "missing": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rounded": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "max_rounding_error": {
+          "type": "number",
+          "format": "double"
+        },
+        "stored_range": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "valid",
+        "missing",
+        "rounded",
+        "max_rounding_error"
       ]
     },
     "DerivedSelection": {

@@ -289,3 +289,43 @@ fn raster_preparation_applies_scale_once_and_refuses_mixed_snapshot_metadata() {
     fs::write(src.with_extension("tif.aux.xml"), "<PAMDataset/>").unwrap();
     assert!(p.check_source(&c).is_err());
 }
+
+#[test]
+fn raster_preparation_cancels_a_large_active_warp_and_refuses_missing_transform_resources() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("source.tif");
+    source(&src, false);
+    let stage = dir.path().join("stage");
+    fs::create_dir(&stage).unwrap();
+    let mut spec = recipe();
+    spec.grid = grid([0., 0., 4., 4.], [1. / 1024., 1. / 1024.]);
+    let ctl = control();
+    let mut p = RasterPreparationPlan::inspect(&src, spec, &ctl).unwrap();
+    assert_eq!(p.info.grid.size, [4096, 4096]);
+    let progressed = std::cell::Cell::new(false);
+    let result = p.execute(&stage, u64::MAX, &ctl, &|fraction| {
+        if fraction > 0.01 && fraction < 0.7 {
+            progressed.set(true);
+            ctl.cancel();
+        }
+    });
+    assert!(progressed.get() && result.is_err());
+    assert_eq!(fs::read_dir(&stage).unwrap().count(), 0);
+
+    // A recorded mandatory transformation grid is unavailable locally. No alternative
+    // operation, zero fill or network download can publish the requested raster.
+    p.info
+        .operation
+        .grids
+        .push(carto_core::terrain::TerrainProjectionResource {
+            name: "unavailable-analytical-grid.tif".into(),
+            sha256: "0".repeat(64),
+            managed_file: None,
+        });
+    let e = p
+        .execute(&stage, u64::MAX, &control(), &|_| {})
+        .err()
+        .unwrap();
+    assert!(e.to_string().contains("unavailable"), "{e}");
+    assert_eq!(fs::read_dir(stage).unwrap().count(), 0);
+}

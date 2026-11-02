@@ -3,15 +3,14 @@
 mod output;
 mod warp;
 use crate::{DataError, raster, terrain::projection};
-use carto_core::{Bbox, Crs, raster_preparation::*, terrain::ResolvedHorizontalOperation};
+use carto_core::{Bbox, Crs, raster_preparation::*};
 use carto_terrain::TerrainReadControl;
 use gdal::{
     Dataset, Metadata,
     raster::{ColorInterpretation, GdalDataType},
     spatial_ref::SpatialRef,
 };
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+
 use sha2::{Digest, Sha256};
 use std::{
     ffi::CString,
@@ -24,53 +23,19 @@ fn fail(msg: impl ToString) -> DataError {
     DataError::Other(msg.to_string())
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PreparedBandInfo {
-    pub source_band: u32,
-    pub data_type: String,
-    pub description: String,
-    pub units: String,
-    pub scale: f64,
-    pub offset: f64,
-    pub nodata: Option<RasterMissing>,
-    pub color_interpretation: String,
-    pub mask: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct PreparedRasterInfo {
-    pub source_sha256: String,
-    pub source_bytes: u64,
-    pub source_size: [u32; 2],
-    pub source_affine: [f64; 6],
-    pub source_crs: Crs,
-    pub grid: RasterGridLayout,
-    pub operation: ResolvedHorizontalOperation,
-    pub bands: Vec<PreparedBandInfo>,
-    pub staging_bytes: u64,
-}
-
 pub struct RasterPreparationPlan {
     pub info: PreparedRasterInfo,
     spec: RasterPreparation,
     input: PathBuf,
     sampling: RasterInterpolation,
     alpha_band: Option<u32>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct BandResult {
-    pub valid: u64,
-    pub missing: u64,
-    pub rounded: u64,
-    pub max_rounding_error: f64,
-    pub stored_range: Option<[f64; 2]>,
+    source_stamp: crate::terrain::FileStamp,
 }
 
 pub struct PreparedRasterFile {
     _stage: tempfile::TempDir,
     pub file: PathBuf,
+    pub snapshot: PathBuf,
     pub sha256: String,
     pub bytes: u64,
     pub samples: Vec<BandResult>,
@@ -103,6 +68,11 @@ fn fingerprint(
             .ok_or_else(|| fail("Source size overflow"))?;
     }
     Ok((format!("{:x}", hash.finalize()), count))
+}
+
+pub fn source_digest(input: &Path, control: &TerrainReadControl) -> Result<String> {
+    self_contained(input)?;
+    Ok(fingerprint(input, None, control)?.0)
 }
 
 fn self_contained(input: &Path) -> Result<()> {
@@ -196,6 +166,23 @@ fn band_info(ds: &Dataset, n: u32) -> Result<PreparedBandInfo> {
     }
     Ok(PreparedBandInfo {
         source_band: n,
+        omitted_metadata: b
+            .metadata_domains()
+            .into_iter()
+            .filter_map(|domain| {
+                let items = b.metadata_domain(&domain)?;
+                if items.is_empty() {
+                    return None;
+                }
+                let label = if domain.is_empty() {
+                    "default"
+                } else {
+                    &domain
+                };
+                Some(format!("{label} ({} entries)", items.len()))
+            })
+            .take(32)
+            .collect(),
         data_type: b.band_type().name(),
         description: b.description()?,
         units: b.unit(),
@@ -229,6 +216,16 @@ struct SourceHeader {
 }
 
 fn source_header(ds: &Dataset, spec: &RasterPreparation) -> Result<SourceHeader> {
+    if !ds.gcps().is_empty()
+        || ["RPC", "GEOLOCATION"].iter().any(|domain| {
+            ds.metadata_domain(domain)
+                .is_some_and(|items| !items.is_empty())
+        })
+    {
+        return Err(fail(
+            "This dataset has GCP, RPC or geolocation-array referencing. Supply an explicitly affine GeoTIFF before raster preparation.",
+        ));
+    }
     let source_affine = ds.geo_transform()?;
     if source_affine.iter().any(|v| !v.is_finite()) {
         return Err(fail("Source affine has nonfinite coefficients"));
@@ -296,6 +293,7 @@ impl RasterPreparationPlan {
         let (grid, sampling) = spec.validate().map_err(fail)?;
         control.check_cancelled().map_err(fail)?;
         self_contained(input)?;
+        let source_stamp = crate::terrain::FileStamp::read(input).map_err(fail)?;
         raster::configure_gdal();
         let ds = raster::open_geotiff_only(input)?;
         let source = source_header(&ds, &spec)?;
@@ -312,7 +310,7 @@ impl RasterPreparationPlan {
             ));
         }
         let (operation, _, domain) = projection::resolve_in_area(
-            &target,
+            &spec.grid.crs,
             &source.crs,
             control,
             aoi,
@@ -328,9 +326,14 @@ impl RasterPreparationPlan {
         let staging_bytes = spec
             .staging_bytes()
             .map_err(fail)?
-            .checked_add(source_bytes)
+            .checked_add(
+                source_bytes
+                    .checked_mul(2)
+                    .ok_or_else(|| fail("Source snapshot size overflow"))?,
+            )
             .ok_or_else(|| fail("Snapshot and output byte estimate overflowed"))?;
         output::polygon(&spec)?;
+        source_stamp.check().map_err(fail)?;
         Ok(Self {
             info: PreparedRasterInfo {
                 source_sha256,
@@ -347,11 +350,15 @@ impl RasterPreparationPlan {
             input: input.to_owned(),
             sampling,
             alpha_band: source.alpha_band,
+            source_stamp,
         })
     }
 
     pub fn spec(&self) -> &RasterPreparation {
         &self.spec
+    }
+    pub fn check_identity(&self) -> Result<()> {
+        self.source_stamp.check().map_err(fail)
     }
     pub fn check_source(&self, control: &TerrainReadControl) -> Result<()> {
         self_contained(&self.input)?;
@@ -378,7 +385,6 @@ impl RasterPreparationPlan {
                 self.info.staging_bytes, available
             )));
         }
-        let _reservation = control.reserve_bytes(64 * 1024 * 1024).map_err(fail)?;
         let stage = tempfile::tempdir_in(staging_root).map_err(fail)?;
         self_contained(&self.input)?;
         let snapshot = stage.path().join("source.tif");
@@ -392,6 +398,13 @@ impl RasterPreparationPlan {
                 "Source changed before execution. Inspect the new source snapshot.",
             ));
         }
+        // Charge the warp workspace plus the TIFF codec's native block layout.
+        // A single compressed strip can be larger than the requested window.
+        let codec_bytes = crate::terrain::tiff_scratch_bound(&snapshot, control).map_err(fail)?;
+        let memory = codec_bytes
+            .checked_add(64 * 1024 * 1024)
+            .ok_or_else(|| fail("Native raster working-set estimate overflowed"))?;
+        let _reservation = control.reserve_bytes(memory).map_err(fail)?;
         let src = raster::open_geotiff_only(&snapshot)?;
         let header = source_header(&src, &self.spec)?;
         if header.crs != self.info.source_crs
@@ -411,13 +424,14 @@ impl RasterPreparationPlan {
         drop(warped);
         drop(src);
         fs::remove_file(analytic).map_err(fail)?;
-        fs::remove_file(snapshot).map_err(fail)?;
+        self.check_identity()?;
         self_contained(&file)?;
         let (sha256, bytes) = fingerprint(&file, None, control)?;
         progress(1.);
         Ok(PreparedRasterFile {
             _stage: stage,
             file,
+            snapshot,
             sha256,
             bytes,
             samples,
@@ -427,3 +441,51 @@ impl RasterPreparationPlan {
 
 #[cfg(test)]
 mod tests;
+
+/// A read-only source inspection for the native grid editor. Unsupported band
+/// metadata stays visible even when another band can be prepared.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct RasterSourceInfo {
+    pub size: [u32; 2],
+    pub affine: [f64; 6],
+    pub crs: Crs,
+    pub bands: Vec<InspectedBand>,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum InspectedBand {
+    Available { band: PreparedBandInfo },
+    Unsupported { source_band: u32, reason: String },
+}
+
+pub fn inspect_source(path: &Path, control: &TerrainReadControl) -> Result<RasterSourceInfo> {
+    self_contained(path)?;
+    let ds = raster::open_geotiff_only(path)?;
+    let (w, h) = ds.raster_size();
+    if ds.raster_count() > 1024 {
+        return Err(fail("This source exceeds the 1,024-band inspection limit"));
+    }
+    let srs = ds.spatial_ref()?;
+    let crs = srs
+        .authority()
+        .ok()
+        .map_or_else(|| projection::wkt2(&srs), Ok)
+        .map_err(fail)?;
+    let mut bands = Vec::new();
+    for n in 1..=ds.raster_count() as u32 {
+        control.check_cancelled().map_err(fail)?;
+        bands.push(match band_info(&ds, n) {
+            Ok(band) => InspectedBand::Available { band },
+            Err(e) => InspectedBand::Unsupported {
+                source_band: n,
+                reason: e.to_string(),
+            },
+        });
+    }
+    Ok(RasterSourceInfo {
+        size: [w as u32, h as u32],
+        affine: ds.geo_transform()?,
+        crs: Crs::parse_auth_string(&crs),
+        bands,
+    })
+}

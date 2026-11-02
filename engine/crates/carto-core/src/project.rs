@@ -24,13 +24,15 @@ const TERRAIN_SURFACE_SCHEMA_VERSION: u32 = 8;
 const MEASUREMENT_SCHEMA_VERSION: u32 = 9;
 const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
 const DERIVED_RESULT_SCHEMA_VERSION: u32 = 18;
-pub const SCHEMA_VERSION: u32 = DERIVED_RESULT_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12 and 18";
+const PREPARED_RASTER_SCHEMA_VERSION: u32 = 20;
+pub const SCHEMA_VERSION: u32 = PREPARED_RASTER_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12, 18 and 20";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(MEASUREMENT_SCHEMA_VERSION)).contains(&version)
         || version == u64::from(REPRESENTATION_SCHEMA_VERSION)
         || version == u64::from(DERIVED_RESULT_SCHEMA_VERSION)
+        || version == u64::from(PREPARED_RASTER_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -159,10 +161,11 @@ impl FromStr for DocumentId {
             {"required":["conflicts"],"properties":{"conflicts":{"contains":{"required":["override"],"properties":{"override":{"required":["geometry"],"properties":{"geometry":{"type":"object"}}}}}}}}
         ]}}}
     ]}}},"required":["layers"]},
-    {"properties":{"schema_version":{"const":18},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]}
+    {"properties":{"schema_version":{"const":18},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096,"additionalProperties":{"not":{"$ref":"#preparedRasterResult"}}},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]},
+    {"properties":{"schema_version":{"const":20},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096,"not":{"additionalProperties":{"not":{"$anchor":"preparedRasterResult","required":["recipe"],"properties":{"recipe":{"required":["parameters"],"properties":{"parameters":{"required":["operation"],"properties":{"operation":{"const":"prepare_raster_v1"}}}}}}}}}},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]}
 ]))]
 pub struct Project {
-    #[schemars(range(min = 6, max = 18))]
+    #[schemars(range(min = 6, max = 20))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -475,6 +478,14 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self.derived_results.values().any(|r| {
+            matches!(
+                r.recipe.parameters,
+                crate::derived::DerivedOperation::PrepareRasterV1 { .. }
+            )
+        }) {
+            return PREPARED_RASTER_SCHEMA_VERSION;
+        }
         if !self.derived_results.is_empty() {
             return DERIVED_RESULT_SCHEMA_VERSION;
         }
@@ -509,7 +520,7 @@ impl Project {
         let required = self.required_schema_version();
         if self.schema_version != required {
             return Err(format!(
-                "project schema version {} does not match its visibility settings, terrain lineage and representation geometry (expected {required})",
+                "project schema version {} does not match its stored document features (expected {required})",
                 self.schema_version
             ));
         }

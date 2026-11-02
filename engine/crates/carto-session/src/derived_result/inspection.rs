@@ -5,7 +5,8 @@ pub struct ResultSummary {
     pub name: String,
     pub operation_id: ResultId,
     pub source: LayerId,
-    pub source_key: String,
+    pub operation: String,
+    pub source_key: Option<String>,
     pub output_layer: Option<LayerId>,
     pub records: u64,
 }
@@ -14,14 +15,24 @@ impl Session {
         self.inspect_results()
             .into_iter()
             .filter_map(|r| {
-                let DerivedOperation::ExtractByKeyV1 { key_column, .. } = &r.recipe.parameters;
+                let (operation, key) = match &r.recipe.parameters {
+                    DerivedOperation::ExtractByKeyV1 {
+                        key_column,
+                        ..
+                    } => (
+                        "extract_by_key_v1",
+                        Some(key_column.clone()),
+                    ),
+                    DerivedOperation::PrepareRasterV1 { .. } => ("prepare_raster_v1", None),
+                };
                 let first = r.outputs.first()?;
                 Some(ResultSummary {
                     result_id: r.id,
                     name: r.name.clone(),
                     operation_id: r.run_id,
                     source: r.recipe.sources.first()?.layer_id,
-                    source_key: key_column.clone(),
+                    operation: operation.into(),
+                    source_key: key,
                     output_layer: first.layer_id,
                     records: first.records,
                 })
@@ -80,14 +91,27 @@ impl Session {
             .derived_results
             .get(&id)
             .ok_or_else(|| error("Result does not exist"))?;
-        let DerivedOperation::ExtractByKeyV1 { key_column, .. } = &result.recipe.parameters;
         let captured = &result.recipe.sources[0];
-        let source = self.snapshot_extract_inspection(captured.layer_id, key_column.clone());
+        let (source, recorded_hash) = match &result.recipe.parameters {
+            DerivedOperation::ExtractByKeyV1 { key_column, .. } => (
+                self.snapshot_extract_inspection(captured.layer_id, key_column.clone())
+                    .map(StatusInput::Extract),
+                captured.content_sha256.clone(),
+            ),
+            DerivedOperation::PrepareRasterV1 { record } => (
+                self.snapshot_raster_input(crate::raster_analysis::RasterInput {
+                    layer: captured.layer_id,
+                    terrain_source: record.terrain.as_ref().map(|t| t.source_id),
+                })
+                .map(StatusInput::Raster),
+                super::signature(&(&captured.content_sha256, &record.terrain))?,
+            ),
+        };
         Ok(ResultStatusInspection {
             guard: self.terrain_read_guard()?,
             source,
             revision: self.revision(),
-            recorded_hash: captured.content_sha256.clone(),
+            recorded_hash,
             policy_changed: result.recipe.measurement != self.measurement_policy().policy,
         })
     }
@@ -171,9 +195,13 @@ impl ExtractInspection {
         })
     }
 }
+enum StatusInput {
+    Extract(ExtractInspection),
+    Raster(crate::raster_analysis::RasterSourceSnapshot),
+}
 pub struct ResultStatusInspection {
     guard: crate::terrain::TerrainReadGuard,
-    source: Result<ExtractInspection, SessionError>,
+    source: Result<StatusInput, SessionError>,
     revision: u64,
     recorded_hash: String,
     policy_changed: bool,
@@ -193,7 +221,10 @@ pub struct ResultStatus {
 impl ResultStatusInspection {
     pub fn read(self, control: &TerrainReadControl) -> Result<ResultStatus, SessionError> {
         control.check_cancelled()?;
-        let result = self.source.and_then(|s| s.read(true, control));
+        let result = self.source.and_then(|s| match s {
+            StatusInput::Extract(inspection) => Ok(inspection.read(true, control)?.1),
+            StatusInput::Raster(source) => Ok(Some(source.status_digest(control)?)),
+        });
         self.guard.check()?;
         control.check_cancelled()?;
         let status = match result {
@@ -201,8 +232,8 @@ impl ResultStatusInspection {
             Err(e) => ResultSourceState::Unavailable {
                 reason: e.to_string(),
             },
-            Ok((_, Some(hash))) if hash != self.recorded_hash => ResultSourceState::Stale {
-                reason: "Source attributes, schema, coordinates or CRS changed.".into(),
+            Ok(Some(hash)) if hash != self.recorded_hash => ResultSourceState::Stale {
+                reason: "The current source no longer matches the saved input snapshot.".into(),
             },
             Ok(_) if self.policy_changed => ResultSourceState::Stale {
                 reason: "The document measurement policy changed.".into(),

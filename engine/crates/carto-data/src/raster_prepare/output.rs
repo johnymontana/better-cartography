@@ -147,8 +147,19 @@ pub(super) fn convert(
                     .rasterband(i + 1)?
                     .read_as::<f64>(at, dims, dims, None)?
                     .into_shape_and_vec();
+                let density = if plan.spec.alpha == RasterAlphaPolicy::Coverage {
+                    Some(
+                        work.rasterband(n + i + 1)?
+                            .read_as::<f64>(at, dims, dims, None)?,
+                    )
+                } else {
+                    None
+                };
                 for (j, value) in values.iter_mut().enumerate() {
-                    if value.is_nan() || mask.as_ref().is_some_and(|m| m[j] == 0) {
+                    if value.is_nan()
+                        || density.as_ref().is_some_and(|d| d.data()[j] <= 0.)
+                        || mask.as_ref().is_some_and(|m| m[j] == 0)
+                    {
                         *value = missing;
                         result.missing += 1;
                         continue;

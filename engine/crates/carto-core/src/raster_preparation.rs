@@ -1,6 +1,9 @@
 //! The numeric contract for a materialized raster. Grid coordinates are
 //! outer pixel edges, in traditional GIS x/y order in the declared CRS.
-use crate::{Bbox, Crs};
+use crate::{
+    Bbox, Crs,
+    terrain::{ResolvedHorizontalOperation, TerrainBand, TerrainProvenance, TerrainSourceId},
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -227,13 +230,123 @@ impl RasterPreparation {
         let [w, h] = grid.size;
         // Include tiled edge padding, Float64 analytical staging, final data,
         // one conversion window and a conservative quota for TIFF metadata.
+        let working_width = if self.alpha == RasterAlphaPolicy::Coverage {
+            16
+        } else {
+            8
+        };
         let pixels = u64::from(w).div_ceil(256) * u64::from(h).div_ceil(256);
         pixels
             .checked_mul(256 * 256)
             .and_then(|n| n.checked_mul(self.bands.len() as u64))
-            .and_then(|n| n.checked_mul(8 + self.output_type.bytes()))
+            .and_then(|n| n.checked_mul(working_width + 2 * self.output_type.bytes()))
             .and_then(|n| n.checked_add(n.div_ceil(20)))
             .and_then(|n| n.checked_add(8 * 1024 * 1024))
             .ok_or_else(|| "Raster staging byte estimate overflowed".into())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedBandInfo {
+    pub source_band: u32,
+    pub data_type: String,
+    pub description: String,
+    pub units: String,
+    pub scale: f64,
+    pub offset: f64,
+    pub nodata: Option<RasterMissing>,
+    pub color_interpretation: String,
+    /// Auxiliary GDAL band metadata domains not copied to the output (for
+    /// example source statistics, which no longer describe a cropped grid).
+    pub omitted_metadata: Vec<String>,
+    pub mask: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PreparedRasterInfo {
+    pub source_sha256: String,
+    pub source_bytes: u64,
+    pub source_size: [u32; 2],
+    pub source_affine: [f64; 6],
+    pub source_crs: Crs,
+    pub grid: RasterGridLayout,
+    pub operation: ResolvedHorizontalOperation,
+    pub bands: Vec<PreparedBandInfo>,
+    pub staging_bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BandResult {
+    pub valid: u64,
+    pub missing: u64,
+    pub rounded: u64,
+    pub max_rounding_error: f64,
+    pub stored_range: Option<[f64; 2]>,
+}
+
+/// Durable sample evidence from the exact input snapshot and materialization.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RasterPreparationRecord {
+    pub spec: RasterPreparation,
+    pub input: PreparedRasterInfo,
+    pub terrain: Option<TerrainRasterIdentity>,
+    pub samples: Vec<BandResult>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainRasterIdentity {
+    pub source_id: TerrainSourceId,
+    pub elevation_band: TerrainBand,
+    pub provenance: TerrainProvenance,
+}
+
+impl RasterPreparationRecord {
+    pub fn validate(&self) -> Result<(), String> {
+        let (grid, _) = self.spec.validate()?;
+        let cells = u64::from(grid.size[0]) * u64::from(grid.size[1]);
+        let input = &self.input;
+        if grid != input.grid
+            || input.source_size.contains(&0)
+            || input.source_bytes == 0
+            || input.source_affine.iter().any(|x| !x.is_finite())
+            || input.staging_bytes < input.source_bytes
+            || input.source_sha256.len() != 64
+            || !input
+                .source_sha256
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            || self.spec.bands.len() != input.bands.len()
+            || self.samples.len() != input.bands.len()
+            || input.operation.source_crs != input.source_crs
+            || input.operation.processing_crs != self.spec.grid.crs
+        {
+            return Err("Raster evidence differs from its grid or selected bands".into());
+        }
+        input.operation.validate().map_err(|e| e.to_string())?;
+        for ((number, band), sample) in self.spec.bands.iter().zip(&input.bands).zip(&self.samples)
+        {
+            if *number != band.source_band
+                || !band.scale.is_finite()
+                || !band.offset.is_finite()
+                || sample.valid.checked_add(sample.missing) != Some(cells)
+                || sample.rounded > sample.valid
+                || sample.rounded > 0 && !self.spec.allow_rounding
+                || !sample.max_rounding_error.is_finite()
+                || sample.max_rounding_error < 0.
+                || (sample.rounded > 0) != (sample.max_rounding_error > 0.)
+                || (sample.valid > 0) != sample.stored_range.is_some()
+                || sample
+                    .stored_range
+                    .is_some_and(|[a, b]| !a.is_finite() || !b.is_finite() || a > b)
+            {
+                return Err(
+                    "Inconsistent raster band metadata, validity, rounding or range".into(),
+                );
+            }
+        }
+        Ok(())
     }
 }

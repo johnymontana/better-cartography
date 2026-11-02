@@ -1,0 +1,1 @@
+Prepare a local GeoTIFF on an aligned target grid from Geoprocessing. Choose an extent, polygon mask, bands, sample type, missing-data value and resampling method. Review the sample counts before adding the result to the map, refreshing it or exporting its analytical GeoTIFF.

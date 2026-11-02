@@ -129,6 +129,7 @@ pub(super) fn run(
 ) -> Result<Dataset> {
     let [w, h] = plan.info.grid.size;
     let n = plan.info.bands.len();
+    let coverage = plan.spec.alpha == RasterAlphaPolicy::Coverage;
     let target = plan.info.grid.affine;
     let source = plan.info.source_affine;
     let mut dst = DriverManager::get_driver_by_name("GTiff")?
@@ -136,9 +137,10 @@ pub(super) fn run(
             path,
             w as usize,
             h as usize,
-            n,
+            if coverage { n * 2 } else { n },
             &RasterCreationOptions::from_iter([
                 "TILED=YES",
+                "INTERLEAVE=BAND",
                 "SPARSE_OK=TRUE",
                 "BIGTIFF=IF_SAFER",
                 "COMPRESS=DEFLATE",
@@ -168,7 +170,9 @@ pub(super) fn run(
     for (i, band) in plan.info.bands.iter().enumerate() {
         control.check_cancelled().map_err(fail)?;
         ctx.band_index = i;
-        dst.rasterband(i + 1)?.set_no_data_value(Some(f64::NAN))?;
+        if !coverage {
+            dst.rasterband(i + 1)?.set_no_data_value(Some(f64::NAN))?;
+        }
         // SAFETY: GDAL allocates and frees its own options, including the
         // default 1-entry band arrays. Source, destination and both callbacks
         // outlive the synchronous single-threaded operation.
@@ -196,14 +200,22 @@ pub(super) fn run(
                 };
                 gdal_sys::GDALWarpInitSrcNoDataReal(p, value);
             }
-            gdal_sys::GDALWarpInitDstNoDataReal(p, f64::NAN);
+            // GDAL blends partial source alpha into the destination pixel. With
+            // an empty NaN buffer even a zero destination weight gives 0*NaN.
+            // A separate zero-initialized density plane per output band keeps
+            // valid fractional coverage numerically distinct from missing data.
+            if coverage {
+                (*p).nDstAlphaBand = (n + i + 1) as c_int;
+            } else {
+                gdal_sys::GDALWarpInitDstNoDataReal(p, f64::NAN);
+            }
             if plan.spec.alpha == RasterAlphaPolicy::Coverage
                 && plan.alpha_band != Some(band.source_band)
             {
                 (*p).nSrcAlphaBand = plan.alpha_band.unwrap_or(0) as c_int;
             }
             for (name, value) in [
-                (c"INIT_DEST", c"NO_DATA"),
+                (c"INIT_DEST", if coverage { c"0" } else { c"NO_DATA" }),
                 (c"NUM_THREADS", c"1"),
                 (c"OPTIMIZE_SIZE", c"FALSE"),
             ] {

@@ -3676,3 +3676,4 @@ mod page_north_arrow;
 mod derived_result;
 mod measurement;
 mod page_legend;
+mod raster_analysis;

@@ -100,6 +100,7 @@ mod measurement;
 mod page_frame_grid;
 mod page_legend;
 mod proposal;
+mod raster_analysis;
 mod recipe;
 mod refresh;
 pub mod registry;
@@ -624,6 +625,7 @@ pub fn manifest() -> &'static [Capability] {
             page_legend::ROWS,
             measurement::ROWS,
             derived_result::ROWS,
+            raster_analysis::ROWS,
             page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
             art_svg::ROWS,

@@ -126,6 +126,7 @@ mod page_legend_tests;
 mod page_north_arrow_tests;
 mod policy;
 mod proposal;
+mod raster_analysis;
 mod recipe;
 mod refresh;
 mod render;
@@ -201,4 +202,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page_legend::HANDLERS,
     measurement::HANDLERS,
     derived_result::HANDLERS,
+    raster_analysis::HANDLERS,
 ];

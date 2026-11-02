@@ -136,7 +136,7 @@ impl PreparedResult {
         Ok(())
     }
 }
-fn signature(value: &impl Serialize) -> Result<String, SessionError> {
+pub(crate) fn signature(value: &impl Serialize) -> Result<String, SessionError> {
     Ok(format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(value).map_err(error)?)
@@ -285,7 +285,9 @@ impl Session {
             {
                 return Err(error("A refresh must keep the original source identity"));
             }
-            let DerivedOperation::ExtractByKeyV1 { key_column, .. } = &old.recipe.parameters;
+            let DerivedOperation::ExtractByKeyV1 { key_column, .. } = &old.recipe.parameters else {
+                return Err(error("Select an Extract features result to refresh"));
+            };
             if key_column != &request.key_column {
                 return Err(error("A new source key needs a separate result"));
             }
@@ -613,6 +615,7 @@ pub enum ResultRunOutcome {
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct ResultSchemas {
+    raster: crate::raster_analysis::RasterSchemas,
     request: ExtractResultRequest,
     summary: ResultSummary,
     status: ResultStatus,

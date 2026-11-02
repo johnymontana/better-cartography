@@ -30,7 +30,7 @@ pub(crate) struct FileStamp {
     ctime: (i64, i64),
 }
 impl FileStamp {
-    fn read(path: &Path) -> Result<Self> {
+    pub(crate) fn read(path: &Path) -> Result<Self> {
         let metadata = fs::metadata(path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::PermissionDenied {
                 source_read_io(error)
@@ -56,7 +56,7 @@ impl FileStamp {
             ctime: (metadata.ctime(), metadata.ctime_nsec()),
         })
     }
-    fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
         reject_sidecars(&self.path)?;
         let now = Self::read(&self.path)?;
         let equal = now.length == self.length && now.modified == self.modified;

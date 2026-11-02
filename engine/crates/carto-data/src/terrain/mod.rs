@@ -3,6 +3,7 @@
 //! Preparation owns immutable source identities and bounded staging leases;
 //! native datasets and horizontal transforms are opened on their execution worker.
 mod acquire;
+pub(crate) use acquire::FileStamp;
 mod dependency;
 pub use dependency::{TerrainInputIdentity, TerrainRestoreFailure};
 mod bounds;
@@ -14,6 +15,7 @@ mod http;
 pub use grid::fit_processing_grid;
 mod inspect;
 mod native;
+pub(crate) use native::scratch_bound as tiff_scratch_bound;
 pub(crate) mod projection;
 mod provider;
 mod range_vsi;
