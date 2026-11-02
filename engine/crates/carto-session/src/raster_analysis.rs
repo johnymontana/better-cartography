@@ -531,6 +531,89 @@ mod tests {
         w.prepare().unwrap()
     }
     #[test]
+    fn raster_analysis_agent_rechecks_stop_before_map_and_external_publication() {
+        use crate::{AgentRunControl, InvokeRequest, Outcome, PreparedInvocation};
+        use serde_json::json;
+        fn stage(
+            s: &mut Session,
+            run: &AgentRunControl,
+            request: InvokeRequest,
+        ) -> crate::analysis_invocation::CompletedAnalysisInvocation {
+            let call = match s.prepare_agent_invocation(run, request.clone()) {
+                PreparedInvocation::Complete(report) => {
+                    let value = report.into_outcome();
+                    let Outcome::NeedsApproval { approval_id, .. } = value else {
+                        panic!("{value:?}")
+                    };
+                    s.grant_agent_approval(run, &approval_id).unwrap();
+                    s.prepare_agent_invocation(
+                        run,
+                        InvokeRequest {
+                            approval_id: Some(approval_id),
+                            ..request
+                        },
+                    )
+                }
+                other => other,
+            };
+            let PreparedInvocation::Analysis(worker) = call else {
+                panic!("Expected private analysis worker")
+            };
+            worker.run().unwrap_or_else(|e| panic!("{}", e.to_json()))
+        }
+        let (dir, mut s, req) = fixture();
+        let doc = s.document_id().to_string();
+        let run = s.begin_agent_run(&doc).unwrap();
+        let pre = InvokeRequest::new("data.raster.preview_preparation", json!({"request":req}));
+        let outcome = stage(&mut s, &run, pre).finish(&mut s).into_outcome();
+        let Outcome::Success { result, .. } = outcome else {
+            panic!("{outcome:?}")
+        };
+        let apply = InvokeRequest::new(
+            "data.raster.apply_preparation",
+            json!({"request":req,"preview_digest":result["preview"]["preview_digest"]}),
+        );
+        let private = stage(&mut s, &run, apply);
+        run.stop();
+        assert!(matches!(
+            private.finish(&mut s).outcome(),
+            Outcome::Cancelled { .. }
+        ));
+        assert_eq!(s.revision(), req.expected_revision);
+        assert!(s.project.derived_results.is_empty());
+
+        let private = prepare(
+            &s,
+            PrepareRasterRequest {
+                operation_id: ResultId::new_v4(),
+                ..req
+            },
+        );
+        let digest = private.preview.preview_digest.clone();
+        let id = s
+            .commit_prepared_raster(private, &digest)
+            .unwrap()
+            .result_id;
+        let destination = dir.path().join("reviewed.tif");
+        let export = InvokeRequest::new(
+            "data.raster.export",
+            json!({"result_id":id,"expected_revision":s.revision(),"path":destination}),
+        );
+        let run = s.begin_agent_run(&doc).unwrap();
+        let private = stage(&mut s, &run, export.clone());
+        assert!(!destination.exists());
+        run.stop();
+        assert!(matches!(
+            private.finish(&mut s).outcome(),
+            Outcome::Cancelled { .. }
+        ));
+        assert!(!destination.exists());
+        let run = s.begin_agent_run(&doc).unwrap();
+        let outcome = stage(&mut s, &run, export).finish(&mut s).into_outcome();
+        assert!(matches!(outcome, Outcome::Success { .. }), "{outcome:?}");
+        assert!(destination.is_file());
+    }
+    #[test]
     fn raster_analysis_publishes_managed_files_atomically_and_reopens_without_source() {
         let (dir, mut session, request) = fixture();
         let stage = prepare(&session, request.clone());

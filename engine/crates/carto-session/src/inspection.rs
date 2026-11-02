@@ -217,19 +217,27 @@ impl Session {
                 ),
             };
         }
-        if matches!(
-            row.id,
+        let analysis = match row.id {
             "data.result.preview"
-                | "data.result.apply"
-                | "data.result.check"
-                | "data.result.check_estimate"
-        ) {
-            return match self.prepare_extract_invocation(
+            | "data.result.apply"
+            | "data.result.check"
+            | "data.result.check_estimate" => Some(self.prepare_extract_invocation(
                 row,
                 request.clone(),
                 &mut arguments,
                 registry,
-            ) {
+            )),
+            "data.raster.preview_preparation"
+            | "data.raster.apply_preparation"
+            | "data.raster.check_grid"
+            | "data.raster.describe_source"
+            | "data.raster.export" => {
+                Some(self.prepare_raster_invocation(row, request.clone(), &mut arguments, registry))
+            }
+            _ => None,
+        };
+        if let Some(prepared) = analysis {
+            return match prepared {
                 Ok(work) => PreparedInvocation::Analysis(Box::new(work)),
                 Err(err) => PreparedInvocation::Complete(
                     match arguments.take_decode_problem() {

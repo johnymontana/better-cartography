@@ -179,16 +179,24 @@ impl Session {
         })))
     }
 }
+pub(crate) struct StagedRasterDelivery {
+    delivery: RasterDelivery,
+    stage: StagedExport,
+    sha256: String,
+    bytes: u64,
+}
 impl RasterDelivery {
     pub fn run(self) -> Result<RasterDeliveryReceipt, SessionError> {
-        let mut publication = None;
-        let result = (|| {
-            let cancelled = || {
-                self.control.check_cancelled().is_err()
-                    || self.job.cancel_requested()
-                    || self.owner.as_ref().is_some_and(AgentExportBinding::stopped)
-            };
-            self.job.start_unless_cancelled(&cancelled)?;
+        self.stage()?.publish()
+    }
+    fn stopped(&self) -> bool {
+        self.control.check_cancelled().is_err()
+            || self.job.cancel_requested()
+            || self.owner.as_ref().is_some_and(AgentExportBinding::stopped)
+    }
+    pub(crate) fn stage(self) -> Result<StagedRasterDelivery, SessionError> {
+        let prepared = (|| {
+            self.job.start_unless_cancelled(&|| self.stopped())?;
             // StagedExport pins the destination identity and content at creation,
             // then verifies that exact basis before issuing any overwrite.
             let stage = StagedExport::new(&self.output, &self.control).map_err(err)?;
@@ -229,28 +237,53 @@ impl RasterDelivery {
                     "Stored GeoTIFF differs from the published result; restore the exact file before exporting",
                 ));
             }
-            let done = stage.publish_issued(cancelled, |outputs, recovery, issued| {
-                self.read.check().map_err(std::io::Error::other)?;
-                check_target(&self.output, self.input.as_deref()).map_err(std::io::Error::other)?;
+            Ok((stage, sha256, total))
+        })();
+        match prepared {
+            Ok((stage, sha256, bytes)) => Ok(StagedRasterDelivery {
+                delivery: self,
+                stage,
+                sha256,
+                bytes,
+            }),
+            Err(e) => self.job.finish(Err(e), vec![], None),
+        }
+    }
+}
+impl StagedRasterDelivery {
+    pub(crate) fn publish(self) -> Result<RasterDeliveryReceipt, SessionError> {
+        let Self {
+            delivery,
+            stage,
+            sha256,
+            bytes,
+        } = self;
+        let done = stage.publish_issued(
+            || delivery.stopped(),
+            |outputs, recovery, issued| {
+                delivery.read.check().map_err(std::io::Error::other)?;
+                check_target(&delivery.output, delivery.input.as_deref())
+                    .map_err(std::io::Error::other)?;
                 publication::issue_export(
-                    self.owner.as_ref(),
-                    Some(&self.job),
+                    delivery.owner.as_ref(),
+                    Some(&delivery.job),
                     outputs,
                     recovery,
                     issued,
                 )
-            });
-            let outcome =
-                publication::export_publication_result(&done, self.owner.as_ref(), Some(&self.job));
-            publication = Some(done);
-            outcome?;
-            Ok(RasterDeliveryReceipt::Published {
-                result_id: self.id,
-                path: self.output,
-                sha256,
-                bytes: total,
-            })
-        })();
-        publication::finish_legacy_export(self.job, result, publication)
+            },
+        );
+        let outcome = publication::export_publication_result(
+            &done,
+            delivery.owner.as_ref(),
+            Some(&delivery.job),
+        );
+        let result = outcome.map(|_| RasterDeliveryReceipt::Published {
+            result_id: delivery.id,
+            path: delivery.output,
+            sha256,
+            bytes,
+        });
+        publication::finish_legacy_export(delivery.job, result, Some(done))
     }
 }
