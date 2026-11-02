@@ -10271,7 +10271,8 @@
       },
       "effect": "inspect",
       "prerequisites": [
-        "open_document"
+        "open_document",
+        "file_read"
       ],
       "cancellable": true,
       "undoable": false,
@@ -10388,7 +10389,8 @@
       "prerequisites": [
         "open_document",
         "unlocked",
-        "terrain_writable"
+        "terrain_writable",
+        "file_read"
       ],
       "cancellable": true,
       "undoable": true,
@@ -10499,7 +10501,8 @@
       },
       "effect": "inspect",
       "prerequisites": [
-        "open_document"
+        "open_document",
+        "file_read"
       ],
       "cancellable": true,
       "undoable": false,
