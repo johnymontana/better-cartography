@@ -275,7 +275,7 @@ impl Drop for Object {
     }
 }
 
-pub(super) fn wkt2(srs: &SpatialRef) -> Result<String> {
+pub(crate) fn wkt2(srs: &SpatialRef) -> Result<String> {
     let mut text = std::ptr::null_mut();
     let options = [c"FORMAT=WKT2_2019".as_ptr(), std::ptr::null()];
     let status =
@@ -1172,6 +1172,42 @@ impl Projection {
             })
         })
     }
+    /// Apply the pinned horizontal operation to independent arrays of GIS
+    /// x/y coordinates. GDAL warp supplies contiguous scanline batches.
+    pub(crate) fn transform_world_batch(
+        &self,
+        inverse: bool,
+        xs: &mut [f64],
+        ys: &mut [f64],
+    ) -> bool {
+        if xs.len() != ys.len() {
+            return false;
+        }
+        let n = xs.len();
+        // SAFETY: both disjoint mutable slices contain n contiguous f64s;
+        // the projection and its private resource leases outlive this call.
+        unsafe {
+            proj_errno_reset(self.operation.0);
+            proj_trans_generic(
+                self.operation.0,
+                if inverse { -1 } else { 1 },
+                xs.as_mut_ptr(),
+                size_of::<f64>(),
+                n,
+                ys.as_mut_ptr(),
+                size_of::<f64>(),
+                n,
+                std::ptr::null_mut(),
+                0,
+                0,
+                std::ptr::null_mut(),
+                0,
+                0,
+            ) == n
+                && proj_errno(self.operation.0) == 0
+        }
+    }
+
     fn map(&self, point: [f64; 2]) -> Result<[f64; 2]> {
         let (mut x, mut y) = (point[0], point[1]);
         let mut unknown_time = f64::INFINITY;

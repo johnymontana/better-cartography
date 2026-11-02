@@ -64,7 +64,7 @@ fn valid_aoi(area: Bbox) -> bool {
         && area.min_y >= -90.
         && area.max_y <= 90.
 }
-fn contains(bounds: Bbox, aoi: Bbox) -> bool {
+pub(crate) fn contains(bounds: Bbox, aoi: Bbox) -> bool {
     let longitude = if bounds.min_x <= bounds.max_x {
         bounds.min_x <= aoi.min_x && aoi.max_x <= bounds.max_x
     } else {
