@@ -186,7 +186,10 @@ fn art_text_adapters_match_session_and_one_history_step() {
     assert_eq!(direct["layout"]["requested_family"], "Georgia");
     assert_eq!(direct["layout"]["lines"][0]["text"], "Larkspur Range");
     assert_inspect_matches(&mut s, "art.text.get", json!({"art_id": art}), direct);
-    assert_reads_every_argument(&mut s, "art.text.get", json!({"art_id": art}));
+    let range = json!({"art_id": art, "range": [0, 8]});
+    let selected = result_json(&s.text_get_range(&art, Some([0, 8])).unwrap()).unwrap();
+    assert_inspect_matches(&mut s, "art.text.get", range.clone(), selected);
+    assert_reads_every_argument(&mut s, "art.text.get", range);
 
     // Editing content, font, alignment and tracking, one step; the same
     // again is unchanged.

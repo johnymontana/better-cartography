@@ -171,10 +171,11 @@ fn text_style_adapters_match_session_and_one_history_step() {
     })
     .unwrap();
     let id = a2.clone();
-    let apply = json!({"art_id": a2, "style_id": "Emphasis", "range": [9, 14]});
+    let apply =
+        json!({"art_id": a2, "style_id": "Emphasis", "range": [9, 14], "keep_overrides": true});
     assert_edit_matches(&mut s, "art.text.apply_style", apply.clone(), &move |s| {
         assert!(
-            s.text_apply_style(&id, Some("Emphasis"), Some([9, 14]))
+            s.text_apply_style_with_overrides(&id, Some("Emphasis"), Some([9, 14]), true)
                 .unwrap()
         );
     });
@@ -252,6 +253,19 @@ fn text_style_adapters_match_session_and_one_history_step() {
         json!({"style_id": "Heading"}),
         &|s| s.text_style_remove("Heading").unwrap(),
     );
+    s.undo().unwrap();
+    s.text_style_add(TextStyleSpec {
+        name: "Replacement".into(),
+        ..TextStyleSpec::default()
+    })
+    .unwrap();
+    let replace =
+        json!({"style_id": "Heading", "replacement": "Replacement", "only_if_unused": false});
+    assert_edit_matches(&mut s, "art.text_style.remove", replace.clone(), &|s| {
+        s.text_style_delete("Heading", Some("Replacement")).unwrap();
+    });
+    s.undo().unwrap();
+    assert_reads_every_argument(&mut s, "art.text_style.remove", replace);
 }
 
 #[test]
