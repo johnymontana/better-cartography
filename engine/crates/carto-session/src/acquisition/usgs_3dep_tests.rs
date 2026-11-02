@@ -887,7 +887,14 @@ fn usgs_tetons_benchmark_known_points_and_units() {
     drop(server);
     let reopened = Session::open_package(&package).unwrap();
     let document = reopened.terrain_document(&outcome.layer.id).unwrap();
-    let file = package.join(&document.managed_files[0].path);
+    // The content-addressed manifest and TIFF sort by hash. Either may
+    // come first in managed_files; sample the declared elevation source.
+    let carto_core::terrain::TerrainLocation::Managed { file } = &document.sources[0].location
+    else {
+        panic!("expected the Tetons elevation source to be package-managed");
+    };
+    assert!(document.managed_files.contains(file));
+    let file = package.join(&file.path);
     for (lon, lat, height) in [
         (-110.749_861_111, 43.699_861_111, 2102.2410),
         (-110.972_083_333, 43.477_638_889, 2481.6414),
