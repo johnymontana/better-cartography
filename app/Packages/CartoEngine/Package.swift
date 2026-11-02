@@ -28,6 +28,7 @@ let package = Package(
                 .linkedFramework("ApplicationServices"),
                 .unsafeFlags(["-L/opt/homebrew/lib"]),
                 .linkedLibrary("gdal"),
+                .linkedLibrary("geos_c"),
                 .linkedLibrary("proj"),
                 .linkedLibrary("curl"),
                 .linkedLibrary("tiff"),
