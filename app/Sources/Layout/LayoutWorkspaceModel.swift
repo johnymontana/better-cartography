@@ -24,7 +24,10 @@ final class LayoutWorkspaceModel {
     /// The window shows the Layout workspace (`LayoutWorkspaceController`):
     /// the page it shows is then the document's active page (#911).
     @ObservationIgnored var isShown = false {
-        didSet { publishActivePage() }
+        didSet {
+            if !isShown { exitFrameContents() }
+            publishActivePage()
+        }
     }
     /// How lengths are shown and typed; points are stored either way.
     /// Presentation only: saved in the user's defaults, not the document.
@@ -37,10 +40,14 @@ final class LayoutWorkspaceModel {
 
     /// The pasteboard's zoom and pan (#843): presentation only, kept while
     /// the window is open, reset to Fit Page when another page is selected.
-    var pasteboard = LayoutPasteboard.fit
+    var pasteboard = LayoutPasteboard.fit {
+        didSet { if pasteboard != oldValue { endFrameAnchorEditing() } }
+    }
     /// The canvas's size in points, set by the canvas on layout; the menu's
     /// zoom steps and Fit Page are about its centre.
-    @ObservationIgnored var canvasSize = CGSize(width: 900, height: 600)
+    @ObservationIgnored var canvasSize = CGSize(width: 900, height: 600) {
+        didSet { if canvasSize != oldValue { endFrameAnchorEditing() } }
+    }
     @ObservationIgnored var cachedScene: (key: String, scene: LayoutPageScene?)?
     /// The selected page's artwork records, read once per page change
     /// (#849, `LayoutWorkspaceModel+Selection`).
@@ -56,7 +63,10 @@ final class LayoutWorkspaceModel {
     var crop: LayoutCrop?
     /// Contents mode on one map frame (#852, `FrameContentsMode`): a drag
     /// pans its map and a pinch zooms it, each sent only when it ends.
-    var frameContents: LayoutFrameContents?
+    var frameContents: LayoutFrameContents? {
+        didSet { if frameContents != oldValue { endFrameAnchorEditing() } }
+    }
+    var frameAnchorEditor: RepresentationAnchorEditor?
     /// Presentation-only targeting controls. Guides themselves are owned by the engine page.
     var snapping = true { didSet { if !snapping { snapFeedback = nil } } }
     var gridEnabled = false
@@ -76,6 +86,8 @@ final class LayoutWorkspaceModel {
     /// The group the canvas is isolated in (#855): a double-click on a
     /// group enters it, Escape leaves it. Clicks, the marquee and Select
     /// All then take only its children. Presentation only.
+    var expandedItemGroups: Set<String> = []
+    var preflightReveal: PreflightReveal?
     var isolatedGroupID: String?
     /// The canvas's tool (#858, `ToolPalette`); presentation only.
     var tool: LayoutTool = .select {

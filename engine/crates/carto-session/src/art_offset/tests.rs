@@ -421,3 +421,48 @@ fn bad_targets_and_values_are_refused_without_a_change() {
         Err(SessionError::Locked(_))
     ));
 }
+
+#[test]
+fn stroke_detail_outlined_open_endpoints_keep_the_ink_and_undo_on_transformed_paths() {
+    for affine in [[1., 0., 0., 1., 0., 0.], [1.5, 0.25, 0.5, 2., 20., 40.]] {
+        let mut s = Session::new("Illustrated route");
+        let page = page(&mut s);
+        let line = add(&mut s, &page, "Azimuth", "M0 0 L40 10", None, 2.);
+        s.set_art(
+            &line,
+            serde_json::from_value(serde_json::json!({"transform":affine})).unwrap(),
+        )
+        .unwrap();
+        s.art_appearance_set(
+            &line,
+            STROKE,
+            serde_json::from_value(serde_json::json!({
+                "markers":{"end":{"shape":"triangle","size_pt":8.0}},
+                "width_profile":[[0,0],[1,4]]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let before = content(&s);
+        let bounds = s.art_get(&line).unwrap().bounds_pt;
+        let outlined = s.art_outline_stroke_apply(&line, STROKE, None).unwrap();
+        assert_eq!(outlined.len(), 1);
+        let node = &outlined[0].node;
+        assert_eq!(node.transform, affine);
+        assert!(
+            node.appearance
+                .slots()
+                .iter()
+                .all(|slot| slot.kind.is_fill())
+        );
+        assert!(
+            matches!(&node.kind,ArtKind::Path {subpaths,..} if subpaths.iter().all(|path| path.closed))
+        );
+        tolerance::bounds(bounds, outlined[0].bounds_pt, Geometry::Derived)
+            .assert("Detailed stroke ink");
+        assert_eq!(s.project.schema_version, 6);
+        s.undo().unwrap();
+        assert_eq!(content(&s), before);
+        assert_eq!(s.project.schema_version, 15);
+    }
+}

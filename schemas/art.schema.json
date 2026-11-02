@@ -2775,6 +2775,21 @@
               "$ref": "#/$defs/StrokeAlign",
               "default": "center"
             },
+            "width_profile": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "markers": {
+              "$ref": "#/$defs/StrokeMarkers"
+            },
             "type": {
               "type": "string",
               "const": "stroke"
@@ -2807,10 +2822,92 @@
       ]
     },
     "StrokeAlign": {
-      "description": "Where a stroke slot's line sits on the outline: centred on it. Inside\nand outside alignment arrive with #894; nothing that cannot be drawn is\nstored.",
+      "description": "Placement of the stroke relative to a path. Inside and outside apply to closed contours.",
       "type": "string",
       "enum": [
-        "center"
+        "center",
+        "inside",
+        "outside"
+      ]
+    },
+    "StrokeMarkers": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeMarker"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeMarker"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "StrokeMarker": {
+      "type": "object",
+      "properties": {
+        "shape": {
+          "$ref": "#/$defs/MarkerShape"
+        },
+        "size_pt": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "shape",
+        "size_pt"
+      ]
+    },
+    "MarkerShape": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "circle",
+            "square",
+            "triangle"
+          ]
+        },
+        {
+          "description": "A square standing on a corner.",
+          "type": "string",
+          "const": "diamond"
+        },
+        {
+          "description": "A plus sign.",
+          "type": "string",
+          "const": "cross"
+        },
+        {
+          "description": "A diagonal cross.",
+          "type": "string",
+          "const": "x"
+        },
+        {
+          "description": "A five-pointed star.",
+          "type": "string",
+          "const": "star"
+        },
+        {
+          "description": "A rectangle `size` long and `size / 4` wide, lying across the line\nwhen aligned to it: railway ticks, hatching-like effects.",
+          "type": "string",
+          "const": "bar"
+        }
       ]
     },
     "BlendMode": {
@@ -5886,6 +5983,33 @@
           ],
           "default": null
         },
+        "width_profile": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "default": null
+        },
+        "markers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeMarkers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "opacity": {
           "description": "0 to 1; 1 when absent.",
           "type": [
@@ -5949,7 +6073,7 @@
       ]
     },
     "StrokeAlignRequest": {
-      "description": "Where a stroke sits on the outline, as asked: only `center` draws today;\n`inside` and `outside` are refused as unavailable until #894.",
+      "description": "Where the stroke sits relative to a closed outline. Open paths use center.",
       "type": "string",
       "enum": [
         "center",
@@ -6018,6 +6142,33 @@
               "type": "null"
             }
           ]
+        },
+        "width_profile": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "default": null
+        },
+        "markers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeMarkers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "opacity": {
           "type": [

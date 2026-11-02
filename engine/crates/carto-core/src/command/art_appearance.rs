@@ -42,11 +42,12 @@ impl Command for SetArtAppearance {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
-        let node = project
-            .art_mut(self.id)
+        let chain = project
+            .art_chain(self.id)
             .ok_or_else(|| art_not_found(self.id))?;
-        if node.locked {
-            return Err(locked(node));
+        let node = chain.last().ok_or_else(|| art_not_found(self.id))?;
+        if let Some(owner) = chain.iter().rev().find(|n| n.locked) {
+            return Err(locked(owner));
         }
         if node.appearance != self.before {
             return Err(CommandError::Other(format!(
@@ -54,8 +55,30 @@ impl Command for SetArtAppearance {
                 node.name
             )));
         }
+        // A marker or outside stroke can extend past the saved artwork limit
+        // even when the centerline fits. Check each enclosing group's space
+        // because the package reader validates every subtree on its own.
+        if self
+            .after
+            .slots()
+            .iter()
+            .any(|slot| slot.kind.uses_stroke_detail())
+        {
+            let mut candidate = (*node).clone();
+            candidate.appearance = self.after.clone();
+            let mut placement = crate::art::IDENTITY;
+            for member in chain.iter().rev() {
+                placement = crate::art::transform::compose(&member.transform, &placement);
+                candidate
+                    .check_reach_through(&placement)
+                    .map_err(|e| CommandError::Other(e.message))?;
+            }
+        }
         self.name = node.name.clone();
-        node.appearance = self.after.clone();
+        project
+            .art_mut(self.id)
+            .ok_or_else(|| art_not_found(self.id))?
+            .appearance = self.after.clone();
         Ok(())
     }
 
@@ -150,6 +173,48 @@ mod tests {
         assert_eq!(p.art(id).unwrap().appearance, after);
         h.undo(&mut p).unwrap();
         assert_eq!(content(&p), snapshot);
+    }
+
+    #[test]
+    fn detailed_stroke_refuses_ink_beyond_the_parent_group_extent() {
+        use crate::art::{MAX_ART_EXTENT_PT, StrokeAlign};
+        let (mut project, id) = sample();
+        let children = std::mem::take(&mut project.pages[0].items);
+        let mut group = ArtNode::new(
+            "Inset",
+            ArtKind::Group {
+                children,
+                clip: None,
+                mask: None,
+            },
+        );
+        group.transform[4] = MAX_ART_EXTENT_PT - 11.0;
+        project.pages[0].items.push(group);
+        project.pages[0].validate().unwrap();
+        let before = project.art(id).unwrap().appearance.clone();
+        let mut slots = before.slots().to_vec();
+        if let SlotKind::Stroke {
+            align, width_pt, ..
+        } = &mut slots[1].kind
+        {
+            *align = StrokeAlign::Outside;
+            *width_pt = 4.0;
+        }
+        let snapshot = project.clone();
+        let mut history = History::new();
+        let err = history
+            .execute(
+                &mut project,
+                Box::new(SetArtAppearance::new(
+                    id,
+                    before,
+                    Appearance::from_slots(slots),
+                )),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("reaches"), "{err}");
+        assert_eq!(project, snapshot);
+        assert_eq!(history.undo_label(), None);
     }
 
     #[test]

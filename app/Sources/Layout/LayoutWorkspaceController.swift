@@ -29,7 +29,7 @@ final class LayoutWorkspaceController {
             .environment(\.pendingDocumentEdits, document.pendingEdits))
         center = NSHostingController(rootView: LayoutPageCanvas(model: model)
             .environment(\.pendingDocumentEdits, document.pendingEdits))
-        inspector = NSHostingController(rootView: LayoutPageInspector(model: model)
+        inspector = NSHostingController(rootView: LayoutInspectorTabs(model: model)
             .environment(\.pendingDocumentEdits, document.pendingEdits))
         for controller in [pages, center, inspector] { controller.view.setAccessibilityElement(false) }
     }

@@ -621,6 +621,8 @@ fn a_slot_gives_its_stroke_style() {
             join: LineJoin::Bevel,
             dash: Some(vec![2.0, 1.0]),
             align: crate::art::StrokeAlign::Center,
+            width_profile: Vec::new(),
+            markers: Default::default(),
         },
         Paint::solid(Color::BLACK),
     );
