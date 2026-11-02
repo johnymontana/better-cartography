@@ -516,7 +516,11 @@ pub(super) const ROWS: &[Capability] = &[
             "raster_styles_change_as_one_undo_step",
         ],
         bindings: Bindings {
-            session: &["Session.set_style", "Session.set_style_json"],
+            session: &[
+                "Session.set_style",
+                "Session.set_style_if_current",
+                "Session.set_style_json",
+            ],
             ffi: &[
                 "Engine.set_style",
                 "Engine.set_style_rules",

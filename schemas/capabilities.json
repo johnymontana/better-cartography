@@ -15042,6 +15042,7 @@
       "bindings": {
         "session": [
           "Session.set_style",
+          "Session.set_style_if_current",
           "Session.set_style_json"
         ],
         "ffi": [
