@@ -14,22 +14,35 @@ import SwiftUI
 struct LayoutImageInspector: View {
     @Bindable var model: LayoutWorkspaceModel
     let image: LayoutImageRecord
+    @State private var relinking = false
 
     var body: some View {
         Group {
             Section {
-                LabeledContent {
-                    Text("Image").foregroundStyle(.secondary)
-                } label: {
-                    Label("\(image.name) · \(image.ppiText)", systemImage: "photo")
-                        .font(.headline)
-                }
-                .accessibilityElement(children: .combine)
+                Label("\(image.name) · \(image.ppiText)", systemImage: "photo")
+                    .font(.headline)
                 if image.locked {
                     Label("Locked: unlock it to edit the image.", systemImage: "lock")
                         .font(.callout).foregroundStyle(.secondary)
                 }
-                if !image.assetPresent {
+                if let bookmark = image.linkedBookmark {
+                    let inventory = model.document.linkedImages.inventory
+                    let link = inventory?.links.first { $0.bookmark == bookmark }
+                    Text("Linked source · " + (link?.status.capitalized ?? "Checking"))
+                        .font(.callout)
+                    if let link, let inventory {
+                        Button("Relink…") {
+                            relinking = true
+                            Task {
+                                defer { relinking = false }
+                                do { try await model.document.relinkImage(link, in: inventory) }
+                                catch { model.fail(error) }
+                            }
+                        }
+                        .disabled(relinking || model.document.isLocked)
+                        .help("Choose a replacement source for every artwork item that uses this link.")
+                    }
+                } else if !image.assetPresent {
                     Label("The package has no asset “\(image.asset)”: the page shows the box without its pixels.",
                           systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(.orange)
@@ -90,13 +103,9 @@ struct LayoutImageInspector: View {
                 .help("Source pixels per inch on the page; under \(Int(LayoutImageRecord.lowPpi)) ppi prints visibly soft")
                 LabeledContent("Pixels", value: image.pixelsText)
                 LabeledContent("Asset", value: image.asset)
-                LabeledContent("SHA-256") {
-                    Text(String(image.sha256.prefix(12)) + "…")
-                        .font(.body.monospaced())
-                        .textSelection(.enabled)
-                        .help(image.sha256)
-                        .accessibilityLabel("SHA-256 \(image.sha256)")
-                }
+                LabeledContent("SHA-256", value: image.sha256)
+                    .font(.body.monospaced()).lineLimit(1).truncationMode(.middle)
+                    .help(image.sha256)
                 LabeledContent("Placed from", value: image.sourceName)
                 LabeledContent("Profile", value: image.profile ?? "None")
                     .help("The ICC profile the file carries, recorded only: the image is drawn without colour management for now.")

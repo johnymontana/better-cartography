@@ -148,14 +148,20 @@ final class DocumentIdentitySaves: Sendable {
             if let prepare=nativeBinding.prepareIssued { contents=try prepare() }
             else { contents = try engine.preparePackageWriteForDocument(documentId:nativeBinding.documentID,expectedRevision:nativeBinding.revision) }
         } else { contents = try engine.preparePackageWrite() }
+        func forkWithLocalGrants() throws -> PreparedPackageContents {
+            let copy = try contents.withNewDocumentIdentity()
+            try LinkedImageGrantStore.standard.copyGrants(contents.linkedImageBookmarks(),
+                                                           from: contents.documentId(), to: copy.documentId())
+            return copy
+        }
         switch operation {
         case .saveToOperation:
             // The open document keeps its id; nothing to adopt.
-            return try contents.withNewDocumentIdentity()
+            return try forkWithLocalGrants()
         case .saveAsOperation:
             // Read, not consumed: `didSave(.saveAsOperation…)` clears it.
             guard state.withLock({ $0.saveAsForks }) else { return contents }
-            let forked = try contents.withNewDocumentIdentity()
+            let forked = try forkWithLocalGrants()
             state.withLock { $0.adoption = forked }
             return forked
         default:

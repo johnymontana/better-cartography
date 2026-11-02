@@ -481,6 +481,9 @@ pub enum ArtKind {
         /// drawn without colour management until M5-24.
         #[serde(default)]
         profile: Option<String>,
+        /// An external source. Its grant lives on the linking account.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<image::ImageLink>,
         /// The file name the image was placed from.
         source_name: String,
     },
@@ -1016,16 +1019,19 @@ impl Page {
 }
 
 impl ArtNode {
-    pub(crate) fn has_versioned_appearance(&self) -> bool {
-        self.appearance_reader() > crate::project::BASE_SCHEMA_VERSION
+    pub(crate) fn has_versioned_content(&self) -> bool {
+        self.required_reader() > crate::project::BASE_SCHEMA_VERSION
     }
 
-    pub(crate) fn appearance_reader(&self) -> u32 {
-        let own = self.appearance.required_reader();
+    pub(crate) fn required_reader(&self) -> u32 {
+        let mut own = self.appearance.required_reader();
+        if matches!(&self.kind, ArtKind::Image { link: Some(_), .. }) {
+            own = own.max(crate::project::LINKED_IMAGE_SCHEMA_VERSION);
+        }
         if let ArtKind::Group { children, .. } = &self.kind {
             children
                 .iter()
-                .map(Self::appearance_reader)
+                .map(Self::required_reader)
                 .fold(own, u32::max)
         } else {
             own
@@ -1297,6 +1303,7 @@ impl ArtKind {
                 h,
                 profile,
                 source_name,
+                link,
             } => image::validate(&image::ImageFields {
                 asset,
                 sha256,
@@ -1305,6 +1312,7 @@ impl ArtKind {
                 w: *w,
                 h: *h,
                 profile: profile.as_deref(),
+                link: link.as_ref(),
                 source_name,
             }),
             ArtKind::ScaleBar {
@@ -1571,6 +1579,7 @@ impl ArtKind {
 pub fn validate_pages(pages: &[Page]) -> Result<(), String> {
     let mut page_ids = HashSet::with_capacity(pages.len());
     let mut art_ids = HashSet::new();
+    let mut image_grants = std::collections::HashMap::new();
     for page in pages {
         page.validate()?;
         if !page_ids.insert(page.id) {
@@ -1578,6 +1587,36 @@ pub fn validate_pages(pages: &[Page]) -> Result<(), String> {
         }
         if let Some(id) = group::collect_ids(&page.items, &mut art_ids) {
             return Err(format!("artwork id {id} is used on two pages"));
+        }
+        for node in &page.items {
+            let mut conflict = None;
+            group::walk(node, &mut |n| {
+                if let ArtKind::Image {
+                    link: Some(link),
+                    source_name,
+                    px,
+                    ..
+                } = &n.kind
+                {
+                    let identity = (
+                        link.last_hash.as_str(),
+                        link.portability,
+                        source_name.as_str(),
+                        *px,
+                    );
+                    if image_grants
+                        .insert(link.bookmark, identity)
+                        .is_some_and(|old| old != identity)
+                    {
+                        conflict = Some(link.bookmark);
+                    }
+                }
+            });
+            if let Some(id) = conflict {
+                return Err(format!(
+                    "Placements disagree on the source identity or copy permission of image grant {id}"
+                ));
+            }
         }
     }
     page_links::validate_references(pages)?;

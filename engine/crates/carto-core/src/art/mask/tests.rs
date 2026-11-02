@@ -318,6 +318,7 @@ fn a_placed_image_does_not_clip_but_is_clipped() {
             w: 100.0,
             h: 50.0,
             profile: None,
+            link: None,
             source_name: "photo.png".into(),
         },
     );

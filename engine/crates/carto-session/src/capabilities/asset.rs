@@ -2,6 +2,37 @@
 
 use super::prelude::*;
 
+const GRANT: Parameter = arg(
+    "bookmark",
+    ValueType::String,
+    Unit::None,
+    "Account-local grant UUID, scoped to the document.",
+);
+const SOURCE_NAME: Parameter = arg(
+    "source_name",
+    ValueType::String,
+    Unit::None,
+    "Plain source file name. No file path is stored.",
+);
+const PORTABILITY: Parameter = arg(
+    "portability",
+    ValueType::Enum {
+        values: &["permitted", "restricted", "unknown"],
+    },
+    Unit::None,
+    "User-declared permission to copy the source into a package.",
+);
+const LINK_INVENTORY: ValueType = ValueType::Json {
+    schema: "art.schema.json#/$defs/ImageLinkInventory",
+};
+const LINK_TESTS: &[&str] = &[
+    "linked_images_preserve_placement_and_undo_without_packaging_transient_bytes",
+    "portable_images_reopen_without_grants_and_refuse_restricted_sources",
+    "link_restrictions_and_shared_locks_are_atomic",
+    "linked_image_ffi_preserves_native_admission_and_returns_typed_users",
+    "portable_image_cli_uses_only_explicit_file_authority",
+];
+
 pub(super) const ROWS: &[Capability] = &[
     Capability {
         id: "asset.file.import",
@@ -58,6 +89,189 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &["Engine.list_assets"],
             cli: &["asset list"],
             native: &[],
+        },
+    },
+    Capability {
+        id: "asset.link.list",
+        version: 1,
+        domain: Domain::Asset,
+        kind: Kind::Inspect,
+        summary: "Inspect link identity, accepted and observed hashes, copy permission, verification state and every placement in the document, without opening any external source.",
+        arguments: &[],
+        result: LINK_INVENTORY,
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#913",
+        tests: LINK_TESTS,
+        bindings: Bindings {
+            session: &["Session.image_links"],
+            ffi: &[
+                "Engine.asset_links",
+                "PreparedPackageContents.linked_image_bookmarks",
+            ],
+            cli: &["asset link list"],
+            native: &[
+                "LinkedImageInventory",
+                "LinkedImagesSheet",
+                "MapWindowController.manageLinkedImages",
+            ],
+        },
+    },
+    Capability {
+        id: "asset.link.add",
+        version: 1,
+        domain: Domain::Asset,
+        kind: Kind::Action,
+        summary: "Place host-authorized bytes as an external image. Store a grant ID and accepted SHA-256 in the document. The host supplies explicitly chosen copy permission.",
+        arguments: &[
+            arg(
+                "page_id",
+                ValueType::String,
+                Unit::None,
+                "Page id supplied by the host.",
+            ),
+            GRANT,
+            SOURCE_NAME,
+            PORTABILITY,
+        ],
+        result: ValueType::Json {
+            schema: "art.schema.json#/$defs/ArtRecord",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: true,
+        owner: "#913",
+        tests: LINK_TESTS,
+        bindings: Bindings {
+            session: &["Session.add_linked_image"],
+            ffi: &["Engine.art_add_linked_image"],
+            cli: &["asset link add"],
+            native: &[
+                "LinkedImageCoordinator",
+                "MapWindowController.placeLinkedImage",
+            ],
+        },
+    },
+    Capability {
+        id: "asset.link.observe",
+        version: 1,
+        domain: Domain::Asset,
+        kind: Kind::Action,
+        summary: "Observe a user-authorized source at the exact document incarnation, revision, grant and accepted hash. Only confirmed absence records missing. Revocation resets verification. Changed bytes are never adopted implicitly.",
+        arguments: &[
+            GRANT,
+            arg(
+                "expected_hash",
+                ValueType::String,
+                Unit::None,
+                "Expected hash supplied by the host.",
+            ),
+        ],
+        result: LINK_INVENTORY,
+        availability: Availability::HostOnly,
+        effect: Effect::SettingsChange,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#913",
+        tests: LINK_TESTS,
+        bindings: Bindings {
+            session: &["Session.observe_image_link", "Session.unverify_image_link"],
+            ffi: &["Engine.asset_link_observe", "Engine.asset_link_unverify"],
+            cli: &["asset link list"],
+            native: &["LinkedImageCoordinator"],
+        },
+    },
+    Capability {
+        id: "asset.link.set_source",
+        version: 1,
+        domain: Domain::Asset,
+        kind: Kind::Action,
+        summary: "Explicitly accept replacement pixels for all users of a link. Preserve the normalized crop, transform, object identity and physical size across source resolutions. Refuse locked users or a crop smaller than one source pixel.",
+        arguments: &[
+            arg(
+                "old_bookmark",
+                ValueType::String,
+                Unit::None,
+                "Old bookmark supplied by the host.",
+            ),
+            GRANT,
+            SOURCE_NAME,
+            PORTABILITY,
+        ],
+        result: LINK_INVENTORY,
+        availability: Availability::HostOnly,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: true,
+        owner: "#913",
+        tests: LINK_TESTS,
+        bindings: Bindings {
+            session: &["Session.relink_image"],
+            ffi: &["Engine.asset_link_relink"],
+            cli: &["asset link relink"],
+            native: &["LinkedImagesSheet", "LinkedImageCoordinator"],
+        },
+    },
+    Capability {
+        id: "asset.link.set_embedded",
+        version: 1,
+        domain: Domain::Asset,
+        kind: Kind::Action,
+        summary: "Embed a currently verified image with permitted copy rights for all its users in one history step.",
+        arguments: &[GRANT],
+        result: LINK_INVENTORY,
+        availability: Availability::HostOnly,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: true,
+        owner: "#913",
+        tests: LINK_TESTS,
+        bindings: Bindings {
+            session: &["Session.embed_image_link"],
+            ffi: &["Engine.asset_link_embed"],
+            cli: &["asset link embed"],
+            native: &["LinkedImagesSheet", "LinkedImageCoordinator"],
+        },
+    },
+    Capability {
+        id: "document.package.save_portable",
+        version: 1,
+        domain: Domain::Document,
+        kind: Kind::Action,
+        summary: "Write a new atomic package with its own document identity and approved embedded resources. Report all unavailable and restricted images without replacing an output.",
+        arguments: &[arg(
+            "destination",
+            ValueType::Path,
+            Unit::None,
+            "Destination supplied by the host.",
+        )],
+        result: ValueType::Object {
+            doc: "Identity and destination of the new package.",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::FileOverwrite,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::FileWrite,
+            Prerequisite::UserConsent,
+        ],
+        cancellable: false,
+        undoable: false,
+        owner: "#913",
+        tests: LINK_TESTS,
+        bindings: Bindings {
+            session: &["Session.snapshot_portable_package"],
+            ffi: &["Engine.save_as_portable"],
+            cli: &["asset portable"],
+            native: &["MapDocument.saveAsPortable", "LinkedImageCoordinator"],
         },
     },
 ];

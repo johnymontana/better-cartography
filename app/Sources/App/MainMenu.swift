@@ -56,6 +56,7 @@ enum MainMenu {
         m.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         m.addItem(withTitle: "Save…", action: #selector(NSDocument.save(_:)), keyEquivalent: "s")
         m.addItem(withTitle: "Save As…", action: #selector(NSDocument.saveAs(_:)), keyEquivalent: "S")
+        m.addItem(withTitle: "Save As Portable…", action: #selector(MapDocument.saveAsPortable(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Revert to Saved…", action: #selector(NSDocument.revertToSaved(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Import Data…", action: #selector(MapDocument.importData(_:)), keyEquivalent: "i")
@@ -67,6 +68,8 @@ enum MainMenu {
         m.addItem(withTitle: "Import Symbol…", action: #selector(MapDocument.importSymbol(_:)), keyEquivalent: "")
         // #874: ⇧⌘P is Place… while the Layout workspace is shown and Map ›
         // Projection… on the map; each is disabled where the other applies.
+        m.addItem(withTitle: "Linked Images…", action: #selector(MapWindowController.manageLinkedImages(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Place Linked Image…", action: #selector(MapWindowController.placeLinkedImage(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Place…", action: #selector(MapWindowController.placeImage(_:)), keyEquivalent: "P")
         m.addItem(withTitle: "Export…", action: #selector(MapDocument.exportMap(_:)), keyEquivalent: "E")
         return item("File", m)

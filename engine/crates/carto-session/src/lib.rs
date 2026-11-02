@@ -12051,12 +12051,16 @@ pub use art::{
 pub use art::{
     EffectEdit, EffectKindName, EffectPatch, EffectRecord, EffectSpec, LayerEffectRecord,
 };
+pub use art::{
+    ImageLinkInventory, ImageLinkRow, ImageUser, LinkObservation, LinkStatus, LinkedFile,
+};
 pub use art::{LayoutFrame, PageDependencies, PageDisposition, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 pub use art::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
 pub use preflight::{
-    FindingCode, FindingSeverity, FindingTarget, PreflightFinding, PreflightProfile,
-    PreflightReport, PreflightRequest, PreflightScope, PreflightSnapshot, WarningAcceptance,
+    FindingCode, FindingSeverity, FindingTarget, PreflightBasis, PreflightFinding,
+    PreflightProfile, PreflightReport, PreflightRequest, PreflightScope, PreflightSnapshot,
+    WarningAcceptance,
 };
 // Paragraph and character styles (#867).
 pub use art::{

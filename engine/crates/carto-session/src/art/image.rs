@@ -158,7 +158,7 @@ fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
 }
 
 /// The lowercase hex sha256 of `bytes`.
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -169,7 +169,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// name when it is a plain name whose extension is the format's, else its
 /// stem with the format's usual extension (`photo.png` for a PNG named
 /// `photo.jpg`, `image.jpg` for a JPEG without a usable name).
-fn asset_name(source_name: &str, format: &str) -> String {
+pub(super) fn asset_name(source_name: &str, format: &str) -> String {
     let plain = carto_core::assets::is_plain_name(source_name);
     if plain && Asset::kind(source_name) == format {
         return source_name.to_string();
@@ -257,7 +257,7 @@ impl Session {
     }
 
     /// [`add_image_bytes`](Self::add_image_bytes)'s checks and command.
-    fn prepare_add_image(
+    pub(super) fn prepare_add_image(
         &self,
         page_id: &str,
         spec: &ImageSpec,
@@ -363,6 +363,7 @@ impl Session {
                 w,
                 h,
                 profile: info.profile.clone(),
+                link: None,
                 source_name: source_name.to_string(),
             },
         );
@@ -401,6 +402,7 @@ impl Session {
             w,
             h,
             profile,
+            link,
             source_name,
         } = &record.node.kind
         else {
@@ -421,7 +423,7 @@ impl Session {
             .unwrap_or(record.node.transform);
         let image = ImageDetails {
             asset: asset.clone(),
-            asset_present: self.assets.contains(asset),
+            asset_present: link.is_none() && self.assets.contains(asset),
             sha256: sha256.clone(),
             px: *px,
             crop_px: *crop_px,

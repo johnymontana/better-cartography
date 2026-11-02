@@ -18,7 +18,7 @@ use crate::terrain_assets::{
 use crate::{DataVersion, Session, SessionError};
 
 const MAX_JSON: u64 = 32 * 1024 * 1024;
-const MAX_SMALL_ASSETS: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_SMALL_ASSETS: u64 = 64 * 1024 * 1024;
 const MAX_TREE_ENTRIES: usize = 100_000;
 const MAX_TREE_DEPTH: usize = 64;
 
@@ -132,6 +132,8 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), SessionError> {
 /// Captured model, asset leases and independent database connection. No file I/O
 /// is required after capture while holding the engine mutex.
 pub struct PackageWriteSnapshot {
+    portable_tiles: Vec<(String, crate::TerrainSourceCheck)>,
+    portable_origin: Option<(carto_core::DocumentId, u64, Assets)>,
     project: Project,
     assets: Assets,
     managed: Vec<ManagedAssetLease>,
@@ -151,6 +153,7 @@ pub struct PreparedPackageWrite {
 /// after the document is edited, reverted, closed or saved elsewhere.
 #[derive(Clone)]
 pub struct PackageContents {
+    portable_origin: Option<(carto_core::DocumentId, u64, Assets)>,
     project: Arc<Project>,
     project_json: Arc<str>,
     assets: Assets,
@@ -160,8 +163,18 @@ pub struct PackageContents {
     instance: u64,
     original: Option<PathBuf>,
 }
+mod portable;
 impl PackageWriteSnapshot {
     pub fn prepare(self) -> Result<PreparedPackageWrite, SessionError> {
+        let portable = self.portable_origin.is_some();
+        if portable {
+            for (layer_name, check) in self.portable_tiles {
+                check.prepare(&control()).map_err(|error| fail(format!(
+                    "Layer “{layer_name}” could not reopen its recorded elevation tiles offline: {error}"
+                )))?;
+            }
+            portable::verify_images(&self.project, &self.assets)?;
+        }
         let json = self.project.to_json()?;
         if json.len() as u64 > MAX_JSON {
             return Err(fail("project metadata exceeds 32 MiB"));
@@ -189,6 +202,7 @@ impl PackageWriteSnapshot {
             version: self.version,
             instance: self.instance,
             contents: PackageContents {
+                portable_origin: self.portable_origin,
                 project: Arc::new(self.project),
                 project_json: Arc::from(json),
                 assets: self.assets,
@@ -215,6 +229,50 @@ impl Session {
         }
         self.check_revision(Some(expected_revision))?;
         self.snapshot_package_write()
+    }
+
+    /// Validate every image against the captured assets and embed permitted, verified
+    /// links in a detached package. Locked artwork is preserved in the copy.
+    pub fn snapshot_portable_package(
+        &self,
+        document_id: &str,
+        revision: u64,
+    ) -> Result<PackageWriteSnapshot, SessionError> {
+        self.check_link_document(document_id, revision)?;
+        let mut snapshot = self.snapshot_package_write_for_document(document_id, revision)?;
+        let mut assets = self.assets.clone();
+        let mut blocked = Vec::new();
+        snapshot.portable_tiles = portable::layer_dependencies(self, &mut blocked)?;
+        for row in self.image_links().links {
+            match crate::art::image_links::embedding_edits(&self.project, &mut assets, &row) {
+                Ok(edits) => {
+                    for (id, _, next) in edits {
+                        snapshot
+                            .project
+                            .art_mut(id)
+                            .expect("verified image in snapshot")
+                            .kind = next;
+                    }
+                }
+                Err(err) => blocked.push(err.to_string()),
+            }
+        }
+        if !blocked.is_empty() {
+            return Err(fail(blocked.join("\n")));
+        }
+        crate::art::image_links::check_package_images(&snapshot.project, &assets)?;
+        snapshot.assets = assets.for_package(&snapshot.project);
+        snapshot.portable_origin = Some((self.document_id(), revision, self.assets.clone()));
+        snapshot.project.parent_document_id = Some(snapshot.project.document_id);
+        snapshot.project.document_id = carto_core::DocumentId::new();
+        snapshot.project.revision = snapshot
+            .project
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| fail("Document revision exhausted"))?;
+        // The minimum reader version is recalculated after removed link metadata.
+        snapshot.project.refresh_schema_version();
+        Ok(snapshot)
     }
 
     pub fn snapshot_package_write(&self) -> Result<PackageWriteSnapshot, SessionError> {
@@ -249,8 +307,10 @@ impl Session {
             revision: self.data_revision,
         });
         let snapshot = PackageWriteSnapshot {
+            portable_tiles: Vec::new(),
+            portable_origin: None,
             project: self.project.clone(),
-            assets: self.assets.clone(),
+            assets: self.assets.for_package(&self.project),
             managed,
             database,
             version,
@@ -281,6 +341,9 @@ impl Session {
             database_id: db.id(),
             revision: self.data_revision,
         });
+        if prepared.contents.portable_origin.is_some() {
+            prepared.contents.check_portable_origin(self)?;
+        }
         if self.terrain_instance() != prepared.instance || current != prepared.version {
             return Err(fail("Map data changed while preparing the save; try again"));
         }
@@ -436,11 +499,66 @@ impl PackageContents {
             .map_err(|e| io(destination, e))?;
         Ok(manifest)
     }
+    /// Export the captured portable copy to a fresh sibling, never into the
+    /// open document's package. Resolving the parent also catches symlink aliases.
+    pub fn write_portable_new(&self, destination: &Path) -> Result<Manifest, SessionError> {
+        self.write_portable_new_checked(destination, || Ok(()))
+    }
+    /// Revalidate the source document and observations after private disk
+    /// staging, immediately before issuing the new-file publication.
+    pub fn check_portable_origin(&self, session: &Session) -> Result<(), SessionError> {
+        let (id, revision, assets) = self
+            .portable_origin
+            .as_ref()
+            .ok_or_else(|| fail("This snapshot was not prepared as a portable copy"))?;
+        session.check_link_document(&id.to_string(), *revision)?;
+        session.check_image_link_instance(self.instance)?;
+        if !session.assets.same(assets) {
+            return Err(fail(
+                "The document or linked source observations changed while preparing the portable copy",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn write_portable_new_checked(
+        &self,
+        destination: &Path,
+        issue: impl FnOnce() -> Result<(), SessionError>,
+    ) -> Result<Manifest, SessionError> {
+        if self.portable_origin.is_none() {
+            return Err(fail("This snapshot was not prepared as a portable copy"));
+        }
+        if !destination.is_absolute() {
+            return Err(fail("A portable copy needs an absolute destination"));
+        }
+        if let Some(original) = &self.original {
+            let parent = destination
+                .parent()
+                .ok_or_else(|| fail("Invalid portable destination"))?;
+            if fs::canonicalize(parent)
+                .map_err(|e| io(parent, e))?
+                .starts_with(fs::canonicalize(original).map_err(|e| io(original, e))?)
+            {
+                return Err(fail("Choose a destination outside the working package"));
+            }
+        }
+        self.write_atomic_new_checked(destination, issue)
+    }
     /// Trusted harness artifact publication. Never replace an existing target,
     /// including one created after the prepared absence proof was captured.
     pub fn write_atomic_new(&self, destination: &Path) -> Result<Manifest, SessionError> {
+        self.write_atomic_new_checked(destination, || Ok(()))
+    }
+
+    fn write_atomic_new_checked(
+        &self,
+        destination: &Path,
+        issue: impl FnOnce() -> Result<(), SessionError>,
+    ) -> Result<Manifest, SessionError> {
         let mut stage = crate::publication::PublicationStage::new_absent(destination)?;
         let manifest = self.write_contents(stage.candidate(), None)?;
+        issue()?;
         stage.mark_issued();
         stage.publish().map_err(|failure| {
             if failure.published {
@@ -547,7 +665,7 @@ impl TreeCopy<'_> {
                 && relative
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .is_some_and(|n| self.assets.contains(n))
+                    .is_some_and(|n| self.assets.owns_package_name(n))
             {
                 continue;
             }

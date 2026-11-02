@@ -567,6 +567,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(editArtworkEffects(_:)) { return isLayoutVisible && layoutWorkspace?.model.selection.items.count == 1 }
         if item.action == #selector(editLayerEffects(_:)) { return !isLayoutVisible && (document as? MapDocument)?.state.selectedLayerIDs.count == 1 }
         if item.action == #selector(placeImage(_:)) { return canPlaceImage }
+        if item.action == #selector(placeLinkedImage(_:)) { return canPlaceImage && (document as? MapDocument)?.isLocked == false }
         let tabs: [Selector: MapInspectorTab] = [#selector(showStyle(_:)): .style, #selector(showData(_:)): .data,
             #selector(showHistory(_:)): .history, #selector(showAssistant(_:)): .assistant]
         if let tab = item.action.flatMap({ tabs[$0] }) { item.state = inspector?.selectedTab == tab ? .on : .off }

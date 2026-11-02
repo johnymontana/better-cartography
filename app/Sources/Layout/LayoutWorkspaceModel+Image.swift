@@ -309,6 +309,7 @@ struct LayoutImageRecord: Decodable, Equatable, Sendable {
     let width: Double
     let height: Double
     let asset: String
+    let linkedBookmark: String?
     let assetPresent: Bool
     let sha256: String
     /// `[width, height]` of the source in pixels.
@@ -353,7 +354,8 @@ struct LayoutImageRecord: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case node, image }
     private enum NodeKeys: String, CodingKey { case id, name, locked, transform, kind }
-    private enum KindKeys: String, CodingKey { case w, h }
+    private enum KindKeys: String, CodingKey { case w, h, link }
+    private struct SourceLink: Decodable { let bookmark: String }
     private enum ImageKeys: String, CodingKey {
         case asset, sha256, px, profile
         case assetPresent = "asset_present", cropPx = "crop_px", sizePt = "size_pt"
@@ -372,6 +374,7 @@ struct LayoutImageRecord: Decodable, Equatable, Sendable {
         width = try kind.decode(Double.self, forKey: .w)
         height = try kind.decode(Double.self, forKey: .h)
         asset = try image.decode(String.self, forKey: .asset)
+        linkedBookmark = try kind.decodeIfPresent(SourceLink.self, forKey: .link)?.bookmark
         assetPresent = try image.decode(Bool.self, forKey: .assetPresent)
         sha256 = try image.decode(String.self, forKey: .sha256)
         px = try image.decode([Int].self, forKey: .px)

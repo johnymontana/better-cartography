@@ -134,10 +134,20 @@ struct LayoutPreflightInspector: View {
             }
             .accessibilityLabel("Locate \(finding.code)")
             ForEach(finding.remedies.indices, id: \.self) { choice in
-                Button(finding.remedies[choice].title) {
-                    Task { await review.apply(row: row, choice: choice, from: shown, in: model.document, canApply: { model.preflightCanChangeSelection }) }
+                if finding.remedies[choice].operationID == "asset.link.list" {
+                    Button("Inspect linked sources…") {
+                        guard shown.key == review.key(model.document),
+                              review.beginNavigation(available: model.preflightCanChangeSelection) else { return }
+                        let owner = model.document.windowControllers.compactMap { $0 as? MapWindowController }
+                            .first { $0.layoutWorkspace?.model === model }
+                        owner?.manageLinkedImages(nil)
+                    }
+                } else {
+                    Button(finding.remedies[choice].title) {
+                        Task { await review.apply(row: row, choice: choice, from: shown, in: model.document, canApply: { model.preflightCanChangeSelection }) }
+                    }
+                    .disabled(review.acting || model.document.isLocked)
                 }
-                .disabled(review.acting || model.document.isLocked)
             }
             if finding.severity == "warning", !accepted {
                 Button("Accept") { Task { await review.accept(row, from: shown, in: model.document) } }

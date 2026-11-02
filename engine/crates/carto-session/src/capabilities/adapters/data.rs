@@ -457,6 +457,12 @@ fn asset_list(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError>
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("asset.file.import", asset_import),
     ("asset.file.list", asset_list),
+    ("asset.link.list", |session, _| {
+        Ok(Reply::value(
+            result_json(&session.image_links())?,
+            "Linked images and their users",
+        ))
+    }),
     ("data.column.add", column_add),
     ("data.column.check", column_check),
     ("data.column.remove", column_remove),

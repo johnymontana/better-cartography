@@ -949,12 +949,7 @@ impl Command for AddPage {
         pages.insert(index, self.page.clone());
         validate_pages(&pages).map_err(CommandError::Other)?;
         project.pages = pages;
-        if self
-            .page
-            .items
-            .iter()
-            .any(ArtNode::has_versioned_appearance)
-        {
+        if self.page.items.iter().any(ArtNode::has_versioned_content) {
             project.refresh_schema_version();
         }
         self.index = Some(index);
@@ -966,12 +961,7 @@ impl Command for AddPage {
             .page_index(self.page.id)
             .ok_or_else(|| page_not_found(self.page.id))?;
         project.pages.remove(index);
-        if self
-            .page
-            .items
-            .iter()
-            .any(ArtNode::has_versioned_appearance)
-        {
+        if self.page.items.iter().any(ArtNode::has_versioned_content) {
             project.refresh_schema_version();
         }
         Ok(())
@@ -1076,7 +1066,7 @@ impl Command for RemovePage {
         let versioned = project.pages[index]
             .items
             .iter()
-            .any(ArtNode::has_versioned_appearance);
+            .any(ArtNode::has_versioned_content);
         self.removed = Some((index, project.pages.remove(index)));
         if versioned {
             project.refresh_schema_version();
@@ -1089,7 +1079,7 @@ impl Command for RemovePage {
             .removed
             .take()
             .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
-        let versioned = page.items.iter().any(ArtNode::has_versioned_appearance);
+        let versioned = page.items.iter().any(ArtNode::has_versioned_content);
         project.pages.insert(index.min(project.pages.len()), page);
         if versioned {
             project.refresh_schema_version();
@@ -1138,7 +1128,7 @@ impl Command for AddArt {
         }
         let index = self.index.unwrap_or(page.items.len()).min(page.items.len());
         page.items.insert(index, self.node.clone());
-        if self.node.has_versioned_appearance() {
+        if self.node.has_versioned_content() {
             project.refresh_schema_version();
         }
         self.index = Some(index);
@@ -1153,7 +1143,7 @@ impl Command for AddArt {
             .item_index(self.node.id)
             .ok_or_else(|| art_not_found(self.node.id))?;
         page.items.remove(index);
-        if self.node.has_versioned_appearance() {
+        if self.node.has_versioned_content() {
             project.refresh_schema_version();
         }
         Ok(())
@@ -1356,7 +1346,7 @@ impl Command for RemoveArt {
             .and_then(|p| p.siblings_mut(at.parent()))
             .ok_or_else(|| page_not_found(at.page))?;
         let node = siblings.remove(at.index);
-        let versioned = node.has_versioned_appearance();
+        let versioned = node.has_versioned_content();
         self.removed = Some((at.page, at.parent(), at.index, node));
         if versioned {
             project.refresh_schema_version();
@@ -1373,7 +1363,7 @@ impl Command for RemoveArt {
             .page_mut(page_id)
             .and_then(|p| p.siblings_mut(parent))
             .ok_or_else(|| page_not_found(page_id))?;
-        let versioned = node.has_versioned_appearance();
+        let versioned = node.has_versioned_content();
         siblings.insert(index.min(siblings.len()), node);
         if versioned {
             project.refresh_schema_version();
@@ -2112,6 +2102,7 @@ mod tests {
                 w: 200.0,
                 h: 100.0,
                 profile: Some("sRGB IEC61966-2.1".into()),
+                link: None,
                 source_name: "photo.png".into(),
             },
         );

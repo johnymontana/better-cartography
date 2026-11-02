@@ -81,6 +81,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#504 host-only exact native history forwarding; no model authority; ADR0013",
     ),
     (
+        "Session.check_image_link_instance",
+        "#913 host-only publication guard for the displayed inventory's exact document instance; it grants no independent read or edit",
+    ),
+    (
         "Session.with_native_edit",
         "#504 host-only captured native document/Close commit forwarding; no model authority; ADR0013",
     ),

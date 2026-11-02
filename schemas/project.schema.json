@@ -146,32 +146,39 @@
               {
                 "anyOf": [
                   {
-                    "$ref": "#edgeEffects"
+                    "$ref": "#linkedArtwork"
                   },
                   {
                     "anyOf": [
                       {
-                        "anyOf": [
-                          {
-                            "$ref": "#complexArtwork"
-                          },
-                          {
-                            "$ref": "#detailedStrokes"
-                          }
-                        ]
+                        "$ref": "#edgeEffects"
                       },
                       {
-                        "type": "object",
-                        "properties": {
-                          "layers": {
-                            "type": "array",
-                            "contains": {
-                              "$ref": "#representationLayer"
-                            }
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "$ref": "#complexArtwork"
+                              },
+                              {
+                                "$ref": "#detailedStrokes"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "layers": {
+                                "type": "array",
+                                "contains": {
+                                  "$ref": "#representationLayer"
+                                }
+                              }
+                            },
+                            "required": [
+                              "layers"
+                            ]
                           }
-                        },
-                        "required": [
-                          "layers"
                         ]
                       }
                     ]
@@ -215,32 +222,39 @@
           {
             "anyOf": [
               {
-                "$ref": "#edgeEffects"
+                "$ref": "#linkedArtwork"
               },
               {
                 "anyOf": [
                   {
-                    "anyOf": [
-                      {
-                        "$ref": "#complexArtwork"
-                      },
-                      {
-                        "$ref": "#detailedStrokes"
-                      }
-                    ]
+                    "$ref": "#edgeEffects"
                   },
                   {
-                    "type": "object",
-                    "properties": {
-                      "layers": {
-                        "type": "array",
-                        "contains": {
-                          "$ref": "#representationLayer"
-                        }
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "$ref": "#complexArtwork"
+                          },
+                          {
+                            "$ref": "#detailedStrokes"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "layers": {
+                            "type": "array",
+                            "contains": {
+                              "$ref": "#representationLayer"
+                            }
+                          }
+                        },
+                        "required": [
+                          "layers"
+                        ]
                       }
-                    },
-                    "required": [
-                      "layers"
                     ]
                   }
                 ]
@@ -314,32 +328,39 @@
       "not": {
         "anyOf": [
           {
-            "$ref": "#edgeEffects"
+            "$ref": "#linkedArtwork"
           },
           {
             "anyOf": [
               {
-                "anyOf": [
-                  {
-                    "$ref": "#complexArtwork"
-                  },
-                  {
-                    "$ref": "#detailedStrokes"
-                  }
-                ]
+                "$ref": "#edgeEffects"
               },
               {
-                "type": "object",
-                "properties": {
-                  "layers": {
-                    "type": "array",
-                    "contains": {
-                      "$ref": "#representationLayer"
-                    }
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "$ref": "#complexArtwork"
+                      },
+                      {
+                        "$ref": "#detailedStrokes"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "layers": {
+                        "type": "array",
+                        "contains": {
+                          "$ref": "#representationLayer"
+                        }
+                      }
+                    },
+                    "required": [
+                      "layers"
+                    ]
                   }
-                },
-                "required": [
-                  "layers"
                 ]
               }
             ]
@@ -361,6 +382,151 @@
       },
       "required": [
         "measurement_policy"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "$ref": "#linkedArtwork"
+          },
+          {
+            "anyOf": [
+              {
+                "$ref": "#edgeEffects"
+              },
+              {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "$ref": "#complexArtwork"
+                      },
+                      {
+                        "$ref": "#detailedStrokes"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "layers": {
+                        "type": "array",
+                        "contains": {
+                          "$ref": "#representationLayer"
+                        }
+                      }
+                    },
+                    "required": [
+                      "layers"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 10
+        },
+        "measurement_policy": {
+          "type": "object"
+        },
+        "visibility": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "$anchor": "linkedArtwork",
+          "allOf": [
+            {
+              "type": "object",
+              "properties": {
+                "pages": {
+                  "type": "array",
+                  "contains": {
+                    "type": "object",
+                    "properties": {
+                      "items": {
+                        "type": "array",
+                        "contains": {
+                          "$anchor": "linkedImageNode",
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "allOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "type": {
+                                          "const": "image"
+                                        }
+                                      },
+                                      "required": [
+                                        "type"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "link": {
+                                          "type": "object"
+                                        }
+                                      },
+                                      "required": [
+                                        "link"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "object",
+                                  "properties": {
+                                    "children": {
+                                      "type": "array",
+                                      "contains": {
+                                        "$ref": "#linkedImageNode"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "children"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "items"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "pages"
+              ]
+            }
+          ]
+        }
       ],
       "not": {
         "anyOf": [
@@ -7019,6 +7185,17 @@
               ],
               "default": null
             },
+            "link": {
+              "description": "An external source. Its grant lives on the linking account.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ImageLink"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "source_name": {
               "description": "The file name the image was placed from.",
               "type": "string"
@@ -7905,6 +8082,36 @@
       "additionalProperties": false,
       "required": [
         "font"
+      ]
+    },
+    "ImageLink": {
+      "description": "A link refers to a file grant held by the host that obtained it. Moving\nthe project to another account does not grant access to any local path.",
+      "type": "object",
+      "properties": {
+        "bookmark": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "last_hash": {
+          "type": "string"
+        },
+        "portability": {
+          "$ref": "#/$defs/ImagePortability"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bookmark",
+        "last_hash",
+        "portability"
+      ]
+    },
+    "ImagePortability": {
+      "type": "string",
+      "enum": [
+        "permitted",
+        "restricted",
+        "unknown"
       ]
     },
     "ScaleUnits": {

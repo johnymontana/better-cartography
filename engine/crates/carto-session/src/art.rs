@@ -69,6 +69,10 @@ pub use attribution::{
     AttributionRegeneration, AttributionSource, AttributionSpec, CreditOrigin,
 };
 // Placed images (#874).
+pub(crate) mod image_links;
+pub use image_links::{
+    ImageLinkInventory, ImageLinkRow, ImageUser, LinkObservation, LinkStatus, LinkedFile,
+};
 mod image;
 pub use image::{
     DEFAULT_IMAGE_PPI, ImageDetails, ImagePatch, ImageRecord, ImageSpec, MAX_IMAGE_FILE_BYTES,
@@ -424,6 +428,7 @@ struct ArtSchemas {
     attribution_record: AttributionRecord,
     attribution_regeneration: AttributionRegeneration,
     image_spec: ImageSpec,
+    image_links: ImageLinkInventory,
     image_patch: ImagePatch,
     image_record: ImageRecord,
     scale_bar_spec: ScaleBarSpec,

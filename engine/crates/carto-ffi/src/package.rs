@@ -83,6 +83,25 @@ impl PreparedPackageContents {
         }))
     }
 
+    /// File grants referenced by these exact immutable contents. On a native
+    /// Save As the host can retain the user's existing same-account grants.
+    pub fn linked_image_bookmarks(&self) -> Vec<String> {
+        let mut ids = std::collections::BTreeSet::new();
+        for page in &self.contents.project().pages {
+            for item in &page.items {
+                carto_core::art::group::walk(item, &mut |node| {
+                    if let carto_core::art::ArtKind::Image {
+                        link: Some(link), ..
+                    } = &node.kind
+                    {
+                        ids.insert(link.bookmark);
+                    }
+                });
+            }
+        }
+        ids.into_iter().map(|id| id.to_string()).collect()
+    }
+
     /// The document id these contents write.
     pub fn document_id(&self) -> String {
         self.contents.project().document_id.to_string()
