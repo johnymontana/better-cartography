@@ -6,6 +6,12 @@
     "request": {
       "$ref": "#/$defs/ExtractResultRequest"
     },
+    "repair_request": {
+      "$ref": "#/$defs/RepairGeometryRequest"
+    },
+    "inspection": {
+      "$ref": "#/$defs/GeometryInspection"
+    },
     "summary": {
       "$ref": "#/$defs/ResultSummary"
     },
@@ -24,6 +30,8 @@
   },
   "required": [
     "request",
+    "repair_request",
+    "inspection",
     "summary",
     "status",
     "estimate",
@@ -108,6 +116,273 @@
         }
       ]
     },
+    "RepairGeometryRequest": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "source": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "coverage_gap_width": {
+          "description": "Source CRS units. None skips coverage and zero checks exact shared boundaries.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "replace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "source",
+        "name",
+        "key_column"
+      ]
+    },
+    "GeometryInspection": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "crs": {
+          "type": "string"
+        },
+        "report": {
+          "$ref": "#/$defs/GeometryReport"
+        }
+      },
+      "required": [
+        "revision",
+        "crs",
+        "report"
+      ]
+    },
+    "GeometryReport": {
+      "type": "object",
+      "properties": {
+        "engine": {
+          "type": "string"
+        },
+        "inspected": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GeometryFinding"
+          }
+        },
+        "individual_invalid": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "coverage": {
+          "$ref": "#/$defs/CoverageStatus"
+        },
+        "repairs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RepairChange"
+          }
+        }
+      },
+      "required": [
+        "engine",
+        "inspected",
+        "findings",
+        "individual_invalid",
+        "coverage",
+        "repairs"
+      ]
+    },
+    "GeometryFinding": {
+      "type": "object",
+      "properties": {
+        "source_key": {
+          "type": "string"
+        },
+        "code": {
+          "$ref": "#/$defs/FindingCode"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "location": {
+          "description": "In source CRS, inclusive; a point has equal min and max.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "source_key",
+        "code",
+        "detail"
+      ]
+    },
+    "FindingCode": {
+      "type": "string",
+      "enum": [
+        "missing_geometry",
+        "empty_geometry",
+        "duplicate_wkb",
+        "self_intersection",
+        "hole_outside_shell",
+        "nested_holes",
+        "too_few_points",
+        "invalid_geometry",
+        "invalid_coordinate",
+        "coverage_mismatch",
+        "coverage_narrow_gap"
+      ]
+    },
+    "CoverageStatus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "not_requested"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "not_applicable"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "gap_width": {
+              "type": "number",
+              "format": "double"
+            },
+            "valid": {
+              "type": "boolean"
+            },
+            "state": {
+              "type": "string",
+              "const": "checked"
+            }
+          },
+          "required": [
+            "state",
+            "gap_width",
+            "valid"
+          ]
+        }
+      ]
+    },
+    "RepairChange": {
+      "type": "object",
+      "properties": {
+        "source_key": {
+          "type": "string"
+        },
+        "before": {
+          "$ref": "#/$defs/GeometryFacts"
+        },
+        "after": {
+          "$ref": "#/$defs/GeometryFacts"
+        }
+      },
+      "required": [
+        "source_key",
+        "before",
+        "after"
+      ]
+    },
+    "GeometryFacts": {
+      "type": "object",
+      "properties": {
+        "family": {
+          "type": "string"
+        },
+        "components": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "empty": {
+          "type": "boolean"
+        },
+        "planar_area": {
+          "description": "Raw source-plane quantities, including for invalid inputs. No claim of\ngeodesic area or conservation is made for a repaired self-crossing ring.",
+          "type": "number",
+          "format": "double"
+        },
+        "planar_length": {
+          "type": "number",
+          "format": "double"
+        },
+        "extent": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "family",
+        "components",
+        "empty",
+        "planar_area",
+        "planar_length"
+      ]
+    },
     "ResultSummary": {
       "type": "object",
       "properties": {
@@ -129,6 +404,9 @@
         "source_key": {
           "type": "string"
         },
+        "method": {
+          "type": "string"
+        },
         "output_layer": {
           "type": [
             "string",
@@ -148,6 +426,7 @@
         "operation_id",
         "source",
         "source_key",
+        "method",
         "records"
       ]
     },
@@ -328,6 +607,16 @@
         },
         "estimate": {
           "$ref": "#/$defs/ExtractEstimate"
+        },
+        "geometry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeometryReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "delta": {
           "$ref": "#/$defs/ExtractDelta"
@@ -555,6 +844,35 @@
             "operation",
             "key_column",
             "selection"
+          ]
+        },
+        {
+          "description": "One output row per source key, including reconstructed collections and collapsed members.",
+          "type": "object",
+          "properties": {
+            "key_column": {
+              "type": "string"
+            },
+            "coverage_gap_width": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "geos_version": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "repair_linework_v1"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "key_column",
+            "geos_version"
           ]
         }
       ]

@@ -110,19 +110,37 @@ impl Engine {
         request_json: String,
     ) -> Result<Arc<ExtractResultOperation>, EngineError> {
         let request = serde_json::from_str(&request_json).map_err(failed)?;
-        let (work, job_id, applied) = match self.with(|s| s.begin_extract_result(request))? {
-            result::BeginExtract::Applied(receipt) => (None, None, Some(json(&receipt)?)),
-            result::BeginExtract::Existing(record) => (None, Some(record.id.to_string()), None),
-            result::BeginExtract::New(snapshot) => {
-                let id = snapshot.job_id().map(ToString::to_string);
-                (Some(snapshot), id, None)
-            }
-        };
-        Ok(Arc::new(ExtractResultOperation {
-            work: Mutex::new(work),
-            job_id,
-            applied,
-        }))
+        wrap_operation(self.with(|s| s.begin_extract_result(request))?)
+    }
+    pub fn inspect_geometry(
+        &self,
+        source_layer: String,
+        key_column: String,
+        gap_width: Option<f64>,
+        control: Arc<TerrainOperationControl>,
+    ) -> Result<String, EngineError> {
+        let source = source_layer.parse().map_err(failed)?;
+        let table = self.with(|s| s.snapshot_extract_table(source))?;
+        json(&table.inspect_geometry(&key_column, gap_width, &control.control)?)
+    }
+    pub fn locate_geometry_finding_native(
+        &self,
+        admission: Arc<NativeEditAdmission>,
+        source_layer: String,
+        revision: u64,
+        location: crate::ViewExtent,
+    ) -> Result<(), EngineError> {
+        let source = source_layer.parse().map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            s.locate_geometry_finding(source, revision, location.into())
+        })
+    }
+    pub fn begin_geometry_repair(
+        &self,
+        request_json: String,
+    ) -> Result<Arc<ExtractResultOperation>, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(failed)?;
+        wrap_operation(self.with(|s| s.begin_geometry_repair(request, false, false))?)
     }
     pub fn commit_extract_result_native(
         &self,
@@ -137,4 +155,20 @@ impl Engine {
             )?)
         })
     }
+}
+
+fn wrap_operation(begin: result::BeginExtract) -> Result<Arc<ExtractResultOperation>, EngineError> {
+    let (work, job_id, applied) = match begin {
+        result::BeginExtract::Applied(receipt) => (None, None, Some(json(&receipt)?)),
+        result::BeginExtract::Existing(record) => (None, Some(record.id.to_string()), None),
+        result::BeginExtract::New(snapshot) => {
+            let id = snapshot.job_id().map(ToString::to_string);
+            (Some(snapshot), id, None)
+        }
+    };
+    Ok(Arc::new(ExtractResultOperation {
+        work: Mutex::new(work),
+        job_id,
+        applied,
+    }))
 }

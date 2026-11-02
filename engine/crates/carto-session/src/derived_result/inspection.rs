@@ -6,6 +6,7 @@ pub struct ResultSummary {
     pub operation_id: ResultId,
     pub source: LayerId,
     pub source_key: String,
+    pub method: String,
     pub output_layer: Option<LayerId>,
     pub records: u64,
 }
@@ -14,19 +15,66 @@ impl Session {
         self.inspect_results()
             .into_iter()
             .filter_map(|r| {
-                let DerivedOperation::ExtractByKeyV1 { key_column, .. } = &r.recipe.parameters;
+                let method = match &r.recipe.parameters {
+                    DerivedOperation::ExtractByKeyV1 { .. } => "extract_by_key_v1",
+                    DerivedOperation::RepairLineworkV1 { .. } => "repair_linework_v1",
+                };
                 let first = r.outputs.first()?;
                 Some(ResultSummary {
                     result_id: r.id,
                     name: r.name.clone(),
                     operation_id: r.run_id,
                     source: r.recipe.sources.first()?.layer_id,
-                    source_key: key_column.clone(),
+                    source_key: r.recipe.parameters.key_column().to_owned(),
+                    method: method.into(),
                     output_layer: first.layer_id,
                     records: first.records,
                 })
             })
             .collect()
+    }
+    /// Frame the selected diagnosis in the current map CRS. A precise point
+    /// takes a quarter of the current view, just as a point selection centres it.
+    pub fn locate_geometry_finding(
+        &mut self,
+        source: LayerId,
+        revision: u64,
+        bounds: crate::Bbox,
+    ) -> Result<(), SessionError> {
+        if self.revision() != revision {
+            return Err(error("The map changed. Inspect geometry again."));
+        }
+        if !bounds.has_finite_bounds() {
+            return Err(error("The finding has no finite location"));
+        }
+        let (_, _, crs) = self.layer_table(&source.to_string())?;
+        let from = crs.to_auth_string();
+        let to = self.project.crs.to_auth_string();
+        let view = self.view_extent();
+        let extent = if bounds.width() > 0.0 && bounds.height() > 0.0 {
+            carto_data::layer_window(bounds, &to, &from).map(|b| b.padded(0.1))
+        } else {
+            // Locations may be points or axis-aligned invalid edges.
+            let points = [[bounds.min_x, bounds.min_y], [bounds.max_x, bounds.max_y]];
+            let xy = carto_data::transform_points(&points, &from, &to);
+            match xy.as_slice() {
+                [Some(a), Some(b)] => {
+                    let mid = [a[0] / 2.0 + b[0] / 2.0, a[1] / 2.0 + b[1] / 2.0];
+                    let w = ((a[0] - b[0]).abs() * 0.55).max(view.width() / 8.0);
+                    let h = ((a[1] - b[1]).abs() * 0.55).max(view.height() / 8.0);
+                    Some(crate::Bbox::new(
+                        mid[0] - w,
+                        mid[1] - h,
+                        mid[0] + w,
+                        mid[1] + h,
+                    ))
+                }
+                _ => None,
+            }
+        }
+        .filter(|b| b.is_valid())
+        .ok_or_else(|| error("This location cannot be framed in the map projection"))?;
+        self.set_view_extent(extent)
     }
     pub fn snapshot_extract_inspection(
         &self,
@@ -80,15 +128,18 @@ impl Session {
             .derived_results
             .get(&id)
             .ok_or_else(|| error("Result does not exist"))?;
-        let DerivedOperation::ExtractByKeyV1 { key_column, .. } = &result.recipe.parameters;
+        let key_column = result.recipe.parameters.key_column();
         let captured = &result.recipe.sources[0];
-        let source = self.snapshot_extract_inspection(captured.layer_id, key_column.clone());
+        let source = self.snapshot_extract_inspection(captured.layer_id, key_column.to_owned());
         Ok(ResultStatusInspection {
             guard: self.terrain_read_guard()?,
             source,
             revision: self.revision(),
             recorded_hash: captured.content_sha256.clone(),
             policy_changed: result.recipe.measurement != self.measurement_policy().policy,
+            engine_changed: matches!(&result.recipe.parameters,
+                DerivedOperation::RepairLineworkV1 { geos_version, .. }
+                    if geos_version != &carto_data::geometry_validation::engine_version()),
         })
     }
 }
@@ -128,7 +179,36 @@ pub struct ExtractTable {
     geometry: String,
     crs: String,
 }
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GeometryInspection {
+    pub revision: u64,
+    pub crs: String,
+    pub report: carto_data::geometry_validation::GeometryReport,
+}
 impl ExtractTable {
+    pub fn inspect_geometry(
+        self,
+        key: &str,
+        gap_width: Option<f64>,
+        control: &TerrainReadControl,
+    ) -> Result<GeometryInspection, SessionError> {
+        let report = self.owner.read(control, || {
+            Ok(carto_data::derived_result::inspect_geometry_input(
+                self.db,
+                &self.table,
+                &self.geometry,
+                key,
+                gap_width,
+                control,
+            )?)
+        })?;
+        Ok(GeometryInspection {
+            revision: self.revision,
+            crs: self.crs,
+            report,
+        })
+    }
+
     pub fn key_columns(self, control: &TerrainReadControl) -> Result<Vec<String>, SessionError> {
         self.owner.read(control, || {
             Ok(carto_data::derived_result::extract_key_columns(
@@ -177,6 +257,7 @@ pub struct ResultStatusInspection {
     revision: u64,
     recorded_hash: String,
     policy_changed: bool,
+    engine_changed: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -203,6 +284,11 @@ impl ResultStatusInspection {
             },
             Ok((_, Some(hash))) if hash != self.recorded_hash => ResultSourceState::Stale {
                 reason: "Source attributes, schema, coordinates or CRS changed.".into(),
+            },
+            Ok(_) if self.engine_changed => ResultSourceState::Stale {
+                reason:
+                    "The GEOS version changed. Preview the repair with the current geometry engine."
+                        .into(),
             },
             Ok(_) if self.policy_changed => ResultSourceState::Stale {
                 reason: "The document measurement policy changed.".into(),

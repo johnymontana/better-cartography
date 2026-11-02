@@ -5,6 +5,7 @@ import CartoEngine
 import SwiftUI
 
 enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
+    case geometry = "Inspect and Repair Geometry"
     case extract = "Extract Features by Identifier"
     case surface = "Build Terrain Surface"
     case contours = "Generate Contours"
@@ -16,6 +17,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
 
     var tools: [String] {
         switch self {
+        case .geometry: ["data.geometry.check", "data.geometry.preview_repair", "data.geometry.apply_repair"]
         case .extract: ["data.result.preview", "data.result.apply"]
         case .surface: ["terrain.surface.run"]
         case .contours: ["terrain.contours.run"]
@@ -27,6 +29,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .geometry: "checkmark.magnifyingglass"
         case .extract: "point.3.connected.trianglepath.dotted"
         case .surface: "mountain.2"
         case .contours: "point.topleft.down.to.point.bottomright.curvepath"
@@ -40,6 +43,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
 @MainActor @Observable
 final class TerrainWorkspaceController {
     let document: MapDocument
+    let geometry: SpatialResultModel
     let extract: SpatialResultModel
     let surface: TerrainSurfaceRecipeModel
     private(set) var recipe = TerrainWorkspaceRecipe.surface
@@ -61,6 +65,7 @@ final class TerrainWorkspaceController {
 
     init(document: MapDocument) {
         self.document = document
+        geometry = SpatialResultModel(document: document, isRepair: true)
         extract = SpatialResultModel(document: document)
         surface = TerrainSurfaceRecipeModel(document: document)
     }
@@ -99,6 +104,7 @@ final class TerrainWorkspaceController {
 
     func select(_ choice: TerrainWorkspaceRecipe, sourceID requested: String?) {
         let previous = recipe
+        if previous == .geometry && choice != .geometry { geometry.retire() }
         if previous == .extract && choice != .extract { extract.retire() }
         recipe = choice
         let usesLayer = [.settings, .classes, .contours].contains(choice)
@@ -114,6 +120,7 @@ final class TerrainWorkspaceController {
         classInfo = nil
         contourInfo = nil
         issue = nil
+        if choice == .geometry { geometry.onLocate = onClose; geometry.reload(); return }
         if choice == .extract { extract.reload(); return }
         if choice == .surface {
             if let requested { surface.reopen(layerID: requested) }
@@ -132,6 +139,7 @@ final class TerrainWorkspaceController {
 
     func retire() {
         active = false
+        geometry.retire()
         extract.retire()
         editor?.shutdown()
         editor = nil
@@ -184,6 +192,7 @@ private struct TerrainRecipeEditor: View {
                     }
                     if let problem = workspace.issue { Text(problem).foregroundStyle(.red) }
                     switch workspace.recipe {
+                    case .geometry: SpatialResultForm(model: workspace.geometry)
                     case .extract: SpatialResultForm(model: workspace.extract)
                     case .surface: TerrainSurfaceRecipeForm(model: workspace.surface)
                     case .importDEM: TerrainImportSheet(document: document) { workspace.onClose?() }

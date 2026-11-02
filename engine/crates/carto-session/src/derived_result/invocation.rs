@@ -23,25 +23,33 @@ impl ExtractCall {
     pub(crate) fn capture(
         session: &Session,
         args: &mut Arguments,
-        apply: bool,
+        operation: &str,
         inline: bool,
     ) -> Result<Self, SessionError> {
-        let request: ExtractResultRequest = args.get("request")?;
+        let apply = matches!(operation,"data.result.apply" | "data.geometry.apply_repair");
         let accepted = apply.then(|| args.str("preview_digest")).transpose()?;
-        if apply {
-            let mut targets = vec![request.source];
-            if let Some(result) = request
-                .replace
-                .and_then(|id| session.project.derived_results.get(&id))
-            {
-                targets.extend(result.outputs.iter().filter_map(|o| o.layer_id));
+        let check = |source: LayerId, replace: Option<ResultId>| -> Result<(),SessionError> {
+            if apply {
+                let mut targets = vec![source];
+                if let Some(old)=replace.and_then(|id| session.project.derived_results.get(&id)) {
+                    targets.extend(old.outputs.iter().filter_map(|o|o.layer_id));
+                }
+                session.check_terrain_write_constraints(&targets,crate::constraint_edits::EditIntent::Capability)?;
             }
-            session.check_terrain_write_constraints(
-                &targets,
-                crate::constraint_edits::EditIntent::Capability,
-            )?;
-        }
-        let begin = session.begin_extract_for(request, !apply, inline)?;
+            Ok(())
+        };
+        let begin=match operation {
+            "data.geometry.preview_repair"|"data.geometry.apply_repair" => {
+                let spec:RepairGeometryRequest = args.get("request")?;
+                check(spec.source,spec.replace)?;
+                session.begin_geometry_repair(spec,!apply,inline)?
+            }
+            _ => {
+                let spec:ExtractResultRequest = args.get("request")?;
+                check(spec.source,spec.replace)?;
+                session.begin_extract_for(spec,!apply,inline)?
+            }
+        };
         Ok(Self { begin, accepted })
     }
 
@@ -101,6 +109,14 @@ impl Session {
         registry: Registry,
     ) -> Result<AnalysisInvocation, SessionError> {
         match row.id {
+            "data.geometry.check" => {
+                let snapshot = self.snapshot_extract_table(args.get("source")?)?;
+                let key=args.str("key_column")?;
+                let gap=args.opt_f64("coverage_gap_width")?;
+                Ok(AnalysisInvocation::new(self,row,request,registry,
+                    move || snapshot.inspect_geometry(&key,gap,&TerrainReadControl::new(256 <<20)?),
+                    |_,report|Ok((result_json(&report)?,"Inspected individual geometries and requested coverage"))))
+            }
             "data.result.check" => {
                 let snapshot = self.snapshot_result_status(args.get("result_id")?)?;
                 Ok(AnalysisInvocation::new(
@@ -132,7 +148,7 @@ impl Session {
                 ))
             }
             _ => {
-                let call = ExtractCall::capture(self, args, row.id == "data.result.apply", false)?;
+                let call = ExtractCall::capture(self, args, row.id, false)?;
                 Ok(AnalysisInvocation::new(
                     self,
                     row,

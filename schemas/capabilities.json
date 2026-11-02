@@ -10241,6 +10241,239 @@
       }
     },
     {
+      "id": "data.geometry.apply_repair",
+      "version": 1,
+      "domain": "data",
+      "kind": "job",
+      "summary": "Publish the reviewed result as one undoable edit, or return the receipt for a repeated operation.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived-result.schema.json#/$defs/RepairGeometryRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "GEOS linework repair, stable source key, optional coverage gap width and refresh target."
+        },
+        {
+          "name": "preview_digest",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact digest returned by the preview of this request."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/ResultRunOutcome"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "unlocked",
+        "terrain_writable"
+      ],
+      "cancellable": true,
+      "undoable": true,
+      "owner": "#442",
+      "tests": [
+        "repair_materializes_valid_geometry_and_retains_source_identity"
+      ],
+      "bindings": {
+        "session": [
+          "Session.commit_extract_result"
+        ],
+        "ffi": [
+          "Engine.commit_extract_result_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "SpatialResultForm"
+        ]
+      }
+    },
+    {
+      "id": "data.geometry.check",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Inspect individual geometry validity, duplicates and optional polygon coverage.",
+      "arguments": [
+        {
+          "name": "source",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Imported physical vector source."
+        },
+        {
+          "name": "key_column",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Persistent unique source identifier column."
+        },
+        {
+          "name": "coverage_gap_width",
+          "type": "number",
+          "unit": "map_units",
+          "required": false,
+          "doc": "Nonnegative width in source CRS units; zero checks shared edges exactly."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/GeometryInspection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#442",
+      "tests": [
+        "repair_materializes_valid_geometry_and_retains_source_identity"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_extract_table"
+        ],
+        "ffi": [
+          "Engine.inspect_geometry",
+          "Engine.extract_result_key_columns"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "SpatialResultForm"
+        ]
+      }
+    },
+    {
+      "id": "data.geometry.preview_repair",
+      "version": 1,
+      "domain": "data",
+      "kind": "job",
+      "summary": "Compare original and repaired geometry by source key, including collapsed pieces, shape and measurements.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived-result.schema.json#/$defs/RepairGeometryRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "GEOS linework repair, stable source key, optional coverage gap width and refresh target."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/ResultRunOutcome"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "unlocked",
+        "terrain_writable"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#442",
+      "tests": [
+        "repair_materializes_valid_geometry_and_retains_source_identity"
+      ],
+      "bindings": {
+        "session": [
+          "Session.begin_geometry_repair"
+        ],
+        "ffi": [
+          "Engine.begin_geometry_repair"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "SpatialResultForm"
+        ]
+      }
+    },
+    {
+      "id": "data.geometry.set_view",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Frame the location of a selected geometry diagnostic in the map projection.",
+      "arguments": [
+        {
+          "name": "source",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Source of the diagnostic."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision recorded by the inspection."
+        },
+        {
+          "name": "location",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": true,
+          "doc": "Point or extent in the source layer CRS."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Nothing on success."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#442",
+      "tests": [
+        "repair_materializes_valid_geometry_and_retains_source_identity"
+      ],
+      "bindings": {
+        "session": [
+          "Session.locate_geometry_finding"
+        ],
+        "ffi": [
+          "Engine.locate_geometry_finding_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "SpatialResultForm"
+        ]
+      }
+    },
+    {
       "id": "data.join.apply",
       "version": 1,
       "domain": "data",

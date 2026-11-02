@@ -41,18 +41,39 @@ fn estimate(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         "Estimated features and source bytes",
     ))
 }
-fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
-    run(s, a, false)
+fn geometry_inspect(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let table = s.snapshot_extract_table(a.get("source")?)?;
+    let report = table.inspect_geometry(
+        &a.str("key_column")?,
+        a.opt_f64("coverage_gap_width")?,
+        &TerrainReadControl::new(256 << 20)?,
+    )?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        "Inspected individual geometries and requested coverage",
+    ))
 }
-fn apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
-    run(s, a, true)
+fn locate(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    s.locate_geometry_finding(a.get("source")?, a.get("revision")?, a.get("location")?)?;
+    Ok(Reply::value(
+        serde_json::Value::Null,
+        "Framed the diagnostic location",
+    ))
 }
-fn run(s: &mut Session, args: &mut Arguments, apply: bool) -> Result<Reply, SessionError> {
-    let call = invocation::ExtractCall::capture(s, args, apply, true)?;
-    let (result, summary) = call.prepare()?.finish(s)?;
-    Ok(Reply::value(result, summary))
+fn preview(s: &mut Session,a:&mut Arguments)->Result<Reply,SessionError>{ run(s,a,"data.result.preview") }
+fn apply(s: &mut Session,a:&mut Arguments)->Result<Reply,SessionError>{ run(s,a,"data.result.apply") }
+fn repair_preview(s: &mut Session,a:&mut Arguments)->Result<Reply,SessionError>{ run(s,a,"data.geometry.preview_repair") }
+fn repair_apply(s: &mut Session,a:&mut Arguments)->Result<Reply,SessionError>{ run(s,a,"data.geometry.apply_repair") }
+fn run(s:&mut Session,args:&mut Arguments,operation:&str)->Result<Reply,SessionError>{
+    let call=invocation::ExtractCall::capture(s,args,operation,true)?;
+    let (result,label)=call.prepare()?.finish(s)?;
+    Ok(Reply::value(result,label))
 }
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("data.geometry.check", geometry_inspect),
+    ("data.geometry.set_view", locate),
+    ("data.geometry.preview_repair", repair_preview),
+    ("data.geometry.apply_repair", repair_apply),
     ("data.result.list", list),
     ("data.result.get", get),
     ("data.result.check", status),

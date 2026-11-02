@@ -161,7 +161,8 @@ impl FromStr for DocumentId {
             {"required":["conflicts"],"properties":{"conflicts":{"contains":{"required":["override"],"properties":{"override":{"required":["geometry"],"properties":{"geometry":{"type":"object"}}}}}}}}
         ]}}}
     ]}}},"required":["layers"]},
-    {"properties":{"schema_version":{"const":18},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]}
+    {"properties":{"schema_version":{"const":18},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096,"additionalProperties":{"not":{"properties":{"recipe":{"properties":{"parameters":{"properties":{"operation":{"const":"repair_linework_v1"}}}}}}}}},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]},
+    {"properties":{"schema_version":{"const":22},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096,"not":{"additionalProperties":{"not":{"properties":{"recipe":{"properties":{"parameters":{"properties":{"operation":{"const":"repair_linework_v1"}}}}}}}}}},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]}
 ]))]
 pub struct Project {
     #[schemars(range(min = 6, max = 22))]
@@ -418,7 +419,9 @@ impl<'de> Deserialize<'de> for Project {
             derived_results: wire.derived_results,
         };
         if version < u64::from(GEOMETRY_REPAIR_SCHEMA_VERSION) && project.has_geometry_repair() {
-            return Err(serde::de::Error::custom("GEOS make-valid results require schema 22"));
+            return Err(serde::de::Error::custom(
+                "GEOS make-valid results require schema 22",
+            ));
         }
         project
             .validate_terrain_storage()
@@ -480,10 +483,17 @@ impl Serialize for Project {
 
 impl Project {
     fn has_geometry_repair(&self) -> bool {
-        self.derived_results.values().any(|r| matches!(r.recipe.parameters, crate::derived::DerivedOperation::RepairLineworkV1 { .. }))
+        self.derived_results.values().any(|r| {
+            matches!(
+                r.recipe.parameters,
+                crate::derived::DerivedOperation::RepairLineworkV1 { .. }
+            )
+        })
     }
     pub(crate) fn required_schema_version(&self) -> u32 {
-        if self.has_geometry_repair() { return GEOMETRY_REPAIR_SCHEMA_VERSION; }
+        if self.has_geometry_repair() {
+            return GEOMETRY_REPAIR_SCHEMA_VERSION;
+        }
         if !self.derived_results.is_empty() {
             return DERIVED_RESULT_SCHEMA_VERSION;
         }

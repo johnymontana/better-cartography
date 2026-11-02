@@ -1008,6 +1008,7 @@ const SAFE_ACTIONS: &[&str] = &[
     "tile.pmtiles.import",
     "tile.xyz.add",
     "view.extent.set",
+    "data.geometry.set_view",
     "view.extent.set_to_data",
     "view.extent.set_to_features",
     // #273: the view's own SetView command, like view.extent.set_to_features.
@@ -1023,6 +1024,8 @@ const SAFE_JOBS: &[&str] = &[
     // Apply resolves its output protection and enters the History publication gate.
     "data.result.preview",
     "data.result.apply",
+    "data.geometry.preview_repair",
+    "data.geometry.apply_repair",
     // #506 attaches the exact run/registry owner through immutable preparation,
     // staged files and #579 issue/completion. File approval grants no network
     // authority; the network-capable variants have their own prerequisite.

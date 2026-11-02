@@ -219,7 +219,7 @@ impl Session {
         }
         if matches!(
             row.id,
-            "data.result.preview"
+            "data.geometry.check" | "data.geometry.preview_repair" | "data.geometry.apply_repair" | "data.result.preview"
                 | "data.result.apply"
                 | "data.result.check"
                 | "data.result.check_estimate"

@@ -303,6 +303,143 @@ fn source_inspection_aborts_on_document_close() {
 }
 
 #[test]
+fn repair_materializes_valid_geometry_and_retains_source_identity() {
+    use crate::{InvokeRequest, Outcome};
+    use serde_json::{Value, json};
+    fn invoke(s: &mut Session, name: &str, arguments: Value) -> Value {
+        let req = InvokeRequest::new(name, arguments);
+        let mut out = s.invoke(req.clone());
+        if let Outcome::NeedsApproval { approval_id, .. } = out {
+            s.grant_approval(&approval_id).unwrap();
+            out = s.invoke(InvokeRequest {
+                approval_id: Some(approval_id),
+                ..req
+            });
+        }
+        let Outcome::Success { result, .. } = out else {
+            panic!("{name}: {}", out.to_json())
+        };
+        result
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reporting-polygons.geojson");
+    std::fs::write(&path, r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"site_id":"001","region":"West"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[4,4],[0,4],[4,0],[0,0]]]}},{"type":"Feature","properties":{"site_id":"017","region":"East"},"geometry":{"type":"Polygon","coordinates":[[[5,0],[6,0],[6,1],[5,1],[5,0]]]}}]}"#).unwrap();
+    let mut s = Session::new("Boundary repair");
+    let layer = s
+        .import_vector(&path, Some("Reporting boundaries"))
+        .unwrap();
+    let read = invoke(
+        &mut s,
+        "data.geometry.check",
+        json!({"source":layer.id,"key_column":"site_id","coverage_gap_width":0}),
+    );
+    assert_eq!(read["report"]["individual_invalid"], 1);
+    assert_eq!(read["report"]["findings"][0]["source_key"], "001");
+    assert_eq!(
+        read["report"]["findings"][0]["location"],
+        json!([2.0, 2.0, 2.0, 2.0])
+    );
+    let revision = s.revision();
+    let extent = crate::Bbox::new(2., 2., 2., 2.);
+    invoke(
+        &mut s,
+        "data.geometry.set_view",
+        json!({"source":layer.id,"revision":revision,"location":extent}),
+    );
+    assert_eq!(s.revision(), revision + 1);
+    assert!(
+        s.locate_geometry_finding(layer.id.parse().unwrap(), revision, extent)
+            .is_err()
+    );
+    let request = RepairGeometryRequest {
+        operation_id: ResultId::new_v4(),
+        source: layer.id.parse().unwrap(),
+        name: "Reviewed reporting boundaries".into(),
+        key_column: "site_id".into(),
+        coverage_gap_width: None,
+        replace: None,
+    };
+    let preview = invoke(
+        &mut s,
+        "data.geometry.preview_repair",
+        json!({"request":request}),
+    )["preview"]
+        .clone();
+    assert_eq!(
+        preview["geometry"]["repairs"][0]["after"]["family"],
+        "MultiPolygon"
+    );
+    assert_ne!(
+        preview["result"]["recipe"]["sources"][0]["content_sha256"],
+        preview["result"]["outputs"][0]["content_sha256"]
+    );
+    assert!(s.inspect_results().is_empty());
+    let args = json!({"request":request,"preview_digest":preview["preview_digest"]});
+    let receipt = invoke(&mut s, "data.geometry.apply_repair", args.clone());
+    let saved = s.revision();
+    assert_eq!(invoke(&mut s, "data.geometry.apply_repair", args), receipt);
+    assert_eq!(s.revision(), saved);
+    assert_eq!(s.project.schema_version, 22);
+    s.undo().unwrap();
+    assert!(s.inspect_results().is_empty());
+    s.redo().unwrap();
+    let doc = dir.path().join("reviewed.bcarto");
+    s.save_package(&doc).unwrap();
+    let mut reopened = Session::open_package(&doc).unwrap();
+    let d = &reopened.inspect_results()[0];
+    assert_eq!(d.recipe.sources[0].layer_id, request.source);
+    for (role, expected_valid, expected_area) in [("input", false, 0.0), ("output", true, 8.0)] {
+        let table = result_table(request.operation_id, role);
+        let geom = reopened.layer_table(&layer.id).unwrap().1;
+        let sql = format!(
+            "SELECT region,system.main.ST_IsValid({geom}),system.main.ST_Area({geom}) FROM {table} WHERE site_id='001'",
+            geom = carto_data::quote_ident(geom)
+        );
+        let values: (String, bool, f64) = reopened
+            .db
+            .as_ref()
+            .unwrap()
+            .conn()
+            .query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        assert_eq!(values, ("West".into(), expected_valid, expected_area));
+    }
+    let as_extract = ExtractResultRequest {
+        operation_id: ResultId::new_v4(),
+        source: request.source,
+        name: "Wrong".into(),
+        key_column: request.key_column,
+        selection: DerivedSelection::All,
+        replace: Some(d.id),
+    };
+    let id = d.id;
+    assert!(reopened.begin_extract_result(as_extract).is_err());
+    let check = |session: &Session| {
+        session
+            .snapshot_result_status(id)
+            .unwrap()
+            .read(&TerrainReadControl::new(32 << 20).unwrap())
+            .unwrap()
+            .source
+    };
+    assert!(matches!(check(&reopened), ResultSourceState::Current));
+    let DerivedOperation::RepairLineworkV1 { geos_version, .. } = &mut reopened
+        .project
+        .derived_results
+        .get_mut(&id)
+        .unwrap()
+        .recipe
+        .parameters
+    else {
+        panic!("expected a stored repair recipe")
+    };
+    *geos_version = "different GEOS".into();
+    assert!(
+        matches!(check(&reopened), ResultSourceState::Stale { reason } if reason.contains("GEOS"))
+    );
+}
+
+#[test]
 fn controlled_analysis_stages_off_lock_and_rechecks_run_revision_and_approval() {
     use crate::{InvokeRequest, Outcome, PreparedInvocation};
     use serde_json::json;

@@ -383,7 +383,7 @@ pub fn inspect_geometry_input(
     control: &TerrainReadControl,
 ) -> Result<crate::geometry_validation::GeometryReport, DataError> {
     check(control)?;
-    db.conn().execute_batch("BEGIN TRANSACTION")?;
+    db.conn().execute_batch("BEGIN TRANSACTION READ ONLY")?;
     let _guard = InterruptGuard::new(
         db.conn(),
         control.cancellation_token().clone(),

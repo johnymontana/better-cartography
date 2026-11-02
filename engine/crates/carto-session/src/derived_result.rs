@@ -71,6 +71,64 @@ pub struct ExtractResultRequest {
     /// generation intact unless the user accepts the preview.
     pub replace: Option<ResultId>,
 }
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RepairGeometryRequest {
+    pub operation_id: ResultId,
+    pub source: LayerId,
+    pub name: String,
+    pub key_column: String,
+    /// Source CRS units. None skips coverage and zero checks exact shared boundaries.
+    pub coverage_gap_width: Option<f64>,
+    pub replace: Option<ResultId>,
+}
+
+struct FeatureMaterialization {
+    operation_id: ResultId,
+    source: LayerId,
+    name: String,
+    parameters: DerivedOperation,
+    replace: Option<ResultId>,
+}
+impl FeatureMaterialization {
+    fn capability(&self, preview: bool) -> &'static str {
+        match (&self.parameters, preview) {
+            (DerivedOperation::ExtractByKeyV1 { .. }, true) => "data.result.preview",
+            (DerivedOperation::ExtractByKeyV1 { .. }, false) => "data.result.apply",
+            (DerivedOperation::RepairLineworkV1 { .. }, true) => "data.geometry.preview_repair",
+            (DerivedOperation::RepairLineworkV1 { .. }, false) => "data.geometry.apply_repair",
+        }
+    }
+}
+impl From<ExtractResultRequest> for FeatureMaterialization {
+    fn from(r: ExtractResultRequest) -> Self {
+        Self {
+            operation_id: r.operation_id,
+            source: r.source,
+            name: r.name,
+            replace: r.replace,
+            parameters: DerivedOperation::ExtractByKeyV1 {
+                key_column: r.key_column,
+                selection: r.selection,
+            },
+        }
+    }
+}
+impl From<RepairGeometryRequest> for FeatureMaterialization {
+    fn from(r: RepairGeometryRequest) -> Self {
+        Self {
+            operation_id: r.operation_id,
+            source: r.source,
+            name: r.name,
+            replace: r.replace,
+            parameters: DerivedOperation::RepairLineworkV1 {
+                key_column: r.key_column,
+                coverage_gap_width: r.coverage_gap_width,
+                geos_version: carto_data::geometry_validation::engine_version(),
+            },
+        }
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ResultReceipt {
     pub result_id: ResultId,
@@ -86,7 +144,7 @@ pub struct ExtractSnapshot {
     lease: ResultLease,
     job: Option<JobHandle>,
     db: Option<Database>,
-    request: ExtractResultRequest,
+    request: FeatureMaterialization,
     signature: String,
     source: Layer,
     previous: Option<DerivedResult>,
@@ -98,6 +156,8 @@ pub struct ExtractSnapshot {
 pub struct ExtractPreview {
     pub result: DerivedResult,
     pub estimate: ExtractEstimate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<carto_data::geometry_validation::GeometryReport>,
     pub delta: ExtractDelta,
     pub schema_changed: bool,
     pub source_changed: bool,
@@ -224,6 +284,24 @@ impl Session {
         inline: bool,
     ) -> Result<BeginExtract, SessionError> {
         let sig = signature(&request)?;
+        self.begin_feature_result(request.into(), sig, preview_only, inline)
+    }
+    pub fn begin_geometry_repair(
+        &self,
+        request: RepairGeometryRequest,
+        preview_only: bool,
+        inline: bool,
+    ) -> Result<BeginExtract, SessionError> {
+        let sig = signature(&("repair_linework_v1", &request))?;
+        self.begin_feature_result(request.into(), sig, preview_only, inline)
+    }
+    fn begin_feature_result(
+        &self,
+        request: FeatureMaterialization,
+        sig: String,
+        preview_only: bool,
+        inline: bool,
+    ) -> Result<BeginExtract, SessionError> {
         if request.operation_id.is_nil()
             || request.name.trim().is_empty()
             || request.name.len() > 256
@@ -231,12 +309,7 @@ impl Session {
         {
             return Err(error("Choose a result name and a valid operation ID"));
         }
-        DerivedOperation::ExtractByKeyV1 {
-            key_column: request.key_column.clone(),
-            selection: request.selection.clone(),
-        }
-        .validate()
-        .map_err(error)?;
+        request.parameters.validate().map_err(error)?;
         for r in self.project.derived_results.values() {
             if let Some(hash) = r.applied_runs.get(&request.operation_id) {
                 if hash != &sig {
@@ -285,8 +358,12 @@ impl Session {
             {
                 return Err(error("A refresh must keep the original source identity"));
             }
-            let DerivedOperation::ExtractByKeyV1 { key_column, .. } = &old.recipe.parameters;
-            if key_column != &request.key_column {
+            if std::mem::discriminant(&old.recipe.parameters)
+                != std::mem::discriminant(&request.parameters)
+            {
+                return Err(error("Choose a new result to change analysis method"));
+            }
+            if old.recipe.parameters.key_column() != request.parameters.key_column() {
                 return Err(error("A new source key needs a separate result"));
             }
             if id == source.id {
@@ -321,7 +398,7 @@ impl Session {
             source.id,
             request.operation_id,
             &sig,
-            ["data.result.preview", "data.result.apply"],
+            [request.capability(true), request.capability(false)],
             format!("Prepare {}", request.name),
             preview_only,
             inline,
@@ -403,10 +480,7 @@ impl ExtractSnapshot {
         else {
             return Err(error("Source is not a table"));
         };
-        let operation = DerivedOperation::ExtractByKeyV1 {
-            key_column: self.request.key_column.clone(),
-            selection: self.request.selection.clone(),
-        };
+        let operation = &self.request.parameters;
         let labels: BTreeSet<_> = self
             .destination
             .as_ref()
@@ -425,10 +499,10 @@ impl ExtractSnapshot {
             .as_ref()
             .map(|r| result_table(r.run_id, "edges"));
         let run = self.request.operation_id;
-        let stage = prepare_extract(
+        let mut stage = prepare_extract(
             self.db.take().ok_or(SessionError::NoDatabase)?,
             ExtractSpec {
-                operation: &operation,
+                operation,
                 table,
                 geometry: geometry_column,
                 crs: &crs.to_auth_string(),
@@ -471,6 +545,10 @@ impl ExtractSnapshot {
                 stage.missing_selected
             ))
         }
+        let geometry = stage.geometry_report.take();
+        if let Some(report) = &geometry {
+            warnings.push(format!("GEOS linework repaired {} of {} features. Attributes stay with each original source key and collapsed pieces are retained. Area and length are planar source-CRS measurements.", report.repairs.len(), report.inspected));
+        }
         let mut applied = self
             .previous
             .as_ref()
@@ -494,7 +572,7 @@ impl ExtractSnapshot {
                     },
                     parent_result: self.parent_result,
                 }],
-                parameters: operation,
+                parameters: operation.clone(),
                 measurement: self.measurement.clone(),
             },
             outputs: vec![DerivedOutput {
@@ -533,13 +611,17 @@ impl ExtractSnapshot {
                     !l.feature_overrides.is_empty()
                         || l.kind.label_overrides().is_some_and(|o| !o.is_empty())
                 }));
-        let preview_digest = signature(&(
+        let mut preview_digest = signature(&(
             &descriptor,
             &stage.delta,
             self.lease.revision,
             requires_review,
         ))?;
+        if let Some(report) = &geometry {
+            preview_digest = signature(&(&preview_digest, report))?;
+        }
         let preview = ExtractPreview {
+            geometry,
             result: descriptor,
             estimate: stage.estimate.clone(),
             delta: stage.delta.clone(),
@@ -614,6 +696,8 @@ pub enum ResultRunOutcome {
 #[allow(dead_code)]
 struct ResultSchemas {
     request: ExtractResultRequest,
+    repair_request: RepairGeometryRequest,
+    inspection: GeometryInspection,
     summary: ResultSummary,
     status: ResultStatus,
     estimate: ExtractEstimate,

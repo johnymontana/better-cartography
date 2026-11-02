@@ -1,0 +1,1 @@
+Inspect invalid features by stable source identifier, locate their diagnostics on the map, check polygon coverage and preview a separate repaired layer that preserves original geometry and attributes.
