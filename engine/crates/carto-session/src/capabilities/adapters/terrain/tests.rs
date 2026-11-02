@@ -1444,6 +1444,176 @@ fn terrain_jobs_cancel_stale_missing_asset_and_invalid_units_commit_nothing() {
     assert!(s.take_change_events().is_empty());
 }
 
+#[test]
+fn terrain_surface_preview_publish_and_inspect_match_the_staged_recipe() {
+    let (dir, mut s, source) = terrain_session();
+    let before = s.revision();
+    let untouched = s.terrain_document(&source).unwrap();
+    let args = json!({"source_layer_id":source, "azimuth_deg":305., "altitude_deg":53.,
+        "z_factor":1.3, "contour_interval_m":20., "fill_small_voids":true, "name":"Terrain surface", "add_to_map":false});
+    let preview = result(s.invoke(InvokeRequest::new("terrain.surface.run", args.clone())));
+    assert_eq!(s.revision(), before);
+    assert_eq!(s.list_layers().len(), 1);
+    assert_eq!(preview["published"], false);
+    assert!(preview["preview_width"].as_u64().unwrap() > 0);
+    assert_eq!(job(&s, &preview["job_id"]).state, JobState::Completed);
+
+    let mut publish = args.clone();
+    publish["add_to_map"] = true.into();
+    let result_group = result(s.invoke(InvokeRequest::new("terrain.surface.run", publish)));
+    let id = result_group["layer"]["id"].as_str().unwrap();
+    assert_eq!(result_group["layer"]["kind"], "group");
+    assert_eq!(s.revision(), before + 1);
+    assert_eq!(s.list_layers().len(), 4);
+    assert_eq!(s.project().schema_version, 8);
+    assert_eq!(result_group["contour_count"], preview["contour_count"]);
+    assert_eq!(s.terrain_document(&source).unwrap(), untouched);
+    let children = s
+        .list_layers()
+        .into_iter()
+        .filter(|l| l.parent_id.as_deref() == Some(id))
+        .collect::<Vec<_>>();
+    assert_eq!(children.len(), 2);
+    let relief = s
+        .terrain_document(&children.iter().find(|l| l.kind == "terrain").unwrap().id)
+        .unwrap();
+    assert!(relief.preprocessing.unwrap().void_fill.is_some());
+    let contours = s
+        .terrain_vector_lineage(&children.iter().find(|l| l.kind == "vector").unwrap().id)
+        .unwrap()
+        .unwrap();
+    assert!(contours.input.preprocessing.void_fill.is_none());
+    assert_eq!(
+        contours.feature_count,
+        result_group["contour_count"].as_u64().unwrap()
+    );
+    let inspect = InvokeRequest::new("terrain.surface_recipe.get", json!({"layer_id":id}));
+    let saved = result(s.invoke(inspect.clone()));
+    assert_eq!(saved["recipe"]["fill_small_voids"], true);
+    assert_eq!(saved["recipe"]["source_layer"], source);
+    assert_eq!(saved["recipe"]["azimuth_deg"], 305.);
+    let package = dir.path().join("surface.bcarto");
+    let manifest = s.save_package(&package).unwrap();
+    assert_eq!(manifest.schema_version, 8);
+    let mut reopened = Session::open_package(&package).unwrap();
+    assert_eq!(result(reopened.invoke(inspect)), saved);
+    assert_eq!(s.undo().unwrap().as_deref(), Some("Build Terrain Surface"));
+    assert_eq!(s.list_layers().len(), 1);
+    assert_eq!(s.project().schema_version, 6);
+    s.redo().unwrap();
+    assert_eq!(s.project().schema_version, 8);
+    assert_eq!(s.list_layers().len(), 4);
+}
+
+#[cfg(unix)]
+#[test]
+fn terrain_surface_refuses_changed_reference_and_native_close_before_publication() {
+    for boundary in ["before_add", "after_sql", "retarget_alias", "native_close"] {
+        let dir = tempfile::tempdir().unwrap();
+        let dem = dir.path().join("member.tif");
+        gradient_geotiff(&dem);
+        let link = dir.path().join("reference.tif");
+        std::os::unix::fs::symlink(&dem, &link).unwrap();
+        let vrt = dir.path().join("inner.vrt");
+        remote_child_vrt(&vrt, link.to_str().unwrap());
+        let root = dir.path().join("outer.vrt");
+        remote_child_vrt(&root, vrt.to_str().unwrap());
+        let mut s = Session::new("Surface reference");
+        let mut spec = crate::terrain::test_support::import_spec(&root);
+        spec.ownership = TerrainSourceOwnership::Linked;
+        let input = s
+            .snapshot_terrain_import(spec, read_control())
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let layer = s
+            .commit_terrain_import(input, "Reference in place")
+            .unwrap();
+        s.db = Some(carto_data::Database::open_in_memory().unwrap());
+        let tables = |s: &Session| {
+            s.db.as_ref()
+                .unwrap()
+                .list_tables()
+                .unwrap()
+                .into_iter()
+                .map(|t| t.name)
+                .collect::<Vec<_>>()
+        };
+        let before_tables = tables(&s);
+        let before = (
+            s.project_json().unwrap(),
+            s.revision(),
+            s.history.undo_step_id(),
+        );
+        s.take_change_events();
+        let recipe = carto_core::TerrainSurfaceRecipe {
+            source_layer: layer.id.parse().unwrap(),
+            azimuth_deg: 315.,
+            altitude_deg: 45.,
+            z_factor: 1.,
+            fill_small_voids: false,
+            contour_interval_m: 10.,
+        };
+        let snapshot = s.snapshot_terrain_surface(recipe, big_control()).unwrap();
+        let job_id = snapshot.job_id().to_string();
+        let prepared = snapshot.prepare().unwrap();
+        assert!(prepared.contour_count() > 0);
+        if boundary == "before_add" {
+            std::fs::rename(&dem, dir.path().join("moved.tif")).unwrap();
+            assert!(prepared.verify_for_publication().is_err());
+        } else {
+            let prepared = prepared.verify_for_publication().unwrap();
+            let owner = s.agent_document_control();
+            let commit = owner.native_commit_control().unwrap();
+            let (entered, reached) = mpsc::channel();
+            let (released, release) = mpsc::channel();
+            s.terrain_job_before_publication =
+                Some(Arc::new(crate::jobs::TerrainJobPublicationGate {
+                    entered,
+                    release: Mutex::new(release),
+                }));
+            let captured = owner.clone();
+            std::thread::scope(|scope| {
+                let task = scope.spawn(|| {
+                    s.with_native_edit(&captured, &commit, |s| {
+                        s.commit_terrain_surface(prepared, "Composite")
+                    })
+                });
+                reached
+                    .recv_timeout(std::time::Duration::from_secs(15))
+                    .unwrap();
+                if boundary == "after_sql" {
+                    std::fs::write(&dem, b"replacement elevation bytes").unwrap();
+                } else if boundary == "retarget_alias" {
+                    let other = dir.path().join("other.tif");
+                    gradient_geotiff(&other);
+                    std::fs::remove_file(&link).unwrap();
+                    std::os::unix::fs::symlink(other, &link).unwrap();
+                } else {
+                    owner.invalidate();
+                }
+                released.send(()).unwrap();
+                assert!(task.join().unwrap().is_err());
+            });
+        }
+        assert_eq!(
+            (
+                s.project_json().unwrap(),
+                s.revision(),
+                s.history.undo_step_id()
+            ),
+            before
+        );
+        assert!(s.take_change_events().is_empty());
+        assert_eq!(
+            tables(&s),
+            before_tables,
+            "{boundary}: SQL table survived refusal"
+        );
+        assert_ne!(s.job_record(&job_id).unwrap().state, JobState::Completed);
+    }
+}
+
 /// `terrain.contours.run` is `snapshot_contours` → `prepare` →
 /// `commit_contours`, as one inline import job and one undo step.
 #[test]

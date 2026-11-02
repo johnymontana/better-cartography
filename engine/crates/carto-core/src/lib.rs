@@ -30,7 +30,7 @@ pub use art::{Appearance, ArtId, ArtKind, ArtNode, Guide, GuideAxis, Page, PageI
 pub use assets::{Asset, AssetError, Assets};
 pub use feature_override::{FeatureOverride, FeatureOverrides};
 pub use geo::{Bbox, Crs};
-pub use layer_source::LayerSource;
+pub use layer_source::{LayerSource, TerrainSurfaceRecipe};
 pub use project::{
     BASE_SCHEMA_VERSION, DocumentId, LabelOverride, Layer, LayerId, LayerKind, OgcServiceLink,
     Project, RasterSource, SCHEMA_VERSION, TileUrl, VectorSource, View,

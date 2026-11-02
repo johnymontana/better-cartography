@@ -1,5 +1,8 @@
 //! Shared derived-terrain authoring: immutable input capture, worker preparation, then
 //! one short publication Command. Style/view edits remain current throughout.
+mod surface;
+pub use surface::{PreparedTerrainSurface, TerrainSurfaceSnapshot};
+
 mod lineage;
 pub use lineage::MAX_TERRAIN_LINEAGE_BYTES;
 
@@ -88,6 +91,7 @@ struct PreparedVectors {
     snapshot: DerivedSnapshot,
     generation: PreparedDerivedVector,
     database_for_session: Option<Database>,
+    surface: Option<(Layer, carto_core::TerrainSurfaceRecipe)>,
 }
 impl PreparedContours {
     pub fn descriptor(&self) -> &DerivedTerrainVector {
@@ -240,6 +244,7 @@ impl DerivedSnapshot {
             snapshot: self,
             generation,
             database_for_session,
+            surface: None,
         })
     }
 }
@@ -544,27 +549,28 @@ impl Session {
         prepared: PreparedContours,
         name: &str,
     ) -> Result<LayerSummary, SessionError> {
-        self.commit_derived(prepared.0, name)
+        self.commit_derived(prepared.0, name, None)
     }
     pub fn commit_classes(
         &mut self,
         prepared: PreparedClasses,
         name: &str,
     ) -> Result<LayerSummary, SessionError> {
-        self.commit_derived(prepared.0, name)
+        self.commit_derived(prepared.0, name, None)
     }
     fn commit_derived(
         &mut self,
         mut prepared: PreparedVectors,
         name: &str,
+        surface_sources: Option<&carto_data::terrain::PreparedElevationSources>,
     ) -> Result<LayerSummary, SessionError> {
         let Some(job) = prepared.snapshot.record.take() else {
-            return self.commit_derived_unrecorded(prepared, name);
+            return self.commit_derived_unrecorded(prepared, name, surface_sources);
         };
         job.progress("commit", 0, None);
         let control = prepared.snapshot.job.control.clone();
         let revision = self.revision();
-        let result = self.commit_derived_unrecorded(prepared, name);
+        let result = self.commit_derived_unrecorded(prepared, name, surface_sources);
         let result = result.map_err(|error| {
             // A failed compensation records an integrity revision. Stop does
             // not make that actual partial effect a clean cancellation.
@@ -584,6 +590,7 @@ impl Session {
         &mut self,
         mut prepared: PreparedVectors,
         name: &str,
+        surface_sources: Option<&carto_data::terrain::PreparedElevationSources>,
     ) -> Result<LayerSummary, SessionError> {
         let capture = &prepared.snapshot;
         capture.job.check_session(self)?;
@@ -615,6 +622,7 @@ impl Session {
         };
         let id;
         let new_layer;
+        let is_surface = prepared.surface.is_some();
         if let Some(target) = capture.spec.replace {
             self.check_unlocked(target)?;
             let layer = self
@@ -664,7 +672,16 @@ impl Session {
                 DerivedTerrainProduct::Contours(_) => contour_style()?,
                 DerivedTerrainProduct::ClassPolygons(settings) => class_style(settings)?,
             };
-            let layer = Layer::vector(name, new_source.clone(), style);
+            let layer = if let Some((relief, recipe)) = prepared.surface.take() {
+                // Layer order is bottom first. One inserted root owns the
+                // relief and its editable, original-support contour overlay.
+                let contours = Layer::vector("Contours", new_source.clone(), style);
+                let mut group = Layer::group(name, vec![relief, contours]);
+                group.source = Some(carto_core::LayerSource::TerrainSurfaceV1 { recipe });
+                group
+            } else {
+                Layer::vector(name, new_source.clone(), style)
+            };
             id = layer.id;
             new_layer = Some(layer);
         }
@@ -672,6 +689,7 @@ impl Session {
         // transition. New empty sessions adopt their already-cloned DB only
         // after success; failure leaves the original model/DB/history unchanged.
         let label = match (&capture.spec.product, capture.spec.replace.is_some()) {
+            _ if is_surface => "Build Terrain Surface",
             (DerivedTerrainProduct::Contours(_), false) => "Generate contours",
             (DerivedTerrainProduct::Contours(_), true) => "Regenerate contours",
             (DerivedTerrainProduct::ClassPolygons(_), false) => "Generate class polygons",
@@ -702,6 +720,12 @@ impl Session {
                 #[cfg(test)]
                 if let Some(gate) = gate {
                     gate.hold();
+                }
+                // Source files can change independently of this Session while a
+                // user reviews the preview, or while the SQL command is applying.
+                // Refusal here compensates both the model and private SQL table.
+                if let Some(sources) = surface_sources {
+                    sources.check_source_revisions(&capture.job.control)?;
                 }
                 Ok::<_, SessionError>(())
             },

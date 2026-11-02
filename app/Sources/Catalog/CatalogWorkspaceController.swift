@@ -6,7 +6,7 @@ import SwiftUI
 /// window opens on the map. `layout` is offered only while
 /// `LayoutWorkspacePreference` allows it (#841, D-7).
 enum MapWorkspace: String, Sendable {
-    case map, catalog, layout
+    case map, catalog, layout, processing
 }
 
 /// The Catalog workspace of one map window (#52, D4): the collections in the
@@ -80,6 +80,7 @@ final class MapSidebarController: NSViewController {
     let catalog: NSViewController
     /// The Layout workspace's pages (#841).
     let layout: NSViewController?
+    let processing: NSViewController?
     private(set) var workspace: MapWorkspace = .map
     /// Whether the Layout segment is offered.
     private(set) var layoutAvailable: Bool
@@ -88,7 +89,8 @@ final class MapSidebarController: NSViewController {
     var onChoose: ((MapWorkspace) -> Void)?
 
     init(layerList: NSViewController, catalog: NSViewController, layout: NSViewController? = nil,
-         layoutAvailable: Bool = false) {
+         layoutAvailable: Bool = false, processing: NSViewController? = nil) {
+        self.processing = processing
         self.layerList = layerList; self.catalog = catalog; self.layout = layout
         self.layoutAvailable = layoutAvailable && layout != nil
         super.init(nibName: nil, bundle: nil)
@@ -97,7 +99,12 @@ final class MapSidebarController: NSViewController {
 
     var segmentedControl: NSSegmentedControl { control }
     /// The workspaces the control offers, in segment order.
-    var segments: [MapWorkspace] { layoutAvailable ? [.map, .catalog, .layout] : [.map, .catalog] }
+    var segments: [MapWorkspace] {
+        var items: [MapWorkspace] = [.map, .catalog]
+        if layoutAvailable { items.append(.layout) }
+        if processing != nil { items.append(.processing) }
+        return items
+    }
 
     override func loadView() {
         let root = NSView()
@@ -118,7 +125,7 @@ final class MapSidebarController: NSViewController {
             content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
-        for child in [layerList, catalog] + (layout.map { [$0] } ?? []) {
+        for child in [layerList, catalog] + [layout, processing].compactMap({ $0 }) {
             addChild(child)
             child.view.frame = content.bounds; child.view.autoresizingMask = [.width, .height]
             content.addSubview(child.view)
@@ -139,11 +146,19 @@ final class MapSidebarController: NSViewController {
     }
 
     private func configureSegments() {
-        let labels = segments.map { $0 == .map ? "Layers" : $0 == .catalog ? "Catalog" : "Layout" }
+        let labels = segments.map { space in
+            switch space {
+            case .map: "Layers"
+            case .catalog: "Catalog"
+            case .layout: "Layout"
+            case .processing: "Tools"
+            }
+        }
         control.segmentCount = labels.count
         for (index, label) in labels.enumerated() {
             control.setLabel(label, forSegment: index)
             control.setWidth(0, forSegment: index)
+            control.setToolTip(segments[index] == .processing ? "Geoprocessing" : label, forSegment: index)
         }
     }
 
@@ -157,6 +172,8 @@ final class MapSidebarController: NSViewController {
         catalog.view.setAccessibilityHidden(workspace != .catalog)
         layout?.view.isHidden = workspace != .layout
         layout?.view.setAccessibilityHidden(workspace != .layout)
+        processing?.view.isHidden = workspace != .processing
+        processing?.view.setAccessibilityHidden(workspace != .processing)
     }
 
     @objc private func choose(_ sender: NSSegmentedControl) {
@@ -175,9 +192,11 @@ final class MapCenterController: NSViewController {
     let map: NSViewController
     let catalog: NSViewController
     let layout: NSViewController?
+    let processing: NSViewController?
     private(set) var workspace: MapWorkspace = .map
 
-    init(map: NSViewController, catalog: NSViewController, layout: NSViewController? = nil) {
+    init(map: NSViewController, catalog: NSViewController, layout: NSViewController? = nil, processing: NSViewController? = nil) {
+        self.processing = processing
         self.map = map; self.catalog = catalog; self.layout = layout
         super.init(nibName: nil, bundle: nil)
     }
@@ -185,7 +204,7 @@ final class MapCenterController: NSViewController {
 
     override func loadView() {
         let root = NSView()
-        for child in [map, catalog] + (layout.map { [$0] } ?? []) {
+        for child in [map, catalog] + [layout, processing].compactMap({ $0 }) {
             addChild(child)
             child.view.frame = root.bounds; child.view.autoresizingMask = [.width, .height]
             root.addSubview(child.view)
@@ -203,5 +222,7 @@ final class MapCenterController: NSViewController {
         catalog.view.setAccessibilityHidden(workspace != .catalog)
         layout?.view.isHidden = workspace != .layout
         layout?.view.setAccessibilityHidden(workspace != .layout)
+        processing?.view.isHidden = workspace != .processing
+        processing?.view.setAccessibilityHidden(workspace != .processing)
     }
 }

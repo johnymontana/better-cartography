@@ -231,7 +231,7 @@ impl Session {
         let (kind, mut state, mut covered_area, linked_files) = data_readiness(layer);
         let mut requested_area = None;
         let source_pinning = match &layer.source {
-            None => SourcePinning::NotApplicable,
+            None | Some(LayerSource::TerrainSurfaceV1 { .. }) => SourcePinning::NotApplicable,
             Some(LayerSource::Catalog { snapshot }) => {
                 match SourceSnapshot::deserialize(snapshot) {
                     Ok(snapshot) => {

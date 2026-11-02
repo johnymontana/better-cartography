@@ -99,6 +99,7 @@ enum MainMenu {
         let sidebar = m.addItem(withTitle: "Toggle Layers Sidebar",
                                 action: #selector(MapWindowController.toggleLayersSidebar(_:)), keyEquivalent: "l")
         sidebar.keyEquivalentModifierMask = [.command, .control]
+        m.addItem(withTitle: "Geoprocessing", action: #selector(MapWindowController.toggleProcessing(_:)), keyEquivalent: "")
         let catalog = m.addItem(withTitle: "Catalog", action: #selector(MapWindowController.toggleCatalog(_:)), keyEquivalent: "D")
         catalog.keyEquivalentModifierMask = [.command, .shift]
         // #841: the Layout workspace, hidden unless Settings › Show Layout

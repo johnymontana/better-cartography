@@ -309,8 +309,8 @@ struct LayoutWorkspaceTests {
         let canvas = try #require(controller.canvas?.view)
         // Debug builds (the tests) always offer the workspace.
         #expect(LayoutWorkspacePreference.isAlwaysOn && controller.isLayoutAvailable)
-        #expect(sidebar.segments == [.map, .catalog, .layout])
-        #expect(sidebar.segmentedControl.segmentCount == 3 && sidebar.segmentedControl.label(forSegment: 2) == "Layout")
+        #expect(sidebar.segments == [.map, .catalog, .layout, .processing])
+        #expect(sidebar.segmentedControl.segmentCount == 4 && sidebar.segmentedControl.label(forSegment: 2) == "Layout")
         let revision = document.engine.revision()
 
         controller.toggleLayout(nil)
@@ -343,13 +343,13 @@ struct LayoutWorkspaceTests {
         // Withdrawing the preference leaves the workspace and the tab.
         controller.showLayout()
         controller.layoutPreferenceChanged(enabled: false)
-        #expect(!controller.isLayoutVisible && sidebar.segments == [.map, .catalog])
-        #expect(sidebar.segmentedControl.segmentCount == 2)
+        #expect(!controller.isLayoutVisible && sidebar.segments == [.map, .catalog, .processing])
+        #expect(sidebar.segmentedControl.segmentCount == 3)
         #expect(!controller.validateMenuItem(toggle))
         controller.showLayout()
         #expect(!controller.isLayoutVisible)
         controller.layoutPreferenceChanged(enabled: true)
-        #expect(sidebar.segments.count == 3)
+        #expect(sidebar.segments.count == 4)
     }
 
     @Test func anUnfinishedPageFieldKeepsTheLayoutShown() throws {
@@ -381,10 +381,10 @@ struct LayoutWorkspaceTests {
         controller.showLayout()
         draft.set(in: document.pendingEdits, phase: .text) {}
         controller.layoutPreferenceChanged(enabled: false)
-        #expect(controller.isLayoutVisible && sidebar.segments.count == 3, "the unfinished field stays shown")
+        #expect(controller.isLayoutVisible && sidebar.segments.count == 4, "the unfinished field stays shown")
         draft.cancel()
         controller.showMap()
-        #expect(!controller.isLayoutVisible && sidebar.segments == [.map, .catalog])
+        #expect(!controller.isLayoutVisible && sidebar.segments == [.map, .catalog, .processing])
         controller.showLayout()
         #expect(!controller.isLayoutVisible)
 
@@ -396,7 +396,7 @@ struct LayoutWorkspaceTests {
         controller.layoutPreferenceChanged(enabled: true)
         draft.cancel()
         controller.showCatalog()
-        #expect(controller.isCatalogVisible && sidebar.segments == [.map, .catalog, .layout])
+        #expect(controller.isCatalogVisible && sidebar.segments == [.map, .catalog, .layout, .processing])
     }
 
     @Test func viewLayoutOwnsShiftCommandL() {

@@ -6,6 +6,18 @@ fn failed(error: impl std::fmt::Display) -> EngineError {
     EngineError::Failed(error.to_string())
 }
 
+/// Compact native inspection of the existing frozen vector-generation descriptor.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TerrainVectorLineage {
+    pub source_layer_id: String,
+    pub contour: bool,
+    pub crs: String,
+    pub resolution_m: f64,
+    pub feature_count: u64,
+    pub fingerprint: String,
+    pub content_revision: String,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ContourAoi {
     pub column: i64,
@@ -41,12 +53,22 @@ pub struct ContourSourceInfo {
 }
 #[derive(uniffi::Object)]
 pub struct ContourOperation {
+    job_id: String,
     snapshot: Mutex<Option<core::ContourSnapshot>>,
 }
 #[derive(uniffi::Object)]
 pub struct PreparedContours {
     prepared: Mutex<Option<core::PreparedContours>>,
     feature_count: u64,
+}
+impl PreparedContours {
+    fn take(&self) -> Result<core::PreparedContours, EngineError> {
+        self.prepared
+            .lock()
+            .map_err(failed)?
+            .take()
+            .ok_or_else(|| failed("Contour preparation already used"))
+    }
 }
 #[uniffi::export]
 impl PreparedContours {
@@ -56,6 +78,10 @@ impl PreparedContours {
 }
 #[uniffi::export]
 impl ContourOperation {
+    /// Identifies the registered job through preparation, review and commit.
+    pub fn job_id(&self) -> String {
+        self.job_id.clone()
+    }
     pub fn prepare(&self) -> Result<Arc<PreparedContours>, EngineError> {
         let snapshot = self
             .snapshot
@@ -73,6 +99,25 @@ impl ContourOperation {
 }
 #[uniffi::export]
 impl Engine {
+    pub fn terrain_vector_lineage(
+        &self,
+        layer_id: String,
+    ) -> Result<Option<TerrainVectorLineage>, EngineError> {
+        self.with(|session| {
+            Ok(session
+                .terrain_vector_lineage(&layer_id)?
+                .map(|lineage| TerrainVectorLineage {
+                    source_layer_id: lineage.input.source_layer.to_string(),
+                    contour: matches!(lineage.product, core::DerivedTerrainProduct::Contours(_)),
+                    crs: lineage.input.grid.crs.to_auth_string(),
+                    resolution_m: lineage.input.grid.resolution_m,
+                    feature_count: lineage.feature_count,
+                    fingerprint: lineage.fingerprint.clone(),
+                    content_revision: lineage.content_revision.clone(),
+                }))
+        })
+    }
+
     pub fn contour_source_info(&self, layer_id: String) -> Result<ContourSourceInfo, EngineError> {
         self.with(|session| {
             let info = session.contour_source_info(&layer_id)?;
@@ -155,6 +200,10 @@ impl Engine {
                 .into_new()
         })?;
         Ok(Arc::new(ContourOperation {
+            job_id: snapshot
+                .job_id()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
             snapshot: Mutex::new(Some(snapshot)),
         }))
     }
@@ -163,13 +212,19 @@ impl Engine {
         prepared: Arc<PreparedContours>,
         name: String,
     ) -> Result<crate::LayerSummary, EngineError> {
-        let prepared = prepared
-            .prepared
-            .lock()
-            .map_err(failed)?
-            .take()
-            .ok_or_else(|| failed("Contour preparation already used"))?;
+        let prepared = prepared.take()?;
         self.with(|session| session.commit_contours(prepared, &name).map(Into::into))
+    }
+    pub fn commit_prepared_contours_native(
+        &self,
+        admission: Arc<crate::NativeEditAdmission>,
+        prepared: Arc<PreparedContours>,
+        name: String,
+    ) -> Result<crate::LayerSummary, EngineError> {
+        let prepared = prepared.take()?;
+        self.with_native_edit(&admission, |session| {
+            session.commit_contours(prepared, &name).map(Into::into)
+        })
     }
 }
 

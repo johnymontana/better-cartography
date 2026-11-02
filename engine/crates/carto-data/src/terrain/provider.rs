@@ -13,6 +13,16 @@ use carto_terrain::sampling::FootprintCubicSampler;
 use carto_terrain::{BudgetedTerrainTile, ElevationProvider, TerrainReadControl, TerrainReadError};
 use std::{fs, path::Path, sync::Arc};
 
+/// Session manifests persist canonical local paths. A VRT may still spell
+/// its child through a directory alias; the acquired SHA-256 and the
+/// retained stamps on both paths bind the read to the same physical member.
+fn same_member_location(actual: &TerrainLocation, recorded: &TerrainLocation) -> bool {
+    actual == recorded
+        || matches!((actual, recorded),
+        (TerrainLocation::LinkedFile { path }, TerrainLocation::LinkedFile { path: expected })
+            if fs::canonicalize(path).ok().as_deref() == Some(Path::new(expected)))
+}
+
 /// Immutable plain metadata and staging leases; no native handles cross threads.
 #[derive(Clone)]
 pub struct PreparedElevationSources {
@@ -37,6 +47,15 @@ impl std::fmt::Debug for PreparedElevationSources {
 impl PreparedElevationSources {
     pub fn sources(&self) -> &[TerrainSourceInfo] {
         &self.infos
+    }
+    /// Recheck the file identities captured alongside the verified hashes,
+    /// including the root and every nested VRT member, without opening GDAL.
+    pub fn check_source_revisions(&self, control: &TerrainReadControl) -> Result<()> {
+        for source in self.sources.iter() {
+            control.check_cancelled()?;
+            source.check()?;
+        }
+        Ok(())
     }
     pub fn manifests(&self) -> &[TerrainDependencyManifest] {
         &self.manifests
@@ -475,14 +494,14 @@ fn reopen_elevation_sources_observed(
                         };
                         a.key == b.key
                             && a.parent == b.parent
-                            && a.location == b.location
+                            && same_member_location(&a.location, &b.location)
                             && a.tile == b.tile
                             && state
                     });
             if !same {
                 for (actual, expected) in acquired.members.iter().zip(&manifest.members) {
                     if actual.key == expected.key
-                        && actual.location == expected.location
+                        && same_member_location(&actual.location, &expected.location)
                         && let TerrainDependencyState::Present { revision, .. } = &expected.state
                         && !matches!(&actual.state, TerrainDependencyState::Present { revision: actual, .. } if actual == revision)
                     {
