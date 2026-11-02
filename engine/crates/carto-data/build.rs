@@ -37,7 +37,9 @@ fn main() {
         .expect("libtiff development metadata is required to bound projection grid caches");
     println!("cargo:rerun-if-changed=src/terrain/http_shim.c");
     println!("cargo:rerun-if-changed=src/terrain/projection_grid.c");
+    println!("cargo:rerun-if-changed=src/intake/offline.c");
     cc::Build::new()
+        .file("src/intake/offline.c")
         .file("src/terrain/http_shim.c")
         .file("src/terrain/projection_grid.c")
         .includes(gdal.include_paths)

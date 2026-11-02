@@ -13,6 +13,8 @@ geographiclib-rs = { version = "0.2", default-features = false }
 url = "2"
 libc = "0.2"
 quick-xml = "0.39"
+roxmltree = "0.20"
+zip = { version = "6", default-features = false, features = ["deflate"] }
 png = "0.18"
 tempfile = { workspace = true }
 duckdb = { version = "1", features = ["bundled", "json", "parquet"] }

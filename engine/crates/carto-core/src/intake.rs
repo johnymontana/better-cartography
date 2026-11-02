@@ -1,0 +1,244 @@
+//! Provenance of an admitted local original. Optional map layers and
+//! attribute-only document tables retain one common source snapshot.
+use crate::{Crs, LayerId, terrain::ManagedTerrainFile};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IntakeMember {
+    pub path: String,
+    pub sha256: String,
+    pub bytes: u64,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalIntake {
+    pub id: Uuid,
+    pub version: u32,
+    pub gdal_version: String,
+    pub name: String,
+    pub container: IntakeMember,
+    pub members: Vec<IntakeMember>,
+    pub snapshot_sha256: String,
+    pub selection_sha256: String,
+    pub outputs: Vec<LocalIntakeOutput>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalIntakeOutput {
+    pub member: String,
+    pub name: String,
+    pub driver: String,
+    pub storage: LocalIntakeStorage,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LocalIntakeStorage {
+    Table {
+        source_table: String,
+        table: String,
+        rows: u64,
+        fields: Vec<IntakeField>,
+        mapping: IntakeGeometryPolicy,
+        spatial: Option<IntakeSpatialColumn>,
+    },
+    Raster {
+        layer_id: LayerId,
+        file: ManagedTerrainFile,
+        source_bands: Vec<usize>,
+        numeric_band_display: bool,
+        size: [usize; 2],
+        transform: [f64; 6],
+        crs: IntakeResolvedCrs,
+    },
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IntakeField {
+    pub name: String,
+    pub source_type: String,
+    pub saved_type: String,
+    pub converted_to_text: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum IntakeGeometryPolicy {
+    Declared,
+    AttributeTable,
+    Xy { x: String, y: String },
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IntakeSpatialColumn {
+    pub layer_id: LayerId,
+    pub column: String,
+    pub crs: IntakeResolvedCrs,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IntakeResolvedCrs {
+    pub value: Crs,
+    pub assigned: bool,
+}
+
+pub fn table_name(intake: Uuid, index: usize) -> String {
+    format!("__carto_intake_{}_{}", intake.simple(), index)
+}
+
+fn text(s: &str, max: usize) -> bool {
+    !s.trim().is_empty() && s.len() <= max && !s.chars().any(char::is_control)
+}
+fn sha(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+fn member(m: &IntakeMember) -> bool {
+    text(&m.path, 1024)
+        && !m.path.contains(['\\', ':'])
+        && !m
+            .path
+            .split('/')
+            .any(|p| p.is_empty() || p == "." || p == ".." || p.len() > 255)
+        && !Path::new(&m.path).is_absolute()
+        && sha(&m.sha256)
+        && m.bytes <= 2_u64 << 30
+}
+fn crs_ok(crs: &IntakeResolvedCrs) -> bool {
+    match &crs.value {
+        Crs::Epsg { code } => *code > 0,
+        Crs::Proj { definition } => text(definition, 64 * 1024),
+    }
+}
+impl LocalIntakeStorage {
+    pub fn layer_id(&self) -> Option<LayerId> {
+        match self {
+            Self::Table { spatial, .. } => spatial.as_ref().map(|s| s.layer_id),
+            Self::Raster { layer_id, .. } => Some(*layer_id),
+        }
+    }
+}
+impl LocalIntake {
+    pub fn validate(&self) -> Result<(), String> {
+        let fail = || "Invalid local intake declaration".to_string();
+        if self.id.is_nil()
+            || self.version != 1
+            || !text(&self.name, 256)
+            || !text(&self.gdal_version, 64)
+            || !member(&self.container)
+            || self.members.is_empty()
+            || self.members.len() > 512
+            || self.outputs.is_empty()
+            || self.outputs.len() > 512
+            || !sha(&self.snapshot_sha256)
+            || !sha(&self.selection_sha256)
+        {
+            return Err(fail());
+        }
+        let names: BTreeSet<_> = self.members.iter().map(|m| &m.path).collect();
+        if self.members.iter().any(|m| !member(m))
+            || names.len() != self.members.len()
+            || self.members.iter().map(|m| m.bytes).sum::<u64>() > 4_u64 << 30
+        {
+            return Err(fail());
+        }
+        let mut layers = BTreeSet::new();
+        for (index, o) in self.outputs.iter().enumerate() {
+            if !names.contains(&o.member)
+                || !text(&o.name, 256)
+                || !text(&o.driver, 64)
+                || o.storage
+                    .layer_id()
+                    .is_some_and(|id| id.0.is_nil() || !layers.insert(id))
+            {
+                return Err(fail());
+            }
+            let ok = match &o.storage {
+                LocalIntakeStorage::Table {
+                    source_table,
+                    table,
+                    rows,
+                    fields,
+                    mapping,
+                    spatial,
+                } => {
+                    let unique: BTreeSet<_> =
+                        fields.iter().map(|f| f.name.to_lowercase()).collect();
+                    text(source_table, 1024)
+                        && table == &table_name(self.id, index)
+                        && *rows <= 10_000_000
+                        && fields.len() <= 2048
+                        && (!fields.is_empty() || spatial.is_some())
+                        && unique.len() == fields.len()
+                        && fields.iter().all(|f| {
+                            text(&f.name, 1024)
+                                && text(&f.source_type, 256)
+                                && text(&f.saved_type, 256)
+                        })
+                        && match mapping {
+                            IntakeGeometryPolicy::Xy { x, y } => {
+                                spatial.is_some() && text(x, 1024) && text(y, 1024) && x != y
+                            }
+                            IntakeGeometryPolicy::AttributeTable => spatial.is_none(),
+                            IntakeGeometryPolicy::Declared => true,
+                        }
+                        && spatial
+                            .as_ref()
+                            .is_none_or(|s| text(&s.column, 1024) && crs_ok(&s.crs))
+                }
+                LocalIntakeStorage::Raster {
+                    file,
+                    source_bands,
+                    size,
+                    transform,
+                    crs,
+                    ..
+                } => {
+                    let unique: BTreeSet<_> = source_bands.iter().collect();
+                    let det = transform[1] * transform[5] - transform[2] * transform[4];
+                    sha(&file.sha256)
+                        && file.path == format!("assets/rasters/{}.tif", file.sha256)
+                        && file.bytes > 0
+                        && !source_bands.is_empty()
+                        && source_bands.len() <= 2048
+                        && source_bands.iter().all(|b| (1..=2048).contains(b))
+                        && unique.len() == source_bands.len()
+                        && size.iter().all(|n| *n > 0)
+                        && transform.iter().all(|n| n.is_finite())
+                        && det.is_finite()
+                        && det != 0.
+                        && crs_ok(crs)
+                }
+            };
+            if !ok {
+                return Err(fail());
+            }
+        }
+        Ok(())
+    }
+}
+pub fn validate_index(records: &BTreeMap<Uuid, LocalIntake>) -> Result<(), String> {
+    if records.len() > 4096 {
+        return Err("Too many local intakes".into());
+    }
+    let mut layers = BTreeSet::new();
+    for (id, record) in records {
+        if id != &record.id
+            || record
+                .outputs
+                .iter()
+                .filter_map(|o| o.storage.layer_id())
+                .any(|l| !layers.insert(l))
+        {
+            return Err("Duplicate local intake identity".into());
+        }
+        record.validate()?;
+    }
+    Ok(())
+}

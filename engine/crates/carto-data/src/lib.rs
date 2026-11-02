@@ -22,6 +22,7 @@ pub use join::JoinSummary;
 pub use ogc_crs::{METRES_PER_DEGREE, OgcAxisOrder, OgcCrs, ogc_crs};
 // PNG/JPEG map images decoded through /vsimem (#348).
 mod import_diagnostics;
+pub mod intake;
 mod interrupt_guard;
 pub mod map_image;
 // PNG, JPEG and TIFF images placed on pages, through /vsimem (#874).

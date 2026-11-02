@@ -6,6 +6,7 @@
 //! writing the `.bcarto` package on disk.
 
 pub mod art;
+pub mod intake;
 pub mod assets;
 pub mod color;
 pub mod color_profile;
