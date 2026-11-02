@@ -534,7 +534,8 @@ pub fn prune_unreferenced_generations(
     retained: &std::collections::BTreeSet<String>,
 ) -> std::result::Result<(), crate::DataError> {
     for table in db.list_tables()? {
-        if is_generation_table(&table.name) && !retained.contains(&table.name.to_ascii_lowercase())
+        if (is_generation_table(&table.name) || carto_core::intake::is_intake_table(&table.name))
+            && !retained.contains(&table.name.to_ascii_lowercase())
         {
             db.execute_batch(&format!("DROP TABLE {}", quote_ident(&table.name)))?;
         }

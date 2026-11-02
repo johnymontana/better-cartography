@@ -248,6 +248,7 @@ impl Key {
             measurement_policy: _,
             // Recipes do not draw; the actual output layer/source is already compared.
             derived_results: _,
+            local_intakes: _,
         } = &self.project;
         self.data_version == other.data_version
             && self.terrain_compatibility == other.terrain_compatibility
@@ -286,6 +287,7 @@ fn same_project(a: &Project, b: &Project) -> bool {
         measurement_policy: _,
         // Recipes do not draw; the actual output layer/source is already compared.
         derived_results: _,
+        local_intakes: _,
     } = a;
     *schema_version == b.schema_version
         && *name == b.name

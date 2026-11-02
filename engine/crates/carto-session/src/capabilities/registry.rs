@@ -367,6 +367,9 @@ fn schema_file(file: &str) -> Option<Value> {
     let generated = match file {
         "project.schema.json" => schema::project(),
         "measurement.schema.json" => schema::measurement(),
+        "local-intake.schema.json" => {
+            return serde_json::from_str(&crate::local_intake::schema_file_contents()).ok();
+        }
         "derived-result.schema.json" => {
             return serde_json::from_str(&crate::derived_result::schema_file_contents()).ok();
         }

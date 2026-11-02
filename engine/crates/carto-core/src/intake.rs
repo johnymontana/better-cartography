@@ -20,6 +20,8 @@ pub struct IntakeMember {
 #[serde(deny_unknown_fields)]
 pub struct LocalIntake {
     pub id: Uuid,
+    pub generation: Uuid,
+    pub reviewed_revision: u64,
     pub version: u32,
     pub gdal_version: String,
     pub name: String,
@@ -91,6 +93,20 @@ pub fn table_name(intake: Uuid, index: usize) -> String {
     format!("__carto_intake_{}_{}", intake.simple(), index)
 }
 
+pub fn is_intake_table(name: &str) -> bool {
+    name.strip_prefix("__carto_intake_")
+        .and_then(|n| n.split_once('_'))
+        .is_some_and(|(id, index)| {
+            id.len() == 32
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+                && index
+                    .parse::<usize>()
+                    .is_ok_and(|n| n < 512 && n.to_string() == index)
+        })
+}
+
 fn text(s: &str, max: usize) -> bool {
     !s.trim().is_empty() && s.len() <= max && !s.chars().any(char::is_control)
 }
@@ -110,6 +126,16 @@ fn member(m: &IntakeMember) -> bool {
         && sha(&m.sha256)
         && m.bytes <= 2_u64 << 30
 }
+/// The versioned fingerprint covers the container and each admitted sidecar in
+/// canonical member order, including original file names and lengths.
+pub fn snapshot_sha256(
+    container: &IntakeMember,
+    members: &[IntakeMember],
+) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let bytes = serde_json::to_vec(&(1, container, members)).map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
 fn crs_ok(crs: &IntakeResolvedCrs) -> bool {
     match &crs.value {
         Crs::Epsg { code } => *code > 0,
@@ -128,6 +154,7 @@ impl LocalIntake {
     pub fn validate(&self) -> Result<(), String> {
         let fail = || "Invalid local intake declaration".to_string();
         if self.id.is_nil()
+            || self.generation.is_nil()
             || self.version != 1
             || !text(&self.name, 256)
             || !text(&self.gdal_version, 64)
@@ -143,7 +170,21 @@ impl LocalIntake {
         }
         let names: BTreeSet<_> = self.members.iter().map(|m| &m.path).collect();
         if self.members.iter().any(|m| !member(m))
+            || self
+                .members
+                .windows(2)
+                .any(|pair| pair[0].path >= pair[1].path)
             || names.len() != self.members.len()
+            || self
+                .members
+                .iter()
+                .map(|m| m.path.to_lowercase())
+                .collect::<BTreeSet<_>>()
+                .len()
+                != self.members.len()
+            || !self.container.path.to_ascii_lowercase().ends_with(".zip")
+                && !self.members.contains(&self.container)
+            || snapshot_sha256(&self.container, &self.members)? != self.snapshot_sha256
             || self.members.iter().map(|m| m.bytes).sum::<u64>() > 4_u64 << 30
         {
             return Err(fail());
@@ -171,7 +212,7 @@ impl LocalIntake {
                     let unique: BTreeSet<_> =
                         fields.iter().map(|f| f.name.to_lowercase()).collect();
                     text(source_table, 1024)
-                        && table == &table_name(self.id, index)
+                        && table == &table_name(self.generation, index)
                         && *rows <= 10_000_000
                         && fields.len() <= 2048
                         && (!fields.is_empty() || spatial.is_some())

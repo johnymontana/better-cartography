@@ -20,12 +20,23 @@ pub struct IntakeMatrix {
     pub gdal_version: String,
     pub limits: IntakeLimits,
     pub adapters: Vec<IntakeAdapter>,
+    /// Driver presence alone is not an implemented domain adapter.
+    pub specialized: Vec<SpecializedAdapter>,
 }
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct IntakeAdapter {
     pub format: IntakeFormat,
     pub driver: String,
     pub available: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SpecializedAdapter {
+    pub format: String,
+    pub driver: String,
+    pub driver_installed: bool,
+    pub qualified: bool,
+    pub requirement: String,
 }
 
 pub fn intake_matrix() -> IntakeMatrix {
@@ -58,6 +69,20 @@ pub fn intake_matrix() -> IntakeMatrix {
         gdal_version: gdal::version::version_info("RELEASE_NAME"),
         limits: IntakeLimits::default(),
         adapters,
+        specialized: [
+            ("GPX tracks, routes and waypoints", "GPX", "#435"),
+            ("KML/KMZ styling and resources", "LIBKML", "#436"),
+            ("Read-only FileGDB", "OpenFileGDB", "#437"),
+        ]
+        .into_iter()
+        .map(|(format, driver, owner)| SpecializedAdapter {
+            format: format.into(),
+            driver: driver.into(),
+            driver_installed: DriverManager::get_driver_by_name(driver).is_ok(),
+            qualified: false,
+            requirement: owner.into(),
+        })
+        .collect(),
     }
 }
 
@@ -217,10 +242,10 @@ impl FrozenIntake {
                     offset: band.offset(),
                 });
             }
-            let crs = match dataset.spatial_ref() {
-                Ok(srs) => Some(IntakeCrs::read(srs)?),
-                Err(_) => self.sidecar_crs(&preview.member)?,
-            };
+            let crs = self
+                .raster_crs(&dataset, &preview.member)?
+                .map(IntakeCrs::read)
+                .transpose()?;
             let transform = dataset.geo_transform().ok();
             if transform.is_none() {
                 preview.diagnostics.push("No georeferencing transform. Use Place Image in Layout for unregistered artwork.".into());
@@ -249,11 +274,33 @@ impl FrozenIntake {
                 let defn = layer.defn();
                 let mut fields = vec![];
                 let mut warnings = vec![];
-                for f in defn.fields() {
+                let encoding = layer
+                    .metadata_item("SOURCE_ENCODING", "SHAPEFILE")
+                    .filter(|e| !e.is_empty());
+                if preview.format == IntakeFormat::Shapefile && encoding.is_none() {
+                    warnings.push("DBF character encoding is undeclared. Non-ASCII text needs an explicit .cpg sidecar.".into());
+                }
+                if preview.format == IntakeFormat::GeoParquet {
+                    warnings.push("The Parquet driver exposes nested struct members as separate fields. Only selected fields are stored; nested structure is not reconstructed.".into());
+                }
+                for (index, f) in defn.fields().enumerate() {
                     if fields.len() >= 2048 {
                         return Err(problem("Sublayer has more than 2048 fields"));
                     }
-                    let data_type = field_type_to_name(f.field_type());
+                    let subtype = field_subtype(defn, index)?;
+                    let mut data_type = field_type_to_name(f.field_type());
+                    if let Some(subtype) = subtype {
+                        data_type = format!("{data_type} ({subtype})");
+                        warnings.push(format!("{} uses {subtype}. Choose Convert to text to store the driver's string representation, or omit this field.", f.name()));
+                    }
+                    if f.name().eq_ignore_ascii_case("rowid")
+                        || crate::check_user_identifier(&f.name()).is_err()
+                    {
+                        warnings.push(format!(
+                            "{} uses a reserved document identifier. Omit this field.",
+                            f.name()
+                        ));
+                    }
                     if !super::table::supported_type(f.field_type()) {
                         warnings.push(format!("{} is {data_type}. Omit this field or select an explicit supported conversion.",f.name()));
                     }
@@ -301,7 +348,7 @@ impl FrozenIntake {
                     feature_count: layer.try_feature_count(),
                     fields,
                     geometries,
-                    encoding: layer.metadata_item("SOURCE_ENCODING", "SHAPEFILE"),
+                    encoding,
                     warnings,
                 });
             }
@@ -309,7 +356,36 @@ impl FrozenIntake {
         Ok(())
     }
 
-    pub(super) fn sidecar_crs(&self, name: &str) -> Result<Option<IntakeCrs>, DataError> {
+    pub(super) fn raster_crs(
+        &self,
+        dataset: &Dataset,
+        member: &str,
+    ) -> Result<Option<SpatialRef>, DataError> {
+        let embedded = dataset.spatial_ref().ok();
+        let sidecar = self
+            .sidecar_crs(member)?
+            .map(|s| SpatialRef::from_wkt(&s.wkt))
+            .transpose()?;
+        if let (Some(a), Some(b)) = (&embedded, &sidecar) {
+            // Compare CRS definitions with the same data-axis convention.
+            let mut a = a.clone();
+            let mut b = b.clone();
+            a.set_axis_mapping_strategy(
+                gdal::spatial_ref::AxisMappingStrategy::TraditionalGisOrder,
+            );
+            b.set_axis_mapping_strategy(
+                gdal::spatial_ref::AxisMappingStrategy::TraditionalGisOrder,
+            );
+            if a != b {
+                return Err(problem(
+                    "Projection sidecar and raster declare different coordinate reference systems",
+                ));
+            }
+        }
+        Ok(embedded.or(sidecar))
+    }
+
+    fn sidecar_crs(&self, name: &str) -> Result<Option<IntakeCrs>, DataError> {
         let wanted = Path::new(name).with_extension("prj");
         let Some(m) = self.members.iter().find(|m| {
             wanted
@@ -331,6 +407,24 @@ impl FrozenIntake {
     }
 }
 
+pub(super) fn field_subtype(
+    defn: &gdal::vector::Defn,
+    index: usize,
+) -> Result<Option<String>, DataError> {
+    let field = unsafe {
+        gdal_sys::OGR_FD_GetFieldDefn(defn.c_defn(), i32::try_from(index).map_err(problem)?)
+    };
+    if field.is_null() {
+        return Err(problem("Missing declared source field"));
+    }
+    let subtype = unsafe { gdal_sys::OGR_Fld_GetSubType(field) };
+    if subtype == gdal_sys::OGRFieldSubType::OFSTNone {
+        return Ok(None);
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr(gdal_sys::OGR_GetFieldSubTypeName(subtype)) };
+    Ok(Some(name.to_str().map_err(problem)?.into()))
+}
+
 pub(super) fn fid_column(layer: &gdal::vector::Layer<'_>) -> Result<Option<String>, DataError> {
     let ptr = unsafe { gdal_sys::OGR_L_GetFIDColumn(layer.c_layer()) };
     if ptr.is_null() {
@@ -343,6 +437,9 @@ pub(super) fn fid_column(layer: &gdal::vector::Layer<'_>) -> Result<Option<Strin
 }
 
 pub(super) fn open_dataset(path: &Path, format: IntakeFormat) -> Result<Dataset, DataError> {
+    if format == IntakeFormat::GeoParquet {
+        super::parquet::qualify(path)?;
+    }
     let raster = format.is_raster();
     let flags = if raster {
         GdalOpenFlags::GDAL_OF_RASTER
@@ -353,6 +450,8 @@ pub(super) fn open_dataset(path: &Path, format: IntakeFormat) -> Result<Dataset,
         IntakeFormat::Csv => &["SEPARATOR=COMMA", "AUTODETECT_TYPE=NO"],
         IntakeFormat::Tsv => &["SEPARATOR=TAB", "AUTODETECT_TYPE=NO"],
         IntakeFormat::GeoPackage => &["LIST_ALL_TABLES=NO", "IMMUTABLE=YES"],
+        IntakeFormat::GeoJson => &["FLATTEN_NESTED_ATTRIBUTES=NO", "ARRAY_AS_STRING=YES"],
+        IntakeFormat::GeoParquet => &["LISTS_AS_STRING_JSON=YES"],
         _ => &[],
     };
     let dataset = Dataset::open_ex(

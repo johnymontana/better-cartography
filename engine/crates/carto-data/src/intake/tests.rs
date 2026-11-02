@@ -295,6 +295,26 @@ fn raster_band_order_affine_nodata_and_cancellation_round_trip() {
     };
     assert_eq!((read(1), read(2)), (14, 7));
     assert_eq!(image.rasterband(1).unwrap().no_data_value(), Some(-9999.));
+    assert!(
+        frozen
+            .prepare_raster_bounded(&selection, stage.path(), 883, &mut |_| true)
+            .is_err()
+    );
+    fs::write(
+        tif.with_extension("prj"),
+        SpatialRef::from_epsg(4326).unwrap().to_wkt().unwrap(),
+    )
+    .unwrap();
+    let inconsistent =
+        FrozenIntake::open(&tif, stage.path(), Default::default(), &mut || true).unwrap();
+    let conflict = inconsistent.inspect(&mut || true).unwrap();
+    assert!(conflict.datasets[0].raster.is_none());
+    assert!(conflict.datasets[0].diagnostics[0].contains("different coordinate reference systems"));
+    assert!(
+        inconsistent
+            .prepare_raster(&selection, stage.path(), &mut |_| true)
+            .is_err()
+    );
 }
 
 #[test]
@@ -458,4 +478,156 @@ fn duckdb_keeps_declared_zm_source_fid_and_nullable_attributes() {
         })
         .unwrap();
     assert!(nil);
+}
+
+#[test]
+fn available_vector_adapters_preserve_text_ids_and_coordinates_in_the_document_database() {
+    use gdal::{
+        DriverManager,
+        spatial_ref::SpatialRef,
+        vector::{
+            Feature, FieldDefn, Geometry, LayerAccess, LayerOptions, OGRFieldType,
+            OGRwkbGeometryType,
+        },
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::Database::open_in_memory().unwrap();
+    let srs = SpatialRef::from_epsg(4326).unwrap();
+    for (n, (driver, ext)) in [
+        ("ESRI Shapefile", "shp"),
+        ("GeoJSON", "geojson"),
+        ("Parquet", "parquet"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Ok(drv) = DriverManager::get_driver_by_name(driver) else {
+            assert!(
+                intake_matrix()
+                    .adapters
+                    .iter()
+                    .any(|a| a.driver == driver && !a.available)
+            );
+            continue;
+        };
+        let file = dir.path().join(format!("sites_{n}.{ext}"));
+        {
+            let mut d = drv.create_vector_only(&file).unwrap();
+            let l = d
+                .create_layer(LayerOptions {
+                    name: &format!("sites_{n}"),
+                    ty: OGRwkbGeometryType::wkbPoint,
+                    srs: Some(&srs),
+                    options: None,
+                })
+                .unwrap();
+            FieldDefn::new("code", OGRFieldType::OFTString)
+                .unwrap()
+                .add_to_layer(&l)
+                .unwrap();
+            let mut f = Feature::new(l.defn()).unwrap();
+            f.set_field_string(0, "0012").unwrap();
+            f.set_geometry(Geometry::from_wkt("POINT(-114 46)").unwrap())
+                .unwrap();
+            f.create(&l).unwrap();
+        }
+        let frozen =
+            FrozenIntake::open(&file, dir.path(), Default::default(), &mut || true).unwrap();
+        let report = frozen.inspect(&mut || true).unwrap();
+        let data = &report.datasets[0];
+        assert!(
+            data.diagnostics.is_empty(),
+            "{driver} {:?}",
+            data.diagnostics
+        );
+        let selected = TableSelection {
+            member: data.member.clone(),
+            layer: data.tables[0].name.clone(),
+            fields: Some(vec![SelectedField {
+                name: "code".into(),
+                policy: FieldPolicy::Preserve,
+            }]),
+            missing_crs: None,
+            geometry: GeometrySelection::Declared,
+        };
+        let table = format!("result_{n}");
+        frozen
+            .prepare_table(&selected, dir.path(), &mut |_| true)
+            .unwrap()
+            .copy_into(&db, &table)
+            .unwrap();
+        let (code, x, y): (String, f64, f64) = db
+            .run(|c| {
+                c.query_row(
+                    &format!("SELECT code,ST_X(geom),ST_Y(geom) FROM {table}"),
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+            })
+            .unwrap();
+        assert_eq!((code.as_str(), x, y), ("0012", -114., 46.), "{driver}");
+    }
+}
+
+#[test]
+fn schema_preview_requires_consent_to_store_nested_json_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("nested.geojson");
+    fs::write(&file,r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[-114,46]},"properties":{"evidence":{"original_id":"0012","rank":4}}}]}"#).unwrap();
+    let source = FrozenIntake::open(&file, dir.path(), Default::default(), &mut || true).unwrap();
+    let inspection = source.inspect(&mut || true).unwrap();
+    let table = &inspection.datasets[0].tables[0];
+    assert!(
+        table
+            .warnings
+            .iter()
+            .any(|message| message.contains("evidence") && message.contains("JSON"))
+    );
+    let mut params = TableSelection {
+        member: "nested.geojson".into(),
+        layer: table.name.clone(),
+        fields: None,
+        missing_crs: None,
+        geometry: Default::default(),
+    };
+    assert!(
+        source
+            .prepare_table(&params, dir.path(), &mut |_| true)
+            .is_err()
+    );
+    params.fields = Some(vec![SelectedField {
+        name: "evidence".into(),
+        policy: FieldPolicy::Text,
+    }]);
+    let staged = source
+        .prepare_table(&params, dir.path(), &mut |_| true)
+        .unwrap();
+    let db = crate::Database::open_in_memory().unwrap();
+    staged.copy_into(&db, "lookouts").unwrap();
+    let text: String = db
+        .conn()
+        .query_row("SELECT evidence FROM lookouts", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+        serde_json::json!({"original_id":"0012","rank":4})
+    );
+}
+
+#[test]
+fn parquet_decimal_is_refused_before_gdal_can_round_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("precise.parquet");
+    let c =
+        duckdb::Connection::open_in_memory_with_flags(crate::runtime::offline_config().unwrap())
+            .unwrap();
+    c.execute_batch(&format!("LOAD parquet; COPY (SELECT 123456789012345678.123456789012::DECIMAL(32,12) AS exact_height) TO {} (FORMAT PARQUET)",crate::quote_literal(file.to_str().unwrap()))).unwrap();
+    let frozen = FrozenIntake::open(&file, dir.path(), Default::default(), &mut || true).unwrap();
+    let report = frozen.inspect(&mut || true).unwrap();
+    assert!(report.datasets[0].tables.is_empty());
+    let detail = report.datasets[0].diagnostics.join(" ");
+    assert!(
+        detail.contains("exact_height") && detail.contains("precision"),
+        "{detail}"
+    );
 }

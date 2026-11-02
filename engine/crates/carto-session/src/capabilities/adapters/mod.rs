@@ -115,6 +115,7 @@ mod page_furniture_tests;
 mod page_preflight;
 // Graticules and projected grids of a map frame (#872).
 mod derived_result;
+mod local_intake;
 mod measurement;
 mod page_frame_grid;
 #[cfg(test)]
@@ -201,4 +202,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page_legend::HANDLERS,
     measurement::HANDLERS,
     derived_result::HANDLERS,
+    local_intake::HANDLERS,
 ];

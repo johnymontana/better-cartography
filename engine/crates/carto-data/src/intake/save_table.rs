@@ -10,7 +10,28 @@ impl StagedIntakeTable {
         candidate: &Database,
         table: &str,
     ) -> Result<Vec<ColumnInfo>, DataError> {
-        if !table.starts_with("__carto_intake_") {
+        self.write_selected(candidate, table)
+    }
+    pub fn copy_into_cancellable(
+        &self,
+        candidate: &Database,
+        table: &str,
+        control: &carto_terrain::TerrainReadControl,
+    ) -> Result<Vec<ColumnInfo>, DataError> {
+        let _guard = crate::interrupt_guard::InterruptGuard::new(
+            candidate.conn(),
+            std::sync::Arc::clone(control.cancellation_token()),
+            "intake-table-copy",
+        )
+        .map_err(problem)?;
+        self.write_selected(candidate, table)
+    }
+    fn write_selected(
+        &self,
+        candidate: &Database,
+        table: &str,
+    ) -> Result<Vec<ColumnInfo>, DataError> {
+        if !carto_core::intake::is_intake_table(table) {
             check_user_identifier(table)?;
         }
         let path = self.path();

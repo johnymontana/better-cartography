@@ -96,6 +96,7 @@ mod page_furniture;
 mod page_preflight;
 // Graticules and projected grids of a map frame (#872).
 mod derived_result;
+mod local_intake;
 mod measurement;
 mod page_frame_grid;
 mod page_legend;
@@ -624,6 +625,7 @@ pub fn manifest() -> &'static [Capability] {
             page_legend::ROWS,
             measurement::ROWS,
             derived_result::ROWS,
+            local_intake::ROWS,
             page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
             art_svg::ROWS,
@@ -1035,9 +1037,13 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 17] {
+pub fn files() -> [(&'static str, String); 18] {
     [
         ("capabilities.json", to_file_contents()),
+        (
+            "local-intake.schema.json",
+            crate::local_intake::schema_file_contents(),
+        ),
         (
             "derived-result.schema.json",
             crate::derived_result::schema_file_contents(),

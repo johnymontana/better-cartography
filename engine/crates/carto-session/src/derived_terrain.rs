@@ -894,7 +894,9 @@ pub(crate) fn referenced_generation_tables(project: &Project) -> BTreeSet<String
                 LayerKind::Vector {
                     source: VectorSource::Table { table, .. },
                     ..
-                } if derived_vector::is_generation_table(table) => {
+                } if derived_vector::is_generation_table(table)
+                    || carto_core::intake::is_intake_table(table) =>
+                {
                     tables.insert(table.to_ascii_lowercase());
                 }
                 LayerKind::Group { children } => visit(children, tables),
@@ -915,6 +917,11 @@ pub(crate) fn referenced_generation_tables(project: &Project) -> BTreeSet<String
             if let DerivedLineage::FeatureEdges { edges_table, .. } = &output.lineage {
                 tables.insert(edges_table.clone());
             }
+        }
+    }
+    for output in project.local_intakes.values().flat_map(|r| &r.outputs) {
+        if let carto_core::intake::LocalIntakeStorage::Table { table, .. } = &output.storage {
+            tables.insert(table.clone());
         }
     }
     tables

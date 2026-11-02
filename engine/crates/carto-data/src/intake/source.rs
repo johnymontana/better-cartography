@@ -37,6 +37,24 @@ pub struct FrozenIntake {
     pub(super) datasets: Vec<String>,
 }
 
+/// Leave filesystem headroom for SQLite journals, allocation granularity and
+/// a useful error even when another writer consumes space during an import.
+pub(super) fn check_space(directory: &Path, bytes: u64) -> Result<(), DataError> {
+    let path = std::ffi::CString::new(directory.as_os_str().as_encoded_bytes()).map_err(problem)?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return Err(problem(std::io::Error::last_os_error()));
+    }
+    let stat = unsafe { stat.assume_init() };
+    let free = u128::from(stat.f_bavail) * u128::from(stat.f_frsize);
+    if free < u128::from(bytes) + 64 * 1024 * 1024 {
+        return Err(problem(format!(
+            "Insufficient working space for {bytes} bytes. Choose a larger working folder."
+        )));
+    }
+    Ok(())
+}
+
 fn regular(path: &Path) -> Result<fs::Metadata, DataError> {
     let meta = fs::symlink_metadata(path).map_err(problem)?;
     if !meta.file_type().is_file() {
@@ -214,6 +232,7 @@ impl FrozenIntake {
             if before.len() > limits.member_bytes {
                 return Err(problem("ZIP exceeds the qualified compressed-byte budget"));
             }
+            check_space(scratch, before.len())?;
             let mut archive = tempfile::tempfile_in(scratch).map_err(problem)?;
             let sha256 = copy_checked(&mut input, &mut archive, before.len(), keep_going)?;
             frozen.container = Some(FrozenMember {
@@ -298,8 +317,7 @@ impl FrozenIntake {
         &self.members
     }
     pub fn snapshot_sha256(&self) -> Result<String, DataError> {
-        let bytes = serde_json::to_vec(&(1, self.container(), &self.members)).map_err(problem)?;
-        Ok(format!("{:x}", Sha256::digest(bytes)))
+        carto_core::intake::snapshot_sha256(self.container(), &self.members).map_err(problem)
     }
 
     pub fn dataset_path(&self, name: &str) -> Result<PathBuf, DataError> {
@@ -330,6 +348,7 @@ impl FrozenIntake {
                 "Dataset exceeds the declared intake member or byte budget",
             ));
         }
+        check_space(self.directory.path(), size)?;
         let dest = self.directory.path().join(&name);
         fs::create_dir_all(
             dest.parent()

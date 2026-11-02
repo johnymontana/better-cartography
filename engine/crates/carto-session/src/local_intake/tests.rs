@@ -1,0 +1,201 @@
+use super::*;
+use std::fs;
+fn prepare(s: &Session, dir: &Path, id: Uuid) -> PreparedIntake {
+    let ctl = TerrainReadControl::new(32 << 20).unwrap();
+    // GPKG is already covered by raster and OGR controls; this portable
+    // collection exercises multi-output and independently typed X/Y choices.
+    let path = dir.join("records.csv");
+    fs::write(&path, "id,x,y\n0012,-114,46\n0020,-115,47\n").unwrap();
+    let inspected = s
+        .capture_local_intake(&path, dir, id, ctl)
+        .unwrap()
+        .inspect()
+        .unwrap();
+    let snapshot = inspected.inspection.snapshot_sha256.clone();
+    let base = TableSelection {
+        member: "records.csv".into(),
+        layer: "records".into(),
+        fields: None,
+        missing_crs: None,
+        geometry: GeometrySelection::AttributeTable,
+    };
+    let controls = TableSelection {
+        missing_crs: Some("EPSG:4326".into()),
+        geometry: GeometrySelection::Xy {
+            x: "x".into(),
+            y: "y".into(),
+        },
+        ..base.clone()
+    };
+    let choices = LocalSelection {
+        name: "Original lookout records".into(),
+        expected_snapshot_sha256: snapshot,
+        outputs: vec![
+            IntakeChoice::Table {
+                name: "Lookout locations".into(),
+                selection: controls,
+            },
+            IntakeChoice::Table {
+                name: "Source attributes".into(),
+                selection: base,
+            },
+        ],
+    };
+    inspected.prepare(choices).unwrap()
+}
+
+#[test]
+fn local_intake_publishes_original_spatial_and_attribute_tables_together_and_reopens() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new("Local map");
+    let id = Uuid::new_v4();
+    let initial_view = s.view_extent();
+    let captured = prepare(&s, dir.path(), id);
+    let token = captured.review.digest.clone();
+    assert!(s.database().is_none());
+    assert_eq!(s.project().layers.len(), 0);
+    let before = s.revision();
+    s.commit_local_intake(captured, &token).unwrap();
+    assert_eq!(s.revision(), before + 1);
+    assert_eq!(s.project().layers.len(), 1);
+    let record = s.project().local_intakes[&id].clone();
+    assert_eq!(record.outputs.len(), 2);
+    let LocalIntakeStorage::Table { table, spatial, .. } = &record.outputs[1].storage else {
+        panic!()
+    };
+    assert!(spatial.is_none());
+    assert_ne!(s.view_extent(), initial_view);
+    let mut project: serde_json::Value = serde_json::from_str(&s.project_json().unwrap()).unwrap();
+    let source = &mut project["local_intakes"][id.to_string()];
+    source["members"][0]["bytes"] = serde_json::json!(777);
+    assert!(serde_json::from_value::<Project>(project).is_err());
+    let mut project: serde_json::Value = serde_json::from_str(&s.project_json().unwrap()).unwrap();
+    project["derived_results"] = serde_json::json!({});
+    assert!(serde_json::from_value::<Project>(project).is_err());
+    let t = table.clone();
+    assert_eq!(s.database().unwrap().row_count(&t).unwrap(), 2);
+    let p = dir.path().join("records.bcarto");
+    s.save_package(&p).unwrap();
+    let reopened = Session::open_package(&p).unwrap();
+    assert_eq!(reopened.project().local_intakes[&id], record);
+    assert_eq!(reopened.database().unwrap().row_count(&t).unwrap(), 2);
+    assert_eq!(reopened.project().schema_version, 19);
+    s.undo().unwrap();
+    assert_eq!(s.view_extent(), initial_view);
+    assert!(s.project().layers.is_empty());
+    assert!(s.project().local_intakes.is_empty());
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&s.project_json().unwrap()).unwrap()["schema_version"],
+        6
+    );
+    let undone = dir.path().join("undone.bcarto");
+    s.save_package(&undone).unwrap();
+    assert!(
+        Session::open_package(&undone)
+            .unwrap()
+            .database()
+            .unwrap()
+            .row_count(&t)
+            .is_err()
+    );
+    s.redo().unwrap();
+    assert_eq!(s.project().local_intakes[&id].outputs.len(), 2);
+}
+#[test]
+fn local_intake_stale_locked_and_stopped_preparations_leave_no_database_or_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new("Local map");
+    let before = s.revision();
+    let locked = prepare(&s, dir.path(), Uuid::new_v4());
+    let token = locked.review.digest.clone();
+    s.set_terrain_edit_permission(false);
+    assert!(s.commit_local_intake(locked, &token).is_err());
+    assert_eq!(s.revision(), before);
+    assert!(s.database().is_none());
+    let readonly = prepare(&s, dir.path(), Uuid::new_v4());
+    let token = readonly.review.digest.clone();
+    assert!(s.commit_local_intake(readonly, &token).is_err());
+    assert_eq!(s.revision(), before);
+    s.set_terrain_edit_permission(true);
+    let stopped = prepare(&s, dir.path(), Uuid::new_v4());
+    let token = stopped.review.digest.clone();
+    stopped.basis.lease.cancel();
+    assert!(s.commit_local_intake(stopped, &token).is_err());
+    assert!(s.database().is_none());
+    assert!(!s.can_undo());
+    let stale = prepare(&s, dir.path(), Uuid::new_v4());
+    let token = stale.review.digest.clone();
+    s.add_page(serde_json::from_value(serde_json::json!({"size_pt":[100,100]})).unwrap())
+        .unwrap();
+    let revision = s.revision();
+    assert!(s.commit_local_intake(stale, &token).is_err());
+    assert_eq!(s.revision(), revision);
+    assert!(s.database().is_none());
+    assert!(s.project().layers.is_empty());
+    assert!(s.project().local_intakes.is_empty());
+}
+
+#[test]
+fn controlled_local_intake_inspects_and_publishes_reviewed_originals() {
+    use crate::{InvokeRequest, Outcome};
+    use serde_json::{Value, json};
+    fn invoke(s: &mut Session, op: &str, args: Value) -> Value {
+        let r = InvokeRequest::new(op, args);
+        let mut outcome = s.invoke(r.clone());
+        if let Outcome::NeedsApproval { approval_id, .. } = outcome {
+            s.grant_approval(&approval_id).unwrap();
+            outcome = s.invoke(InvokeRequest {
+                approval_id: Some(approval_id),
+                ..r
+            });
+        }
+        match outcome {
+            Outcome::Success { result, .. } => result,
+            other => panic!("{op}: {other:?}"),
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("original.csv");
+    fs::write(&file, "code,name\n0012,A\n0045,B\n").unwrap();
+    let mut s = Session::new("Original");
+    assert_eq!(
+        invoke(&mut s, "data.intake.get_matrix", json!({}))["version"],
+        1
+    );
+    let inspection = invoke(
+        &mut s,
+        "data.intake.describe",
+        json!({"path":file,"scratch_directory":temp.path()}),
+    );
+    let id = Uuid::new_v4();
+    let args = json!({"path":file,"scratch_directory":temp.path(),"operation_id":id,"selection":{"name":"North sites","expected_snapshot_sha256":inspection["snapshot_sha256"],"outputs":[{"kind":"table","name":"Original attributes","selection":{"member":"original.csv","layer":"original","geometry":{"type":"attribute_table"}}}]}});
+    let preview = invoke(&mut s, "data.intake.preview", args.clone());
+    assert!(s.database().is_none());
+    assert!(s.project.local_intakes.is_empty());
+    let mut accepted = args.clone();
+    accepted["preview_digest"] = preview["digest"].clone();
+    assert_eq!(
+        invoke(&mut s, "data.intake.import", accepted.clone()),
+        id.to_string()
+    );
+    let revision = s.revision();
+    fs::remove_file(file).unwrap();
+    // The persisted successful receipt can be retried without rereading the original.
+    let mut outcome = s.invoke(InvokeRequest::new("data.intake.import", accepted.clone()));
+    if let Outcome::NeedsApproval { approval_id, .. } = outcome {
+        s.grant_approval(&approval_id).unwrap();
+        outcome = s.invoke(InvokeRequest {
+            approval_id: Some(approval_id),
+            ..InvokeRequest::new("data.intake.import", accepted)
+        });
+    }
+    assert!(
+        matches!(outcome, Outcome::Success { .. } | Outcome::Unchanged { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(s.revision(), revision);
+    assert_eq!(
+        invoke(&mut s, "data.intake.list", json!({}))[0]["outputs"][0]["storage"]["rows"],
+        2
+    );
+}

@@ -6,7 +6,6 @@
 //! writing the `.bcarto` package on disk.
 
 pub mod art;
-pub mod intake;
 pub mod assets;
 pub mod color;
 pub mod color_profile;
@@ -17,6 +16,7 @@ pub mod display_list;
 pub mod eval;
 pub mod feature_override;
 pub mod geo;
+pub mod intake;
 pub mod layer_source;
 pub mod library;
 pub mod measurement;

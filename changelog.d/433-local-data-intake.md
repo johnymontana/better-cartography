@@ -1,0 +1,1 @@
+File → Import Data previews local vector layers, attribute tables and raster bands with their fields, CRS, units and source sidecars. Prepare a selection in a chosen working folder, then add its outputs in one undoable change. The saved source record identifies the exact bytes and field conversions.

@@ -219,6 +219,16 @@ impl TerrainAssetStore {
     pub fn new() -> Self {
         Self::default()
     }
+    pub(crate) fn new_in(scratch: &Path) -> Result<Self, SessionError> {
+        let directory = tempfile::Builder::new()
+            .prefix("carto-local-raster-")
+            .tempdir_in(scratch)
+            .map_err(|e| io(scratch, e))?;
+        Ok(Self(Arc::new(Mutex::new(Store {
+            directory: Some(Arc::new(directory)),
+            ..Default::default()
+        }))))
+    }
     /// Build an independent inventory before the Command's final admission.
     /// The live pool must not retain an unpublished import's private files.
     /// Successful publication moves this prepared owner into the Session;
@@ -352,6 +362,25 @@ impl TerrainAssetStore {
         expected: Option<&ManagedTerrainFile>,
         control: &TerrainReadControl,
     ) -> Result<ManagedAssetLease, SessionError> {
+        self.import_with_class(path, expected, control, false)
+    }
+    pub(crate) fn import_intake_raster(
+        &self,
+        path: &Path,
+        control: &TerrainReadControl,
+    ) -> Result<ManagedTerrainFile, SessionError> {
+        Ok(self
+            .import_with_class(path, None, control, true)?
+            .descriptor()
+            .clone())
+    }
+    fn import_with_class(
+        &self,
+        path: &Path,
+        expected: Option<&ManagedTerrainFile>,
+        control: &TerrainReadControl,
+        imagery: bool,
+    ) -> Result<ManagedAssetLease, SessionError> {
         if let Some(expected) = expected {
             expected
                 .validate_package_file()
@@ -368,7 +397,11 @@ impl TerrainAssetStore {
             return Err(fail("managed terrain files must not be empty"));
         }
         let descriptor = expected.cloned().unwrap_or_else(|| ManagedTerrainFile {
-            path: format!("assets/terrain/{hash}.bin"),
+            path: if imagery {
+                format!("assets/rasters/{hash}.tif")
+            } else {
+                format!("assets/terrain/{hash}.bin")
+            },
             sha256: hash,
             bytes,
         });

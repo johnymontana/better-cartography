@@ -11,6 +11,7 @@ license.workspace = true
 # at these versions; no features are asked for here.
 i_overlay = "4.5"
 kurbo = "0.13"
+sha2 = "0.10"
 schemars = { workspace = true }
 serde = { workspace = true }
 # `unbounded_depth`: `Project::from_json` reads nested artwork groups (#855)

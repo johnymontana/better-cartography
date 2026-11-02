@@ -3,7 +3,7 @@ use super::{
     FrozenIntake, IntakeCrs, IntakeFormat, IntakeLimits, offline::Offline, open_dataset, problem,
 };
 use crate::DataError;
-use gdal::{Dataset, spatial_ref::SpatialRef};
+use gdal::Dataset;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -94,6 +94,20 @@ impl FrozenIntake {
         scratch: &Path,
         progress: &mut dyn FnMut(f64) -> bool,
     ) -> Result<StagedIntakeRaster, DataError> {
+        self.prepare_raster_bounded(
+            selection,
+            scratch,
+            IntakeLimits::default().total_bytes,
+            progress,
+        )
+    }
+    pub fn prepare_raster_bounded(
+        &self,
+        selection: &RasterSelection,
+        scratch: &Path,
+        remaining: u64,
+        progress: &mut dyn FnMut(f64) -> bool,
+    ) -> Result<StagedIntakeRaster, DataError> {
         let _offline = Offline::enter()?;
         let path = self.dataset_path(&selection.member)?;
         let format = IntakeFormat::of(&path)
@@ -108,14 +122,15 @@ impl FrozenIntake {
         {
             return Err(problem("Raster geotransform is non-finite or singular"));
         }
-        let fallback = self.sidecar_crs(&selection.member)?;
-        let srs = match (source.spatial_ref().ok(), fallback, &selection.missing_crs) {
-            (Some(s), _, None) => s,
-            (None, Some(s), None) => SpatialRef::from_wkt(&s.wkt)?,
-            (None, None, Some(s)) => crate::vector::spatial_ref_without_io(s)
+        let srs = match (
+            self.raster_crs(&source, &selection.member)?,
+            &selection.missing_crs,
+        ) {
+            (Some(s), None) => s,
+            (None, Some(s)) => crate::vector::spatial_ref_without_io(s)
                 .filter(|s| s.is_projected() || s.is_geographic())
                 .ok_or_else(|| problem("Choose a self-contained geographic or projected CRS"))?,
-            (None, None, None) => {
+            (None, None) => {
                 return Err(problem("Choose a source CRS for this georeferenced raster"));
             }
             _ => {
@@ -147,8 +162,10 @@ impl FrozenIntake {
             .checked_mul(height as u64)
             .and_then(|n| n.checked_mul(bands.len() as u64))
             .and_then(|n| n.checked_mul(u64::from(data_type.bits().div_ceil(8))))
-            .filter(|n| *n > 0 && *n <= IntakeLimits::default().total_bytes)
+            .filter(|n| *n > 0 && *n <= remaining.min(IntakeLimits::default().total_bytes))
             .ok_or_else(|| problem("Selected bands exceed the uncompressed raster byte budget"))?;
+        // Translation and the content-addressed copy temporarily coexist.
+        super::source::check_space(scratch, bytes.saturating_mul(2))?;
         let mut args = vec![
             "-of".into(),
             "GTiff".into(),

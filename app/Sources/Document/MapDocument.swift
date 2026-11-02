@@ -409,12 +409,11 @@ class MapDocument: DraftAwareDocument {
 
     @IBAction func importData(_ sender: Any?) {
         let panel = NSOpenPanel()
-        panel.title = "Import Data"
-        panel.message = "Choose vector data (GeoJSON, GeoPackage, Shapefile, GeoParquet, FlatGeobuf, KML, GPX…) "
-            + "or a raster (GeoTIFF, JPEG 2000, ERDAS .img, VRT, NetCDF, ASCII grid, PNG or JPEG with a world file)"
+        panel.title = "Import Other Data Formats"
+        panel.message = "Choose an additional vector or raster format supported by the installed reader."
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = Self.importableTypes
+        panel.allowedContentTypes = Self.importableTypes.filter { !Self.qualifiedIntakeExtensions.contains($0.preferredFilenameExtension?.lowercased() ?? "") }
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
             importFile(at: url)
@@ -456,6 +455,7 @@ class MapDocument: DraftAwareDocument {
 
     /// Add a layer for the file: the engine tells a raster (read in place,
     /// by its path) from vector data (copied into the project database).
+    private static let qualifiedIntakeExtensions: Set<String> = ["zip","csv","tsv","geojson","json","shp","gpkg","parquet","geoparquet","tif","tiff","png","jpg","jpeg"]
     func importFile(at url: URL) {
         do {
             let admission = try beginNativeEngineEdit()

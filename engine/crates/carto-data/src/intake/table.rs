@@ -131,13 +131,22 @@ fn columns(
                 )));
             }
             crate::check_user_identifier(&field.name)?;
+            if field.name.eq_ignore_ascii_case("rowid") {
+                return Err(problem(
+                    "Source rowid shadows the document feature identity. Omit this attribute.",
+                ));
+            }
             let index = source.iter().position(|f| f.name() == field.name);
             let ty = match index {
                 Some(i) => source[i].field_type(),
                 None if fid == Some(&field.name) => OGRFieldType::OFTInteger64,
                 None => return Err(problem(format!("Unknown selected field {}", field.name))),
             };
-            if field.policy == FieldPolicy::Preserve && !supported_type(ty) {
+            let subtype = index
+                .map(|i| super::inspect::field_subtype(defn, i))
+                .transpose()?
+                .flatten();
+            if field.policy == FieldPolicy::Preserve && (!supported_type(ty) || subtype.is_some()) {
                 return Err(problem(format!(
                     "{} cannot be stored unchanged. Omit it or explicitly convert it to text.",
                     field.name
@@ -195,6 +204,23 @@ impl FrozenIntake {
         scratch: &Path,
         progress: &mut dyn FnMut(u64) -> bool,
     ) -> Result<StagedIntakeTable, DataError> {
+        self.prepare_table_bounded(
+            selection,
+            scratch,
+            super::IntakeLimits::default().total_bytes,
+            progress,
+        )
+    }
+
+    pub fn prepare_table_bounded(
+        &self,
+        selection: &TableSelection,
+        scratch: &Path,
+        remaining: u64,
+        progress: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<StagedIntakeTable, DataError> {
+        let remaining = remaining.min(super::IntakeLimits::default().total_bytes);
+        super::source::check_space(scratch, 0)?;
         let _offline = Offline::enter()?;
         let path = self.dataset_path(&selection.member)?;
         let format = IntakeFormat::of(&path).ok_or_else(|| problem("Unrecognized table member"))?;
@@ -299,19 +325,35 @@ impl FrozenIntake {
         let transaction = output.start_transaction()?;
         let target = transaction.layer_by_name("intake")?;
         let mut rows = 0_u64;
-        for feature in layer.features() {
+        let undeclared_encoding = format == IntakeFormat::Shapefile
+            && gdal::Metadata::metadata_item(&layer, "SOURCE_ENCODING", "SHAPEFILE")
+                .is_none_or(|e| e.is_empty());
+        let declared_count = layer.try_feature_count();
+        let mut features = layer.features();
+        loop {
+            unsafe { gdal_sys::CPLErrorReset() };
+            let Some(feature) = features.next() else {
+                if unsafe { gdal_sys::CPLGetLastErrorType() } >= gdal_sys::CPLErr::CE_Failure {
+                    return Err(problem("GDAL could not read all source features"));
+                }
+                break;
+            };
             if rows >= 10_000_000 {
                 return Err(problem(
                     "Sublayer exceeds the 10 million record intake budget",
                 ));
             }
-            if rows.is_multiple_of(128)
-                && std::fs::metadata(directory.path().join("selected.gpkg"))
+            if rows.is_multiple_of(128) {
+                super::source::check_space(scratch, 0)?;
+                if std::fs::metadata(directory.path().join("selected.gpkg"))
                     .map_err(problem)?
                     .len()
-                    > super::IntakeLimits::default().total_bytes
-            {
-                return Err(problem("Normalized table exceeds the staging byte budget"));
+                    > remaining
+                {
+                    return Err(problem(
+                        "Normalized table exceeds the shared output byte budget",
+                    ));
+                }
             }
             if !progress(rows) {
                 return Err(problem("Local intake cancelled"));
@@ -375,6 +417,17 @@ impl FrozenIntake {
                     }
                     continue;
                 };
+                if undeclared_encoding
+                    && c.ty == OGRFieldType::OFTString
+                    && feature
+                        .field_as_string(index)?
+                        .is_some_and(|s| !s.is_ascii())
+                {
+                    return Err(problem(format!(
+                        "Field {} has non-ASCII DBF text and no declared encoding. Supply a .cpg sidecar or omit it.",
+                        c.field.name
+                    )));
+                }
                 if c.field.policy == FieldPolicy::Text {
                     match feature.field_as_string(index)? {
                         Some(v) => dest.set_field_string(i, &v)?,
@@ -393,8 +446,18 @@ impl FrozenIntake {
         if !progress(rows) {
             return Err(problem("Local intake cancelled"));
         }
+        if declared_count.is_some_and(|count| count != rows) {
+            return Err(problem("Source feature count differs from the rows read"));
+        }
         transaction.commit()?;
         output.close()?;
+        if std::fs::metadata(directory.path().join("selected.gpkg"))
+            .map_err(problem)?
+            .len()
+            > remaining
+        {
+            return Err(problem("Normalized table exceeds the staging byte budget"));
+        }
         Ok(StagedIntakeTable {
             directory,
             manifest: TableMaterialization {

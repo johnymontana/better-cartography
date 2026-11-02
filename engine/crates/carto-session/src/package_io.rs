@@ -104,6 +104,16 @@ pub(crate) fn inventory(project: &Project) -> Result<Vec<ManagedTerrainFile>, Se
             ));
         }
     }
+    for output in project.local_intakes.values().flat_map(|i| &i.outputs) {
+        if let carto_core::intake::LocalIntakeStorage::Raster { file, .. } = &output.storage
+            && let Some(old) = files.insert(file.path.clone(), file.clone())
+            && old != *file
+        {
+            return Err(fail(
+                "Local raster declarations disagree on their managed bytes",
+            ));
+        }
+    }
     Ok(files.into_values().collect())
 }
 fn control() -> TerrainReadControl {

@@ -6,6 +6,7 @@ mod raster;
 pub use raster::*;
 mod offline;
 mod pam;
+mod parquet;
 mod save_table;
 mod table;
 pub use inspect::*;

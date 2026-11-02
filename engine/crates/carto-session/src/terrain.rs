@@ -1427,20 +1427,19 @@ impl Session {
         control: TerrainReadControl,
     ) -> Result<TerrainJobLease, SessionError> {
         self.terrain_writable()?;
-        control.check_cancelled()?;
-        let control = Arc::new(control);
-        let mut jobs = self
-            .terrain_authoring
-            .lifecycle
-            .jobs
-            .lock()
-            .map_err(|_| error("terrain job registry unavailable"))?;
-        jobs.retain(|job| job.strong_count() > 0);
-        jobs.push(Arc::downgrade(&control));
+        self.terrain_job_for_inspection(control)
+    }
+    /// Register a worker before a writable document is required. The resulting
+    /// lease still enforces writable at every publish-time check.
+    pub(crate) fn terrain_job_for_inspection(
+        &self,
+        control: TerrainReadControl,
+    ) -> Result<TerrainJobLease, SessionError> {
+        let read = self.terrain_read_guard()?.register(&control)?;
         Ok(TerrainJobLease {
             instance: self.terrain_authoring.instance,
             lifecycle: self.terrain_authoring.lifecycle.clone(),
-            control,
+            control: read.control,
         })
     }
 }

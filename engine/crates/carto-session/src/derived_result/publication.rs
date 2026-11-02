@@ -25,7 +25,12 @@ pub struct StagedResultAssets {
     pub files: Vec<carto_core::terrain::ManagedTerrainFile>,
 }
 /// The normal undoable Command plus private storage and, optionally, file leases.
+pub struct StagedDatabase {
+    pub database: Database,
+    pub linked: Database,
+}
 pub struct StagedEdit {
+    pub database: Option<StagedDatabase>,
     pub operation_id: ResultId,
     pub command: Box<dyn Command>,
     pub stage: Box<dyn StagedResult>,
@@ -180,6 +185,7 @@ impl Session {
         self.publish_staged_command(
             lease,
             StagedEdit {
+                database: None,
                 operation_id: run,
                 command,
                 stage,
@@ -207,6 +213,7 @@ impl Session {
     ) -> Result<(), SessionError> {
         lease.check(self)?;
         let StagedEdit {
+            mut database,
             operation_id,
             command,
             stage,
@@ -223,6 +230,21 @@ impl Session {
         let keep = std::cell::Cell::new(false);
         let mut owner = Owner { stage, keep: &keep };
         let current_assets = &mut self.terrain_assets;
+        // Acquire the DataLink guard outside the publication permit, just as a
+        // vector import does. No SQL, file copy or destruction under the permit.
+        let mut link = database.as_ref().map(|_| self.data.publication_slot());
+        let slot = &mut self.db;
+        let mut adopt = || {
+            keep.set(true);
+            let assets = adoption
+                .take()
+                .map(|store| std::mem::replace(current_assets, store));
+            let old = database
+                .take()
+                .zip(link.take())
+                .map(|(db, mut link)| (slot.replace(db.database), link.replace(db.linked)));
+            (assets, old)
+        };
         let outcome = self.history.transaction_for_with_job_publication(
             &mut self.project,
             label,
@@ -235,21 +257,14 @@ impl Session {
                 lease.capture.check()?;
                 Ok::<(), SessionError>(())
             },
-            || {
-                keep.set(true);
-                adoption
-                    .take()
-                    .map(|store| std::mem::replace(current_assets, store))
-            },
+            &mut adopt,
         );
         if outcome.is_err() && still_referenced(&self.project) {
             // An actual failed compensation still references this generation.
             // Recover its storage without turning that failure into success.
-            keep.set(true);
-            if let Some(store) = adoption.take() {
-                *current_assets = store
-            }
+            drop(adopt());
         }
+        drop(link);
         drop(owner);
         self.after_history();
         outcome.map(|_| ())

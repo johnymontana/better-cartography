@@ -23,7 +23,7 @@ mod inspection;
 pub(crate) mod invocation;
 mod publication;
 pub use inspection::*;
-pub use publication::{StagedEdit, StagedResult, StagedResultAssets};
+pub use publication::{StagedDatabase, StagedEdit, StagedResult, StagedResultAssets};
 
 fn error(s: impl ToString) -> SessionError {
     SessionError::Other(s.to_string())
@@ -37,6 +37,10 @@ pub struct ResultLease {
     sources: Vec<LayerId>,
 }
 impl ResultLease {
+    pub(crate) fn cancel(&self) {
+        self.capture.control.cancel();
+        self.gate.stop();
+    }
     pub fn check(&self, s: &Session) -> Result<(), SessionError> {
         self.capture.check_session(s)?;
         self.gate.check()?;
@@ -148,11 +152,19 @@ impl Session {
         sources: Vec<LayerId>,
         control: TerrainReadControl,
     ) -> Result<ResultLease, SessionError> {
+        self.terrain_writable()?;
+        self.capture_result_inspection_lease(sources, control)
+    }
+    pub(crate) fn capture_result_inspection_lease(
+        &self,
+        sources: Vec<LayerId>,
+        control: TerrainReadControl,
+    ) -> Result<ResultLease, SessionError> {
         for id in &sources {
             self.check_unlocked(*id)?;
         }
         Ok(ResultLease {
-            capture: self.terrain_job(control)?,
+            capture: self.terrain_job_for_inspection(control)?,
             gate: self.agent_document_control().native_commit_control()?,
             revision: self.revision(),
             version: self.vector_import_version(),
