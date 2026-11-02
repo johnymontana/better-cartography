@@ -390,7 +390,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#867",
         tests: TESTS,
         bindings: Bindings {
-            session: &["Session.text_set_range"],
+            session: &["Session.text_set_range", "Session.edit_typography"],
             ffi: &["Engine.art_text_set_range", "Engine.typography_edit"],
             cli: &["art text-style range"],
             native: &["LayoutTypographyInspector"],

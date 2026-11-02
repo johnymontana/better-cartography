@@ -3,10 +3,47 @@ use carto_core::art::text_style::{CharBase, check_range, grapheme_boundaries};
 use carto_core::art::{
     ArtKind, CharProps, MAX_ART_EXTENT_PT, TextFrame, TextProp, TextRun, TextStyleId,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use super::TextRecord;
+use super::{TextRecord, TextStyleProps, TextStyleSpec, TextStyleUpdate};
 use crate::{Session, SessionError, ValidationProblem};
+
+/// Typed, revision-bound inspector edits. Each variant delegates one operation
+/// to the same session method used by the corresponding public CLI capability.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TypographyEdit {
+    SetRange {
+        art_id: String,
+        range: Option<[usize; 2]>,
+        props: TextStyleProps,
+    },
+    Apply {
+        art_id: String,
+        range: Option<[usize; 2]>,
+        style_id: String,
+    },
+    Reset {
+        art_id: String,
+        range: Option<[usize; 2]>,
+        property: TextProp,
+    },
+    AddStyle {
+        spec: TextStyleSpec,
+    },
+    Redefine {
+        style_id: String,
+        update: TextStyleUpdate,
+    },
+    Remove {
+        style_id: String,
+        replacement: Option<String>,
+    },
+    SetFrame {
+        art_id: String,
+        frame: TextFrame,
+    },
+}
 
 /// Character values common to the inspected UTF-8 range. Every mixed property
 /// is named explicitly. `range` is also the range a subsequent edit will use.
@@ -67,6 +104,43 @@ fn props(base: &CharBase, run: Option<&TextRun>) -> CharProps {
 }
 
 impl Session {
+    /// Apply the inspector request under the revision that supplied its range, shape and styles.
+    pub fn edit_typography(
+        &mut self,
+        revision: u64,
+        edit: TypographyEdit,
+    ) -> Result<bool, SessionError> {
+        self.check_revision(Some(revision))?;
+        self.terrain_writable()?;
+        match edit {
+            TypographyEdit::SetRange {
+                art_id,
+                range,
+                props,
+            } => self.text_set_range(&art_id, range, props),
+            TypographyEdit::Apply {
+                art_id,
+                range,
+                style_id,
+            } => self.text_apply_style_with_overrides(&art_id, Some(&style_id), range, true),
+            TypographyEdit::Reset {
+                art_id,
+                range,
+                property,
+            } => self.text_reset_override(&art_id, property, range),
+            TypographyEdit::AddStyle { spec } => self.text_style_add(spec).map(|_| true),
+            TypographyEdit::Redefine { style_id, update } => self.text_style_set(&style_id, update),
+            TypographyEdit::Remove {
+                style_id,
+                replacement,
+            } => {
+                self.text_style_delete(&style_id, replacement.as_deref())?;
+                Ok(true)
+            }
+            TypographyEdit::SetFrame { art_id, frame } => self.set_text_frame(&art_id, frame),
+        }
+    }
+
     /// Inspect the selected characters, including unstyled gaps. A zero-length
     /// caret selects the grapheme at its position, or the preceding one at EOF.
     pub fn text_get_range(

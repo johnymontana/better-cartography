@@ -6,11 +6,10 @@
 //! JSON `[start, end]` of bytes of the content on character boundaries.
 //! The typography inspector (#870) reads and edits styles through these.
 
-use carto_core::art::{TextFrame, TextProp};
+use carto_core::art::TextProp;
 use carto_session::{
     SessionError, TextStyleProps, TextStyleSpec, TextStyleUpdate, ValidationProblem,
 };
-use serde::Deserialize;
 use std::sync::Arc;
 
 use crate::{Engine, EngineError};
@@ -24,43 +23,6 @@ fn range(range_json: Option<String>) -> Result<Option<[usize; 2]>, EngineError> 
     range_json
         .map(|r| serde_json::from_str::<[usize; 2]>(&r).map_err(failed))
         .transpose()
-}
-
-/// Typed, revision-bound inspector edits. Each variant delegates one operation
-/// to the same session method used by the corresponding public CLI capability.
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-enum InspectorEdit {
-    SetRange {
-        art_id: String,
-        range: Option<[usize; 2]>,
-        props: TextStyleProps,
-    },
-    Apply {
-        art_id: String,
-        range: Option<[usize; 2]>,
-        style_id: String,
-    },
-    Reset {
-        art_id: String,
-        range: Option<[usize; 2]>,
-        property: TextProp,
-    },
-    AddStyle {
-        spec: TextStyleSpec,
-    },
-    Redefine {
-        style_id: String,
-        update: TextStyleUpdate,
-    },
-    Remove {
-        style_id: String,
-        replacement: Option<String>,
-    },
-    SetFrame {
-        art_id: String,
-        frame: TextFrame,
-    },
 }
 
 #[uniffi::export]
@@ -96,37 +58,9 @@ impl Engine {
         expected_revision: u64,
         edit_json: String,
     ) -> Result<bool, EngineError> {
-        let edit: InspectorEdit = serde_json::from_str(&edit_json).map_err(failed)?;
-        self.with_native_edit(&admission, |s| {
-            s.check_revision(Some(expected_revision))?;
-            match edit {
-                InspectorEdit::SetRange {
-                    art_id,
-                    range,
-                    props,
-                } => s.text_set_range(&art_id, range, props),
-                InspectorEdit::Apply {
-                    art_id,
-                    range,
-                    style_id,
-                } => s.text_apply_style_with_overrides(&art_id, Some(&style_id), range, true),
-                InspectorEdit::Reset {
-                    art_id,
-                    range,
-                    property,
-                } => s.text_reset_override(&art_id, property, range),
-                InspectorEdit::AddStyle { spec } => s.text_style_add(spec).map(|_| true),
-                InspectorEdit::Redefine { style_id, update } => s.text_style_set(&style_id, update),
-                InspectorEdit::Remove {
-                    style_id,
-                    replacement,
-                } => {
-                    s.text_style_delete(&style_id, replacement.as_deref())?;
-                    Ok(true)
-                }
-                InspectorEdit::SetFrame { art_id, frame } => s.set_text_frame(&art_id, frame),
-            }
-        })
+        let edit: carto_session::TypographyEdit =
+            serde_json::from_str(&edit_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| s.edit_typography(expected_revision, edit))
     }
 
     /// The document's text styles as a JSON array of `TextStyleRecord`, in
