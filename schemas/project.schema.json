@@ -6104,6 +6104,16 @@
         "kind": {
           "$ref": "#/$defs/GridKind"
         },
+        "labels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GridLabels"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "interval": {
           "description": "`\"auto\"` when absent.",
           "$ref": "#/$defs/GridInterval",
@@ -6170,6 +6180,69 @@
             "type"
           ]
         }
+      ]
+    },
+    "GridLabels": {
+      "description": "Tick and text offsets are physical page points. Precision counts fractional\nmetres, degrees or seconds, according to the selected format.",
+      "type": "object",
+      "properties": {
+        "sides": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/GridSide"
+          }
+        },
+        "format": {
+          "$ref": "#/$defs/GridLabelFormat"
+        },
+        "precision": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "inside": {
+          "type": "boolean"
+        },
+        "offset_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "font": {
+          "$ref": "#/$defs/FontSpec"
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sides",
+        "format",
+        "precision",
+        "inside",
+        "offset_pt",
+        "font",
+        "color"
+      ]
+    },
+    "GridSide": {
+      "description": "Requested labelled edges, in the frame's local coordinates.",
+      "type": "string",
+      "enum": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ]
+    },
+    "GridLabelFormat": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "decimal_degrees",
+        "dms"
       ]
     },
     "GridInterval": {

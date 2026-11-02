@@ -1,0 +1,1 @@
+- Map frames can show edge ticks and coordinate labels in metres, decimal degrees, or degrees, minutes and seconds. Choose edges, type and spacing in Layout and inspect how many labels fit around the other page items.

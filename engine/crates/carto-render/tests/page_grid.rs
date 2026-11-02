@@ -574,3 +574,158 @@ fn a_parallel_splits_at_the_antimeridian() {
         drawn.grids
     );
 }
+
+/// #881. The same intersections set the editable SVG strings and the
+/// inspector's counts; a rotated crowded frame suppresses colliding labels.
+#[test]
+fn edge_labels_land_on_the_utm_edges_in_svg_and_suppress_collisions() {
+    use carto_core::art::{
+        FontSpec,
+        frame_grid::{GridLabelFormat, GridLabels, GridSide},
+    };
+    use carto_render::page::grid::frame_grid_label_counts;
+
+    let mut grid = FrameGrid::projected(None, GridInterval::Value(2000.0));
+    grid.labels = Some(GridLabels {
+        sides: [
+            GridSide::Top,
+            GridSide::Right,
+            GridSide::Bottom,
+            GridSide::Left,
+        ]
+        .into_iter()
+        .collect(),
+        format: GridLabelFormat::Metres,
+        precision: 0,
+        inside: false,
+        offset_pt: 2.0,
+        font: FontSpec::new("Helvetica", 8.0),
+        color: Color::BLACK,
+    });
+    let view = FrameView {
+        fit_extent: Some([600_000.0, 5_200_000.0, 610_000.0, 5_210_000.0]),
+        grids: vec![grid],
+        ..FrameView::fixed([0.0, 0.0], 1.0)
+    };
+    let frame = frame_node("UTM", 400.0, 300.0, view);
+    let id = frame.id;
+    let (mut project, page_id) = page(Crs::Epsg { code: 32632 }, vec![frame]);
+    let counts = |p: &Project| {
+        let ArtKind::Frame { w, h, view, .. } = &p.art(id).unwrap().kind else {
+            unreachable!()
+        };
+        frame_grid_label_counts(p, id, &frame_grid_lines(view, *w, *h, &p.crs))[0]
+    };
+    let labels = |p: &Project| {
+        let dl = compile_page(p, None, page_id, &PageCompileOptions::default()).unwrap();
+        let svg = carto_render::svg::write_svg_page(
+            &dl,
+            [1684.0, 1191.0],
+            Some(Color::WHITE),
+            &carto_render::SvgOptions::default(),
+        )
+        .unwrap()
+        .svg;
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let g = doc
+            .descendants()
+            .find(|n| n.has_tag_name("g") && n.attribute("data-name") == Some("grid-labels"))
+            .expect("labels' SVG group");
+        assert!(g.attribute("clip-path").is_none());
+        g.descendants()
+            .filter(|n| n.has_tag_name("text"))
+            .map(|n| {
+                let value = n
+                    .descendants()
+                    .filter(|s| s.is_text())
+                    .filter_map(|s| s.text())
+                    .collect::<String>();
+                let x = n.attribute("x").unwrap().parse::<f64>().unwrap();
+                let y = n.attribute("y").unwrap().parse::<f64>().unwrap();
+                (value, x, y)
+            })
+            .collect::<Vec<_>>()
+    };
+    let actual = labels(&project);
+    let (placed, _) = counts(&project);
+    assert_eq!(placed, actual.len());
+    // [20,20]-[420,320] on the page. The horizontal line y=5206000
+    // crosses the left and right edges. x=604000 crosses top and bottom.
+    let east = actual
+        .iter()
+        .filter(|(s, _, _)| s == "604000 m")
+        .collect::<Vec<_>>();
+    assert_eq!(east.len(), 2, "{actual:?}");
+    assert!(east.iter().any(|e| e.2 < 20.0) && east.iter().any(|e| e.2 > 320.0));
+    let north = actual
+        .iter()
+        .filter(|(s, _, _)| s == "5206000 m")
+        .collect::<Vec<_>>();
+    assert_eq!(north.len(), 2, "{actual:?}");
+    assert!(north.iter().any(|e| e.1 < 20.0) && north.iter().any(|e| e.1 > 420.0));
+
+    // A thin, unfilled border surrounds the map and every label. Only its
+    // drawn edge can collide after the border is moved onto a label.
+    let mut border = ArtNode::new(
+        "Neatline",
+        ArtKind::Rect {
+            w: 800.0,
+            h: 600.0,
+            corner: 6.0,
+        },
+    );
+    border.transform[4] = -120.0;
+    border.transform[5] = -100.0;
+    border.appearance = carto_core::art::Appearance::none()
+        .with_stroke(Some(carto_core::art::Stroke::solid(Color::BLACK, 1.0)));
+    let border_id = border.id;
+    project.page_mut(page_id).unwrap().items.push(border);
+    assert_eq!(labels(&project), actual);
+    let bottom = east.iter().find(|e| e.2 > 320.0).unwrap().2;
+    project.art_mut(border_id).unwrap().transform[5] = bottom - 600.0 - 2.0;
+    assert!(counts(&project).0 < placed);
+    assert_eq!(
+        labels(&project)
+            .iter()
+            .filter(|(s, _, _)| s == "604000 m")
+            .count(),
+        1
+    );
+    project.art_mut(border_id).unwrap().visible = false;
+
+    // A visible rectangle covers the bottom edge label, leaving its
+    // counterpart at the top. Hiding it restores the same placement.
+    let mut obstruction = ArtNode::new(
+        "Footer",
+        ArtKind::Rect {
+            w: 400.0,
+            h: 25.0,
+            corner: 0.0,
+        },
+    );
+    obstruction.transform[4] = 20.0;
+    obstruction.transform[5] = 320.0;
+    obstruction.appearance =
+        carto_core::art::Appearance::fill(carto_core::art::Paint::solid(Color::BLACK));
+    let obstruction_id = obstruction.id;
+    project.page_mut(page_id).unwrap().items.push(obstruction);
+    assert!(counts(&project).0 < placed);
+    assert_eq!(
+        labels(&project)
+            .iter()
+            .filter(|(s, _, _)| s == "604000 m")
+            .count(),
+        1
+    );
+    project.art_mut(obstruction_id).unwrap().visible = false;
+    assert_eq!(counts(&project).0, placed);
+
+    let ArtKind::Frame { view, .. } = &mut project.art_mut(id).unwrap().kind else {
+        unreachable!()
+    };
+    view.rotation_deg = 30.0;
+    view.grids[0].interval = GridInterval::Value(250.0);
+    let (visible, suppressed) = counts(&project);
+    assert!(visible > 0 && suppressed > 0);
+    assert_eq!(visible, labels(&project).len());
+}

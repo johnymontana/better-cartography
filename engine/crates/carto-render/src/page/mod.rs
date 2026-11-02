@@ -196,6 +196,7 @@ pub fn compile_page_with(
         project,
         &scene.assets,
     ));
+    let grid_labels = RefCell::new(Vec::new());
     let mut root = Group::named(page.name.clone());
     if opts.include_bleed && page.bleed_pt > 0.0 {
         let b = page.bleed_pt as f32;
@@ -210,6 +211,7 @@ pub fn compile_page_with(
             scene,
             items: &page.items,
             colors: &colors,
+            grid_labels: &grid_labels,
         };
         if let Some(group) = compile_node(node, &IDENTITY, &context, &mut warnings)? {
             root.push(Item::Group(group));
@@ -226,6 +228,7 @@ pub fn compile_page_with(
 
 /// What compiling one node needs besides the node.
 struct Context<'a, 'c> {
+    grid_labels: &'a RefCell<Vec<carto_labels::Obstacle>>,
     project: &'a Project,
     db: Option<&'a carto_data::Database>,
     scene: &'a SceneOptions,
@@ -291,6 +294,7 @@ fn compile_kind(
                 context.project,
                 context.db,
                 context.scene,
+                context.grid_labels,
                 warnings,
             )?)
         }

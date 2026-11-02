@@ -49,6 +49,9 @@
 //! many, so a long strip keeps square cells and three lines across. A grid
 //! that would draw more than `MAX_GRID_LINES` lines draws nothing and warns.
 
+mod labels;
+pub use labels::frame_grid_label_counts;
+
 use carto_core::Project;
 use carto_core::art::frame_grid::{self, FrameGrid, GridInterval, GridKind, MAX_GRID_LINES};
 use carto_core::art::{FrameView, frame};
@@ -965,13 +968,14 @@ fn box_path(w: f64, h: f64) -> Path {
 /// The group of a frame's grids, clipped to its box, or `None` when it has
 /// none or they draw nothing; each grid's warnings and untransformable
 /// portions join `warnings` as `map frame “X”: grid N: …`.
-pub(super) fn grid_group(
+pub(super) fn grid_items(
     f: &FrameNode<'_>,
     project: &Project,
+    occupied: &mut Vec<carto_labels::Obstacle>,
     warnings: &mut Vec<String>,
-) -> Option<Item> {
+) -> Vec<Item> {
     if f.view.grids.is_empty() {
-        return None;
+        return Vec::new();
     }
     let lines = frame_grid_lines(f.view, f.w, f.h, &project.crs);
     let crs = f.view.crs.as_ref().unwrap_or(&project.crs).to_auth_string();
@@ -995,15 +999,28 @@ pub(super) fn grid_group(
             ));
         }
     }
-    if lines.items.is_empty() {
-        return None;
+    let placement = labels::layout(project, f.node.id, &lines, occupied);
+    for (index, (_, suppressed)) in placement.counts.iter().enumerate() {
+        if *suppressed > 0 {
+            warnings.push(format!(
+                "map frame “{}”: grid {}: {suppressed} edge label(s) suppressed",
+                f.node.name,
+                index + 1
+            ));
+        }
     }
-    Some(Item::Group(Group {
-        name: Some("grids".into()),
-        clip: Some(box_path(f.w, f.h)),
-        items: lines.items,
-        ..Group::default()
-    }))
+    let mut items = Vec::new();
+    if !lines.items.is_empty() {
+        items.push(Item::Group(Group {
+            name: Some("grids".into()),
+            clip: Some(box_path(f.w, f.h)),
+            items: lines.items,
+            ..Group::default()
+        }));
+    }
+    // Outside ticks and labels are siblings of the clipped grid strokes.
+    items.extend(placement.group.map(Item::Group));
+    items
 }
 
 #[cfg(test)]

@@ -155,6 +155,29 @@ fn a_frame_grid_is_set_listed_and_exported_from_the_cli() {
     assert_eq!(json["grids"][0]["resolved_interval"], 30.0);
     assert_eq!(json["crs"], "EPSG:8857");
 
+    let labels = r##"{"sides":["top","bottom"],"format":"decimal_degrees","precision":1,"inside":true,"offset_pt":3,"font":{"family":"Helvetica","size_pt":9},"color":"#303030"}"##;
+    let set = carto(&[
+        "art",
+        "grid",
+        p,
+        &frame,
+        "--graticule",
+        "30",
+        "--labels",
+        labels,
+    ]);
+    assert!(
+        set.iter()
+            .any(|line| line.contains(" placed, ") && line.contains(" suppressed"))
+    );
+    let reopened: serde_json::Value =
+        serde_json::from_str(&carto(&["art", "grid", p, &frame, "--json"])[0]).unwrap();
+    assert_eq!(reopened["grids"][0]["labels"]["precision"], 1);
+    assert!(reopened["grids"][0]["placed_labels"].is_u64());
+    assert_eq!(reopened["grids"][1], json["grids"][1]);
+    let clear = carto(&["art", "grid", p, &frame, "--graticule", "30", "--no-labels"]);
+    assert!(clear.iter().all(|line| !line.contains("edge labels")));
+
     assert_eq!(
         carto(&["art", "grid", p, &frame, "--clear"]),
         ["grids set", "no grids"]

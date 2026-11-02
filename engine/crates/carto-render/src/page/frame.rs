@@ -176,6 +176,7 @@ pub(super) fn frame_group(
     project: &Project,
     db: Option<&Database>,
     scene: &SceneOptions,
+    occupied: &std::cell::RefCell<Vec<carto_labels::Obstacle>>,
     warnings: &mut Vec<String>,
 ) -> Result<Group, PageCompileError> {
     let FrameNode {
@@ -235,7 +236,12 @@ pub(super) fn frame_group(
         )),
         None => {}
     }
-    items.extend(super::grid::grid_group(f, project, warnings));
+    items.extend(super::grid::grid_items(
+        f,
+        project,
+        &mut occupied.borrow_mut(),
+        warnings,
+    ));
     items.extend(frame::neatline_items(w, h, &node.appearance));
     Ok(Group {
         name: Some(node.name.clone()),

@@ -16,7 +16,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use carto_core::art::frame_grid::default_style;
+use carto_core::art::frame_grid::{GridLabels, default_style};
 use carto_core::art::{FrameGrid, GridInterval, GridKind, Paint, Stroke};
 use carto_core::color::PaintRef;
 use carto_core::{Appearance, Crs};
@@ -50,8 +50,14 @@ pub(crate) struct GridFrame {
     /// The grid's line width (`0.25pt`, `0.1mm`).
     #[arg(long, value_parser = crate::page::parse_length)]
     pub width: Option<f64>,
+    /// Label this grid's edges using a GridLabels JSON object.
+    #[arg(long, value_name = "JSON", conflicts_with = "no_labels")]
+    pub labels: Option<String>,
+    /// Remove this grid's edge labels.
+    #[arg(long)]
+    pub no_labels: bool,
     /// Remove every grid of the frame.
-    #[arg(long, conflicts_with_all = ["stroke", "width"])]
+    #[arg(long, conflicts_with_all = ["stroke", "width", "labels", "no_labels"])]
     pub clear: bool,
     /// Print the frame's `FrameGrids` JSON instead.
     #[arg(long)]
@@ -115,6 +121,12 @@ pub(crate) fn grid_lines(row: &FrameGridRow) -> Vec<String> {
         row.index + 1,
         row.line_count
     )];
+    if row.labels.is_some() {
+        lines.push(format!(
+            "  edge labels: {} placed, {} suppressed",
+            row.placed_labels, row.suppressed_labels
+        ));
+    }
     for u in &row.untransformable {
         lines.push(format!(
             "  untransformable {:?} {} from {} to {}",
@@ -153,6 +165,7 @@ fn next_grids(s: &Session, o: &GridFrame, current: &FrameGrids) -> Result<Vec<Fr
             kind: r.kind.clone(),
             interval: r.interval,
             style: r.style.clone(),
+            labels: r.labels.clone(),
         })
         .collect();
     if o.clear {
@@ -195,6 +208,13 @@ fn next_grids(s: &Session, o: &GridFrame, current: &FrameGrids) -> Result<Vec<Fr
         }
     };
     let grid = FrameGrid {
+        labels: if let Some(text) = &o.labels {
+            Some(serde_json::from_str::<GridLabels>(text).context("reading --labels")?)
+        } else if o.no_labels {
+            None
+        } else {
+            at.and_then(|i| grids[i].labels.clone())
+        },
         kind,
         interval,
         style,
@@ -210,8 +230,8 @@ fn next_grids(s: &Session, o: &GridFrame, current: &FrameGrids) -> Result<Vec<Fr
 pub(crate) fn run(o: GridFrame, events: bool) -> Result<()> {
     let change = o.clear || o.auto || o.graticule.is_some() || o.projected.is_some();
     if !change {
-        if o.stroke.is_some() || o.width.is_some() {
-            bail!("--stroke and --width need --graticule, --projected or --auto");
+        if o.stroke.is_some() || o.width.is_some() || o.labels.is_some() || o.no_labels {
+            bail!("grid styling and labels need --graticule, --projected or --auto");
         }
         let s = open_cli_session(&o.package)?;
         let list = s

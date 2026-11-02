@@ -84,11 +84,47 @@ pub enum GridInterval {
     Value(f64),
 }
 
+/// Requested labelled edges, in the frame's local coordinates.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum GridSide {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GridLabelFormat {
+    Metres,
+    DecimalDegrees,
+    Dms,
+}
+
+/// Tick and text offsets are physical page points. Precision counts fractional
+/// metres, degrees or seconds, according to the selected format.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GridLabels {
+    pub sides: std::collections::BTreeSet<GridSide>,
+    pub format: GridLabelFormat,
+    pub precision: u8,
+    pub inside: bool,
+    pub offset_pt: f64,
+    pub font: super::FontSpec,
+    pub color: Color,
+}
+
 /// One grid of a map frame (see the module documentation).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FrameGrid {
     pub kind: GridKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<GridLabels>,
     /// `"auto"` when absent.
     #[serde(default)]
     pub interval: GridInterval,
@@ -103,6 +139,7 @@ impl FrameGrid {
         FrameGrid {
             kind: GridKind::Graticule {},
             interval,
+            labels: None,
             style: default_style(),
         }
     }
@@ -113,6 +150,7 @@ impl FrameGrid {
         FrameGrid {
             kind: GridKind::Projected { crs },
             interval,
+            labels: None,
             style: default_style(),
         }
     }
@@ -135,6 +173,7 @@ pub enum GridField {
     Kind,
     Interval,
     Style,
+    Labels,
 }
 
 /// A refused grid: which one (by index), the field and why.
@@ -163,6 +202,7 @@ impl GridError {
             GridField::Kind => format!("/grids/{}/kind", self.index),
             GridField::Interval => format!("/grids/{}/interval", self.index),
             GridField::Style => format!("/grids/{}/style", self.index),
+            GridField::Labels => format!("/grids/{}/labels", self.index),
         }
     }
 
@@ -195,6 +235,23 @@ pub fn validate(grids: &[FrameGrid]) -> Result<(), GridError> {
         ));
     }
     for (i, grid) in grids.iter().enumerate() {
+        if let Some(labels) = &grid.labels {
+            let projected = matches!(grid.kind, GridKind::Projected { .. });
+            if labels.sides.is_empty()
+                || labels.precision > 6
+                || !labels.offset_pt.is_finite()
+                || !(0.0..=144.0).contains(&labels.offset_pt)
+                || projected != (labels.format == GridLabelFormat::Metres)
+            {
+                return Err(GridError::new(
+                    i,
+                    GridField::Labels,
+                    "choose an edge, 0–6 decimal places, a 0–144 pt offset, and a format appropriate for this grid",
+                ));
+            }
+            super::text::validate("0", &labels.font, 0.0, [0.0, 0.0])
+                .map_err(|err| GridError::new(i, GridField::Labels, err.to_string()))?;
+        }
         if let GridKind::Projected {
             crs: Some(Crs::Proj { definition }),
         } = &grid.kind
