@@ -17,8 +17,19 @@ struct SpatialResultTests {
         ]}
         """#
         try Data(data.utf8).write(to: file)
-        let source = try document.engine.importVector(path: file.path, name: "Lookout records")
-        document.changed()
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        func edit<T>(_ action: () throws -> T) rethrows -> T {
+            manager.beginUndoGrouping()
+            defer { manager.endUndoGrouping() }
+            return try action()
+        }
+        let source = try edit {
+            let record = try document.engine.importVector(path: file.path, name: "Lookout records")
+            document.registerEngineUndo(actionName: "Import lookouts")
+            document.changed()
+            return record
+        }
         let model = SpatialResultModel(document: document)
         await model.reload()?.value
         #expect(model.key == "site_id")
@@ -29,16 +40,19 @@ struct SpatialResultTests {
         await model.run()?.value
         #expect(model.previewFeatureCount == 1)
         #expect(document.engine.revision() == revision)
-        let manager = try #require(document.undoManager)
-        manager.groupsByEvent = false
-        manager.beginUndoGrouping()
-        model.accept()
-        manager.endUndoGrouping()
+        edit { model.accept() }
+        #expect(document.engine.listLayers().count == 2)
+        manager.undo()
+        #expect(document.engine.listLayers().count == 1)
+        manager.redo()
         #expect(document.engine.listLayers().count == 2)
         struct Saved: Decodable { let result_id: String }
         let saved = try #require(JSONDecoder().decode([Saved].self, from: Data(document.engine.listAnalysisResults().utf8)).first)
-        try document.engine.removeLayer(id: source.id)
-        document.changed()
+        try edit {
+            try document.engine.removeLayer(id: source.id)
+            document.registerEngineUndo(actionName: "Remove source")
+            document.changed()
+        }
         await model.chooseSaved(saved.result_id)?.value
         #expect(model.status.hasPrefix("Unavailable"))
         #expect(model.keys == "002" && !model.selectAll)
