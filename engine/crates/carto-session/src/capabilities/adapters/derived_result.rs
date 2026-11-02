@@ -42,60 +42,15 @@ fn estimate(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     ))
 }
 fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
-    run(s, a.get("request")?, None)
+    run(s, a, false)
 }
 fn apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
-    run(s, a.get("request")?, Some(a.str("preview_digest")?))
+    run(s, a, true)
 }
-fn run(
-    s: &mut Session,
-    request: ExtractResultRequest,
-    accepted: Option<String>,
-) -> Result<Reply, SessionError> {
-    if accepted.is_some() {
-        let mut targets = vec![request.source];
-        if let Some(id) = request.replace
-            && let Some(result) = s.project.derived_results.get(&id)
-        {
-            targets.extend(result.outputs.iter().filter_map(|o| o.layer_id));
-        }
-        s.check_terrain_write_constraints(
-            &targets,
-            crate::constraint_edits::EditIntent::Capability,
-        )?;
-    }
-    let (outcome, label) = match s.begin_extract_for(request, accepted.is_none(), true)? {
-        BeginExtract::Existing(job) => (
-            ResultRunOutcome::ExistingJob {
-                id: job.id.to_string(),
-                state: job.state,
-                diagnostic: job.diagnostic,
-            },
-            "Previous analysis request",
-        ),
-        BeginExtract::Applied(receipt) => (
-            ResultRunOutcome::Applied { receipt },
-            "Previously published result",
-        ),
-        BeginExtract::New(snapshot) => {
-            let prepared = snapshot.prepare()?;
-            match accepted {
-                Some(digest) => (
-                    ResultRunOutcome::Applied {
-                        receipt: s.commit_extract_result(prepared, &digest)?,
-                    },
-                    "Published the reviewed result",
-                ),
-                None => (
-                    ResultRunOutcome::Preview {
-                        preview: Box::new(prepared.finish_preview()?),
-                    },
-                    "Prepared result for review",
-                ),
-            }
-        }
-    };
-    Ok(Reply::value(result_json(&outcome)?, label))
+fn run(s: &mut Session, args: &mut Arguments, apply: bool) -> Result<Reply, SessionError> {
+    let call = invocation::ExtractCall::capture(s, args, apply, true)?;
+    let (result, summary) = call.prepare()?.finish(s)?;
+    Ok(Reply::value(result, summary))
 }
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("data.result.list", list),

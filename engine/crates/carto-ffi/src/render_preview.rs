@@ -14,6 +14,20 @@ impl Engine {
     ) -> Result<InvokeTransport, EngineError> {
         let preview = match prepared {
             PreparedInvocation::Complete(outcome) => return Ok(outcome),
+            PreparedInvocation::Analysis(work) => {
+                let completed = match work.run() {
+                    Ok(completed) => completed,
+                    Err(outcome) => return Ok(outcome),
+                };
+                return self.with(|s| {
+                    let previous = s.change_origin();
+                    s.set_change_origin(completed.origin());
+                    let outcome = completed.finish(s);
+                    self.queue_events(s);
+                    s.set_change_origin(previous);
+                    Ok(outcome)
+                });
+            }
             PreparedInvocation::LabelPreview(work) => {
                 let completed = match work.run() {
                     Ok(value) => value,

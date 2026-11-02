@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, sync::Arc};
 
 mod inspection;
+pub(crate) mod invocation;
 mod publication;
 pub use inspection::*;
 pub use publication::{StagedEdit, StagedResult, StagedResultAssets};

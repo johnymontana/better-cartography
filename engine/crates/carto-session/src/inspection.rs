@@ -10,6 +10,7 @@ use crate::{AgentRunControl, InvokeRequest, InvokeTransport, Outcome, Session, S
 
 pub enum PreparedInvocation {
     Complete(InvokeTransport),
+    Analysis(Box<crate::analysis_invocation::AnalysisInvocation>),
     LabelPreview(Box<crate::LabelPreviewWork>),
     LabelOverlap(Box<crate::LabelOverlapWork>),
     DatabaseQuery(Box<crate::DatabaseQueryInvocation>),
@@ -213,6 +214,29 @@ impl Session {
                 },
                 Err(error) => PreparedInvocation::Complete(
                     outcome_of_error(row, &request.arguments, error).into(),
+                ),
+            };
+        }
+        if matches!(
+            row.id,
+            "data.result.preview"
+                | "data.result.apply"
+                | "data.result.check"
+                | "data.result.check_estimate"
+        ) {
+            return match self.prepare_extract_invocation(
+                row,
+                request.clone(),
+                &mut arguments,
+                registry,
+            ) {
+                Ok(work) => PreparedInvocation::Analysis(Box::new(work)),
+                Err(err) => PreparedInvocation::Complete(
+                    match arguments.take_decode_problem() {
+                        Some(problem) => Outcome::validation(vec![problem]),
+                        None => outcome_of_error(row, &request.arguments, err),
+                    }
+                    .into(),
                 ),
             };
         }

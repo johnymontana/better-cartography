@@ -11549,6 +11549,7 @@ pub use revision::{
     NativeChangeEvent,
 };
 mod agent_control;
+pub(crate) mod analysis_invocation;
 mod asset_import;
 #[cfg(test)]
 mod external_export_tests;

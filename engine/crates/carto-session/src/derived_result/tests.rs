@@ -301,3 +301,75 @@ fn source_inspection_aborts_on_document_close() {
         Err(SessionError::Cancelled)
     ));
 }
+
+#[test]
+fn controlled_analysis_stages_off_lock_and_rechecks_run_revision_and_approval() {
+    use crate::{InvokeRequest, Outcome, PreparedInvocation};
+    use serde_json::json;
+    let (_dir, mut session, request) = map();
+    let run = session
+        .begin_agent_run(&session.document_id().to_string())
+        .unwrap();
+    let preview = InvokeRequest::new("data.result.preview", json!({"request":request}));
+    let prepared = |session: &mut Session, request: InvokeRequest| {
+        let call = session.prepare_agent_invocation(&run, request.clone());
+        let call = match call {
+            PreparedInvocation::Complete(value) => {
+                let Outcome::NeedsApproval { approval_id, .. } = value.into_outcome() else {
+                    panic!("expected a new approval or a worker")
+                };
+                session.grant_approval(&approval_id).unwrap();
+                session.prepare_agent_invocation(
+                    &run,
+                    InvokeRequest {
+                        approval_id: Some(approval_id),
+                        ..request
+                    },
+                )
+            }
+            work => work,
+        };
+        let PreparedInvocation::Analysis(work) = call else {
+            panic!("expected off-lock analysis")
+        };
+        work
+    };
+    let worker = prepared(&mut session, preview.clone());
+    let staged = worker.run().unwrap_or_else(|e| panic!("{}", e.to_json()));
+    let value = staged.finish(&mut session).into_outcome();
+    let Outcome::Success { result, .. } = value else {
+        panic!("{value:?}")
+    };
+    let apply = InvokeRequest::new(
+        "data.result.apply",
+        json!({"request":request,"preview_digest":result["preview"]["preview_digest"]}),
+    );
+    let worker = prepared(&mut session, apply);
+    let staged = worker.run().unwrap_or_else(|e| panic!("{}", e.to_json()));
+    run.stop();
+    assert!(matches!(
+        staged.finish(&mut session).outcome(),
+        Outcome::Cancelled { .. }
+    ));
+    assert!(session.project.derived_results.is_empty());
+
+    let run = session
+        .begin_agent_run(&session.document_id().to_string())
+        .unwrap();
+    let new_preview = InvokeRequest::new(
+        "data.result.check_estimate",
+        json!({"source":request.source,"key_column":request.key_column}),
+    );
+    let PreparedInvocation::Analysis(work) = session.prepare_agent_invocation(&run, new_preview)
+    else {
+        panic!("expected detached estimate")
+    };
+    let completed = work.run().unwrap_or_else(|e| panic!("{}", e.to_json()));
+    session
+        .rename_layer(&request.source.to_string(), "Revised source")
+        .unwrap();
+    assert!(matches!(
+        completed.finish(&mut session).outcome(),
+        Outcome::StaleRevision { .. }
+    ));
+}
