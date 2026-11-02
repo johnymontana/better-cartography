@@ -179,6 +179,9 @@ pub struct AlignRequest {
 #[derive(schemars::JsonSchema)]
 #[allow(dead_code)]
 struct ArtSelectSchemas {
+    snap_request: crate::SnapRequest,
+    snap_result: crate::SnapResult,
+    guide_edit: crate::GuideEdit,
     art_hits: ArtHits,
     transform_request: TransformRequest,
     align_request: AlignRequest,
@@ -632,6 +635,7 @@ impl Session {
         &mut self,
         request: TransformRequest,
     ) -> Result<Vec<ArtRecord>, SessionError> {
+        self.terrain_writable()?;
         let TransformRequest {
             art_ids,
             op,

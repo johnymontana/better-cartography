@@ -552,6 +552,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(toggleAssistantComparison(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.hasComparison == true && inspector?.document.proposalModel.isBusy == false }
         if item.action == #selector(addLegend(_:)) { return canAddLegend }
         if item.action == #selector(addMapFrame(_:)) { return canAddMapFrame }
+        if item.action == #selector(toggleLayoutSnapping(_:)) {
+            item.state = layoutWorkspace?.model.snapping == true ? .on : .off
+            return isLayoutVisible && layoutWorkspace?.model.selectedPage != nil
+        }
         if item.action == #selector(groupLayoutItems(_:)) { return isLayoutVisible && layoutWorkspace?.model.canGroup == true }
         if item.action == #selector(ungroupLayoutItems(_:)) { return isLayoutVisible && layoutWorkspace?.model.canUngroup == true }
         if item.action == #selector(goToPlace(_:)) { return !isLayoutVisible && !isProcessingVisible }

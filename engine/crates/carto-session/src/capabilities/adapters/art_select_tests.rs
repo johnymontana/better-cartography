@@ -319,3 +319,65 @@ fn art_select_rows_refuse_bad_input_without_a_change() {
     }
     assert_eq!(state(&s), locked);
 }
+
+#[test]
+fn snap_and_guide_adapters_share_the_page_and_one_undo() {
+    use crate::{GuideEdit, SnapRequest};
+    let (mut s, page, ids) = session();
+    let before = state(&s);
+    let revision = s.revision();
+    let guide = json!({"type":"add","guide":{"axis":"horizontal","position_pt":85.03937}});
+    assert_eq!(
+        successful(invoke_approved(
+            &mut s,
+            InvokeRequest::new(
+                "page.guide.set",
+                json!({"page_id":page,"expected_revision":revision,"edit":guide})
+            )
+        )),
+        json!(true)
+    );
+    let with_guide = state(&s);
+    for zoom in [0.25, 1., 4.] {
+        let query = json!({"point_pt":[100.,85.03937+5./zoom],
+            "exclude":ids,"settings":{"zoom":zoom,"grid_spacing_pt":2.}});
+        let expected = s
+            .snap(
+                &page,
+                serde_json::from_value::<SnapRequest>(query.clone()).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(expected.point_pt, [100., 85.03937]);
+        assert_eq!(
+            expected.y.unwrap().source,
+            crate::SnapSource::Guide { index: 0 }
+        );
+        assert_eq!(
+            successful(invoke_approved(
+                &mut s,
+                InvokeRequest::new("art.snap.query", json!({"page_id":page,"request":query}))
+            )),
+            result_json(&expected).unwrap()
+        );
+        let outside = s.snap(&page,serde_json::from_value(json!({"point_pt":[50.,85.03937+7./zoom],"settings":{"zoom":zoom,"items":false}})).unwrap()).unwrap();
+        assert!(outside.y.is_none());
+    }
+    assert_eq!(state(&s), with_guide);
+    let moved = GuideEdit::Move {
+        index: 0,
+        position_pt: 120.,
+    };
+    assert!(s.edit_page_guide(&page, revision, moved.clone()).is_err());
+    assert!(s.edit_page_guide(&page, s.revision(), moved).unwrap());
+    assert!(
+        s.edit_page_guide(&page, s.revision(), GuideEdit::Remove { index: 0 })
+            .unwrap()
+    );
+    assert_eq!(state(&s), before);
+    s.undo().unwrap();
+    assert_eq!(s.page_list()[0].guides[0].position_pt, 120.);
+    s.undo().unwrap();
+    assert_eq!(state(&s), with_guide);
+    s.undo().unwrap();
+    assert_eq!(state(&s), before);
+}

@@ -27,6 +27,87 @@ const BINDING_TESTS: &[&str] = &[
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "art.snap.query",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Inspect,
+        summary: "Inspect guide, node, edge, centre and grid targets at a point or moving bounds. Converts screen tolerance by zoom and excludes the moving items.",
+        arguments: &[
+            arg("page_id", ValueType::String, Unit::None, "The page UUID."),
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "art-select.schema.json#/$defs/SnapRequest",
+                },
+                Unit::None,
+                "Point, optional moving bounds, excluded artwork and snap settings.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "art-select.schema.json#/$defs/SnapResult",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#869",
+        tests: &[
+            "snap_and_guide_adapters_share_the_page_and_one_undo",
+            "art_snap_reports_the_page_guide_at_three_zoom_levels",
+        ],
+        bindings: Bindings {
+            session: &["Session.snap"],
+            ffi: &["Engine.art_snap"],
+            cli: &["art snap"],
+            native: &[
+                "LayoutWorkspaceModel.snapPoint",
+                "MapWindowController.toggleLayoutSnapping",
+            ],
+        },
+    },
+    Capability {
+        id: "page.guide.set",
+        version: 1,
+        domain: Domain::Page,
+        kind: Kind::Action,
+        summary: "Add, move or remove one page guide in trim-relative points as a single undoable edit. Indices are zero-based in page guide order.",
+        arguments: &[
+            arg("page_id", ValueType::String, Unit::None, "The page UUID."),
+            arg(
+                "edit",
+                ValueType::Json {
+                    schema: "art-select.schema.json#/$defs/GuideEdit",
+                },
+                Unit::None,
+                "Add a guide, move its existing index, or remove its existing index.",
+            ),
+            opt(
+                "expected_revision",
+                ValueType::Integer,
+                Unit::None,
+                "Refuse if the document changed since the guide was inspected.",
+            ),
+        ],
+        result: ValueType::Boolean,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: true,
+        owner: "#869",
+        tests: &[
+            "snap_and_guide_adapters_share_the_page_and_one_undo",
+            "art_snap_reports_the_page_guide_at_three_zoom_levels",
+        ],
+        bindings: Bindings {
+            session: &["Session.edit_page_guide"],
+            ffi: &["Engine.edit_page_guide"],
+            cli: &["capability invoke"],
+            native: &["LayoutWorkspaceModel.editGuide"],
+        },
+    },
+    Capability {
         id: "art.hit.query",
         version: 1,
         domain: Domain::Art,
@@ -121,7 +202,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: BINDING_TESTS,
         bindings: Bindings {
             session: &["Session.art_transform"],
-            ffi: &["Engine.art_transform"],
+            ffi: &["Engine.art_transform", "Engine.art_transform_native"],
             cli: &[
                 "art move",
                 "art scale",

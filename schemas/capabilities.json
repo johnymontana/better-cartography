@@ -4547,7 +4547,8 @@
           "Session.add_path"
         ],
         "ffi": [
-          "Engine.art_add_path"
+          "Engine.art_add_path",
+          "Engine.art_add_path_native"
         ],
         "cli": [
           "art add path"
@@ -5111,6 +5112,63 @@
         ],
         "native": [
           "LayoutWorkspaceModel.addRectangle"
+        ]
+      }
+    },
+    {
+      "id": "art.snap.query",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "Inspect guide, node, edge, centre and grid targets at a point or moving bounds. Converts screen tolerance by zoom and excludes the moving items.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page UUID."
+        },
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "art-select.schema.json#/$defs/SnapRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Point, optional moving bounds, excluded artwork and snap settings."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-select.schema.json#/$defs/SnapResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#869",
+      "tests": [
+        "snap_and_guide_adapters_share_the_page_and_one_undo",
+        "art_snap_reports_the_page_guide_at_three_zoom_levels"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snap"
+        ],
+        "ffi": [
+          "Engine.art_snap"
+        ],
+        "cli": [
+          "art snap"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.snapPoint",
+          "MapWindowController.toggleLayoutSnapping"
         ]
       }
     },
@@ -6671,7 +6729,8 @@
           "Session.art_transform"
         ],
         "ffi": [
-          "Engine.art_transform"
+          "Engine.art_transform",
+          "Engine.art_transform_native"
         ],
         "cli": [
           "art move",
@@ -16378,6 +16437,68 @@
         ],
         "native": [
           "FrameGridLabelsSection"
+        ]
+      }
+    },
+    {
+      "id": "page.guide.set",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Add, move or remove one page guide in trim-relative points as a single undoable edit. Indices are zero-based in page guide order.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page UUID."
+        },
+        {
+          "name": "edit",
+          "type": "json",
+          "schema": "art-select.schema.json#/$defs/GuideEdit",
+          "unit": "none",
+          "required": true,
+          "doc": "Add a guide, move its existing index, or remove its existing index."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Refuse if the document changed since the guide was inspected."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#869",
+      "tests": [
+        "snap_and_guide_adapters_share_the_page_and_one_undo",
+        "art_snap_reports_the_page_guide_at_three_zoom_levels"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_page_guide"
+        ],
+        "ffi": [
+          "Engine.edit_page_guide"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.editGuide"
         ]
       }
     },

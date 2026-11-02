@@ -369,4 +369,98 @@ struct LayoutSelectionTests {
         #expect(f.document.state.selectedArtIDs.isEmpty)
         #expect(f.model.selection.isEmpty)
     }
+
+    @Test func layoutMenuUsesCommandSemicolonForSnapping() throws {
+        _ = NSApplication.shared
+        let menu = MainMenu.build()
+        let layout = try #require(menu.items.first { $0.submenu?.title == "Layout" }?.submenu)
+        let snap = try #require(layout.items.first { $0.action == #selector(MapWindowController.toggleLayoutSnapping(_:)) })
+        #expect(snap.keyEquivalent == ";")
+        #expect(snap.keyEquivalentModifierMask == .command)
+    }
+
+    @Test func rulerGuideSnapsTheMovingEdgeAtThreeZoomsAndControlSuppressesIt() throws {
+        let f = try fixture("guides")
+        defer { f.document.close() }
+        let y = f.model.unit.points(30)
+        let start = CGPoint(x: f.geometry.trim.midX, y: 5)
+        f.model.canvasMouseDown(at: start, shift: false)
+        let drop = f.geometry.viewPoint(CGPoint(x: 70, y: y))
+        f.model.canvasMouseDragged(to: drop, shift: false)
+        #expect(f.model.selectedPage?.guides.isEmpty == true)
+        step(f) { f.model.canvasMouseUp() }
+        let guide = try #require(f.model.selectedPage?.guides.first)
+        #expect(guide.axis == .horizontal)
+        #expect(abs(guide.positionPt-y)<0.000001)
+        let id = try rect(f, "Observation tower", at: [170,120], size: [40,40])
+        for zoom in [0.25, 1.0, 4.0] {
+            let center = CGSize(width: (f.page.width/2-190)*zoom, height: (f.page.height/2-140)*zoom)
+            f.model.pasteboard = LayoutPasteboard(zoom: zoom, pan: center)
+            let g = try #require(f.model.pageGeometry)
+            let probe = CGPoint(x: 190, y: y+20+5/zoom)
+            f.model.beginDrag(at: g.viewPoint(CGPoint(x: 190,y:140)), extend: false)
+            f.model.updateDrag(to: g.viewPoint(probe), constrained: false)
+            #expect(f.model.snapFeedback?.y?.source.type == "guide")
+            let preview = try #require(f.model.drag?.preview)
+            #expect(abs(preview.minY-y)<0.000001)
+            f.model.controlSuppressesSnap = true
+            f.model.updateDrag(to: g.viewPoint(probe), constrained: false)
+            #expect(f.model.snapFeedback == nil)
+            let suppressed = try #require(f.model.drag?.preview)
+            #expect(abs(suppressed.minY-y-5/zoom)<0.000001)
+            f.model.controlSuppressesSnap = false
+            #expect(f.model.cancelDrag())
+            #expect(f.document.state.selectedArtIDs == [id])
+        }
+    }
+
+    @Test func movingAnInspectedGuideAfterAnotherEditRefusesTheStaleIndex() throws {
+        let f = try fixture("stale-guide")
+        defer { f.document.close() }
+        let origin = try #require(f.model.gestureOrigin())
+        let guide = LayoutGuide(axis: .vertical, positionPt: 20)
+        #expect(step(f) { f.model.editGuide(guide,index:nil,remove:false,origin:origin) })
+        let stale = try #require(f.model.gestureOrigin())
+        #expect(step(f) { f.model.editGuide(guide,index:0,remove:true,origin:stale) })
+        let replacement = LayoutGuide(axis: .horizontal, positionPt: 90)
+        let fresh = try #require(f.model.gestureOrigin())
+        #expect(step(f) { f.model.editGuide(replacement,index:nil,remove:false,origin:fresh) })
+        let prior = f.document.engine.revision()
+        #expect(!step(f) { f.model.editGuide(guide,index:0,remove:true,origin:stale) })
+        #expect(f.document.engine.revision() == prior)
+        #expect(f.model.selectedPage?.guides == [replacement])
+    }
+
+    @Test func resizeAndPenUseGuideTargetsAndCommitOnceOnMouseUpOrFinish() throws {
+        let f = try fixture("resize-and-pen-guide")
+        defer { f.document.close() }
+        let orig = try #require(f.model.gestureOrigin())
+        let guide = LayoutGuide(axis: .vertical, positionPt: 170)
+        #expect(step(f) { f.model.editGuide(guide, index: nil, remove: false, origin: orig) })
+        let id = try rect(f, "Inset", at: [100,120], size:[40,40])
+        f.model.setSelection([id])
+        let revision = f.document.engine.revision()
+        f.model.canvasMouseDown(at: f.geometry.viewPoint(CGPoint(x:140,y:140)), shift:false)
+        f.model.canvasMouseDragged(to: f.geometry.viewPoint(CGPoint(x:167,y:140)), shift:false)
+        #expect(f.model.snapFeedback?.x?.source.type == "guide")
+        let preview = try #require(f.model.drag?.preview)
+        #expect(abs(preview.maxX-170)<1e-8)
+        #expect(f.document.engine.revision() == revision)
+        step(f) { f.model.canvasMouseUp() }
+        #expect(f.document.engine.revision() == revision+1)
+        #expect(f.model.selection.bounds?.maxX == 170)
+
+        #expect(f.model.chooseTool(.pen))
+        let initial = f.document.engine.revision()
+        f.model.canvasMouseDown(at: f.geometry.viewPoint(CGPoint(x:167,y:244)), shift:false)
+        #expect(f.model.penDraft?.nodes.first?.p.x == 170)
+        f.model.canvasMouseUp()
+        f.model.canvasMouseDown(at: f.geometry.viewPoint(CGPoint(x:190,y:261)), shift:false)
+        f.model.canvasMouseUp()
+        #expect(f.document.engine.revision() == initial)
+        #expect(step(f) { f.model.finishPen() })
+        #expect(f.document.engine.revision() == initial+1)
+        #expect(f.model.selectedPage?.itemCount == 2)
+    }
+
 }

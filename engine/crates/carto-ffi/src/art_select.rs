@@ -15,6 +15,27 @@ fn failed(e: serde_json::Error) -> EngineError {
 
 #[uniffi::export]
 impl Engine {
+    /// Inspect the engine's page-space snap targets for a gesture or pen anchor.
+    pub fn art_snap(&self, page_id: String, request_json: String) -> Result<String, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(failed)?;
+        let result = self.with(|s| s.snap(&page_id, request))?;
+        serde_json::to_string(&result).map_err(failed)
+    }
+
+    /// Publish one guide gesture against its original History and page revision.
+    pub fn edit_page_guide(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        page_id: String,
+        edit_json: String,
+    ) -> Result<bool, EngineError> {
+        let edit = serde_json::from_str(&edit_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            s.edit_page_guide(&page_id, expected_revision, edit)
+        })
+    }
+
     /// The visible, unlocked artwork of a page at page point `(x_pt, y_pt)`,
     /// topmost first, as `ArtHits` JSON; `tolerance_pt` widens each
     /// stroke's band, in page points (a screen tolerance over the zoom).
@@ -27,6 +48,21 @@ impl Engine {
     ) -> Result<String, EngineError> {
         let hits = self.with(|s| s.art_hit(&page_id, [x_pt, y_pt], tolerance_pt))?;
         serde_json::to_string(&hits).map_err(failed)
+    }
+
+    /// Commit the transform from one pointer gesture to its original revision and History.
+    pub fn art_transform_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        request_json: String,
+    ) -> Result<bool, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.art_transform(request)?;
+            Ok(s.revision() != expected_revision)
+        })
     }
 
     /// Transform nodes from a `TransformRequest` JSON object, as one undo
@@ -124,5 +160,90 @@ mod tests {
                 .art_align(json!({"art_ids": [a], "edge": "left", "extra": 1}).to_string())
                 .is_err()
         );
+    }
+    #[test]
+    fn native_guide_gestures_refuse_a_document_locked_after_admission() {
+        let engine = Engine::new();
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"size_pt":[200,200]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let page = page["id"].as_str().unwrap().to_owned();
+        let path = json!({"at_pt":[20,20],"svg_d":"M0 0L20 20","stroke":"#112233"}).to_string();
+        let art: Value =
+            serde_json::from_str(&engine.art_add_path(page.clone(), path.clone()).unwrap())
+                .unwrap();
+        let history = engine.document_lifecycle_control();
+        let admission = history.begin_native_edit().unwrap();
+        if let Some(last) = admission.take_prior_receipts().last() {
+            history.acknowledge_history_receipts(last.sequence);
+        }
+        assert!(history.take_history_receipts().is_empty());
+        let revision = engine.revision();
+        let project = engine.project_json().unwrap();
+        engine.set_terrain_writable(false).unwrap();
+        let guide =
+            json!({"type":"add","guide":{"axis":"horizontal","position_pt":30}}).to_string();
+        let movement =
+            json!({"art_ids":[art["node"]["id"]],"op":{"type":"move","dx_pt":10,"dy_pt":0}});
+        for error in [
+            engine
+                .edit_page_guide(admission.clone(), revision, page.clone(), guide)
+                .unwrap_err(),
+            engine
+                .art_transform_native(admission.clone(), revision, movement.to_string())
+                .unwrap_err(),
+            engine
+                .art_add_path_native(admission.clone(), revision, page, path)
+                .unwrap_err(),
+        ] {
+            assert!(
+                error.to_string().contains("document is read-only"),
+                "{error}"
+            );
+        }
+        admission.finish();
+        assert_eq!(engine.revision(), revision);
+        assert_eq!(engine.project_json().unwrap(), project);
+        assert!(history.take_history_receipts().is_empty());
+    }
+
+    #[test]
+    fn native_guide_commit_checks_revision_and_original_history() {
+        let engine = Engine::new();
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"size_pt":[200.,200.]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let id = page["id"].as_str().unwrap().to_string();
+        let edit =
+            json!({"type":"add","guide":{"axis":"horizontal","position_pt":85.}}).to_string();
+        let origin = engine.document_lifecycle_control();
+        let admission = origin.begin_native_edit().unwrap();
+        let revision = engine.revision();
+        assert!(
+            engine
+                .edit_page_guide(admission.clone(), revision, id.clone(), edit.clone())
+                .unwrap()
+        );
+        admission.finish();
+        let query = json!({"point_pt":[90.,86.]}).to_string();
+        let result: Value =
+            serde_json::from_str(&engine.art_snap(id.clone(), query).unwrap()).unwrap();
+        assert_eq!(result["y"]["source"], json!({"type":"guide","index":0}));
+        let admitted = origin.begin_native_edit().unwrap();
+        assert!(
+            engine
+                .edit_page_guide(admitted.clone(), revision, id.clone(), edit.clone())
+                .is_err()
+        );
+        let now = engine.revision();
+        origin.invalidate();
+        assert!(engine.edit_page_guide(admitted, now, id, edit).is_err());
+        assert_eq!(engine.revision(), now);
     }
 }
