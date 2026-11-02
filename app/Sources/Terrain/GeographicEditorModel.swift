@@ -200,13 +200,16 @@ final class GeographicEditorModel {
         }
         return ["kind": "edit", "layer": layer, "edit": edit]
     }
-    func prepare() {
+    func prepare(_ reviewedAction: [String: Any]? = nil, expectedRevision: UInt64? = nil) {
         invalidate()
         guard !document.isLocked, document.terrainRequests.register(io) else { return }
         let engine = document.engine, owner = engine.documentLifecycleControl(), revision = engine.revision()
         do {
+            if let expectedRevision, expectedRevision != revision {
+                throw InvalidGeographicInput(message: "This record changed. Reload it and review the current evidence.")
+            }
             try engine.setTerrainWritable(writable: !document.isLocked)
-            let json = try jsonText(["operation_id": UUID().uuidString, "expected_revision": revision, "action": try action()])
+            let json = try jsonText(["operation_id": UUID().uuidString, "expected_revision": revision, "action": try reviewedAction ?? action()])
             let control = try TerrainOperationControl()
             io.start(cancelPreparation: { control.cancel() }, prepare: {
                 let result = try engine.prepareGeographicEdit(requestJson: json, control: control)
@@ -217,17 +220,19 @@ final class GeographicEditorModel {
             }, failure: { [weak self] in self?.message = tableErrorMessage($0) })
         } catch { message = tableErrorMessage(error) }
     }
-    func accept() {
+    @discardableResult
+    func accept(undoName: String? = nil) -> Bool {
         guard let prepared, let review, let history, !document.isLocked, owns(history, review.revision) else {
-            invalidate(); message = "The document changed. Prepare a new geographic preview."; return
+            invalidate(); message = "The document changed. Prepare a new geographic preview."; return false
         }
         do {
             let admission = try document.beginNativeEngineEdit(expectedHistory: history)
             defer { admission.finish() }
             let id = try document.engine.commitGeographicEditNative(admission: admission, prepared: prepared, acceptedDigest: review.digest)
             self.prepared = nil
-            document.registerEngineUndo(actionName: layer.isEmpty ? "Create editable geographic layer" : operation.rawValue)
+            document.registerEngineUndo(actionName: undoName ?? (layer.isEmpty ? "Create editable geographic layer" : operation.rawValue))
             document.changed(); document.state.selectedLayerIDs = [id]; reload(id)
-        } catch { invalidate(); message = tableErrorMessage(error) }
+            return true
+        } catch { invalidate(); message = tableErrorMessage(error); return false }
     }
 }

@@ -489,3 +489,179 @@ fn merged_polygons_require_attribute_decisions_and_retain_hole_and_parent_ids_of
     assert!(row.geometry_wkt.unwrap().contains("0.5"));
     assert_eq!(std::fs::read_to_string(src).unwrap(), original);
 }
+
+#[test]
+fn lookout_evidence_requires_explicit_source_reconciliation_and_retains_both_originals() {
+    use carto_core::lookout_evidence::{EvidenceReason, LookoutRecord};
+    use carto_data::derived_result::geographic::{
+        CorrectLookoutLocation, GeographicPage, GeographicQuery, LookoutFilter, LookoutUpdate,
+    };
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("field-points.geojson");
+    let bytes = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"key":"0007","name":"QA lookout"},"geometry":{"type":"Point","coordinates":[-114,48]}}]}"#;
+    std::fs::write(&src, bytes).unwrap();
+    let mut s = Session::new("Field evidence");
+    let source = s.import_vector(&src, None).unwrap().id.parse().unwrap();
+    let fork = apply(
+        &mut s,
+        GeographicAction::Fork {
+            source,
+            source_key: "key".into(),
+            name: "QA field points".into(),
+        },
+    )
+    .fork;
+    let layer = fork.layer_id;
+    let read = |s: &Session, query| {
+        s.snapshot_geographic_inspection(layer)
+            .unwrap()
+            .read(query, &TerrainReadControl::new(128 << 20).unwrap())
+            .unwrap()
+            .1
+    };
+    let queue = |s: &Session, filter| {
+        let GeographicPage::Ids { ids, .. } = read(
+            s,
+            GeographicQuery::LookoutQueue {
+                filter,
+                after: None,
+            },
+        ) else {
+            panic!("expected queue")
+        };
+        ids
+    };
+    let id = queue(&s, LookoutFilter::MissingEvidence).pop().unwrap();
+    let record: LookoutRecord = serde_json::from_value(json!({
+        "site_id":"site-0007","duplicate_candidate_of":"site-0008",
+        "citations":{"field-log":{"citation":"QA field log, sheet 7","confidence":"documented"}},
+        "structures":{"cab-a":{"status":"replaced","citation_id":"field-log"}},
+        "episodes":{"observation-one":{"structure_id":"cab-a","status":"staffed",
+            "observed_on":{"year":1966,"qualifier":"reported"},"continuous":false,"citation_id":"field-log"}},
+        "heights":{"cab-platform":{"structure_id":"cab-a","value":null,"unit":"unknown",
+            "reference":"ground_to_platform","citation_id":"field-log"}}
+    })).unwrap();
+    let reason = |text: &str| EvidenceReason {
+        reason: text.into(),
+        citation_id: "field-log".into(),
+    };
+    let edit = |record, correction, reconcile_source| GeographicAction::CurateLookout {
+        layer,
+        update: Box::new(LookoutUpdate {
+            feature_id: id.clone(),
+            record,
+            correction,
+            reconcile_source,
+        }),
+    };
+    let with_evidence = apply(&mut s, edit(record.clone(), None, None)).fork;
+    assert_eq!(with_evidence.local_sha256, fork.local_sha256);
+    assert_eq!(queue(&s, LookoutFilter::DuplicateCandidate), [id.as_str()]);
+    assert_eq!(queue(&s, LookoutFilter::MissingEvidence), [id.as_str()]);
+    s.set_column(&source.to_string(), "name", "'Renamed incoming record'")
+        .unwrap();
+    let comparison = apply(&mut s, GeographicAction::CompareSource { layer });
+    assert_eq!(comparison.fork.incoming.unwrap().conflicts, 1);
+    let GeographicPage::Ids { ids, .. } = read(&s, GeographicQuery::Conflicts { after: None })
+    else {
+        panic!()
+    };
+    assert_eq!(ids, ["0007"]);
+    apply(
+        &mut s,
+        GeographicAction::ResolveSource {
+            layer,
+            choices: BTreeMap::from([("0007".into(), ResolveGeography::KeepLocal)]),
+        },
+    );
+    assert_eq!(queue(&s, LookoutFilter::SourceChanged), [id.as_str()]);
+    let mut revised = record.clone();
+    let height = revised.heights.get_mut("cab-platform").unwrap();
+    height.value = Some("31.50".into());
+    height.unit = carto_core::terrain::VerticalUnit::InternationalFeet;
+    let correction = CorrectLookoutLocation {
+        source_xy: [-114.005, 48.01],
+        evidence: reason("Field control point from QA log"),
+    };
+    let BeginGeographicEdit::New(work) = s
+        .begin_geographic_edit(request(
+            &s,
+            edit(revised.clone(), Some(correction.clone()), None),
+        ))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(work.prepare().is_err());
+    let reviewed = apply(
+        &mut s,
+        edit(
+            revised.clone(),
+            Some(correction),
+            Some(reason(
+                "Verified the original and incoming site IDs against the QA log",
+            )),
+        ),
+    );
+    assert!(queue(&s, LookoutFilter::SourceChanged).is_empty());
+    assert!(queue(&s, LookoutFilter::MissingEvidence).is_empty());
+    let bound = &reviewed.fork.lookout_records[&id];
+    assert_eq!(
+        bound.corrections[0].previous_geometry_wkt,
+        "POINT (-114 48)"
+    );
+    assert_eq!(bound.reconciliations.len(), 1);
+    assert_eq!(
+        bound.reconciliations[0].previous_generation,
+        fork.base_generation
+    );
+    s.undo().unwrap();
+    assert_eq!(
+        s.project.geographic_forks[&layer].lookout_records[&id].record,
+        record
+    );
+    s.redo().unwrap();
+    let saved = dir.path().join("Reconciled field points.bcarto");
+    s.save_package(&saved).unwrap();
+    let s = Session::open_package(&saved).unwrap();
+    assert_eq!(s.project.schema_version, 31);
+    assert_eq!(
+        s.project.geographic_forks[&layer].lookout_records[&id],
+        *bound
+    );
+    let GeographicPage::LookoutDetail {
+        feature: Some(point),
+        evidence: Some(evidence),
+        ..
+    } = read(&s, GeographicQuery::Lookout { id: id.clone() })
+    else {
+        panic!()
+    };
+    assert_eq!(
+        point.geometry_wkt.as_deref(),
+        Some("POINT (-114.005 48.01)")
+    );
+    assert_eq!(evidence.record, revised);
+    for (generation, label) in [
+        (fork.base_generation, "QA lookout"),
+        (bound.original_generation, "Renamed incoming record"),
+    ] {
+        let GeographicPage::Record {
+            feature: Some(original),
+        } = read(
+            &s,
+            GeographicQuery::LookoutOriginal {
+                id: id.clone(),
+                source_key: "0007".into(),
+                generation,
+            },
+        )
+        else {
+            panic!()
+        };
+        assert_eq!(original.geometry_wkt.as_deref(), Some("POINT (-114 48)"));
+        assert_eq!(original.attributes["name"].as_deref(), Some(label));
+    }
+    assert_eq!(std::fs::read_to_string(src).unwrap(), bytes);
+}

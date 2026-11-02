@@ -13,6 +13,7 @@ struct AttributeTableView: View {
     @State private var deletingColumn: String?
     @State private var joining: JoinRequest?
     @State private var representation: RepresentationSelection?
+    @State private var lookout: RepresentationSelection?
 
     init(document: MapDocument) {
         self.document = document
@@ -66,6 +67,9 @@ struct AttributeTableView: View {
         .sheet(item: $calculator) { request in
             FieldCalculatorSheet(document: document, layerID: request.layerID, column: request.column)
         }
+        .sheet(item: $lookout) { selection in
+            LookoutDetailSheet(document: document, selection: selection)
+        }
         .sheet(item: $representation) { target in
             RepresentationGeometrySheet(document: document, selection: target)
         }
@@ -104,6 +108,12 @@ struct AttributeTableView: View {
             Label(layer.name, systemImage: "tablecells").font(.headline).lineLimit(1)
             if locked { Image(systemName: "lock.fill").help("The layer is locked") }
             Spacer()
+            Button("Record Details…") {
+                guard model.selection.count == 1, let rowid = model.selection.first else { return }
+                lookout = RepresentationSelection(layerID: layer.id, layerName: layer.name, rowid: rowid,
+                    revision: document.engine.revision(), history: document.engine.documentLifecycleControl())
+            }.disabled(model.selection.count != 1)
+                .help("Inspect source-attributed lookout evidence for the selected point on an editable geographic layer")
             Button("Join Table…") { chooseJoinFile(layerID: layer.id) }.disabled(editsDisabled)
                 .help(editHelp("Copy columns from a table file by a key"))
             Button("Add Column…") { calculator = CalculatorRequest(layerID: layer.id) }

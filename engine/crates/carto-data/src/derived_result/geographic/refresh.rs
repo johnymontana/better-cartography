@@ -10,6 +10,18 @@ pub enum ResolveGeography {
     UseIncoming,
 }
 
+pub(super) fn evidence_keys(fork: &GeographicFork) -> Result<String, DataError> {
+    let mut keys = std::collections::BTreeSet::new();
+    for record in fork.lookout_records.values() {
+        keys.extend(record.original_records.keys());
+        for review in &record.reconciliations {
+            keys.extend(review.previous_records.keys());
+            keys.extend(review.incoming_records.keys());
+        }
+    }
+    serde_json::to_string(&keys).map_err(invalid)
+}
+
 /// One row per original identifier. A split or merge can have several local descendants;
 /// they are never reassigned to an incoming record by name, coordinates or position.
 pub(super) fn comparison_sql(
@@ -29,6 +41,7 @@ pub(super) fn comparison_sql(
       source_diff AS (SELECT coalesce(b.k,i.k) k,b.sig base_sig,i.sig incoming_sig FROM base_records b FULL JOIN incoming_records i ON b.k=i.k)
       SELECT d.k,d.base_sig,d.incoming_sig,coalesce(r.n,0) relatives,r.fid,
         CASE WHEN d.base_sig IS NOT DISTINCT FROM d.incoming_sig THEN 'unchanged'
+             WHEN d.k IN (SELECT unnest(?1::JSON::VARCHAR[])) THEN 'conflict'
              WHEN d.base_sig IS NULL AND r.k IS NULL THEN 'use_incoming'
              WHEN d.incoming_sig IS NULL AND r.k IS NULL THEN 'converged'
              WHEN r.n=1 AND r.fid='site-'||system.main.sha256('{id}:'||d.k) AND r.sig=d.incoming_sig THEN 'converged'
@@ -46,8 +59,10 @@ fn compare(
     fields: &[DerivedField],
 ) -> Result<(), DataError> {
     let query = comparison_sql(fork, base, current, incoming, fields);
-    db.conn()
-        .execute_batch(&format!("CREATE TEMP TABLE __carto_geo_compare AS {query}"))?;
+    db.conn().execute(
+        &format!("CREATE TEMP TABLE __carto_geo_compare AS {query}"),
+        [evidence_keys(fork)?],
+    )?;
     Ok(())
 }
 pub(super) fn next(

@@ -82,17 +82,9 @@ pub fn prepare_lookout_update(
     }
     let origins: Vec<String> = serde_json::from_str(&keys).map_err(invalid)?;
     let mut hashes = BTreeMap::new();
-    let sql = format!(
-        "SELECT {} FROM {} WHERE {}::VARCHAR=?",
-        row_digest(&base.estimate.fields, &fork.geometry_column),
-        base.qualified,
-        quote_ident(&fork.key_column)
-    );
-    let mut statement = db.conn().prepare(&sql)?;
     for key in &origins {
-        let mut rows = statement.query([key])?;
-        if let Some(row) = rows.next()? {
-            hashes.insert(key.clone(), row.get(0)?);
+        if let Some(hash) = source_row_hash(db, fork, &base, key)? {
+            hashes.insert(key.clone(), hash);
         }
     }
     let old = fork.lookout_records.get(feature);
@@ -108,6 +100,8 @@ pub fn prepare_lookout_update(
             let decision=update.reconcile_source.as_ref().ok_or_else(||invalid("The frozen source row changed. Review the original and incoming evidence before reattaching these notes."))?;
             decision.validate(&update.record).map_err(invalid)?;
             reconciliations.push(SourceReconciliation {
+                previous_generation: old.original_generation,
+                incoming_generation: fork.base_generation,
                 previous_records: old.original_records.clone(),
                 incoming_records: hashes.clone(),
                 decision: decision.clone(),
@@ -157,6 +151,9 @@ pub fn prepare_lookout_update(
     }
     let entry = CuratedLookout {
         record: update.record.clone(),
+        original_generation: old
+            .filter(|r| r.original_records == hashes)
+            .map_or(fork.base_generation, |r| r.original_generation),
         original_records: hashes,
         corrections,
         reconciliations,
@@ -170,4 +167,153 @@ pub fn prepare_lookout_update(
     stage.changed_features = vec![feature.clone()];
     check(control)?;
     Ok(stage)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LookoutFilter {
+    All,
+    MissingEvidence,
+    PossibleContradiction,
+    DuplicateCandidate,
+    SourceChanged,
+}
+
+pub(super) fn source_row_hash(
+    db: &Database,
+    fork: &GeographicFork,
+    base: &SourceFacts,
+    key: &str,
+) -> Result<Option<String>, DataError> {
+    let sql = format!(
+        "SELECT {} FROM {} WHERE {}::VARCHAR=?",
+        row_digest(&base.estimate.fields, &fork.geometry_column),
+        base.qualified,
+        quote_ident(&fork.key_column)
+    );
+    let mut stmt = db.conn().prepare(&sql)?;
+    let mut rows = stmt.query([key])?;
+    Ok(rows.next()?.map(|r| r.get(0)).transpose()?)
+}
+
+pub(super) fn lookout_binding_matches(
+    db: &Database,
+    fork: &GeographicFork,
+    base: &SourceFacts,
+    entry: &CuratedLookout,
+    keys: &[String],
+) -> Result<bool, DataError> {
+    let mut present = 0;
+    for key in keys {
+        let hash = source_row_hash(db, fork, base, key)?;
+        if hash.as_ref() != entry.original_records.get(key) {
+            return Ok(false);
+        }
+        present += usize::from(hash.is_some());
+    }
+    Ok(present == entry.original_records.len())
+}
+
+pub(super) fn evidence_flags(evidence: Option<&CuratedLookout>) -> Vec<LookoutFilter> {
+    use carto_core::lookout_evidence::{HeightReference, OperationalStatus};
+    let Some(entry) = evidence else {
+        return vec![LookoutFilter::MissingEvidence];
+    };
+    let record = &entry.record;
+    let mut flags = Vec::new();
+    if record.citations.is_empty()
+        || !record.episodes.values().any(|e| {
+            e.status != OperationalStatus::Unknown
+                && (e.observed_on.is_some()
+                    || e.first_operated.is_some()
+                    || e.last_operated.is_some())
+        })
+        || !record.heights.values().any(|h| {
+            h.value.is_some()
+                && h.unit.metres_per_unit().is_some()
+                && h.reference != HeightReference::Unknown
+        })
+    {
+        flags.push(LookoutFilter::MissingEvidence);
+    }
+    if record.duplicate_candidate_of.is_some() {
+        flags.push(LookoutFilter::DuplicateCandidate);
+    }
+    if record.episodes.values().enumerate().any(|(i, a)| {
+        record.episodes.values().skip(i + 1).any(|b| {
+            a.status != OperationalStatus::Unknown
+                && b.status != OperationalStatus::Unknown
+                && a.status != b.status
+                && a.observed_on.is_some()
+                && a.observed_on == b.observed_on
+                && a.structure_id == b.structure_id
+        })
+    }) || record.heights.values().enumerate().any(|(i, a)| {
+        record.heights.values().skip(i + 1).any(|b| {
+            if a.reference == HeightReference::Unknown
+                || a.reference != b.reference
+                || a.structure_id != b.structure_id
+                || a.episode_id != b.episode_id
+            {
+                return false;
+            }
+            let metres = |h: &carto_core::lookout_evidence::LookoutHeight| {
+                Some(h.value.as_ref()?.parse::<f64>().ok()? * h.unit.metres_per_unit()?)
+            };
+            matches!((metres(a),metres(b)), (Some(x),Some(y)) if (x-y).abs()>1e-6)
+        })
+    }) {
+        flags.push(LookoutFilter::PossibleContradiction);
+    }
+    flags
+}
+
+pub(super) fn lookout_queue(
+    db: &Database,
+    fork: &GeographicFork,
+    base: &SourceFacts,
+    current: &str,
+    filter: LookoutFilter,
+    after: Option<&str>,
+    control: &TerrainReadControl,
+) -> Result<GeographicPage, DataError> {
+    let geom = quote_ident(&fork.geometry_column);
+    let stored_ids =
+        serde_json::to_string(&fork.lookout_records.keys().collect::<Vec<_>>()).map_err(invalid)?;
+    let sql=format!("WITH saved AS (SELECT unnest(?1::JSON::VARCHAR[]) AS fid),
+        points AS (SELECT {LOCAL_ID} fid,{SOURCE_KEYS} origins FROM {current} WHERE {geom} IS NULL OR system.main.ST_GeometryType({geom})='POINT')
+        SELECT coalesce(points.fid,saved.fid) AS id,points.origins FROM points FULL JOIN saved USING(fid)
+        WHERE ?2::VARCHAR IS NULL OR coalesce(points.fid,saved.fid)>?2 ORDER BY id");
+    let mut stmt = db.conn().prepare(&sql)?;
+    let mut rows = stmt.query(duckdb::params![stored_ids, after])?;
+    let mut ids = Vec::new();
+    let mut next = None;
+    while let Some(row) = rows.next()? {
+        check(control)?;
+        let id: String = row.get(0)?;
+        let entry = fork.lookout_records.get(&id);
+        let include = match filter {
+            LookoutFilter::All => true,
+            LookoutFilter::SourceChanged => match (entry, row.get::<_, Option<String>>(1)?) {
+                (Some(e), Some(origins)) => !lookout_binding_matches(
+                    db,
+                    fork,
+                    base,
+                    e,
+                    &serde_json::from_str::<Vec<String>>(&origins).map_err(invalid)?,
+                )?,
+                (Some(_), None) => true,
+                _ => false,
+            },
+            _ => evidence_flags(entry).contains(&filter),
+        };
+        if include {
+            if ids.len() == 50 {
+                next = ids.last().cloned();
+                break;
+            }
+            ids.push(id);
+        }
+    }
+    Ok(GeographicPage::Ids { ids, next })
 }

@@ -111,15 +111,32 @@ impl GeographicFork {
         if self.lookout_records.len() > 50_000 {
             return Err("Too many curated local records.".into());
         }
+        let original_keys = |records: &BTreeMap<String, String>| {
+            records.len() <= 128
+                && records.iter().all(|(key, h)| {
+                    !key.is_empty()
+                        && key.len() <= 512
+                        && !key.chars().any(char::is_control)
+                        && hash(h)
+                })
+        };
+        let mut sites = std::collections::BTreeSet::new();
         for (id, entry) in &self.lookout_records {
             if id.is_empty()
                 || id.len() > 256
                 || id.chars().any(char::is_control)
-                || entry.original_records.len() > 128
-                || entry
-                    .original_records
-                    .iter()
-                    .any(|(key, h)| key.is_empty() || key.len() > 512 || !hash(h))
+                || !sites.insert(&entry.record.site_id)
+                || !self.applied.contains_key(&entry.original_generation)
+                || !original_keys(&entry.original_records)
+                || entry.reconciliations.len() > 128
+                || !entry.consistent_source_history()
+                || entry.reconciliations.iter().any(|r| {
+                    !self.applied.contains_key(&r.previous_generation)
+                        || !self.applied.contains_key(&r.incoming_generation)
+                        || !original_keys(&r.previous_records)
+                        || !original_keys(&r.incoming_records)
+                        || r.decision.validate(&entry.record).is_err()
+                })
                 || entry.corrections.len() > 128
                 || entry.corrections.iter().any(|c| {
                     !entry.record.citations.contains_key(&c.citation_id)

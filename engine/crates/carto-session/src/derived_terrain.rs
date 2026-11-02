@@ -917,6 +917,20 @@ pub(crate) fn referenced_generation_tables(project: &Project) -> BTreeSet<String
     use carto_core::derived::{DerivedLineage, DerivedStorage};
     for fork in project.geographic_forks.values() {
         tables.insert(fork.base_table());
+        for binding in fork.lookout_records.values() {
+            let mut retain = |generation| {
+                tables.insert(carto_core::geographic_fork::table(
+                    fork.layer_id,
+                    generation,
+                    true,
+                ));
+            };
+            retain(binding.original_generation);
+            for decision in &binding.reconciliations {
+                retain(decision.previous_generation);
+                retain(decision.incoming_generation);
+            }
+        }
         tables.insert(fork.current_table());
         if let Some(pending) = &fork.incoming {
             tables.insert(carto_core::geographic_fork::table(

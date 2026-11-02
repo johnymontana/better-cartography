@@ -160,6 +160,7 @@ pub struct LookoutRecord {
 pub struct CuratedLookout {
     pub record: LookoutRecord,
     /// Per-original-record hashes. Materialized source equality must be re-established after a refresh.
+    pub original_generation: uuid::Uuid,
     pub original_records: BTreeMap<String, String>,
     pub corrections: Vec<CoordinateCorrection>,
     pub reconciliations: Vec<SourceReconciliation>,
@@ -241,6 +242,8 @@ impl LookoutRecord {
                 return Err("An episode refers to an unknown structure.".into());
             }
             if let (Some(a), Some(b)) = (e.first_operated, e.last_operated)
+                && matches!(a.qualifier, DateQualifier::Reported | DateQualifier::After)
+                && matches!(b.qualifier, DateQualifier::Reported | DateQualifier::Before)
                 && a.calendar_bounds()?.0 > b.calendar_bounds()?.1
             {
                 return Err("The episode ends before its first possible start.".into());
@@ -284,6 +287,8 @@ pub struct EvidenceReason {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceReconciliation {
+    pub previous_generation: uuid::Uuid,
+    pub incoming_generation: uuid::Uuid,
     pub previous_records: BTreeMap<String, String>,
     pub incoming_records: BTreeMap<String, String>,
     pub decision: EvidenceReason,
@@ -294,5 +299,31 @@ impl EvidenceReason {
             return Err("Record a reason and a saved citation for this decision.".into());
         }
         Ok(())
+    }
+}
+
+impl CuratedLookout {
+    pub fn consistent_source_history(&self) -> bool {
+        self.reconciliations.windows(2).all(|pair| {
+            pair[0].incoming_generation == pair[1].previous_generation
+                && pair[0].incoming_records == pair[1].previous_records
+        }) && self.reconciliations.last().is_none_or(|last| {
+            last.incoming_generation == self.original_generation
+                && last.incoming_records == self.original_records
+        })
+    }
+
+    pub fn hash_for(&self, generation: uuid::Uuid, source_key: &str) -> Option<&str> {
+        let hashes = std::iter::once((self.original_generation, &self.original_records)).chain(
+            self.reconciliations.iter().flat_map(|r| {
+                [
+                    (r.previous_generation, &r.previous_records),
+                    (r.incoming_generation, &r.incoming_records),
+                ]
+            }),
+        );
+        hashes
+            .filter(|(id, _)| *id == generation)
+            .find_map(|(_, records)| records.get(source_key).map(String::as_str))
     }
 }
