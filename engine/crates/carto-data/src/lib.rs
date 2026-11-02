@@ -25,6 +25,7 @@ mod import_diagnostics;
 pub mod intake;
 mod interrupt_guard;
 pub mod map_image;
+mod numeric;
 // PNG, JPEG and TIFF images placed on pages, through /vsimem (#874).
 pub mod placed_image;
 pub use import_diagnostics::{ImportDiagnostics, ImportWarning, ImportedGeometryFacts};

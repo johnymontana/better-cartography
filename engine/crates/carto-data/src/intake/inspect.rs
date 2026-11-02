@@ -215,7 +215,7 @@ impl FrozenIntake {
         preview: &mut DatasetPreview,
         keep_going: &mut dyn FnMut() -> bool,
     ) -> Result<(), DataError> {
-        let dataset = open_dataset(path, preview.format)?;
+        let dataset = open_dataset(path, preview.format, keep_going)?;
         let unknown = if preview.format == IntakeFormat::GeoPackage {
             super::gpkg::unknown_srs_tables(&dataset)?
         } else {
@@ -436,7 +436,14 @@ pub(super) fn fid_column(layer: &gdal::vector::Layer<'_>) -> Result<Option<Strin
     Ok((!name.is_empty()).then(|| name.to_string()))
 }
 
-pub(super) fn open_dataset(path: &Path, format: IntakeFormat) -> Result<Dataset, DataError> {
+pub(super) fn open_dataset(
+    path: &Path,
+    format: IntakeFormat,
+    keep_going: &mut dyn FnMut() -> bool,
+) -> Result<Dataset, DataError> {
+    if format == IntakeFormat::GeoJson {
+        super::geojson::check_numbers(path, keep_going)?;
+    }
     if format == IntakeFormat::GeoParquet {
         super::parquet::qualify(path)?;
     }

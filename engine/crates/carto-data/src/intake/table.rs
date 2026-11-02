@@ -171,6 +171,21 @@ fn columns(
         .collect()
 }
 
+// OGR's string getter returns an empty string for an unset field. Preserve
+// SQL NULL for both absent properties and explicit nulls, including XY inputs.
+fn has_value(feature: &Feature<'_>, index: usize) -> Result<bool, DataError> {
+    let index = i32::try_from(index).map_err(problem)?;
+    Ok(unsafe { gdal_sys::OGR_F_IsFieldSetAndNotNull(feature.c_feature(), index) } != 0)
+}
+
+fn source_text(feature: &Feature<'_>, index: usize) -> Result<Option<String>, DataError> {
+    if has_value(feature, index)? {
+        Ok(feature.field_as_string(index)?)
+    } else {
+        Ok(None)
+    }
+}
+
 fn distinct_name(preferred: &str, columns: &[Column]) -> String {
     let mut name = preferred.to_owned();
     while columns
@@ -227,7 +242,7 @@ impl FrozenIntake {
         if format.is_raster() {
             return Err(problem("Use the raster intake parameters for an image"));
         }
-        let source = open_dataset(&path, format)?;
+        let source = open_dataset(&path, format, &mut || progress(0))?;
         let unknown = format == IntakeFormat::GeoPackage
             && super::gpkg::unknown_srs_tables(&source)?.contains(&selection.layer);
         let mut layer = source.layer_by_name(&selection.layer)?;
@@ -360,8 +375,8 @@ impl FrozenIntake {
             }
             let mut dest = Feature::new(target.defn())?;
             if let Some((x, y)) = xy {
-                let x = feature.field_as_string(x)?;
-                let y = feature.field_as_string(y)?;
+                let x = source_text(&feature, x)?;
+                let y = source_text(&feature, y)?;
                 match (x, y) {
                     (None, None) => {}
                     (Some(x), Some(y)) => {
@@ -417,6 +432,10 @@ impl FrozenIntake {
                     }
                     continue;
                 };
+                if !has_value(&feature, index)? {
+                    dest.set_field_null(i)?;
+                    continue;
+                }
                 if undeclared_encoding
                     && c.ty == OGRFieldType::OFTString
                     && feature

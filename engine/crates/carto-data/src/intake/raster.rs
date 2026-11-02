@@ -113,7 +113,7 @@ impl FrozenIntake {
         let format = IntakeFormat::of(&path)
             .filter(|f| f.is_raster())
             .ok_or_else(|| problem("Select a GeoTIFF or georeferenced image"))?;
-        let source = open_dataset(&path, format)?;
+        let source = open_dataset(&path, format, &mut || progress(0.0))?;
         let transform = source.geo_transform().map_err(|_| {
             problem("Raster has no map transform. Use Place Image in Layout for page artwork.")
         })?;
@@ -249,7 +249,7 @@ impl FrozenIntake {
                 "GDAL could not prepare map imagery: {message}"
             )));
         }
-        let output = open_dataset(&destination, IntakeFormat::GeoTiff)?;
+        let output = open_dataset(&destination, IntakeFormat::GeoTiff, &mut || progress(1.0))?;
         if output.raster_size() != (width, height)
             || output.geo_transform()? != transform
             || output.spatial_ref()? != srs

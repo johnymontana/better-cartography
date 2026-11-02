@@ -631,3 +631,112 @@ fn parquet_decimal_is_refused_before_gdal_can_round_it() {
         "{detail}"
     );
 }
+
+#[test]
+fn geojson_text_and_xy_keep_missing_null_empty_zero_distinct() {
+    use gdal::{Dataset, vector::LayerAccess};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sites.geojson");
+    fs::write(
+        &path,
+        r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","geometry":null,"properties":{"count":17,"code":"known","x":1,"y":2}},
+      {"type":"Feature","geometry":null,"properties":{}},
+      {"type":"Feature","geometry":null,"properties":{"count":null,"code":null,"x":null,"y":null}},
+      {"type":"Feature","geometry":null,"properties":{"count":0,"code":"","x":0,"y":0}}
+    ]}"#,
+    )
+    .unwrap();
+    let frozen =
+        FrozenIntake::open(&path, dir.path(), IntakeLimits::default(), &mut || true).unwrap();
+    let selection = TableSelection {
+        member: "sites.geojson".into(),
+        layer: "sites".into(),
+        fields: Some(
+            ["count", "code"]
+                .map(|name| SelectedField {
+                    name: name.into(),
+                    policy: FieldPolicy::Text,
+                })
+                .to_vec(),
+        ),
+        missing_crs: Some("EPSG:4326".into()),
+        geometry: GeometrySelection::Xy {
+            x: "x".into(),
+            y: "y".into(),
+        },
+    };
+    let staged = frozen
+        .prepare_table(&selection, dir.path(), &mut |_| true)
+        .unwrap();
+    let db = Dataset::open(staged.path()).unwrap();
+    let mut layer = db.layer_by_name("intake").unwrap();
+    let actual: Vec<_> = layer
+        .features()
+        .map(|f| {
+            (
+                f.field_as_string(0).unwrap(),
+                f.field_as_string(1).unwrap(),
+                !unsafe { gdal_sys::OGR_F_GetGeometryRef(f.c_feature()) }.is_null(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            (Some("17".into()), Some("known".into()), true),
+            (None, None, false),
+            (None, None, false),
+            (Some("0".into()), Some("".into()), true)
+        ]
+    );
+}
+
+#[test]
+fn geojson_numbers_are_checked_before_schema_inference_or_text_conversion() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sites.geojson");
+    for (literal, accepted) in [
+        ("18446744073709551615", false),
+        ("9007199254740993", false),
+        ("0.123456789012345678901234", false),
+        ("1e-400", false),
+        ("1e400", false),
+        ("9007199254740992", true),
+        ("-114.0156250", true),
+        ("0.100e-3", true),
+        (r#""18446744073709551615""#, true),
+    ] {
+        fs::write(
+            &path,
+            format!(r#"{{"type":"Feature","geometry":null,"properties":{{"raw":{literal}}}}}"#),
+        )
+        .unwrap();
+        let frozen =
+            FrozenIntake::open(&path, dir.path(), IntakeLimits::default(), &mut || true).unwrap();
+        let report = frozen.inspect(&mut || true).unwrap();
+        let selection = TableSelection {
+            member: "sites.geojson".into(),
+            layer: "sites".into(),
+            fields: Some(vec![SelectedField {
+                name: "raw".into(),
+                policy: FieldPolicy::Text,
+            }]),
+            missing_crs: None,
+            geometry: GeometrySelection::AttributeTable,
+        };
+        assert_eq!(
+            report.datasets[0].diagnostics.is_empty(),
+            accepted,
+            "{literal}: {:?}",
+            report.datasets[0].diagnostics
+        );
+        let prepared = frozen.prepare_table(&selection, dir.path(), &mut |_| true);
+        if accepted {
+            prepared.unwrap();
+        } else {
+            assert!(report.datasets[0].tables.is_empty());
+            assert!(prepared.err().unwrap().to_string().contains("precision"));
+        }
+    }
+}

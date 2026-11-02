@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 18
+      "maximum": 19
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -105,6 +105,12 @@
       "additionalProperties": {
         "$ref": "#/$defs/DerivedResult"
       }
+    },
+    "local_intakes": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/LocalIntake"
+      }
     }
   },
   "required": [
@@ -124,6 +130,7 @@
         "schema_version": {
           "const": 6
         },
+        "local_intakes": false,
         "derived_results": false,
         "measurement_policy": false,
         "layers": {
@@ -152,6 +159,7 @@
         "schema_version": {
           "const": 7
         },
+        "local_intakes": false,
         "derived_results": false,
         "measurement_policy": false,
         "visibility": {
@@ -181,6 +189,7 @@
         "schema_version": {
           "const": 8
         },
+        "local_intakes": false,
         "derived_results": false,
         "measurement_policy": false,
         "visibility": {
@@ -236,6 +245,7 @@
         "schema_version": {
           "const": 9
         },
+        "local_intakes": false,
         "derived_results": false,
         "visibility": {
           "type": "object"
@@ -260,6 +270,7 @@
         "schema_version": {
           "const": 12
         },
+        "local_intakes": false,
         "derived_results": false,
         "visibility": {
           "type": "object"
@@ -370,6 +381,7 @@
         "schema_version": {
           "const": 18
         },
+        "local_intakes": false,
         "derived_results": {
           "type": "object",
           "minProperties": 1,
@@ -384,6 +396,32 @@
       },
       "required": [
         "derived_results"
+      ]
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 19
+        },
+        "local_intakes": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 4096
+        },
+        "derived_results": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 4096
+        },
+        "visibility": {
+          "type": "object"
+        },
+        "measurement_policy": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "local_intakes"
       ]
     }
   ],
@@ -7909,6 +7947,340 @@
         "split",
         "aggregate",
         "many_to_many"
+      ]
+    },
+    "LocalIntake": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reviewed_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "gdal_version": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "container": {
+          "$ref": "#/$defs/IntakeMember"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IntakeMember"
+          }
+        },
+        "snapshot_sha256": {
+          "type": "string"
+        },
+        "selection_sha256": {
+          "type": "string"
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalIntakeOutput"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "generation",
+        "reviewed_revision",
+        "version",
+        "gdal_version",
+        "name",
+        "container",
+        "members",
+        "snapshot_sha256",
+        "selection_sha256",
+        "outputs"
+      ]
+    },
+    "IntakeMember": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "bytes"
+      ]
+    },
+    "LocalIntakeOutput": {
+      "type": "object",
+      "properties": {
+        "member": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "driver": {
+          "type": "string"
+        },
+        "storage": {
+          "$ref": "#/$defs/LocalIntakeStorage"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "member",
+        "name",
+        "driver",
+        "storage"
+      ]
+    },
+    "LocalIntakeStorage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "source_table": {
+              "type": "string"
+            },
+            "table": {
+              "type": "string"
+            },
+            "rows": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/IntakeField"
+              }
+            },
+            "mapping": {
+              "$ref": "#/$defs/IntakeGeometryPolicy"
+            },
+            "spatial": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntakeSpatialColumn"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "table"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "source_table",
+            "table",
+            "rows",
+            "fields",
+            "mapping"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "layer_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "file": {
+              "$ref": "#/$defs/ManagedTerrainFile"
+            },
+            "source_bands": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              }
+            },
+            "numeric_band_display": {
+              "type": "boolean"
+            },
+            "size": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "transform": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 6,
+              "maxItems": 6
+            },
+            "crs": {
+              "$ref": "#/$defs/IntakeResolvedCrs"
+            },
+            "kind": {
+              "type": "string",
+              "const": "raster"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "layer_id",
+            "file",
+            "source_bands",
+            "numeric_band_display",
+            "size",
+            "transform",
+            "crs"
+          ]
+        }
+      ]
+    },
+    "IntakeField": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "source_type": {
+          "type": "string"
+        },
+        "saved_type": {
+          "type": "string"
+        },
+        "converted_to_text": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "source_type",
+        "saved_type",
+        "converted_to_text"
+      ]
+    },
+    "IntakeGeometryPolicy": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "declared"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "attribute_table"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "string"
+            },
+            "y": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "xy"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "x",
+            "y"
+          ]
+        }
+      ]
+    },
+    "IntakeSpatialColumn": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "column": {
+          "type": "string"
+        },
+        "crs": {
+          "$ref": "#/$defs/IntakeResolvedCrs"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "column",
+        "crs"
+      ]
+    },
+    "IntakeResolvedCrs": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/Crs"
+        },
+        "assigned": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "assigned"
       ]
     }
   }

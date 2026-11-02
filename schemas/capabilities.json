@@ -10241,6 +10241,288 @@
       }
     },
     {
+      "id": "data.intake.describe",
+      "version": 1,
+      "domain": "data",
+      "kind": "job",
+      "summary": "Inspect a local dataset or ZIP and its sidecars before selecting fields and bands.",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Explicit local original or bounded ZIP."
+        },
+        {
+          "name": "scratch_directory",
+          "type": "path",
+          "unit": "none",
+          "required": false,
+          "doc": "Optional directory for private working files."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "local-intake.schema.json#/$defs/IntakeInspection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#433",
+      "tests": [
+        "controlled_local_intake_inspects_and_publishes_reviewed_originals"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_local_intake"
+        ],
+        "ffi": [
+          "LocalIntakeOperation.inspect"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MapDocument.showLocalIntake",
+          "LocalIntakeSheet"
+        ]
+      }
+    },
+    {
+      "id": "data.intake.get_matrix",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "List the installed local data adapters and versioned intake ceilings.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "local-intake.schema.json#/$defs/IntakeMatrix"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#433",
+      "tests": [
+        "controlled_local_intake_inspects_and_publishes_reviewed_originals"
+      ],
+      "bindings": {
+        "session": [
+          "intake_matrix"
+        ],
+        "ffi": [
+          "Engine.local_intake_matrix"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LocalIntakeSheet"
+        ]
+      }
+    },
+    {
+      "id": "data.intake.import",
+      "version": 1,
+      "domain": "data",
+      "kind": "job",
+      "summary": "Add the reviewed local data selection in one undoable edit.",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Explicit local original or bounded ZIP."
+        },
+        {
+          "name": "scratch_directory",
+          "type": "path",
+          "unit": "none",
+          "required": false,
+          "doc": "Optional directory for private working files."
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable UUID for this intended intake."
+        },
+        {
+          "name": "selection",
+          "type": "json",
+          "schema": "local-intake.schema.json#/$defs/LocalSelection",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact inspected source hash, selected sublayers, fields, geometry or bands."
+        },
+        {
+          "name": "preview_digest",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Digest of the reviewed private preparation."
+        }
+      ],
+      "result": {
+        "type": "string"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked",
+        "terrain_writable"
+      ],
+      "cancellable": true,
+      "undoable": true,
+      "owner": "#433",
+      "tests": [
+        "controlled_local_intake_inspects_and_publishes_reviewed_originals"
+      ],
+      "bindings": {
+        "session": [
+          "Session.commit_local_intake"
+        ],
+        "ffi": [
+          "Engine.commit_local_intake_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LocalIntakeSheet"
+        ]
+      }
+    },
+    {
+      "id": "data.intake.list",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "List published original source snapshots, document tables, map layers and declared CRS.",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "local-intake.schema.json#/$defs/LocalIntake"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#433",
+      "tests": [
+        "controlled_local_intake_inspects_and_publishes_reviewed_originals"
+      ],
+      "bindings": {
+        "session": [
+          "Session.inspect_local_intakes"
+        ],
+        "ffi": [
+          "Engine.local_intake_records"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LocalIntakeSheet"
+        ]
+      }
+    },
+    {
+      "id": "data.intake.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "job",
+      "summary": "Prepare selected original map layers and attribute tables in private storage for review.",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Explicit local original or bounded ZIP."
+        },
+        {
+          "name": "scratch_directory",
+          "type": "path",
+          "unit": "none",
+          "required": false,
+          "doc": "Optional directory for private working files."
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable UUID for this intended intake."
+        },
+        {
+          "name": "selection",
+          "type": "json",
+          "schema": "local-intake.schema.json#/$defs/LocalSelection",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact inspected source hash, selected sublayers, fields, geometry or bands."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "local-intake.schema.json#/$defs/LocalIntakeReview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#433",
+      "tests": [
+        "controlled_local_intake_inspects_and_publishes_reviewed_originals"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_local_intake"
+        ],
+        "ffi": [
+          "InspectedLocalData.prepare"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LocalIntakeSheet"
+        ]
+      }
+    },
+    {
       "id": "data.join.apply",
       "version": 1,
       "domain": "data",

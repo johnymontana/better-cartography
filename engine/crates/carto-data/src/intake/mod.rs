@@ -1,5 +1,6 @@
 //! Qualified local dataset intake. A frozen collection is private to an
 //! inspection or preparation and retains the exact bytes of its sidecars.
+mod geojson;
 mod gpkg;
 mod inspect;
 mod raster;
