@@ -231,6 +231,8 @@ impl VisibilitySettings {
             );
         }
         let mut ids = BTreeSet::new();
+        let mut outputs = BTreeSet::new();
+        let mut generations = BTreeSet::new();
         for scenario in &self.scenarios {
             if !identifier(&scenario.id) || !ids.insert(&scenario.id) {
                 return fail(
@@ -241,6 +243,8 @@ impl VisibilitySettings {
             }
             if let Some(cohort) = &scenario.cohort
                 && (cohort.validate().is_err()
+                    || !outputs.insert(cohort.snapshot.layer_id)
+                    || !generations.insert(cohort.generation)
                     || scenario
                         .membership
                         .as_ref()
@@ -249,7 +253,7 @@ impl VisibilitySettings {
                 return fail(
                     InvalidValue,
                     "scenarios",
-                    "the cohort recipe, source stamp and membership snapshot must agree",
+                    "each cohort must own a unique output and generation matching its recipe and membership snapshot",
                 );
             }
             if scenario

@@ -617,6 +617,24 @@ impl Project {
         }
         if let Some(visibility) = &self.visibility {
             visibility.validate().map_err(|e| e.to_string())?;
+            for receipt in visibility
+                .scenarios
+                .iter()
+                .filter_map(|s| s.cohort.as_ref())
+            {
+                if let Some(layer) = self.layer(receipt.snapshot.layer_id) {
+                    receipt.validate_live_layer(layer)?;
+                }
+                if self.layer(receipt.definition.source_fork).is_some()
+                    && !self
+                        .geographic_forks
+                        .contains_key(&receipt.definition.source_fork)
+                {
+                    return Err(
+                        "The observer inventory must be an editable geographic layer.".into(),
+                    );
+                }
+            }
         }
         validate_pages(&self.pages)?;
         validate_swatches(&self.swatches)?;

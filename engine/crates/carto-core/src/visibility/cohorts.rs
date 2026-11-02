@@ -417,6 +417,20 @@ impl CohortReceipt {
         }
         Ok(())
     }
+    pub fn validate_live_layer(&self, layer: &crate::Layer) -> Result<(), String> {
+        if !matches!(&layer.kind, crate::LayerKind::Vector {
+            source: crate::VectorSource::Table { table, geometry_column, crs, derived: None }, ..
+        } if layer.id == self.snapshot.layer_id && table == &self.table()
+            && geometry_column == "geom" && crs == &self.source_crs)
+        {
+            return Err(
+                "The observer layer must read its recorded membership table, geometry and CRS."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     pub fn table(&self) -> String {
         crate::derived::result_table(self.generation, "output")
     }

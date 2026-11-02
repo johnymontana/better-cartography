@@ -734,7 +734,14 @@ fn saved_scenario_retains_checked_reasons_and_tracks_evidence_edits() {
         GeographicPage, GeographicQuery, GeographicVersion, LookoutUpdate,
     };
     use serde_json::json;
-    let dir = tempfile::tempdir().unwrap();
+    let keep = std::env::var_os("CARTO_KEEP_SCENARIO_FIXTURE");
+    let dir = match &keep {
+        Some(root) => tempfile::Builder::new()
+            .prefix("cohort-993-")
+            .tempdir_in(root)
+            .unwrap(),
+        None => tempfile::tempdir().unwrap(),
+    };
     let file = dir.path().join("qa-sites.geojson");
     std::fs::write(&file,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"key":"0007","name":"Bald Mountain"},"geometry":{"type":"Point","coordinates":[-114,48]}},{"type":"Feature","properties":{"key":"0008","name":"Bald Mountain"},"geometry":{"type":"Point","coordinates":[-113,47]}}]}"#).unwrap();
     let mut s = Session::new("Documented seasons");
@@ -856,6 +863,61 @@ fn saved_scenario_retains_checked_reasons_and_tracks_evidence_edits() {
     assert!(s.capture_observer_scenario("historical".into()).is_err());
     s.redo().unwrap();
     assert!(read(&s).current);
+    // Removing either live participant archives the original decision rows. Undo
+    // restores the pin that numerical analysis uses.
+    for removed in [source, layer] {
+        s.remove_layer(&removed.to_string()).unwrap();
+        let archived = read(&s);
+        assert!(!archived.current);
+        assert_eq!(archived.receipt, accepted.receipt);
+        let scenario = s
+            .project
+            .visibility
+            .as_ref()
+            .unwrap()
+            .scenarios
+            .iter()
+            .find(|x| x.id == "historical")
+            .unwrap();
+        assert!(scenario.membership.is_none());
+        s.undo().unwrap();
+        assert!(read(&s).current);
+    }
+    let mut invalid = s.project.clone();
+    let saved = invalid
+        .visibility
+        .as_ref()
+        .unwrap()
+        .scenarios
+        .iter()
+        .find(|x| x.id == "historical")
+        .unwrap()
+        .clone();
+    let mut duplicate = saved.clone();
+    duplicate.id = "aliased".into();
+    invalid
+        .visibility
+        .as_mut()
+        .unwrap()
+        .scenarios
+        .push(duplicate);
+    assert!(invalid.to_json().is_err());
+    let mut unrelated = carto_core::Layer::group("Unrelated", vec![]);
+    unrelated.id = layer;
+    let mut invalid = s.project.clone();
+    *invalid.layer_mut(layer).unwrap() = unrelated;
+    assert!(invalid.to_json().is_err());
+    let mut forged = accepted.receipt.clone();
+    forged.included += 1;
+    assert!(
+        carto_data::derived_result::geographic::cohort::read_saved(
+            s.database().unwrap().try_clone().unwrap(),
+            &forged,
+            None,
+            &control(),
+        )
+        .is_err()
+    );
     s.set_layer_visibility(&source.to_string(), false).unwrap();
     assert!(read(&s).current);
     record.citations.get_mut("log").unwrap().reviewer_note =
@@ -874,4 +936,10 @@ fn saved_scenario_retains_checked_reasons_and_tracks_evidence_edits() {
     assert_eq!(restored.receipt, accepted.receipt);
     assert_eq!(restored.page.rows.len(), 2);
     assert!(restored.current);
+    if keep.is_some() {
+        eprintln!(
+            "Saved observer QA fixture at {}",
+            dir.keep().join("Regional cohort.bcarto").display()
+        );
+    }
 }

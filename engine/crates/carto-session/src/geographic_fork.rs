@@ -503,8 +503,9 @@ impl ReplaceFork {
                     })
                     .transpose()
                     .map_err(|e| CommandError::Other(e.to_string()))?;
-                let membership = (current.as_ref() == Some(&cohort.source_sha256))
-                    .then(|| cohort.snapshot.clone());
+                let membership = (current.as_ref() == Some(&cohort.source_sha256)
+                    && p.layer(cohort.snapshot.layer_id).is_some())
+                .then(|| cohort.snapshot.clone());
                 Ok((scenario, membership))
             })
             .collect::<Result<BTreeMap<_, _>, CommandError>>()?;

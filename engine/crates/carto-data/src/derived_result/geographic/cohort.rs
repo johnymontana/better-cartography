@@ -150,20 +150,7 @@ pub fn prepare_cohort(
     .map_err(invalid)?;
     let (base, current) = verified_tables(db, fork, control)?;
     if let Some(old) = previous {
-        let (_, actual) = inspect_extract_input_on(
-            db,
-            &old.table(),
-            "geom",
-            &fork.crs.to_auth_string(),
-            "membership_id",
-            true,
-            control,
-        )?;
-        if actual.as_ref() != Some(&old.snapshot.sha256) {
-            return Err(invalid(
-                "The saved cohort table differs from the reviewed generation.",
-            ));
-        }
+        verify_saved(db, old, control)?;
     }
     let geom = quote_ident(&fork.geometry_column);
     let detached =
@@ -359,15 +346,14 @@ pub struct CohortPage {
     pub next: Option<String>,
 }
 
-pub fn read_saved(
-    db: Database,
+pub(super) fn verify_saved(
+    db: &Database,
     receipt: &CohortReceipt,
-    after: Option<String>,
     ctl: &TerrainReadControl,
-) -> Result<CohortPage, DataError> {
-    db.conn().execute_batch("BEGIN TRANSACTION READ ONLY")?;
+) -> Result<(), DataError> {
+    receipt.validate().map_err(invalid)?;
     let (_, sha) = inspect_extract_input_on(
-        &db,
+        db,
         &receipt.table(),
         "geom",
         &receipt.source_crs.to_auth_string(),
@@ -380,6 +366,35 @@ pub fn read_saved(
             "The saved cohort no longer matches its checked membership and point geometry.",
         ));
     }
+    let sql = format!("SELECT count(*), count(*) FILTER (WHERE membership='included'),
+        count(*) FILTER (WHERE membership='excluded'), count(*) FILTER (WHERE membership='uncertain')
+        FROM {}", quote_ident(&receipt.table()));
+    let counts: (u64, u64, u64, u64) = db.conn().query_row(&sql, [], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+    })?;
+    if counts
+        != (
+            receipt.included + receipt.excluded + receipt.uncertain,
+            receipt.included,
+            receipt.excluded,
+            receipt.uncertain,
+        )
+    {
+        return Err(invalid(
+            "The recorded scenario counts differ from its saved membership ledger.",
+        ));
+    }
+    Ok(())
+}
+
+pub fn read_saved(
+    db: Database,
+    receipt: &CohortReceipt,
+    after: Option<String>,
+    ctl: &TerrainReadControl,
+) -> Result<CohortPage, DataError> {
+    db.conn().execute_batch("BEGIN TRANSACTION READ ONLY")?;
+    verify_saved(&db, receipt, ctl)?;
     let mut stmt=db.conn().prepare(&format!("SELECT local_feature_id,site_id,decision_json FROM {} WHERE ?1::VARCHAR IS NULL OR local_feature_id>?1 ORDER BY local_feature_id LIMIT 51",quote_ident(&receipt.table())))?;
     let mut data = stmt.query([after])?;
     let mut rows = Vec::new();

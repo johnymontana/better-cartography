@@ -373,6 +373,34 @@ pub struct ScenarioRead {
     owner: ReadOwner,
 }
 impl Session {
+    /// A receipt remains inspectable after either layer is removed. Only a current
+    /// physical membership layer may feed a new numerical analysis.
+    pub fn retained_observer_cohort_current(
+        &self,
+        scenario: &VisibilityScenario,
+    ) -> Result<Option<bool>, SessionError> {
+        let Some(receipt) = &scenario.cohort else {
+            return Ok(None);
+        };
+        let Some(output) = self.project.layer(receipt.snapshot.layer_id) else {
+            return Ok(Some(false));
+        };
+        receipt.validate_live_layer(output).map_err(error)?;
+        let source = receipt.definition.source_fork;
+        let Some(fork) = self.project.geographic_forks.get(&source) else {
+            return Ok(Some(false));
+        };
+        if scenario.membership.as_ref() != Some(&receipt.snapshot)
+            || self.project.layer(source).is_none()
+        {
+            return Ok(Some(false));
+        }
+        fork.validate(source, &self.project).map_err(error)?;
+        Ok(Some(
+            cohort::source_stamp(fork, &receipt.definition)? == receipt.source_sha256,
+        ))
+    }
+
     pub fn capture_observer_scenario(&self, id: String) -> Result<ScenarioRead, SessionError> {
         let scenario = self
             .project
@@ -384,18 +412,7 @@ impl Session {
             .cohort
             .clone()
             .ok_or_else(|| error("This scenario has no saved evidence ledger."))?;
-        let source = receipt.definition.source_fork;
-        let current = scenario.membership.as_ref() == Some(&receipt.snapshot)
-            && self.project.layer(source).is_some()
-            && self.project.layer(receipt.snapshot.layer_id).is_some()
-            && self
-                .project
-                .geographic_forks
-                .get(&source)
-                .map(|fork| cohort::source_stamp(fork, &receipt.definition))
-                .transpose()?
-                .as_ref()
-                == Some(&receipt.source_sha256);
+        let current = self.retained_observer_cohort_current(scenario)? == Some(true);
         Ok(ScenarioRead {
             db: self
                 .database()

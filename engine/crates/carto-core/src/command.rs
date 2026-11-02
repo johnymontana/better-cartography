@@ -1135,11 +1135,16 @@ pub struct RemoveLayer {
     pub id: LayerId,
     /// Where the layer was (parent, index) and the layer itself.
     removed: Option<(Option<LayerId>, usize, Layer)>,
+    cohort_pins: BTreeMap<String, crate::visibility::VisibilitySnapshot>,
 }
 
 impl RemoveLayer {
     pub fn new(id: LayerId) -> Self {
-        RemoveLayer { id, removed: None }
+        RemoveLayer {
+            id,
+            removed: None,
+            cohort_pins: BTreeMap::new(),
+        }
     }
 }
 
@@ -1148,6 +1153,9 @@ impl Command for RemoveLayer {
         let mut set = ChangeSet::layer(self.id, ChangeFacet::Tree);
         if let Some((parent, _, layer)) = &self.removed {
             set.add_layer_tree(layer, ChangeFacet::Tree);
+            if !self.cohort_pins.is_empty() {
+                set.merge(ChangeSet::document(ChangeFacet::Document));
+            }
             // The group it leaves.
             set.add_parents([*parent]);
         }
@@ -1168,6 +1176,18 @@ impl Command for RemoveLayer {
         let layer = project
             .detach(self.id)
             .ok_or(CommandError::LayerNotFound(self.id))?;
+        self.cohort_pins.clear();
+        if let Some(visibility) = &mut project.visibility {
+            for scenario in &mut visibility.scenarios {
+                if let Some(receipt) = &scenario.cohort
+                    && (layer.find(receipt.definition.source_fork).is_some()
+                        || layer.find(receipt.snapshot.layer_id).is_some())
+                    && let Some(pin) = scenario.membership.take()
+                {
+                    self.cohort_pins.insert(scenario.id.clone(), pin);
+                }
+            }
+        }
         self.removed = Some((parent, index, layer));
         Ok(())
     }
@@ -1177,7 +1197,15 @@ impl Command for RemoveLayer {
             .removed
             .take()
             .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
-        attach(project, parent, index, layer)
+        attach(project, parent, index, layer)?;
+        if let Some(visibility) = &mut project.visibility {
+            for scenario in &mut visibility.scenarios {
+                if let Some(pin) = self.cohort_pins.get(&scenario.id) {
+                    scenario.membership = Some(pin.clone());
+                }
+            }
+        }
+        Ok(())
     }
 }
 
