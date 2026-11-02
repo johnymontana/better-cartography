@@ -20,6 +20,7 @@ extension MapWindowController {
         // catalog's plan): it never hides an unfinished field.
         if layersContext?.hasPendingFields == true { refuse("Layers"); return }
         if inspector?.hasPendingEdits == true { refuse("inspector"); return }
+        if isProcessingVisible, !leaveProcessing() { return }
         if isCatalogVisible { showMap() }
         guard !isCatalogVisible else { return }
         clearRefusal()

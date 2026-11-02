@@ -1045,7 +1045,7 @@ impl Command for AddLayer {
             .index
             .unwrap_or(project.layers.len())
             .min(project.layers.len());
-        project.layers.insert(index, self.layer.clone());
+        attach(project, None, index, self.layer.clone())?;
         self.index = Some(index);
         Ok(())
     }
@@ -2004,6 +2004,7 @@ impl Command for SetLayerProvenance {
             ));
         }
         layer.source = self.new.clone();
+        project.refresh_schema_version();
         Ok(())
     }
 
@@ -2012,6 +2013,7 @@ impl Command for SetLayerProvenance {
             .layer_mut(self.layer)
             .ok_or(CommandError::LayerNotFound(self.layer))?;
         layer.source = self.old.clone();
+        project.refresh_schema_version();
         Ok(())
     }
 }

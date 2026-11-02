@@ -17,13 +17,16 @@ use crate::style::{RasterStyle, VectorStyle};
 use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument, TerrainPreset};
 use crate::visibility::VisibilitySettings;
 
-/// The oldest schema we still write. A settings-free map can still open
-/// in an app that supports pages (schema 6) but not visibility declarations.
+/// Minimum reader for a plain map, a visibility declaration (#990), or
+/// persisted terrain surface lineage (#760), respectively.
 pub const BASE_SCHEMA_VERSION: u32 = 6;
-/// Highest supported project schema. Schema 7 makes visibility assumptions
-/// mandatory so a schema-6 reader refuses the document before it can resave
-/// it and silently discard them.
-pub const SCHEMA_VERSION: u32 = 7;
+const VISIBILITY_SCHEMA_VERSION: u32 = 7;
+const TERRAIN_SURFACE_SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = TERRAIN_SURFACE_SCHEMA_VERSION;
+
+pub(crate) fn supported_schema_version(version: u64) -> bool {
+    (1..=u64::from(SCHEMA_VERSION)).contains(&version)
+}
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
 /// deepest artwork groups (`art::MAX_GROUP_DEPTH`, three levels each) with
@@ -134,11 +137,17 @@ impl FromStr for DocumentId {
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(extend("oneOf" = [
-    {"properties": {"schema_version": {"const": 6}}, "not": {"required": ["visibility"]}},
-    {"properties": {"schema_version": {"const": 7}, "visibility": {"type": "object"}}, "required": ["visibility"]}
+    {"properties":{"schema_version":{"const":6},"layers":{"not":{"contains":{"$ref":"#surfaceLayer"}}}},
+     "not":{"required":["visibility"]}},
+    {"properties":{"schema_version":{"const":7},"visibility":{"type":"object"},"layers":{"not":{"contains":{"$ref":"#surfaceLayer"}}}},
+     "required":["visibility"]},
+    {"properties":{"schema_version":{"const":8},"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"surfaceLayer","anyOf":[
+        {"required":["provenance"],"properties":{"provenance":{"type":"object","required":["kind"],"properties":{"kind":{"const":"terrain_surface_v1"}}}}},
+        {"required":["children"],"properties":{"children":{"type":"array","contains":{"$ref":"#surfaceLayer"}}}}
+    ]}}}}
 ]))]
 pub struct Project {
-    #[schemars(range(min = 6, max = 7))]
+    #[schemars(range(min = 6, max = 8))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -215,7 +224,7 @@ impl<'de> Deserialize<'de> for Project {
             .get("schema_version")
             .and_then(serde_json::Value::as_u64)
             .ok_or_else(|| serde::de::Error::custom("missing/invalid project schema_version"))?;
-        if !(1..=u64::from(SCHEMA_VERSION)).contains(&version) {
+        if !supported_schema_version(version) {
             return Err(serde::de::Error::custom(format!(
                 "unsupported project schema version {version}; supported versions are 1–{SCHEMA_VERSION}"
             )));
@@ -306,7 +315,12 @@ impl<'de> Deserialize<'de> for Project {
                 "project schema before 6 cannot contain pages",
             ));
         }
-        if version < 7 && value.get("visibility").is_some() {
+        if value.get("visibility").is_some_and(|v| !v.is_object()) {
+            return Err(serde::de::Error::custom(
+                "visibility must be a declaration object",
+            ));
+        }
+        if version < u64::from(VISIBILITY_SCHEMA_VERSION) && value.get("visibility").is_some() {
             return Err(serde::de::Error::custom(
                 "project schema before 7 cannot contain visibility assumptions",
             ));
@@ -409,16 +423,33 @@ impl Serialize for Project {
 }
 
 impl Project {
-    /// Validate before any project publication, replacement or package write.
-    pub fn validate_terrain_storage(&self) -> Result<(), String> {
-        let expected_version = if self.visibility.is_some() {
-            SCHEMA_VERSION
+    fn required_schema_version(&self) -> u32 {
+        if self.layers.iter().any(Layer::contains_surface) {
+            TERRAIN_SURFACE_SCHEMA_VERSION
+        } else if self.visibility.is_some() {
+            VISIBILITY_SCHEMA_VERSION
         } else {
             BASE_SCHEMA_VERSION
-        };
-        if self.schema_version != expected_version {
+        }
+    }
+
+    pub(crate) fn refresh_schema_version(&mut self) {
+        self.schema_version = self.required_schema_version();
+    }
+
+    /// Replace a detached capture's working layer tree while keeping its
+    /// reader requirements consistent with the included provenance.
+    pub fn replace_layers(&mut self, layers: Vec<Layer>) {
+        self.layers = layers;
+        self.refresh_schema_version();
+    }
+
+    /// Validate before any project publication, replacement or package write.
+    pub fn validate_terrain_storage(&self) -> Result<(), String> {
+        let required = self.required_schema_version();
+        if self.schema_version != required {
             return Err(format!(
-                "project schema version {} does not match its visibility declaration (expected {expected_version})",
+                "project schema version {} does not match its declarations and layer lineage (expected {required})",
                 self.schema_version
             ));
         }
@@ -462,14 +493,10 @@ impl Project {
     }
 
     /// The stored version follows the minimum reader required by this edit.
-    /// Undoing the first declaration restores a schema-6-compatible file.
+    /// Removing a declaration retains the minimum required by the layer tree.
     pub(crate) fn set_visibility(&mut self, visibility: Option<VisibilitySettings>) {
-        self.schema_version = if visibility.is_some() {
-            SCHEMA_VERSION
-        } else {
-            BASE_SCHEMA_VERSION
-        };
         self.visibility = visibility;
+        self.refresh_schema_version();
     }
 
     pub fn new(name: impl Into<String>) -> Self {
@@ -569,7 +596,11 @@ impl Project {
     /// wherever it is.
     pub fn detach(&mut self, id: LayerId) -> Option<Layer> {
         let (parent, index) = self.locate(id)?;
-        Some(self.children_of_mut(parent)?.remove(index))
+        let removed = self.children_of_mut(parent)?.remove(index);
+        if self.schema_version >= TERRAIN_SURFACE_SCHEMA_VERSION && removed.contains_surface() {
+            self.refresh_schema_version();
+        }
+        Some(removed)
     }
 
     /// Insert `layer` at `index` (clamped to the end) among the top-level
@@ -581,9 +612,13 @@ impl Project {
         index: usize,
         layer: Layer,
     ) -> Result<(), Box<Layer>> {
+        let needs_surface_reader = layer.contains_surface();
         match self.children_of_mut(parent) {
             Some(children) => {
                 children.insert(index.min(children.len()), layer);
+                if needs_surface_reader {
+                    self.schema_version = self.schema_version.max(TERRAIN_SURFACE_SCHEMA_VERSION);
+                }
                 Ok(())
             }
             None => Err(Box::new(layer)),
@@ -761,7 +796,22 @@ impl Layer {
         Self::new(name, LayerKind::Group { children })
     }
 
+    fn contains_surface(&self) -> bool {
+        matches!(
+            self.source,
+            Some(crate::LayerSource::TerrainSurfaceV1 { .. })
+        ) || self
+            .children()
+            .is_some_and(|layers| layers.iter().any(Layer::contains_surface))
+    }
+
     pub fn validate_terrain_storage(&self) -> Result<(), String> {
+        if let Some(crate::LayerSource::TerrainSurfaceV1 { recipe }) = &self.source {
+            if !matches!(self.kind, LayerKind::Group { .. }) {
+                return Err("terrain surface lineage belongs to a group".into());
+            }
+            recipe.validate()?;
+        }
         self.feature_overrides
             .validate_for(&self.kind)
             .map_err(|e| format!("layer {}: {e}", self.id))?;

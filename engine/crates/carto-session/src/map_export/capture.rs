@@ -267,7 +267,7 @@ impl Session {
             layer.blend = carto_core::display_list::BlendMode::Normal;
             layer.min_scale = None;
             layer.max_scale = None;
-            project.layers = vec![layer];
+            project.replace_layers(vec![layer]);
         }
         let layout =
             ExportLayout::new(options.size, options.extent.unwrap_or(project.view.extent))?;

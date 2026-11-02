@@ -19,6 +19,7 @@ extension MapWindowController {
         guard let catalogWorkspace, !isCatalogVisible else { return }
         // From the layout (#841): leaving it is refused like any transition.
         if isLayoutVisible, !leaveLayout() { return }
+        if isProcessingVisible, !leaveProcessing() { return }
         // The catalog hides the layer list and the inspector tabs: like every
         // other shell transition, it never hides an unfinished field.
         if layersContext?.hasPendingFields == true { refuse("Layers"); return }
@@ -60,6 +61,11 @@ extension MapWindowController {
     }
 
     func showMap() {
+        if isProcessingVisible {
+            guard leaveProcessing() else { return }
+            if let canvas = canvas?.view, canvas.window != nil { window?.makeFirstResponder(canvas) }
+            return
+        }
         if isLayoutVisible {
             guard leaveLayout() else { return }
             if let canvas = canvas?.view, canvas.window != nil { window?.makeFirstResponder(canvas) }

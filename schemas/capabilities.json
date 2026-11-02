@@ -19224,8 +19224,10 @@
         "ffi": [
           "Engine.begin_classes",
           "ClassOperation.prepare",
+          "ClassOperation.job_id",
           "PreparedClasses.feature_count",
-          "Engine.commit_prepared_classes"
+          "Engine.commit_prepared_classes",
+          "Engine.commit_prepared_classes_native"
         ],
         "cli": [
           "terrain classes"
@@ -19484,8 +19486,10 @@
         "ffi": [
           "Engine.begin_contours",
           "ContourOperation.prepare",
+          "ContourOperation.job_id",
           "PreparedContours.feature_count",
-          "Engine.commit_prepared_contours"
+          "Engine.commit_prepared_contours",
+          "Engine.commit_prepared_contours_native"
         ],
         "cli": [
           "terrain contours"
@@ -22517,6 +22521,162 @@
       }
     },
     {
+      "id": "terrain.surface.run",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Compute final shaded relief and original-support contours from a local prepared DEM. The native workspace stages until Add to Map. Controlled and CLI runs return preview dimensions and feature count, with one grouped publication only when explicitly requested. Host Stop requests worker cancellation.",
+      "arguments": [
+        {
+          "name": "source_layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Prepared terrain layer."
+        },
+        {
+          "name": "azimuth_deg",
+          "type": "number",
+          "unit": "degrees",
+          "required": true,
+          "doc": "Light azimuth from north, 0–360."
+        },
+        {
+          "name": "altitude_deg",
+          "type": "number",
+          "unit": "degrees",
+          "required": true,
+          "doc": "Light altitude, greater than zero through 90."
+        },
+        {
+          "name": "z_factor",
+          "type": "number",
+          "unit": "none",
+          "required": true,
+          "doc": "Positive vertical exaggeration."
+        },
+        {
+          "name": "fill_small_voids",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Fill small interior gaps for relief only."
+        },
+        {
+          "name": "contour_interval_m",
+          "type": "number",
+          "unit": "metres",
+          "required": true,
+          "doc": "Positive original-elevation contour spacing."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Result group name."
+        },
+        {
+          "name": "add_to_map",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "True publishes the group, false ends after a private preview."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "job_id, published, contour_count, preview_width, preview_height, and layer when published; an idempotent replay returns the original job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_layer",
+        "terrain_writable"
+      ],
+      "cancellable": true,
+      "undoable": true,
+      "owner": "#760",
+      "tests": [
+        "terrain_surface_preview_publish_and_inspect_match_the_staged_recipe",
+        "controlled_terrain_jobs_complete_real_native_work_and_replay_one_physical_effect",
+        "controlled_terrain_import_and_vector_jobs_stop_after_application_without_retaining_private_effects"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_terrain_surface",
+          "Session.commit_terrain_surface"
+        ],
+        "ffi": [
+          "Engine.begin_terrain_surface",
+          "TerrainSurfaceOperation.job_id",
+          "TerrainSurfaceOperation.prepare",
+          "PreparedTerrainSurface.preview",
+          "Engine.commit_prepared_terrain_surface",
+          "Engine.commit_prepared_terrain_surface_native"
+        ],
+        "cli": [
+          "terrain surface",
+          "capability invoke"
+        ],
+        "native": [
+          "TerrainSurfaceRecipeForm",
+          "TerrainSurfaceRecipeResults"
+        ]
+      }
+    },
+    {
+      "id": "terrain.surface_recipe.get",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Read the recorded source layer ID and parameters of a terrain surface group.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "recipe: TerrainSurfaceRecipe or null when the layer has no surface recipe."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#760",
+      "tests": [
+        "terrain_surface_preview_publish_and_inspect_match_the_staged_recipe"
+      ],
+      "bindings": {
+        "session": [
+          "Session.terrain_surface_recipe"
+        ],
+        "ffi": [
+          "Engine.terrain_surface_recipe"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "TerrainSurfaceRecipeModel.reopen",
+          "TerrainRecipeLineageView"
+        ]
+      }
+    },
+    {
       "id": "terrain.tint.add",
       "version": 1,
       "domain": "terrain",
@@ -22696,11 +22856,15 @@
         "session": [
           "Session.terrain_vector_lineage"
         ],
-        "ffi": [],
+        "ffi": [
+          "Engine.terrain_vector_lineage"
+        ],
         "cli": [
           "capability invoke"
         ],
-        "native": []
+        "native": [
+          "TerrainRecipeLineageView"
+        ]
       }
     },
     {

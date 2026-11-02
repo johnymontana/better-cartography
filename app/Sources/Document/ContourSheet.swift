@@ -24,9 +24,8 @@ struct ContourSheet: View {
     @State private var width = ""
     @State private var height = ""
     @State private var replace = false
-    @State private var request = MetadataRequest()
-    @State private var control: TerrainOperationControl?
-    @State private var error: String?
+    @State private var documentLocked = false
+    @State private var run = TerrainVectorRecipeRun()
 
     private var options: ContourOptions? {
         guard let interval = Double(interval), interval.isFinite, interval > 0,
@@ -53,43 +52,37 @@ struct ContourSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(sourceInfo.generated ? "Regenerate Contours" : "Generate Contours").font(.headline)
             Form {
-                if sourceInfo.generated { Toggle("Replace selected layer data", isOn: $replace) }
+                if sourceInfo.generated { Toggle("Replace selected layer data", isOn: run.input($replace)) }
                 if !replace { TextField("Layer name", text: $name) }
-                Picker("Contour units", selection: $feet) {
+                Picker("Contour units", selection: run.input($feet)) {
                     Text("Metres").tag(false)
                     Text("International feet").tag(true)
                 }
-                TextField("Interval", text: $interval)
-                TextField("Base elevation", text: $base)
-                TextField("Index every N contours", text: $indexEvery)
-                TextField("Index level offset", text: $indexOffset)
-                Toggle("Simplify lines", isOn: $simplify)
-                if simplify { TextField("Tolerance (ground metres)", text: $tolerance) }
-                Toggle("Use a sample rectangle", isOn: $customArea)
+                TextField("Interval", text: run.input($interval))
+                TextField("Base elevation", text: run.input($base))
+                TextField("Index every N contours", text: run.input($indexEvery))
+                TextField("Index level offset", text: run.input($indexOffset))
+                Toggle("Simplify lines", isOn: run.input($simplify))
+                if simplify { TextField("Tolerance (ground metres)", text: run.input($tolerance)) }
+                Toggle("Use a sample rectangle", isOn: run.input($customArea))
                 if customArea {
-                    HStack { TextField("Column", text: $column); TextField("Row", text: $row) }
-                    HStack { TextField("Width", text: $width); TextField("Height", text: $height) }
+                    HStack { TextField("Column", text: run.input($column)); TextField("Row", text: run.input($row)) }
+                    HStack { TextField("Width", text: run.input($width)); TextField("Height", text: run.input($height)) }
                 }
-            }.disabled(request.isLoading)
+            }.disabled(run.request.isLoading || documentLocked)
             Text("The full processing grid is \(sourceInfo.width) × \(sourceInfo.height) samples. Contours use original physical elevation; missing areas remain gaps. Index contours receive a heavier stroke.")
                 .font(.caption).foregroundStyle(.secondary)
             if replace {
                 Text("The current style and layer name are retained. A changed generation with manual label edits needs an explicit review before replacement.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-            HStack {
-                if request.isLoading {
-                    ProgressView().controlSize(.small)
-                    Text("Reading elevation and stitching contours…")
-                }
-                Spacer()
-                Button("Cancel") { cancel(); close() }.keyboardShortcut(.cancelAction)
-                Button(replace ? "Regenerate" : "Generate", action: generate)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(options == nil || request.isLoading || (!replace && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-            }
-        }.padding(24).frame(width: 560)
+            TerrainVectorRecipeActions(run: run, progress: "Reading elevation and stitching contours…",
+                                       replace: replace, canRun: !documentLocked && options != nil,
+                                       canAdd: !documentLocked && (replace || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
+                                       start: { if let options { run.run(.contours(options), in: document) } }, add: {
+                if run.add(to: document, name: name, action: replace ? "Regenerate Contours" : "Generate Contours") { close() }
+            })
+        }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
             interval = String(sourceInfo.interval); base = String(sourceInfo.base)
             feet = sourceInfo.feet; indexEvery = String(sourceInfo.indexEvery)
@@ -100,31 +93,12 @@ struct ContourSheet: View {
                 width = String(aoi.width); height = String(aoi.height)
             } else { width = String(sourceInfo.width); height = String(sourceInfo.height) }
         }
-        .onDisappear { cancel() }
-    }
-    private func cancel() { control?.cancel(); control = nil; request.cancel() }
-    private func generate() {
-        guard let options, !document.terrainRequests.isClosed else { return }
-        error = nil
-        do {
-            let control = try TerrainOperationControl()
-            self.control = control
-            guard document.terrainRequests.register(request) else { return }
-            let admission = try document.beginNativeEngineEdit()
-            try document.engine.setTerrainWritable(writable: !document.isLocked)
-            let operation = try document.engine.beginContours(options: options, control: control)
-            request.start(nativeAdmission: admission, cancelPreparation: { control.cancel() }, prepare: { try operation.prepare() }, apply: { prepared in
-                do {
-                    guard !document.terrainRequests.isClosed else { return }
-                    try document.engine.setTerrainWritable(writable: !document.isLocked)
-                    let layer = try document.engine.commitPreparedContours(prepared: prepared, name: name)
-                    document.registerEngineUndo(actionName: replace ? "Regenerate Contours" : "Generate Contours")
-                    document.changed()
-                    document.state.selectedLayerIDs = [layer.id]
-                    close()
-                } catch { self.error = error.localizedDescription }
-            }, failure: { error = $0.localizedDescription })
-        } catch { self.error = error.localizedDescription }
+        .onReceive(document.publisher(for: \.isLocked, options: [.initial, .new])) { locked in
+            documentLocked = locked
+            run.documentChanged(document)
+        }
+        .onChange(of: document.state.refreshGeneration) { run.documentChanged(document) }
+        .onDisappear { run.discard() }
     }
 }
 
@@ -134,14 +108,6 @@ extension MapDocument {
         showContourGeneration(layerID: id)
     }
     func showContourGeneration(layerID: String) {
-        guard !isLocked, let presenter = windowForSheet?.contentViewController else { return }
-        do {
-            let info = try engine.contourSourceInfo(layerId: layerID)
-            weak var controller: NSViewController?
-            let sheet = NSHostingController(rootView: ContourSheet(document: self, sourceID: layerID, sourceInfo: info) { controller?.dismiss(nil) })
-            controller = sheet
-            sheet.sizingOptions = .preferredContentSize
-            presenter.presentAsSheet(sheet)
-        } catch { presentError(error) }
+        (windowForSheet?.windowController as? MapWindowController)?.showProcessing(.contours, sourceID: layerID)
     }
 }

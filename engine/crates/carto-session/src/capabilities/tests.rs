@@ -959,6 +959,7 @@ const INSPECTED_BY: &[(&str, &str)] = &[
     ("terrain.offline.run", "catalog.offline.describe"),
     ("terrain.output.set", "terrain.pipeline.get"),
     ("terrain.scale.set", "terrain.layer.get"),
+    ("terrain.surface.run", "terrain.surface_recipe.get"),
     ("terrain.source_link.set", "terrain.layer.get"),
     ("terrain.tint.add", "terrain.node.list"),
     ("terrain.tone.add", "terrain.node.list"),
@@ -1317,6 +1318,8 @@ fn menu_actions_have_rows() {
         // presentation switch; it invokes no engine capability (the catalog
         // rows cite their own native views).
         .filter(|s| s != "MapWindowController.toggleCatalog")
+        // #760 changes workspace without computing or publishing a recipe.
+        .filter(|s| s != "MapWindowController.toggleProcessing")
         // #841: likewise the Layout workspace switch; its page edits are the
         // page.* rows, which cite the Layout views.
         .filter(|s| s != "MapWindowController.toggleLayout")

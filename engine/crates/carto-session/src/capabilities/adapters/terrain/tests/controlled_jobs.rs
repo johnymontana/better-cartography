@@ -11,7 +11,7 @@ use std::time::Duration;
 
 const CEILING: Duration = Duration::from_secs(30);
 const URL: &str = "https://terrain.invalid/controlled-job.tif";
-const ROWS: [&str; 8] = [
+const ROWS: [&str; 9] = [
     "terrain.benchmark.run",
     "terrain.classes.run",
     "terrain.contours.run",
@@ -20,6 +20,7 @@ const ROWS: [&str; 8] = [
     "terrain.mask.verify",
     "terrain.pipeline.run",
     "terrain.source.verify",
+    "terrain.surface.run",
 ];
 #[derive(Clone, Copy, Debug)]
 enum Entry {
@@ -113,7 +114,10 @@ impl Fixture {
     fn new(row: &str) -> Self {
         let (directory, mut session, terrain) = terrain_session();
         let path = directory.path().join("dem.tif");
-        if matches!(row, "terrain.classes.run" | "terrain.contours.run") {
+        if matches!(
+            row,
+            "terrain.classes.run" | "terrain.contours.run" | "terrain.surface.run"
+        ) {
             // Keep a real live database before generation so rejected SQL
             // publication must clean its committed table in that same DB.
             lakes(&mut session, &terrain, directory.path());
@@ -124,6 +128,10 @@ impl Fixture {
                 "url":URL,"vertical_unit":"metres","copy_into_map":false,
                 "processing_crs":"EPSG:2056","resolution":10.0,
                 "map_scale_denominator":25000.0,"name":"Remote relief"
+            }),
+            "terrain.surface.run" => json!({
+                "source_layer_id":terrain, "azimuth_deg":315., "altitude_deg":45., "z_factor":1.,
+                "fill_small_voids":false, "contour_interval_m":20., "name":"Controlled surface", "add_to_map":true
             }),
             "terrain.contours.run" => json!({
                 "source_layer_id":terrain,"interval_m":20.0,"name":"Controlled contours"
@@ -284,6 +292,24 @@ fn controlled_terrain_jobs_complete_real_native_work_and_replay_one_physical_eff
                 "terrain.layer.import" | "terrain.layer_url.import" => {
                     assert_eq!(value["layer"]["kind"], "terrain");
                     assert_eq!(f.session.list_layers().len(), layers + 1);
+                }
+                "terrain.surface.run" => {
+                    assert_eq!(value["layer"]["kind"], "group");
+                    assert_eq!(value["published"], true);
+                    assert!(value["contour_count"].as_u64().unwrap() > 0);
+                    assert_eq!(f.session.list_layers().len(), layers + 3);
+                    let recipe = result(entry.call(
+                        &mut f.session,
+                        &run,
+                        InvokeRequest::new(
+                            "terrain.surface_recipe.get",
+                            json!({"layer_id":value["layer"]["id"]}),
+                        ),
+                    ));
+                    assert_eq!(
+                        recipe["recipe"]["source_layer"],
+                        f.request.arguments["source_layer_id"]
+                    );
                 }
                 "terrain.contours.run" | "terrain.classes.run" => {
                     assert_eq!(value["layer"]["kind"], "vector");
@@ -656,6 +682,7 @@ fn controlled_terrain_import_and_vector_jobs_stop_after_application_without_reta
         "terrain.layer.import",
         "terrain.layer_url.import",
         "terrain.contours.run",
+        "terrain.surface.run",
         "terrain.classes.run",
     ] {
         let mut f = Fixture::new(row);
@@ -814,6 +841,7 @@ fn controlled_terrain_writes_check_locks_and_readonly_before_source_acquisition(
         "terrain.layer.import",
         "terrain.layer_url.import",
         "terrain.contours.run",
+        "terrain.surface.run",
         "terrain.classes.run",
     ] {
         for read_only in [false, true] {
@@ -970,6 +998,7 @@ fn controlled_terrain_local_routes_never_inherit_network_authority_from_source_d
         "terrain.source.verify",
         "terrain.mask.verify",
         "terrain.contours.run",
+        "terrain.surface.run",
         "terrain.classes.run",
     ] {
         let mut f = Fixture::new(row);
@@ -1061,6 +1090,7 @@ fn controlled_terrain_jobs_report_real_missing_and_changed_inputs_without_docume
         "terrain.pipeline.run",
         "terrain.source.verify",
         "terrain.contours.run",
+        "terrain.surface.run",
         "terrain.classes.run",
     ] {
         for changed in [false, true] {

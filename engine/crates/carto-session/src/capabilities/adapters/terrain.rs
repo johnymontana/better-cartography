@@ -1427,6 +1427,71 @@ fn classes_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError
     ))
 }
 
+fn surface_recipe_get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let recipe = s.terrain_surface_recipe(&id)?;
+    Ok(Reply::value(
+        json!({ "recipe": result_json(&recipe)? }),
+        if recipe.is_some() {
+            "Stored terrain surface parameters"
+        } else {
+            "No terrain surface recipe on this layer"
+        },
+    ))
+}
+
+fn surface_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    const ROW: &str = "terrain.surface.run";
+    let id = gate!(terrain_layer(s, a, "source_layer_id", ROW, true));
+    let source = s.existing_layer(&id)?;
+    s.check_unlocked(source)?;
+    s.check_terrain_write_constraints(&[source], crate::constraint_edits::EditIntent::Capability)?;
+    let recipe = carto_core::TerrainSurfaceRecipe {
+        source_layer: source,
+        azimuth_deg: a.f64("azimuth_deg")?,
+        altitude_deg: a.f64("altitude_deg")?,
+        z_factor: a.f64("z_factor")?,
+        fill_small_voids: a.bool("fill_small_voids")?,
+        contour_interval_m: a.f64("contour_interval_m")?,
+    };
+    recipe.validate().map_err(SessionError::Other)?;
+    let publish = a.bool("add_to_map")?;
+    let name = a.str("name")?;
+    if publish && (name.trim().is_empty() || name.chars().any(char::is_control)) {
+        return Err(a.refuse(
+            "name",
+            "invalid_name",
+            "Choose a nonempty result group name".into(),
+        ));
+    }
+    if let Some(reply) = remote_layer(s, a, &id, ROW)? {
+        return Ok(reply);
+    }
+    let control = TerrainReadControl::new(DERIVED_BUDGET)?;
+    #[cfg(test)]
+    let control = s.terrain_job_test_control.clone().unwrap_or(control);
+    let snapshot =
+        match s.snapshot_terrain_surface_registered(recipe, control, request_of(a), true)? {
+            Started::New(snapshot) => snapshot,
+            Started::Existing(record) => return existing(&record),
+        };
+    let id = snapshot.job_id().as_str().to_owned();
+    let prepared = snapshot.prepare()?;
+    let mut report = json!({"job_id": id, "published": publish, "contour_count": prepared.contour_count(),
+        "preview_width": prepared.preview_width, "preview_height": prepared.preview_height });
+    if publish {
+        let layer = s.commit_terrain_surface(prepared, &name)?;
+        report["layer"] = result_json(&layer)?;
+        Ok(Reply::value(
+            report,
+            format!("Added terrain surface group “{}”", layer.name),
+        ))
+    } else {
+        prepared.finish_preview()?;
+        Ok(Reply::value(report, "Computed terrain surface preview"))
+    }
+}
+
 fn contour_source_describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.layer_id("layer_id")?;
     s.existing_layer(&id)?;
@@ -1623,6 +1688,8 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("terrain.compare.toggle", compare_toggle),
     ("terrain.contour_source.describe", contour_source_describe),
     ("terrain.contours.run", contours_run),
+    ("terrain.surface.run", surface_run),
+    ("terrain.surface_recipe.get", surface_recipe_get),
     ("terrain.editor.preview", editor_preview),
     ("terrain.kernel.describe", kernel_describe),
     ("terrain.lake_flattening.add", lake_flattening_add),

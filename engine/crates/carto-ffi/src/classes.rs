@@ -46,12 +46,22 @@ pub struct ClassSourceInfo {
 }
 #[derive(uniffi::Object)]
 pub struct ClassOperation {
+    job_id: String,
     snapshot: Mutex<Option<core::ClassSnapshot>>,
 }
 #[derive(uniffi::Object)]
 pub struct PreparedClasses {
     prepared: Mutex<Option<core::PreparedClasses>>,
     feature_count: u64,
+}
+impl PreparedClasses {
+    fn take(&self) -> Result<core::PreparedClasses, EngineError> {
+        self.prepared
+            .lock()
+            .map_err(failed)?
+            .take()
+            .ok_or_else(|| failed("Class preparation already used"))
+    }
 }
 #[uniffi::export]
 impl PreparedClasses {
@@ -61,6 +71,10 @@ impl PreparedClasses {
 }
 #[uniffi::export]
 impl ClassOperation {
+    /// Identifies the registered job through preparation, review and commit.
+    pub fn job_id(&self) -> String {
+        self.job_id.clone()
+    }
     pub fn prepare(&self) -> Result<Arc<PreparedClasses>, EngineError> {
         let snapshot = self
             .snapshot
@@ -140,6 +154,10 @@ impl Engine {
                 .into_new()
         })?;
         Ok(Arc::new(ClassOperation {
+            job_id: snapshot
+                .job_id()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
             snapshot: Mutex::new(Some(snapshot)),
         }))
     }
@@ -148,13 +166,19 @@ impl Engine {
         prepared: Arc<PreparedClasses>,
         name: String,
     ) -> Result<crate::LayerSummary, EngineError> {
-        let prepared = prepared
-            .prepared
-            .lock()
-            .map_err(failed)?
-            .take()
-            .ok_or_else(|| failed("Class preparation already used"))?;
+        let prepared = prepared.take()?;
         self.with(|session| session.commit_classes(prepared, &name).map(Into::into))
+    }
+    pub fn commit_prepared_classes_native(
+        &self,
+        admission: Arc<crate::NativeEditAdmission>,
+        prepared: Arc<PreparedClasses>,
+        name: String,
+    ) -> Result<crate::LayerSummary, EngineError> {
+        let prepared = prepared.take()?;
+        self.with_native_edit(&admission, |session| {
+            session.commit_classes(prepared, &name).map(Into::into)
+        })
     }
 }
 
