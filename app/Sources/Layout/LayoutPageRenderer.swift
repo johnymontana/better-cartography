@@ -5,13 +5,17 @@ import SwiftUI
 import os
 
 /// What the Layout canvas draws: a page and how it sits on the pasteboard,
-/// plus the document's page generation (`DocumentState.pageGeneration`). A
-/// frame is drawn only when this changes or the view's size does: there is
-/// no render loop, and edits that leave the pages alone draw nothing.
+/// plus the generations of the artwork and any map it draws. The renderer
+/// draws once per changed request or view size.
 struct LayoutPageDrawRequest: Equatable {
     let page: LayoutPageSummary
     let pasteboard: LayoutPasteboard
     let generation: Int
+    let mapGeneration: Int?
+
+    var sceneKey: String {
+        "\(page.id)#\(generation)#\(mapGeneration.map { String($0) } ?? "-")"
+    }
 }
 
 /// Draws a page's artwork into the Layout canvas's `MTKView` (#843): on each

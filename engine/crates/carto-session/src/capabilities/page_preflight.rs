@@ -45,9 +45,19 @@ pub(super) const ROWS: &[Capability] = &[Capability {
         "preflight_snapshot_and_warning_acceptance_are_revision_bound",
     ],
     bindings: Bindings {
-        session: &["Session.preflight_run", "Session.preflight_snapshot"],
-        ffi: &["Engine.preflight_run", "Engine.preflight_accept_warning"],
+        session: &[
+            "Session.preflight_run",
+            "Session.preflight_snapshot",
+            "Session.apply_preflight_remedy",
+        ],
+        ffi: &[
+            "Engine.preflight_run",
+            "Engine.preflight_accept_warning",
+            "Engine.preflight_refresh",
+            "Engine.preflight_prepare_remedy",
+            "Engine.preflight_apply_remedy",
+        ],
         cli: &["preflight"],
-        native: &[],
+        native: &["LayoutPreflightInspector"],
     },
 }];

@@ -32,11 +32,8 @@ struct LayoutItemsSection: View {
                 Text("No items").font(.callout).foregroundStyle(.secondary)
                     .selectionDisabled()
             }
-            OutlineGroup(nodes, children: \.children) { node in
-                LayoutItemRow(model: model, node: node, isRenaming: renamingID == node.id,
-                              endRename: { renamingID = nil })
-                    .contextMenu { menu(node) }
-                    .selectionDisabled()
+            ForEach(nodes) { node in
+                LayoutItemBranch(model: model, node: node, renamingID: $renamingID)
             }
         }
     }
@@ -46,6 +43,33 @@ struct LayoutItemsSection: View {
         let name = item.name.isEmpty ? "Unnamed item" : item.name
         guard let scale else { return name }
         return "\(name) · \(LayoutFrameRecord.scaleText(scale))"
+    }
+
+}
+
+@MainActor
+private struct LayoutItemBranch: View {
+    @Bindable var model: LayoutWorkspaceModel
+    let node: LayoutItemNode
+    @Binding var renamingID: String?
+
+    var body: some View {
+        if let children = node.children {
+            DisclosureGroup(isExpanded: Binding(get: { model.expandedItemGroups.contains(node.id) }, set: { open in
+                if open { model.expandedItemGroups.insert(node.id) } else { model.expandedItemGroups.remove(node.id) }
+            })) {
+                ForEach(children) { child in LayoutItemBranch(model: model, node: child, renamingID: $renamingID) }
+            } label: { row }
+            .id(node.id)
+        } else {
+            row.id(node.id)
+        }
+    }
+
+    private var row: some View {
+        LayoutItemRow(model: model, node: node, isRenaming: renamingID == node.id, endRename: { renamingID = nil })
+            .contextMenu { menu(node) }
+            .selectionDisabled()
     }
 
     /// The row's item, or the selection when the row is part of it.

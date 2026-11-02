@@ -17543,16 +17543,22 @@
       "bindings": {
         "session": [
           "Session.preflight_run",
-          "Session.preflight_snapshot"
+          "Session.preflight_snapshot",
+          "Session.apply_preflight_remedy"
         ],
         "ffi": [
           "Engine.preflight_run",
-          "Engine.preflight_accept_warning"
+          "Engine.preflight_accept_warning",
+          "Engine.preflight_refresh",
+          "Engine.preflight_prepare_remedy",
+          "Engine.preflight_apply_remedy"
         ],
         "cli": [
           "preflight"
         ],
-        "native": []
+        "native": [
+          "LayoutPreflightInspector"
+        ]
       }
     },
     {
