@@ -46,6 +46,32 @@ pub(crate) enum PageAction {
         #[arg(long)]
         json: bool,
     },
+    /// Duplicate a page, remapping its artwork and frame-scoped edits.
+    Duplicate {
+        package: PathBuf,
+        page: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Move the page (number or UUID) to a 1-based final position.
+    Move {
+        package: PathBuf,
+        page: String,
+        #[arg(long)]
+        to: usize,
+    },
+    /// Print the references to a page and its available retarget choices as JSON.
+    Dependencies { package: PathBuf, page: String },
+    /// Remove a page. External dependencies require an explicit JSON disposition
+    /// ({"action":"remove"} or {"action":"retarget","targets":{"assignment_key":"new_uuid"}}).
+    Remove {
+        package: PathBuf,
+        page: String,
+        #[arg(long)]
+        disposition: Option<String>,
+    },
     /// The pages in page order, one line each:
     /// `<n> <id> <name> <W>×<H> mm margins <t>,<r>,<b>,<l> mm bleed <b> mm <k> items`.
     List {
@@ -381,6 +407,54 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
                     mm(page.size_pt[1])
                 );
             }
+        }
+        PageAction::Duplicate {
+            package,
+            page,
+            name,
+            json,
+        } => {
+            let mut s = open_cli_session(&package)?;
+            let id = resolve_page(&s, &page)?;
+            let copy = s.duplicate_page(&id, name)?;
+            save_cli_session(&mut s, &package, events)?;
+            if json {
+                println!("{}", serde_json::to_string(&copy)?);
+            } else {
+                println!("{}", page_line(&copy));
+            }
+        }
+        PageAction::Move { package, page, to } => {
+            let mut s = open_cli_session(&package)?;
+            let id = resolve_page(&s, &page)?;
+            let index = to
+                .checked_sub(1)
+                .context("the destination page position starts at 1")?;
+            if s.move_page(&id, index)? {
+                save_cli_session(&mut s, &package, events)?;
+            }
+            println!("page {id} is at position {to}");
+        }
+        PageAction::Dependencies { package, page } => {
+            let s = open_cli_session(&package)?;
+            let id = resolve_page(&s, &page)?;
+            println!("{}", serde_json::to_string(&s.page_dependencies(&id)?)?);
+        }
+        PageAction::Remove {
+            package,
+            page,
+            disposition,
+        } => {
+            let mut s = open_cli_session(&package)?;
+            let id = resolve_page(&s, &page)?;
+            let disposition = disposition
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .context("invalid page disposition")?;
+            s.remove_page_with(&id, disposition)?;
+            save_cli_session(&mut s, &package, events)?;
+            println!("removed page {id}");
         }
         PageAction::List { package, json } => {
             let s = open_cli_session(&package)?;

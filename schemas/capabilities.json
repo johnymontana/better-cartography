@@ -18026,6 +18026,60 @@
       }
     },
     {
+      "id": "page.tree.add_copy",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Copy a page, its artwork, internal frame links and frame-specific feature edits.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "A name for the copy."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/PageSummary"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#878",
+      "tests": [
+        "page_lifecycle_dispatch_remaps_and_reorders"
+      ],
+      "bindings": {
+        "session": [
+          "Session.duplicate_page"
+        ],
+        "ffi": [
+          "Engine.page_duplicate_native"
+        ],
+        "cli": [
+          "page duplicate"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.duplicatePage"
+        ]
+      }
+    },
+    {
       "id": "page.tree.list",
       "version": 1,
       "domain": "page",
@@ -18069,11 +18123,11 @@
       }
     },
     {
-      "id": "page.tree.remove",
+      "id": "page.tree.list_dependencies",
       "version": 1,
       "domain": "page",
-      "kind": "action",
-      "summary": "Remove a page with all its artwork, as one undo step. Refused while artwork on it is locked.",
+      "kind": "inspect",
+      "summary": "Inspect external references and compatible targets before removing a page.",
       "arguments": [
         {
           "name": "page_id",
@@ -18081,6 +18135,115 @@
           "unit": "none",
           "required": true,
           "doc": "The page's id (a UUID), as page.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/PageDependencies"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#878",
+      "tests": [
+        "page_lifecycle_dispatch_remaps_and_reorders"
+      ],
+      "bindings": {
+        "session": [
+          "Session.page_dependencies"
+        ],
+        "ffi": [
+          "Engine.page_dependencies"
+        ],
+        "cli": [
+          "page dependencies"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.pageDependencies"
+        ]
+      }
+    },
+    {
+      "id": "page.tree.move",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Move a page to a final position in the document.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Zero-based final page index."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#878",
+      "tests": [
+        "page_lifecycle_dispatch_remaps_and_reorders"
+      ],
+      "bindings": {
+        "session": [
+          "Session.move_page",
+          "Session.check_page_snapshot"
+        ],
+        "ffi": [
+          "Engine.page_move_native"
+        ],
+        "cli": [
+          "page move"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.movePage"
+        ]
+      }
+    },
+    {
+      "id": "page.tree.remove",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Remove a page with all its artwork, as one undo step. Inspect external dependencies and explicitly retarget or remove them. Locked artwork or affected locked layers refuse deletion.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "disposition",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/PageDisposition",
+          "unit": "none",
+          "required": false,
+          "doc": "Remove dependent edits, or supply one surviving replacement UUID per assignment in page.tree.list_dependencies."
         }
       ],
       "result": {
@@ -18104,12 +18267,16 @@
       ],
       "bindings": {
         "session": [
-          "Session.remove_page"
+          "Session.remove_page",
+          "Session.remove_page_with"
         ],
         "ffi": [
-          "Engine.page_remove"
+          "Engine.page_remove",
+          "Engine.page_remove_native"
         ],
-        "cli": [],
+        "cli": [
+          "page remove"
+        ],
         "native": [
           "LayoutWorkspaceModel.removePage"
         ]

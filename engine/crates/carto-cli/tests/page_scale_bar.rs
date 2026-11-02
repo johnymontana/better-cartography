@@ -225,3 +225,76 @@ fn a_scale_bar_is_added_read_and_follows_its_frame_from_the_cli() {
     let got = carto(&["art", "get", p, &bar]);
     assert!(got[1].contains("scale varies"), "{got:?}");
 }
+
+#[test]
+fn page_lifecycle_reopens_a_duplicate_with_its_own_frame_and_bar() {
+    use serde_json::Value;
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("Field atlas.bcarto");
+    let p = path(&package);
+    let json = |args: &[&str]| serde_json::from_str::<Value>(&carto(args).join("\n")).unwrap();
+    carto(&["new", p, "--name", "Atlas"]);
+    let original = json(&[
+        "page", "add", p, "--size", "A2", "--name", "State", "--json",
+    ]);
+    let frame = id_of(
+        &carto(&[
+            "art",
+            "add",
+            p,
+            "frame",
+            "--page",
+            "1",
+            "--size",
+            "200mm,100mm",
+            "--center",
+            "0,0",
+            "--scale",
+            "250000",
+            "--name",
+            "Main map",
+        ])[0],
+    );
+    carto(&[
+        "art",
+        "add",
+        p,
+        "scale-bar",
+        "--page",
+        "1",
+        "--frame",
+        &frame,
+        "--at",
+        "12mm,14mm",
+        "--name",
+        "Distance",
+    ]);
+    let copy = json(&["page", "duplicate", p, "1", "--name", "Region", "--json"]);
+    assert_ne!(original["id"], copy["id"]);
+    let items = json(&["art", "list", p, "--page", "2", "--json"]);
+    let rows = items.as_array().unwrap();
+    let map = rows
+        .iter()
+        .find(|r| r["node"]["name"] == "Main map")
+        .unwrap();
+    let bar = rows
+        .iter()
+        .find(|r| r["node"]["name"] == "Distance")
+        .unwrap();
+    let get = json(&[
+        "art",
+        "get",
+        p,
+        bar["node"]["id"].as_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(get["frame_id"], map["node"]["id"]);
+    assert_ne!(get["frame_id"], frame);
+    carto(&["page", "move", p, "2", "--to", "1"]);
+    let report = json(&["page", "dependencies", p, "2"]);
+    assert_eq!(report["page"], original["id"]);
+    carto(&["page", "remove", p, "2"]);
+    let pages = json(&["page", "list", p, "--json"]);
+    assert_eq!(pages.as_array().unwrap().len(), 1);
+    assert_eq!(pages[0]["id"], copy["id"]);
+}

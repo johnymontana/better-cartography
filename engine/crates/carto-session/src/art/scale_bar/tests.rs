@@ -484,3 +484,402 @@ fn a_frame_in_a_group_links_and_its_group_needs_a_choice_to_go() {
     // The bar and the group together need no choice.
     assert_eq!(s.remove_art(&[&group, &bar]).unwrap(), 2);
 }
+
+#[test]
+fn page_lifecycle_group_links_layer_edits_and_safe_delete_round_trip() {
+    use crate::PageDisposition;
+    use carto_core::feature_override::{
+        FeatureOverrideConflict, FeatureOverrideConflictReason, FeatureScope,
+    };
+    use carto_core::{Crs, FeatureOverride, Layer, VectorSource, VectorStyle};
+    let (mut s, page, frame, _, other_frame) = session();
+    let old_frame: ArtId = frame.parse().unwrap();
+    let bar = s.add_scale_bar(&page, spec(&frame)).unwrap().record.node.id;
+    s.art_group(&[frame.clone(), bar.to_string()], Some("Map and scale"))
+        .unwrap();
+    let mut roads = Layer::vector(
+        "Roads",
+        VectorSource::Table {
+            table: "roads".into(),
+            geometry_column: "geom".into(),
+            crs: Crs::default(),
+            derived: None,
+        },
+        VectorStyle::default(),
+    );
+    let layer = roads.id;
+    roads.feature_overrides.set(
+        FeatureScope::Frame(old_frame),
+        "7",
+        Some(FeatureOverride {
+            hidden: true,
+            ..Default::default()
+        }),
+    );
+    roads
+        .feature_overrides
+        .push_conflict(FeatureOverrideConflict {
+            scope: FeatureScope::Frame(old_frame),
+            key: "8".into(),
+            reason: FeatureOverrideConflictReason::Orphaned,
+            from_release: "1".into(),
+            feature_override: FeatureOverride::default(),
+            kept: false,
+        });
+    s.project.layers.push(roads);
+    let original = s.project.pages[0].clone();
+    let old_edits = s.project.layer(layer).unwrap().feature_overrides.clone();
+    let copy = s
+        .duplicate_page(&page, Some("Regional copy".into()))
+        .unwrap()
+        .id;
+    let items = s.art_list(Some(&copy.to_string())).unwrap();
+    let new_frame = items
+        .iter()
+        .find(|x| x.node.name == "Main")
+        .unwrap()
+        .node
+        .id;
+    let new_bar = items
+        .iter()
+        .find(|x| x.node.kind.linked_frame().is_some())
+        .unwrap()
+        .node
+        .id;
+    assert_eq!(
+        s.project.art(new_bar).unwrap().kind.linked_frame(),
+        Some(new_frame)
+    );
+    assert_ne!(new_frame, old_frame);
+    assert_ne!(new_bar, bar);
+    s.set_art(
+        &new_frame.to_string(),
+        serde_json::from_value(serde_json::json!({"transform":[1,0,0,1,90,55]})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(s.project.pages[0], original);
+    let edits = &s.project.layer(layer).unwrap().feature_overrides;
+    assert_eq!(edits.frames[&old_frame], edits.frames[&new_frame]);
+    assert_eq!(edits.conflicts.len(), 2);
+    let snapshot = s.project.clone();
+    let revision = s.revision();
+    let deps = s.page_dependencies(&page).unwrap();
+    assert_eq!(deps.dependants.len(), 1);
+    assert_eq!((deps.dependants[0].active, deps.dependants[0].held), (1, 1));
+    assert!(s.remove_page(&page).is_err());
+    let retarget = |dst| {
+        Some(PageDisposition::Retarget {
+            targets: [(old_frame.to_string(), dst)].into_iter().collect(),
+        })
+    };
+    assert!(s.remove_page_with(&page, retarget(new_frame)).is_err());
+    assert_eq!(s.project, snapshot);
+    assert_eq!(s.revision(), revision);
+    let other: ArtId = other_frame.parse().unwrap();
+    s.remove_page_with(&page, retarget(other)).unwrap();
+    let edits = &s.project.layer(layer).unwrap().feature_overrides;
+    assert!(!edits.frames.contains_key(&old_frame));
+    assert_eq!(edits.frames[&other], old_edits.frames[&old_frame]);
+    assert!(
+        edits
+            .conflicts
+            .iter()
+            .any(|c| c.scope == FeatureScope::Frame(other))
+    );
+    s.undo().unwrap();
+    assert_eq!(s.project.pages, snapshot.pages);
+    assert_eq!(s.project.layers, snapshot.layers);
+    s.redo().unwrap();
+    s.remove_page_with(&copy.to_string(), Some(PageDisposition::Remove))
+        .unwrap();
+    assert!(
+        !s.project
+            .layer(layer)
+            .unwrap()
+            .feature_overrides
+            .frames
+            .contains_key(&new_frame)
+    );
+    let loaded = carto_core::Project::from_json(&s.project_json().unwrap()).unwrap();
+    assert_eq!(loaded.pages, s.project.pages);
+    assert_eq!(loaded.layers, s.project.layers);
+}
+
+#[test]
+fn page_lifecycle_rejects_cycles_and_repairs_a_legacy_cross_page_link() {
+    use crate::PageDisposition;
+    let (mut s, page, frame, _, other) = session();
+    let bar = s.add_scale_bar(&page, spec(&frame)).unwrap().record.node.id;
+    let before = s.project.clone();
+    let cycle = carto_core::command::SetArt::new(
+        bar,
+        carto_core::command::ArtPatch {
+            linked_frame: Some(bar),
+            ..Default::default()
+        },
+    );
+    assert!(s.history.execute(&mut s.project, Box::new(cycle)).is_err());
+    assert_eq!(s.project, before);
+    *s.project
+        .art_mut(bar)
+        .unwrap()
+        .kind
+        .page_link_mut()
+        .unwrap() = bar;
+    assert!(carto_core::art::validate_pages(&s.project.pages).is_err());
+    *s.project
+        .art_mut(bar)
+        .unwrap()
+        .kind
+        .page_link_mut()
+        .unwrap() = other.parse().unwrap();
+    let foreign: ArtId = other.parse().unwrap();
+    let foreign_page = s.project.locate_art(foreign).unwrap().0.to_string();
+    assert!(s.page_dependencies(&page).unwrap().missing_targets[0].on_another_page);
+    let third_page = s
+        .add_page(PageSpec {
+            name: Some("Third".into()),
+            size_pt: [600.0, 800.0],
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    let third_frame = s
+        .add_frame(
+            &third_page,
+            frame_spec("Replacement", [10., 10.], [200., 200.], 25000.),
+        )
+        .unwrap()
+        .node
+        .id;
+    let third_bar = s
+        .add_scale_bar(&third_page, spec(&third_frame.to_string()))
+        .unwrap()
+        .record
+        .node
+        .id;
+    *s.project
+        .art_mut(third_bar)
+        .unwrap()
+        .kind
+        .page_link_mut()
+        .unwrap() = foreign;
+    let before = s.project.clone();
+    let direct = carto_core::command::RemovePage::new(foreign_page.parse().unwrap());
+    assert!(s.history.execute(&mut s.project, Box::new(direct)).is_err());
+    assert_eq!(s.project, before);
+    let report = s.page_dependencies(&foreign_page).unwrap();
+    assert_eq!(report.dependants[0].artwork, Some(bar));
+    assert!(s.remove_page(&foreign_page).is_err());
+    let replacement = frame.parse().unwrap();
+    s.remove_page_with(
+        &foreign_page,
+        Some(PageDisposition::Retarget {
+            targets: [
+                (format!("{foreign}@{page}"), replacement),
+                (format!("{foreign}@{third_page}"), third_frame),
+            ]
+            .into_iter()
+            .collect(),
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        s.project.art(bar).unwrap().kind.linked_frame(),
+        Some(replacement)
+    );
+    assert!(
+        s.page_dependencies(&page)
+            .unwrap()
+            .missing_targets
+            .is_empty()
+    );
+    assert_eq!(
+        s.project.art(third_bar).unwrap().kind.linked_frame(),
+        Some(third_frame)
+    );
+    s.undo().unwrap();
+    assert_eq!(
+        s.project.art(bar).unwrap().kind.linked_frame(),
+        Some(foreign)
+    );
+}
+
+#[test]
+fn page_lifecycle_remaps_mask_clip_and_preserves_page_guides() {
+    use carto_core::art::MaskKind;
+    let (mut s, page, frame, _, _) = session();
+    let rect = |name: &str| {
+        serde_json::from_value::<RectSpec>(
+            serde_json::json!({"name":name,"at_pt":[5,5],"size_pt":[100,100],"fill":"#336699"}),
+        )
+        .unwrap()
+    };
+    let clip = s
+        .add_rect(&page, rect("Clipping outline"))
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let mask = s
+        .add_rect(&page, rect("Ink mask"))
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let outer = s
+        .art_group(
+            &[frame.clone(), clip.clone(), mask.clone()],
+            Some("Regional inset"),
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    s.art_clip_make(&outer, Some(&clip)).unwrap();
+    s.art_mask_make(&outer, Some(&mask), MaskKind::Luminance, false, true)
+        .unwrap();
+    s.set_page(
+        &page,
+        serde_json::from_value(
+            serde_json::json!({"guides":[{"axis":"vertical","position_pt":36.0}]}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let original = s.project.pages[0].clone();
+    let id = s.duplicate_page(&page, None).unwrap().id;
+    let copy = s.project.page(id).unwrap();
+    assert_eq!(original.guides, copy.guides);
+    let copied = group::all_nodes(&copy.items);
+    let named = |name: &str| copied.iter().find(|n| n.name == name).unwrap().id;
+    match &copy.art(named("Regional inset")).unwrap().kind {
+        ArtKind::Group {
+            clip: Some(c),
+            mask: Some(m),
+            ..
+        } => {
+            assert_eq!(*c, named("Clipping outline"));
+            assert_ne!(c.to_string(), clip);
+            assert_eq!(m.by, named("Ink mask"));
+            assert_ne!(m.by.to_string(), mask);
+        }
+        _ => panic!("copy lost its mask or clip"),
+    }
+    assert_eq!(s.project.pages[0], original);
+}
+
+#[test]
+fn page_lifecycle_default_copy_name_respects_utf8_and_size_limit() {
+    let (mut s, page, ..) = session();
+    let name = "山".repeat(85);
+    s.set_page(
+        &page,
+        crate::PagePatch {
+            name: Some(name.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let copy = s.duplicate_page(&page, None).unwrap();
+    assert!(copy.name.ends_with(" copy"));
+    assert!(copy.name.len() <= carto_core::art::MAX_NAME_BYTES);
+    assert_eq!(s.page_list()[0].name, name);
+    assert!(s.duplicate_page(&page, Some(name.repeat(2))).is_err());
+}
+
+#[test]
+fn page_lifecycle_large_target_lists_are_shared_between_replacement_assignments() {
+    use carto_core::feature_override::FeatureScope;
+    use carto_core::{Crs, FeatureOverride, Layer, VectorSource, VectorStyle};
+    let (mut s, page, frame, _, other) = session();
+    let mut layer = Layer::vector(
+        "Contours",
+        VectorSource::Table {
+            table: "contours".into(),
+            geometry_column: "geometry".into(),
+            crs: Crs::default(),
+            derived: None,
+        },
+        VectorStyle::default(),
+    );
+    let source = s.project.art(frame.parse().unwrap()).unwrap().clone();
+    let destination = s.project.art(other.parse().unwrap()).unwrap().clone();
+    for _ in 0..512 {
+        let mut src = source.clone();
+        src.id = ArtId::new();
+        layer.feature_overrides.set(
+            FeatureScope::Frame(src.id),
+            "1",
+            Some(FeatureOverride {
+                hidden: true,
+                ..Default::default()
+            }),
+        );
+        s.project.pages[0].items.push(src);
+        let mut dst = destination.clone();
+        dst.id = ArtId::new();
+        s.project.pages[1].items.push(dst);
+    }
+    s.project.layers.push(layer);
+    let report = s.page_dependencies(&page).unwrap();
+    assert_eq!(report.replacements.len(), 512);
+    assert_eq!(report.catalogs.len(), 1);
+    assert_eq!(report.catalogs["frame"].len(), 513);
+    assert!(
+        report
+            .replacements
+            .values()
+            .all(|entry| entry.catalog == "frame")
+    );
+}
+
+#[test]
+fn page_lifecycle_refuses_combining_active_and_held_edits_from_distinct_frames() {
+    use carto_core::command::SetFrameScopes;
+    use carto_core::feature_override::{
+        FeatureOverrideConflict, FeatureOverrideConflictReason, FeatureScope,
+    };
+    use carto_core::{Crs, FeatureOverride, Layer, VectorSource, VectorStyle};
+    let mut layer = Layer::vector(
+        "Trails",
+        VectorSource::Table {
+            table: "trails".into(),
+            geometry_column: "geometry".into(),
+            crs: Crs::default(),
+            derived: None,
+        },
+        VectorStyle::default(),
+    );
+    let source = ArtId::new();
+    let destination = ArtId::new();
+    layer.feature_overrides.set(
+        FeatureScope::Frame(source),
+        "17",
+        Some(FeatureOverride {
+            hidden: true,
+            ..Default::default()
+        }),
+    );
+    layer
+        .feature_overrides
+        .push_conflict(FeatureOverrideConflict {
+            scope: FeatureScope::Frame(destination),
+            key: "17".into(),
+            reason: FeatureOverrideConflictReason::Orphaned,
+            from_release: "v1".into(),
+            feature_override: FeatureOverride::default(),
+            kept: false,
+        });
+    let targets = [(source, Some(destination))].into_iter().collect();
+    assert!(SetFrameScopes::prepare(&layer, &targets, false).is_err());
+    layer.feature_overrides.conflicts[0].scope = FeatureScope::Frame(source);
+    assert!(
+        SetFrameScopes::prepare(&layer, &targets, false)
+            .unwrap()
+            .is_some()
+    );
+}

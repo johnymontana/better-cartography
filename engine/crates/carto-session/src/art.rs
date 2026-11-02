@@ -34,7 +34,9 @@ pub use text::{
 
 // Map frames (#844).
 mod frame;
+mod page_lifecycle;
 pub use frame::{FramePatch, FrameRecord, FrameScalePolicy, FrameSpec};
+pub use page_lifecycle::{PageDependencies, PageDisposition};
 // Frame overrides and the locator frame (#859).
 mod frame_overrides;
 pub use frame_overrides::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
@@ -364,6 +366,8 @@ struct ArtSchemas {
     preflight_report: crate::PreflightReport,
     page_spec: PageSpec,
     page_summary: PageSummary,
+    page_dependencies: PageDependencies,
+    page_disposition: PageDisposition,
     page_patch: PagePatch,
     rect_spec: RectSpec,
     art_patch: ArtPatch,
@@ -711,18 +715,7 @@ impl Session {
     /// Remove a page and its artwork as one undo step. Refused while a node
     /// on it is locked.
     pub fn remove_page(&mut self, page_id: &str) -> Result<(), SessionError> {
-        let id = self.existing_page(page_id)?;
-        if let Some(node) = self
-            .project
-            .page(id)
-            .and_then(|p| p.items.iter().find_map(carto_core::art::group::find_locked))
-        {
-            return Err(SessionError::Locked(format!(
-                "artwork “{}” on the page is locked",
-                node.name
-            )));
-        }
-        self.execute_art_command(Box::new(RemovePage::new(id)))
+        self.remove_page_with(page_id, None)
     }
 
     /// The artwork of one page, bottom first, or of every page in page

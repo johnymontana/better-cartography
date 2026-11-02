@@ -931,6 +931,16 @@ impl Command for AddPage {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        if let Some(issue) =
+            crate::art::page_links::validate_references(std::slice::from_ref(&self.page))
+                .map_err(CommandError::Other)?
+                .first()
+        {
+            return Err(CommandError::Other(format!(
+                "“{}” needs target {} on its page",
+                issue.name, issue.target
+            )));
+        }
         let index = self
             .index
             .unwrap_or(project.pages.len())
@@ -1041,6 +1051,12 @@ impl Command for RemovePage {
         if let Some(node) = super::art_group::locked_in(&project.pages[index].items) {
             return Err(locked(node));
         }
+        if let Some(dep) = project.page_dependants(&project.pages[index]).first() {
+            return Err(CommandError::Other(format!(
+                "“{}” still uses “{}” on this page. Resolve its dependency before removal.",
+                dep.name, dep.target_name
+            )));
+        }
         self.removed = Some((index, project.pages.remove(index)));
         Ok(())
     }
@@ -1085,6 +1101,8 @@ impl Command for AddArt {
         let page = project
             .page_mut(self.page)
             .ok_or_else(|| page_not_found(self.page))?;
+        page.check_new_links(&self.node)
+            .map_err(CommandError::Other)?;
         if page.items.len() >= MAX_ITEMS_PER_PAGE {
             return Err(CommandError::Other(format!(
                 "page “{}” already has {MAX_ITEMS_PER_PAGE} items",
@@ -1152,6 +1170,16 @@ impl Command for SetArt {
             .apply_to(node, &project.swatches)
             .map_err(other)?;
         text_style::check_tree_links(&next, &project.text_styles).map_err(other)?;
+        if next.kind.page_link() != node.kind.page_link() {
+            let (page_id, _) = project
+                .locate_art(self.id)
+                .ok_or_else(|| art_not_found(self.id))?;
+            project
+                .page(page_id)
+                .ok_or_else(|| page_not_found(page_id))?
+                .check_new_links(&next)
+                .map_err(CommandError::Other)?;
+        }
         let node = project
             .art_mut(self.id)
             .ok_or_else(|| art_not_found(self.id))?;

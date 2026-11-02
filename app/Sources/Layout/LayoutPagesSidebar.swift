@@ -9,6 +9,7 @@ struct LayoutPagesSidebar: View {
     @Bindable var model: LayoutWorkspaceModel
     @State private var renamingID: String?
     @State private var addingCustom = false
+    @State private var removing: LayoutPageDependencies?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,6 +18,11 @@ struct LayoutPagesSidebar: View {
                     Section("Pages") {
                         ForEach(model.pages) { page in
                             row(page).tag(page.id).id(page.id)
+                                .draggable(model.pageDrag(page.id))
+                                .dropDestination(for: LayoutPageDrag.self) { items, _ in
+                                    guard items.count == 1, let source = items.first else { return false }
+                                    return model.movePage(source, to: page.index)
+                                }
                         }
                     }
                     // #847: the selected page's items; a row selects its item.
@@ -26,12 +32,19 @@ struct LayoutPagesSidebar: View {
                 .accessibilityLabel("Pages")
                 // Double-click renames; the menu renames or removes.
                 .contextMenu(forSelectionType: String.self) { ids in
-                    if let id = ids.first {
+                    if let id = ids.first, model.pages.contains(where: { $0.id == id }) {
                         Button("Rename…") { model.select(id); renamingID = id }
-                        Button("Remove Page") { model.removePage(id) }
+                        Button("Duplicate Page") { model.duplicatePage(id) }
+                        if let index = model.pages.firstIndex(where: { $0.id == id }) {
+                            Button("Move Page Up") { model.movePage(model.pageDrag(id), to: index - 1) }
+                                .disabled(index == 0)
+                            Button("Move Page Down") { model.movePage(model.pageDrag(id), to: index + 1) }
+                                .disabled(index + 1 == model.pages.count)
+                        }
+                        Button("Remove Page…") { removing = model.pageDependencies(id) }
                     }
                 } primaryAction: { ids in
-                    if let id = ids.first { model.select(id); renamingID = id }
+                    if let id = ids.first, model.pages.contains(where: { $0.id == id }) { model.select(id); renamingID = id }
                 }
                 .onChange(of: model.preflightReveal) { _, reveal in
                     if let reveal { proxy.scrollTo(reveal.id, anchor: .center) }
@@ -42,7 +55,7 @@ struct LayoutPagesSidebar: View {
                 LayoutAddPageMenu(model: model, custom: { addingCustom = true })
                     .fixedSize()
                 Button {
-                    if let id = model.selectedPage?.id { model.removePage(id) }
+                    if let id = model.selectedPage?.id { removing = model.pageDependencies(id) }
                 } label: { Label("Remove Page", systemImage: "minus") }
                     .labelStyle(.iconOnly)
                     .disabled(model.selectedPage == nil)
@@ -64,6 +77,7 @@ struct LayoutPagesSidebar: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             LayoutFooter()
         }
+        .sheet(item: $removing) { report in LayoutRemovePageSheet(model: model, report: report) }
         .sheet(isPresented: $addingCustom) { LayoutCustomPageSheet(model: model) }
     }
 
@@ -84,7 +98,8 @@ struct LayoutPagesSidebar: View {
         }
         .accessibilityElement(children: renamingID == page.id ? .contain : .combine)
         .accessibilityAction(named: "Rename") { renamingID = page.id }
-        .accessibilityAction(named: "Remove Page") { model.removePage(page.id) }
+        .accessibilityAction(named: "Duplicate Page") { model.duplicatePage(page.id) }
+        .accessibilityAction(named: "Remove Page") { removing = model.pageDependencies(page.id) }
     }
 }
 

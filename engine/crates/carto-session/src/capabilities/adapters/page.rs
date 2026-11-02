@@ -68,12 +68,39 @@ fn setup(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 
 fn remove(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.str("page_id")?;
-    s.remove_page(&id)?;
+    let disposition = a.opt("disposition")?;
+    s.remove_page_with(&id, disposition)?;
     Ok(Reply::value(serde_json::Value::Null, "Page removed"))
+}
+
+fn duplicate(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let page = s.duplicate_page(&a.str("page_id")?, a.opt_str("name")?)?;
+    Ok(Reply::value(
+        result_json(&page)?,
+        format!("Duplicated page as “{}”", page.name),
+    ))
+}
+
+fn move_page(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        s.move_page(&a.str("page_id")?, a.get("index")?)?,
+        "Page reordered",
+    ))
+}
+
+fn dependencies(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let report = s.page_dependencies(&a.str("page_id")?)?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!("{} dependencies", report.dependants.len()),
+    ))
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("page.tree.list", list),
+    ("page.tree.add_copy", duplicate),
+    ("page.tree.move", move_page),
+    ("page.tree.list_dependencies", dependencies),
     ("page.tree.add", add),
     ("page.setup.set", setup),
     ("page.tree.remove", remove),

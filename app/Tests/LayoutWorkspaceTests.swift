@@ -399,6 +399,38 @@ struct LayoutWorkspaceTests {
         #expect(controller.isCatalogVisible && sidebar.segments == [.map, .catalog, .layout, .processing])
     }
 
+    @Test func pageLifecycleRejectsOldDragsAndConfirmationWithoutTakingUndo() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        let model = LayoutWorkspaceModel(document: document, defaults: try defaults("page-lifecycle"))
+        func step(_ edit: () -> Void) { manager.beginUndoGrouping(); edit(); manager.endUndoGrouping() }
+        step { model.addPage(.a2, landscape: true) }
+        let original = try #require(model.selectedPage)
+        let report = try #require(model.pageDependencies(original.id))
+        let drag = model.pageDrag(original.id)
+        step { model.duplicatePage(original.id) }
+        let copy = try #require(model.selectedPage)
+        #expect(copy.id != original.id && copy.sizePt == original.sizePt)
+        let revision = document.engine.revision()
+        step {
+            #expect(!model.movePage(drag, to: 1))
+            #expect(!model.removePage(report, disposition: nil))
+        }
+        #expect(document.engine.revision() == revision && model.pages.count == 2)
+        step { #expect(model.movePage(model.pageDrag(copy.id), to: 0)) }
+        #expect(model.pages.map(\.id) == [copy.id, original.id])
+        step { #expect(model.removePage(original.id)) }
+        #expect(model.pages.map(\.id) == [copy.id])
+        manager.undo()
+        #expect(model.pages.map(\.id) == [copy.id, original.id])
+        manager.undo()
+        #expect(model.pages.map(\.id) == [original.id, copy.id])
+        manager.undo()
+        #expect(model.pages.map(\.id) == [original.id])
+    }
+
     @Test func viewLayoutOwnsShiftCommandL() {
         _ = NSApplication.shared
         func entries(_ menu: NSMenu) -> [NSMenuItem] {
