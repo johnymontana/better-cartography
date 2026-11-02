@@ -1374,6 +1374,25 @@ mod tests {
         (p, one, two, a_id, b_id)
     }
 
+    /// Both links used by a furniture retarget must refer to map frames.
+    fn linked_frames(project: &mut Project, page: PageId) -> [ArtId; 2] {
+        let items = &mut project.page_mut(page).unwrap().items;
+        ["Overview", "Detail"].map(|name| {
+            let frame = ArtNode::new(
+                name,
+                ArtKind::Frame {
+                    w: 288.0,
+                    h: 216.0,
+                    view: crate::art::FrameView::fixed([10.0, 20.0], 25_000.0),
+                    clip: true,
+                },
+            );
+            let id = frame.id;
+            items.push(frame);
+            id
+        })
+    }
+
     /// Execute `cmd`, then check that undo restores `before` exactly, that
     /// redo restores the edited project exactly, and that the commit
     /// reports the page facet only; the edited project.
@@ -2093,11 +2112,12 @@ mod tests {
     #[test]
     fn scale_bar_patches_apply_revert_and_refuse_other_kinds_fields() {
         use crate::art::{FontSpec, ScaleLabelFormat};
-        let (mut p, one, _, rect_id, other) = sample();
+        let (mut p, one, _, rect_id, _) = sample();
+        let [original, replacement] = linked_frames(&mut p, one);
         let mut bar = ArtNode::new(
             "Scale",
             ArtKind::ScaleBar {
-                frame: other,
+                frame: original,
                 units: ScaleUnits::Metric,
                 segments: 4,
                 length_hint_pt: 113.0,
@@ -2118,7 +2138,7 @@ mod tests {
         assert_eq!(add.label(), "Add scale bar “Scale”");
         round_trip(&mut p, Box::new(add));
         let patch = ArtPatch {
-            linked_frame: Some(rect_id),
+            linked_frame: Some(replacement),
             units: Some(ScaleUnits::Imperial),
             segments: Some(2),
             length_hint_pt: Some(200.0),
@@ -2134,7 +2154,7 @@ mod tests {
         assert_eq!(
             after.art(id).unwrap().kind,
             ArtKind::ScaleBar {
-                frame: rect_id,
+                frame: replacement,
                 units: ScaleUnits::Imperial,
                 segments: 2,
                 length_hint_pt: 200.0,
@@ -2223,11 +2243,12 @@ mod tests {
     #[test]
     fn north_arrow_patches_apply_revert_and_refuse_other_kinds_fields() {
         use crate::art::{FontSpec, GeoPoint};
-        let (mut p, one, _, rect_id, other) = sample();
+        let (mut p, one, _, rect_id, _) = sample();
+        let [original, replacement] = linked_frames(&mut p, one);
         let mut arrow = ArtNode::new(
             "North",
             ArtKind::NorthArrow {
-                frame: other,
+                frame: original,
                 mode: NorthMode::True,
                 reference: NorthReference::FrameCentre,
                 style: NorthArrowStyle::Arrow,
@@ -2250,7 +2271,7 @@ mod tests {
             y: 47.0,
         });
         let patch = ArtPatch {
-            linked_frame: Some(rect_id),
+            linked_frame: Some(replacement),
             north_mode: Some(NorthMode::Grid),
             north_reference: Some(point.clone()),
             arrow_style: Some(NorthArrowStyle::Split),
@@ -2265,7 +2286,7 @@ mod tests {
         assert_eq!(
             after.art(id).unwrap().kind,
             ArtKind::NorthArrow {
-                frame: rect_id,
+                frame: replacement,
                 mode: NorthMode::Grid,
                 reference: point,
                 style: NorthArrowStyle::Split,
