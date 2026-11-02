@@ -194,6 +194,99 @@ pub struct CompiledQuery {
     pub tables: Vec<String>,
 }
 
+/// A trusted, already quoted geometry SQL expression. Never serialize or
+/// hash an arbitrarily larger, non-planar or collection replacement merely
+/// to decide whether it can match an accepted editable path.
+pub fn editable_geometry_condition(g: &str) -> String {
+    let max = carto_core::feature_override::MAX_REPRESENTATION_VERTICES;
+    format!(
+        "ST_NPoints({g}) BETWEEN 1 AND {max} AND ST_ZMFlag({g}) = 0 AND ST_GeometryType({g}) != 'GEOMETRYCOLLECTION'"
+    )
+}
+
+pub fn editable_geometry_hash(g: &str) -> String {
+    format!(
+        "CASE WHEN {} THEN sha256(ST_AsWKB({g})) END",
+        editable_geometry_condition(g)
+    )
+}
+
+/// Trusted source-CRS coordinates for a bounded second draw query. Normal
+/// rows keep the original R-tree and scale-generalization plan. The stored
+/// base hash is checked even when a database was changed outside refresh.
+pub struct RepresentationQuery {
+    row_ids: Vec<i64>,
+    join: String,
+    geometry: String,
+}
+
+impl RepresentationQuery {
+    /// The visible source rows replaced by the edited row query. Filtering a
+    /// virtual rowid beside the indexed spatial window trips DuckDB 1.5's
+    /// R-tree optimizer, so discard these after the normal indexed scan.
+    pub fn replaces(&self, row_id: i64) -> bool {
+        self.row_ids.binary_search(&row_id).is_ok()
+    }
+
+    pub fn for_table<'a>(
+        db: &crate::Database,
+        source: &TableSource,
+        paths: impl Iterator<Item = (i64, &'a carto_core::feature_override::GeometryOverride)>,
+    ) -> Result<Option<Self>, crate::DataError> {
+        let mut paths: Vec<_> = paths
+            .filter(|(_, path)| path.crs.to_auth_string() == source.crs)
+            .collect();
+        paths.sort_by_key(|(id, _)| *id);
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        if db.export_row_limit_enabled() {
+            let vertices = paths.iter().map(|(_, g)| g.path.vertex_count()).sum();
+            db.admit_representation_sql(vertices, paths.len())?;
+        }
+        let table = quote_ident(source.table);
+        let column = format!("{table}.{}", quote_ident(source.geometry_column));
+        let mut rows = Vec::with_capacity(paths.len());
+        let mut ids = Vec::with_capacity(paths.len());
+        for (id, path) in paths {
+            ids.push(id);
+            let json = serde_json::to_string(&path.path).expect("validated finite coordinates");
+            rows.push(format!(
+                "({id},{},{})",
+                crate::quote_literal(&path.base_hash),
+                crate::quote_literal(&json)
+            ));
+        }
+        // Unique internal names keep ordinary style columns (including geom,
+        // id and rowid) bound to the original source table.
+        let columns = db.describe(source.table)?;
+        let free = |base: &str| {
+            let mut name = base.to_owned();
+            while name.eq_ignore_ascii_case(source.table)
+                || columns.iter().any(|c| c.name.eq_ignore_ascii_case(&name))
+            {
+                name.push('_');
+            }
+            name
+        };
+        let alias = free("__carto_repr");
+        let row = free("__repr_row");
+        let hash = free("__repr_hash");
+        let path = free("__repr_path");
+        let digest = editable_geometry_hash(&column);
+        Ok(Some(Self {
+            row_ids: ids,
+            join: format!(
+                " JOIN (VALUES {}) AS {alias}({row},{hash},{path}) ON {table}.rowid = {alias}.{row}",
+                rows.join(",")
+            ),
+            geometry: format!(
+                "CASE WHEN {digest} = {alias}.{hash} THEN ST_GeomFromGeoJSON({alias}.{path}) ELSE {column} END"
+            ),
+        }))
+    }
+}
+
 /// The table a vector layer reads.
 #[derive(Debug, Clone, Copy)]
 pub struct TableSource<'a> {
@@ -320,6 +413,17 @@ fn gradient_stops(gradient: Option<&GradientSpec>) -> impl Iterator<Item = (u8, 
 /// rule reads, however small the window. Without a copy the SQL is that of
 /// a table alone.
 pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> CompiledQuery {
+    compile_representation(rule, source, params, None)
+}
+
+/// The second, bounded row query for edited features replaces only the draw
+/// geometry. The rule's SQL expressions still read the original table columns.
+pub fn compile_representation(
+    rule: &Rule,
+    source: &TableSource,
+    params: &RenderParams,
+    edits: Option<&RepresentationQuery>,
+) -> CompiledQuery {
     let mut slots = Vec::new();
     let mut add = |layer: usize, property: Property, sql: Option<&str>| {
         if let Some(sql) = sql {
@@ -402,7 +506,7 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
     // The table, joined to its generalized copy if it has one, and the
     // geometry the query reads.
     let table_geom = format!("{t}.{}", quote_ident(source.geometry_column));
-    let (from, g) = match source.generalized {
+    let (mut from, g) = match source.generalized {
         // Not a subquery that leaves out the copy's `rowid`: DuckDB then
         // reads the copy without its R-tree index.
         Some(generalized) => (
@@ -414,6 +518,10 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
         ),
         None => (t.clone(), table_geom.clone()),
     };
+    if let Some(plan) = edits {
+        from.push_str(&plan.join);
+    }
+    let g = edits.map_or(g, |plan| plan.geometry.clone());
     // Clipped without the repair, which a second query makes for the
     // features it fails for (#178; `Database::query_styled`).
     let (projection_geometry, projection_crs) =
@@ -505,7 +613,9 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
                  WHERE {GEN_ALIAS}.rowid IN ",
                 quote_ident(generalized)
             ),
-            None => format!("SELECT {t}.{fid}, ST_AsGeoJSON({geom}) FROM {t} WHERE {t}.{fid} IN "),
+            None => {
+                format!("SELECT {t}.{fid}, ST_AsGeoJSON({geom}) FROM {from} WHERE {t}.{fid} IN ")
+            }
         }
     });
     CompiledQuery {

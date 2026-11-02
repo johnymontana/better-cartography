@@ -32,6 +32,18 @@ struct LayerRefreshTextTests {
         #expect(LayerRefreshText.undoName(p) == "Refresh “Fixture Places”")
     }
 
+    @Test func refreshNamesTheFeatureAndScopeOfEachChangedBasePath() throws {
+        let p = try preview(Self.previewJSON.replacingOccurrences(
+            of: #""blockers":[]"#,
+            with: #""overrides":{"geometry_changed":[{"key":"B","scope":"layer"},{"key":"C","scope":"frame:inset"}],"orphaned":[{"key":"gone","scope":"layer"}],"ambiguous":[{"key":"duplicate","scope":"frame:inset"}]},"blockers":[]"#))
+        let edits = try #require(p.overrides?.geometryChanged)
+        #expect(edits.map(\.key) == ["B", "C"])
+        #expect(edits.map(\.scopeTitle) == ["Layer", "Map frame inset"])
+        #expect(p.overrides?.orphaned?.first?.key == "gone")
+        #expect(p.overrides?.ambiguous?.first?.scopeTitle == "Map frame inset")
+        #expect(try preview().overrides?.geometryChanged == nil)
+    }
+
     @Test func schemaShowsTheProposedRenameAddedColumnAndUnmatchedFeatures() throws {
         let rows = LayerRefreshText.schemaRows(try preview())
         #expect(rows.map(\.0) == ["class", "elevation_m", "Ambiguous keys", "Without a key"])

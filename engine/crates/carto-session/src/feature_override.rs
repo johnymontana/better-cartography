@@ -22,6 +22,10 @@
 //! at the scale of the default 1600 × 1000 export of the map view, or at a
 //! frame's own scale.
 
+mod geometry;
+pub(crate) use geometry::schema_file_contents;
+pub use geometry::{FeatureGeometryEdit, FeatureGeometryInspection};
+
 use carto_core::art::{ArtId, ArtKind};
 use carto_core::command::SetFeatureOverride;
 use carto_core::feature_override::{
@@ -319,31 +323,35 @@ impl Session {
 
     /// The rowid feature `key` names: refused at `/key` when it names none
     /// or several.
-    fn feature_rowids(&self, target: &Target, key: &str) -> Result<Vec<i64>, SessionError> {
+    fn feature_rows(&self, target: &Target, key: &str) -> Result<Option<(i64, u64)>, SessionError> {
         validate_key(key, target.key_column.is_none()).map_err(|e| problem("/key", e))?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         Ok(db
-            .rowids_for_keys(&target.table, target.key_column.as_deref(), &[key])?
-            .into_iter()
-            .map(|(_, id)| id)
-            .collect())
+            .feature_key_counts(&target.table, target.key_column.as_deref(), &[key])?
+            .pop()
+            .map(|(_, id, count)| (id, count)))
     }
 
     pub(crate) fn one_rowid(&self, target: &Target, key: &str) -> Result<i64, SessionError> {
-        let ids = self.feature_rowids(target, key)?;
+        let rows = self.feature_rows(target, key)?;
+        Self::unique_rowid(target, key, rows)
+    }
+
+    fn unique_rowid(
+        target: &Target,
+        key: &str,
+        rows: Option<(i64, u64)>,
+    ) -> Result<i64, SessionError> {
         let by = match &target.key_column {
             Some(c) => format!("{c} “{key}”"),
             None => format!("rowid {key}"),
         };
-        match ids.as_slice() {
-            [id] => Ok(*id),
-            [] => Err(problem("/key", format!("no feature has {by}"))),
-            many => Err(problem(
+        match rows {
+            Some((id, 1)) => Ok(id),
+            None => Err(problem("/key", format!("no feature has {by}"))),
+            Some((_, count)) => Err(problem(
                 "/key",
-                format!(
-                    "{} features have {by}; an override's key must name one",
-                    many.len()
-                ),
+                format!("{count} features have {by}; an override's key must name one"),
             )),
         }
     }
@@ -541,19 +549,14 @@ impl Session {
             FeatureScope::Layer => None,
             FeatureScope::Frame(_) => overrides.get(target.scope, key),
         };
-        let ids = self.feature_rowids(&target, key)?;
-        let rowid = match ids.as_slice() {
-            [id] => Some(*id),
-            [] if layer_o.is_some() || frame_o.is_some() => {
-                target.warnings.push(format!(
-                    "no feature has key “{key}” now; its override draws nothing"
-                ));
-                None
-            }
-            _ => {
-                self.one_rowid(&target, key)?;
-                None
-            }
+        let rows = self.feature_rows(&target, key)?;
+        let rowid = if rows.is_none() && (layer_o.is_some() || frame_o.is_some()) {
+            target.warnings.push(format!(
+                "no feature has key “{key}” now; its override draws nothing"
+            ));
+            None
+        } else {
+            Some(Self::unique_rowid(&target, key, rows)?)
         };
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         // The rule at the scale the scope is drawn at: a frame's own, in
@@ -578,7 +581,16 @@ impl Session {
         };
         let scale_denominator = carto_render::map_scale_denominator(&project, &vp);
         let rule = match rowid {
-            Some(id) => carto_render::scene::rule_symbol(db, &project, layer, &vp, id)?,
+            Some(id) => carto_render::scene::rule_symbol_with_geometry(
+                db,
+                &project,
+                layer,
+                &vp,
+                id,
+                frame_o
+                    .and_then(|o| o.geometry.as_ref())
+                    .or_else(|| layer_o.and_then(|o| o.geometry.as_ref())),
+            )?,
             None => carto_render::scene::RuleSymbol::default(),
         };
         fn pick<T>(frame: Option<T>, layer: Option<T>, rule: T) -> FeatureOverrideValue<T> {

@@ -1,0 +1,1 @@
+Edit a selected feature's representation nodes in its source coordinate system, layer-wide or in one map frame. The original database geometry stays intact. Refresh compares the source geometry hash and holds changed paths for review, reset or re-edit. The corresponding agent operations use the `feature.override_geometry` object.

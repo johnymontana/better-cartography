@@ -24,13 +24,23 @@
 //! 0015). Label overrides (`LayerKind::Vector::label_overrides`) are
 //! separate and unchanged.
 //!
-//! A source refresh (#883) carries the overrides across by key: one whose
+//! Representation nodes (#902) are retained in the vector table's source
+//! CRS. A refresh checks their source WKB digest. A changed path is held
+//! for explicit re-editing against the new source. Other appearance fields
+//! continue to apply when the key remains unique.
+//!
+//! A source refresh (#883) carries the appearance overrides across by key: one whose
 //! key names exactly one feature on both sides stays where it is; one whose
 //! feature is gone, or whose key names several features after the refresh,
 //! moves to [`FeatureOverrides::conflicts`], where it draws nothing until it
 //! is kept (left inactive, the decision recorded), relinked to another key
 //! or reset. The renderer reads only `layer` and `frames`, so a conflict is
 //! inert, and a key a later release brings back does not quietly revive it.
+
+mod geometry;
+pub use geometry::{
+    GeometryOverride, MAX_LAYER_REPRESENTATION_VERTICES, MAX_REPRESENTATION_VERTICES, SourcePath,
+};
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -67,12 +77,20 @@ pub struct FeatureOverride {
     /// y down, each at most [`MAX_OFFSET_PT`] in magnitude.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset_pt: Option<[f64; 2]>,
+    /// A source-linked edited path, scoped like the other fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<GeometryOverride>,
 }
 
 impl FeatureOverride {
     /// Whether it changes nothing: every field is its default.
     pub fn is_empty(&self) -> bool {
         *self == FeatureOverride::default()
+    }
+
+    /// Whether the feature also has styling to retain separately from its nodes.
+    pub fn has_appearance(&self) -> bool {
+        self.recolours() || self.hidden || self.offset_pt.is_some()
     }
 
     /// Whether it recolours anything.
@@ -88,11 +106,15 @@ impl FeatureOverride {
             stroke: self.stroke.or(base.stroke),
             hidden: self.hidden || base.hidden,
             offset_pt: self.offset_pt.or(base.offset_pt),
+            geometry: self.geometry.as_ref().or(base.geometry.as_ref()).cloned(),
         }
     }
 
     /// Refuse a displacement that is not finite or too large.
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(path) = &self.geometry {
+            path.validate()?;
+        }
         if let Some(offset) = self.offset_pt
             && !offset
                 .iter()
@@ -162,6 +184,8 @@ pub enum FeatureOverrideConflictReason {
     Orphaned,
     /// Its key names several features, before or after the refresh.
     Ambiguous,
+    /// The key still matches but its source path differs from the accepted base.
+    GeometryChanged,
 }
 
 /// An override a refresh held back (see the module documentation): kept
@@ -235,6 +259,49 @@ impl FeatureOverrides {
                 .map(move |(k, o)| (FeatureScope::Frame(*frame), k, o))
         });
         layer.chain(frames)
+    }
+
+    /// Active and held representation paths share the same per-layer budget.
+    pub fn geometries(&self) -> impl Iterator<Item = &GeometryOverride> {
+        self.active()
+            .map(|(_, _, value)| value)
+            .chain(self.conflicts.iter().map(|c| &c.feature_override))
+            .filter_map(|value| value.geometry.as_ref())
+    }
+
+    pub(crate) fn validate_geometry_capacity(
+        &self,
+        removed: usize,
+        added: usize,
+    ) -> Result<(), String> {
+        let vertices = self
+            .geometries()
+            .map(|g| g.path.vertex_count())
+            .sum::<usize>()
+            - removed
+            + added;
+        if vertices > MAX_LAYER_REPRESENTATION_VERTICES {
+            Err(format!(
+                "a layer can retain at most {MAX_LAYER_REPRESENTATION_VERTICES} edited representation vertices"
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Held nodes a uniquely resolved *current* row may reconcile. A matched
+    /// changed base followed its feature through refresh. An orphaned or
+    /// ambiguous rowid can instead be recycled for a different feature.
+    pub fn held_geometry(
+        &self,
+        scope: FeatureScope,
+        key: &str,
+    ) -> Option<&FeatureOverrideConflict> {
+        self.conflict(scope, key).filter(|c| {
+            c.feature_override.geometry.is_some()
+                && (c.reason == FeatureOverrideConflictReason::GeometryChanged
+                    || self.key_column.is_some())
+        })
     }
 
     /// The position of the conflict of `key` in `scope`, if there is one.
@@ -337,6 +404,20 @@ impl FeatureOverrides {
                 "a layer holds at most {MAX_FEATURE_OVERRIDES} feature overrides"
             ));
         }
+        if self.geometries().next().is_some()
+            && !matches!(
+                kind,
+                LayerKind::Vector {
+                    source: crate::VectorSource::Table { .. },
+                    ..
+                }
+            )
+        {
+            return Err(
+                "edited representation nodes require a project database vector table".into(),
+            );
+        }
+        self.validate_geometry_capacity(0, 0)?;
         let scopes = std::iter::once(&self.layer).chain(self.frames.values());
         for map in scopes {
             for (key, o) in map {
@@ -347,6 +428,13 @@ impl FeatureOverrides {
         let mut seen = std::collections::HashSet::new();
         for c in &self.conflicts {
             let key = &c.key;
+            if c.reason == FeatureOverrideConflictReason::GeometryChanged
+                && (c.feature_override.geometry.is_none() || c.feature_override.has_appearance())
+            {
+                return Err(format!(
+                    "the changed-geometry conflict of feature “{key}” must hold only its retained path"
+                ));
+            }
             validate_key(key, self.key_column.is_none())?;
             c.feature_override
                 .validate()
@@ -409,6 +497,7 @@ pub fn for_frame(project: Cow<'_, Project>, frame: ArtId) -> Cow<'_, Project> {
     }
     let mut owned = project.into_owned();
     fold(&mut owned.layers, frame);
+    owned.refresh_schema_version();
     Cow::Owned(owned)
 }
 
@@ -436,6 +525,100 @@ mod tests {
             },
             VectorStyle::default(),
         )
+    }
+
+    #[test]
+    fn nested_active_and_held_nodes_choose_the_smallest_lossless_reader() {
+        let schema = jsonschema::validator_for(&crate::schema::project().to_value()).unwrap();
+        let mut p = Project::new("Readers");
+        let mut layer = vector("Roads");
+        let id = layer.id;
+        let frame = ArtId::new();
+        let edited = FeatureOverride {
+            geometry: Some(GeometryOverride {
+                base_hash: "c".repeat(64),
+                crs: Crs::WGS84,
+                path: SourcePath::LineString(vec![[1., 2.], [2., 3.]]),
+            }),
+            ..Default::default()
+        };
+        layer
+            .feature_overrides
+            .set(FeatureScope::Frame(frame), "0", Some(edited.clone()));
+        p.layers.push(Layer::group("Nested", vec![layer]));
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 12);
+        let v = serde_json::to_value(&p).unwrap();
+        assert!(schema.is_valid(&v), "nested frame path requires reader 12");
+        assert_eq!(serde_json::from_value::<Project>(v).unwrap(), p);
+        let visibility = crate::visibility::VisibilitySettings::montana_atlas(p.document_id);
+        p.set_visibility(Some(visibility));
+        assert_eq!(p.schema_version, 12);
+        let edited_group = p.layers[0].id;
+        let mut terrain = Layer::group("Relief and contours", vec![]);
+        terrain.source = Some(crate::LayerSource::TerrainSurfaceV1 {
+            recipe: crate::TerrainSurfaceRecipe {
+                source_layer: crate::LayerId::new(),
+                azimuth_deg: 315.,
+                altitude_deg: 45.,
+                z_factor: 1.,
+                fill_small_voids: false,
+                contour_interval_m: 10.,
+            },
+        });
+        let terrain_id = terrain.id;
+        p.attach(None, 1, terrain).unwrap();
+        let removed = p.detach(edited_group).unwrap();
+        assert_eq!(p.schema_version, 8);
+        assert!(schema.is_valid(&serde_json::to_value(&p).unwrap()));
+        p.attach(None, 0, removed).unwrap();
+        assert_eq!(p.schema_version, 12);
+        let o = &mut p.layer_mut(id).unwrap().feature_overrides;
+        o.set(FeatureScope::Frame(frame), "0", None);
+        o.push_conflict(FeatureOverrideConflict {
+            scope: FeatureScope::Frame(frame),
+            key: "0".into(),
+            reason: FeatureOverrideConflictReason::GeometryChanged,
+            from_release: "v1".into(),
+            feature_override: edited,
+            kept: true,
+        });
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 12);
+        p.measurement_policy = Some(crate::measurement::MeasurementPolicy::default());
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 12);
+        let held = serde_json::to_value(&p).unwrap();
+        assert!(schema.is_valid(&held), "held path requires reader 12");
+        assert_eq!(serde_json::from_value::<Project>(held.clone()).unwrap(), p);
+        for bad_version in [6, 7, 8, 9, 10, 11, 13] {
+            let mut bad = held.clone();
+            bad["schema_version"] = bad_version.into();
+            assert!(
+                !schema.is_valid(&bad),
+                "schema admitted reader {bad_version}"
+            );
+            assert!(
+                serde_json::from_value::<Project>(bad).is_err(),
+                "{bad_version}"
+            );
+        }
+        p.layer_mut(id).unwrap().feature_overrides.conflicts.clear();
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 9);
+        let measured = serde_json::to_value(&p).unwrap();
+        assert!(schema.is_valid(&measured));
+        assert_eq!(serde_json::from_value::<Project>(measured).unwrap(), p);
+        p.measurement_policy = None;
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 8);
+        assert!(schema.is_valid(&serde_json::to_value(&p).unwrap()));
+        p.detach(terrain_id).unwrap();
+        assert_eq!(p.schema_version, 7);
+        assert!(schema.is_valid(&serde_json::to_value(&p).unwrap()));
+        p.set_visibility(None);
+        assert_eq!(p.schema_version, 6);
+        assert!(schema.is_valid(&serde_json::to_value(&p).unwrap()));
     }
 
     /// Overrides on a top-level layer and on one inside a group (read
@@ -548,6 +731,7 @@ mod tests {
                 stroke: Some(Color::WHITE),
                 hidden: false,
                 offset_pt: Some([1.0, 1.0]),
+                geometry: None,
             }
         );
         assert!(got.layer["2"].hidden);

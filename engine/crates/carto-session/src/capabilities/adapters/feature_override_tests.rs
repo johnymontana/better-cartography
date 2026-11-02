@@ -390,3 +390,67 @@ fn a_region_constraint_refuses_the_agents_feature_overrides_only() {
     );
     assert_eq!(s.revision(), revision + 2);
 }
+
+#[test]
+fn controlled_geometry_inspect_edit_reset_and_stale_guard() {
+    let Some((mut s, _dir, layer, frame)) = session() else {
+        return;
+    };
+    let inspect = s.feature_geometry_get(&layer, "0", Some(&frame)).unwrap();
+    let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let mut args = json!({"layer_id":layer,"frame_id":frame,"key":"0"});
+    assert_inspect_matches(
+        &mut s,
+        "feature.override_geometry.get",
+        args.clone(),
+        result_json(&inspect).unwrap(),
+    );
+    args["document_id"] = inspect.document_id.into();
+    args["expected_revision"] = inspect.revision.into();
+    args["base_hash"] = inspect.base_hash.into();
+    args["path"] = json!({"type":"Polygon","coordinates":[[[1.,1.],[4.,1.],[4.,4.],[1.,1.]]]});
+    let edit = |args: Value| InvokeRequest::new("feature.override_geometry.set", args);
+    let mut invalid = args.clone();
+    invalid["path"]["coordinates"][0][1] = json!([4., 1., 2.]);
+    let before = s.revision();
+    assert!(!s.invoke_agent_controlled(&control, edit(invalid)).is_ok());
+    assert_eq!(s.revision(), before);
+    let applied = s.invoke_agent_controlled(&control, edit(args.clone()));
+    assert!(applied.is_ok(), "{applied:?}");
+    assert_eq!(s.revision(), before + 1);
+    assert!(
+        !s.invoke_agent_controlled(&control, edit(args.clone()))
+            .is_ok()
+    );
+    args.as_object_mut().unwrap().remove("path");
+    args["expected_revision"] = s.revision().into();
+    let reset = s.invoke_agent_controlled(
+        &control,
+        InvokeRequest::new("feature.override_geometry.remove", args.clone()),
+    );
+    assert!(reset.is_ok(), "{reset:?}");
+    assert!(
+        s.feature_geometry_get(&layer, "0", Some(&frame))
+            .unwrap()
+            .representation
+            .is_none()
+    );
+    s.undo().unwrap();
+    assert!(
+        s.feature_geometry_get(&layer, "0", Some(&frame))
+            .unwrap()
+            .representation
+            .is_some()
+    );
+    args["expected_revision"] = s.revision().into();
+    let revision = s.revision();
+    control.stop();
+    assert!(matches!(
+        s.invoke_agent_controlled(
+            &control,
+            InvokeRequest::new("feature.override_geometry.remove", args)
+        ),
+        Outcome::Cancelled { .. }
+    ));
+    assert_eq!(s.revision(), revision);
+}

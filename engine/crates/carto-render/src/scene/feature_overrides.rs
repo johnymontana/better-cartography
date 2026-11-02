@@ -1,7 +1,8 @@
 //! Per-feature overrides in the scene (#876; `carto_core::feature_override`).
 //!
 //! A layer's layer-wide overrides are looked up once per fragment, in one
-//! query mapping their keys to `rowid`s ([`by_rowid`]); a layer without
+//! query counting matches and resolving unique keys ([`by_rowid`]). The
+//! appearance of externally duplicated keys is resolved for drawn rows. A layer without
 //! overrides runs none and draws exactly as before. Each feature is then
 //! drawn as its rule resolves it, and after that: recoloured
 //! ([`recolour`]), left out with its label when hidden, or moved by its
@@ -27,8 +28,15 @@ use super::{
 };
 use crate::RenderError;
 
-/// The layer-wide overrides of `layer` by the `rowid` of each row their key
-/// names (a key may name several). Empty, without a query, when the layer
+#[derive(Default)]
+pub(super) struct ResolvedOverrides<'a> {
+    pub appearance: HashMap<i64, &'a FeatureOverride>,
+    duplicate_appearance: HashMap<&'a str, &'a FeatureOverride>,
+    pub paths: Vec<(i64, &'a carto_core::feature_override::GeometryOverride)>,
+}
+
+/// Resolve unique rowids and record duplicated appearance keys. Empty,
+/// without a query, when the layer
 /// has none. A tile layer has no keys, and a key column the table no
 /// longer has keys nothing: either draws the layer without its overrides,
 /// with a warning.
@@ -38,17 +46,17 @@ pub(super) fn by_rowid<'a>(
     table: &str,
     tiles: bool,
     warnings: &mut Vec<String>,
-) -> Result<HashMap<i64, &'a FeatureOverride>, RenderError> {
+) -> Result<ResolvedOverrides<'a>, RenderError> {
     let overrides = &layer.feature_overrides;
     if overrides.layer.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(ResolvedOverrides::default());
     }
     if tiles {
         warnings.push(format!(
             "layer “{}”: a tile layer has no feature keys, so its feature overrides are not drawn",
             layer.name
         ));
-        return Ok(HashMap::new());
+        return Ok(ResolvedOverrides::default());
     }
     let column = overrides.key_column.as_deref();
     if let Some(column) = column
@@ -59,14 +67,66 @@ pub(super) fn by_rowid<'a>(
              does not have, so they are not drawn",
             layer.name
         ));
-        return Ok(HashMap::new());
+        return Ok(ResolvedOverrides::default());
     }
-    let keys: Vec<&str> = overrides.layer.keys().map(String::as_str).collect();
-    Ok(db
-        .rowids_for_keys(table, column, &keys)?
-        .into_iter()
-        .filter_map(|(key, id)| Some((id, overrides.layer.get(&key)?)))
-        .collect())
+    let mut keys = Vec::new();
+    db.reserve_export_row_storage(&mut keys, overrides.layer.len())?;
+    keys.extend(overrides.layer.keys().map(String::as_str));
+    let mut resolved = ResolvedOverrides::default();
+    for (key, id, count) in db.feature_key_counts(table, column, &keys)? {
+        let Some((stored_key, value)) = overrides.layer.get_key_value(&key) else {
+            continue;
+        };
+        if count == 1 {
+            if value.has_appearance() {
+                resolved.appearance.insert(id, value);
+            }
+            if let Some(path) = &value.geometry {
+                resolved.paths.push((id, path));
+            }
+        } else {
+            if value.has_appearance() {
+                resolved.duplicate_appearance.insert(stored_key, value);
+            }
+            if value.geometry.is_some() {
+                warnings.push(format!("layer “{}”: key “{key}” now matches multiple rows, so its edited geometry is held back",layer.name));
+            }
+        }
+    }
+    Ok(resolved)
+}
+
+impl ResolvedOverrides<'_> {
+    /// Preserve the appearance of externally duplicated keys without ever
+    /// materializing IDs or strings for all their source rows. Geometry uses
+    /// only the unique-key aggregates. The vertex budget has already selected
+    /// the features that will draw in this map/frame.
+    pub(super) fn resolve_visible_duplicates(
+        &mut self,
+        db: &Database,
+        table: &str,
+        column: Option<&str>,
+        ids: impl Iterator<Item = i64>,
+    ) -> Result<(), RenderError> {
+        let Some(column) = column.filter(|_| !self.duplicate_appearance.is_empty()) else {
+            return Ok(());
+        };
+        let mut ids = ids;
+        let mut chunk = Vec::new();
+        db.reserve_export_row_storage(&mut chunk, 128)?;
+        loop {
+            chunk.clear();
+            chunk.extend(ids.by_ref().take(128));
+            if chunk.is_empty() {
+                return Ok(());
+            }
+            for (key, id) in db.visible_feature_keys(table, column, &chunk)? {
+                if let Some(value) = self.duplicate_appearance.get(key.as_str()) {
+                    self.appearance.insert(id, *value);
+                }
+            }
+        }
+    }
 }
 
 /// `symbol` with `o`'s colours: `fill` for its fills (a gradient fill
@@ -188,6 +248,19 @@ pub fn rule_symbol(
     vp: &Viewport,
     rowid: i64,
 ) -> Result<RuleSymbol, RenderError> {
+    rule_symbol_with_geometry(db, project, layer, vp, rowid, None)
+}
+
+/// Resolve the drawing rule using the same projection and edited path as its
+/// map/frame draw, including features moved across the projection domain.
+pub fn rule_symbol_with_geometry(
+    db: &Database,
+    project: &carto_core::Project,
+    layer: &Layer,
+    vp: &Viewport,
+    rowid: i64,
+    geometry: Option<&carto_core::feature_override::GeometryOverride>,
+) -> Result<RuleSymbol, RenderError> {
     let LayerKind::Vector {
         source:
             VectorSource::Table {
@@ -220,6 +293,11 @@ pub fn rule_symbol(
         view_bbox: vp.extent,
         window: None,
     };
+    let edits = carto_data::style_query::RepresentationQuery::for_table(
+        db,
+        &source,
+        geometry.into_iter().map(|g| (rowid, g)),
+    )?;
     let assets = Assets::new();
     let mut warnings = Vec::new();
     let mut found = RuleSymbol::default();
@@ -228,7 +306,15 @@ pub fn rule_symbol(
         .iter()
         .filter(|r| r.applies_at(params.scale_denominator))
     {
-        let (rows, slots) = query_rule(db, &layer.name, rule, &source, &params, &mut warnings)?;
+        let (rows, slots) = query_rule(
+            db,
+            &layer.name,
+            rule,
+            &source,
+            &params,
+            edits.as_ref(),
+            &mut warnings,
+        )?;
         let Some(row) = rows.first() else {
             continue;
         };
@@ -289,6 +375,60 @@ mod tests {
 
     const RED: Color = Color::rgb(0xcc, 0, 0);
     const BLUE: Color = Color::rgb(0, 0, 0xff);
+
+    #[test]
+    fn duplicated_geometry_key_looks_up_only_drawn_appearances_under_the_export_budget() {
+        use carto_core::feature_override::{GeometryOverride, SourcePath};
+        let Ok(mut db) = Database::open_in_memory() else {
+            return;
+        };
+        db.execute_batch("CREATE TABLE codes AS SELECT 'A' AS code FROM range(50000)")
+            .unwrap();
+        let mut layer = Layer::vector(
+            "Codes",
+            VectorSource::Table {
+                table: "codes".into(),
+                geometry_column: "geom".into(),
+                crs: Crs::WGS84,
+                derived: None,
+            },
+            VectorStyle::default(),
+        );
+        layer.feature_overrides.key_column = Some("code".into());
+        layer.feature_overrides.set(
+            FeatureScope::Layer,
+            "A",
+            Some(FeatureOverride {
+                fill: Some(RED),
+                geometry: Some(GeometryOverride {
+                    base_hash: "0".repeat(64),
+                    crs: Crs::WGS84,
+                    path: SourcePath::Point([0., 1.]),
+                }),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(
+            db.feature_key_counts("codes", Some("code"), &["A"])
+                .unwrap(),
+            [("A".into(), 0, 50_000)]
+        );
+        db.set_export_row_limit(TerrainReadControl::new(64 << 20).unwrap(), 12_288);
+        let mut warnings = Vec::new();
+        let mut values = by_rowid(&db, &layer, "codes", false, &mut warnings).unwrap();
+        assert!(values.paths.is_empty() && values.appearance.is_empty());
+        assert_eq!(warnings.len(), 1);
+        values
+            .resolve_visible_duplicates(&db, "codes", Some("code"), [7, 49_999].into_iter())
+            .unwrap();
+        assert_eq!(values.appearance.len(), 2);
+        assert_eq!(values.appearance[&7].fill, Some(RED));
+        let error = values
+            .resolve_visible_duplicates(&db, "codes", Some("code"), 0..128)
+            .unwrap_err();
+        assert!(error.to_string().contains("row/IR budget"));
+        assert_eq!(values.appearance.len(), 2);
+    }
 
     fn database() -> Option<Database> {
         let db = match Database::open_in_memory() {

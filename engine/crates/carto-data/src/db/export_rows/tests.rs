@@ -230,6 +230,9 @@ fn repair_replacements_preserve_ids_values_and_admit_sql_before_allocation() {
 #[test]
 fn backing_storage_and_value_limits_refuse_before_copy() {
     let db = database(128);
+    assert!(db.admit_representation_sql(1, 1).is_err());
+    assert!(db.admit_representation_sql(usize::MAX, 1).is_err());
+    assert_eq!(used(&db), (0, 0), "refused before allocating path SQL");
     let mut rows = Vec::<StyledRow>::new();
     assert!(db.reserve_export_row_storage(&mut rows, 4).is_err());
     assert_eq!(rows.capacity(), 0);

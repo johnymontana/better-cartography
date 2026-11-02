@@ -229,6 +229,13 @@ impl Session {
             FeatureOverrideResolution::Keep => ConflictResolution::Keep,
             FeatureOverrideResolution::Reset => ConflictResolution::Reset,
             FeatureOverrideResolution::Relink { to } => {
+                if conflict.feature_override.geometry.is_some() {
+                    return Err(problem(
+                        "/action",
+                        "conflict",
+                        "This held override contains source-linked nodes. Inspect the current geometry and explicitly re-edit the path.",
+                    ));
+                }
                 // The frame must still be one, and `to` name one feature.
                 let target = self.feature_target(layer_id, frame_id)?;
                 self.one_rowid(&target, to).map_err(at_to)?;

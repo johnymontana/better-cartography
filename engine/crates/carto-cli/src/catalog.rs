@@ -1936,13 +1936,23 @@ fn refresh_lines(p: &carto_session::RefreshPreview) -> Vec<String> {
     ));
     // Feature overrides (#883), for a layer that has any.
     let o = &p.overrides;
-    if !(o.kept.is_empty() && o.orphaned.is_empty() && o.ambiguous.is_empty()) {
+    if !(o.kept.is_empty()
+        && o.orphaned.is_empty()
+        && o.ambiguous.is_empty()
+        && o.geometry_changed.is_empty())
+    {
         out.push(format!("feature overrides kept {}", o.kept.len()));
         for e in &o.orphaned {
             out.push(format!("orphaned {} {}", e.scope, e.key));
         }
         for e in &o.ambiguous {
             out.push(format!("ambiguous {} {}", e.scope, e.key));
+        }
+        for e in &o.geometry_changed {
+            out.push(format!(
+                "geometry_changed {} {}: edited nodes held for re-edit",
+                e.scope, e.key
+            ));
         }
     }
     for b in &p.blockers {

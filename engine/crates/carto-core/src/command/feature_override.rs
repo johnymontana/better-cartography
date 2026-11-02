@@ -6,7 +6,7 @@
 
 use super::{ChangeFacet, ChangeSet, Command, CommandError, WriteTarget};
 use crate::feature_override::{
-    FeatureOverride, FeatureOverrides, FeatureScope, MAX_FEATURE_OVERRIDES,
+    FeatureOverride, FeatureOverrideConflict, FeatureOverrides, FeatureScope, MAX_FEATURE_OVERRIDES,
 };
 use crate::project::{LayerId, LayerKind, Project};
 
@@ -22,6 +22,8 @@ pub struct SetFeatureOverride {
     pub key: String,
     pub next: Option<FeatureOverride>,
     pub key_column: Option<String>,
+    reconcile_geometry: bool,
+    previous_conflict: Option<(usize, FeatureOverrideConflict)>,
     /// The override and key column before `apply`, once applied.
     previous: Option<(Option<FeatureOverride>, Option<String>)>,
 }
@@ -41,7 +43,16 @@ impl SetFeatureOverride {
             next,
             key_column,
             previous: None,
+            reconcile_geometry: false,
+            previous_conflict: None,
         }
+    }
+
+    /// Resolve only a changed-source path held at this key, in the same
+    /// undo step as accepting replacement vertices against the current source.
+    pub fn reconcile_geometry(mut self) -> Self {
+        self.reconcile_geometry = true;
+        self
     }
 }
 
@@ -78,10 +89,17 @@ impl Command for SetFeatureOverride {
             Some(key) => format!("/feature_overrides/{scope}/{key}"),
             None => format!("/feature_overrides/{scope}"),
         };
-        WriteTarget::canonical(vec![WriteTarget {
+        let mut targets = vec![WriteTarget {
             layer_id: Some(self.layer),
             path,
-        }])
+        }];
+        if self.reconcile_geometry {
+            targets.push(WriteTarget {
+                layer_id: Some(self.layer),
+                path: "/feature_overrides/conflicts".into(),
+            });
+        }
+        WriteTarget::canonical(targets)
     }
 
     /// The layer's style (what the map view redraws), and for a frame's
@@ -107,15 +125,49 @@ impl Command for SetFeatureOverride {
     /// that cannot be saved.
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         let overrides = overrides_mut(project, self.layer)?;
+        let held = self
+            .reconcile_geometry
+            .then(|| overrides.held_geometry(self.scope, &self.key))
+            .flatten();
+        let remove_held = held.is_some_and(|c| !c.feature_override.has_appearance());
         if let Some(next) = &self.next {
             next.validate().map_err(CommandError::Other)?;
+            if let Some(geometry) = &next.geometry {
+                let old_count = overrides
+                    .get(self.scope, &self.key)
+                    .and_then(|o| o.geometry.as_ref())
+                    .map_or(0, |g| g.path.vertex_count());
+                let held_count = held
+                    .and_then(|c| c.feature_override.geometry.as_ref())
+                    .map_or(0, |g| g.path.vertex_count());
+                overrides
+                    .validate_geometry_capacity(
+                        old_count + held_count,
+                        geometry.path.vertex_count(),
+                    )
+                    .map_err(CommandError::Other)?;
+            }
+
             if overrides.get(self.scope, &self.key).is_none()
-                && overrides.len() >= MAX_FEATURE_OVERRIDES
+                && overrides.len() - usize::from(remove_held) >= MAX_FEATURE_OVERRIDES
             {
                 return Err(CommandError::Other(format!(
                     "a layer holds at most {MAX_FEATURE_OVERRIDES} feature overrides"
                 )));
             }
+        }
+        if held.is_some() {
+            let i = overrides
+                .conflict_index(self.scope, &self.key)
+                .expect("looked up this conflict");
+            let previous = if remove_held {
+                overrides.conflicts.remove(i)
+            } else {
+                let previous = overrides.conflicts[i].clone();
+                overrides.conflicts[i].feature_override.geometry = None;
+                previous
+            };
+            self.previous_conflict = Some((i, previous));
         }
         let previous = overrides.set(self.scope, &self.key, self.next.clone());
         let column = if overrides.is_empty() {
@@ -133,6 +185,13 @@ impl Command for SetFeatureOverride {
         if let Some((previous, column)) = self.previous.take() {
             overrides.set(self.scope, &self.key, previous);
             overrides.key_column = column;
+            if let Some((i, held)) = self.previous_conflict.take() {
+                if overrides.conflict(self.scope, &self.key).is_some() {
+                    overrides.conflicts[i] = held;
+                } else {
+                    overrides.conflicts.insert(i, held);
+                }
+            }
         }
         Ok(())
     }

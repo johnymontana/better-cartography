@@ -1033,9 +1033,13 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 15] {
+pub fn files() -> [(&'static str, String); 16] {
     [
         ("capabilities.json", to_file_contents()),
+        (
+            "representation.schema.json",
+            crate::feature_override::schema_file_contents(),
+        ),
         (
             "visibility.schema.json",
             crate::visibility::schema_file_contents(),

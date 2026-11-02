@@ -539,3 +539,247 @@ fn a_locked_frame_refuses_its_overrides() {
             .changed
     );
 }
+
+#[test]
+fn representation_geometry_is_source_linked_reversible_and_scoped() {
+    if !spatial() {
+        return;
+    }
+    let (mut s, dir, id) = squares();
+    let lid: LayerId = id.parse().unwrap();
+    s.project.layer_mut(lid).unwrap().source = Some(keyed_source("code"));
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_view_extent(carto_core::Bbox::new(20., 0., 24., 4.))
+        .unwrap();
+    s.feature_override_set(&id, "A", None, red()).unwrap();
+    let before = s.feature_geometry_get(&id, "A", None).unwrap();
+    let move_to = |x: f64| {
+        carto_core::feature_override::SourcePath::Polygon(vec![vec![
+            [x, 0.],
+            [x + 4., 0.],
+            [x + 4., 4.],
+            [x, 4.],
+            [x, 0.],
+        ]])
+    };
+    let edit = FeatureGeometryEdit {
+        document_id: before.document_id.clone(),
+        revision: before.revision,
+        base_hash: before.base_hash.clone(),
+        path: Some(move_to(20.)),
+    };
+    let pixels = |s: &Session| {
+        let png = s.render_png(48, 48).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut b = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut b).unwrap();
+        let i = (24 * 48 + 24) * info.color_type.samples();
+        [b[i], b[i + 1], b[i + 2]]
+    };
+    assert_ne!(pixels(&s), [204, 0, 0]);
+    let bad = FeatureGeometryEdit {
+        base_hash: "0".repeat(64),
+        ..edit.clone()
+    };
+    assert!(s.feature_geometry_edit(&id, "A", None, bad).is_err());
+    s.feature_geometry_edit(&id, "A", None, edit.clone())
+        .unwrap();
+    assert_eq!(s.project.schema_version, 12);
+    assert_eq!(
+        pixels(&s),
+        [204, 0, 0],
+        "moved into the viewport from an offscreen source"
+    );
+    assert!(
+        s.feature_geometry_edit(&id, "A", None, edit.clone())
+            .is_err(),
+        "stale revision"
+    );
+    let after = s.feature_geometry_get(&id, "A", None).unwrap();
+    assert_eq!(
+        (after.base_hash, after.source_path),
+        (before.base_hash, before.source_path)
+    );
+    assert_eq!(after.representation.unwrap().path, move_to(20.));
+    s.undo().unwrap();
+    assert_eq!(s.project.schema_version, 6);
+    assert_ne!(pixels(&s), [204, 0, 0]);
+    s.redo().unwrap();
+    assert_eq!(pixels(&s), [204, 0, 0]);
+    let frame = add_frame(&mut s);
+    let fedit = FeatureGeometryEdit {
+        revision: s.revision(),
+        path: Some(move_to(30.)),
+        ..edit.clone()
+    };
+    s.feature_geometry_edit(&id, "A", Some(&frame), fedit)
+        .unwrap();
+    assert_eq!(
+        s.feature_geometry_get(&id, "A", None)
+            .unwrap()
+            .representation
+            .unwrap()
+            .path,
+        move_to(20.)
+    );
+    let package = dir.path().join("edited.bcarto");
+    s.save_package(&package).unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(package.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["schema_version"], 12);
+    let mut reopened = Session::open_package(&package).unwrap();
+    assert_eq!(pixels(&reopened), [204, 0, 0]);
+    assert_eq!(
+        reopened
+            .feature_geometry_get(&id, "A", Some(&frame))
+            .unwrap()
+            .representation
+            .unwrap()
+            .path,
+        move_to(30.)
+    );
+    let reset = FeatureGeometryEdit {
+        revision: reopened.revision(),
+        path: None,
+        ..edit
+    };
+    reopened
+        .feature_geometry_edit(&id, "A", Some(&frame), reset)
+        .unwrap();
+    assert_eq!(
+        reopened
+            .feature_geometry_get(&id, "A", Some(&frame))
+            .unwrap()
+            .origin,
+        "layer"
+    );
+    let mut json: serde_json::Value =
+        serde_json::from_str(&reopened.project_json().unwrap()).unwrap();
+    for forged in [6, 7, 8, 9, 10, 11, 13] {
+        json["schema_version"] = forged.into();
+        assert!(serde_json::from_value::<carto_core::Project>(json.clone()).is_err());
+    }
+}
+
+#[test]
+fn representation_preserves_untouched_double_precision_projected_nodes() {
+    if !spatial() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("utm.geojson");
+    let x = 500000.00000000006_f64;
+    let y = 5000000.000000001_f64;
+    let content = json!({"type":"FeatureCollection","crs":{"type":"name","properties":{"name":"EPSG:32612"}},
+      "features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[x,y],[x+8.,y+9.]]}}]});
+    std::fs::write(&path, serde_json::to_vec(&content).unwrap()).unwrap();
+    let mut s = Session::new("Precision");
+    let layer = s.import_vector(&path, None).unwrap().id;
+    let before = s.feature_geometry_inspect_row(&layer, 0, None).unwrap();
+    assert_eq!(before.crs.to_auth_string(), "EPSG:32612");
+    let carto_core::feature_override::SourcePath::LineString(mut points) =
+        before.source_path.clone()
+    else {
+        panic!("expected a line")
+    };
+    assert_eq!(points[0].map(f64::to_bits), [x, y].map(f64::to_bits));
+    points[1][0] += 0.000000001;
+    let edit = FeatureGeometryEdit {
+        document_id: before.document_id,
+        revision: before.revision,
+        base_hash: before.base_hash.clone(),
+        path: Some(carto_core::feature_override::SourcePath::LineString(
+            points.clone(),
+        )),
+    };
+    s.feature_geometry_edit(&layer, "0", None, edit).unwrap();
+    let package = dir.path().join("precision.bcarto");
+    s.save_package(&package).unwrap();
+    let reopened = Session::open_package(&package).unwrap();
+    let report = reopened.feature_geometry_get(&layer, "0", None).unwrap();
+    let g = report.representation.unwrap().path;
+    assert_eq!(report.base_hash, before.base_hash);
+    let geo = carto_data::quote_literal(&serde_json::to_string(&g).unwrap());
+    let sql = format!(
+        "SELECT ST_AsWKB(ST_PointN(geom, 1)) = ST_AsWKB(ST_PointN(ST_GeomFromGeoJSON({geo}), 1)) AS same, ST_AsWKB(ST_PointN(geom, 2)) != ST_AsWKB(ST_PointN(ST_GeomFromGeoJSON({geo}), 2)) AS changed FROM utm"
+    );
+    let rows = reopened.database().unwrap().query_json(&sql).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&rows[0]).unwrap(),
+        json!({"same":true,"changed":true})
+    );
+}
+
+#[test]
+fn a_returned_rowid_cannot_consume_an_unidentifiable_parked_path() {
+    use carto_core::feature_override::{
+        FeatureOverrideConflict, FeatureOverrideConflictReason, GeometryOverride, SourcePath,
+    };
+    if !spatial() {
+        return;
+    }
+    let (mut session, dir, id) = squares();
+    let old = session.feature_geometry_get(&id, "0", None).unwrap();
+    let scope = FeatureScope::Layer;
+    let conflict = FeatureOverrideConflict {
+        scope,
+        key: "0".into(),
+        reason: FeatureOverrideConflictReason::Orphaned,
+        from_release: "old".into(),
+        kept: false,
+        feature_override: carto_core::FeatureOverride {
+            geometry: Some(GeometryOverride {
+                crs: old.crs,
+                base_hash: old.base_hash,
+                path: old.source_path,
+            }),
+            ..Default::default()
+        },
+    };
+    let lid: LayerId = id.parse().unwrap();
+    session
+        .project
+        .layer_mut(lid)
+        .unwrap()
+        .feature_overrides
+        .push_conflict(conflict.clone());
+    session.project.refresh_schema_version();
+    let package = dir.path().join("recycled.bcarto");
+    session.save_package(&package).unwrap();
+    let mut s = Session::open_package(&package).unwrap();
+    let current = s.feature_geometry_get(&id, "0", None).unwrap();
+    assert!(current.held.is_none() && current.held_reason.is_none());
+    assert!(
+        current
+            .warnings
+            .iter()
+            .any(|w| w.contains("no longer identifies"))
+    );
+    s.feature_geometry_edit(
+        &id,
+        "0",
+        None,
+        FeatureGeometryEdit {
+            document_id: current.document_id,
+            revision: current.revision,
+            base_hash: current.base_hash,
+            path: Some(SourcePath::Polygon(vec![vec![
+                [1., 0.],
+                [3., 0.],
+                [3., 3.],
+                [1., 0.],
+            ]])),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        s.project
+            .layer(lid)
+            .unwrap()
+            .feature_overrides
+            .conflict(scope, "0"),
+        Some(&conflict)
+    );
+}

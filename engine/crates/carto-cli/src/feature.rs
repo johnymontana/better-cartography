@@ -70,6 +70,11 @@ impl From<ClearField> for FeatureOverrideField {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum OverrideAction {
+    /// Inspect, edit or reset the source-linked nodes of a single representation.
+    Geometry {
+        #[command(subcommand)]
+        action: GeometryAction,
+    },
     /// Set fields of one feature's override, as one undo step, and save
     /// the package. Fields not given keep their value. Prints
     /// `overrode <key> in <scope>: <fields>` (or `unchanged`), then any
@@ -164,6 +169,79 @@ pub(crate) enum OverrideAction {
     },
 }
 
+#[derive(Subcommand, Debug)]
+pub(crate) enum GeometryAction {
+    /// Print source, effective and held paths, the CRS, hash and document revision as JSON.
+    Get {
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Apply a 2D GeoJSON path expressed in the source CRS.
+    Set {
+        #[command(flatten)]
+        target: Target,
+        #[command(flatten)]
+        guard: GeometryGuard,
+        #[arg(long)]
+        path: String,
+    },
+    /// Remove the edited geometry alone (one undo step).
+    Reset {
+        #[command(flatten)]
+        target: Target,
+        #[command(flatten)]
+        guard: GeometryGuard,
+    },
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct GeometryGuard {
+    /// The document_id returned by geometry get for this package.
+    #[arg(long)]
+    document_id: String,
+    /// SHA-256 of the inspected source feature's WKB.
+    #[arg(long)]
+    base_hash: String,
+    /// The revision returned by the same inspection.
+    #[arg(long)]
+    revision: u64,
+}
+
+fn geometry(action: GeometryAction, events: bool) -> Result<()> {
+    let (target, guard, path) = match action {
+        GeometryAction::Get { target } => {
+            let s = open_cli_session(&target.package)?;
+            let result =
+                s.feature_geometry_get(&target.layer, &target.key, target.frame.as_deref())?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            return Ok(());
+        }
+        GeometryAction::Set {
+            target,
+            guard,
+            path,
+        } => (
+            target,
+            guard,
+            Some(serde_json::from_str(&path).context("decoding the source-CRS path")?),
+        ),
+        GeometryAction::Reset { target, guard } => (target, guard, None),
+    };
+    let mut s = open_cli_session(&target.package)?;
+    let edit = carto_session::FeatureGeometryEdit {
+        document_id: guard.document_id,
+        revision: guard.revision,
+        base_hash: guard.base_hash,
+        path,
+    };
+    let result =
+        s.feature_geometry_edit(&target.layer, &target.key, target.frame.as_deref(), edit)?;
+    if result.changed {
+        save_cli_session(&mut s, &target.package, events)?;
+    }
+    print_edit(&result, "edited geometry of", true)
+}
+
 /// What `resolve` does with a held-back override.
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResolveAction {
@@ -199,6 +277,9 @@ fn fields(o: Option<&FeatureOverride>) -> String {
     }
     if let Some(c) = o.stroke {
         out.push(format!("stroke={c}"));
+    }
+    if let Some(g) = &o.geometry {
+        out.push(format!("{} nodes={}", g.path.kind(), g.path.vertex_count()));
     }
     if o.hidden {
         out.push("hidden".into());
@@ -359,6 +440,7 @@ pub(crate) fn conflict_command_lines(action: OverrideAction, events: bool) -> Re
 pub(crate) fn run(action: FeatureAction, events: bool) -> Result<()> {
     let FeatureAction::Override { action } = action;
     match action {
+        OverrideAction::Geometry { action } => geometry(action, events),
         action @ (OverrideAction::Conflicts { .. } | OverrideAction::Resolve { .. }) => {
             for line in conflict_command_lines(action, events)? {
                 println!("{line}");

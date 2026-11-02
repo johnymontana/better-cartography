@@ -89,6 +89,43 @@ impl Database {
         }
         Ok(())
     }
+    pub(crate) fn admit_feature_keys(
+        &self,
+        count: usize,
+        bytes_per_key: usize,
+    ) -> Result<(), DataError> {
+        if let Some(limit) = &self.export_rows {
+            let bytes = count
+                .checked_mul(bytes_per_key)
+                .and_then(|n| u64::try_from(n).ok())
+                .ok_or_else(overflow)?;
+            limit.admit(bytes, 0)?;
+        }
+        Ok(())
+    }
+    /// Reserve the edited-path SQL workspace before serializing any nodes.
+    /// A pair of decimal f64s, separators and part/ring boundaries fit in
+    /// 64 bytes per node. Per-row metadata includes the hash, id and type.
+    /// Construction, the style guard and the normal/repair SQL can hold
+    /// several copies of the encoded path at once. Reserve that layer cost
+    /// alongside the row parser workspace that is live while SQL executes.
+    pub(crate) fn admit_representation_sql(
+        &self,
+        vertices: usize,
+        paths: usize,
+    ) -> Result<(), DataError> {
+        if let Some(limit) = &self.export_rows {
+            let headers = paths.checked_mul(256).ok_or_else(overflow)?;
+            let bytes = vertices
+                .checked_mul(64)
+                .and_then(|v| v.checked_add(headers))
+                .and_then(|v| v.checked_mul(12))
+                .and_then(|v| u64::try_from(v).ok())
+                .ok_or_else(overflow)?;
+            limit.admit(bytes, 0)?;
+        }
+        Ok(())
+    }
     /// Admit explicit application Vec backing storage under the row allowance.
     /// A no-refund counter safely covers prior rules, the consumed StyledRow
     /// backing, and the separate ReadFeature output simultaneously. Callers that

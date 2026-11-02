@@ -13,6 +13,53 @@ fn failed(e: serde_json::Error) -> EngineError {
 
 #[uniffi::export]
 impl Engine {
+    pub fn feature_geometry_inspect_row(
+        &self,
+        layer_id: String,
+        rowid: i64,
+        frame_id: Option<String>,
+    ) -> Result<String, EngineError> {
+        self.with(|s| {
+            Ok(serde_json::to_string(&s.feature_geometry_inspect_row(
+                &layer_id,
+                rowid,
+                frame_id.as_deref(),
+            )?)?)
+        })
+    }
+
+    pub fn feature_geometry_get(
+        &self,
+        layer_id: String,
+        key: String,
+        frame_id: Option<String>,
+    ) -> Result<String, EngineError> {
+        self.with(|s| {
+            Ok(serde_json::to_string(&s.feature_geometry_get(
+                &layer_id,
+                &key,
+                frame_id.as_deref(),
+            )?)?)
+        })
+    }
+
+    pub fn feature_geometry_edit(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        layer_id: String,
+        key: String,
+        frame_id: Option<String>,
+        edit_json: String,
+    ) -> Result<bool, EngineError> {
+        let edit = serde_json::from_str(&edit_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            Ok(
+                s.feature_geometry_edit(&layer_id, &key, frame_id.as_deref(), edit)?
+                    .changed,
+            )
+        })
+    }
+
     /// One feature's `FeatureOverrideReport` as JSON: its effective fill,
     /// stroke, hidden and offset_pt, each with its origin (`frame`,
     /// `layer` or `rule`), its key column, rowid, rule and warnings.
@@ -69,6 +116,89 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::Engine;
+
+    #[test]
+    fn native_geometry_transport_refuses_retired_admission_and_reopens_source_nodes() {
+        if let Err(e) = carto_data::Database::open_in_memory() {
+            eprintln!("skipped: spatial unavailable ({e})");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("road.geojson");
+        std::fs::write(&source,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[0,1],[2,1]]}}]}"#).unwrap();
+        let engine = Engine::new();
+        let layer = engine
+            .import_vector(source.display().to_string(), None)
+            .unwrap()
+            .id;
+        let inspect: Value = serde_json::from_str(
+            &engine
+                .feature_geometry_inspect_row(layer.clone(), 0, None)
+                .unwrap(),
+        )
+        .unwrap();
+        let edit=json!({"document_id":inspect["document_id"],"revision":inspect["revision"],"base_hash":inspect["base_hash"],"path":{"type":"LineString","coordinates":[[0.,1.],[1.,3.],[2.,1.]]}}).to_string();
+        let history = engine.document_lifecycle_control();
+        let mut incomplete: Value = serde_json::from_str(&edit).unwrap();
+        incomplete.as_object_mut().unwrap().remove("path");
+        let missing = history.begin_native_edit().unwrap();
+        assert!(
+            engine
+                .feature_geometry_edit(
+                    missing.clone(),
+                    layer.clone(),
+                    "0".into(),
+                    None,
+                    incomplete.to_string()
+                )
+                .is_err()
+        );
+        missing.finish();
+        let retired = history.begin_native_edit().unwrap();
+        retired.finish();
+        assert!(
+            engine
+                .feature_geometry_edit(retired, layer.clone(), "0".into(), None, edit.clone())
+                .is_err()
+        );
+        let admit = history.begin_native_edit().unwrap();
+        assert!(
+            engine
+                .feature_geometry_edit(admit.clone(), layer.clone(), "0".into(), None, edit)
+                .unwrap()
+        );
+        admit.finish();
+        let after: Value = serde_json::from_str(
+            &engine
+                .feature_geometry_get(layer.clone(), "0".into(), None)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(after["source_path"], inspect["source_path"]);
+        assert_eq!(
+            after["representation"]["path"]["coordinates"][1],
+            json!([1., 3.])
+        );
+        let package = dir.path().join("nodes.bcarto").display().to_string();
+        engine.save_package(package.clone()).unwrap();
+        let reopened = Engine::new();
+        reopened.open_package(package).unwrap();
+        let saved: Value = serde_json::from_str(
+            &reopened
+                .feature_geometry_get(layer.clone(), "0".into(), None)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved, after);
+        engine.undo().unwrap();
+        let undo: Value = serde_json::from_str(
+            &engine
+                .feature_geometry_get(layer, "0".into(), None)
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(undo["representation"].is_null());
+    }
 
     #[test]
     fn overrides_round_trip_engine_json_and_undo_exactly() {
