@@ -5574,7 +5574,10 @@
         "cli": [
           "art add text"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.commitText",
+          "LayoutTextEditor"
+        ]
       }
     },
     {
@@ -5683,7 +5686,10 @@
         "cli": [
           "art get"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.editText",
+          "LayoutTextEditor"
+        ]
       }
     },
     {
@@ -5839,7 +5845,10 @@
         "cli": [
           "art set"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.commitText",
+          "LayoutTextEditor"
+        ]
       }
     },
     {

@@ -65,8 +65,8 @@ struct HostContextPayload: Codable, Equatable, Sendable {
     /// The page the Layout workspace shows (#911); `nil` elsewhere, and
     /// then not written.
     let activePageID: String?
-    /// The characters selected in a text node (#911); `nil` until the
-    /// Layout text tool (#864) selects some, and then not written.
+    /// Selected characters in committed page text (#864, #911). Omitted
+    /// while editing newer draft content or composing marked text.
     let selectedTextRange: TextRange?
     let viewExtent: Extent
     /// `[width, height]` in points.

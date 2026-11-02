@@ -114,7 +114,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.add_text"],
             ffi: &["Engine.art_add_text"],
             cli: &["art add text"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.commitText", "LayoutTextEditor"],
         },
     },
     Capability {
@@ -143,7 +143,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.text_get"],
             ffi: &["Engine.art_text_get"],
             cli: &["art get"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.editText", "LayoutTextEditor"],
         },
     },
     Capability {
@@ -188,7 +188,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.set_text"],
             ffi: &["Engine.art_text_set"],
             cli: &["art set"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.commitText", "LayoutTextEditor"],
         },
     },
     Capability {
