@@ -210,7 +210,7 @@ fn page_adapters_match_session_and_one_history_step() {
     assert_reads_every_argument(&mut s, "page.setup.set", args);
     // Removal: staged, then one step that takes the artwork with it.
     let (mut s, page, _) = session();
-    let args = json!({"page_id": page});
+    let args = json!({"page_id": page, "disposition":{"action":"remove"}});
     assert!(matches!(
         rule_for(find("page.tree.remove").unwrap()),
         Rule::Approve { .. }

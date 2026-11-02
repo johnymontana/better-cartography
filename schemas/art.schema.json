@@ -908,11 +908,6 @@
         "held"
       ]
     },
-    "ArtId": {
-      "description": "An artwork node's stable identity, unique across every page.",
-      "type": "string",
-      "format": "uuid"
-    },
     "MissingPageTarget": {
       "description": "Old files can contain a frame reference whose target was removed. Path text\nexplicitly outlives its path (#851). Both remain inspectable and repairable.",
       "type": "object",

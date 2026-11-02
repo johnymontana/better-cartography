@@ -59,6 +59,7 @@ extension LayoutWorkspaceModel {
     }
 
     func pageDependencies(_ pageID: String) -> LayoutPageDependencies? {
+        guard finishTextEditing() else { return nil }
         do {
             let json = try document.engine.pageDependencies(pageId: pageID)
             let decoder = JSONDecoder()
@@ -71,6 +72,7 @@ extension LayoutWorkspaceModel {
     }
 
     func duplicatePage(_ pageID: String) {
+        guard finishTextEditing() else { return }
         let source = pageDrag(pageID)
         var copy: LayoutPageSummary?
         let changed = document.performScopedEngineEdit("Duplicate Page", onError: fail) { engine, admission in
@@ -87,6 +89,7 @@ extension LayoutWorkspaceModel {
 
     @discardableResult
     func movePage(_ source: LayoutPageDrag, to index: Int) -> Bool {
+        guard finishTextEditing() else { return false }
         guard let destination = UInt32(exactly: index) else { return false }
         let changed = document.performScopedEngineEdit("Reorder Pages", onError: fail) { engine, admission in
             try engine.pageMoveNative(admission: admission, incarnation: source.incarnation, revision: source.revision,
@@ -98,6 +101,7 @@ extension LayoutWorkspaceModel {
 
     @discardableResult
     func removePage(_ report: LayoutPageDependencies, disposition: String?) -> Bool {
+        guard finishTextEditing() else { return false }
         let before = pages
         let index = before.firstIndex { $0.id == report.page } ?? 0
         let changed = document.performScopedEngineEdit("Remove Page", onError: fail) { engine, admission in
