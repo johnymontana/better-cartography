@@ -1,0 +1,1 @@
+The Layout inspector’s Preflight tab lists print findings for a page or the document. Locate reveals the affected artwork. Apply a listed correction as one Undo step or accept a warning for the reviewed document revision.

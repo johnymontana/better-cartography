@@ -12,25 +12,30 @@ struct LayoutPagesSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            List(selection: Binding(get: { model.selectedPage?.id }, set: { model.select($0) })) {
-                Section("Pages") {
-                    ForEach(model.pages) { page in
-                        row(page).tag(page.id)
+            ScrollViewReader { proxy in
+                List(selection: Binding(get: { model.selectedPage?.id }, set: { model.select($0) })) {
+                    Section("Pages") {
+                        ForEach(model.pages) { page in
+                            row(page).tag(page.id).id(page.id)
+                        }
                     }
+                    // #847: the selected page's items; a row selects its item.
+                    if model.selectedPage != nil { LayoutItemsSection(model: model) }
                 }
-                // #847: the selected page's items; a row selects its item.
-                if model.selectedPage != nil { LayoutItemsSection(model: model) }
-            }
-            .listStyle(.sidebar)
-            .accessibilityLabel("Pages")
-            // Double-click renames; the menu renames or removes.
-            .contextMenu(forSelectionType: String.self) { ids in
-                if let id = ids.first {
-                    Button("Rename…") { model.select(id); renamingID = id }
-                    Button("Remove Page") { model.removePage(id) }
+                .listStyle(.sidebar)
+                .accessibilityLabel("Pages")
+                // Double-click renames; the menu renames or removes.
+                .contextMenu(forSelectionType: String.self) { ids in
+                    if let id = ids.first {
+                        Button("Rename…") { model.select(id); renamingID = id }
+                        Button("Remove Page") { model.removePage(id) }
+                    }
+                } primaryAction: { ids in
+                    if let id = ids.first { model.select(id); renamingID = id }
                 }
-            } primaryAction: { ids in
-                if let id = ids.first { model.select(id); renamingID = id }
+                .onChange(of: model.preflightReveal) { _, reveal in
+                    if let reveal { proxy.scrollTo(reveal.id, anchor: .center) }
+                }
             }
             Divider()
             HStack(spacing: 8) {

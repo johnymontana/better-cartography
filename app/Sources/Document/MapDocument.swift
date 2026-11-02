@@ -19,6 +19,7 @@ extension UTType {
 /// it into the package on every save (ADR 0003).
 class MapDocument: DraftAwareDocument {
     let engine: Engine
+    @MainActor let printReview = PrintPreflightReview()
     nonisolated private let nativeHistory = NativeDocumentHistory()
     @MainActor private var nativeUndoTargets: [String: NativeHistoryUndoTarget] = [:]
     @MainActor private var nativeRedoSteps: Set<String> = []

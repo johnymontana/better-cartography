@@ -66,6 +66,8 @@ final class LayoutWorkspaceModel {
     /// The group the canvas is isolated in (#855): a double-click on a
     /// group enters it, Escape leaves it. Clicks, the marquee and Select
     /// All then take only its children. Presentation only.
+    var expandedItemGroups: Set<String> = []
+    var preflightReveal: PreflightReveal?
     var isolatedGroupID: String?
     /// The canvas's tool (#858, `ToolPalette`); presentation only.
     var tool: LayoutTool = .select {

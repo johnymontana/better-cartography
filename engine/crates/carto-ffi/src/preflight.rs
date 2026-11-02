@@ -1,17 +1,65 @@
 //! Capture the live model under the engine lock, then inspect detached bytes.
-use crate::{Engine, EngineError};
+use crate::{Engine, EngineError, NativeEditAdmission};
 use carto_session::{FindingCode, FindingTarget, PreflightReport, PreflightRequest, SessionError};
+use std::sync::Arc;
+
+/// An opaque engine-verified correction, tied to one live document session.
+#[derive(uniffi::Object)]
+pub struct PreparedPreflightRemedy {
+    document: carto_session::AgentDocumentControl,
+    request: carto_session::InvokeRequest,
+}
 
 #[uniffi::export]
 impl Engine {
     /// A PreflightReport JSON value for a PreflightRequest.
     pub fn preflight_run(&self, request_json: String) -> Result<String, EngineError> {
+        self.preflight_refresh(request_json, None)
+    }
+    /// Refresh a report and carry only receipts which still match the evidence.
+    pub fn preflight_refresh(
+        &self,
+        request_json: String,
+        previous_json: Option<String>,
+    ) -> Result<String, EngineError> {
         let request: PreflightRequest =
             serde_json::from_str(&request_json).map_err(SessionError::from)?;
         let snapshot = self.with(|s| Ok(s.preflight_snapshot()))?;
-        serde_json::to_string(&snapshot.run(&request)?)
-            .map_err(|e| EngineError::from(SessionError::from(e)))
+        let mut report = snapshot.run(&request)?;
+        if let Some(previous) = previous_json {
+            let reviewed: PreflightReport =
+                serde_json::from_str(&previous).map_err(SessionError::from)?;
+            report.retain_acceptances(&reviewed.accepted_warnings)?;
+        }
+        serde_json::to_string(&report).map_err(|e| EngineError::from(SessionError::from(e)))
     }
+
+    pub fn preflight_prepare_remedy(
+        &self,
+        report_json: String,
+        row: u32,
+        choice: u32,
+    ) -> Result<Arc<PreparedPreflightRemedy>, EngineError> {
+        let reviewed: PreflightReport =
+            serde_json::from_str(&report_json).map_err(SessionError::from)?;
+        let (snapshot, document) =
+            self.with(|s| Ok((s.preflight_snapshot(), s.agent_document_control())))?;
+        let request = snapshot
+            .run(&reviewed.request)?
+            .reviewed_remedy(&reviewed, row, choice)?;
+        Ok(Arc::new(PreparedPreflightRemedy { document, request }))
+    }
+
+    pub fn preflight_apply_remedy(
+        &self,
+        admission: Arc<NativeEditAdmission>,
+        remedy: Arc<PreparedPreflightRemedy>,
+    ) -> Result<bool, EngineError> {
+        self.with_native_edit(&admission, |s| {
+            s.apply_preflight_remedy(&remedy.document, remedy.request.clone())
+        })
+    }
+
     /// Record an explicit user decision in the returned report. Recompute the
     /// evidence and validate the live document identity before recording it.
     pub fn preflight_accept_warning(
@@ -52,6 +100,60 @@ impl Engine {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn reviewed_preflight_button_refuses_tampering_document_lock_and_stale_revision() {
+        let engine = Engine::new();
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"size_pt":[200,200]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        engine.art_add_text(page["id"].as_str().unwrap().into(), json!({
+            "at_pt":[60,60],"content":"First line\nSecond line\nThird line","font":{"family":"Helvetica","size_pt":12},
+            "frame":{"type":"area","w":160,"h":15}
+        }).to_string()).unwrap();
+        let report = engine
+            .preflight_run(r#"{"profile":"proof"}"#.into())
+            .unwrap();
+        let mut tampered: Value = serde_json::from_str(&report).unwrap();
+        let row = tampered["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|f| f["code"] == "TXT-01")
+            .unwrap();
+        tampered["findings"][row]["remedies"][0]["arguments"]["frame"]["h"] = json!(100.0);
+        assert!(
+            engine
+                .preflight_prepare_remedy(tampered.to_string(), row as u32, 0)
+                .is_err()
+        );
+        let remedy = engine
+            .preflight_prepare_remedy(report, row as u32, 0)
+            .unwrap();
+        let admission = engine
+            .document_lifecycle_control()
+            .begin_native_edit()
+            .unwrap();
+        let before = engine.revision();
+        engine.set_terrain_writable(false).unwrap();
+        assert!(
+            engine
+                .preflight_apply_remedy(admission.clone(), remedy.clone())
+                .is_err()
+        );
+        assert_eq!(before, engine.revision());
+        engine.set_terrain_writable(true).unwrap();
+        assert!(
+            engine
+                .preflight_apply_remedy(admission.clone(), remedy.clone())
+                .unwrap()
+        );
+        assert!(engine.preflight_apply_remedy(admission, remedy).is_err());
+        assert_eq!(before + 1, engine.revision());
+    }
 
     #[test]
     fn preflight_ffi_rechecks_warning_receipts_and_rejects_a_stale_target() {

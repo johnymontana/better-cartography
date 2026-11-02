@@ -183,6 +183,29 @@ impl PreflightReport {
         Ok(())
     }
 
+    /// Resolve a button against newly inspected evidence. Callers cannot substitute
+    /// a different operation, target, or arguments in the report they present.
+    pub fn reviewed_remedy(
+        &self,
+        reviewed: &Self,
+        row: u32,
+        choice: u32,
+    ) -> Result<InvokeRequest, SessionError> {
+        let stale =
+            || SessionError::Other("The preflight finding changed. Run preflight again.".into());
+        if !reviewed.is_current(self.document_id, self.revision) || self.request != reviewed.request
+        {
+            return Err(stale());
+        }
+        let old = reviewed.findings.get(row as usize).ok_or_else(stale)?;
+        self.findings
+            .iter()
+            .find(|finding| *finding == old)
+            .and_then(|finding| finding.remedies.get(choice as usize))
+            .cloned()
+            .ok_or_else(stale)
+    }
+
     fn push(
         &mut self,
         code: FindingCode,
@@ -219,6 +242,38 @@ impl Session {
         PreflightSnapshot {
             project: self.project.clone(),
             assets: self.assets.clone(),
+        }
+    }
+
+    /// Commit a correction using its normal command and history registration.
+    /// The adapter supplies only a request previously resolved by reviewed_remedy.
+    pub fn apply_preflight_remedy(
+        &mut self,
+        reviewed: &crate::AgentDocumentControl,
+        request: InvokeRequest,
+    ) -> Result<bool, SessionError> {
+        if reviewed.is_closed() || !reviewed.same_document(&self.agent_document_control()) {
+            return Err(SessionError::Other(
+                "This preflight belongs to a replaced document.".into(),
+            ));
+        }
+        self.terrain_writable()?;
+        let revision = self.revision();
+        match self.invoke(request) {
+            crate::Outcome::Success {
+                revision: after, ..
+            } => Ok(after != revision),
+            crate::Outcome::Unchanged { .. } => Ok(false),
+            crate::Outcome::StaleRevision { expected, actual } => {
+                Err(SessionError::StaleRevision { expected, actual })
+            }
+            crate::Outcome::Denied {
+                diagnostic,
+                reason_code,
+                ..
+            } => Err(SessionError::Other(diagnostic.unwrap_or(reason_code))),
+            crate::Outcome::Failed { message, .. } => Err(SessionError::Other(message)),
+            refused => Err(SessionError::Other(refused.to_json())),
         }
     }
 
