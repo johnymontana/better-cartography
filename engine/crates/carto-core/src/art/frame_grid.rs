@@ -27,7 +27,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::appearance::layer_items;
-use super::{Appearance, ArtError, ArtField, SlotKind, Stroke, StrokeAlign};
+use super::{Appearance, ArtError, ArtField, SlotKind, Stroke};
 use crate::display_list::{Item, Path, PathItem};
 use crate::geo::Crs;
 use crate::style::Color;
@@ -299,7 +299,7 @@ fn validate_style(style: &Appearance) -> Result<(), String> {
                     "slot {j}: a grid draws lines only, so its style takes strokes, not a fill"
                 ));
             }
-            SlotKind::Stroke { align, .. } if *align != StrokeAlign::Center => {
+            SlotKind::Stroke { .. } if slot.kind.uses_stroke_detail() => {
                 return Err(format!(
                     "slot {j}: a grid line is centred on the line; it has no inside or outside"
                 ));
@@ -454,7 +454,9 @@ mod tests {
                 cap: Default::default(),
                 join: Default::default(),
                 dash: Some(vec![2.0, 1.0]),
-                align: StrokeAlign::Center,
+                align: super::super::StrokeAlign::Center,
+                width_profile: Vec::new(),
+                markers: Default::default(),
             },
             Paint::from_value(ColorValue::cmyk(0.0, 0.0, 0.0, 60.0)),
         );

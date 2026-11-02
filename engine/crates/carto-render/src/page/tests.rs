@@ -446,3 +446,65 @@ fn artwork_fractional_svg_tile_uses_the_exact_rotated_period() {
         }
     }
 }
+
+#[test]
+fn tapered_gradient_stroke_keeps_the_original_objects_paint_coordinates() {
+    use carto_core::art::{AppearanceSlot, SlotId, SlotKind, path::parse_svg_d};
+    use resvg::{tiny_skia, usvg};
+    let mut node = ArtNode::new(
+        "Taper",
+        ArtKind::Path {
+            subpaths: parse_svg_d("M10 10 L110 30").unwrap(),
+            fill_rule: Default::default(),
+        },
+    );
+    let surface = serde_json::from_value(serde_json::json!({
+        "type":"gradient","shape":"linear","units":"object","start":[0.,0.],"end":[0.,1.],
+        "stops":[{"offset":0,"color":"#000000"},{"offset":1,"color":"#ff0000"}]
+    }))
+    .unwrap();
+    let mut kind = SlotKind::stroke(2.);
+    if let SlotKind::Stroke { width_profile, .. } = &mut kind {
+        *width_profile = vec![[0., 2.], [0.5, 28.], [1., 2.]];
+    }
+    node.appearance = Appearance::from_slots(vec![AppearanceSlot::new(
+        SlotId::new(),
+        kind,
+        Paint::from_surface(surface),
+    )]);
+    let mut list = DisplayList::default();
+    let group = shape_group(&node, &IDENTITY, &Default::default(), &mut Vec::new()).unwrap();
+    list.root.push(Item::Group(group));
+    let raster = crate::raster::render_rgba(&list, 120, 50, Some(Color::WHITE)).unwrap();
+    let svg = crate::svg::write_svg(&list, 120, 50, Some(Color::WHITE), &Default::default())
+        .unwrap()
+        .svg;
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+    let mut pixels = tiny_skia::Pixmap::new(120, 50).unwrap();
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::identity(),
+        &mut pixels.as_mut(),
+    );
+    let pdf = crate::pdf::tests::poppler_and_raster("taper_with_object_gradient", &list, [120, 50]);
+    let mut backends = vec![("Skia", raster.as_slice()), ("SVG", pixels.data())];
+    if let Some((pdf_pixels, _)) = &pdf {
+        backends.push(("PDF", pdf_pixels.as_slice()));
+    }
+    for (name, rgba) in backends {
+        for (x, y, red) in [(60usize, 15usize, 70u8), (60, 25, 198), (60, 31, 255)] {
+            let i = 4 * (120 * y + x);
+            assert!(
+                rgba[i].abs_diff(red) < 12 && rgba[i + 1] < 12,
+                "{name} at {x},{y}: {:?}",
+                &rgba[i..i + 3]
+            );
+        }
+        // Farther towards the thin start, this offset is outside the taper.
+        let outside = 4 * (120 * 24 + 22);
+        assert!(
+            rgba[outside + 1] > 240,
+            "{name}: stroke stayed wide near its start"
+        );
+    }
+}

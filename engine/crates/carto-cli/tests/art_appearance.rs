@@ -385,6 +385,171 @@ fn a_dashed_cased_line_keeps_every_slot_width_through_a_scale() {
 }
 
 #[test]
+fn detailed_stroke_contours_match_in_png_svg_and_pdf() {
+    use carto_testkit::golden::{Image, read_png};
+    use resvg::{tiny_skia, usvg};
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("Taper.bcarto");
+    let p = path(&package);
+    carto(&["new", p]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    let curve = word(
+        &carto(&[
+            "art",
+            "add",
+            p,
+            "path",
+            "--page",
+            "1",
+            "--svg-d",
+            "M300 700 C350 600 450 800 500 700",
+        ])[0],
+        2,
+    );
+    let slot = word(
+        &carto(&[
+            "art",
+            "appearance",
+            "add",
+            p,
+            &curve,
+            "--stroke",
+            "0pt",
+            "#113399",
+            "--width-profile",
+            "[[0,0],[0.5,6],[1,0]]",
+        ])[0],
+        2,
+    );
+    carto(&[
+        "art",
+        "appearance",
+        "set",
+        p,
+        &curve,
+        &slot,
+        "--markers",
+        r#"{"end":{"shape":"triangle","size_pt":10}}"#,
+    ]);
+    let rect = word(
+        &carto(&[
+            "art",
+            "add",
+            p,
+            "rect",
+            "--page",
+            "1",
+            "--at",
+            "20pt,20pt",
+            "--size",
+            "20mm,20mm",
+        ])[0],
+        2,
+    );
+    carto(&[
+        "art",
+        "appearance",
+        "add",
+        p,
+        &rect,
+        "--stroke",
+        "4pt",
+        "#113399",
+        "--align",
+        "inside",
+    ]);
+    let png = dir.path().join("detail.png");
+    let svg = dir.path().join("detail.svg");
+    let pdf = dir.path().join("detail.pdf");
+    carto(&[
+        "page",
+        "export",
+        p,
+        "--page",
+        "1",
+        "--out",
+        path(&png),
+        "--dpi",
+        "144",
+    ]);
+    for output in [&svg, &pdf] {
+        carto(&["page", "export", p, "--page", "1", "--out", path(output)]);
+    }
+    let reference = read_png(&png).unwrap();
+    let ink = |img: &Image, x: usize, y: usize| {
+        let i = (y * img.width as usize + x) * 4;
+        img.rgba[i + 2].saturating_sub(img.rgba[i])
+    };
+    let blue = |img: &Image, x, y| ink(img, x, y) > 50;
+    // Sample on either side of the 4 pt inside band and on the S-curve center.
+    assert!(!blue(&reference, 38, 96) && blue(&reference, 42, 96) && !blue(&reference, 50, 96));
+    assert!(blue(&reference, 800, 1400));
+    // A clearly blue pixel must have detectable ink within one pixel in the
+    // other backend. A taper can be subpixel wide: identical outlines can
+    // differ in coverage intensity along the same pixel. Also bound the
+    // integrated ink, so a backdrop of faint blue cannot satisfy the check.
+    let compare = |other: &Image| {
+        assert_eq!(
+            (other.width, other.height),
+            (reference.width, reference.height)
+        );
+        let amount = |img: &Image| -> i64 {
+            img.rgba
+                .chunks_exact(4)
+                .map(|p| i64::from(p[2].saturating_sub(p[0])))
+                .sum()
+        };
+        let expected = amount(&reference);
+        assert!((amount(other) - expected).abs() * 100 < 3 * expected);
+        for (a, b) in [(&reference, other), (other, &reference)] {
+            let mut blue_pixels = 0;
+            for y in 1..a.height as usize - 1 {
+                for x in 1..a.width as usize - 1 {
+                    if blue(a, x, y) {
+                        blue_pixels += 1;
+                        assert!(
+                            (y - 1..=y + 1).any(|j| (x - 1..=x + 1).any(|i| ink(b, i, j) > 8)),
+                            "missing ink at {x},{y}"
+                        );
+                    }
+                }
+            }
+            assert!(
+                blue_pixels > 4000,
+                "expected both contours, got {blue_pixels} ink pixels"
+            );
+        }
+    };
+    let tree =
+        usvg::Tree::from_data(&std::fs::read(&svg).unwrap(), &usvg::Options::default()).unwrap();
+    let mut surface = tiny_skia::Pixmap::new(reference.width, reference.height).unwrap();
+    surface.fill(tiny_skia::Color::WHITE);
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(1.5, 1.5),
+        &mut surface.as_mut(),
+    );
+    compare(&Image {
+        width: surface.width(),
+        height: surface.height(),
+        rgba: surface.take(),
+    });
+    if Command::new("pdftoppm").arg("-v").output().is_ok() {
+        let prefix = dir.path().join("poppler");
+        let status = Command::new("pdftoppm")
+            .args(["-png", "-singlefile", "-r", "144"])
+            .arg(pdf)
+            .arg(&prefix)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        compare(&read_png(&prefix.with_extension("png")).unwrap());
+    } else {
+        eprintln!("skipped independent PDF raster comparison: pdftoppm unavailable");
+    }
+}
+
+#[test]
 fn gradient_handles_round_trip_through_revision_bound_cli_edits() {
     let dir = tempfile::tempdir().unwrap();
     let package = dir.path().join("gradient.bcarto");

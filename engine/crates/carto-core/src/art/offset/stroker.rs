@@ -412,7 +412,7 @@ fn filler(c: Cubic, rho: f64, flatten: f64, margin: f64) -> Vec<Subpath> {
 /// The subpaths of a `kurbo` outline, each closed (they are filled): a
 /// quadratic is the cubic of its 2/3 points; node ids 0. A subpath of fewer
 /// than two nodes, or with a non-finite point, is dropped.
-fn subpaths_of(path: &BezPath) -> Vec<Subpath> {
+pub(crate) fn subpaths_of(path: &BezPath) -> Vec<Subpath> {
     let mut out: Vec<Subpath> = Vec::new();
     let mut nodes: Vec<PathNode> = Vec::new();
     let flush = |nodes: &mut Vec<PathNode>, out: &mut Vec<Subpath>| {
@@ -472,7 +472,7 @@ struct Run {
     start: P,
 }
 
-fn bez_path(subpaths: &[Subpath]) -> BezPath {
+pub(crate) fn bez_path(subpaths: &[Subpath]) -> BezPath {
     let pt = |p: P| kurbo::Point::new(p[0], p[1]);
     let mut path = BezPath::new();
     for s in subpaths {

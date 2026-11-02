@@ -24,13 +24,15 @@ const TERRAIN_SURFACE_SCHEMA_VERSION: u32 = 8;
 const MEASUREMENT_SCHEMA_VERSION: u32 = 9;
 const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
 const ART_PAINT_SCHEMA_VERSION: u32 = 13;
-pub const SCHEMA_VERSION: u32 = ART_PAINT_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9 and 12–13";
+const STROKE_SCHEMA_VERSION: u32 = 15;
+pub const SCHEMA_VERSION: u32 = STROKE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12–13 and 15";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(MEASUREMENT_SCHEMA_VERSION)).contains(&version)
         || (u64::from(REPRESENTATION_SCHEMA_VERSION)..=u64::from(ART_PAINT_SCHEMA_VERSION))
             .contains(&version)
+        || version == u64::from(STROKE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -169,22 +171,34 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     ]});
     let representation = contains("layers", representation_layer);
     let has_representation = contains("layers", json!({"$ref":"#representationLayer"}));
-    let modern = json!({"anyOf":[has_representation, {"$ref":"#complexArtwork"}]});
+    let detail = json!({"allOf":[field("type",json!({"const":"stroke"})), {"anyOf":[
+        field("align",json!({"enum":["inside","outside"]})),
+        field("width_profile",json!({"type":"array","minItems":1})),
+        field("markers",json!({"anyOf":[field("start", json!({"type":"object"})),field("end", json!({"type":"object"}))]}))
+    ]}]});
+    let detailed_node = json!({"$anchor":"strokeDetailNode","anyOf":[
+        field("appearance",contains("slots",field("kind",detail))),
+        field("kind",contains("children",json!({"$ref":"#strokeDetailNode"})))
+    ]});
+    let detailed = contains("pages", contains("items", detailed_node));
+    let modern_art = json!({"anyOf":[{"$ref":"#complexArtwork"},{"$ref":"#detailedStrokes"}]});
+    let modern = json!({"anyOf":[has_representation, modern_art]});
     let higher = json!({"anyOf":[contains("layers", json!({"$ref":"#surfaceLayer"})), modern]});
     schema.insert("oneOf".into(), json!([
         {"properties":{"schema_version":{"const":6},"measurement_policy":false},"not":{"anyOf":[{"required":["visibility"]},higher]}},
         {"properties":{"schema_version":{"const":7},"measurement_policy":false,"visibility":{"type":"object"}},"required":["visibility"],"not":higher},
         {"properties":{"schema_version":{"const":8},"measurement_policy":false,"visibility":{"type":"object"}},"allOf":[terrain],"not":modern},
         {"properties":{"schema_version":{"const":9},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"required":["measurement_policy"],"not":modern},
-        {"properties":{"schema_version":{"const":12},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"allOf":[representation],"not":{"$ref":"#complexArtwork"}},
-        {"properties":{"schema_version":{"const":13},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"allOf":[{"$anchor":"complexArtwork","allOf":[art]}]}
+        {"properties":{"schema_version":{"const":12},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"allOf":[representation],"not":modern_art},
+        {"properties":{"schema_version":{"const":13},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"allOf":[{"$anchor":"complexArtwork","allOf":[art]}],"not":{"$ref":"#detailedStrokes"}},
+        {"properties":{"schema_version":{"const":15},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"allOf":[{"$anchor":"detailedStrokes","allOf":[detailed]}]}
     ]));
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 13))]
+    #[schemars(range(min = 6, max = 15))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -482,6 +496,13 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        fn detailed(node: &crate::art::ArtNode) -> bool {
+            node.appearance
+                .slots()
+                .iter()
+                .any(|s| s.kind.uses_stroke_detail())
+                || matches!(&node.kind, crate::art::ArtKind::Group { children, .. } if children.iter().any(detailed))
+        }
         let layer_minimum = self
             .layers
             .iter()
@@ -489,7 +510,13 @@ impl Project {
             .max()
             .unwrap_or(BASE_SCHEMA_VERSION);
         layer_minimum.max(
-            if self.pages.iter().any(|page| {
+            if self
+                .pages
+                .iter()
+                .any(|page| page.items.iter().any(detailed))
+            {
+                STROKE_SCHEMA_VERSION
+            } else if self.pages.iter().any(|page| {
                 page.items
                     .iter()
                     .any(crate::art::ArtNode::contains_surface_paint)

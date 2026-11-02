@@ -51,14 +51,26 @@ pub(super) fn to_items_with(
         return Vec::new();
     }
     let path = outline(w as f32, h as f32, corner.min(w.min(h) / 2.0) as f32);
-    layer_items_with(appearance, paint, |fill, stroke| {
-        vec![Item::Path(PathItem {
-            path: path.clone(),
-            fill,
-            stroke,
-            feature: None,
-        })]
-    })
+    layer_items_with(
+        appearance,
+        paint,
+        |fill, stroke| {
+            vec![Item::Path(PathItem {
+                path: path.clone(),
+                fill,
+                stroke,
+                feature: None,
+            })]
+        },
+        |slot, ink| {
+            super::stroke_detail::items(
+                &[super::boolean::rect_subpath(w, h, corner)],
+                super::FillRule::Nonzero,
+                slot,
+                ink,
+            )
+        },
+    )
 }
 
 /// Clockwise from the top-left corner (y down), closed.

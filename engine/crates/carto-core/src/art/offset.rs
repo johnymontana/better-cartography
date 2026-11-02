@@ -348,6 +348,34 @@ pub fn outline_stroke(node: &ArtNode, style: &StrokeStyle) -> Result<BooleanResu
     outline_subpaths(&subpaths, &node.transform, style)
 }
 
+/// Convert a detailed stroke's actual rendered contour to editable paths in the
+/// parent's coordinates. Remapping the same Béziers adds no fitting error.
+pub fn outline_detailed_slot(
+    node: &ArtNode,
+    slot: &AppearanceSlot,
+) -> Result<BooleanResult, PathOpError> {
+    let (paths, fill_rule) = super::stroke_detail::shape_paths(&node.kind).ok_or_else(|| {
+        PathOpError::new(
+            PathOpInput::Node,
+            BooleanErrorKind::Kind,
+            "Outline a stroke on a rectangle or path",
+        )
+    })?;
+    let ink = super::stroke_detail::outline(&paths, fill_rule, slot)
+        .map_err(|error| PathOpError::range(PathOpInput::Slot, error.message))?;
+    if ink.is_empty() {
+        return Err(PathOpError::new(
+            PathOpInput::Slot,
+            BooleanErrorKind::EmptyResult,
+            "The stroke has no visible area to outline",
+        ));
+    }
+    Ok(BooleanResult {
+        subpaths: boolean::map_subpaths(&ink, &node.transform),
+        error_pt: 0.,
+    })
+}
+
 /// `node` (a rectangle or a path whose subpaths are all closed) offset by
 /// `options`, in its parent's space (see the module documentation).
 pub fn offset(node: &ArtNode, options: &OffsetOptions) -> Result<BooleanResult, PathOpError> {
@@ -408,6 +436,7 @@ pub fn offset(node: &ArtNode, options: &OffsetOptions) -> Result<BooleanResult, 
 }
 
 mod stroker;
+pub(super) use stroker::{bez_path, subpaths_of};
 
 #[cfg(test)]
 mod tests;

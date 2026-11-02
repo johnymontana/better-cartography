@@ -493,9 +493,8 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 /// under `prefix` (`""` for top-level arguments, `"/patch"` for
 /// `page.setup.set`'s), except that a new rectangle's, path's, text's,
 /// map frame's or attribution block's translation is its `/at_pt` (prefix
-/// `"/rect"`, `"/path"`, `"/text"`, `"/frame"` or `"/attribution"`). A value that asks for what is not implemented
-/// yet (a stroke aligned inside or outside, #894) is `unavailable` rather than `range`; its
-/// message names the issue. A field of an appearance slot is at
+/// `"/rect"`, `"/path"`, `"/text"`, `"/frame"` or `"/attribution"`). A recognized operation awaiting implementation
+/// is `unavailable` and names the owning issue. A field of an appearance slot is at
 /// `/slots/<i>/<field>` (#866), one of an effect at `/effects/<i>/<field>`
 /// (#885).
 fn refused(prefix: &str, error: ArtError) -> SessionError {

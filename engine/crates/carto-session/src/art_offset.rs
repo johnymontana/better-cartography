@@ -193,10 +193,11 @@ fn distance_text(d: f64) -> String {
 /// scale over far geometry), the node keeps `kind` under the identity
 /// transform and its strokes are scaled by the transform's mean scale,
 /// `√|det|` (exact for a similarity), instead. Checked.
-fn placed(node: &ArtNode, kind: ArtKind) -> Result<ArtNode, SessionError> {
+fn placed(node: &ArtNode, kind: ArtKind, appearance: &Appearance) -> Result<ArtNode, SessionError> {
     if let Some(local) = boolean::into_space_of(kind.clone(), &node.transform) {
         let kept = ArtNode {
             kind: local,
+            appearance: appearance.clone(),
             ..node.clone()
         };
         if kept.validate().is_ok() {
@@ -207,9 +208,7 @@ fn placed(node: &ArtNode, kind: ArtKind) -> Result<ArtNode, SessionError> {
     let flat = ArtNode {
         kind,
         transform: IDENTITY,
-        appearance: node
-            .appearance
-            .with_strokes_scaled((a * d - b * c).abs().sqrt()),
+        appearance: appearance.with_strokes_scaled((a * d - b * c).abs().sqrt()),
         ..node.clone()
     };
     flat.validate()
@@ -230,7 +229,11 @@ impl PathEditWork {
                     node.name,
                     distance_text(options.distance_pt)
                 );
-                (vec![placed(node, r.kind())?], label, r.error_pt)
+                (
+                    vec![placed(node, r.kind(), &node.appearance)?],
+                    label,
+                    r.error_pt,
+                )
             }
             Request::OutlineStroke(slot_id) => {
                 let slot = node
@@ -238,7 +241,12 @@ impl PathEditWork {
                     .slot(*slot_id)
                     .ok_or_else(|| missing_slot(&slot_id.to_string()))?;
                 let style = stroke_of(slot)?;
-                let r = offset::outline_stroke(node, &style).map_err(refused)?;
+                let r = if slot.kind.uses_stroke_detail() {
+                    offset::outline_detailed_slot(node, slot)
+                } else {
+                    offset::outline_stroke(node, &style)
+                }
+                .map_err(refused)?;
                 let mut fill =
                     AppearanceSlot::new(SlotId::LEGACY_FILL, SlotKind::Fill, slot.paint.clone());
                 fill.opacity = slot.opacity;
@@ -251,8 +259,7 @@ impl PathEditWork {
                     .filter(|s| s.id != *slot_id)
                     .cloned()
                     .collect();
-                let mut outline = placed(node, r.kind())?;
-                outline.appearance = Appearance::from_slots(vec![fill]);
+                let mut outline = placed(node, r.kind(), &Appearance::from_slots(vec![fill]))?;
                 let label = format!("Outline stroke of “{}”", node.name);
                 let result = if others.iter().any(|s| s.enabled) {
                     let kept = ArtNode {
@@ -309,7 +316,7 @@ fn stroke_of(slot: &AppearanceSlot) -> Result<StrokeStyle, SessionError> {
             "the slot is a fill; outline a stroke slot",
         ));
     };
-    if style.width_pt <= 0.0 || style.width_pt.is_nan() {
+    if !slot.kind.uses_stroke_detail() && (style.width_pt <= 0. || style.width_pt.is_nan()) {
         return Err(problem(
             "/slot_id",
             "range",

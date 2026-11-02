@@ -632,6 +632,52 @@ mod tests {
         too_old["schema_version"] = 12.into();
         assert!(!schema.is_valid(&too_old));
         assert!(serde_json::from_value::<Project>(too_old).is_err());
+        {
+            // A detailed stroke nested in the page and a held road edit both survive reopen.
+            use crate::art::{AppearanceSlot, SlotId, SlotKind, StrokeAlign};
+            use crate::{Appearance, ArtKind, ArtNode, Page, Paint};
+            let mut page = Page::new("Inset", [180., 120.]);
+            let mut casing = ArtNode::new(
+                "Casing",
+                ArtKind::Rect {
+                    w: 20.,
+                    h: 20.,
+                    corner: 0.,
+                },
+            );
+            let mut stroke = SlotKind::stroke(4.);
+            if let SlotKind::Stroke { align, .. } = &mut stroke {
+                *align = StrokeAlign::Inside;
+            }
+            casing.appearance = Appearance::from_slots(vec![AppearanceSlot::new(
+                SlotId::new(),
+                stroke,
+                Paint::solid(Color::BLACK),
+            )]);
+            page.items.push(ArtNode::new(
+                "Inset key",
+                ArtKind::Group {
+                    children: vec![casing],
+                    clip: None,
+                    mask: None,
+                },
+            ));
+            p.pages.push(page);
+            p.refresh_schema_version();
+            assert_eq!(p.schema_version, 15);
+            let combined = serde_json::to_value(&p).unwrap();
+            assert!(schema.is_valid(&combined));
+            assert_eq!(Project::from_json(&combined.to_string()).unwrap(), p);
+            for wrong in [9, 12, 13, 14] {
+                let mut bad = combined.clone();
+                bad["schema_version"] = wrong.into();
+                assert!(!schema.is_valid(&bad));
+                assert!(Project::from_json(&bad.to_string()).is_err());
+            }
+            p.pages.pop();
+            p.refresh_schema_version();
+            assert_eq!(p.schema_version, 13);
+        }
         p.pages.pop();
         p.refresh_schema_version();
         assert_eq!(p.schema_version, 12);
