@@ -50,7 +50,14 @@ impl Session {
         scratch: &Path,
         control: TerrainReadControl,
     ) -> Result<TableRefreshCapture, SessionError> {
-        self.capture_table_refresh_for(request, path, scratch, control, false, "data.intake.preview_refresh")
+        self.capture_table_refresh_for(
+            request,
+            path,
+            scratch,
+            control,
+            false,
+            "data.intake.preview_refresh",
+        )
     }
     pub(crate) fn capture_table_refresh_for(
         &self,
@@ -101,8 +108,14 @@ impl Session {
                 layers.push(layer.clone());
             }
         }
-        let source =
-            self.capture_local_intake_for(path, scratch, request.intake_id, control, inline, operation)?;
+        let source = self.capture_local_intake_for(
+            path,
+            scratch,
+            request.intake_id,
+            control,
+            inline,
+            operation,
+        )?;
         Ok(TableRefreshCapture {
             source,
             previous,

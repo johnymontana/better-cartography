@@ -242,6 +242,11 @@ final class LocalIntakeModel {
                 do {
                     let response = try await Task.detached(priority: .utility) { try inspected.previewRange(requestJson: json) }.value
                     guard current == epoch, let i = drafts.firstIndex(where: { $0.id == id }) else { return }
+                    guard drafts[i].rangeSettings == draft.rangeSettings else {
+                        working = false
+                        status = "Reading options changed. Preview the current selection."
+                        return
+                    }
                     let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
                     let preview = try decoder.decode(TableRangePreview.self, from: Data(response.utf8))
                     drafts[i].display(preview.table)

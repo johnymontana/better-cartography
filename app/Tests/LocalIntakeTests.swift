@@ -45,6 +45,35 @@ struct LocalIntakeTests {
         #expect(try document.engine.localIntakeRecords() == saved)
     }
 
+    @Test func explicitHeaderAndDelimiterPreviewMatchesThePortableTable() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("Seasonal observations.csv")
+        try "source;archive\nsite_id;season\n00007;1966\n00009;2024\n".write(to: file, atomically: true, encoding: .utf8)
+        let document = MapDocument()
+        defer { document.close() }
+        let model = LocalIntakeModel(document: document, input: file)
+        model.scratch = directory
+        await model.inspect()?.value
+        try #require(model.drafts.count == 1, "\(model.status)")
+        model.drafts[0].rangeSettings.customDelimited = true
+        model.drafts[0].rangeSettings.delimiter = "semicolon"
+        model.drafts[0].rangeSettings.header = "2"
+        await model.previewRange(model.drafts[0].id)?.value
+        let preview = try #require(model.drafts[0].rangePreview, "\(model.status)")
+        #expect(preview.sample.map(\.values) == [["00007", "1966"], ["00009", "2024"]])
+        #expect(preview.table.fields.map(\.name) == ["site_id", "season"])
+        await model.prepare()?.value
+        try #require(model.canApply, "\(model.status)")
+        model.add()
+        let record = try document.engine.localIntakeRecords()
+        let choices = try SavedJoinTable.decode(record)
+        #expect(choices.count == 1)
+        #expect(choices.first?.columns.map(\.name) == ["site_id","season"])
+        #expect(record.contains("semicolon") && record.contains("header_row"))
+    }
+
     @Test func cancelAndReplacedOwnerCannotPublishPreparedData() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
