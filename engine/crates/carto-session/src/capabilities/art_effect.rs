@@ -38,12 +38,7 @@ pub(super) const ROWS: &[Capability] = &[
         domain: Domain::Layer,
         kind: Kind::Inspect,
         summary: "Inspect the ordered effects on a map layer’s features and imagery, their physical outset and the revision. Placed map labels draw above these effects.",
-        arguments: &[arg(
-            "layer_id",
-            ValueType::String,
-            Unit::None,
-            "Target layer UUID.",
-        )],
+        arguments: &[LAYER],
         result: ValueType::Json {
             schema: "art.schema.json#/$defs/LayerEffectRecord",
         },
@@ -66,14 +61,9 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Layer,
         kind: Kind::Action,
-        summary: "Add, change, toggle or remove a layer effect at the inspected revision, as one undo step. Layer effect colours accept sRGB and spot inks with sRGB alternates.",
+        summary: "Edit a map layer’s ordered effect stack, including blur, shadow, inner glow and outer glow, at the inspected revision. Store sRGB colours or spot inks with sRGB alternates in one undo step.",
         arguments: &[
-            arg(
-                "layer_id",
-                ValueType::String,
-                Unit::None,
-                "Target layer UUID.",
-            ),
+            LAYER,
             arg(
                 "expected_revision",
                 ValueType::Integer,

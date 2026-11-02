@@ -15151,10 +15151,10 @@
       "arguments": [
         {
           "name": "layer_id",
-          "type": "string",
+          "type": "layer_id",
           "unit": "none",
           "required": true,
-          "doc": "Target layer UUID."
+          "doc": "The layer's id, as layer.tree.list reports it."
         }
       ],
       "result": {
@@ -15195,14 +15195,14 @@
       "version": 1,
       "domain": "layer",
       "kind": "action",
-      "summary": "Add, change, toggle or remove a layer effect at the inspected revision, as one undo step. Layer effect colours accept sRGB and spot inks with sRGB alternates.",
+      "summary": "Edit a map layer’s ordered effect stack, including blur, shadow, inner glow and outer glow, at the inspected revision. Store sRGB colours or spot inks with sRGB alternates in one undo step.",
       "arguments": [
         {
           "name": "layer_id",
-          "type": "string",
+          "type": "layer_id",
           "unit": "none",
           "required": true,
-          "doc": "Target layer UUID."
+          "doc": "The layer's id, as layer.tree.list reports it."
         },
         {
           "name": "expected_revision",
