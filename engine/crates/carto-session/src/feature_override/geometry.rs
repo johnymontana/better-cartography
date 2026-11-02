@@ -278,6 +278,9 @@ impl Session {
 #[derive(schemars::JsonSchema)]
 #[allow(dead_code)]
 struct RepresentationSchemas {
+    anchor_query: AnchorQuery,
+    anchor_edit: AnchorEdit,
+    anchor_inspection: AnchorSelection,
     inspection: FeatureGeometryInspection,
     result: FeatureOverrideEdit,
 }

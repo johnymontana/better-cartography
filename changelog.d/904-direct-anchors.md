@@ -1,0 +1,1 @@
+Edit a feature’s representation directly on the map or in a layout frame. Select a drawn feature, drag its anchors, inspect deviation from the source geometry, snap to a source vertex or reset the path. Edits support Undo and keep the original spatial data intact.

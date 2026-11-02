@@ -127,6 +127,7 @@ extension LayoutWorkspaceModel {
     /// mode's (#874) or a selection gesture.
     func canvasMouseDown(at viewPoint: CGPoint, shift: Bool) {
         guard finishTextEditing() else { return }
+        if frameAnchorDown(at: viewPoint) { return }
         if beginGuide(at: viewPoint) { return }
         if tool == .text { textDown(at: viewPoint); return }
         if tool == .anchor { anchorDown(at: viewPoint, shift: shift); return }
@@ -135,14 +136,24 @@ extension LayoutWorkspaceModel {
 
     func canvasMouseDragged(to viewPoint: CGPoint, shift: Bool) {
         if guideDrag != nil { dragGuide(to: viewPoint); return }
+        if frameAnchorEditor != nil {
+            guard let editor = activeFrameAnchorEditor, let geometry = pageGeometry else { exitFrameContents(); return }
+            editor.drag(to: geometry.pagePoint(viewPoint))
+            return
+        }
         if tool == .text { textDragged(to: viewPoint); return }
         if tool == .anchor { anchorDragged(to: viewPoint, shift: shift); return }
         if tool == .pen { penDragged(to: viewPoint, shift: shift) } else { pointerDragged(to: viewPoint, constrained: shift) }
     }
 
-    func canvasMouseUp() {
+    func canvasMouseUp(at viewPoint: CGPoint? = nil) {
         defer { snapFeedback = nil }
         if guideDrag != nil { finishGuide(); return }
+        if frameAnchorEditor != nil {
+            guard let editor = activeFrameAnchorEditor, let geometry = pageGeometry else { exitFrameContents(); return }
+            editor.up(at: viewPoint.map(geometry.pagePoint))
+            return
+        }
         if tool == .text { textUp(); return }
         if tool == .anchor { anchorUp(); return }
         if tool == .pen { penUp() } else { pointerUp() }
@@ -152,6 +163,7 @@ extension LayoutWorkspaceModel {
     /// (#852) or isolates a group (#855); the pen places nodes and does
     /// none of them, and the anchor tool inserts a node (#861).
     func canvasDoubleClick(at viewPoint: CGPoint) -> Bool {
+        if frameAnchorEditor != nil { return frameAnchorDown(at: viewPoint) }
         if (tool == .select || tool == .text), editText(at: viewPoint) { return true }
         if tool == .anchor { return insertNode(atView: viewPoint) }
         return tool == .pen
@@ -172,6 +184,7 @@ extension LayoutWorkspaceModel {
     /// deletes the selection under the draft; with no draft, deletes the
     /// selection (#849).
     func canvasDelete() -> Bool {
+        if frameAnchorEditor != nil { return true }
         if deleteNode() { return true }
         if penReview != nil { return true }
         guard var draft = penDraft else { return deleteSelection() }

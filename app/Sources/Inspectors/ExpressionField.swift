@@ -291,16 +291,31 @@ struct SQLTextView: NSViewRepresentable {
     /// One line per line of text, up to `maxLines`, at the width offered.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NSScrollView, context: Context) -> CGSize? {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 200
-        guard let textView = scroll.documentView as? NSTextView,
-              let layout = textView.layoutManager, let container = textView.textContainer
-        else { return nil }
-        let lineHeight = layout.defaultLineHeight(for: Self.font)
-        container.containerSize = NSSize(width: max(width - 2 * Self.inset.width, 1),
-                                         height: .greatestFiniteMagnitude)
-        layout.ensureLayout(for: container)
-        let used = layout.usedRect(for: container).height
-        let lines = min(max(used, lineHeight), lineHeight * CGFloat(singleLine ? 1 : Self.maxLines))
-        return CGSize(width: width, height: ceil(lines + 2 * Self.inset.height))
+        guard let view = scroll.documentView as? NSTextView else { return nil }
+        return Self.fieldSize(width: width, view: view, singleLine: singleLine)
+    }
+
+    /// SwiftUI can request a size while AppKit is still replacing text. Asking
+    /// the editor's layout manager to lay out at that point can raise an
+    /// NSRangeException, and changing its container also moves the user's caret.
+    /// Measure the plain characters separately. The real editor tracks its view.
+    static func fieldSize(width: CGFloat, view: NSTextView, singleLine: Bool) -> CGSize {
+        let font: NSFont = singleLine ? .systemFont(ofSize: NSFont.systemFontSize) : Self.font
+        let line = ceil(font.ascender - font.descender + font.leading)
+        let maxHeight = line * CGFloat(singleLine ? 1 : Self.maxLines)
+        var height = line
+        if !singleLine, !view.string.isEmpty {
+            let padding = view.textContainer?.lineFragmentPadding ?? 0
+            let available = max(1, width - 2 * (Self.inset.width + padding))
+            // A final newline opens an empty line for the insertion point.
+            let text = view.string
+            let measured = text.last?.isNewline == true ? text + "\u{200B}" : text
+            let rect = (measured as NSString).boundingRect(
+                with: CGSize(width: available, height: maxHeight),
+                options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
+            height = min(max(line, ceil(rect.height)), maxHeight)
+        }
+        return CGSize(width: width, height: ceil(height + 2 * Self.inset.height))
     }
 
     static var font: NSFont {

@@ -521,7 +521,8 @@ impl History {
         // Work proportional to document size belongs outside the native publication gate.
         let affects_representation =
             |facet: &ChangeFacet| matches!(facet, ChangeFacet::Style | ChangeFacet::Tree);
-        let rescan = record.changes.document.iter().any(affects_representation)
+        let rescan = record.changes.document.contains(&ChangeFacet::Page)
+            || record.changes.document.iter().any(affects_representation)
             || record
                 .changes
                 .layers

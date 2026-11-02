@@ -45,6 +45,31 @@ impl Engine {
         self.with(|s| s.art_appearance_set(&art_id, &slot_id, patch))
     }
 
+    /// Apply a stroke editor's draft under its captured document authority and revision.
+    /// With no slot, the draft supplies a new stroke spec; otherwise it patches the selected slot.
+    pub fn art_appearance_stroke_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        art_id: String,
+        expected_revision: u64,
+        slot_id: Option<String>,
+        draft_json: String,
+    ) -> Result<bool, EngineError> {
+        if let Some(slot) = slot_id {
+            let patch: SlotPatch = serde_json::from_str(&draft_json).map_err(failed)?;
+            self.with_native_edit(&admission, |s| {
+                s.check_revision(Some(expected_revision))?;
+                s.art_appearance_set(&art_id, &slot, patch)
+            })
+        } else {
+            let spec: SlotSpec = serde_json::from_str(&draft_json).map_err(failed)?;
+            self.with_native_edit(&admission, |s| {
+                s.check_revision(Some(expected_revision))?;
+                s.art_appearance_add(&art_id, spec).map(|_| true)
+            })
+        }
+    }
+
     /// Remove slot `slot_id`, as one undo step.
     pub fn art_appearance_remove(
         &self,
@@ -76,6 +101,65 @@ mod tests {
     fn slot_id(json: &str) -> String {
         let slot: Value = serde_json::from_str(json).unwrap();
         slot["id"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn native_stroke_draft_cannot_write_a_document_locked_after_inspection() {
+        let engine = Engine::new();
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"size_pt":[120,120]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let rec: Value = serde_json::from_str(
+            &engine
+                .art_add_rect(
+                    page["id"].as_str().unwrap().into(),
+                    json!({"at_pt":[0,0], "size_pt":[40,40], "stroke":"#112233", "stroke_width_pt":2}).to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let id = rec["node"]["id"].as_str().unwrap().to_owned();
+        let appearance = engine.art_appearance_get(id.clone()).unwrap();
+        let rec: Value = serde_json::from_str(&appearance).unwrap();
+        let slot = rec["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["kind"]["type"] == "stroke")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let revision = engine.revision();
+        let control = engine.document_lifecycle_control();
+        let lease = control.begin_native_edit().unwrap();
+        let _prior = lease.take_prior_receipts();
+        engine.set_terrain_writable(false).unwrap();
+        for (target, payload) in [
+            (Some(slot), json!({"align":"inside"})),
+            (
+                None,
+                json!({"kind":"stroke","paint":"#112233","width_pt":3,"align":"outside"}),
+            ),
+        ] {
+            assert!(
+                engine
+                    .art_appearance_stroke_native(
+                        lease.clone(),
+                        id.clone(),
+                        revision,
+                        target,
+                        payload.to_string()
+                    )
+                    .is_err()
+            );
+        }
+        assert_eq!(engine.art_appearance_get(id).unwrap(), appearance);
+        assert_eq!(engine.revision(), revision);
+        lease.finish();
     }
 
     #[test]

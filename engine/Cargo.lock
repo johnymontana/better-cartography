@@ -724,6 +724,7 @@ dependencies = [
  "png",
  "resvg",
  "roxmltree 0.20.0",
+ "rstar 0.12.2",
  "schemars",
  "serde",
  "serde_json",

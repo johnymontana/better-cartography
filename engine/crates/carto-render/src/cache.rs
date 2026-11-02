@@ -522,6 +522,34 @@ impl SceneCache {
         self.builds.layers.load(Ordering::Relaxed)
     }
 
+    /// The table-feature paths of the canvas just drawn, when they refer to
+    /// this exact model, viewport and database generation. Raster and tile
+    /// arrivals have no authority to change a table feature's row identity.
+    pub fn displayed_vectors(
+        &self,
+        project: &Project,
+        viewport: &Viewport,
+    ) -> Result<Option<&DisplayList>, RenderError> {
+        let current = self
+            .current
+            .as_ref()
+            .filter(|e| {
+                e.key.project == *project
+                    && e.key.viewport == *viewport
+                    && e.key.data_version == self.data_version
+            })
+            .map(|e| &e.list);
+        if current.is_none() && self.worker.is_some() {
+            // A live canvas can still be showing an old view while its new
+            // vector scene is built. A hit cannot be attributed to new rows
+            // or new positions until the matching scene is actually drawn.
+            return Err(RenderError::Build(
+                "The map is redrawing. Select the feature again after the view settles.".into(),
+            ));
+        }
+        Ok(current)
+    }
+
     /// Whether the last [`frame`](Self::frame) was [stale](Frame::stale).
     pub fn last_frame_was_stale(&self) -> bool {
         self.last_stale
@@ -1463,6 +1491,39 @@ mod tests {
         assert!(matches!(error, RenderError::Build(message) if message.contains("finite")));
         assert!(cache.worker.is_none() && cache.requested.is_none() && cache.current.is_none());
         assert_eq!(cache.builds.scenes.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn anchor_hits_wait_for_the_actual_canvas_revision() {
+        let mut cache = SceneCache::new();
+        let mut project = Project::new("Stable map");
+        let viewport = vp(Bbox::new(0., 0., 10., 10.));
+        assert!(
+            cache
+                .displayed_vectors(&project, &viewport)
+                .unwrap()
+                .is_none()
+        ); // headless
+        cache
+            .settled_scene_with_optional_database(None, &project, viewport)
+            .unwrap();
+        assert!(
+            cache
+                .displayed_vectors(&project, &viewport)
+                .unwrap()
+                .is_some()
+        );
+        project.name = "New map".into();
+        assert!(cache.displayed_vectors(&project, &viewport).is_err());
+        cache
+            .settled_scene_with_optional_database(None, &project, viewport)
+            .unwrap();
+        assert!(
+            cache
+                .displayed_vectors(&project, &viewport)
+                .unwrap()
+                .is_some()
+        );
     }
 
     fn vp(extent: Bbox) -> Viewport {
