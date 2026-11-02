@@ -73,10 +73,7 @@ pub(crate) fn inventory(project: &Project) -> Result<Vec<ManagedTerrainFile>, Se
             // A catalog layer's source files pinned by Prepare Offline
             // (#359). A record this build cannot read pins nothing it knows
             // of; `Session::layer_source` reports it.
-            if let Some(carto_core::LayerSource::Catalog { snapshot }) = &layer.source
-                && let Ok(snapshot) =
-                    <carto_catalog::SourceSnapshot as serde::Deserialize>::deserialize(snapshot)
-            {
+            if let Some(snapshot) = crate::layer_source::package_source(layer)? {
                 for copy in snapshot
                     .resolved_assets
                     .iter()

@@ -518,3 +518,50 @@ fn prepared_publication_returns_displaced_owners_after_real_commit_and_refuses_e
     assert_eq!(project.revision, 2);
     assert!(!history.is_open());
 }
+
+#[test]
+fn data_publication_obeys_both_run_and_job_and_counts_an_alias_once() {
+    for cancel_job in [false, true] {
+        let (mut project, mut history, layer) = fixture();
+        let revision = project.revision;
+        let undo = history.undo_step_id();
+        let run = CommitControl::default();
+        let job = CommitControl::native_edit();
+        history.set_commit_control(Some(run.clone()));
+        let stop = if cancel_job { &job } else { &run };
+        let published = std::cell::Cell::new(false);
+        let result = history.transaction_for_with_job_publication(
+            &mut project,
+            "Acquire points",
+            None,
+            Some(&job),
+            |history, project| {
+                history.execute(project, Box::new(RenameLayer::new(layer, "GNIS")))?;
+                stop.stop();
+                Ok::<_, CommandError>(())
+            },
+            || published.set(true),
+        );
+        assert!(matches!(result, Err(CommandError::Cancelled)));
+        assert!(!published.get());
+        assert_eq!(project.revision, revision);
+        assert_eq!(project.layer(layer).unwrap().name, "Manual blue");
+        assert_eq!(history.undo_step_id(), undo);
+        assert!(history.take_committed().is_empty());
+        assert_eq!((run.publication_count(), job.publication_count()), (0, 0));
+    }
+    let (mut project, mut history, layer) = fixture();
+    let alias = CommitControl::default();
+    history.set_commit_control(Some(alias.clone()));
+    history
+        .transaction_for_with_job_publication(
+            &mut project,
+            "Acquire points",
+            None,
+            Some(&alias),
+            |history, project| history.execute(project, Box::new(RenameLayer::new(layer, "GNIS"))),
+            || (),
+        )
+        .unwrap();
+    assert_eq!(alias.publication_count(), 1);
+}

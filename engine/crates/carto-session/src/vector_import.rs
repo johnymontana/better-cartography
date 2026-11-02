@@ -382,6 +382,15 @@ impl Session {
         prepared: PreparedVectorImport,
         label: String,
     ) -> Result<LayerSummary, SessionError> {
+        self.commit_vector_import_with_job(prepared, label, None)
+    }
+
+    pub(crate) fn commit_vector_import_with_job(
+        &mut self,
+        prepared: PreparedVectorImport,
+        label: String,
+        job: Option<&carto_core::command::CommitControl>,
+    ) -> Result<LayerSummary, SessionError> {
         if !prepared.basis_matches(self) {
             let path = prepared.staging_path.clone();
             drop(prepared);
@@ -404,10 +413,11 @@ impl Session {
         let mut link = self.data.publication_slot();
         let slot = &mut self.db;
         let revision = &mut self.data_revision;
-        let publication = self.history.transaction_for_with_publication(
+        let publication = self.history.transaction_for_with_job_publication(
             &mut self.project,
             label,
             None,
+            job,
             |history, project| {
                 history.execute(project, Box::new(AddLayer { layer, index: None }))?;
                 if let Some(view) = view {

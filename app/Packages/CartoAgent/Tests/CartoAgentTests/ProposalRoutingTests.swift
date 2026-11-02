@@ -215,6 +215,15 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func lookoutGoalExposesSourceInspectionInsideTheCatalogPlan() throws {
+        let request = RoutingRequest(text: "Get Montana fire lookouts")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan && names.contains("catalog_lookout_describe"))
+        #expect(names.contains("catalog_proposal_get") && !names.contains("catalog_acquisition_run"))
+    }
+
     /// #362 regression: an export or table goal that starts with get or
     /// download keeps the direct route and its tools; nothing refuses them
     /// with catalog.plan_only.

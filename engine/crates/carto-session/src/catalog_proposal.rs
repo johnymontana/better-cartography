@@ -236,7 +236,7 @@ mod tests {
             (p.area.crs.as_str(), p.area.axis_order.as_str()),
             ("EPSG:4326", "lon_lat")
         );
-        assert_eq!(p.cached_on, "2026-10-21");
+        assert_eq!(p.cached_on, "2026-11-01");
         let ids: Vec<&str> = p.candidates.iter().map(|c| c.dataset_id.as_str()).collect();
         assert_eq!(ids, ["overture.places", "overture.transportation"]);
         let [places, roads] = &p.candidates[..] else {

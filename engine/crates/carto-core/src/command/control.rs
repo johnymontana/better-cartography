@@ -102,6 +102,23 @@ impl CommitControl {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
+    /// Admit an optional run and job together, in a consistent order even
+    /// when independent histories share controls. Never lock an alias twice.
+    pub(super) fn admit_publication<'a>(
+        run: Option<&'a Self>,
+        job: Option<&'a Self>,
+    ) -> Result<[Option<CommitPermit<'a>>; 2], CommandError> {
+        let (first, second) = match (run, job) {
+            (Some(a), Some(b)) if a.same_control(b) => (Some(a), None),
+            (Some(a), Some(b)) if Arc::as_ptr(&a.0) > Arc::as_ptr(&b.0) => (Some(b), Some(a)),
+            pair => pair,
+        };
+        Ok([
+            first.map(Self::admit).transpose()?,
+            second.map(Self::admit).transpose()?,
+        ])
+    }
+
     /// Revoke all future commits. Returns true only for the first Stop.
     pub fn stop(&self) -> bool {
         let mut stopped = self
