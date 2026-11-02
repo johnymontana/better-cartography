@@ -10241,6 +10241,217 @@
       }
     },
     {
+      "id": "data.geographic.apply",
+      "version": 1,
+      "domain": "data",
+      "kind": "job",
+      "summary": "Publish the exact reviewed geographic change as one undoable command.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived-result.schema.json#/$defs/GeographicRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Geographic operation and expected source revision."
+        },
+        {
+          "name": "preview_digest",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact reviewed geographic digest."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/GeographicOutcome"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": true,
+      "undoable": true,
+      "owner": "#446",
+      "tests": [
+        "geographic_capabilities_publish_only_the_reviewed_local_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.commit_geographic_edit"
+        ],
+        "ffi": [
+          "Engine.commit_geographic_edit_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "GeographicEditorForm"
+        ]
+      }
+    },
+    {
+      "id": "data.geographic.get",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Inspect a page of identities, a feature, lineage or a pending base/local/incoming conflict.",
+      "arguments": [
+        {
+          "name": "layer",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Editable geographic layer."
+        },
+        {
+          "name": "query",
+          "type": "json",
+          "schema": "derived-result.schema.json#/$defs/GeographicQuery",
+          "unit": "none",
+          "required": true,
+          "doc": "Version and feature selection or conflict cursor."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/GeographicOutcome"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#446",
+      "tests": [
+        "geographic_capabilities_publish_only_the_reviewed_local_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_geographic_inspection"
+        ],
+        "ffi": [
+          "Engine.geographic_inspection"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "GeographicEditorForm"
+        ]
+      }
+    },
+    {
+      "id": "data.geographic.list",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "List editable geographic layers, frozen source identities and pending comparisons.",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "derived-result.schema.json#/$defs/GeographicFork"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#446",
+      "tests": [
+        "geographic_capabilities_publish_only_the_reviewed_local_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.geographic_forks"
+        ],
+        "ffi": [
+          "Engine.geographic_forks"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "GeographicEditorForm"
+        ]
+      }
+    },
+    {
+      "id": "data.geographic.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "job",
+      "summary": "Stage an editable fork, feature change or refresh decision for review in source coordinates.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived-result.schema.json#/$defs/GeographicRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Geographic operation and expected source revision."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/GeographicOutcome"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#446",
+      "tests": [
+        "geographic_capabilities_publish_only_the_reviewed_local_change"
+      ],
+      "bindings": {
+        "session": [
+          "Session.begin_geographic_edit"
+        ],
+        "ffi": [
+          "Engine.prepare_geographic_edit",
+          "PreparedGeographicEdit.preview_json",
+          "PreparedGeographicEdit.applied_layer",
+          "PreparedGeographicEdit.discard"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "GeographicEditorForm"
+        ]
+      }
+    },
+    {
       "id": "data.geometry.apply_repair",
       "version": 1,
       "domain": "data",

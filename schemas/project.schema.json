@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 22
+      "maximum": 28
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -105,6 +105,12 @@
       "additionalProperties": {
         "$ref": "#/$defs/DerivedResult"
       }
+    },
+    "geographic_forks": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/GeographicFork"
+      }
     }
   },
   "required": [
@@ -121,6 +127,7 @@
   "oneOf": [
     {
       "properties": {
+        "geographic_forks": false,
         "schema_version": {
           "const": 6
         },
@@ -149,6 +156,7 @@
     },
     {
       "properties": {
+        "geographic_forks": false,
         "schema_version": {
           "const": 7
         },
@@ -178,6 +186,7 @@
     },
     {
       "properties": {
+        "geographic_forks": false,
         "schema_version": {
           "const": 8
         },
@@ -233,6 +242,7 @@
     },
     {
       "properties": {
+        "geographic_forks": false,
         "schema_version": {
           "const": 9
         },
@@ -257,6 +267,7 @@
     },
     {
       "properties": {
+        "geographic_forks": false,
         "schema_version": {
           "const": 12
         },
@@ -367,6 +378,7 @@
     },
     {
       "properties": {
+        "geographic_forks": false,
         "schema_version": {
           "const": 18
         },
@@ -405,6 +417,7 @@
     },
     {
       "properties": {
+        "geographic_forks": false,
         "schema_version": {
           "const": 22
         },
@@ -441,6 +454,21 @@
       },
       "required": [
         "derived_results"
+      ]
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 28
+        },
+        "geographic_forks": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 4096
+        }
+      },
+      "required": [
+        "geographic_forks"
       ]
     }
   ],
@@ -7995,6 +8023,114 @@
         "split",
         "aggregate",
         "many_to_many"
+      ]
+    },
+    "GeographicFork": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "source_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "geometry_column": {
+          "type": "string"
+        },
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "base_generation": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "base_sha256": {
+          "type": "string"
+        },
+        "local_sha256": {
+          "type": "string"
+        },
+        "incoming": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IncomingGeography"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "applied": {
+          "description": "Replaying the same approved request can never allocate a second set of children.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "source_id",
+        "key_column",
+        "geometry_column",
+        "crs",
+        "base_generation",
+        "generation",
+        "base_sha256",
+        "local_sha256",
+        "applied"
+      ]
+    },
+    "IncomingGeography": {
+      "description": "A reviewed incoming snapshot is retained separately until the user applies or discards it.",
+      "type": "object",
+      "properties": {
+        "generation": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "source_added": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_removed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_changed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "conflicts": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "generation",
+        "sha256",
+        "source_added",
+        "source_removed",
+        "source_changed",
+        "conflicts"
       ]
     }
   }

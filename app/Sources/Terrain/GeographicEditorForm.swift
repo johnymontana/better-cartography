@@ -17,6 +17,7 @@ struct GeographicEditorForm: View {
                     Text(model.document.state.layers.first { $0.id == fork.id }?.name ?? fork.id).tag(fork.id)
                 }
             }
+            Button("Reload Sources and Discard Draft") { model.reload(model.layer) }
             if let fork = model.current {
                 Text("Source coordinates · \(fork.crs.text)").textSelection(.enabled)
                 if let incoming = fork.incoming {

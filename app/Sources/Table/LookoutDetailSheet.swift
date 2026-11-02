@@ -85,7 +85,8 @@ struct LookoutDetailSheet: View {
                 update["correction"] = ["source_xy":[a,b], "evidence":["reason":correctionNote,"citation_id":correctionCitation]] as [String:Any]
             }
             if reconcile { update["reconcile_source"] = ["reason":decision,"citation_id":decisionCitation] }
-            edit.prepare(["kind":"curate_lookout","layer":selection.layerID,"update":update], expectedRevision: revision)
+            edit.prepare(["kind":"curate_lookout","layer":selection.layerID,"update":update],
+                         readScope: AttributeReadScope(history: selection.history, revision: revision))
         } catch { message = tableErrorMessage(error) }
     }
     @ViewBuilder private func citation(_ title: String, _ binding: Binding<String>) -> some View {

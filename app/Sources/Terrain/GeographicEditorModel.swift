@@ -73,6 +73,9 @@ final class GeographicEditorModel {
     var review: GeographicReview?
     @ObservationIgnored private var prepared: PreparedGeographicEdit?
     @ObservationIgnored private var history: DocumentLifecycleControl?
+    @ObservationIgnored private var catalogScope: AttributeReadScope?
+    @ObservationIgnored private var inspectionScope: AttributeReadScope?
+    private let staleDraft = "The document changed. Reload the sources and inspect the target before preparing an edit."
     var current: GeographicLayerInfo? { layers.first { $0.id == layer } }
     var candidates: [LayerSummary] { document.state.layers.filter { $0.kind == "vector" && !layers.map(\.id).contains($0.id) } }
 
@@ -84,44 +87,62 @@ final class GeographicEditorModel {
         review = nil
         history = nil
     }
-    func reload(_ preferred: String? = nil) {
+    @discardableResult
+    func reload(_ preferred: String? = nil) -> Task<Void, Never>? {
         invalidate()
         do {
-            layers = try readGeographic([GeographicLayerInfo].self, document.engine.geographicForks())
+            let engine = document.engine
+            let scope = AttributeReadScope(history: engine.documentLifecycleControl(), revision: engine.revision())
+            let refreshed = try readGeographic([GeographicLayerInfo].self, engine.geographicForks())
+            guard owns(scope.history, scope.revision) else { message = staleDraft; return nil }
+            catalogScope = scope
+            layers = refreshed
             let candidate = preferred ?? document.state.selectedLayerID ?? ""
-            choose(layers.contains { $0.id == candidate } ? candidate : "")
-        } catch { message = tableErrorMessage(error) }
+            return choose(layers.contains { $0.id == candidate } ? candidate : "")
+        } catch { message = tableErrorMessage(error); return nil }
     }
-    func choose(_ id: String) {
+    @discardableResult
+    func choose(_ id: String) -> Task<Void, Never>? {
         invalidate()
+        guard let catalogScope, owns(catalogScope.history, catalogScope.revision) else { message = staleDraft; return nil }
+        inspectionScope = nil
+        part = ""; ring = ""; vertex = "0"; fraction = "0.5"; x = ""; y = ""; wkt = ""
+        attribute = ""; value = ""; isNull = false
         layer = id; feature = ""; second = ""; record = nil; values = [:]; choices = [:]
         ids = []; next = nil; inspectConflicts = false; sourceFilter = ""; version = "local"; conflict = ""; message = ""
-        if let current { operation = current.incoming == nil ? .move : .resolve; read() }
-        else { selectSource(candidates.first { $0.id == document.state.selectedLayerID }?.id ?? candidates.first?.id ?? "") }
+        if let current { operation = current.incoming == nil ? .move : .resolve; return read() }
+        else { return selectSource(candidates.first { $0.id == document.state.selectedLayerID }?.id ?? candidates.first?.id ?? "") }
     }
-    func selectSource(_ id: String) {
+    @discardableResult
+    func selectSource(_ id: String) -> Task<Void, Never>? {
         invalidate()
+        inspectionScope = nil
+        guard let catalogScope, owns(catalogScope.history, catalogScope.revision) else { message = staleDraft; return nil }
         source = id; key = ""; keys = []
-        guard !id.isEmpty, document.terrainRequests.register(io) else { return }
+        guard !id.isEmpty, document.terrainRequests.register(io) else { return nil }
         let engine = document.engine, owner = engine.documentLifecycleControl(), revision = engine.revision()
         do {
             let control = try TerrainOperationControl()
-            io.start(cancelPreparation: { control.cancel() }, prepare: {
+            return io.start(cancelPreparation: { control.cancel() }, prepare: {
                 try engine.extractResultKeyColumns(sourceLayer: id, control: control)
             }, apply: { [weak self] fields in
                 guard let self, self.owns(owner, revision) else { return }
+                self.inspectionScope = AttributeReadScope(history: owner, revision: revision)
                 self.keys = fields; self.key = fields.first { $0.lowercased() == "site_id" } ?? fields.first ?? ""
             }, failure: { [weak self] in self?.message = tableErrorMessage($0) })
-        } catch { message = tableErrorMessage(error) }
+        } catch { message = tableErrorMessage(error); return nil }
     }
     private func owns(_ owner: DocumentLifecycleControl, _ revision: UInt64) -> Bool {
         !owner.isClosed() && document.engine.documentLifecycleControl().sharesHistoryWith(other: owner) && document.engine.revision() == revision
     }
-    func read(after: String? = nil, detail: String? = nil) {
+    @discardableResult
+    func read(after: String? = nil, detail: String? = nil) -> Task<Void, Never>? {
         invalidate()
+        inspectionScope = nil
+        guard let catalogScope, owns(catalogScope.history, catalogScope.revision) else { message = staleDraft; return nil }
         record = nil
         if detail == nil { ids = []; next = nil }
-        guard !layer.isEmpty, document.terrainRequests.register(io) else { return }
+        guard !layer.isEmpty, document.terrainRequests.register(io) else { return nil }
         let engine = document.engine, owner = engine.documentLifecycleControl(), target = layer
         var query: [String: Any]
         if let detail { query = ["kind": "feature", "version": version, "id": detail] }
@@ -133,15 +154,19 @@ final class GeographicEditorModel {
         if let after { query["after"] = after }
         do {
             let control = try TerrainOperationControl(), json = try jsonText(query)
-            io.start(cancelPreparation: { control.cancel() }, prepare: {
+            return io.start(cancelPreparation: { control.cancel() }, prepare: {
                 try readGeographic(GeographicRead.self, engine.geographicInspection(layer: target, queryJson: json, control: control))
             }, apply: { [weak self] result in
-                guard let self, self.owns(owner, result.revision) else { return }
+                guard let self else { return }
+                guard result.revision == catalogScope.revision, self.owns(owner, result.revision) else {
+                    self.message = self.staleDraft; return
+                }
+                self.inspectionScope = AttributeReadScope(history: owner, revision: result.revision)
                 if let ids = result.page.ids { self.ids = ids; self.next = result.page.next }
                 self.record = result.page.feature
                 self.message = detail != nil && self.record == nil ? "No feature exists in this version." : ""
             }, failure: { [weak self] in self?.message = tableErrorMessage($0) })
-        } catch { message = tableErrorMessage(error) }
+        } catch { message = tableErrorMessage(error); return nil }
     }
     func selectIdentity(_ id: String) {
         if inspectConflicts {
@@ -200,25 +225,26 @@ final class GeographicEditorModel {
         }
         return ["kind": "edit", "layer": layer, "edit": edit]
     }
-    func prepare(_ reviewedAction: [String: Any]? = nil, expectedRevision: UInt64? = nil) {
+    @discardableResult
+    func prepare(_ reviewedAction: [String: Any]? = nil, readScope: AttributeReadScope? = nil) -> Task<Void, Never>? {
         invalidate()
-        guard !document.isLocked, document.terrainRequests.register(io) else { return }
-        let engine = document.engine, owner = engine.documentLifecycleControl(), revision = engine.revision()
+        guard let scope = readScope ?? inspectionScope, owns(scope.history, scope.revision) else {
+            message = staleDraft; return nil
+        }
+        guard !document.isLocked, document.terrainRequests.register(io) else { return nil }
+        let engine = document.engine, owner = scope.history, revision = scope.revision
         do {
-            if let expectedRevision, expectedRevision != revision {
-                throw InvalidGeographicInput(message: "This record changed. Reload it and review the current evidence.")
-            }
             try engine.setTerrainWritable(writable: !document.isLocked)
             let json = try jsonText(["operation_id": UUID().uuidString, "expected_revision": revision, "action": try reviewedAction ?? action()])
             let control = try TerrainOperationControl()
-            io.start(cancelPreparation: { control.cancel() }, prepare: {
+            return io.start(cancelPreparation: { control.cancel() }, prepare: {
                 let result = try engine.prepareGeographicEdit(requestJson: json, control: control)
                 return (result, try readGeographic(GeographicReview.self, result.previewJson()))
             }, apply: { [weak self] result, review in
                 guard let self, self.owns(owner, review.revision), !self.document.isLocked else { try? result.discard(); return }
                 self.history = owner; self.review = review; self.prepared = result; self.message = ""
             }, failure: { [weak self] in self?.message = tableErrorMessage($0) })
-        } catch { message = tableErrorMessage(error) }
+        } catch { message = tableErrorMessage(error); return nil }
     }
     @discardableResult
     func accept(undoName: String? = nil) -> Bool {
