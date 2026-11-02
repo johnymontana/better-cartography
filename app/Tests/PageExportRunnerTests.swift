@@ -55,7 +55,7 @@ struct PageExportRunnerTests {
             runner.choices.format = format
             runner.choices.pages = "1–2"
             runner.run(to: try directory().appendingPathComponent("out.\(format.fileExtension)"))
-            #expect(message(runner) == "PNG and SVG write one page per file; choose PDF for several pages.")
+            #expect(message(runner) == "PNG, GeoTIFF and SVG write one page per file. Choose PDF for several pages.")
         }
         runner.choices.format = .png
         runner.choices.dpi = 2401
@@ -91,6 +91,44 @@ struct PageExportRunnerTests {
         #expect(left == ["out.pdf"])
     }
 
+    @Test func georeferencedExportDistinguishesAFrameFromItsCompletePage() async throws {
+        let engine = try engineWithTwoPages()
+        let page = try #require(engine.resolvePageRange(pages: "1").first)
+        for name in ["Overview", "Inset"] {
+            _ = try engine.artAddFrame(pageId: page,
+                specJson: #"{"name":"\#(name)","size_pt":[72,54],"rotation_deg":30.0}"#)
+        }
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("frame.tif")
+        let sheet = runner(engine)
+        sheet.choices.format = .tiff
+        sheet.choices.dpi = 72
+        sheet.choices.worldFile = true
+        sheet.choices.pages = "1"
+        sheet.run(to: url)
+        try await settle(sheet)
+        #expect(message(sheet)?.contains("multiple map frames") == true)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+
+        sheet.choices.frameID = try #require(sheet.frameTargets.first(where: { $0.frame_name == "Inset" })).id
+        sheet.run(to: url)
+        try await settle(sheet)
+        guard case let .finished(files, _) = sheet.phase else {
+            Issue.record("frame export failed: \(sheet.phase)"); return
+        }
+        #expect(Set(files.map(\.lastPathComponent)) == ["frame.tif", "frame.tfw", "frame.prj"])
+        #expect(sheet.rasterFootprint?.contains("clockwise from top left") == true)
+        let old = runner(engine)
+        old.choices = sheet.choices
+        _ = try engine.pageAdd(specJson: #"{"name":"New revision","size_pt":[72,72]}"#)
+        let bytes = try Data(contentsOf: url)
+        old.run(to: url)
+        try await settle(old)
+        #expect(message(old) != nil)
+        #expect(try Data(contentsOf: url) == bytes)
+    }
+
     @Test func aLateCallbackFromAnOldOperationChangesNothing() throws {
         let runner = runner(try engineWithTwoPages())
         runner.showProgress(done: 1, total: 2, status: "Writing staged file…", id: UUID())
@@ -110,6 +148,7 @@ struct PageExportRunnerTests {
     }
 
     @Test func fileExportKeepsShiftCommandEAndLayoutExportIsCommandE() {
+        _ = NSApplication.shared
         func entries(_ menu: NSMenu) -> [NSMenuItem] {
             menu.items.flatMap { [$0] + ($0.submenu.map(entries) ?? []) }
         }

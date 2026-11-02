@@ -207,6 +207,7 @@ impl Job {
                     path,
                     &mut |_| self.control.terrain().check_cancelled().is_ok(),
                     Some(&handle),
+                    &|| self.control.terrain().check_cancelled().is_err(),
                 );
                 (r.err(), p)
             }

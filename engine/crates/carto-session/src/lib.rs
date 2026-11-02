@@ -1094,6 +1094,8 @@ pub struct RasterExportJob {
     extent: Bbox,
     /// The map CRS as WKT, for a GeoTIFF.
     crs_wkt: Option<String>,
+    /// Pixel-corner affine for a page or frame raster (ADR 0015).
+    frame_transform: Option<[f64; 6]>,
     /// The map CRS as ESRI WKT, for a `.prj`.
     prj: Option<String>,
     tile: u32,
@@ -1116,10 +1118,12 @@ impl RasterExportJob {
         self.extent.width() / f64::from(self.width)
     }
 
-    /// GDAL's geotransform of the image: `[min_x, px, 0, max_y, 0, -px]`.
+    /// GDAL pixel-corner geotransform, including the rotation terms for a frame.
     pub fn geo_transform(&self) -> [f64; 6] {
-        let px = self.pixel_size();
-        [self.extent.min_x, px, 0.0, self.extent.max_y, 0.0, -px]
+        self.frame_transform.unwrap_or_else(|| {
+            let px = self.pixel_size();
+            [self.extent.min_x, px, 0.0, self.extent.max_y, 0.0, -px]
+        })
     }
 
     /// The number of strips [`run`](Self::run) writes, which its progress
@@ -1150,7 +1154,7 @@ impl RasterExportJob {
         path: &Path,
         progress: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> Result<RasterExport, SessionError> {
-        self.run_staged(path, progress, None).0
+        self.run_staged(path, progress, None, &|| false).0
     }
 
     fn run_staged(
@@ -1158,16 +1162,18 @@ impl RasterExportJob {
         path: &Path,
         progress: &mut dyn FnMut(ExportProgress) -> bool,
         handle: Option<&JobHandle>,
+        cancelled: &dyn Fn() -> bool,
     ) -> (
         Result<RasterExport, SessionError>,
         Option<map_export::ExportPublication>,
     ) {
         let mut publication = None;
         let result = (|| {
-            if self
-                .agent
-                .as_ref()
-                .is_some_and(publication::AgentExportBinding::stopped)
+            if cancelled()
+                || self
+                    .agent
+                    .as_ref()
+                    .is_some_and(publication::AgentExportBinding::stopped)
             {
                 return Err(SessionError::Cancelled);
             }
@@ -1178,17 +1184,33 @@ impl RasterExportJob {
                     error,
                 }
             })?;
+            let check_destination = || match (
+                self.frame_transform,
+                self.options.format,
+                self.options.world_file,
+            ) {
+                (Some(_), RasterFormat::Png, false) => {
+                    page_export::ensure_plain_png_destination(path)
+                }
+                (Some(_), RasterFormat::Tiff { .. }, _) => {
+                    page_export::ensure_no_pam_destination(path)
+                }
+                _ => Ok(()),
+            };
+            check_destination()?;
             self.write_image(staging.main(), &mut |p| {
                 if let Some(handle) = handle {
                     handle.progress("strips", p.done_rows.into(), Some(p.total_rows.into()));
                 }
                 progress(p)
+                    && !cancelled()
                     && !handle.is_some_and(JobHandle::cancel_requested)
                     && !self
                         .agent
                         .as_ref()
                         .is_some_and(publication::AgentExportBinding::stopped)
             })?;
+            check_destination()?;
             let mut files = vec![path.to_path_buf()];
             if self.options.world_file {
                 let private = self.write_world_file(staging.main())?;
@@ -1203,8 +1225,13 @@ impl RasterExportJob {
                     files.push(target);
                 }
             }
+            let host_stopped = std::cell::Cell::new(false);
             let done = staging.publish_issued(
                 || {
+                    if cancelled() {
+                        host_stopped.set(true);
+                        return true;
+                    }
                     handle.is_some_and(JobHandle::cancel_requested)
                         || self
                             .agent
@@ -1221,12 +1248,17 @@ impl RasterExportJob {
                     )
                 },
             );
-            let result = publication::export_publication_result(&done, self.agent.as_ref(), handle)
-                .map(|()| RasterExport {
-                    files,
-                    width: self.width,
-                    height: self.height,
-                });
+            let outcome =
+                if host_stopped.get() && done.state == map_export::ExportCommitState::Uncommitted {
+                    Err(SessionError::Cancelled)
+                } else {
+                    publication::export_publication_result(&done, self.agent.as_ref(), handle)
+                };
+            let result = outcome.map(|()| RasterExport {
+                files,
+                width: self.width,
+                height: self.height,
+            });
             publication = Some(done);
             result
         })();
@@ -1244,11 +1276,30 @@ impl RasterExportJob {
         path: &Path,
         listener: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> Result<RasterExport, SessionError> {
+        self.run_job_controlled(handle, path, listener, None)
+    }
+
+    fn run_job_controlled(
+        &self,
+        handle: JobHandle,
+        path: &Path,
+        listener: &mut dyn FnMut(ExportProgress) -> bool,
+        cancelled: Option<&dyn Fn() -> bool>,
+    ) -> Result<RasterExport, SessionError> {
         if let Some(agent) = &self.agent {
             agent.validate_handle(&handle)?;
         }
-        handle.start()?;
-        let (result, published) = self.run_staged(path, listener, Some(&handle));
+        if let Some(cancelled) = cancelled {
+            handle.start_unless_cancelled(cancelled)?;
+        } else {
+            handle.start()?;
+        }
+        let (result, published) = self.run_staged(
+            path,
+            listener,
+            Some(&handle),
+            cancelled.unwrap_or(&|| false),
+        );
         publication::finish_legacy_export(handle, result, published)
     }
 
@@ -1281,16 +1332,20 @@ impl RasterExportJob {
         if let Some(agent) = &self.agent {
             agent.validate_registry(jobs)?;
         }
-        let spec = JobSpec::export_to("export.raster.run", path, request);
+        let operation = if self.frame_transform.is_some() {
+            "export.frame_raster.run"
+        } else {
+            "export.raster.run"
+        };
+        let spec = JobSpec::export_to(operation, path, request);
         let ticket = match &self.agent {
             Some(agent) => agent.register(jobs, spec)?,
             None => jobs.register(spec)?,
         };
         match ticket {
-            JobTicket::New(handle) => {
-                handle.start_unless_cancelled(cancelled)?;
-                self.run_job(handle, path, listener).map(Started::New)
-            }
+            JobTicket::New(handle) => self
+                .run_job_controlled(handle, path, listener, Some(cancelled))
+                .map(Started::New),
             JobTicket::Existing(record) => Ok(Started::Existing(record)),
         }
     }
@@ -1453,7 +1508,17 @@ impl RasterExportJob {
         };
         write(&world, world_file_text(&self.geo_transform()))?;
         write(&prj, self.prj.clone().unwrap_or_default())?;
-        Ok(vec![world, prj])
+        let mut files = vec![world, prj];
+        if self.options.format == RasterFormat::Png
+            && let Some(affine) = self.frame_transform
+        {
+            let wkt = self
+                .crs_wkt
+                .as_deref()
+                .ok_or_else(|| SessionError::Other("The frame CRS is unavailable.".into()))?;
+            files.push(carto_data::write_png_georeference(path, wkt, &affine)?);
+        }
+        Ok(files)
     }
 }
 
@@ -3357,6 +3422,7 @@ fn raster_job_with_admission(
         pixels_per_point,
         extent,
         crs_wkt,
+        frame_transform: None,
         prj,
         tile: DEFAULT_TILE,
     })
@@ -11920,6 +11986,10 @@ pub use art::{LegendOverrideAction, LegendOverridesRecord, LegendPatch, LegendRe
 pub use carto_render::page::legend::{LegendEntry, LegendLayout, SampleKind};
 mod page_export;
 pub use carto_core::command::{ArtPatch, FontPatch, PagePatch};
+pub use page_export::frame_raster::{
+    FrameRasterBasis, FrameRasterExport, FrameRasterFormat, FrameRasterJob, FrameRasterOptions,
+    FrameRasterTarget, FrameRasterTargets,
+};
 pub use page_export::{
     MAX_PAGE_EXPORT_DPI, MAX_PAGE_EXPORT_SIDE_PX, PageExport, PageExportFormat, PageExportJob,
     PageExportOptions,
