@@ -110,6 +110,31 @@
           ]
         },
         {
+          "description": "Erase earlier marks in the current compositing group.",
+          "type": "object",
+          "properties": {
+            "width_pt": {
+              "description": "Width across the outline in physical points. Zero erases a polygon's interior.",
+              "$ref": "#/$defs/Expr_of_double"
+            },
+            "feather_pt": {
+              "description": "Gaussian feather in physical points (sigma = feather_pt / 2).",
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "type": {
+              "type": "string",
+              "const": "knockout"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "width_pt"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "type": {

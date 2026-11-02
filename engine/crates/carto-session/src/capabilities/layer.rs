@@ -517,7 +517,11 @@ pub(super) const ROWS: &[Capability] = &[
         ],
         bindings: Bindings {
             session: &["Session.set_style", "Session.set_style_json"],
-            ffi: &["Engine.set_style", "Engine.set_style_rules"],
+            ffi: &[
+                "Engine.set_style",
+                "Engine.set_style_rules",
+                "Engine.set_style_rules_native",
+            ],
             cli: &["style set"],
             native: &[
                 "StyleEditor",

@@ -270,7 +270,9 @@ unsafe fn draw_into(
     match pictures.and_then(|keys| picture::scene_picture(dl, keys)) {
         Some(picture) => {
             canvas.clear(raster::sk_color(background.unwrap_or(Color::TRANSPARENT)));
-            canvas.draw_picture(&picture, None, None);
+            raster::with_matte(canvas, &dl.root, background, || {
+                canvas.draw_picture(&picture, None, None);
+            });
         }
         None => raster::draw(canvas, dl, background),
     }

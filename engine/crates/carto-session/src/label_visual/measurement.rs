@@ -259,12 +259,8 @@ pub(super) fn measure(
     }
     let mut labels = Vec::new();
     let mut glyphs = Vec::new();
-    for item in &list.root.items {
-        if let Item::Group(group) = item
-            && group.name.as_deref() == Some("labels")
-        {
-            walk(s, group, &mut labels, &mut glyphs, control)?;
-        }
+    for group in carto_render::scene::placed_label_groups(&list.root) {
+        walk(s, group, &mut labels, &mut glyphs, control)?;
     }
     Ok((labels, glyphs))
 }

@@ -4265,6 +4265,22 @@ impl Session {
         self.execute_command(command)
     }
 
+    /// Commit the native inspector's delayed edit only against its original style.
+    pub fn set_style_if_current(
+        &mut self,
+        id: &str,
+        expected: &VectorStyle,
+        style: VectorStyle,
+    ) -> Result<bool, SessionError> {
+        self.terrain_writable()?;
+        if self.style(id)? != *expected {
+            return Err(SessionError::Constraint(
+                "The layer style changed while you were editing. Review its current style and try again.".into(),
+            ));
+        }
+        self.set_style(id, style)
+    }
+
     /// [`set_style`](Self::set_style)'s checks and command.
     pub(crate) fn prepare_style(
         &self,
@@ -4287,8 +4303,77 @@ impl Session {
         if *current == style {
             return Ok(None);
         }
+        self.check_knockout_geometry(id, &style)?;
         self.check_style_constraints(id, intent)?;
         Ok(Some(Box::new(SetStyle::new(Self::parse_id(id)?, style))))
+    }
+
+    /// Validate constant knockout widths against the geometry when the whole
+    /// table has one applicable family. Mixed tables and SQL widths are
+    /// checked per feature after each style rule's filter has been applied.
+    fn check_knockout_geometry(&self, id: &str, style: &VectorStyle) -> Result<(), SessionError> {
+        let mut knockouts = style
+            .rules
+            .iter()
+            .enumerate()
+            .flat_map(|(r, rule)| {
+                rule.symbol
+                    .layers
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(i, layer)| {
+                        if let style::SymbolLayer::Knockout(symbol) = layer {
+                            Some((r, i, symbol))
+                        } else {
+                            None
+                        }
+                    })
+            })
+            .peekable();
+        if knockouts.peek().is_none() {
+            return Ok(());
+        }
+        let Some(LayerKind::Vector {
+            source:
+                VectorSource::Table {
+                    table,
+                    geometry_column,
+                    ..
+                },
+            ..
+        }) = self
+            .project
+            .layer(Self::parse_id(id)?)
+            .map(|layer| &layer.kind)
+        else {
+            return Ok(());
+        };
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        let types = db.geometry_types(table, geometry_column)?;
+        if types.is_empty() {
+            return Ok(());
+        }
+        let lines = types
+            .iter()
+            .all(|t| matches!(t.as_str(), "LINESTRING" | "MULTILINESTRING"));
+        let points = types
+            .iter()
+            .all(|t| matches!(t.as_str(), "POINT" | "MULTIPOINT"));
+        for (r, i, symbol) in knockouts {
+            let message = if points {
+                "Knockout needs line or polygon geometry."
+            } else if lines && symbol.width_pt.constant() == Some(&0.) {
+                "Line knockout width must be greater than zero. Zero erases polygon interiors."
+            } else {
+                continue;
+            };
+            return Err(SessionError::Validation(vec![ValidationProblem {
+                path: format!("/style/rules/{r}/symbol/layers/{i}/width_pt"),
+                code: "range".into(),
+                message: message.into(),
+            }]));
+        }
+        Ok(())
     }
 
     /// A vector layer's label overrides.
@@ -4971,12 +5056,8 @@ fn scene_labels(list: &DisplayList) -> Vec<SceneLabel> {
         }
     }
     let mut out = Vec::new();
-    for item in &list.root.items {
-        if let Item::Group(g) = item
-            && g.name.as_deref() == Some("labels")
-        {
-            walk(g, &mut out);
-        }
+    for group in carto_render::scene::placed_label_groups(&list.root) {
+        walk(group, &mut out);
     }
     out
 }

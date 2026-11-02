@@ -15046,7 +15046,8 @@
         ],
         "ffi": [
           "Engine.set_style",
-          "Engine.set_style_rules"
+          "Engine.set_style_rules",
+          "Engine.set_style_rules_native"
         ],
         "cli": [
           "style set"
@@ -18604,6 +18605,7 @@
             "fill",
             "hatch",
             "pattern",
+            "knockout",
             "stroke",
             "marker",
             "label"

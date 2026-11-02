@@ -2085,6 +2085,7 @@ fn widen_strokes(project: &mut Project, by: f64) {
                     SymbolLayer::Fill(_)
                     | SymbolLayer::Hatch(_)
                     | SymbolLayer::Pattern(_)
+                    | SymbolLayer::Knockout(_)
                     | SymbolLayer::SvgMarker(_)
                     | SymbolLayer::Label(_) => {}
                 }
