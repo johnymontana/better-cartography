@@ -657,3 +657,93 @@ fn natural_earth_countries_list_three_rules_then_four() {
     let reopened = Session::open_package(&package).unwrap();
     assert_eq!(reopened.legend_get(&id).unwrap(), got);
 }
+
+#[test]
+fn manual_legend_entries_follow_their_rule_or_require_reconciliation() {
+    use crate::LegendOverrideAction::{Reconcile, Reorder, Set};
+    let (mut s, page, frame, _, _, layer) = session();
+    let id = s
+        .add_legend(&page, spec(&frame))
+        .unwrap()
+        .record
+        .node
+        .id
+        .to_string();
+    let rows = s.legend_overrides(&id).unwrap().list.entries;
+    let (a, b, c) = (
+        rows[0].entry_id.clone(),
+        rows[1].entry_id.clone(),
+        rows[2].entry_id.clone(),
+    );
+    let rev = s.revision();
+    let rename = Set {
+        entry_id: a.clone(),
+        label: Some(Some("Contour, 50 m".into())),
+        hidden: None,
+    };
+    assert!(s.edit_legend_override(&id, rev, rename.clone()).unwrap());
+    let saved = content(&s);
+    assert!(s.edit_legend_override(&id, rev, rename.clone()).is_err());
+    assert!(!s.edit_legend_override(&id, s.revision(), rename).unwrap());
+    assert_eq!(content(&s), saved);
+    s.edit_legend_override(
+        &id,
+        s.revision(),
+        Reorder {
+            entry_ids: vec![c.clone(), a.clone(), b.clone()],
+        },
+    )
+    .unwrap();
+    s.edit_legend_override(
+        &id,
+        s.revision(),
+        Set {
+            entry_id: c.clone(),
+            hidden: Some(true),
+            label: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        labels(&s.legend_get(&id).unwrap()),
+        vec!["Contour, 50 m".to_string(), b.rule_name.clone()]
+    );
+    let before = content(&s);
+    let mut style = three_rules();
+    style["rules"][0]["name"] = serde_json::json!("Renamed rule");
+    s.set_style_json(&layer, &style.to_string()).unwrap();
+    assert_eq!(labels(&s.legend_get(&id).unwrap())[0], "Contour, 50 m");
+    style["rules"].as_array_mut().unwrap().remove(0);
+    s.set_style_json(&layer, &style.to_string()).unwrap();
+    assert_eq!(
+        labels(&s.legend_get(&id).unwrap()),
+        vec![b.rule_name.clone()]
+    );
+    let orphan = s.legend_overrides(&id).unwrap().list.orphans;
+    assert_eq!(orphan.len(), 1);
+    let key = *orphan.keys().next().unwrap();
+    assert_eq!(orphan[&key].label.as_deref(), Some("Contour, 50 m"));
+    let mut reopened = Session::new("Reopened");
+    reopened
+        .load_project_json(&s.project_json().unwrap())
+        .unwrap();
+    assert_eq!(reopened.legend_overrides(&id).unwrap().list.orphans, orphan);
+    let after_remove = content(&s);
+    s.edit_legend_override(
+        &id,
+        s.revision(),
+        Reconcile {
+            override_id: key,
+            entry_id: None,
+        },
+    )
+    .unwrap();
+    assert!(s.legend_overrides(&id).unwrap().list.orphans.is_empty());
+    s.undo().unwrap();
+    assert_eq!(content(&s), after_remove);
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert_eq!(content(&s), before);
+    s.redo().unwrap();
+    assert_eq!(labels(&s.legend_get(&id).unwrap())[0], "Contour, 50 m");
+}

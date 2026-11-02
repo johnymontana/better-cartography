@@ -142,6 +142,7 @@ fn legend_page() -> (Project, PageId) {
     let mut legend = ArtNode::new(
         "Legend",
         ArtKind::Legend {
+            overrides: Default::default(),
             frame: frame.id,
             entries_policy: LegendPolicy::AllRules,
             columns: 2,

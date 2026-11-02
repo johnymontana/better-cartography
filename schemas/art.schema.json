@@ -229,6 +229,12 @@
     "legend_record": {
       "$ref": "#/$defs/LegendRecord"
     },
+    "legend_override_action": {
+      "$ref": "#/$defs/LegendOverrideAction"
+    },
+    "legend_overrides_record": {
+      "$ref": "#/$defs/LegendOverridesRecord"
+    },
     "length_or_none": {
       "$ref": "#/$defs/LengthOrNone"
     },
@@ -315,6 +321,8 @@
     "legend_spec",
     "legend_patch",
     "legend_record",
+    "legend_override_action",
+    "legend_overrides_record",
     "length_or_none",
     "heading_or_none",
     "art_path_preview"
@@ -2301,6 +2309,15 @@
       "description": "A change to a legend's own fields; absent fields are left as they are.\nIts link is [`ArtPatch::linked_frame`](crate::command::ArtPatch), as a\nscale bar's.",
       "type": "object",
       "properties": {
+        "overrides": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/LegendEntryOverride"
+          }
+        },
         "entries_policy": {
           "anyOf": [
             {
@@ -2368,6 +2385,62 @@
         }
       },
       "additionalProperties": false
+    },
+    "LegendEntryOverride": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/LegendEntryId"
+        },
+        "detached": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entry"
+      ]
+    },
+    "LegendEntryId": {
+      "description": "One legend entry's stable identity: the layer, the rule's index in the\nlayer's style and the rule's name (a raster ramp's is index 0 and the\nlayer's name). What manual overrides (#886) key on.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "rule_index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "rule_name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "rule_index",
+        "rule_name"
+      ]
     },
     "LegendPolicy": {
       "description": "Which entries a legend lists.",
@@ -3285,6 +3358,12 @@
           "properties": {
             "frame": {
               "$ref": "#/$defs/ArtId"
+            },
+            "overrides": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/LegendEntryOverride"
+              }
             },
             "entries_policy": {
               "$ref": "#/$defs/LegendPolicy",
@@ -9043,30 +9122,6 @@
         "sample_box_pt"
       ]
     },
-    "LegendEntryId": {
-      "description": "One legend entry's stable identity: the layer, the rule's index in the\nlayer's style and the rule's name (a raster ramp's is index 0 and the\nlayer's name). What manual overrides (#886) key on.",
-      "type": "object",
-      "properties": {
-        "layer_id": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "rule_index": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "rule_name": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "layer_id",
-        "rule_index",
-        "rule_name"
-      ]
-    },
     "SampleKind": {
       "description": "What an entry's sample shows.",
       "oneOf": [
@@ -9090,6 +9145,153 @@
           "type": "string",
           "const": "ramp"
         }
+      ]
+    },
+    "LegendOverrideAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "entry_id": {
+              "$ref": "#/$defs/LegendEntryId"
+            },
+            "label": {
+              "description": "Omitted leaves the label alone, null restores the rule's name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hidden": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "op": {
+              "type": "string",
+              "const": "set"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "entry_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "entry_ids": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LegendEntryId"
+              }
+            },
+            "op": {
+              "type": "string",
+              "const": "reorder"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "entry_ids"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "override_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "entry_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LegendEntryId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "op": {
+              "type": "string",
+              "const": "reconcile"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "override_id"
+          ]
+        }
+      ]
+    },
+    "LegendOverridesRecord": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LegendSourceRow"
+          }
+        },
+        "orphans": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/LegendEntryOverride"
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "entries",
+        "orphans"
+      ]
+    },
+    "LegendSourceRow": {
+      "type": "object",
+      "properties": {
+        "entry_id": {
+          "$ref": "#/$defs/LegendEntryId"
+        },
+        "source_label": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "layer_name": {
+          "type": "string"
+        },
+        "sample_kind": {
+          "$ref": "#/$defs/SampleKind"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "override_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "entry_id",
+        "source_label",
+        "label",
+        "layer_name",
+        "sample_kind",
+        "hidden"
       ]
     },
     "LengthOrNone": {

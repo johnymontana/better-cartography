@@ -113,6 +113,7 @@ pub(crate) fn geometry(kind: &carto_core::ArtKind) -> String {
         max_height_pt,
         heading,
         text_style,
+        ..
     } = kind
     else {
         return String::new();
@@ -265,6 +266,7 @@ mod tests {
     fn geometry_names_the_legend() {
         let frame = ArtId::new();
         let kind = carto_core::ArtKind::Legend {
+            overrides: Default::default(),
             frame,
             entries_policy: LegendPolicy::VisibleInFrame,
             columns: 2,

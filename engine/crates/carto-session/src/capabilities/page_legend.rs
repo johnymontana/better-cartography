@@ -4,6 +4,8 @@
 //! Its entries are derived from the frame's layers and styles whenever it
 //! is drawn or read, never stored, so a rule added to a style is listed by
 //! the next export. Positions and lengths are page points, y down.
+//! #886's working prefix `page.legend.override.*` is `page.legend_override.*`
+//! in ADR 0012's three-segment registry, as for `page.frame_grid.*`.
 //! Removing a frame a legend is linked to is `art.tree.remove`'s `linked`
 //! choice.
 
@@ -57,6 +59,12 @@ const TESTS: &[&str] = &[
     "a_legend_follows_its_frames_styles_and_is_one_step_each",
     "natural_earth_countries_list_three_rules_then_four",
     "a_legend_is_added_read_and_follows_a_new_rule_from_the_cli",
+];
+
+const OVERRIDE_TESTS: &[&str] = &[
+    "manual_legend_entries_follow_their_rule_or_require_reconciliation",
+    "a_legend_is_added_read_and_follows_a_new_rule_from_the_cli",
+    "every_page_and_art_row_is_reachable_from_the_selection",
 ];
 
 pub(super) const ROWS: &[Capability] = &[
@@ -142,9 +150,12 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.add_legend"],
-            ffi: &["Engine.page_legend_add"],
+            ffi: &["Engine.page_legend_add", "Engine.page_legend_add_native"],
             cli: &["art add legend"],
-            native: &[],
+            native: &[
+                "MapWindowController.addLegend",
+                "LayoutWorkspaceModel.addLegend",
+            ],
         },
     },
     Capability {
@@ -168,7 +179,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.legend_get"],
             ffi: &["Engine.page_legend_get"],
             cli: &["art get"],
-            native: &[],
+            native: &["LayoutLegendInspector"],
         },
     },
     Capability {
@@ -236,9 +247,71 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.set_legend"],
-            ffi: &["Engine.page_legend_set"],
+            ffi: &["Engine.page_legend_set", "Engine.page_legend_set_native"],
             cli: &["art set"],
-            native: &[],
+            native: &["LayoutLegendInspector"],
+        },
+    },
+    Capability {
+        id: "page.legend_override.list",
+        version: 1,
+        domain: Domain::Page,
+        kind: Kind::Inspect,
+        summary: "Inspect all configured legend samples, including hidden and overflow entries, and manual edits whose source rule disappeared. Each row reports its source label, effective label, sample kind and manual state. Returns the revision required to edit.",
+        arguments: &[ART],
+        result: ValueType::Json {
+            schema: "art.schema.json#/$defs/LegendOverridesRecord",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#886",
+        tests: OVERRIDE_TESTS,
+        bindings: Bindings {
+            session: &["Session.legend_overrides"],
+            ffi: &["Engine.page_legend_overrides"],
+            cli: &["capability invoke"],
+            native: &["LayoutLegendInspector"],
+        },
+    },
+    Capability {
+        id: "page.legend_override.apply",
+        version: 1,
+        domain: Domain::Page,
+        kind: Kind::Action,
+        summary: "Edit one legend entry's label or visibility, reorder all configured entries, or explicitly reconcile one orphan by assigning it to an unedited entry or discarding it. One reversible change. A stale revision, locked legend or ambiguous target is refused.",
+        arguments: &[
+            ART,
+            arg(
+                "expected_revision",
+                ValueType::Integer,
+                Unit::None,
+                "Map revision from page.legend_override.list.",
+            ),
+            arg(
+                "action",
+                ValueType::Json {
+                    schema: "art.schema.json#/$defs/LegendOverrideAction",
+                },
+                Unit::None,
+                "A set, reorder or reconcile operation. In set, null restores the source label. In reconcile, entry_id null discards only the named orphan.",
+            ),
+        ],
+        result: ValueType::Boolean,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Unlocked],
+        cancellable: false,
+        undoable: true,
+        owner: "#886",
+        tests: OVERRIDE_TESTS,
+        bindings: Bindings {
+            session: &["Session.edit_legend_override"],
+            ffi: &["Engine.page_legend_edit_override"],
+            cli: &["capability invoke"],
+            native: &["LayoutLegendInspector"],
         },
     },
 ];

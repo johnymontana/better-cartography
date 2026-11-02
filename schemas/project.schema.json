@@ -5716,6 +5716,12 @@
             "frame": {
               "$ref": "#/$defs/ArtId"
             },
+            "overrides": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/LegendEntryOverride"
+              }
+            },
             "entries_policy": {
               "$ref": "#/$defs/LegendPolicy",
               "default": "all_rules"
@@ -6583,6 +6589,62 @@
       "enum": [
         "arrow",
         "split"
+      ]
+    },
+    "LegendEntryOverride": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/LegendEntryId"
+        },
+        "detached": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entry"
+      ]
+    },
+    "LegendEntryId": {
+      "description": "One legend entry's stable identity: the layer, the rule's index in the\nlayer's style and the rule's name (a raster ramp's is index 0 and the\nlayer's name). What manual overrides (#886) key on.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "rule_index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "rule_name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "rule_index",
+        "rule_name"
       ]
     },
     "LegendPolicy": {

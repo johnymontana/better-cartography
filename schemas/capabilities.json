@@ -16522,12 +16522,16 @@
           "Session.add_legend"
         ],
         "ffi": [
-          "Engine.page_legend_add"
+          "Engine.page_legend_add",
+          "Engine.page_legend_add_native"
         ],
         "cli": [
           "art add legend"
         ],
-        "native": []
+        "native": [
+          "MapWindowController.addLegend",
+          "LayoutWorkspaceModel.addLegend"
+        ]
       }
     },
     {
@@ -16579,7 +16583,9 @@
         "cli": [
           "art get"
         ],
-        "native": []
+        "native": [
+          "LayoutLegendInspector"
+        ]
       }
     },
     {
@@ -16694,12 +16700,128 @@
           "Session.set_legend"
         ],
         "ffi": [
-          "Engine.page_legend_set"
+          "Engine.page_legend_set",
+          "Engine.page_legend_set_native"
         ],
         "cli": [
           "art set"
         ],
-        "native": []
+        "native": [
+          "LayoutLegendInspector"
+        ]
+      }
+    },
+    {
+      "id": "page.legend_override.apply",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Edit one legend entry's label or visibility, reorder all configured entries, or explicitly reconcile one orphan by assigning it to an unedited entry or discarding it. One reversible change. A stale revision, locked legend or ambiguous target is refused.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The legend's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Map revision from page.legend_override.list."
+        },
+        {
+          "name": "action",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/LegendOverrideAction",
+          "unit": "none",
+          "required": true,
+          "doc": "A set, reorder or reconcile operation. In set, null restores the source label. In reconcile, entry_id null discards only the named orphan."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#886",
+      "tests": [
+        "manual_legend_entries_follow_their_rule_or_require_reconciliation",
+        "a_legend_is_added_read_and_follows_a_new_rule_from_the_cli",
+        "every_page_and_art_row_is_reachable_from_the_selection"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_legend_override"
+        ],
+        "ffi": [
+          "Engine.page_legend_edit_override"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LayoutLegendInspector"
+        ]
+      }
+    },
+    {
+      "id": "page.legend_override.list",
+      "version": 1,
+      "domain": "page",
+      "kind": "inspect",
+      "summary": "Inspect all configured legend samples, including hidden and overflow entries, and manual edits whose source rule disappeared. Each row reports its source label, effective label, sample kind and manual state. Returns the revision required to edit.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The legend's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/LegendOverridesRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#886",
+      "tests": [
+        "manual_legend_entries_follow_their_rule_or_require_reconciliation",
+        "a_legend_is_added_read_and_follows_a_new_rule_from_the_cli",
+        "every_page_and_art_row_is_reachable_from_the_selection"
+      ],
+      "bindings": {
+        "session": [
+          "Session.legend_overrides"
+        ],
+        "ffi": [
+          "Engine.page_legend_overrides"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LayoutLegendInspector"
+        ]
       }
     },
     {
