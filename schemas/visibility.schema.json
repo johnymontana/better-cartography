@@ -1,0 +1,567 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VisibilitySchemas",
+  "type": "object",
+  "properties": {
+    "inspection": {
+      "$ref": "#/$defs/VisibilityInspection"
+    },
+    "assumptions": {
+      "$ref": "#/$defs/VisibilityAssumptions"
+    }
+  },
+  "required": [
+    "inspection",
+    "assumptions"
+  ],
+  "$defs": {
+    "VisibilityInspection": {
+      "description": "Settings and revision from the same read of the document.",
+      "type": "object",
+      "properties": {
+        "document_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "saved": {
+          "type": "boolean"
+        },
+        "settings": {
+          "$ref": "#/$defs/VisibilitySettings"
+        },
+        "region_estimates": {
+          "description": "One entry in settings.regions order. Null means the grid has not been\ndeclared. A calculated planning estimate is not a measured workload.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VisibilityEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "calculation_available": {
+          "description": "Future viewshed operations must qualify their input and output before\nreporting availability. Inspecting or editing assumptions runs no job.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "document_revision",
+        "saved",
+        "settings",
+        "region_estimates",
+        "calculation_available"
+      ]
+    },
+    "VisibilitySettings": {
+      "description": "The analysis and its scenario IDs are stable within a document and its copies.\nPhysical properties ending in `_m` refer to the metric analysis grid only.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "analysis_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "processing_crs": {
+          "description": "A processing candidate. Its area of use, distortion and terrain units\nstill need checking against the actual observations and buffered extent.",
+          "$ref": "#/$defs/Crs"
+        },
+        "axis_order": {
+          "$ref": "#/$defs/GridAxisOrder"
+        },
+        "horizontal_unit": {
+          "$ref": "#/$defs/VerticalUnit"
+        },
+        "vertical_unit": {
+          "$ref": "#/$defs/VerticalUnit"
+        },
+        "vertical_reference": {
+          "$ref": "#/$defs/VerticalReference"
+        },
+        "observer_height_m": {
+          "description": "Fallback total eye height above local ground. None requires evidence.\nTower, platform and eye heights must never be added a second time.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "target_height_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_distance_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "curvature_coefficient": {
+          "description": "GDAL curvature coefficient. 0 disables curvature; 1 uses Earth's\ncurvature without refraction. Store the coefficient itself, not k.",
+          "type": "number",
+          "format": "double"
+        },
+        "validity_policy": {
+          "$ref": "#/$defs/VisibilityValidity"
+        },
+        "method": {
+          "$ref": "#/$defs/VisibilityMethod"
+        },
+        "executed_library_version": {
+          "description": "Remains absent until software has actually performed the computation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VisibilityRegion"
+          }
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VisibilityScenario"
+          }
+        },
+        "sensitivity_distances_m": {
+          "description": "Named distance alternatives, independent of the currently edited run.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "poster_mm": {
+          "description": "Physical page width and height, in millimetres.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "limits": {
+          "$ref": "#/$defs/VisibilityPlanningLimits"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "analysis_id",
+        "revision",
+        "processing_crs",
+        "axis_order",
+        "horizontal_unit",
+        "vertical_unit",
+        "vertical_reference",
+        "target_height_m",
+        "max_distance_m",
+        "curvature_coefficient",
+        "validity_policy",
+        "method",
+        "regions",
+        "scenarios",
+        "sensitivity_distances_m",
+        "poster_mm",
+        "limits"
+      ]
+    },
+    "Crs": {
+      "description": "Coordinate reference system: an EPSG code, or a PROJ string / WKT definition.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "epsg"
+            }
+          },
+          "required": [
+            "kind",
+            "code"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "definition": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "proj"
+            }
+          },
+          "required": [
+            "kind",
+            "definition"
+          ]
+        }
+      ]
+    },
+    "GridAxisOrder": {
+      "type": "string",
+      "enum": [
+        "easting_northing"
+      ]
+    },
+    "VerticalUnit": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "international_feet",
+        "us_survey_feet",
+        "unknown"
+      ]
+    },
+    "VerticalReference": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "const": "named"
+            }
+          },
+          "required": [
+            "status",
+            "name"
+          ]
+        }
+      ]
+    },
+    "VisibilityValidity": {
+      "oneOf": [
+        {
+          "description": "Keep outside range separate. A missing elevation along a ray or a\nmissing required observer cannot establish invisibility or an exact count.",
+          "type": "string",
+          "const": "preserve_unknown_and_outside_range"
+        }
+      ]
+    },
+    "VisibilityMethod": {
+      "type": "string",
+      "enum": [
+        "gdal_viewshed_generate"
+      ]
+    },
+    "VisibilityRegion": {
+      "description": "Planned resolution. Source acquisition and DEM preparation determine\naligned origins, dimensions, vertical datum and hashes in later stages.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "resolution_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "grid": {
+          "description": "Absent until an origin, extent and alignment have been prepared.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcessingGrid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "elevation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VisibilitySnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "resolution_m"
+      ]
+    },
+    "ProcessingGrid": {
+      "description": "Grid north is -row; X is +column. Origin is the upper-left pixel CORNER.\nCentres are origin + [(column + .5)*resolution, -(row + .5)*resolution].",
+      "type": "object",
+      "properties": {
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "resolution_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "crs",
+        "origin",
+        "resolution_m",
+        "width",
+        "height"
+      ]
+    },
+    "VisibilitySnapshot": {
+      "description": "Content-addressed input, independent of its mutable layer display name or\npath. For cohort inputs the hash covers the explicit membership and evidence.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "sha256"
+      ]
+    },
+    "VisibilityScenario": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Local stable ID. It is not a display name, position or source row number.",
+          "type": "string"
+        },
+        "claim": {
+          "description": "Intended evidence question, never a claim that the inventory is complete.\nA site can have successive structures, each with multiple observation\nepisodes. Standing alone establishes neither a date nor operation.",
+          "$ref": "#/$defs/ScenarioClaim"
+        },
+        "membership": {
+          "description": "None means membership and completeness are unknown, not an empty cohort.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VisibilitySnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "claim"
+      ]
+    },
+    "ScenarioClaim": {
+      "type": "string",
+      "enum": [
+        "historical_operating",
+        "current_operating"
+      ]
+    },
+    "VisibilityPlanningLimits": {
+      "type": "object",
+      "properties": {
+        "max_working_bytes": {
+          "description": "Admission ceilings; neither is a whole-process measurement or guarantee.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "max_staging_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "preview_resolution_factor": {
+          "description": "Multiply grid spacing by this factor for an explicitly labelled\npreview. Preview cells cannot supply Final statistics or exports.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "max_working_bytes",
+        "max_staging_bytes",
+        "preview_resolution_factor"
+      ]
+    },
+    "VisibilityEstimate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "final_grid": {
+              "$ref": "#/$defs/VisibilityGridEstimate"
+            },
+            "preview_grid": {
+              "$ref": "#/$defs/VisibilityGridEstimate"
+            },
+            "status": {
+              "type": "string",
+              "const": "estimated"
+            }
+          },
+          "required": [
+            "status",
+            "final_grid",
+            "preview_grid"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unrepresentable"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "VisibilityGridEstimate": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "observer_window": {
+          "description": "Largest complete square sightline window, clipped to this grid.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "working_payload_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "staging_payload_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "exceeds_working_limit": {
+          "description": "A known payload alone can rule out a budget. Being below it does\nnot prove that GDAL and other unestimated costs will fit.",
+          "type": "boolean"
+        },
+        "exceeds_staging_limit": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "observer_window",
+        "working_payload_bytes",
+        "staging_payload_bytes",
+        "exceeds_working_limit",
+        "exceeds_staging_limit"
+      ]
+    },
+    "VisibilityAssumptions": {
+      "description": "The four sightline assumptions accepted together. Null observer height means\na source-backed eye height is required. Omission must not erase a fallback.",
+      "type": "object",
+      "properties": {
+        "observer_height_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "target_height_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_distance_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "curvature_coefficient": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "observer_height_m",
+        "target_height_m",
+        "max_distance_m",
+        "curvature_coefficient"
+      ]
+    }
+  }
+}

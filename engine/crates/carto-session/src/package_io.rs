@@ -422,7 +422,7 @@ impl PackageContents {
             .and_then(|b| serde_json::from_slice::<Manifest>(&b).ok())
             .unwrap_or_default();
         let current = Manifest::new();
-        manifest.schema_version = current.schema_version;
+        manifest.schema_version = self.project.schema_version;
         manifest.engine_version = current.engine_version;
         manifest.modified = current.modified;
         write_new(
@@ -727,7 +727,7 @@ impl PreparedPackageRead {
 }
 
 /// The schema a project JSON source was written in, when older than the
-/// current one: [`Project::from_json`] migrated it and assigned the document
+/// oldest schema we still write: [`Project::from_json`] migrated it and assigned the document
 /// id and revision, which are not on disk (#521). Call it on text
 /// `Project::from_json` accepted; that stays the single migration gate.
 pub(crate) fn source_schema_version(json: &str) -> Result<Option<u32>, SessionError> {
@@ -737,7 +737,7 @@ pub(crate) fn source_schema_version(json: &str) -> Result<Option<u32>, SessionEr
     }
     let SourceVersion { schema_version } =
         serde_json::from_str(json).map_err(|e| fail(e.to_string()))?;
-    Ok((schema_version < carto_core::SCHEMA_VERSION).then_some(schema_version))
+    Ok((schema_version < carto_core::BASE_SCHEMA_VERSION).then_some(schema_version))
 }
 fn contains_vectors(layers: &[Layer]) -> bool {
     layers.iter().any(|l| match &l.kind {

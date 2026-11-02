@@ -3662,6 +3662,7 @@ mod art_mask;
 mod art_svg;
 // A map frame's grids, as JSON text (#872).
 mod art_frame_grid;
+mod visibility;
 // Paragraph and character styles, as JSON text (#867).
 mod art_text_style;
 

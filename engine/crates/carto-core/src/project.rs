@@ -15,12 +15,15 @@ use crate::feature_override::FeatureOverrides;
 use crate::geo::{Bbox, Crs};
 use crate::style::{RasterStyle, VectorStyle};
 use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument, TerrainPreset};
+use crate::visibility::VisibilitySettings;
 
-/// Bumped whenever `project.json` changes shape; `package::load` refuses
-/// newer versions and migrates older ones. Schema 6 (#837) adds `pages`;
-/// later M5 slices add defaulted fields and artwork kinds to it without
-/// another bump.
-pub const SCHEMA_VERSION: u32 = 6;
+/// The oldest schema we still write. A settings-free map can still open
+/// in an app that supports pages (schema 6) but not visibility declarations.
+pub const BASE_SCHEMA_VERSION: u32 = 6;
+/// Highest supported project schema. Schema 7 makes visibility assumptions
+/// mandatory so a schema-6 reader refuses the document before it can resave
+/// it and silently discard them.
+pub const SCHEMA_VERSION: u32 = 7;
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
 /// deepest artwork groups (`art::MAX_GROUP_DEPTH`, three levels each) with
@@ -130,8 +133,12 @@ impl FromStr for DocumentId {
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
+#[schemars(extend("oneOf" = [
+    {"properties": {"schema_version": {"const": 6}}, "not": {"required": ["visibility"]}},
+    {"properties": {"schema_version": {"const": 7}, "visibility": {"type": "object"}}, "required": ["visibility"]}
+]))]
 pub struct Project {
-    #[schemars(range(min = 6, max = 6))]
+    #[schemars(range(min = 6, max = 7))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -167,6 +174,9 @@ pub struct Project {
     /// before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub text_styles: Vec<TextStyle>,
+    /// Declared terrain visibility assumptions. Older documents have no declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<VisibilitySettings>,
 }
 
 // A single version gate covers package loading, native document JSON, session
@@ -195,6 +205,8 @@ struct ProjectWire {
     color: DocumentColor,
     #[serde(default)]
     text_styles: Vec<TextStyle>,
+    #[serde(default)]
+    visibility: Option<VisibilitySettings>,
 }
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -294,6 +306,11 @@ impl<'de> Deserialize<'de> for Project {
                 "project schema before 6 cannot contain pages",
             ));
         }
+        if version < 7 && value.get("visibility").is_some() {
+            return Err(serde::de::Error::custom(
+                "project schema before 7 cannot contain visibility assumptions",
+            ));
+        }
         if version < 3 && value.get("terrain_presets").is_some() {
             return Err(serde::de::Error::custom(
                 "project schema before 3 cannot contain terrain_presets",
@@ -307,9 +324,8 @@ impl<'de> Deserialize<'de> for Project {
                 0,
             )
             .map_err(serde::de::Error::custom)?;
-            value["schema_version"] = SCHEMA_VERSION.into();
         }
-        value["schema_version"] = SCHEMA_VERSION.into();
+        value["schema_version"] = version.max(u64::from(BASE_SCHEMA_VERSION)).into();
         let wire: ProjectWire = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
         // Before schema 5 a project had no identity or revision: it gets a
         // fresh id and starts at revision 0, and is written back as the
@@ -338,6 +354,7 @@ impl<'de> Deserialize<'de> for Project {
             swatches: wire.swatches,
             color: wire.color,
             text_styles: wire.text_styles,
+            visibility: wire.visibility,
         };
         project
             .validate_terrain_storage()
@@ -368,6 +385,8 @@ impl Serialize for Project {
             color: &'a DocumentColor,
             #[serde(skip_serializing_if = "<[TextStyle]>::is_empty")]
             text_styles: &'a [TextStyle],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            visibility: Option<&'a VisibilitySettings>,
         }
         Wire {
             schema_version: self.schema_version,
@@ -383,6 +402,7 @@ impl Serialize for Project {
             swatches: &self.swatches,
             color: &self.color,
             text_styles: &self.text_styles,
+            visibility: self.visibility.as_ref(),
         }
         .serialize(serializer)
     }
@@ -391,9 +411,14 @@ impl Serialize for Project {
 impl Project {
     /// Validate before any project publication, replacement or package write.
     pub fn validate_terrain_storage(&self) -> Result<(), String> {
-        if self.schema_version != SCHEMA_VERSION {
+        let expected_version = if self.visibility.is_some() {
+            SCHEMA_VERSION
+        } else {
+            BASE_SCHEMA_VERSION
+        };
+        if self.schema_version != expected_version {
             return Err(format!(
-                "unsupported project schema version {}",
+                "project schema version {} does not match its visibility declaration (expected {expected_version})",
                 self.schema_version
             ));
         }
@@ -424,6 +449,9 @@ impl Project {
                     .join("; ")
             })?;
         }
+        if let Some(visibility) = &self.visibility {
+            visibility.validate().map_err(|e| e.to_string())?;
+        }
         validate_pages(&self.pages)?;
         validate_swatches(&self.swatches)?;
         validate_links(&self.pages, &self.swatches)?;
@@ -433,9 +461,20 @@ impl Project {
         Ok(())
     }
 
+    /// The stored version follows the minimum reader required by this edit.
+    /// Undoing the first declaration restores a schema-6-compatible file.
+    pub(crate) fn set_visibility(&mut self, visibility: Option<VisibilitySettings>) {
+        self.schema_version = if visibility.is_some() {
+            SCHEMA_VERSION
+        } else {
+            BASE_SCHEMA_VERSION
+        };
+        self.visibility = visibility;
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         Project {
-            schema_version: SCHEMA_VERSION,
+            schema_version: BASE_SCHEMA_VERSION,
             document_id: DocumentId::new(),
             parent_document_id: None,
             revision: 0,
@@ -448,6 +487,7 @@ impl Project {
             swatches: Vec::new(),
             color: DocumentColor::default(),
             text_styles: Vec::new(),
+            visibility: None,
         }
     }
 
@@ -1225,8 +1265,8 @@ mod tests {
         assert!(json.contains(r#""min_scale": 1000000.0"#));
         let back = Project::from_json(&json).unwrap();
         assert_eq!(back, p);
-        assert_eq!(back.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 6);
+        assert_eq!(back.schema_version, BASE_SCHEMA_VERSION);
+        assert_eq!(BASE_SCHEMA_VERSION, 6);
     }
 
     /// Label overrides round-trip with only the fields set; a project
@@ -1276,7 +1316,7 @@ mod tests {
         );
         let back = Project::from_json(&json).unwrap();
         assert_eq!(back, p);
-        assert_eq!(back.schema_version, SCHEMA_VERSION);
+        assert_eq!(back.schema_version, BASE_SCHEMA_VERSION);
         let ids: Vec<i64> = back.layers[0]
             .kind
             .label_overrides()
@@ -1399,7 +1439,7 @@ mod tests {
         let text = v4_json().to_string();
         let a = Project::from_json(&text).unwrap();
         let b = Project::from_json(&text).unwrap();
-        assert_eq!(a.schema_version, SCHEMA_VERSION);
+        assert_eq!(a.schema_version, BASE_SCHEMA_VERSION);
         assert_eq!((a.revision, a.parent_document_id), (0, None));
         assert_ne!(a.document_id, b.document_id, "assigned on load");
         assert!(a.pages.is_empty());
@@ -1458,7 +1498,7 @@ mod tests {
         let mut v5 = v5_json();
         v5["revision"] = 7.into();
         let p = Project::from_json(&v5.to_string()).unwrap();
-        assert_eq!(SCHEMA_VERSION, 6);
+        assert_eq!(BASE_SCHEMA_VERSION, 6);
         assert_eq!(p.schema_version, 6);
         assert_eq!((p.document_id, p.revision), (sample_id(&v5), 7));
         assert!(p.pages.is_empty());

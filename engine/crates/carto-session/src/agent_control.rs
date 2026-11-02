@@ -974,6 +974,8 @@ const SAFE_ACTIONS: &[&str] = &[
     "terrain.render.cancel",
     "terrain.render.retry",
     "terrain.operation.cancel",
+    // #990: a revision-checked, bounded settings command; no external effect.
+    "terrain.visibility.set",
     "terrain.editor.preview",
     "terrain.baseline.revert",
     "terrain.builtin_preset.apply",

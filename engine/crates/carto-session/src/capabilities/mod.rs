@@ -107,6 +107,7 @@ mod style;
 mod terrain;
 mod tile;
 mod view;
+mod visibility;
 
 /// The version of the `schemas/capabilities.json` document's shape (not of
 /// any row): bumped when a field of [`ManifestDocument`] or [`Capability`]
@@ -584,6 +585,7 @@ pub fn manifest() -> &'static [Capability] {
             terrain::ROWS,
             tile::ROWS,
             view::ROWS,
+            visibility::ROWS,
             catalog::ROWS,
             layer_source::ROWS,
             offline::ROWS,
@@ -1027,9 +1029,13 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 14] {
+pub fn files() -> [(&'static str, String); 15] {
     [
         ("capabilities.json", to_file_contents()),
+        (
+            "visibility.schema.json",
+            crate::visibility::schema_file_contents(),
+        ),
         (
             "label-visual.schema.json",
             crate::label_visual::schema_file_contents(),

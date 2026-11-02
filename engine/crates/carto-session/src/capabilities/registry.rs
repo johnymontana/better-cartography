@@ -399,6 +399,9 @@ fn schema_file(file: &str) -> Option<Value> {
         "catalog.schema.json" => {
             return serde_json::from_str(&carto_catalog::schema_file_contents()).ok();
         }
+        "visibility.schema.json" => {
+            return serde_json::from_str(&crate::visibility::schema_file_contents()).ok();
+        }
         "art.schema.json" => {
             return serde_json::from_str(&crate::art::schema_file_contents()).ok();
         }
