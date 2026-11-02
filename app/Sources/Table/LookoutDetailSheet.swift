@@ -20,12 +20,26 @@ struct LookoutDetailSheet: View {
     @State private var edit: GeographicEditorModel
     @State private var showSeasonSources = false
     @State private var read = MetadataRequest()
-    @State private var feature = "", queue = "all", message = "", sourceText = ""
-    @State private var ids: [String] = [], next: String?, flags: [String] = []
-    @State private var saved: SavedLookoutBinding?, point: GeographicRecord?, revision: UInt64?
-    @State private var draft = LookoutEvidenceDraft(site_id: ""), baseline = LookoutEvidenceDraft(site_id: "")
-    @State private var correctLocation = false, x = "", y = "", correctionNote = "", correctionCitation = ""
-    @State private var reconcile = false, decision = "", decisionCitation = ""
+    @State private var feature = ""
+    @State private var queue = "all"
+    @State private var message = ""
+    @State private var sourceText = ""
+    @State private var ids: [String] = []
+    @State private var next: String?
+    @State private var flags: [String] = []
+    @State private var saved: SavedLookoutBinding?
+    @State private var point: GeographicRecord?
+    @State private var revision: UInt64?
+    @State private var draft = LookoutEvidenceDraft(site_id: "")
+    @State private var baseline = LookoutEvidenceDraft(site_id: "")
+    @State private var correctLocation = false
+    @State private var x = ""
+    @State private var y = ""
+    @State private var correctionNote = ""
+    @State private var correctionCitation = ""
+    @State private var reconcile = false
+    @State private var decision = ""
+    @State private var decisionCitation = ""
     @State private var invalidDates = Set<String>()
 
     init(document: MapDocument, selection: RepresentationSelection) {
@@ -75,7 +89,7 @@ struct LookoutDetailSheet: View {
         inspect(query) { ids = $0.page.ids ?? []; next = $0.page.next }
     }
     private func prepare() {
-        guard let revision, !locked, !feature.isEmpty, invalidDates.isEmpty else { return }
+        guard let revision, !locked, !read.isLoading, !feature.isEmpty, invalidDates.isEmpty else { return }
         do {
             let record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(draft))
             var update: [String: Any] = ["feature_id":feature, "record":record]
@@ -123,7 +137,7 @@ struct LookoutDetailSheet: View {
                         Button("List records") { list() }
                         ForEach(ids, id: \.self) { id in Button(id) { detail(id) }.buttonStyle(.borderless) }
                         if let next { Button("Next 50") { list(after: next) } }
-                    }.disabled(dirty)
+                    }.disabled(dirty || read.isLoading)
                     if let point {
                         Text(point.geometry_wkt ?? "No geographic point").textSelection(.enabled)
                         Text("Source IDs · " + point.source_keys.joined(separator: ", ")).textSelection(.enabled)
@@ -144,7 +158,7 @@ struct LookoutDetailSheet: View {
                                     citation("Reconciliation citation", $decisionCitation)
                                 }
                             }
-                        }.disabled(locked)
+                        }.disabled(locked || read.isLoading)
                     }
                     if let saved {
                         DisclosureGroup("Evidence history") {
@@ -170,7 +184,7 @@ struct LookoutDetailSheet: View {
                 Text("Reviewed changes for " + draft.site_id + " · " + preview.affected.joined(separator: ", ")).lineLimit(3)
                 Button("Apply Reviewed Evidence") {
                     if edit.accept(undoName: "Edit lookout evidence") { detail(feature) }
-                }.disabled(locked)
+                }.disabled(locked || read.isLoading)
             }
             HStack {
                 Button("Close") { dismiss() }.disabled(dirty)
@@ -179,7 +193,7 @@ struct LookoutDetailSheet: View {
                 if read.isLoading || edit.io.isLoading {
                     Button("Stop") { read.cancel(); edit.invalidate() }
                 } else {
-                    Button("Review Changes") { prepare() }.disabled(!dirty || locked || point == nil || !invalidDates.isEmpty)
+                    Button("Review Changes") { prepare() }.disabled(!dirty || locked || read.isLoading || point == nil || !invalidDates.isEmpty)
                 }
             }
         }

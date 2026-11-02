@@ -138,56 +138,30 @@ impl EvidenceHits {
     }
 }
 
-fn documented_interval(e: &OperatingEpisode) -> Option<(Day, Day)> {
-    if !e.continuous {
-        return None;
-    }
-    let (first, last) = (e.first_operated?, e.last_operated?);
-    if first.qualifier != DateQualifier::Reported || last.qualifier != DateQualifier::Reported {
-        return None;
-    }
-    // Only the inner interval is guaranteed for every possible pair of boundary dates.
-    Some((
-        first.calendar_bounds().ok()?.1,
-        last.calendar_bounds().ok()?.0,
-    ))
-}
-
-fn reported_observations(e: &OperatingEpisode) -> impl Iterator<Item = (Day, Day)> {
-    // Endpoints themselves attest to operation; an intervening year is a separate question.
-    [
-        e.observed_on,
-        e.first_operated
-            .filter(|_| e.status == OperationalStatus::Staffed),
-        e.last_operated
-            .filter(|_| e.status == OperationalStatus::Staffed),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|d| d.qualifier == DateQualifier::Reported)
-    .filter_map(|d| d.calendar_bounds().ok())
-}
-
 type Window = (Day, Day);
 
 /// A day or range containing an attested observation. Do not treat imprecise
 /// observation dates as a continuous shift.
 fn staffing_witnesses(e: &OperatingEpisode, window: Window) -> impl Iterator<Item = Window> {
     let (start, end) = window;
-    let interval = documented_interval(e).and_then(|(a, b)| {
+    let interval = e.documented_interval().and_then(|(a, b)| {
         let overlap = (a.max(start), b.min(end));
         (overlap.0 <= overlap.1).then_some(overlap)
     });
-    interval
-        .into_iter()
-        .chain(reported_observations(e).filter(move |&(a, b)| a >= start && b <= end))
+    interval.into_iter().chain(
+        e.reported_observations()
+            .filter(move |&(a, b)| a >= start && b <= end),
+    )
 }
 
 /// A single non-staffing observation can rule out a single reported day.
 /// Ruling out a span of days requires an explicitly continuous record.
 fn rules_out(e: &OperatingEpisode, (start, end): Window) -> bool {
-    documented_interval(e).is_some_and(|(a, b)| a <= start && b >= end)
-        || (start == end && reported_observations(e).any(|(a, b)| a == start && b == end))
+    e.documented_interval()
+        .is_some_and(|(a, b)| a <= start && b >= end)
+        || (start == end
+            && e.reported_observations()
+                .any(|(a, b)| a == start && b == end))
 }
 
 impl CohortDefinition {
