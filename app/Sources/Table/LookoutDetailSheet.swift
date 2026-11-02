@@ -88,7 +88,7 @@ struct LookoutDetailSheet: View {
         inspect(query) { ids = $0.page.ids ?? []; next = $0.page.next }
     }
     private func prepare() {
-        guard let revision, !locked, !feature.isEmpty, invalidDates.isEmpty else { return }
+        guard let revision, !locked, !read.isLoading, !feature.isEmpty, invalidDates.isEmpty else { return }
         do {
             let record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(draft))
             var update: [String: Any] = ["feature_id":feature, "record":record]
@@ -136,7 +136,7 @@ struct LookoutDetailSheet: View {
                         Button("List records") { list() }
                         ForEach(ids, id: \.self) { id in Button(id) { detail(id) }.buttonStyle(.borderless) }
                         if let next { Button("Next 50") { list(after: next) } }
-                    }.disabled(dirty)
+                    }.disabled(dirty || read.isLoading)
                     if let point {
                         Text(point.geometry_wkt ?? "No geographic point").textSelection(.enabled)
                         Text("Source IDs · " + point.source_keys.joined(separator: ", ")).textSelection(.enabled)
@@ -156,7 +156,7 @@ struct LookoutDetailSheet: View {
                                     citation("Reconciliation citation", $decisionCitation)
                                 }
                             }
-                        }.disabled(locked)
+                        }.disabled(locked || read.isLoading)
                     }
                     if let saved {
                         DisclosureGroup("Evidence history") {
@@ -182,7 +182,7 @@ struct LookoutDetailSheet: View {
                 Text("Reviewed changes for " + draft.site_id + " · " + preview.affected.joined(separator: ", ")).lineLimit(3)
                 Button("Apply Reviewed Evidence") {
                     if edit.accept(undoName: "Edit lookout evidence") { detail(feature) }
-                }.disabled(locked)
+                }.disabled(locked || read.isLoading)
             }
             HStack {
                 Button("Close") { dismiss() }.disabled(dirty)
@@ -191,7 +191,7 @@ struct LookoutDetailSheet: View {
                 if read.isLoading || edit.io.isLoading {
                     Button("Stop") { read.cancel(); edit.invalidate() }
                 } else {
-                    Button("Review Changes") { prepare() }.disabled(!dirty || locked || point == nil || !invalidDates.isEmpty)
+                    Button("Review Changes") { prepare() }.disabled(!dirty || locked || read.isLoading || point == nil || !invalidDates.isEmpty)
                 }
             }
         }
