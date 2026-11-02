@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(c.area.frozen_at_revision, revision);
         assert_eq!(c.area.crs, "EPSG:4326");
         assert_eq!(c.area.axis_order, "lon_lat");
-        assert_eq!(c.cached_on, "2026-11-01");
+        assert_eq!(c.cached_on, "2026-10-21");
         let [glo, aws] = &c.entries[..] else {
             panic!("two entries: {c:?}")
         };
