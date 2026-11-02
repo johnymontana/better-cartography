@@ -90,14 +90,15 @@ struct LayoutNodeToolTests {
         let revision = engine.revision()
         let spec = ##"{"kind":"stroke","paint":"#263641","width_profile":[[0,0],[0.5,6],[1,0]],"markers":{"end":{"shape":"triangle","size_pt":8}}}"##
         func apply() throws {
-            f.manager.beginUndoGrouping()
-            defer { f.manager.endUndoGrouping() }
             try f.model.applyStrokeDetails(to: f.pathID, slotID: nil, json: spec, owner: owner, revision: revision)
         }
-        try apply()
+        try step(f) { try apply() }
         let changed = try engine.artAppearanceGet(artId: f.pathID)
         #expect(changed.contains("triangle") && changed.contains("width_profile"))
+        #expect(f.manager.undoActionName == "Edit Stroke Details")
+        // Opening an empty group for the refused edit would create an undo action in AppKit.
         #expect(throws: (any Error).self) { try apply() }
+        #expect(f.manager.undoActionName == "Edit Stroke Details")
         #expect(engine.revision() == revision + 1)
         f.manager.undo()
         #expect(try engine.artAppearanceGet(artId: f.pathID) == before)
