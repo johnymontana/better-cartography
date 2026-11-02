@@ -128,6 +128,57 @@ impl From<carto_session::JoinSummary> for JoinSummary {
     }
 }
 
+#[derive(uniffi::Object)]
+pub struct ReviewedAttributeJoin {
+    prepared: std::sync::Mutex<Option<carto_session::joins::ReviewedTableJoin>>,
+    report: String,
+}
+#[uniffi::export]
+impl ReviewedAttributeJoin {
+    pub fn report_json(&self) -> String {
+        self.report.clone()
+    }
+}
+#[uniffi::export]
+impl Engine {
+    pub fn review_attribute_join(
+        &self,
+        request_json: String,
+        control: std::sync::Arc<crate::TerrainOperationControl>,
+    ) -> Result<std::sync::Arc<ReviewedAttributeJoin>, EngineError> {
+        let request = serde_json::from_str(&request_json)
+            .map_err(|e| EngineError::Failed(format!("Invalid join request: {e}")))?;
+        let capture =
+            self.with(|s| s.capture_table_join_review(request, control.control.clone()))?;
+        let prepared = capture.run()?;
+        let report = serde_json::to_string(&prepared.review)
+            .map_err(|e| EngineError::Failed(e.to_string()))?;
+        Ok(std::sync::Arc::new(ReviewedAttributeJoin {
+            prepared: std::sync::Mutex::new(Some(prepared)),
+            report,
+        }))
+    }
+    pub fn join_reviewed_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        reviewed: std::sync::Arc<ReviewedAttributeJoin>,
+        digest: String,
+    ) -> Result<JoinSummary, EngineError> {
+        self.with_native_edit(&admission, |s| {
+            let prepared = reviewed
+                .prepared
+                .lock()
+                .map_err(|_| carto_session::SessionError::Other("Join handle unavailable".into()))?
+                .take()
+                .ok_or_else(|| {
+                    carto_session::SessionError::Other("This join was already consumed".into())
+                })?;
+            s.commit_reviewed_table_join(prepared, &digest)
+        })
+        .map(Into::into)
+    }
+}
+
 // The attribute table's part of the engine (#202).
 #[uniffi::export]
 impl Engine {

@@ -46,6 +46,7 @@ pub fn intake_matrix() -> IntakeMatrix {
         "source.shp",
         "source.csv",
         "source.tsv",
+        "source.xlsx",
         "source.parquet",
         "source.tif",
         "source.png",
@@ -60,12 +61,13 @@ pub fn intake_matrix() -> IntakeMatrix {
             IntakeAdapter {
                 format,
                 driver: driver.to_owned(),
-                available: DriverManager::get_driver_by_name(driver).is_ok(),
+                available: format == IntakeFormat::Xlsx
+                    || DriverManager::get_driver_by_name(driver).is_ok(),
             }
         })
         .collect();
     IntakeMatrix {
-        version: 1,
+        version: 2,
         gdal_version: gdal::version::version_info("RELEASE_NAME"),
         limits: IntakeLimits::default(),
         adapters,
@@ -197,6 +199,25 @@ impl FrozenIntake {
                 preview.tables.clear();
                 preview.raster = None;
                 preview.diagnostics.push(error.to_string());
+                if matches!(format, IntakeFormat::Csv | IntakeFormat::Tsv) {
+                    // A delimiter or source encoding can make the default GDAL reader fail.
+                    // Keep a sheet entry so the caller can choose the explicit reader.
+                    preview.tables.push(TablePreview {
+                        name: path
+                            .file_stem()
+                            .and_then(|p| p.to_str())
+                            .unwrap_or(member)
+                            .to_owned(),
+                        feature_count: None,
+                        fields: vec![],
+                        geometries: vec![],
+                        encoding: None,
+                        warnings: vec![
+                            "Choose a delimiter, encoding and header before importing this table."
+                                .into(),
+                        ],
+                    });
+                }
             }
             datasets.push(preview);
         }
@@ -215,6 +236,26 @@ impl FrozenIntake {
         preview: &mut DatasetPreview,
         keep_going: &mut dyn FnMut() -> bool,
     ) -> Result<(), DataError> {
+        if preview.format == IntakeFormat::Xlsx {
+            let workbook = super::workbook::Workbook::open(path, keep_going)?;
+            preview.tables = workbook
+                .sheet_names()
+                .map(|name| TablePreview {
+                    name: name.to_owned(),
+                    feature_count: None,
+                    fields: vec![],
+                    geometries: vec![],
+                    encoding: Some("SpreadsheetML UTF-8".into()),
+                    warnings: vec![
+                        "Choose a range and header, then preview stored cell values.".into(),
+                    ],
+                })
+                .collect();
+            if preview.tables.is_empty() {
+                return Err(problem("Workbook has no worksheets"));
+            }
+            return Ok(());
+        }
         let dataset = open_dataset(path, preview.format, keep_going)?;
         let unknown = if preview.format == IntakeFormat::GeoPackage {
             super::gpkg::unknown_srs_tables(&dataset)?

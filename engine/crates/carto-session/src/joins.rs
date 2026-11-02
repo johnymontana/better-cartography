@@ -1,11 +1,13 @@
 //! Undoable imports of file attributes into an existing vector layer.
+mod review;
+pub use review::*;
 use std::{collections::HashSet, path::Path};
 
 use crate::{
-    ColumnInfo, Database, JoinColumns, Session, SessionError, check_column_name,
+    ColumnInfo, DataLink, Database, JoinColumns, Session, SessionError, check_column_name,
     sanitize_table_name,
 };
-use carto_core::command::Command;
+use carto_core::{LayerId, command::Command};
 use carto_data::JoinSummary;
 use carto_data::join::JOIN_SNAPSHOT_PREFIX;
 
@@ -162,13 +164,40 @@ impl Session {
         other_table: String,
     ) -> Result<JoinColumns, SessionError> {
         self.require_mutable_vector_data(id)?;
-        let (table, _, _) = self.layer_table(id)?;
-        let table = table.to_owned();
         self.check_unlocked(Self::parse_id(id)?)?;
-        let link = self.data_link()?;
+        let columns_from_file = self.table_columns(path)?;
+        let layer = Self::parse_id(id)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        let table = self.layer_table(id)?.0.to_string();
+        Self::join_command_from_schema(
+            db,
+            self.data_link()?,
+            layer,
+            table,
+            path,
+            key,
+            other_key,
+            columns,
+            prefix,
+            other_table,
+            columns_from_file,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn join_command_from_schema(
+        db: &Database,
+        link: DataLink,
+        layer: LayerId,
+        table: String,
+        path: &Path,
+        key: &str,
+        other_key: &str,
+        columns: Option<&[String]>,
+        prefix: Option<&str>,
+        other_table: String,
+        source_columns: Vec<ColumnInfo>,
+    ) -> Result<JoinColumns, SessionError> {
         let layer_columns = db.describe(&table)?;
-        let source_columns = db.table_columns(path)?;
         let find = |columns: &[ColumnInfo], name: &str| -> Result<ColumnInfo, SessionError> {
             columns
                 .iter()
@@ -226,7 +255,7 @@ impl Session {
         }
         Ok(JoinColumns {
             link,
-            layer: Self::parse_id(id)?,
+            layer,
             table,
             key: key.name,
             other_table,

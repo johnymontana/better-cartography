@@ -41,7 +41,7 @@ struct LocalIntakeSheet: View {
                             }
                         }
                         TextField("Import name", text: $model.name)
-                        ForEach($model.drafts) { $draft in IntakeOutputForm(draft: $draft) }
+                        ForEach($model.drafts) { $draft in IntakeOutputForm(draft: $draft, previewRange: { model.previewRange(draft.id) }) }
                     }
                     ForEach(model.reviewText, id: \.self) { Text($0).fontWeight(.medium) }
                 }
@@ -72,6 +72,7 @@ struct LocalIntakeSheet: View {
 
 private struct IntakeOutputForm: View {
     @Binding var draft: IntakeOutputDraft
+    let previewRange: () -> Void
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
@@ -97,6 +98,9 @@ private struct IntakeOutputForm: View {
                 }
                 if draft.selected {
                     TextField("Output name", text: $draft.name)
+                    if draft.isDelimited || draft.rangeSettings.worksheet {
+                        TableRangeControls(draft: $draft, preview: previewRange)
+                    }
                     if let table = draft.table {
                         Picker("Geometry", selection: $draft.mapping) {
                             ForEach(IntakeOutputDraft.Mapping.allCases, id: \.self) { Text($0.rawValue).tag($0) }

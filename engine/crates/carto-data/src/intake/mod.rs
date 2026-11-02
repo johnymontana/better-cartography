@@ -4,12 +4,16 @@ mod geojson;
 mod gpkg;
 mod inspect;
 mod raster;
+pub mod workbook;
 pub use raster::*;
 mod offline;
 mod pam;
 mod parquet;
+mod refresh;
 mod save_table;
+pub use refresh::IntakeKeyChanges;
 mod table;
+pub mod tabular;
 pub use inspect::*;
 pub use table::*;
 mod source;
@@ -28,6 +32,7 @@ pub enum IntakeFormat {
     Shapefile,
     Csv,
     Tsv,
+    Xlsx,
     GeoParquet,
     GeoTiff,
     WorldImage,
@@ -44,6 +49,7 @@ impl IntakeFormat {
             "shp" => Some(Self::Shapefile),
             "csv" => Some(Self::Csv),
             "tsv" => Some(Self::Tsv),
+            "xlsx" => Some(Self::Xlsx),
             "parquet" | "geoparquet" => Some(Self::GeoParquet),
             "tif" | "tiff" => Some(Self::GeoTiff),
             "png" | "jpg" | "jpeg" => Some(Self::WorldImage),
@@ -54,6 +60,7 @@ impl IntakeFormat {
     fn driver(self, path: &Path) -> &'static str {
         match self {
             Self::GeoPackage => "GPKG",
+            Self::Xlsx => "SpreadsheetML",
             Self::GeoJson => "GeoJSON",
             Self::Shapefile => "ESRI Shapefile",
             Self::Csv | Self::Tsv => "CSV",

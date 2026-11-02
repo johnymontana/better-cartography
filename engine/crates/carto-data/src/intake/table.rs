@@ -22,6 +22,8 @@ use tempfile::TempDir;
 pub struct TableSelection {
     pub member: String,
     pub layer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_policy: Option<carto_core::intake::TableReadPolicy>,
     /// Omitted keeps every supported attribute, in source order. An empty list imports only geometry.
     #[serde(default)]
     pub fields: Option<Vec<SelectedField>>,
@@ -242,7 +244,16 @@ impl FrozenIntake {
         if format.is_raster() {
             return Err(problem("Use the raster intake parameters for an image"));
         }
-        let source = open_dataset(&path, format, &mut || progress(0))?;
+        let source = match &selection.read_policy {
+            Some(policy) => {
+                super::tabular::read(&path, format, &selection.layer, policy, &mut || progress(0))?
+                    .into_dataset(selection, &mut || progress(0))?
+            }
+            None if format == IntakeFormat::Xlsx => {
+                return Err(problem("Choose a worksheet range and header policy first"));
+            }
+            None => open_dataset(&path, format, &mut || progress(0))?,
+        };
         let unknown = format == IntakeFormat::GeoPackage
             && super::gpkg::unknown_srs_tables(&source)?.contains(&selection.layer);
         let mut layer = source.layer_by_name(&selection.layer)?;

@@ -44,6 +44,11 @@ pub struct LocalIntakeOutput {
 pub enum LocalIntakeStorage {
     Table {
         source_table: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_policy: Option<TableReadPolicy>,
+        /// Physical schema and data immediately after the reviewed read, to detect manual edits.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_baseline: Option<String>,
         table: String,
         rows: u64,
         fields: Vec<IntakeField>,
@@ -59,6 +64,34 @@ pub enum LocalIntakeStorage {
         transform: [f64; 6],
         crs: IntakeResolvedCrs,
     },
+}
+/// Explicit worksheet or delimited interpretation, retained with the frozen source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TableReadPolicy {
+    Worksheet {
+        range: Option<String>,
+        header_row: Option<u32>,
+    },
+    Delimited {
+        delimiter: Delimiter,
+        encoding: TableEncoding,
+        header_row: Option<u32>,
+    },
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Delimiter {
+    Comma,
+    Tab,
+    Semicolon,
+    Pipe,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TableEncoding {
+    Utf8,
+    Latin1,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -143,6 +176,15 @@ fn crs_ok(crs: &IntakeResolvedCrs) -> bool {
     }
 }
 impl LocalIntakeStorage {
+    pub fn has_table_policy(&self) -> bool {
+        matches!(
+            self,
+            Self::Table {
+                read_policy: Some(_),
+                ..
+            }
+        )
+    }
     pub fn layer_id(&self) -> Option<LayerId> {
         match self {
             Self::Table { spatial, .. } => spatial.as_ref().map(|s| s.layer_id),
@@ -203,6 +245,8 @@ impl LocalIntake {
             let ok = match &o.storage {
                 LocalIntakeStorage::Table {
                     source_table,
+                    read_baseline,
+                    read_policy,
                     table,
                     rows,
                     fields,
@@ -212,6 +256,23 @@ impl LocalIntake {
                     let unique: BTreeSet<_> =
                         fields.iter().map(|f| f.name.to_lowercase()).collect();
                     text(source_table, 1024)
+                        && match read_policy {
+                            Some(TableReadPolicy::Worksheet { range, header_row }) => {
+                                o.member.to_ascii_lowercase().ends_with(".xlsx")
+                                    && range.as_ref().is_none_or(|r| text(r, 32))
+                                    && header_row.is_none_or(|r| (1..=1_048_576).contains(&r))
+                            }
+                            Some(TableReadPolicy::Delimited { header_row, .. }) => {
+                                [".csv", ".tsv"]
+                                    .iter()
+                                    .any(|suffix| o.member.to_ascii_lowercase().ends_with(suffix))
+                                    && header_row.is_none_or(|r| (1..=50_000).contains(&r))
+                            }
+                            None => !o.member.to_ascii_lowercase().ends_with(".xlsx"),
+                        }
+                        && read_baseline
+                            .as_deref()
+                            .is_none_or(|b| sha(b) && read_policy.is_some())
                         && table == &table_name(self.generation, index)
                         && *rows <= 10_000_000
                         && fields.len() <= 2048

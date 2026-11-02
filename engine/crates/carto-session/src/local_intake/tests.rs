@@ -1,5 +1,23 @@
 use super::*;
+use crate::{InvokeRequest, Outcome};
+use serde_json::{Value, json};
 use std::fs;
+fn invoke(s: &mut Session, op: &str, args: Value) -> Value {
+    let r = InvokeRequest::new(op, args);
+    let mut outcome = s.invoke(r.clone());
+    if let Outcome::NeedsApproval { approval_id, .. } = outcome {
+        s.grant_approval(&approval_id).unwrap();
+        outcome = s.invoke(InvokeRequest {
+            approval_id: Some(approval_id),
+            ..r
+        });
+    }
+    match outcome {
+        Outcome::Success { result, .. } => result,
+        other => panic!("{op}: {other:?}"),
+    }
+}
+
 fn prepare(s: &Session, dir: &Path, id: Uuid) -> PreparedIntake {
     let ctl = TerrainReadControl::new(32 << 20).unwrap();
     // GPKG is already covered by raster and OGR controls; this portable
@@ -13,6 +31,7 @@ fn prepare(s: &Session, dir: &Path, id: Uuid) -> PreparedIntake {
         .unwrap();
     let snapshot = inspected.inspection.snapshot_sha256.clone();
     let base = TableSelection {
+        read_policy: None,
         member: "records.csv".into(),
         layer: "records".into(),
         fields: None,
@@ -137,30 +156,13 @@ fn local_intake_stale_locked_and_stopped_preparations_leave_no_database_or_recei
 
 #[test]
 fn controlled_local_intake_inspects_and_publishes_reviewed_originals() {
-    use crate::{InvokeRequest, Outcome};
-    use serde_json::{Value, json};
-    fn invoke(s: &mut Session, op: &str, args: Value) -> Value {
-        let r = InvokeRequest::new(op, args);
-        let mut outcome = s.invoke(r.clone());
-        if let Outcome::NeedsApproval { approval_id, .. } = outcome {
-            s.grant_approval(&approval_id).unwrap();
-            outcome = s.invoke(InvokeRequest {
-                approval_id: Some(approval_id),
-                ..r
-            });
-        }
-        match outcome {
-            Outcome::Success { result, .. } => result,
-            other => panic!("{op}: {other:?}"),
-        }
-    }
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("original.csv");
     fs::write(&file, "code,name\n0012,A\n0045,B\n").unwrap();
     let mut s = Session::new("Original");
     assert_eq!(
         invoke(&mut s, "data.intake.get_matrix", json!({}))["version"],
-        1
+        2
     );
     let inspection = invoke(
         &mut s,
@@ -290,4 +292,181 @@ fn agent_local_intake_runs_off_lock_and_gates_stop_close_and_stale_publication()
             assert!(s.database().is_none());
         }
     }
+}
+
+#[test]
+fn controlled_intake_reuses_the_reviewed_delimited_range() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("roster.csv");
+    fs::write(&path, b"source;;;\nid;name;x;y\n00001;\"Baptiste; West\";-113.8;47.9\n00002;Th\xf3ma;-114.2;48.3\n").unwrap();
+    let mut s = Session::new("Seasonal candidates");
+    let file = json!({"path":path,"scratch_directory":dir.path()});
+    let inspection = invoke(&mut s, "data.intake.describe", file.clone());
+    let hash = inspection["snapshot_sha256"].clone();
+    let member = "roster.csv";
+    let layer = "roster";
+    let policy =
+        json!({"kind":"delimited","encoding":"latin1","delimiter":"semicolon","header_row":2});
+    let mut args = file.clone();
+    args["range"] =
+        json!({"member":member,"layer":layer,"expected_snapshot_sha256":hash,"policy":policy});
+    let preview = invoke(&mut s, "data.intake.preview_range", args);
+    assert_eq!(preview["sample"][0]["values"][0], "00001");
+    assert_eq!(preview["sample"][0]["values"][1], "Baptiste; West");
+    assert_eq!(preview["sample"][1]["values"][1], "Thóma");
+    let mut args = file;
+    args["operation_id"] = json!(Uuid::new_v4());
+    args["selection"] = json!({"name":"Roster","expected_snapshot_sha256":hash,"outputs":[{"kind":"table","name":"Candidate points","selection":{"member":member,"layer":layer,"read_policy":policy,"fields":[{"name":"id","policy":"text"},{"name":"name","policy":"preserve"}],"geometry":{"type":"xy","x":"x","y":"y"},"missing_crs":"EPSG:4326"}}]});
+    let reviewed = invoke(&mut s, "data.intake.preview", args.clone());
+    args["preview_digest"] = reviewed["digest"].clone();
+    invoke(&mut s, "data.intake.import", args);
+    assert_eq!(s.project.schema_version, 25);
+    s.undo().unwrap();
+    assert!(s.project.local_intakes.is_empty());
+    s.redo().unwrap();
+    let doc = dir.path().join("Sites.bcarto");
+    s.save_package(&doc).unwrap();
+    let s = Session::open_package(&doc).unwrap();
+    let out = &s.inspect_local_intakes()[0].outputs[0].storage;
+    let LocalIntakeStorage::Table {
+        table,
+        read_policy,
+        rows,
+        ..
+    } = out
+    else {
+        panic!()
+    };
+    assert_eq!(*rows, 2);
+    assert_eq!(serde_json::to_value(read_policy).unwrap(), policy);
+    let name: String =
+        s.db.as_ref()
+            .unwrap()
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT name FROM {} WHERE id='00002'",
+                    carto_data::quote_ident(table)
+                ),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(name, "Thóma");
+}
+
+#[test]
+fn reviewed_join_copies_exact_intake_fields_and_rejects_conflicting_keys() {
+    use crate::joins::{JoinSource, TableJoinRequest};
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::new("Lookout staffing records");
+    let id = Uuid::new_v4();
+    let prepared = prepare(&session, dir.path(), id);
+    let accepted = prepared.review.digest.clone();
+    session.commit_local_intake(prepared, &accepted).unwrap();
+    let layer = session.project.layers[0].id;
+    let target = session
+        .layer_table(&layer.to_string())
+        .unwrap()
+        .0
+        .to_string();
+    let table = carto_core::intake::table_name(session.project.local_intakes[&id].generation, 1);
+    let make = |revision, source, key: &str, field: &str| TableJoinRequest {
+        revision,
+        layer,
+        source,
+        key: "id".into(),
+        other_key: key.into(),
+        columns: vec![field.into()],
+        prefix: Some("season_".into()),
+    };
+    let ctl = || TerrainReadControl::new(32 << 20).unwrap();
+    let source = JoinSource::Intake {
+        intake_id: id,
+        output: 1,
+    };
+    let request = make(session.revision(), source, "id", "x");
+    let args = json!({"layer_id":layer.to_string(), "request":request});
+    let native = session.prepare_table_join_review(&request, ctl()).unwrap();
+    let review = invoke(&mut session, "data.join.preview_keys", args.clone());
+    assert_eq!(review, serde_json::to_value(&native.review).unwrap());
+    assert_eq!(review["audit"]["cardinality"], "one_to_one");
+    assert_eq!(review["audit"]["matched_layer_rows"], 2);
+    assert_eq!(review["columns"][0][1], "season_x");
+    drop(native);
+    let mut apply = args;
+    apply["preview_digest"] = review["preview_digest"].clone();
+    let joined = invoke(&mut session, "data.join.apply_reviewed", apply);
+    assert_eq!(joined["matched"], 2);
+    let values = format!(
+        "SELECT id,season_x FROM {} ORDER BY id",
+        carto_data::quote_ident(&target)
+    );
+    let expected = session.database().unwrap().query_json(&values).unwrap();
+    assert_eq!(expected.len(), 2);
+    assert!(expected[0].contains("-114") && expected[1].contains("-115"));
+    assert_eq!(session.database().unwrap().row_count(&table).unwrap(), 2);
+    let package = dir.path().join("Staffing.bcarto");
+    session.save_package(&package).unwrap();
+    assert_eq!(
+        Session::open_package(&package)
+            .unwrap()
+            .database()
+            .unwrap()
+            .query_json(&values)
+            .unwrap(),
+        expected
+    );
+    session.undo().unwrap();
+    assert!(
+        !session
+            .database()
+            .unwrap()
+            .describe(&target)
+            .unwrap()
+            .iter()
+            .any(|c| c.name == "season_x")
+    );
+    assert_eq!(session.database().unwrap().row_count(&table).unwrap(), 2);
+    session.redo().unwrap();
+    assert_eq!(
+        session.database().unwrap().query_json(&values).unwrap(),
+        expected
+    );
+    let file = dir.path().join("seasons.csv");
+    fs::write(&file, "code,staffed\n0012,yes\n0012,no\n").unwrap();
+    let external = make(
+        session.revision(),
+        JoinSource::File { path: file.clone() },
+        "code",
+        "staffed",
+    );
+    let conflicted = session.prepare_table_join_review(&external, ctl()).unwrap();
+    assert_eq!(conflicted.review.audit.duplicate_source_keys, 1);
+    let accepted = conflicted.review.preview_digest.clone();
+    assert!(
+        session
+            .commit_reviewed_table_join(conflicted, &accepted)
+            .is_err()
+    );
+    fs::write(&file, "code,staffed\n0012,yes\n0020,no\n").unwrap();
+    let first = session
+        .prepare_table_join_review(&external, ctl())
+        .unwrap()
+        .review
+        .preview_digest
+        .clone();
+    fs::write(&file, "code,staffed\n0012,no\n0020,yes\n").unwrap();
+    let changed = session.prepare_table_join_review(&external, ctl()).unwrap();
+    assert_ne!(first, changed.review.preview_digest);
+    assert!(session.commit_reviewed_table_join(changed, &first).is_err());
+    assert!(
+        !session
+            .database()
+            .unwrap()
+            .describe(&target)
+            .unwrap()
+            .iter()
+            .any(|c| c.name == "season_staffed")
+    );
 }

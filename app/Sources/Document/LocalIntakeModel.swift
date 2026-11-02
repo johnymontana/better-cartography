@@ -18,6 +18,42 @@ struct IntakeSourceReport: Decodable {
     let snapshotSha256: String
 }
 
+struct TableRangeDraft: Equatable {
+    var worksheet = false
+    var customDelimited = false
+    var range = ""
+    var header = "1"
+    var delimiter = "comma"
+    var encoding = "utf8"
+    var isExplicit: Bool { worksheet || customDelimited }
+
+    func policy() throws -> [String: Any] {
+        let text = header.trimmingCharacters(in: .whitespacesAndNewlines)
+        var value: [String: Any] = [:]
+        if !text.isEmpty {
+            guard let number = UInt32(text), number > 0 else { throw IntakeUIError("Enter a positive header row or leave the field blank for generated column names.") }
+            value["header_row"] = number
+        }
+        if worksheet {
+            value["kind"] = "worksheet"
+            let rectangle = range.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rectangle.isEmpty { value["range"] = rectangle }
+        } else {
+            value["kind"] = "delimited"; value["delimiter"] = delimiter; value["encoding"] = encoding
+        }
+        return value
+    }
+}
+
+struct TableRangePreview: Decodable {
+    struct Row: Decodable { let sourceRow: UInt32; let values: [String?] }
+    struct Column: Decodable { let empty, cachedFormulas, missingFormulaValues, errors, dates: UInt32; let firstUnsavedRow: UInt32? }
+    let table: IntakeSourceReport.Table
+    let sample: [Row]
+    let columns: [Column]
+    let skippedEmptyRows: UInt32
+}
+
 struct IntakeOutputDraft: Identifiable {
     enum FieldPolicy: String, CaseIterable { case preserve = "Preserve", text = "Convert to text", omit = "Omit" }
     enum Mapping: String, CaseIterable { case declared = "Source geometry", xy = "X and Y columns", attributes = "Attribute table" }
@@ -25,7 +61,12 @@ struct IntakeOutputDraft: Identifiable {
     let member, driver: String
     var name: String
     var selected = false
-    let table: IntakeSourceReport.Table?
+    var table: IntakeSourceReport.Table?
+    let originalTable: IntakeSourceReport.Table?
+    let isDelimited: Bool
+    var rangeSettings = TableRangeDraft()
+    var reviewedSettings: TableRangeDraft?
+    var rangePreview: TableRangePreview?
     let raster: IntakeSourceReport.Raster?
     var mapping: Mapping = .declared
     var assignedCRS = ""
@@ -41,10 +82,23 @@ struct IntakeOutputDraft: Identifiable {
         member = dataset.member
         driver = dataset.driver
         self.table = table
+        originalTable = table
+        isDelimited = dataset.format == "csv" || dataset.format == "tsv"
+        rangeSettings.worksheet = dataset.format == "xlsx"
+        rangeSettings.customDelimited = isDelimited && table?.fields.isEmpty == true
+        rangeSettings.delimiter = dataset.format == "tsv" ? "tab" : "comma"
         raster = table == nil ? dataset.raster : nil
         name = table?.name ?? URL(fileURLWithPath: dataset.member).deletingPathExtension().lastPathComponent
         fields = (table?.fields ?? []).map { _ in .preserve }
         bandList = dataset.raster?.bands.map { String($0.number) }.joined(separator: ", ") ?? ""
+    }
+    mutating func display(_ value: IntakeSourceReport.Table?) {
+        let policies = Dictionary(uniqueKeysWithValues: zip(table?.fields.map(\.name) ?? [], fields).map { ($0.0, $0.1) })
+        table = value
+        fields = value?.fields.map { policies[$0.name] ?? .preserve } ?? []
+    }
+    mutating func resetRange() {
+        rangePreview = nil; reviewedSettings = nil; display(originalTable)
     }
     func parameters() throws -> [String: Any] {
         var options: [String: Any] = ["member": member]
@@ -53,6 +107,10 @@ struct IntakeOutputDraft: Identifiable {
             options["missing_crs"] = assignedCRS
         }
         if let table {
+            if rangeSettings.isExplicit {
+                guard reviewedSettings == rangeSettings else { throw IntakeUIError("Preview the selected range and reading options for \(name) before preparing it.") }
+                options["read_policy"] = try rangeSettings.policy()
+            }
             options["layer"] = table.name
             options["fields"] = zip(table.fields, fields).compactMap { field, policy -> [String: String]? in
                 guard policy != .omit else { return nil }
@@ -172,6 +230,30 @@ final class LocalIntakeModel {
                 } catch { failed(error, current) }
             }
         } catch { failed(error, current); return nil }
+    }
+    @discardableResult func previewRange(_ id: UUID) -> Task<Void, Never>? {
+        guard let inspected, let report, !working, let draft = drafts.first(where: { $0.id == id }), let table = draft.table else { return nil }
+        let current = epoch
+        do {
+            let request: [String: Any] = ["member": draft.member, "layer": table.name, "expected_snapshot_sha256": report.snapshotSha256, "policy": try draft.rangeSettings.policy()]
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
+            working = true; status = "Reading stored values…"
+            return Task {
+                do {
+                    let response = try await Task.detached(priority: .utility) { try inspected.previewRange(requestJson: json) }.value
+                    guard current == epoch, let i = drafts.firstIndex(where: { $0.id == id }) else { return }
+                    let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+                    let preview = try decoder.decode(TableRangePreview.self, from: Data(response.utf8))
+                    drafts[i].display(preview.table)
+                    drafts[i].rangePreview = preview
+                    drafts[i].reviewedSettings = draft.rangeSettings
+                    working = false; status = "Preview ready. Review the sample and choose fields to import."
+                } catch {
+                    guard current == epoch else { return }
+                    working = false; status = tableErrorMessage(error)
+                }
+            }
+        } catch { status = tableErrorMessage(error); return nil }
     }
     @discardableResult func prepare() -> Task<Void, Never>? {
         guard let inspected, let report, !working else { return nil }

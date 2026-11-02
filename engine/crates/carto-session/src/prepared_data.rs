@@ -30,9 +30,11 @@ pub(crate) struct PreparedDataPublication {
     published: Arc<AtomicBool>,
     pub(crate) directory_path: std::path::PathBuf,
 }
-impl Session {
-    pub(crate) fn prepare_data_publication(&self) -> Result<PreparedDataPublication, SessionError> {
-        let live = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+impl PreparedDataPublication {
+    pub(crate) fn stage(
+        actual: DataLink,
+        copy: impl FnOnce(&std::path::Path) -> Result<Database, SessionError>,
+    ) -> Result<Self, SessionError> {
         let directory = Arc::new(
             tempfile::Builder::new()
                 .prefix("carto-data-stage-")
@@ -43,11 +45,10 @@ impl Session {
         let path = directory.path().join("candidate.duckdb");
         let recovery = directory_path.clone();
         let result = (|| {
-            live.copy_to_file(&path)?;
-            let mut database = Database::open(&path)?;
+            let mut database = copy(&path)?;
             database.retain_directory(directory);
             let linked = database.try_clone()?;
-            let (link, published) = DataLink::staged(database.try_clone()?, self.data.clone());
+            let (link, published) = DataLink::staged(database.try_clone()?, actual);
             Ok(PreparedDataPublication {
                 database,
                 link,
@@ -57,6 +58,16 @@ impl Session {
             })
         })();
         result.map_err(|error| preparation_failure(error, &recovery))
+    }
+}
+
+impl Session {
+    pub(crate) fn prepare_data_publication(&self) -> Result<PreparedDataPublication, SessionError> {
+        let live = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        PreparedDataPublication::stage(self.data.clone(), |path| {
+            live.copy_to_file(path)?;
+            Ok(Database::open(path)?)
+        })
     }
     /// Private preparers capture this link; the externally visible live DB and
     /// DataLink do not change. No History transaction spans this preparation.

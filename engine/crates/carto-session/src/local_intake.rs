@@ -1,6 +1,8 @@
 //! Prepare a local source collection off the document lock, then admit its
 //! selected map layers and attribute tables in one ordinary History change.
 pub(crate) mod invocation;
+mod refresh;
+pub use refresh::*;
 
 use crate::{
     JobHandle, JobSpec, JobTicket, Session, SessionError, TerrainAssetStore,
@@ -352,7 +354,37 @@ fn crs(value: &carto_data::intake::IntakeCrs, assigned: bool) -> IntakeResolvedC
         assigned,
     }
 }
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RangeRequest {
+    pub member: String,
+    pub layer: String,
+    pub expected_snapshot_sha256: String,
+    pub policy: carto_core::intake::TableReadPolicy,
+}
 impl InspectedIntake {
+    pub fn preview_range(
+        &self,
+        request: &RangeRequest,
+    ) -> Result<carto_data::intake::tabular::RangePreview, SessionError> {
+        if request.expected_snapshot_sha256 != self.inspection.snapshot_sha256
+            || !self.inspection.datasets.iter().any(|d| {
+                d.member == request.member && d.tables.iter().any(|t| t.name == request.layer)
+            })
+        {
+            return Err(error("Choose a table in this exact source snapshot"));
+        }
+        let control = self.basis.lease.control();
+        control.check_cancelled()?;
+        let preview = self.snapshot.inspect_tabular_range(
+            &request.member,
+            &request.layer,
+            &request.policy,
+            &mut || control.check_cancelled().is_ok(),
+        )?;
+        control.check_cancelled()?;
+        Ok(preview)
+    }
     pub fn finish_inspection(mut self) -> Result<IntakeInspection, SessionError> {
         let job = self
             .basis
@@ -465,11 +497,23 @@ impl InspectedIntake {
             let ctl = self.basis.lease.control();
             let storage = match choice {
                 IntakeChoice::Table { name, selection } => {
-                    let preview = dataset
+                    let original = dataset
                         .tables
                         .iter()
                         .find(|t| t.name == selection.layer)
                         .ok_or_else(|| error("Selected table has no admitted schema"))?;
+                    let selected_schema;
+                    let preview = if let Some(policy) = &selection.read_policy {
+                        selected_schema = self.snapshot.inspect_tabular_range(
+                            &selection.member,
+                            &selection.layer,
+                            policy,
+                            &mut || ctl.check_cancelled().is_ok(),
+                        )?;
+                        &selected_schema.table
+                    } else {
+                        original
+                    };
                     let out = self.snapshot.prepare_table_bounded(
                         selection,
                         &self.basis.scratch,
@@ -491,7 +535,7 @@ impl InspectedIntake {
                         .ok_or_else(|| error("Missing private document database"))?;
                     let table = table_name(generation, index);
                     let schema = out.copy_into_cancellable(database, &table, ctl)?;
-                    let fields = out
+                    let fields: Vec<IntakeField> = out
                         .manifest
                         .fields
                         .iter()
@@ -558,8 +602,21 @@ impl InspectedIntake {
                             y: y.clone(),
                         },
                     };
+                    let read_baseline = if selection.read_policy.is_some() {
+                        let field = fields
+                            .first()
+                            .map(|f| f.name.as_str())
+                            .or_else(|| spatial.as_ref().map(|s| s.column.as_str()))
+                            .ok_or_else(|| error("The source table has no physical fields"))?;
+                        let _interrupt = database.join_interrupt(ctl)?;
+                        Some(database.intake_read_baseline(&table, field)?)
+                    } else {
+                        None
+                    };
                     LocalIntakeStorage::Table {
+                        read_baseline,
                         source_table: selection.layer.clone(),
+                        read_policy: selection.read_policy.clone(),
                         table,
                         rows: out.manifest.rows,
                         fields,
@@ -701,6 +758,10 @@ mod tests;
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct LocalIntakeSchemas {
+    join_request: crate::joins::TableJoinRequest,
+    join_review: crate::joins::TableJoinReview,
+    range: RangeRequest,
+    cell_preview: carto_data::intake::tabular::RangePreview,
     matrix: carto_data::intake::IntakeMatrix,
     inspection: IntakeInspection,
     selection: LocalSelection,

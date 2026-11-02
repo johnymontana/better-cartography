@@ -25,14 +25,16 @@ const MEASUREMENT_SCHEMA_VERSION: u32 = 9;
 const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
 const DERIVED_RESULT_SCHEMA_VERSION: u32 = 18;
 const LOCAL_INTAKE_SCHEMA_VERSION: u32 = 19;
-pub const SCHEMA_VERSION: u32 = LOCAL_INTAKE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12, 18 and 19";
+const TABULAR_INTAKE_SCHEMA_VERSION: u32 = 25;
+pub const SCHEMA_VERSION: u32 = TABULAR_INTAKE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12, 18, 19 and 25";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(MEASUREMENT_SCHEMA_VERSION)).contains(&version)
         || version == u64::from(REPRESENTATION_SCHEMA_VERSION)
         || version == u64::from(DERIVED_RESULT_SCHEMA_VERSION)
         || version == u64::from(LOCAL_INTAKE_SCHEMA_VERSION)
+        || version == u64::from(TABULAR_INTAKE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -162,10 +164,11 @@ impl FromStr for DocumentId {
         ]}}}
     ]}}},"required":["layers"]},
     {"properties":{"schema_version":{"const":18},"local_intakes":false,"derived_results":{"type":"object","minProperties":1,"maxProperties":4096},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]},
-    {"properties":{"schema_version":{"const":19},"local_intakes":{"type":"object","minProperties":1,"maxProperties":4096},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["local_intakes"]}
+    {"properties":{"schema_version":{"const":19},"local_intakes":{"type":"object","minProperties":1,"maxProperties":4096,"additionalProperties":{"not":{"type":"object","required":["outputs"],"properties":{"outputs":{"contains":{"required":["storage"],"properties":{"storage":{"required":["read_policy"],"properties":{"read_policy":{"type":"object"}}}}}}}}}},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["local_intakes"]},
+    {"properties":{"schema_version":{"const":25},"local_intakes":{"type":"object","minProperties":1,"maxProperties":4096,"not":{"additionalProperties":{"not":{"type":"object","required":["outputs"],"properties":{"outputs":{"contains":{"required":["storage"],"properties":{"storage":{"required":["read_policy"],"properties":{"read_policy":{"type":"object"}}}}}}}}}}},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["local_intakes"]}
 ]))]
 pub struct Project {
-    #[schemars(range(min = 6, max = 19))]
+    #[schemars(range(min = 6, max = 25))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -347,7 +350,7 @@ impl<'de> Deserialize<'de> for Project {
             ));
         }
         if let Some(local) = value.get("local_intakes")
-            && (version != u64::from(LOCAL_INTAKE_SCHEMA_VERSION)
+            && (version < u64::from(LOCAL_INTAKE_SCHEMA_VERSION)
                 || !local.is_object()
                 || local.as_object().is_none_or(|r| r.is_empty()))
         {
@@ -498,6 +501,13 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self
+            .local_intakes
+            .values()
+            .any(|r| r.outputs.iter().any(|o| o.storage.has_table_policy()))
+        {
+            return TABULAR_INTAKE_SCHEMA_VERSION;
+        }
         if !self.local_intakes.is_empty() {
             return LOCAL_INTAKE_SCHEMA_VERSION;
         }

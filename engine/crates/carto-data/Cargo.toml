@@ -34,6 +34,7 @@ sha1 = "0.10"
 geozero = { version = "0.15.1", default-features = false, features = ["with-mvt", "with-wkb", "with-geo"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 ruzstd = "0.9"
+csv = "1.4.0"
 
 [dev-dependencies]
 # Load-bearing beyond tests/catalog_fixtures.rs: with feature unification this

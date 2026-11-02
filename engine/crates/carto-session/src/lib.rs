@@ -74,7 +74,7 @@ mod vector_tiles;
 pub use carto_data::pmtiles::{PmtilesInfo, PmtilesVectorLayer, TileType};
 pub use pmtiles::{PmtilesSpec, PreparedPmtiles, prepare_pmtiles, tiles_info};
 pub use tile_layers::TileLayerSpec;
-mod joins;
+pub mod joins;
 pub use vector_tiles::{NO_CANVAS_VIEW, TileLayerStatus, TileSourceSummary, VectorTileSpec};
 mod projection;
 pub use carto_data::JoinSummary;

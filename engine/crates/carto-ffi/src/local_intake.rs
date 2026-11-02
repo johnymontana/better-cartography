@@ -3,7 +3,9 @@
 use crate::{Engine, EngineError, NativeEditAdmission, TerrainOperationControl};
 use carto_session::{
     SessionError,
-    local_intake::{InspectedIntake, LocalIntakeCapture, LocalSelection, PreparedIntake},
+    local_intake::{
+        InspectedIntake, LocalIntakeCapture, LocalSelection, PreparedIntake, RangeRequest,
+    },
 };
 use std::{
     path::Path,
@@ -51,6 +53,14 @@ pub struct InspectedLocalData {
 impl InspectedLocalData {
     pub fn report_json(&self) -> String {
         self.report.clone()
+    }
+    pub fn preview_range(&self, request_json: String) -> Result<String, EngineError> {
+        let request: RangeRequest = serde_json::from_str(&request_json).map_err(failed)?;
+        let slot = self.data.lock().map_err(failed)?;
+        let frozen = slot
+            .as_ref()
+            .ok_or_else(|| failed("Inspect the source before selecting a range"))?;
+        serde_json::to_string(&frozen.preview_range(&request)?).map_err(failed)
     }
     pub fn prepare(&self, selection_json: String) -> Result<Arc<PreparedLocalData>, EngineError> {
         let request: LocalSelection = serde_json::from_str(&selection_json).map_err(failed)?;

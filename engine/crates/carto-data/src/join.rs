@@ -19,6 +19,191 @@ pub struct JoinSummary {
     pub unconvertible_keys: i64,
 }
 
+/// Compare an admitted source against the layer using exactly the key
+/// conversion that JoinColumns will apply. SQL NULL never matches a key.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+pub struct JoinKeyAudit {
+    pub matched_layer_rows: i64,
+    pub unmatched_layer_rows: i64,
+    pub unmatched_source_rows: i64,
+    pub null_layer_keys: i64,
+    pub null_source_keys: i64,
+    pub unconvertible_source_keys: i64,
+    pub duplicate_layer_keys: i64,
+    pub duplicate_source_keys: i64,
+    /// Cardinality of keys present on both sides, before refusal of ambiguous matches.
+    pub cardinality: JoinCardinality,
+    pub duplicate_source_examples: Vec<String>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinCardinality {
+    NoMatches,
+    OneToOne,
+    ManyToOne,
+    OneToMany,
+    ManyToMany,
+}
+impl Database {
+    /// The registered intake table can be referenced only by its admitted, physical
+    /// columns. Never make a join command the owner of the original intake table.
+    pub fn copy_intake_join_snapshot(
+        &self,
+        source: &str,
+        fields: &[&str],
+        target: &str,
+    ) -> Result<(), DataError> {
+        if !carto_core::intake::is_intake_table(source)
+            || !valid_snapshot_name(target)
+            || fields.is_empty()
+        {
+            return Err(DataError::Other(
+                "Invalid imported table or join snapshot".into(),
+            ));
+        }
+        let qualified = self
+            .constraint_base_table(source, fields[0])?
+            .ok_or_else(|| {
+                DataError::Other("The imported join source is no longer a physical table".into())
+            })?;
+        let allowed = self.run(|c| {
+            let mut stmt = c.prepare(
+                "SELECT name FROM system.main.pragma_table_info(?) WHERE dflt_value IS NULL",
+            )?;
+            stmt.query_map([&qualified], |r| r.get::<_, String>(0))?
+                .collect::<Result<std::collections::HashSet<_>, _>>()
+        })?;
+        if fields.iter().any(|f| !allowed.contains(*f)) {
+            return Err(DataError::Other(
+                "An admitted source field is missing or is now computed".into(),
+            ));
+        }
+        let columns = fields
+            .iter()
+            .map(|f| quote_ident(f))
+            .collect::<Vec<_>>()
+            .join(",");
+        self.execute_batch(&format!(
+            "CREATE TABLE {} AS SELECT {columns} FROM {qualified}",
+            quote_ident(target)
+        ))
+    }
+    /// Arms all the worker's source import, key audit and fingerprint SQL for Stop.
+    pub fn join_interrupt(
+        &self,
+        control: &carto_terrain::TerrainReadControl,
+    ) -> Result<impl Drop + use<>, DataError> {
+        crate::interrupt_guard::InterruptGuard::new(
+            self.conn(),
+            std::sync::Arc::clone(control.cancellation_token()),
+            "join-review",
+        )
+        .map_err(|e| DataError::Other(e.to_string()))
+    }
+    /// Stream an order-independent digest of the reviewed key and scalar values.
+    pub fn join_content_digest(
+        &self,
+        snapshot: &str,
+        fields: &[&str],
+    ) -> Result<String, DataError> {
+        use sha2::{Digest, Sha256};
+        if !valid_snapshot_name(snapshot) || fields.is_empty() {
+            return Err(DataError::Other("Expected a private join snapshot".into()));
+        }
+        let args = fields
+            .iter()
+            .map(|f| quote_ident(f))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut q=self.conn().prepare(&format!("SELECT system.main.sha256(CAST(system.main.json_array({args}) AS VARCHAR)) AS d FROM {} ORDER BY d",quote_ident(snapshot)))?;
+        let mut rows = q.query([])?;
+        let mut digest = Sha256::new();
+        while let Some(r) = rows.next()? {
+            let part: String = r.get(0)?;
+            digest.update(part.as_bytes());
+        }
+        Ok(format!("{:x}", digest.finalize()))
+    }
+}
+fn valid_snapshot_name(name: &str) -> bool {
+    name.strip_prefix(JOIN_SNAPSHOT_PREFIX)
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
+impl Database {
+    pub fn audit_join_keys(
+        &self,
+        table: &str,
+        key: &str,
+        other_table: &str,
+        other_key: &str,
+    ) -> Result<JoinKeyAudit, DataError> {
+        let (left, right, _) = self.join_keys(table, key, other_table, other_key)?;
+        let (table, other, raw) = (
+            quote_ident(table),
+            quote_ident(other_table),
+            quote_ident(other_key),
+        );
+        // Grouping before the full join avoids allocating a potentially quadratic
+        // Cartesian product even when both sides contain the same duplicate key.
+        let groups = format!(
+            "WITH l AS (
+            SELECT {left} AS k, count(*) AS n FROM {table} t GROUP BY 1
+        ), r AS (
+            SELECT {right} AS k, count(*) AS n, count(o.{raw}) AS nonnull FROM {other} o GROUP BY 1
+        )"
+        );
+        let sql = format!(
+            "{groups} SELECT
+            coalesce(sum(l.n) FILTER (WHERE r.n IS NOT NULL), 0)::BIGINT,
+            coalesce(sum(l.n) FILTER (WHERE r.n IS NULL), 0)::BIGINT,
+            coalesce(sum(r.n) FILTER (WHERE l.n IS NULL), 0)::BIGINT,
+            coalesce(sum(l.n) FILTER (WHERE l.k IS NULL), 0)::BIGINT,
+            coalesce(sum(r.n-r.nonnull) FILTER (WHERE r.k IS NULL), 0)::BIGINT,
+            coalesce(sum(r.nonnull) FILTER (WHERE r.k IS NULL), 0)::BIGINT,
+            count(*) FILTER (WHERE l.k IS NOT NULL AND l.n > 1),
+            count(*) FILTER (WHERE r.k IS NOT NULL AND r.n > 1),
+            count(*) FILTER (WHERE l.n > 1 AND r.n IS NOT NULL) > 0,
+            count(*) FILTER (WHERE r.n > 1 AND l.n IS NOT NULL) > 0
+            FROM l FULL OUTER JOIN r ON l.k=r.k"
+        );
+        let mut audit = self.run(|conn| {
+            conn.query_row(&sql, [], |row| {
+                let matched: i64 = row.get(0)?;
+                let cardinality = if matched == 0 {
+                    JoinCardinality::NoMatches
+                } else {
+                    match (row.get::<_, bool>(8)?, row.get::<_, bool>(9)?) {
+                        (false, false) => JoinCardinality::OneToOne,
+                        (true, false) => JoinCardinality::ManyToOne,
+                        (false, true) => JoinCardinality::OneToMany,
+                        (true, true) => JoinCardinality::ManyToMany,
+                    }
+                };
+                Ok(JoinKeyAudit {
+                    matched_layer_rows: matched,
+                    unmatched_layer_rows: row.get(1)?,
+                    unmatched_source_rows: row.get(2)?,
+                    null_layer_keys: row.get(3)?,
+                    null_source_keys: row.get(4)?,
+                    unconvertible_source_keys: row.get(5)?,
+                    duplicate_layer_keys: row.get(6)?,
+                    duplicate_source_keys: row.get(7)?,
+                    cardinality,
+                    duplicate_source_examples: vec![],
+                })
+            })
+        })?;
+        if audit.duplicate_source_keys > 0 {
+            audit.duplicate_source_examples = self.run(|conn| {
+                let mut q=conn.prepare(&format!("{groups} SELECT left(CAST(k AS VARCHAR),256) FROM r WHERE k IS NOT NULL AND n>1 ORDER BY k LIMIT 8"))?;
+                q.query_map([], |row| row.get(0))?.collect()
+            })?;
+        }
+        Ok(audit)
+    }
+}
+
 impl Database {
     fn table_reader(&self, path: &Path) -> Result<String, DataError> {
         let extension = path
@@ -78,10 +263,7 @@ impl Database {
         path: &Path,
         table: &str,
     ) -> Result<ImportSummary, DataError> {
-        if !table
-            .strip_prefix(JOIN_SNAPSHOT_PREFIX)
-            .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
-        {
+        if !valid_snapshot_name(table) {
             return Err(DataError::Other(
                 "invalid internal join snapshot name".into(),
             ));
@@ -164,40 +346,17 @@ impl Database {
         other_table: &str,
         other_key: &str,
     ) -> Result<JoinSummary, DataError> {
-        let (left, right, cast) = self.join_keys(table, key, other_table, other_key)?;
-        let table = quote_ident(table);
-        let other = quote_ident(other_table);
-        self.check_unique_keys(&other, &right, other_key)?;
-        let matched: i64 = self.run(|conn| conn.query_row(&format!(
-            "SELECT count(*) FROM {table} t WHERE EXISTS(SELECT 1 FROM {other} o WHERE {left} = {right})"
-        ), [], |r| r.get(0)))?;
-        let unmatched_layer_rows = self.run(|conn| {
-            conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
-                r.get::<_, i64>(0)
-            })
-        })? - matched;
-        let unmatched_other_rows = self.run(|conn| conn.query_row(&format!(
-            "SELECT count(*) FROM {other} o WHERE NOT EXISTS(SELECT 1 FROM {table} t WHERE {left} = {right})"
-        ), [], |r| r.get(0)))?;
-        let unconvertible_keys = if cast {
-            self.run(|conn| {
-                conn.query_row(
-                    &format!(
-                        "SELECT count(*) FROM {other} o WHERE o.{} IS NOT NULL AND {right} IS NULL",
-                        quote_ident(other_key)
-                    ),
-                    [],
-                    |r| r.get(0),
-                )
-            })?
-        } else {
-            0
-        };
+        let audit = self.audit_join_keys(table, key, other_table, other_key)?;
+        if audit.duplicate_source_keys > 0 {
+            return Err(DataError::Other(format!(
+                "the file key “{other_key}” has duplicate values after conversion to the layer key type; make the file key unique before joining"
+            )));
+        }
         Ok(JoinSummary {
-            matched,
-            unmatched_layer_rows,
-            unmatched_other_rows,
-            unconvertible_keys,
+            matched: audit.matched_layer_rows,
+            unmatched_layer_rows: audit.unmatched_layer_rows,
+            unmatched_other_rows: audit.unmatched_source_rows,
+            unconvertible_keys: audit.unconvertible_source_keys,
         })
     }
 
@@ -285,6 +444,45 @@ mod tests {
         Database::open_in_memory()
             .map_err(|e| eprintln!("skipping: spatial unavailable ({e})"))
             .ok()
+    }
+    #[test]
+    fn audit_explains_duplicate_null_unmatched_and_converted_keys_before_apply() {
+        let Some(db) = database() else { return };
+        db.execute_batch("CREATE TABLE districts(id BIGINT); INSERT INTO districts VALUES (1),(1),(2),(NULL); CREATE TABLE roster(code VARCHAR); INSERT INTO roster VALUES ('1'),('01'),('3'),('none'),(NULL)").unwrap();
+        let audit = db
+            .audit_join_keys("districts", "id", "roster", "code")
+            .unwrap();
+        assert_eq!(audit.matched_layer_rows, 2);
+        assert_eq!(
+            (audit.unmatched_layer_rows, audit.unmatched_source_rows),
+            (2, 3)
+        );
+        assert_eq!(
+            (
+                audit.null_layer_keys,
+                audit.null_source_keys,
+                audit.unconvertible_source_keys
+            ),
+            (1, 1, 1)
+        );
+        assert_eq!(
+            (audit.duplicate_layer_keys, audit.duplicate_source_keys),
+            (1, 1)
+        );
+        assert_eq!(audit.duplicate_source_examples, ["1"]);
+        assert_eq!(audit.cardinality, JoinCardinality::ManyToMany);
+        assert!(
+            db.join_summary("districts", "id", "roster", "code")
+                .is_err()
+        );
+        db.execute_batch("DELETE FROM roster WHERE code='01'")
+            .unwrap();
+        assert_eq!(
+            db.audit_join_keys("districts", "id", "roster", "code")
+                .unwrap()
+                .cardinality,
+            JoinCardinality::ManyToOne
+        );
     }
     #[test]
     fn imports_csv_tsv_and_parquet_with_inferred_types() {

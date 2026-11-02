@@ -2607,7 +2607,7 @@ fn collect_rings(coordinates: &serde_json::Value, out: &mut Vec<Ring>) {
     }
 }
 
-fn is_geometry_type(data_type: &str) -> bool {
+pub(crate) fn is_geometry_type(data_type: &str) -> bool {
     data_type
         .trim()
         .to_ascii_uppercase()

@@ -104,7 +104,10 @@ struct AttributeTableView: View {
             Label(layer.name, systemImage: "tablecells").font(.headline).lineLimit(1)
             if locked { Image(systemName: "lock.fill").help("The layer is locked") }
             Spacer()
-            Button("Join Table…") { chooseJoinFile(layerID: layer.id) }.disabled(editsDisabled)
+            Menu("Join Table…") {
+                Button("From File…") { chooseJoinFile(layerID: layer.id) }
+                Button("From Imported Table…") { joining = JoinRequest(layerID: layer.id, file: nil) }
+            }.disabled(editsDisabled)
                 .help(editHelp("Copy columns from a table file by a key"))
             Button("Add Column…") { calculator = CalculatorRequest(layerID: layer.id) }
                 .disabled(editsDisabled)
@@ -175,7 +178,12 @@ struct AttributeTableView: View {
             .compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
         panel.beginSheetModal(for: window) { response in
-            if response == .OK, let file = panel.url { joining = JoinRequest(layerID: layerID, file: file) }
+            guard response == .OK, let file = panel.url else { return }
+            if file.pathExtension.lowercased() == "xlsx" {
+                document.presentLocalIntake(input: file)
+            } else {
+                joining = JoinRequest(layerID: layerID, file: file)
+            }
         }
     }
 
@@ -261,5 +269,5 @@ private struct CalculatorRequest: Identifiable {
 private struct JoinRequest: Identifiable {
     let id = UUID()
     let layerID: String
-    let file: URL
+    let file: URL?
 }

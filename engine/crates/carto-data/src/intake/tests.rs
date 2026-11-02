@@ -87,7 +87,13 @@ fn zipped_collections_validate_sidecars_paths_budgets_and_cancel_before_publicat
 #[test]
 fn local_matrix_exposes_build_and_geographic_geometry_dimension() {
     let matrix = intake_matrix();
-    assert_eq!(matrix.version, 1);
+    assert_eq!(matrix.version, 2);
+    assert!(
+        matrix
+            .adapters
+            .iter()
+            .any(|a| a.format == IntakeFormat::Xlsx && a.available)
+    );
     assert!(
         matrix
             .adapters
@@ -125,6 +131,7 @@ fn selected_text_ids_and_nulls_survive_xy_table_and_cancelled_copy_cleans_scratc
         FrozenIntake::open(&csv, stage.path(), IntakeLimits::default(), &mut || true).unwrap();
     let report = frozen.inspect(&mut || true).unwrap();
     let mut selection = TableSelection {
+        read_policy: None,
         member: "sites.tsv".into(),
         layer: report.datasets[0].tables[0].name.clone(),
         fields: Some(vec![SelectedField {
@@ -218,6 +225,7 @@ fn local_gpkg_attribute_and_missing_geometry_remain_distinct() {
     assert_eq!(report.datasets[0].tables.len(), 2);
     for (name, spatial) in [("notes", false), ("sites", true)] {
         let selected = TableSelection {
+            read_policy: None,
             member: "records.gpkg".into(),
             layer: name.into(),
             fields: None,
@@ -391,6 +399,7 @@ fn unqualified_gpkg_extension_is_described_and_refused_before_rows_are_imported(
             .any(|s| s.contains("example_terrain"))
     );
     let selected = TableSelection {
+        read_policy: None,
         member: "local.gpkg".into(),
         layer: "sites".into(),
         fields: None,
@@ -455,6 +464,7 @@ fn duckdb_keeps_declared_zm_source_fid_and_nullable_attributes() {
             .any(|f| f.name == "site_key" && f.primary_identifier)
     );
     let select = TableSelection {
+        read_policy: None,
         member: "samples.gpkg".into(),
         layer: "sites".into(),
         geometry: Default::default(),
@@ -541,6 +551,7 @@ fn available_vector_adapters_preserve_text_ids_and_coordinates_in_the_document_d
             data.diagnostics
         );
         let selected = TableSelection {
+            read_policy: None,
             member: data.member.clone(),
             layer: data.tables[0].name.clone(),
             fields: Some(vec![SelectedField {
@@ -584,6 +595,7 @@ fn schema_preview_requires_consent_to_store_nested_json_as_text() {
             .any(|message| message.contains("evidence") && message.contains("JSON"))
     );
     let mut params = TableSelection {
+        read_policy: None,
         member: "nested.geojson".into(),
         layer: table.name.clone(),
         fields: None,

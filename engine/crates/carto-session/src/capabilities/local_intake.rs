@@ -2,6 +2,114 @@
 use super::prelude::*;
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "data.join.preview_keys",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Inspect,
+        summary: "Review key cardinality, nulls, unconvertible keys, unmatched rows and output schema.",
+        arguments: &[
+            arg(
+                "layer_id",
+                ValueType::LayerId,
+                Unit::None,
+                "Target editable vector layer.",
+            ),
+            opt(
+                "path",
+                ValueType::Path,
+                Unit::None,
+                "Explicit source file for file joins. Omit for an admitted table.",
+            ),
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "local-intake.schema.json#/$defs/TableJoinRequest",
+                },
+                Unit::None,
+                "Current revision, source output, keys, columns and deterministic prefix policy.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "local-intake.schema.json#/$defs/TableJoinReview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::VectorLayer,
+            Prerequisite::Unlocked,
+            Prerequisite::TerrainWritable,
+            Prerequisite::FileRead,
+        ],
+        cancellable: false,
+        undoable: false,
+        owner: "#434",
+        tests: &["reviewed_join_copies_exact_intake_fields_and_rejects_conflicting_keys"],
+        bindings: Bindings {
+            session: &["Session.prepare_table_join_review"],
+            ffi: &["Engine.review_attribute_join"],
+            cli: &["capability invoke"],
+            native: &["JoinTableSheet"],
+        },
+    },
+    Capability {
+        id: "data.join.apply_reviewed",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Action,
+        summary: "Join exact reviewed fields through one undoable edit.",
+        arguments: &[
+            arg(
+                "layer_id",
+                ValueType::LayerId,
+                Unit::None,
+                "Target editable vector layer.",
+            ),
+            opt(
+                "path",
+                ValueType::Path,
+                Unit::None,
+                "Explicit source file for file joins. Omit for an admitted table.",
+            ),
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "local-intake.schema.json#/$defs/TableJoinRequest",
+                },
+                Unit::None,
+                "Current revision, source output, keys, columns and deterministic prefix policy.",
+            ),
+            arg(
+                "preview_digest",
+                ValueType::String,
+                Unit::None,
+                "Digest of the exact reviewed snapshot and match policy.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "JoinSummary with matched and unmatched rows and unconvertible keys.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::VectorLayer,
+            Prerequisite::Unlocked,
+            Prerequisite::TerrainWritable,
+            Prerequisite::FileRead,
+        ],
+        cancellable: false,
+        undoable: true,
+        owner: "#434",
+        tests: &["reviewed_join_copies_exact_intake_fields_and_rejects_conflicting_keys"],
+        bindings: Bindings {
+            session: &["Session.commit_reviewed_table_join"],
+            ffi: &["Engine.join_reviewed_native"],
+            cli: &["capability invoke"],
+            native: &["JoinTableSheet"],
+        },
+    },
+    Capability {
         id: "data.intake.get_matrix",
         version: 1,
         domain: Domain::Data,
@@ -84,6 +192,51 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &["Session.capture_local_intake"],
             ffi: &["LocalIntakeOperation.inspect"],
+            cli: &["capability invoke"],
+            native: &["MapDocument.showLocalIntake", "LocalIntakeSheet"],
+        },
+    },
+    Capability {
+        id: "data.intake.preview_range",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Job,
+        summary: "Review stored cells, source types, missing cached values, and the sheet or delimiter policy.",
+        arguments: &[
+            arg(
+                "path",
+                ValueType::Path,
+                Unit::None,
+                "Explicit local original or bounded ZIP.",
+            ),
+            opt(
+                "scratch_directory",
+                ValueType::Path,
+                Unit::None,
+                "Optional directory for private working files.",
+            ),
+            arg(
+                "range",
+                ValueType::Json {
+                    schema: "local-intake.schema.json#/$defs/RangeRequest",
+                },
+                Unit::None,
+                "Selected member, sheet, range/header or delimiter/encoding and frozen input digest.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "local-intake.schema.json#/$defs/RangePreview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: true,
+        undoable: false,
+        owner: "#434",
+        tests: &["controlled_intake_reuses_the_reviewed_delimited_range"],
+        bindings: Bindings {
+            session: &["Session.capture_local_intake"],
+            ffi: &["InspectedLocalData.preview_range"],
             cli: &["capability invoke"],
             native: &["MapDocument.showLocalIntake", "LocalIntakeSheet"],
         },
