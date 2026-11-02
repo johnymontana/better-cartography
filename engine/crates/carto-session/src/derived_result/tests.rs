@@ -340,6 +340,17 @@ fn repair_materializes_valid_geometry_and_retains_source_identity() {
         json!([2.0, 2.0, 2.0, 2.0])
     );
     let revision = s.revision();
+    s.set_terrain_edit_permission(false);
+    assert!(
+        s.locate_geometry_finding(
+            layer.id.parse().unwrap(),
+            revision,
+            crate::Bbox::new(2., 2., 2., 2.)
+        )
+        .is_err()
+    );
+    assert_eq!(s.revision(), revision);
+    s.set_terrain_edit_permission(true);
     let extent = crate::Bbox::new(2., 2., 2., 2.);
     invoke(
         &mut s,

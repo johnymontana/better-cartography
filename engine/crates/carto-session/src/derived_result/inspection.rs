@@ -41,6 +41,7 @@ impl Session {
         revision: u64,
         bounds: crate::Bbox,
     ) -> Result<(), SessionError> {
+        self.terrain_writable()?;
         if self.revision() != revision {
             return Err(error("The map changed. Inspect geometry again."));
         }

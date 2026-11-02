@@ -133,3 +133,96 @@ fn refuses_unsafe_ordinate_repair_and_cancellation_and_keeps_null_distinct() {
     ctl.cancel();
     assert!(check_geometries(&data, None, false, &ctl).is_err());
 }
+
+#[test]
+fn report_both_overlap_and_disjoint_narrow_gap_on_the_same_feature() {
+    let data = rows(&[
+        ("a", "POLYGON((0 0,2 0,2 3,0 3,0 0))"),
+        ("b", "POLYGON((2.1 0,4 0,4 3,2.1 3,2.1 0))"),
+        ("c", "POLYGON((-.5 0,.5 0,.5 3,-.5 3,-.5 0))"),
+        ("d", "POLYGON((3.5 0,4.5 0,4.5 3,3.5 3,3.5 0))"),
+    ]);
+    let checked = check_geometries(&data, Some(0.2), false, &worker()).unwrap();
+    let findings = checked.report.findings;
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|f| f.code == FindingCode::CoverageMismatch)
+            .count(),
+        4
+    );
+    let gaps: Vec<_> = findings
+        .iter()
+        .filter(|f| f.code == FindingCode::CoverageNarrowGap)
+        .map(|f| (f.source_key.as_str(), f.location))
+        .collect();
+    assert_eq!(
+        gaps,
+        [
+            ("a", Some([2., 0., 2., 3.])),
+            ("b", Some([2.1, 0., 2.1, 3.]))
+        ]
+    );
+}
+
+#[test]
+fn nonfinite_ordinate_is_located_by_key_without_fabricated_metrics() {
+    let points = [0., 0., f64::NAN, 1., 2., 2.];
+    let mut bytes = vec![1];
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend(3_u32.to_le_bytes());
+    for value in points {
+        bytes.extend(value.to_le_bytes());
+    }
+    let mut data = rows(&[("good", "LINESTRING(0 0,1 1)")]);
+    data.push(("nonfinite".into(), Some(bytes)));
+    let report = check_geometries(&data, None, false, &worker())
+        .unwrap()
+        .report;
+    assert_eq!(report.inspected, 2);
+    assert_eq!(report.individual_invalid, 1);
+    assert!(report.findings.iter().any(|f| f.source_key == "nonfinite"
+        && f.code == FindingCode::InvalidCoordinate
+        && f.location.is_none()));
+    let error = check_geometries(&data, None, true, &worker())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("nonfinite") && error.contains("Invalid Coordinate"));
+}
+
+#[test]
+fn tiny_high_crossing_ring_is_refused_before_make_valid_under_a_small_budget() {
+    let count = 121usize;
+    let mut wkb = vec![1];
+    wkb.extend(3u32.to_le_bytes());
+    wkb.extend(1u32.to_le_bytes());
+    wkb.extend(((count + 1) as u32).to_le_bytes());
+    for i in 0..=count {
+        let angle = std::f64::consts::TAU * ((i * 60) % count) as f64 / count as f64;
+        wkb.extend(angle.cos().to_le_bytes());
+        wkb.extend(angle.sin().to_le_bytes());
+    }
+    let tiny = TerrainReadControl::new(1 << 20).unwrap();
+    let data = [("crossings".to_string(), Some(wkb))];
+    assert_eq!(
+        check_geometries(&data, None, false, &tiny)
+            .unwrap()
+            .report
+            .individual_invalid,
+        1
+    );
+    let err = check_geometries(&data, None, true, &tiny)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("noding budget"), "{err}");
+    let bowtie = rows(&[("small", "POLYGON((0 0,4 4,0 4,4 0,0 0))")]);
+    assert_eq!(
+        check_geometries(&bowtie, None, true, &tiny)
+            .unwrap()
+            .replacements
+            .len(),
+        1
+    );
+}

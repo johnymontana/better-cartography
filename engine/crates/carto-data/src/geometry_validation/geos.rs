@@ -9,6 +9,10 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+pub(super) struct CoverageEdges {
+    pub mismatch: Option<[f64; 4]>,
+    pub gap: Option<[f64; 4]>,
+}
 pub(super) struct Context<'a> {
     handle: g::GEOSContextHandle_t,
     control: &'a TerrainReadControl,
@@ -148,17 +152,36 @@ impl<'a> Context<'a> {
         });
         match valid {
             1 => Ok(None),
-            0 => Ok(Some((
-                detail.unwrap_or_else(|| "Invalid geometry".into()),
-                location.as_ref().map(|p| self.extent(p.raw)).transpose()?,
-            ))),
+            0 => {
+                let reason = detail.unwrap_or_else(|| "Invalid geometry".into());
+                let extent = if reason == "Invalid Coordinate" {
+                    None
+                } else {
+                    location.as_ref().map(|p| self.extent(p.raw)).transpose()?
+                };
+                Ok(Some((reason, extent)))
+            }
             _ => Err(self.failure("GEOS could not inspect validity")),
         }
     }
     pub(super) fn feature(&self, wkb: &[u8], repair: bool) -> Result<super::FeatureCheck> {
         let geom = self.read(wkb)?;
-        let before = self.facts(geom.raw)?;
         let invalid = self.validity(geom.raw)?;
+        // Invalid ordinates may make every position and planar measurement undefined.
+        // Preserve the feature-level diagnosis and avoid inventing a location.
+        let before = if invalid
+            .as_ref()
+            .is_some_and(|(why, _)| why == "Invalid Coordinate")
+        {
+            if repair {
+                return Err(problem(
+                    "Invalid Coordinate: correct the nonfinite source position before linework repair",
+                ));
+            }
+            None
+        } else {
+            Some(self.facts(geom.raw)?)
+        };
         let mut check = super::FeatureCheck {
             before,
             invalid,
@@ -174,6 +197,18 @@ impl<'a> Context<'a> {
                     "Make Valid linework supports two-dimensional repair. Source Z/M ordinates are retained.",
                 ));
             }
+            // A small self-crossing ring can generate quadratic numbers of nodes,
+            // split edges and faces. WKB bytes alone do not bound MakeValid's work.
+            let coordinates =
+                u64::try_from(unsafe { g::GEOSGetNumCoordinates_r(self.handle, geom.raw) })
+                    .map_err(|_| self.failure("Cannot bound the repair segment count"))?;
+            let segments = coordinates.saturating_sub(1);
+            let pairs = segments.saturating_mul(segments.saturating_sub(1)) / 2;
+            // Reserve space for intermediate noding and polygonization per possible
+            // segment pair, before entering GEOS. This intentionally overestimates
+            // large invalid rings; already-valid geometries never take this path.
+            let _noding = self.control.reserve_bytes(pairs.saturating_mul(16 << 10).saturating_add(32 << 10))
+                .map_err(|e| problem(format!("Linework repair exceeds the current noding budget ({segments} possible segments). Simplify or split this feature before repair: {e}")))?;
             // GEOSMakeValid's original, explicitly selected linework algorithm.
             let params = unsafe { g::GEOSMakeValidParams_create_r(self.handle) };
             if params.is_null() {
@@ -205,39 +240,75 @@ impl<'a> Context<'a> {
     }
     /// The valid individual Polygon/MultiPolygon inputs arrive in stable key order.
     /// GEOS returns an empty or offending multiline in the same order.
+    fn invalid_edges(
+        &self,
+        polygons: &Geometry<'_>,
+        count: usize,
+        gap: f64,
+    ) -> Result<Option<Geometry<'_>>> {
+        let mut raw = ptr::null_mut();
+        let valid = unsafe { g::GEOSCoverageIsValid_r(self.handle, polygons.raw, gap, &mut raw) };
+        let edges = (!raw.is_null()).then(|| Geometry { ctx: self, raw });
+        match (valid, edges) {
+            (1, _) => Ok(None),
+            (0, Some(g))
+                if unsafe { g::GEOSGetNumGeometries_r(self.handle, g.raw) } == count as i32 =>
+            {
+                Ok(Some(g))
+            }
+            _ => Err(self.failure("GEOS could not provide all polygon coverage diagnostics")),
+        }
+    }
+    fn nonempty(&self, raw: *const g::GEOSGeometry) -> Result<bool> {
+        if raw.is_null() {
+            return Err(self.failure("Missing coverage edge"));
+        }
+        match unsafe { g::GEOSisEmpty_r(self.handle, raw) } {
+            0 => Ok(true),
+            1 => Ok(false),
+            _ => Err(self.failure("Unavailable coverage edge")),
+        }
+    }
     pub(super) fn coverage(
         &self,
         collection: &[u8],
         n: usize,
-        gap: f64,
-    ) -> Result<Vec<Option<[f64; 4]>>> {
+        width: f64,
+    ) -> Result<Vec<CoverageEdges>> {
         let polygons = self.read(collection)?;
-        let mut edges = ptr::null_mut();
-        let valid = unsafe { g::GEOSCoverageIsValid_r(self.handle, polygons.raw, gap, &mut edges) };
-        let edges = (!edges.is_null()).then(|| Geometry {
-            ctx: self,
-            raw: edges,
-        });
-        if valid == 1 {
-            return Ok(vec![None; n]);
-        }
-        let edges = edges
-            .filter(|_| valid == 0)
-            .ok_or_else(|| self.failure("GEOS could not check the polygon coverage"))?;
-        if unsafe { g::GEOSGetNumGeometries_r(self.handle, edges.raw) } != n as i32 {
-            return Err(problem("Incomplete GEOS coverage result"));
-        }
+        let exact = self.invalid_edges(&polygons, n, 0.)?;
+        let expanded = if width > 0. {
+            self.invalid_edges(&polygons, n, width)?
+        } else {
+            None
+        };
         (0..n)
             .map(|i| {
-                let edge = unsafe { g::GEOSGetGeometryN_r(self.handle, edges.raw, i as i32) };
-                if edge.is_null() {
-                    return Err(problem("Missing coverage member"));
-                }
-                match unsafe { g::GEOSisEmpty_r(self.handle, edge) } {
-                    1 => Ok(None),
-                    0 => Ok(Some(self.extent(edge)?)),
-                    _ => Err(self.failure("Unavailable coverage edge")),
-                }
+                self.control.check_cancelled().map_err(problem)?;
+                // Both owning collections outlive every borrowed edge in this iteration.
+                let member =
+                    |collection: Option<&Geometry<'_>>| -> Result<Option<*const g::GEOSGeometry>> {
+                        let Some(collection) = collection else {
+                            return Ok(None);
+                        };
+                        let edge =
+                            unsafe { g::GEOSGetGeometryN_r(self.handle, collection.raw, i as i32) };
+                        Ok(self.nonempty(edge)?.then_some(edge))
+                    };
+                let baseline = member(exact.as_ref())?;
+                let mismatch = baseline.map(|edge| self.extent(edge)).transpose()?;
+                let gap = match (member(expanded.as_ref())?, baseline) {
+                    (Some(all), Some(exact)) => {
+                        let only_gap =
+                            self.owned(unsafe { g::GEOSDifference_r(self.handle, all, exact) })?;
+                        self.nonempty(only_gap.raw)?
+                            .then(|| self.extent(only_gap.raw))
+                            .transpose()?
+                    }
+                    (Some(all), None) => Some(self.extent(all)?),
+                    (None, _) => None,
+                };
+                Ok(CoverageEdges { mismatch, gap })
             })
             .collect()
     }

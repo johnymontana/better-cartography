@@ -35,7 +35,7 @@ pub struct GeometryFacts {
     pub extent: Option<[f64; 4]>,
 }
 struct FeatureCheck {
-    before: GeometryFacts,
+    before: Option<GeometryFacts>,
     invalid: Option<(String, Option<[f64; 4]>)>,
     repair: Option<(GeometryFacts, Vec<u8>)>,
 }
@@ -51,6 +51,7 @@ pub enum FindingCode {
     NestedHoles,
     TooFewPoints,
     InvalidGeometry,
+    InvalidCoordinate,
     CoverageMismatch,
     CoverageNarrowGap,
 }
@@ -114,6 +115,7 @@ impl GeometryReport {
 }
 fn code(reason: &str) -> FindingCode {
     match reason {
+        "Invalid Coordinate" => FindingCode::InvalidCoordinate,
         "Self-intersection" | "Ring Self-intersection" => FindingCode::SelfIntersection,
         "Hole lies outside shell" => FindingCode::HoleOutsideShell,
         "Holes are nested" => FindingCode::NestedHoles,
@@ -170,6 +172,7 @@ pub fn check_geometries(
     };
     let mut replacements = BTreeMap::new();
     let mut repaired_bytes = 0;
+    let mut retained_repairs = Vec::new();
     let mut previously_seen: BTreeMap<_, (&str, Option<[f64; 4]>)> = BTreeMap::new();
     let mut duplicates_disclosed = BTreeSet::new();
     let mut coverage_applicable = !rows.is_empty();
@@ -185,11 +188,16 @@ pub fn check_geometries(
             coverage_applicable = false;
             continue;
         };
-        let checked = ctx.feature(wkb, repair)?;
-        coverage_applicable &= !checked.before.empty
-            && checked.invalid.is_none()
-            && matches!(checked.before.family.as_str(), "Polygon" | "MultiPolygon");
-        if checked.before.empty {
+        let checked = ctx
+            .feature(wkb, repair)
+            .map_err(|e| problem(format!("Feature {key}: {e}")))?;
+        let before = checked.before.as_ref();
+        let extent = before.and_then(|facts| facts.extent);
+        coverage_applicable &= checked.invalid.is_none()
+            && before.is_some_and(|facts| {
+                !facts.empty && matches!(facts.family.as_str(), "Polygon" | "MultiPolygon")
+            });
+        if before.is_some_and(|facts| facts.empty) {
             report.add(
                 key,
                 FindingCode::EmptyGeometry,
@@ -199,12 +207,7 @@ pub fn check_geometries(
         }
         if let Some((reason, location)) = checked.invalid {
             report.individual_invalid += 1;
-            report.add(
-                key,
-                code(&reason),
-                reason,
-                location.or(checked.before.extent),
-            )?;
+            report.add(key, code(&reason), reason, location.or(extent))?;
         }
         let digest = Sha256::digest(wkb);
         if let Some((first_key, location)) = previously_seen.get(&digest) {
@@ -220,20 +223,23 @@ pub fn check_geometries(
                 key,
                 FindingCode::DuplicateWkb,
                 format!("Identical geometry bytes also occur at {first_key}"),
-                checked.before.extent,
+                extent,
             )?;
         } else {
-            previously_seen.insert(digest, (key.as_str(), checked.before.extent));
+            previously_seen.insert(digest, (key.as_str(), extent));
         }
         if let Some((after, wkb)) = checked.repair {
             repaired_bytes += wkb.len();
             if repaired_bytes > MAX_BYTES {
                 return Err(problem("Repaired geometry exceeds the 16 MiB run limit"));
             }
+            retained_repairs.push(control.reserve_bytes(wkb.len() as u64).map_err(problem)?);
             replacements.insert(key.clone(), wkb);
             report.repairs.push(RepairChange {
                 source_key: key.clone(),
-                before: checked.before,
+                before: checked.before.ok_or_else(|| {
+                    problem(format!("Feature {key} lacks measurable repair input"))
+                })?,
                 after,
             });
         }
@@ -254,15 +260,10 @@ pub fn check_geometries(
                         .ok_or_else(|| problem("Missing coverage geometry"))?,
                 );
             }
-            let baseline = ctx.coverage(&collection, rows.len(), 0.)?;
-            let expanded = if width > 0. {
-                Some(ctx.coverage(&collection, rows.len(), width)?)
-            } else {
-                None
-            };
+            let edges = ctx.coverage(&collection, rows.len(), width)?;
             let mut valid = true;
-            for (i, (key, _)) in rows.iter().enumerate() {
-                if let Some(extent) = baseline[i] {
+            for ((key, _), edges) in rows.iter().zip(edges) {
+                if let Some(extent) = edges.mismatch {
                     valid = false;
                     report.add(
                         key,
@@ -270,7 +271,8 @@ pub fn check_geometries(
                         "Overlapping or mismatched polygon edges",
                         Some(extent),
                     )?;
-                } else if let Some(extent) = expanded.as_ref().and_then(|v| v[i]) {
+                }
+                if let Some(extent) = edges.gap {
                     valid = false;
                     report.add(
                         key,
