@@ -81,8 +81,13 @@ private func decodeCohort<T: Decodable>(_ type: T.Type, _ json: String) throws -
 private final class ScenarioEditor {
     let document: MapDocument
     let io = MetadataRequest()
-    var draft = ScenarioDraft(), options: CohortOptions?, note = "", review: CohortReview?, inspection: CohortInspection?
-    var pageIndex = 0, changedOnly = false
+    var draft = ScenarioDraft()
+    var options: CohortOptions?
+    var note = ""
+    var review: CohortReview?
+    var inspection: CohortInspection?
+    var pageIndex = 0
+    var changedOnly = false
     private var owner: DocumentLifecycleControl?
     private var staged: PreparedObserverScenario?
     init(_ document: MapDocument) { self.document = document }
