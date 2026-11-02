@@ -706,7 +706,18 @@ mod tests {
         let gradient = json!({"type":"gradient","shape":"linear","units":"object","start":[0.0,0.5],"end":[1.0,0.5],"stops":stops});
         let set = json!({"action":"set","slot_id":slot,"patch":{"surface":gradient}});
         let before = s.revision();
-        assert!(edit(&mut s, set.clone()).unwrap());
+        let outcome = s.invoke(crate::invoke::InvokeRequest::new(
+            "art.appearance.apply",
+            json!({"art_id": art, "expected_revision": before, "edit": set}),
+        ));
+        let crate::invoke::Outcome::Success {
+            revision, result, ..
+        } = outcome
+        else {
+            panic!("public appearance edit failed: {outcome:?}");
+        };
+        assert_eq!(revision, before + 1);
+        assert_eq!(result, json!(true));
         assert_eq!(s.project().schema_version, 13);
         assert!(!edit(&mut s, set.clone()).unwrap());
         assert!(
