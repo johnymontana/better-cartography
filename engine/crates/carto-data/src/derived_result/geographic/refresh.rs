@@ -50,7 +50,7 @@ fn compare(
         .execute_batch(&format!("CREATE TEMP TABLE __carto_geo_compare AS {query}"))?;
     Ok(())
 }
-fn next(
+pub(super) fn next(
     db: Database,
     fork: &GeographicFork,
     run: Uuid,

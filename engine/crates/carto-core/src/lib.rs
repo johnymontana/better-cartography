@@ -19,6 +19,7 @@ pub mod geo;
 pub mod geographic_fork;
 pub mod layer_source;
 pub mod library;
+pub mod lookout_evidence;
 pub mod measurement;
 pub mod package;
 pub mod project;

@@ -59,6 +59,10 @@ pub struct GeographicFork {
     pub local_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incoming: Option<IncomingGeography>,
+    /// Record notes belong to a specific local feature. Split/merge descendants never
+    /// inherit them without a new attribution review.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lookout_records: BTreeMap<String, crate::lookout_evidence::CuratedLookout>,
     /// Replaying the same approved request can never allocate a second set of children.
     pub applied: BTreeMap<Uuid, String>,
 }
@@ -103,6 +107,31 @@ impl GeographicFork {
                 .any(|(id, sha)| id.is_nil() || !hash(sha))
         {
             return Err("Invalid editable geographic layer identity, field or generation.".into());
+        }
+        if self.lookout_records.len() > 50_000 {
+            return Err("Too many curated local records.".into());
+        }
+        for (id, entry) in &self.lookout_records {
+            if id.is_empty()
+                || id.len() > 256
+                || id.chars().any(char::is_control)
+                || entry.original_records.len() > 128
+                || entry
+                    .original_records
+                    .iter()
+                    .any(|(key, h)| key.is_empty() || key.len() > 512 || !hash(h))
+                || entry.corrections.len() > 128
+                || entry.corrections.iter().any(|c| {
+                    !entry.record.citations.contains_key(&c.citation_id)
+                        || c.reason.trim().is_empty()
+                        || c.reason.len() > 4096
+                        || c.previous_geometry_wkt.len() > 4096
+                        || c.corrected_geometry_wkt.len() > 4096
+                })
+            {
+                return Err("Invalid local lookout identity, frozen originals or coordinate-correction history.".into());
+            }
+            entry.record.validate()?;
         }
         if let Some(incoming) = &self.incoming
             && (!self.applied.contains_key(&incoming.generation)

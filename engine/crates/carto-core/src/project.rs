@@ -26,8 +26,9 @@ const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
 const DERIVED_RESULT_SCHEMA_VERSION: u32 = 18;
 const GEOMETRY_REPAIR_SCHEMA_VERSION: u32 = 22;
 const GEOGRAPHIC_FORK_SCHEMA_VERSION: u32 = 28;
-pub const SCHEMA_VERSION: u32 = GEOGRAPHIC_FORK_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12, 18, 22 and 28";
+const LOOKOUT_EVIDENCE_SCHEMA_VERSION: u32 = 31;
+pub const SCHEMA_VERSION: u32 = LOOKOUT_EVIDENCE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12, 18, 22, 28 and 31";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(MEASUREMENT_SCHEMA_VERSION)).contains(&version)
@@ -35,6 +36,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(DERIVED_RESULT_SCHEMA_VERSION)
         || version == u64::from(GEOMETRY_REPAIR_SCHEMA_VERSION)
         || version == u64::from(GEOGRAPHIC_FORK_SCHEMA_VERSION)
+        || version == u64::from(LOOKOUT_EVIDENCE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -165,10 +167,11 @@ impl FromStr for DocumentId {
     ]}}},"required":["layers"]},
     {"properties":{"geographic_forks":false,"schema_version":{"const":18},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096,"additionalProperties":{"not":{"properties":{"recipe":{"properties":{"parameters":{"properties":{"operation":{"const":"repair_linework_v1"}}}}}}}}},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]},
     {"properties":{"geographic_forks":false,"schema_version":{"const":22},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096,"not":{"additionalProperties":{"not":{"properties":{"recipe":{"properties":{"parameters":{"properties":{"operation":{"const":"repair_linework_v1"}}}}}}}}}},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]},
-    {"properties":{"schema_version":{"const":28},"geographic_forks":{"type":"object","minProperties":1,"maxProperties":4096}},"required":["geographic_forks"]}
+    {"properties":{"schema_version":{"const":28},"geographic_forks":{"type":"object","minProperties":1,"maxProperties":4096,"additionalProperties":{"not":{"required":["lookout_records"]}}}},"required":["geographic_forks"]},
+    {"properties":{"schema_version":{"const":31},"geographic_forks":{"type":"object","minProperties":1,"maxProperties":4096,"not":{"additionalProperties":{"not":{"required":["lookout_records"]}}}}},"required":["geographic_forks"]}
 ]))]
 pub struct Project {
-    #[schemars(range(min = 6, max = 28))]
+    #[schemars(range(min = 6, max = 31))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -509,6 +512,13 @@ impl Project {
         })
     }
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self
+            .geographic_forks
+            .values()
+            .any(|f| !f.lookout_records.is_empty())
+        {
+            return LOOKOUT_EVIDENCE_SCHEMA_VERSION;
+        }
         if !self.geographic_forks.is_empty() {
             return GEOGRAPHIC_FORK_SCHEMA_VERSION;
         }

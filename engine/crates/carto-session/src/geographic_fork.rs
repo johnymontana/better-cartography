@@ -42,6 +42,10 @@ pub enum GeographicAction {
         source_key: String,
         name: String,
     },
+    CurateLookout {
+        layer: LayerId,
+        update: Box<carto_data::derived_result::geographic::LookoutUpdate>,
+    },
     CompareSource {
         layer: LayerId,
     },
@@ -68,7 +72,8 @@ impl GeographicRequest {
     pub fn target(&self) -> LayerId {
         match self.action {
             GeographicAction::Fork { source, .. } => source,
-            GeographicAction::Edit { layer, .. }
+            GeographicAction::CurateLookout { layer, .. }
+            | GeographicAction::Edit { layer, .. }
             | GeographicAction::CompareSource { layer }
             | GeographicAction::ResolveSource { layer, .. }
             | GeographicAction::DiscardComparison { layer } => layer,
@@ -224,7 +229,8 @@ impl Session {
                 }
                 (None, vec![])
             }
-            GeographicAction::Edit { .. }
+            GeographicAction::CurateLookout { .. }
+            | GeographicAction::Edit { .. }
             | GeographicAction::CompareSource { .. }
             | GeographicAction::ResolveSource { .. }
             | GeographicAction::DiscardComparison { .. } => (
@@ -379,6 +385,16 @@ impl GeographicWork {
                 let stage = match action {
                     GeographicAction::Edit { edit, .. } => {
                         prepare_edit(db, &fork, id, signature, edit, lease.control())?
+                    }
+                    GeographicAction::CurateLookout { update, .. } => {
+                        carto_data::derived_result::geographic::prepare_lookout_update(
+                            db,
+                            &fork,
+                            id,
+                            signature,
+                            update,
+                            lease.control(),
+                        )?
                     }
                     GeographicAction::CompareSource { .. } => prepare_source_comparison(
                         db,

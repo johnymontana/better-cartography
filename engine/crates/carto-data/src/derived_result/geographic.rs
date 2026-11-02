@@ -1,6 +1,8 @@
 //! Immutable generations for authoritative geographic edits. The original source table is
 //! only read, including when a saved local layer is opened without its provider.
 mod inspection;
+mod lookout;
+pub use lookout::*;
 mod refresh;
 use super::*;
 use crate::geographic_edit::{GeographicEdit, create_geometry, edit_geometry, merge_polygons};
@@ -188,6 +190,7 @@ pub fn prepare_fork(
             base_sha256: String::new(),
             local_sha256: String::new(),
             incoming: None,
+            lookout_records: BTreeMap::new(),
             applied: BTreeMap::from([(run, signature)]),
         },
     )?;
