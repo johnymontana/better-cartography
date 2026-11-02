@@ -573,6 +573,20 @@ mod tests {
         assert!(schema.is_valid(&serde_json::to_value(&p).unwrap()));
         p.attach(None, 0, removed).unwrap();
         assert_eq!(p.schema_version, 12);
+        // A parent with effects cannot hide a newer reader required by a descendant.
+        use crate::art::{Effect, EffectKind, effects::EdgeLight};
+        p.layer_mut(edited_group)
+            .unwrap()
+            .effects
+            .push(Effect::new(EffectKind::InnerGlow(EdgeLight {
+                size_pt: 2.,
+                choke: 0.,
+                opacity: 0.5,
+                color: crate::color::ColorValue::rgb(Color::BLACK),
+                blend: Default::default(),
+            })));
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 12);
         let o = &mut p.layer_mut(id).unwrap().feature_overrides;
         o.set(FeatureScope::Frame(frame), "0", None);
         o.push_conflict(FeatureOverrideConflict {
@@ -604,6 +618,12 @@ mod tests {
             );
         }
         p.layer_mut(id).unwrap().feature_overrides.conflicts.clear();
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 11);
+        let effects = serde_json::to_value(&p).unwrap();
+        assert!(schema.is_valid(&effects));
+        assert_eq!(serde_json::from_value::<Project>(effects).unwrap(), p);
+        p.layer_mut(edited_group).unwrap().effects.clear();
         p.refresh_schema_version();
         assert_eq!(p.schema_version, 9);
         let measured = serde_json::to_value(&p).unwrap();
