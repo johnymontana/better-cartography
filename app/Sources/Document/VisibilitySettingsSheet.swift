@@ -183,11 +183,8 @@ struct VisibilitySettingsSheet: View {
     }
 
     private func readout(_ title: String, value: String) -> some View {
-        LabeledContent(title, value: value)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: title))
-            .accessibilityValue(Text(verbatim: value))
-            .accessibilityAddTraits(.isStaticText)
+        VisibilityReadout(title: title, value: value)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func readoutGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -205,6 +202,33 @@ struct VisibilitySettingsSheet: View {
         error = nil
         document.applyVisibilitySettings(draft, incarnation: incarnation) { error = tableErrorMessage($0) }
         if error == nil { close() }
+    }
+}
+
+/// Keep the complete setting in the native value. AX clients that flatten a
+/// section to one text element still get every region, unit and assumption.
+private struct VisibilityReadout: NSViewRepresentable {
+    let title: String
+    let value: String
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: "")
+        field.isSelectable = true
+        field.refusesFirstResponder = false
+        field.setAccessibilityElement(true)
+        field.font = .preferredFont(forTextStyle: .body)
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        let text = "\(title) — \(value)"
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize? {
+        guard let width = proposal.width, let cell = nsView.cell else { return nil }
+        let bounds = NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)
+        return CGSize(width: width, height: ceil(cell.cellSize(forBounds: bounds).height))
     }
 }
 
