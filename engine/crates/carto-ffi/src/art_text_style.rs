@@ -43,11 +43,11 @@ impl Engine {
         })
     }
 
-    /// Library contents (including style use counts) and fonts report at one revision.
+    /// Library contents and direct style use counts at one revision.
     pub fn typography_library(&self) -> Result<String, EngineError> {
         self.with(|s| {
             Ok(serde_json::to_string(&serde_json::json!({
-                "revision":s.revision(), "styles":s.text_style_list(), "fonts":s.font_report()
+                "revision":s.revision(), "styles":s.text_style_list()
             }))?)
         })
     }
@@ -233,6 +233,12 @@ mod tests {
     #[test]
     fn typography_native_expands_exact_shaped_box_and_refuses_stale_locked_and_closed_edits() {
         let engine = Engine::new();
+        let library: Value = serde_json::from_str(&engine.typography_library().unwrap()).unwrap();
+        assert!(library["styles"].is_array());
+        assert!(
+            library.get("fonts").is_none(),
+            "The styles library must not inspect fonts across the document."
+        );
         let page: Value = serde_json::from_str(
             &engine
                 .page_add(json!({"size_pt":[595,842]}).to_string())

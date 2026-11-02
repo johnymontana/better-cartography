@@ -31,12 +31,9 @@ struct LayoutTypographyInspector: View {
                 LabeledContent("Character style", value: selection.mixed_style ? "Mixed" :
                     (library.styles.first { $0.id == selection.char_style }?.style.name ?? "None"))
             }.disabled(!library.styles.contains { $0.style.kind == "character" } || isPath)
-            ForEach(library.fonts.fonts.filter { $0.substituted && $0.objects.contains(target.record.text.node.id) }) { font in
+            ForEach(selection.substitutions) { font in
                 Label("“\(font.requested.family)” is unavailable. Drawn in \(font.resolved_family ?? "an unresolved family").", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
-            }
-            if library.fonts.truncated_fonts > 0 || library.fonts.fonts.contains(where: { $0.truncated_objects > 0 }) {
-                Text("The document font report lists a limited number of uses.").font(.caption)
             }
         }
         Section("Paragraph · entire text block") {

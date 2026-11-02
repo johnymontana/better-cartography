@@ -1,12 +1,13 @@
 //! The inspector and CLI share grapheme selection and effective named-style values.
+use crate::fonts::RequestedFont;
 use carto_core::art::text_style::{CharBase, check_range, grapheme_boundaries};
-use carto_core::art::{
-    ArtKind, CharProps, MAX_ART_EXTENT_PT, TextFrame, TextProp, TextRun, TextStyleId,
-};
+use carto_core::art::{ArtKind, CharProps, MAX_ART_EXTENT_PT, TextFrame, TextProp, TextStyleId};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::text::problem;
 use super::{TextRecord, TextStyleProps, TextStyleSpec, TextStyleUpdate};
-use crate::{Session, SessionError, ValidationProblem};
+use crate::{Session, SessionError};
 
 /// Typed, revision-bound inspector edits. Each variant delegates one operation
 /// to the same session method used by the corresponding public CLI capability.
@@ -45,6 +46,13 @@ pub enum TypographyEdit {
     },
 }
 
+/// A requested face in the selected characters that the shaper replaced.
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+pub struct TypographyFontSubstitution {
+    pub requested: RequestedFont,
+    pub resolved_family: Option<String>,
+}
+
 /// Character values common to the inspected UTF-8 range. Every mixed property
 /// is named explicitly. `range` is also the range a subsequent edit will use.
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
@@ -56,16 +64,13 @@ pub struct TypographySelection {
     pub char_style: Option<TextStyleId>,
     pub mixed_style: bool,
     pub overrides: Vec<TextProp>,
+    pub substitutions: Vec<TypographyFontSubstitution>,
     /// Area box with the exact height required by the shared line shaper.
     pub expanded_frame: Option<TextFrame>,
 }
 
 fn invalid_range(message: impl Into<String>) -> SessionError {
-    SessionError::Validation(vec![ValidationProblem {
-        path: "/range".into(),
-        code: "range".into(),
-        message: message.into(),
-    }])
+    problem("/range", "range", message)
 }
 
 fn selected_range(
@@ -91,8 +96,7 @@ fn selected_range(
     Ok((range, true))
 }
 
-fn props(base: &CharBase, run: Option<&TextRun>) -> CharProps {
-    let effective = run.map_or_else(|| base.clone(), |r| base.with(&r.props));
+fn props(effective: CharBase) -> CharProps {
     CharProps {
         font: Some(effective.font),
         size_pt: Some(effective.size_pt),
@@ -157,7 +161,11 @@ impl Session {
             ..
         } = &node.kind
         else {
-            unreachable!("text record")
+            return Err(problem(
+                "/art_id",
+                "type",
+                "Select editable artwork text to inspect character ranges.",
+            ));
         };
         let (range, caret) = selected_range(content, range)?;
         let base = CharBase::of(node).expect("text record");
@@ -176,13 +184,23 @@ impl Session {
         if segments.is_empty() || next < range[1] {
             segments.push(None);
         }
-        let mut common = props(&base, segments[0]);
+        let effective = |run: Option<&carto_core::art::TextRun>| {
+            run.map_or_else(|| base.clone(), |r| base.with(&r.props))
+        };
+        let mut common = props(effective(segments[0]));
+        let mut selected_fonts = BTreeSet::new();
         let style = segments[0].and_then(|r| r.char_style);
         let mut mixed = Vec::new();
         let mut overrides = Vec::new();
         let mut mixed_style = false;
         for run in segments {
-            let effective = props(&base, run);
+            let character = effective(run);
+            selected_fonts.insert(RequestedFont {
+                family: character.font.clone(),
+                weight: character.weight,
+                italic: character.italic,
+            });
+            let effective = props(character);
             for property in TextProp::CHARACTER {
                 let mut current = common.clone();
                 current.take(property, &effective);
@@ -200,6 +218,24 @@ impl Session {
             }
             mixed_style |= style != run.and_then(|r| r.char_style);
         }
+        let placed = self.at_page(node.id, node);
+        let items = self.items_of_page(record.record.page_id);
+        let substitutions = carto_render::font_report::node_font_uses(&placed, items)
+            .into_iter()
+            .filter(|font| font.substituted)
+            .filter_map(|font| {
+                let requested = RequestedFont::from_use(&font)?;
+                selected_fonts
+                    .contains(&requested)
+                    .then_some((requested, font.resolved_family))
+            })
+            .collect::<BTreeMap<_, _>>()
+            .into_iter()
+            .map(|(requested, resolved_family)| TypographyFontSubstitution {
+                requested,
+                resolved_family,
+            })
+            .collect();
         let expanded_frame = match (frame, record.layout.required_box_height_pt) {
             (
                 TextFrame::Area {
@@ -228,6 +264,7 @@ impl Session {
             mixed_style,
             overrides,
             expanded_frame,
+            substitutions,
         });
         Ok(record)
     }

@@ -111,7 +111,7 @@ pub struct TextRecord {
     pub runs: Vec<super::TextRunRecord>,
 }
 
-fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
+pub(super) fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
     SessionError::Validation(vec![ValidationProblem {
         path: path.into(),
         code: code.into(),
@@ -195,7 +195,7 @@ fn check_frame_target(frame: &TextFrame, items: &[ArtNode]) -> Result<(), Sessio
 
 impl Session {
     /// The artwork of page `id` (empty when there is no such page).
-    fn items_of_page(&self, id: PageId) -> &[ArtNode] {
+    pub(super) fn items_of_page(&self, id: PageId) -> &[ArtNode] {
         self.project.page(id).map_or(&[], |p| p.items.as_slice())
     }
 

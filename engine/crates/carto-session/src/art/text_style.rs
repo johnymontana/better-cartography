@@ -274,10 +274,9 @@ impl Session {
             .map_err(|e| problem("/fill", "range", format!("fill: {e}")))
     }
 
-    fn style_record(&self, style: &TextStyle) -> TextStyleRecord {
-        let resolved = carto_core::art::text_style::resolve(&self.project.text_styles, style.id)
-            .unwrap_or_default();
-        let (mut text_count, mut run_count) = (0, 0);
+    /// Count every direct use in one walk, including text in nested groups.
+    fn style_uses(&self) -> std::collections::HashMap<TextStyleId, (usize, usize)> {
+        let mut uses = std::collections::HashMap::new();
         for node in self
             .project
             .pages
@@ -290,13 +289,24 @@ impl Session {
                 ..
             } = &node.kind
             {
-                text_count += usize::from(*paragraph_style == Some(style.id));
-                run_count += runs
-                    .iter()
-                    .filter(|r| r.char_style == Some(style.id))
-                    .count();
+                if let Some(id) = paragraph_style {
+                    uses.entry(*id).or_insert((0, 0)).0 += 1;
+                }
+                for id in runs.iter().filter_map(|r| r.char_style) {
+                    uses.entry(id).or_insert((0, 0)).1 += 1;
+                }
             }
         }
+        uses
+    }
+
+    fn style_record(
+        &self,
+        style: &TextStyle,
+        (text_count, run_count): (usize, usize),
+    ) -> TextStyleRecord {
+        let resolved = carto_core::art::text_style::resolve(&self.project.text_styles, style.id)
+            .unwrap_or_default();
         TextStyleRecord {
             style: style.clone(),
             resolved: ResolvedStyle {
@@ -314,8 +324,12 @@ impl Session {
 
     /// The document's text styles, in order.
     pub fn text_style_list(&self) -> Vec<TextStyleRecord> {
+        if self.project.text_styles.is_empty() {
+            return Vec::new();
+        }
+        let uses = self.style_uses();
         (self.project.text_styles.iter())
-            .map(|s| self.style_record(s))
+            .map(|s| self.style_record(s, uses.get(&s.id).copied().unwrap_or_default()))
             .collect()
     }
 
@@ -350,7 +364,7 @@ impl Session {
         validate_text_styles(&styles).map_err(|e| style_problem(e, "/based_on"))?;
         let id = style.id;
         self.execute_art_command(Box::new(AddTextStyle { style }))?;
-        Ok(self.style_record(self.text_style(id)))
+        Ok(self.style_record(self.text_style(id), (0, 0)))
     }
 
     /// Edit a text style as one undo step ("Edit text style “…”"): every
@@ -452,9 +466,9 @@ impl Session {
         }
         self.terrain_writable()?;
         let id = self.existing_text_style(style, "/style_id")?;
-        let usage = self.style_record(self.text_style(id));
-        if usage.text_count > 0
-            || usage.run_count > 0
+        let (texts, runs) = self.style_uses().get(&id).copied().unwrap_or_default();
+        if texts > 0
+            || runs > 0
             || self
                 .project
                 .text_styles

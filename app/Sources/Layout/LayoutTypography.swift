@@ -11,6 +11,13 @@ struct TypographyRecord: Decodable {
         let mixed, overrides: [String]
         let char_style: String?
         let mixed_style: Bool
+        struct Substitution: Decodable, Identifiable {
+            struct Request: Decodable, Hashable { let family: String; let weight: Int; let italic: Bool }
+            var id: Request { requested }
+            let requested: Request
+            let resolved_family: String?
+        }
+        let substitutions: [Substitution]
         let expanded_frame: JSONValue?
     }
     struct Text: Decodable {
@@ -43,22 +50,8 @@ struct TypographyLibrary: Decodable {
         let text_count, run_count: Int
         var id: String { style.id }
     }
-    struct Fonts: Decodable {
-        struct Use: Decodable, Identifiable {
-            struct Request: Decodable, Hashable { let family: String; let weight: Int; let italic: Bool }
-            var id: Request { requested }
-            let requested: Request
-            let resolved_family: String?
-            let substituted: Bool
-            let objects: [String]
-            let truncated_objects: Int
-        }
-        let fonts: [Use]
-        let truncated_fonts: Int
-    }
     let revision: UInt64
     let styles: [Entry]
-    let fonts: Fonts
 
     func children(of entry: Entry) -> [Entry] { styles.filter { $0.style.based_on == entry.id } }
     func replacements(for entry: Entry) -> [Entry] {

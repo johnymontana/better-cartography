@@ -70,6 +70,30 @@ struct LayoutTypographyTests {
         #expect(model.typographyTarget() == nil)
     }
 
+    @Test func inspectorShowsOnlySubstitutionsInSelectedCharacters() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = LayoutWorkspaceModel(document: document)
+        let page = try #require(model.addPage(.a4, landscape: false))
+        let content = "Northern Peaks"
+        let added = try JSONValue.parse(document.engine.artAddText(pageId: page.id,
+            specJson: #"{"at_pt":[50,70],"content":"Northern Peaks","font":{"family":"Helvetica","size_pt":24}}"#))
+        let id = try #require(added.objectValue?["node"]?.objectValue?["id"]?.stringValue)
+        _ = try document.engine.artTextSetRange(artId: id, rangeJson: "[9,14]",
+            propsJson: #"{"font":"CartoDefinitelyMissingFamily"}"#)
+        document.state.refresh(from: document.engine)
+        model.setSelection([id])
+        let draft = LayoutTextDraft(pageID: page.id, artID: id, owner: document.engine.documentLifecycleControl(),
+                                    anchor: .zero, box: nil, content: content)
+        model.textDraft = draft
+        for (word, families) in [("Northern", [String]()), ("Peaks", ["CartoDefinitelyMissingFamily"]),
+                                  (content, ["CartoDefinitelyMissingFamily"])] {
+            model.updateText(draft, content: content, composing: false, selected: (content as NSString).range(of: word))
+            let target = try #require(model.typographyTarget())
+            #expect(target.record.text.selection.substitutions.map { $0.requested.family } == families)
+        }
+    }
+
     @Test func commitPrivateTypingPreservesItsUtf16SelectionForFormatting() throws {
         let document = MapDocument()
         defer { document.close() }

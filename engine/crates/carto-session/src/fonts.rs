@@ -58,6 +58,16 @@ pub struct RequestedFont {
     pub italic: bool,
 }
 
+impl RequestedFont {
+    pub(crate) fn from_use(text: &TextFonts) -> Option<Self> {
+        Some(Self {
+            family: text.requested_family.clone()?,
+            weight: text.weight,
+            italic: text.italic,
+        })
+    }
+}
+
 /// How a requested font is set, worst first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -230,58 +240,61 @@ impl Session {
                 if node.appearance.fill_paint().is_none() {
                     continue;
                 }
-                let Some(text) = node_fonts(&self.at_page(node.id, node), &page.items) else {
+                if !matches!(node.kind, ArtKind::Text { .. }) {
                     continue;
-                };
-                text_count += 1;
-                let ArtKind::Text { font, .. } = &node.kind else {
-                    continue;
-                };
-                let requested = RequestedFont {
-                    family: font.family.clone(),
-                    weight: font.weight,
-                    italic: font.italic,
-                };
-                let at = match fonts.iter().position(|f| f.requested == requested) {
-                    Some(i) => i,
-                    None => {
-                        fonts.push(FontUse {
-                            requested,
-                            status: FontStatus::Ok,
-                            resolved_family: text.resolved_family.clone(),
-                            substituted: text.substituted,
-                            resolved: Vec::new(),
-                            truncated_faces: 0,
-                            objects: Vec::new(),
-                            truncated_objects: 0,
-                            missing_glyphs: 0,
-                            missing_characters: String::new(),
-                            embeddable: true,
-                        });
-                        fonts.len() - 1
-                    }
-                };
-                let entry = &mut fonts[at];
-                entry.status = entry.status.min(status(&text));
-                if entry.objects.len() < MAX_REPORT_OBJECTS {
-                    entry.objects.push(node.id);
-                } else {
-                    entry.truncated_objects += 1;
                 }
-                entry.missing_glyphs += text.missing_glyphs;
-                merge_sample(&mut entry.missing_characters, &text.missing_characters);
-                for face in text.faces {
-                    entry.embeddable &= face.embeddable == Embeddability::Embeddable;
-                    match (entry.resolved.iter_mut()).find(|f| {
-                        f.postscript_name == face.postscript_name
-                            && f.family == face.family
-                            && f.role == face.role
-                    }) {
-                        Some(known) => {
-                            known.glyphs += face.glyphs;
-                            merge_sample(&mut known.characters, &face.characters);
+                text_count += 1;
+                let placed = self.at_page(node.id, node);
+                let mut counted = std::collections::BTreeSet::new();
+                for text in carto_render::font_report::node_font_uses(&placed, &page.items) {
+                    let Some(requested) = RequestedFont::from_use(&text) else {
+                        continue;
+                    };
+                    let first_use = counted.insert(requested.clone());
+                    let at = match fonts.iter().position(|f| f.requested == requested) {
+                        Some(i) => i,
+                        None => {
+                            fonts.push(FontUse {
+                                requested,
+                                status: FontStatus::Ok,
+                                resolved_family: text.resolved_family.clone(),
+                                substituted: text.substituted,
+                                resolved: Vec::new(),
+                                truncated_faces: 0,
+                                objects: Vec::new(),
+                                truncated_objects: 0,
+                                missing_glyphs: 0,
+                                missing_characters: String::new(),
+                                embeddable: true,
+                            });
+                            fonts.len() - 1
                         }
-                        None => entry.resolved.push(face),
+                    };
+                    let entry = &mut fonts[at];
+                    entry.status = entry.status.min(status(&text));
+                    entry.substituted |= text.substituted;
+                    if first_use {
+                        if entry.objects.len() < MAX_REPORT_OBJECTS {
+                            entry.objects.push(node.id);
+                        } else {
+                            entry.truncated_objects += 1;
+                        }
+                    }
+                    entry.missing_glyphs += text.missing_glyphs;
+                    merge_sample(&mut entry.missing_characters, &text.missing_characters);
+                    for face in text.faces {
+                        entry.embeddable &= face.embeddable == Embeddability::Embeddable;
+                        match (entry.resolved.iter_mut()).find(|f| {
+                            f.postscript_name == face.postscript_name
+                                && f.family == face.family
+                                && f.role == face.role
+                        }) {
+                            Some(known) => {
+                                known.glyphs += face.glyphs;
+                                merge_sample(&mut known.characters, &face.characters);
+                            }
+                            None => entry.resolved.push(face),
+                        }
                     }
                 }
             }

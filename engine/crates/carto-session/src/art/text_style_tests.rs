@@ -558,3 +558,74 @@ fn typography_replace_rebinds_derived_styles_and_runs_together_and_undoes() {
     s.redo().unwrap();
     assert_eq!(state(&s), after);
 }
+
+#[test]
+fn typography_reports_the_drawn_substitute_only_for_intersecting_character_runs() {
+    let (mut s, page) = session();
+    let art = title(&mut s, &page, "Northern Peaks", 72.0);
+    let base_family = s
+        .text_layout(&art)
+        .unwrap()
+        .resolved_family
+        .expect("installed system font");
+    s.text_set_range(
+        &art,
+        None,
+        TextStyleProps {
+            font: Some(base_family.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let missing = "CartoDefinitelyMissingFamily";
+    for range in [[0, 3], [5, 7]] {
+        s.text_set_range(
+            &art,
+            Some(range),
+            TextStyleProps {
+                font: Some(missing.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let report = s.font_report();
+    assert_eq!(report.text_count, 1);
+    let missing_use = report
+        .fonts
+        .iter()
+        .find(|f| f.requested.family == missing)
+        .unwrap();
+    assert!(missing_use.substituted);
+    assert_eq!(missing_use.objects.len(), 1);
+    let base = report
+        .fonts
+        .iter()
+        .find(|f| f.requested.family == base_family)
+        .unwrap();
+    assert!(!base.substituted);
+    let selected = |range| s.text_get_range(&art, range).unwrap().selection.unwrap();
+    for range in [Some([0, 3]), Some([5, 5]), Some([2, 10]), None] {
+        let selection = selected(range);
+        assert_eq!(selection.substitutions.len(), 1);
+        let warning = &selection.substitutions[0];
+        assert_eq!(warning.requested, missing_use.requested);
+        assert_eq!(warning.resolved_family, missing_use.resolved_family);
+        assert!(warning.resolved_family.is_some());
+    }
+    for range in [[3, 5], [7, 14], [14, 14]] {
+        assert!(selected(Some(range)).substitutions.is_empty());
+    }
+}
+
+#[test]
+fn typography_ranges_refuse_generated_attribution_text() {
+    let (mut s, page) = session();
+    let spec = serde_json::from_value(serde_json::json!({
+        "at_pt":[24,24], "font":{"family":"Helvetica","size_pt":10}, "prefix":"Source: "
+    }))
+    .unwrap();
+    let block = s.add_attribution(&page, spec).unwrap().node.id.to_string();
+    assert!(s.text_get(&block).unwrap().layout.line_count > 0);
+    assert_eq!(path_of(s.text_get_range(&block, None)), "/art_id");
+}
