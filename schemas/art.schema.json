@@ -3160,6 +3160,16 @@
         "kind": {
           "$ref": "#/$defs/GridKind"
         },
+        "labels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GridLabels"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "interval": {
           "description": "`\"auto\"` when absent.",
           "$ref": "#/$defs/GridInterval",
@@ -3227,6 +3237,74 @@
           ]
         }
       ]
+    },
+    "GridLabels": {
+      "description": "Tick and text offsets are physical page points. Precision counts fractional\nmetres, degrees or seconds, according to the selected format.",
+      "type": "object",
+      "properties": {
+        "sides": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/GridSide"
+          }
+        },
+        "format": {
+          "$ref": "#/$defs/GridLabelFormat"
+        },
+        "precision": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "inside": {
+          "type": "boolean"
+        },
+        "offset_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "font": {
+          "$ref": "#/$defs/FontSpec"
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sides",
+        "format",
+        "precision",
+        "inside",
+        "offset_pt",
+        "font",
+        "color"
+      ]
+    },
+    "GridSide": {
+      "description": "Requested labelled edges, in the frame's local coordinates.",
+      "type": "string",
+      "enum": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ]
+    },
+    "GridLabelFormat": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "decimal_degrees",
+        "dms"
+      ]
+    },
+    "Color": {
+      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+      "type": "string",
+      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
     },
     "GridInterval": {
       "description": "How far apart a grid's lines are: chosen from what the frame shows\n(`\"auto\"`, 3 to 12 lines an axis where the frame's aspect allows), or a\nfixed value (`{\"value\": 30}`): degrees for a graticule, grid-CRS units\nfor a projected grid.",
@@ -7239,6 +7317,16 @@
         "style": {
           "$ref": "#/$defs/Appearance"
         },
+        "labels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GridLabels"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "resolved_interval": {
           "description": "The interval drawn (an automatic one resolved), in `unit`s; absent\nwhen the grid draws nothing (`warnings` says why).",
           "type": [
@@ -7256,6 +7344,19 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0
+        },
+        "placed_labels": {
+          "description": "Edge labels placed or suppressed by the page renderer.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 0
+        },
+        "suppressed_labels": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 0
         },
         "untransformable": {
           "description": "The portions of its lines that do not project into the frame CRS,\nwhich are not drawn.",

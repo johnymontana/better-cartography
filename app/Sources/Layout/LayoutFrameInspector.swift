@@ -93,6 +93,8 @@ struct LayoutFrameInspector: View {
                 Text("The frame keeps its own centre and scale: the Map workspace's view is unchanged.")
                     .font(.caption)
             }
+            FrameGridLabelsSection(model: model, frame: frame)
+                .id(frame.id)
             // #859: per-frame layer visibility and labels.
             FrameOverridesSection(model: model, frame: frame)
         }

@@ -31,7 +31,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Page,
         kind: Kind::Inspect,
-        summary: "A map frame's grids, bottom first, with what each draws: its kind (a WGS 84 graticule, or a projected grid in its own CRS or the frame's), its interval (auto or a value) and the interval it resolves to with its unit (degree, metre), its style, how many lines cross the frame, the portions of lines that do not project into the frame CRS (which are not drawn, e.g. Web Mercator's polar parallels), and why a grid draws nothing (a projected grid without a CRS in a geographic frame).",
+        summary: "A map frame's grids, bottom first, with what each draws: its kind (a WGS 84 graticule, or a projected grid in its own CRS or the frame's), its interval (auto or a value) and the interval it resolves to with its unit (degree, metre), its stroke and optional edge labels, how many labels were placed or suppressed, how many lines cross the frame, the portions of lines that do not project into the frame CRS (which are not drawn, e.g. Web Mercator's polar parallels), and why a grid draws nothing (a projected grid without a CRS in a geographic frame).",
         arguments: &[ART_ID],
         result: ValueType::Json {
             schema: "art.schema.json#/$defs/FrameGrids",
@@ -47,7 +47,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.frame_grids"],
             ffi: &["Engine.art_frame_grids"],
             cli: &["art grid"],
-            native: &[],
+            native: &["FrameGridLabelsSection"],
         },
     },
     Capability {
@@ -55,7 +55,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Page,
         kind: Kind::Action,
-        summary: "Replace a map frame's graticules and projected grids as one undo step (an empty list removes them): each {kind: {type: graticule} | {type: projected, crs?}, interval: \"auto\" | {value}, style}. A graticule draws WGS 84 meridians and parallels every interval degrees as curves densified to 0.01 pt in the frame CRS, split where they do not project or jump across the antimeridian; a projected grid draws straight lines of constant x and y every interval units of its CRS (the frame's when absent). auto takes 3 to 12 lines an axis where the frame's aspect allows. The style takes stroke slots only (dash, CMYK and spot paints reach every output); a new grid is a 0.25 pt grey line. Unchanged when the grids are the same; refused while the frame is locked, for a node that is not a frame, an interval not more than 0 or making more than 1000 lines in the frame, and a grid CRS that is unreadable or geographic.",
+        summary: "Replace a map frame's graticules and projected grids as one undo step (an empty list removes them): each {kind: {type: graticule} | {type: projected, crs?}, interval: \"auto\" | {value}, style, labels?}. Edge labels specify sides, format, precision, inside, offset_pt, font and color. A graticule draws WGS 84 meridians and parallels every interval degrees as curves densified to 0.01 pt in the frame CRS, split where they do not project or jump across the antimeridian; a projected grid draws straight lines of constant x and y every interval units of its CRS (the frame's when absent). auto takes 3 to 12 lines an axis where the frame's aspect allows. The style takes stroke slots only (dash, CMYK and spot paints reach every output); a new grid is a 0.25 pt grey line. Unchanged when the grids are the same; refused while the frame is locked, for a node that is not a frame, an interval not more than 0 or making more than 1000 lines in the frame, and a grid CRS that is unreadable or geographic.",
         arguments: &[
             ART_ID,
             arg(
@@ -74,10 +74,16 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#872",
         tests: TESTS,
         bindings: Bindings {
-            session: &["Session.set_frame_grids"],
-            ffi: &["Engine.art_frame_grid_set"],
+            session: &[
+                "Session.set_frame_grids",
+                "Session.set_frame_grids_if_current",
+            ],
+            ffi: &[
+                "Engine.art_frame_grid_set",
+                "Engine.art_frame_grid_set_native",
+            ],
             cli: &["art grid"],
-            native: &[],
+            native: &["FrameGridLabelsSection"],
         },
     },
 ];

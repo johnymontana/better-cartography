@@ -36,6 +36,22 @@ impl Engine {
         let grids: Vec<FrameGrid> = serde_json::from_str(&grids_json).map_err(failed)?;
         self.with(|s| s.set_frame_grids(&art_id, grids))
     }
+
+    /// Host-only compare and replace under this document's native edit authority.
+    pub fn art_frame_grid_set_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        incarnation: String,
+        art_id: String,
+        expected_json: String,
+        grids_json: String,
+    ) -> Result<bool, EngineError> {
+        let expected: Vec<FrameGrid> = serde_json::from_str(&expected_json).map_err(failed)?;
+        let grids: Vec<FrameGrid> = serde_json::from_str(&grids_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            s.set_frame_grids_if_current(&incarnation, &art_id, &expected, grids)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -78,6 +94,29 @@ mod tests {
                 .art_frame_grid_set(id.clone(), grids.to_string())
                 .unwrap()
         );
+        // Another editor installed `grids` after the native sheet observed an
+        // empty list. Neither a stale list nor a replaced document may commit.
+        let control = engine.document_lifecycle_control();
+        let admission = control.begin_native_edit().unwrap();
+        let revision = engine.revision();
+        for (owner, expected) in [
+            (control.incarnation_id(), "[]".into()),
+            (uuid::Uuid::new_v4().to_string(), grids.to_string()),
+        ] {
+            assert!(
+                engine
+                    .art_frame_grid_set_native(
+                        admission.clone(),
+                        owner,
+                        id.clone(),
+                        expected,
+                        "[]".into()
+                    )
+                    .is_err()
+            );
+            assert_eq!(engine.revision(), revision);
+        }
+        admission.finish();
         let listed: Value =
             serde_json::from_str(&engine.art_frame_grids(id.clone()).unwrap()).unwrap();
         assert_eq!(listed["grids"][0]["resolved_interval"], 10.0);
