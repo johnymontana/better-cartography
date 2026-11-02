@@ -94,7 +94,7 @@ final class LayoutWorkspaceModel {
     var textSelectionBytes: [Int]?
     var typographyDraftPending = false
     var showTypeLibrary = false
-    @ObservationIgnored var cachedTypography: TypographyTarget?
+    @ObservationIgnored var cachedTypography: (key: String, target: TypographyTarget)?
     @ObservationIgnored var cachedTypeLibrary: (key: String, record: TypographyLibrary)?
     @ObservationIgnored var focusPageCanvas: (() -> Void)?
     /// The anchor tool's selected nodes and running drag (#861, `NodeTool`):

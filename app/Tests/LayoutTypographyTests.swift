@@ -74,6 +74,54 @@ struct LayoutTypographyTests {
         #expect(model.typographyTarget() == nil)
     }
 
+    @Test func libraryCanApplyNewStyleToTheSameSelectionAfterAHostRefresh() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        func step<T>(_ action: () throws -> T) rethrows -> T {
+            manager.beginUndoGrouping()
+            defer { manager.endUndoGrouping() }
+            return try action()
+        }
+        let model = LayoutWorkspaceModel(document: document)
+        let page = try #require(step { model.addPage(.a4, landscape: false) })
+        let text = "Glacier / Northwest"
+        let art = try step {
+            let art = try JSONValue.parse(document.engine.artAddText(pageId: page.id,
+                specJson: #"{"at_pt":[25,45],"content":"Glacier / Northwest","font":{"family":"Georgia","size_pt":18}}"#))
+            document.consumeNativeHistory()
+            return art
+        }
+        let id = try #require(art.objectValue?["node"]?.objectValue?["id"]?.stringValue)
+        document.state.refresh(from: document.engine)
+        model.setSelection([id])
+        let owner = document.engine.documentLifecycleControl()
+        let draft = LayoutTextDraft(pageID: page.id, artID: id, owner: owner, anchor: .zero, box: nil, content: text)
+        model.textDraft = draft
+        model.updateText(draft, content: text, composing: false, selected: NSRange(location: 0, length: text.utf16.count))
+        let original = try #require(model.typographyTarget())
+        let create: [String: JSONValue] = ["action": .string("add_style"),
+            "spec": .object(["kind": .string("character"), "name": .string("Atlas section")])]
+        #expect(step { model.applyType(create, label: "Create", revision: original.record.revision, owner: owner, selection: original) })
+        // A sheet refreshes immediately after Create. A later History snapshot can refresh the
+        // canvas again without changing the engine revision or selected byte range.
+        let library = try #require(model.typeLibrary())
+        let target = try #require(model.typographyTarget())
+        let style = try #require(library.styles.first(where: { $0.style.name == "Atlas section" }))
+        #expect(style.run_count == 0)
+        let apply: [String: JSONValue] = ["action": .string("apply"), "art_id": .string(id),
+                                          "style_id": .string(style.id), "range": target.bytes]
+        document.state.refresh(from: document.engine)
+        #expect(step { model.applyType(apply, label: "Apply", revision: library.revision, owner: owner, selection: target) })
+        #expect(model.typeLibrary()?.styles.first?.run_count == 1)
+        #expect(model.typographyTarget()?.record.text.selection.char_style == style.id)
+        let current = try #require(model.typographyTarget())
+        model.updateText(draft, content: text, composing: false, selected: NSRange(location: 0, length: 7))
+        #expect(!model.applyType(apply, label: "Refuse changed range", revision: current.record.revision,
+                                 owner: owner, selection: current))
+    }
+
     @Test func editorEnclosesTheEntireStyledTitleAndPreservesAnAreaBoxWidth() {
         let canvas = CGSize(width: 1000, height: 700)
         let anchor = CGPoint(x: 70, y: 160)

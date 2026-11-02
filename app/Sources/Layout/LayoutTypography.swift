@@ -102,16 +102,19 @@ extension LayoutWorkspaceModel {
             range = selected
         } else { range = nil }
         let encoded = range.map { JSONValue.array($0.map { .integer(Int64($0)) }).jsonText }
-        let key = "\(owner.incarnationId())#\(document.state.refreshGeneration)#\(item.id)#\(encoded ?? "object")"
-        if let cached = cachedTypography, cached.key == key { return cached }
+        let scope = "\(owner.incarnationId())#\(item.id)#\(encoded ?? "object")"
+        let cacheKey = "\(scope)#\(document.state.refreshGeneration)"
+        if let cached = cachedTypography, cached.key == cacheKey { return cached.target }
         guard let json = try? document.engine.typographyInspect(artId: item.id, rangeJson: encoded),
               let record = try? JSONDecoder().decode(TypographyRecord.self, from: Data(json.utf8)) else { return nil }
         if let draft = textDraft {
             guard let content = record.text.node.kind["content"]?.stringValue,
                   content.utf8.elementsEqual(draft.original.utf8) else { return nil }
         }
-        let target = TypographyTarget(key: key, owner: owner, record: record, fromEditor: range != nil)
-        cachedTypography = target
+        // A host refresh invalidates the inspection cache. Only a changed revision, selection or
+        // document invalidates the editor's target, including an open style library sheet.
+        let target = TypographyTarget(key: "\(scope)#\(record.revision)", owner: owner, record: record, fromEditor: range != nil)
+        cachedTypography = (cacheKey, target)
         return target
     }
 
