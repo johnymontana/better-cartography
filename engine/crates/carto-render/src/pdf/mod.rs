@@ -244,7 +244,7 @@ pub enum PdfError {
     #[error("{}", .0.message())]
     Pdfx(PdfxRefusal),
     /// A group with a drop shadow or a blur (#885): the PDF mapping is #900.
-    #[error("drop shadows and blurs in PDF arrive with #900")]
+    #[error("shadows, glows and blurs in PDF arrive with #900")]
     Effects,
     /// An opacity or luminance mask (#882), which the PDF writer maps to
     /// soft masks with #900.

@@ -184,6 +184,12 @@
     "effect_patch": {
       "$ref": "#/$defs/EffectPatch"
     },
+    "effect_edit": {
+      "$ref": "#/$defs/EffectEdit"
+    },
+    "layer_effect_record": {
+      "$ref": "#/$defs/LayerEffectRecord"
+    },
     "frame_grid": {
       "$ref": "#/$defs/FrameGrid"
     },
@@ -306,6 +312,8 @@
     "effect_record",
     "effect_spec",
     "effect_patch",
+    "effect_edit",
+    "layer_effect_record",
     "frame_grid",
     "frame_grids",
     "text_style",
@@ -2892,6 +2900,127 @@
             "dx_pt",
             "dy_pt",
             "blur_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "Physical size sets the full-strength edge and its soft tail. A choke of\nzero uses the entire size for blur. At one the edge is entirely hard.",
+          "type": "object",
+          "properties": {
+            "dx_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "dy_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "choke": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "blend": {
+              "$ref": "#/$defs/BlendMode",
+              "default": "normal"
+            },
+            "type": {
+              "type": "string",
+              "const": "inner_shadow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "dx_pt",
+            "dy_pt",
+            "size_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "Physical size sets the full-strength edge and its soft tail. A choke of\nzero uses the entire size for blur. At one the edge is entirely hard.",
+          "type": "object",
+          "properties": {
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "choke": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "blend": {
+              "$ref": "#/$defs/BlendMode",
+              "default": "normal"
+            },
+            "type": {
+              "type": "string",
+              "const": "inner_glow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "size_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "Physical size sets the full-strength edge and its soft tail. A choke of\nzero uses the entire size for blur. At one the edge is entirely hard.",
+          "type": "object",
+          "properties": {
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "choke": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "blend": {
+              "$ref": "#/$defs/BlendMode",
+              "default": "normal"
+            },
+            "type": {
+              "type": "string",
+              "const": "outer_glow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "size_pt",
             "color"
           ]
         },
@@ -6222,7 +6351,7 @@
           "$ref": "#/$defs/ColorLocation"
         },
         "what": {
-          "description": "`swatch`, `fill`, `stroke` or `drop_shadow` (#885).",
+          "description": "`swatch`, `fill`, `stroke` or a coloured artwork effect kind (#885).",
           "type": "string"
         },
         "name": {
@@ -6360,7 +6489,7 @@
           "$ref": "#/$defs/ColorLocation"
         },
         "what": {
-          "description": "`swatch`, `fill`, `stroke` or `drop_shadow` (#885).",
+          "description": "`swatch`, `fill`, `stroke` or a coloured artwork effect kind (#885).",
           "type": "string"
         },
         "name": {
@@ -7555,6 +7684,30 @@
           "format": "double",
           "default": null
         },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "choke": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "blend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlendMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "enabled": {
           "description": "True when absent.",
           "type": [
@@ -7584,7 +7737,10 @@
       "type": "string",
       "enum": [
         "drop_shadow",
-        "blur"
+        "blur",
+        "inner_shadow",
+        "inner_glow",
+        "outer_glow"
       ]
     },
     "EffectPatch": {
@@ -7636,6 +7792,30 @@
           ],
           "format": "double"
         },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "choke": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "blend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlendMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "enabled": {
           "type": [
             "boolean",
@@ -7644,6 +7824,105 @@
         }
       },
       "additionalProperties": false
+    },
+    "EffectEdit": {
+      "description": "One edit to a layer's effect stack.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "spec": {
+              "$ref": "#/$defs/EffectSpec"
+            },
+            "op": {
+              "type": "string",
+              "const": "add"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "spec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "effect_id": {
+              "type": "string"
+            },
+            "patch": {
+              "$ref": "#/$defs/EffectPatch"
+            },
+            "op": {
+              "type": "string",
+              "const": "set"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "effect_id",
+            "patch"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "effect_id": {
+              "type": "string"
+            },
+            "op": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "effect_id"
+          ]
+        }
+      ]
+    },
+    "LayerEffectRecord": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          }
+        },
+        "outset_pt": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "layer_id",
+        "revision",
+        "name",
+        "effects",
+        "outset_pt"
+      ]
     },
     "FrameGrids": {
       "description": "A map frame's grids, as `page.frame_grid.list` reports them.",

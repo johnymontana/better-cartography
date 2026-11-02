@@ -23,6 +23,9 @@ fn add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         color: a.opt::<ColorValue>("color")?,
         opacity: a.opt_f64("opacity")?,
         radius_pt: a.opt_f64("radius_pt")?,
+        size_pt: a.opt_f64("size_pt")?,
+        choke: a.opt_f64("choke")?,
+        blend: a.opt("blend")?,
         enabled: a.opt_bool("enabled")?,
         index: a.opt::<usize>("index")?,
     };
@@ -41,6 +44,9 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         color: a.opt::<ColorValue>("color")?,
         opacity: a.opt_f64("opacity")?,
         radius_pt: a.opt_f64("radius_pt")?,
+        size_pt: a.opt_f64("size_pt")?,
+        choke: a.opt_f64("choke")?,
+        blend: a.opt("blend")?,
         enabled: a.opt_bool("enabled")?,
     };
     Ok(Reply::value(
@@ -58,7 +64,23 @@ fn remove(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     ))
 }
 
+fn layer_get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let record = s.layer_effect_get(&a.str("layer_id")?)?;
+    Ok(Reply::value(result_json(&record)?, "Layer effects"))
+}
+
+fn layer_set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let changed = s.layer_effect_edit(
+        &a.str("layer_id")?,
+        a.get("expected_revision")?,
+        a.get("edit")?,
+    )?;
+    Ok(Reply::value(changed, "Layer effects updated"))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("layer.effect.get", layer_get),
+    ("layer.effect.set", layer_set),
     ("art.effect.get", get),
     ("art.effect.add", add),
     ("art.effect.set", set),

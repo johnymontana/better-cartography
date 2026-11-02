@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow};
 use carto_core::art::{Effect, EffectKind};
 use carto_core::color::{ColorValue, PaintRef};
+use carto_core::display_list::BlendMode;
 use carto_session::{EffectKindName, EffectPatch, EffectSpec, SessionError};
 use clap::{ArgGroup, Args, Subcommand};
 
@@ -66,6 +67,12 @@ pub(crate) enum EffectAction {
         opacity: Option<f64>,
         #[arg(long, value_parser = parse_length)]
         radius: Option<f64>,
+        #[arg(long, value_parser = parse_length)]
+        size: Option<f64>,
+        #[arg(long)]
+        choke: Option<f64>,
+        #[arg(long)]
+        blend: Option<BlendMode>,
         /// Switch the effect on.
         #[arg(long)]
         enable: bool,
@@ -105,6 +112,9 @@ pub(crate) enum AddKind {
         #[command(flatten)]
         common: AddCommon,
     },
+    InnerShadow(EdgeOptions),
+    InnerGlow(EdgeOptions),
+    OuterGlow(EdgeOptions),
     /// A Gaussian blur of the node's drawing.
     Blur {
         /// Softness: an edge fades over this width (`3pt`; σ is half of
@@ -114,6 +124,44 @@ pub(crate) enum AddKind {
         #[command(flatten)]
         common: AddCommon,
     },
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct EdgeOptions {
+    #[arg(long, value_parser = parse_length)]
+    size: Option<f64>,
+    #[arg(long)]
+    choke: Option<f64>,
+    #[arg(long, value_parser = parse_color)]
+    color: Option<ColorValue>,
+    #[arg(long)]
+    opacity: Option<f64>,
+    #[arg(long)]
+    blend: Option<BlendMode>,
+    #[arg(long, value_parser = parse_length, allow_hyphen_values = true)]
+    dx: Option<f64>,
+    #[arg(long, value_parser = parse_length, allow_hyphen_values = true)]
+    dy: Option<f64>,
+    #[command(flatten)]
+    common: AddCommon,
+}
+
+impl EdgeOptions {
+    fn spec(self, kind: EffectKindName) -> (EffectSpec, AddCommon) {
+        (
+            EffectSpec {
+                size_pt: self.size,
+                choke: self.choke,
+                color: self.color,
+                opacity: self.opacity,
+                blend: self.blend,
+                dx_pt: self.dx,
+                dy_pt: self.dy,
+                ..EffectSpec::new(kind)
+            },
+            self.common,
+        )
+    }
 }
 
 #[derive(Args, Debug)]
@@ -168,6 +216,24 @@ fn effect_line(effect: &Effect) -> String {
             pt(*blur_pt),
             pt(*opacity),
         ),
+        EffectKind::InnerShadow { light, .. }
+        | EffectKind::InnerGlow(light)
+        | EffectKind::OuterGlow(light) => {
+            let mut text = format!(
+                "{} {} size {} pt choke {} color {} opacity {} blend {}",
+                effect.id(),
+                effect.kind().name(),
+                pt(light.size_pt),
+                pt(light.choke),
+                light.color,
+                pt(light.opacity),
+                light.blend
+            );
+            if let EffectKind::InnerShadow { dx_pt, dy_pt, .. } = effect.kind() {
+                text.push_str(&format!(" dx {} pt dy {} pt", pt(*dx_pt), pt(*dy_pt)));
+            }
+            text
+        }
         EffectKind::Blur { radius_pt } => {
             format!("{} blur radius {} pt", effect.id(), pt(*radius_pt))
         }
@@ -235,6 +301,9 @@ pub(crate) fn run(action: EffectAction, events: bool) -> Result<()> {
                     },
                     common,
                 ),
+                AddKind::InnerShadow(args) => args.spec(EffectKindName::InnerShadow),
+                AddKind::InnerGlow(args) => args.spec(EffectKindName::InnerGlow),
+                AddKind::OuterGlow(args) => args.spec(EffectKindName::OuterGlow),
                 AddKind::Blur { radius, common } => (
                     EffectSpec {
                         radius_pt: radius,
@@ -270,6 +339,9 @@ pub(crate) fn run(action: EffectAction, events: bool) -> Result<()> {
             color,
             opacity,
             radius,
+            size,
+            choke,
+            blend,
             enable,
             disable,
         } => {
@@ -280,6 +352,9 @@ pub(crate) fn run(action: EffectAction, events: bool) -> Result<()> {
                 color,
                 opacity,
                 radius_pt: radius,
+                size_pt: size,
+                choke,
+                blend,
                 enabled: (enable || disable).then_some(enable),
             };
             let mut s = open_cli_session(&package)?;

@@ -56,6 +56,9 @@ impl Command for SetArtAppearance {
         }
         self.name = node.name.clone();
         node.appearance = self.after.clone();
+        if self.before.contains_edge_effect() != self.after.contains_edge_effect() {
+            project.refresh_schema_version();
+        }
         Ok(())
     }
 
@@ -70,6 +73,9 @@ impl Command for SetArtAppearance {
             )));
         }
         node.appearance = self.before.clone();
+        if self.before.contains_edge_effect() != self.after.contains_edge_effect() {
+            project.refresh_schema_version();
+        }
         Ok(())
     }
 }

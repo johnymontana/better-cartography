@@ -1116,7 +1116,7 @@ pub(crate) fn sk_color(c: Color) -> SkColor {
     SkColor::from_argb(c.a, c.r, c.g, c.b)
 }
 
-fn sk_blend(b: BlendMode) -> SkBlend {
+pub(crate) fn sk_blend(b: BlendMode) -> SkBlend {
     match b {
         BlendMode::Normal => SkBlend::SrcOver,
         BlendMode::Multiply => SkBlend::Multiply,

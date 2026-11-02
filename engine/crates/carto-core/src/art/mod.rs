@@ -661,6 +661,8 @@ pub enum ArtField {
     EffectColor,
     EffectOpacity,
     EffectRadiusPt,
+    EffectSizePt,
+    EffectChoke,
     /// A group's mask (#882): a child that is not directly in it, a map
     /// frame, the clip child, or masked groups nested too deep.
     Mask,
@@ -795,6 +797,8 @@ impl ArtField {
             ArtField::EffectColor => "color",
             ArtField::EffectOpacity => "opacity",
             ArtField::EffectRadiusPt => "radius_pt",
+            ArtField::EffectSizePt => "size_pt",
+            ArtField::EffectChoke => "choke",
             ArtField::Mask => "mask",
             ArtField::Grids => "grids",
             ArtField::ParagraphStyle => "paragraph_style",
@@ -1004,6 +1008,12 @@ impl Page {
 }
 
 impl ArtNode {
+    /// Whether this subtree requires the reader that introduced edge effects.
+    pub(crate) fn contains_edge_effect(&self) -> bool {
+        self.appearance.contains_edge_effect()
+            || matches!(&self.kind, ArtKind::Group {children, ..} if children.iter().any(Self::contains_edge_effect))
+    }
+
     /// A visible, unlocked node of `kind` with the identity transform and no
     /// fill or stroke.
     pub fn new(name: impl Into<String>, kind: ArtKind) -> ArtNode {

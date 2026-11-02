@@ -309,6 +309,7 @@ fn write_svg_inner<'a>(
         && root.blend == BlendMode::Normal
         && root.clip.is_none()
         && root.mask.is_none()
+        && root.effects.is_empty()
         && !root.is_transformed();
     // Every group's id is settled before any feature, clip or text path
     // takes one, so it does not depend on how many of those come first; and
@@ -802,7 +803,82 @@ impl Writer<'_> {
         let mut input = "SourceGraphic".to_string();
         for (i, effect) in g.effects.iter().enumerate() {
             let result = format!("effect-{}", i + 1);
+            let step = |name: &str| format!("{result}-{name}");
             match *effect {
+                Effect::EdgeLight {
+                    inner,
+                    offset,
+                    spread,
+                    sigma,
+                    color,
+                    blend,
+                } => {
+                    let mut edge = input.clone();
+                    if spread > 0.0 {
+                        f.push_str("<feMorphology");
+                        attr(&mut f, "in", &edge);
+                        attr(&mut f, "operator", if inner { "erode" } else { "dilate" });
+                        attr(&mut f, "radius", &n(spread));
+                        edge = step("spread");
+                        attr(&mut f, "result", &edge);
+                        f.push_str("/>\n");
+                    }
+                    if sigma > 0.0 {
+                        f.push_str("<feGaussianBlur");
+                        attr(&mut f, "in", &edge);
+                        attr(&mut f, "stdDeviation", &n(sigma));
+                        edge = step("soft");
+                        attr(&mut f, "result", &edge);
+                        f.push_str("/>\n");
+                    }
+                    if offset != [0.0; 2] {
+                        f.push_str("<feOffset");
+                        attr(&mut f, "in", &edge);
+                        attr(&mut f, "dx", &n(offset[0]));
+                        attr(&mut f, "dy", &n(offset[1]));
+                        edge = step("shift");
+                        attr(&mut f, "result", &edge);
+                        f.push_str("/>\n");
+                    }
+                    f.push_str("<feComposite");
+                    attr(&mut f, "in", if inner { &input } else { &edge });
+                    attr(&mut f, "in2", if inner { &edge } else { &input });
+                    attr(&mut f, "operator", "arithmetic");
+                    attr(&mut f, "k2", "1");
+                    attr(&mut f, "k3", "-1");
+                    edge = step("edge");
+                    attr(&mut f, "result", &edge);
+                    f.push_str("/>\n");
+                    f.push_str("<feFlood");
+                    paint_attrs(&mut f, "flood-color", Color { a: 255, ..color });
+                    attr(
+                        &mut f,
+                        "flood-opacity",
+                        &fmt_num(f64::from(color.a) / 255.0, 3),
+                    );
+                    attr(&mut f, "result", &step("color"));
+                    f.push_str("/>\n<feComposite");
+                    attr(&mut f, "in", &step("color"));
+                    attr(&mut f, "in2", &edge);
+                    attr(&mut f, "operator", "in");
+                    let tint = step("tint");
+                    attr(&mut f, "result", &tint);
+                    f.push_str("/>\n<feBlend");
+                    attr(&mut f, "mode", css_blend(blend).unwrap_or("normal"));
+                    attr(&mut f, "in", if inner { &tint } else { &input });
+                    attr(&mut f, "in2", if inner { &input } else { &tint });
+                    let painted = step("painted");
+                    attr(&mut f, "result", if inner { &painted } else { &result });
+                    f.push_str("/>\n");
+                    if inner {
+                        f.push_str("<feComposite");
+                        attr(&mut f, "in", &painted);
+                        attr(&mut f, "in2", &input);
+                        attr(&mut f, "operator", "atop");
+                        attr(&mut f, "result", &result);
+                        f.push_str("/>\n");
+                    }
+                }
                 Effect::Blur { sigma } => {
                     f.push_str("<feGaussianBlur");
                     attr(&mut f, "in", &input);
@@ -815,7 +891,6 @@ impl Writer<'_> {
                     sigma,
                     color,
                 } => {
-                    let step = |name: &str| format!("{result}-{name}");
                     f.push_str("<feGaussianBlur");
                     attr(&mut f, "in", &input);
                     attr(&mut f, "stdDeviation", &n(sigma.max(0.0)));

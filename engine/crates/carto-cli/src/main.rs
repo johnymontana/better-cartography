@@ -795,6 +795,16 @@ struct LayerEdit {
 
 #[derive(Subcommand)]
 enum LayerAction {
+    /// Inspect a layer's effect stack or apply one revision-bound edit.
+    Effects {
+        package: PathBuf,
+        layer: String,
+        /// A typed add, set or remove operation, as in art.schema.json.
+        #[arg(long, requires = "revision")]
+        edit: Option<String>,
+        #[arg(long, requires = "edit")]
+        revision: Option<u64>,
+    },
     /// Move a layer to a position at the top level or in a group.
     Move {
         package: PathBuf,
@@ -969,6 +979,21 @@ fn edit_layer(edit: LayerEdit, events: bool) -> Result<()> {
 
 fn layer_action(action: LayerAction, events: bool) -> Result<()> {
     match action {
+        LayerAction::Effects {
+            package,
+            layer,
+            edit,
+            revision,
+        } => {
+            let mut s = open_cli_session(&package)?;
+            if let (Some(edit), Some(revision)) = (edit, revision) {
+                let edit = serde_json::from_str(&edit)?;
+                if s.layer_effect_edit(&layer, revision, edit)? {
+                    save_cli_session(&mut s, &package, events)?;
+                }
+            }
+            println!("{}", serde_json::to_string(&s.layer_effect_get(&layer)?)?);
+        }
         LayerAction::Move {
             package,
             layer,
