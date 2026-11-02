@@ -134,6 +134,77 @@ struct LayoutCanvasTests {
         #expect(asked == 5)
     }
 
+    @Test func aGroupedMapFrameFollowsLayerEditsAndUndoWithoutChangingThePage() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        func step<T>(_ action: () throws -> T) rethrows -> T {
+            manager.beginUndoGrouping()
+            defer { manager.endUndoGrouping() }
+            return try action()
+        }
+        let model = LayoutWorkspaceModel(document: document, defaults: try defaults("map-inputs"))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).geojson")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(#"{"type":"Point","coordinates":[0,0]}"#.utf8).write(to: file)
+        let imported = step {
+            document.performEngineEdit("Import") {
+                _ = try $0.importVector(path: file.path, name: "Lookout")
+                return true
+            }
+        }
+        #expect(imported)
+        let layer = try #require(document.state.layers.first?.id)
+        let staticPage = try #require(step { model.addPage(.a4, landscape: false) })
+        let mapPage = try #require(step { model.addPage(.a4, landscape: false) })
+        let frame = try #require(step { model.addMapFrame() })
+        #expect(step { model.group([frame]) })
+        #expect(model.pageItems.first(where: { $0.id == frame })?.parentID != nil)
+        let generation = document.state.pageGeneration
+        let selectionKey = try #require(model.cachedItems?.key)
+        let first = try #require(model.drawRequest)
+        let scene = try #require(model.selectedScene)
+        let renderer = LayoutPageRenderer(engine: document.engine)
+        var draws = 0
+        renderer.requestDisplay = { draws += 1 }
+        renderer.request = first
+        #expect(step { document.performEngineEdit("Opacity") { try $0.setLayerOpacity(id: layer, opacity: 0.25) } })
+        renderer.request = model.drawRequest
+        renderer.request = model.drawRequest
+        #expect(draws == 2)
+        #expect(step { document.performEngineEdit("Blend") { try $0.setLayerBlend(id: layer, blend: "multiply") } })
+        renderer.request = model.drawRequest
+        #expect(draws == 3)
+        manager.undo()
+        document.consumeNativeHistory()
+        renderer.request = model.drawRequest
+        #expect(draws == 4)
+        #expect(document.state.pageGeneration == generation)
+        #expect(model.cachedItems?.key == selectionKey)
+        #expect(model.selectedScene == scene)
+        #expect(model.cachedScene?.key == renderer.request?.sceneKey)
+        #expect(step {
+            document.performEngineEdit("Hide Lookout") {
+                try $0.setLayerVisibility(id: layer, visible: false)
+                return true
+            }
+        })
+        let hidden = try #require(model.selectedScene)
+        #expect(hidden.pathCount < scene.pathCount, "the accessibility summary follows the visible map")
+        manager.undo()
+        document.consumeNativeHistory()
+        #expect(model.selectedScene == scene)
+
+        model.select(staticPage.id)
+        let plain = try #require(model.drawRequest)
+        manager.undo() // Layer opacity
+        document.consumeNativeHistory()
+        #expect(model.drawRequest == plain)
+        model.select(mapPage.id)
+        #expect(model.drawRequest != first)
+    }
+
     @Test func zoomKeepsTheArtworkOnTheGuides() throws {
         let mm = LayoutUnits.pointsPerMillimetre
         let page = LayoutPageSummary(id: "p", index: 0, name: "Poster", sizePt: LayoutPagePreset.a2.sizePt(landscape: true),
