@@ -43,6 +43,7 @@ extension MapWindowController {
     }
 
     @objc func stopProcessingOnClose(_ notification: Notification) {
+        processingWorkspace?.extract.retire()
         processingWorkspace?.surface.stop()
         processingWorkspace?.classRequest.cancel()
     }

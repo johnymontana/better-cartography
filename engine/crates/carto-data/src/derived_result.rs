@@ -34,6 +34,11 @@ fn integral(t: &str) -> bool {
             | "UHUGEINT"
     )
 }
+/// Candidate types for source identity. Uniqueness and nullability are verified on the rows.
+pub fn is_extract_key(name: &str, data_type: &str) -> bool {
+    !name.eq_ignore_ascii_case("rowid")
+        && (integral(data_type) || matches!(data_type, "VARCHAR" | "UUID"))
+}
 fn scalar(t: &str) -> bool {
     integral(t)
         || matches!(
@@ -65,20 +70,15 @@ struct SourceFacts {
     qualified: String,
     estimate: ExtractEstimate,
 }
-fn inspect(
+fn physical_columns(
     db: &Database,
-    table: &str,
-    geometry: &str,
-    key: &str,
-) -> Result<SourceFacts, DataError> {
-    let qualified = db
-        .constraint_base_table(table, geometry)?
-        .ok_or_else(|| invalid("Select a physical vector table in this project"))?;
+    qualified: &str,
+) -> Result<Vec<(String, String, Option<String>)>, DataError> {
     let mut columns = db.conn().prepare(
         "SELECT name,type,dflt_value FROM system.main.pragma_table_info(?) ORDER BY cid LIMIT 129",
     )?;
     let fields = columns
-        .query_map([&qualified], |row| {
+        .query_map([qualified], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -94,6 +94,46 @@ fn inspect(
             "Extraction requires at most 128 physical fields without generated or default expressions",
         ));
     }
+    Ok(fields)
+}
+
+/// Read names and declared types from the catalog only. In particular, never
+/// execute a user-supplied table or view to populate a native picker.
+pub fn extract_key_columns(
+    db: Database,
+    table: &str,
+    geometry: &str,
+    control: &TerrainReadControl,
+) -> Result<Vec<String>, DataError> {
+    check(control)?;
+    db.conn().execute_batch("BEGIN TRANSACTION")?;
+    let _guard = InterruptGuard::new(
+        db.conn(),
+        control.cancellation_token().clone(),
+        "extract-key-columns",
+    )
+    .map_err(invalid)?;
+    let qualified = db
+        .constraint_base_table(table, geometry)?
+        .ok_or_else(|| invalid("Select a physical vector table in this project"))?;
+    let fields = physical_columns(&db, &qualified)?;
+    check(control)?;
+    Ok(fields
+        .into_iter()
+        .filter(|(name, t, _)| name != geometry && is_extract_key(name, t))
+        .map(|(name, _, _)| name)
+        .collect())
+}
+fn inspect(
+    db: &Database,
+    table: &str,
+    geometry: &str,
+    key: &str,
+) -> Result<SourceFacts, DataError> {
+    let qualified = db
+        .constraint_base_table(table, geometry)?
+        .ok_or_else(|| invalid("Select a physical vector table in this project"))?;
+    let fields = physical_columns(db, &qualified)?;
     let mut size = Vec::new();
     let mut out = Vec::new();
     for (name, data_type, _) in fields {
@@ -126,10 +166,10 @@ fn inspect(
         }
         out.push(DerivedField { name, data_type });
     }
-    if !out.iter().any(|f| {
-        f.name == key
-            && (integral(&f.data_type) || matches!(f.data_type.as_str(), "VARCHAR" | "UUID"))
-    }) {
+    if !out
+        .iter()
+        .any(|f| f.name == key && is_extract_key(&f.name, &f.data_type))
+    {
         return Err(invalid(
             "Choose a unique text, integer, or UUID attribute as the source key",
         ));
@@ -606,5 +646,24 @@ mod tests {
         assert!(
             matches!(extract(&db,None,&Default::default(),&Default::default()),Err(e) if e.to_string().contains("without generated"))
         );
+    }
+}
+
+#[cfg(test)]
+mod key_picker_tests {
+    use super::*;
+    #[test]
+    fn key_picker_reads_physical_catalog_without_executing_a_view() {
+        let db = Database::open_in_memory().unwrap();
+        db.conn().execute_batch("CREATE TABLE source(id INTEGER,code VARCHAR,flag BOOLEAN, geom GEOMETRY); CREATE VIEW poisoned AS SELECT * FROM source WHERE error('view was evaluated')").unwrap();
+        let control = TerrainReadControl::new(1 << 20).unwrap();
+        assert_eq!(
+            extract_key_columns(db.try_clone().unwrap(), "source", "geom", &control).unwrap(),
+            ["id", "code"]
+        );
+        let err = extract_key_columns(db, "poisoned", "geom", &control)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("physical vector table"), "{err}");
     }
 }

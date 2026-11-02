@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 12
+      "maximum": 18
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -99,6 +99,12 @@
           "type": "null"
         }
       ]
+    },
+    "derived_results": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/DerivedResult"
+      }
     }
   },
   "required": [
@@ -118,6 +124,7 @@
         "schema_version": {
           "const": 6
         },
+        "derived_results": false,
         "measurement_policy": false,
         "layers": {
           "not": {
@@ -145,6 +152,7 @@
         "schema_version": {
           "const": 7
         },
+        "derived_results": false,
         "measurement_policy": false,
         "visibility": {
           "type": "object"
@@ -173,6 +181,7 @@
         "schema_version": {
           "const": 8
         },
+        "derived_results": false,
         "measurement_policy": false,
         "visibility": {
           "type": "object"
@@ -227,6 +236,7 @@
         "schema_version": {
           "const": 9
         },
+        "derived_results": false,
         "visibility": {
           "type": "object"
         },
@@ -250,6 +260,7 @@
         "schema_version": {
           "const": 12
         },
+        "derived_results": false,
         "visibility": {
           "type": "object"
         },
@@ -352,6 +363,27 @@
       },
       "required": [
         "layers"
+      ]
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 18
+        },
+        "derived_results": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 4096
+        },
+        "visibility": {
+          "type": "object"
+        },
+        "measurement_policy": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "derived_results"
       ]
     }
   ],
@@ -7556,6 +7588,327 @@
         "metres",
         "international_feet",
         "us_survey_feet"
+      ]
+    },
+    "DerivedResult": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "applied_runs": {
+          "description": "Applied request hashes survive a restart and a subsequent refresh.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "recipe": {
+          "$ref": "#/$defs/DerivedRecipe"
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedOutput"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "run_id",
+        "applied_runs",
+        "name",
+        "recipe",
+        "outputs",
+        "warnings"
+      ]
+    },
+    "DerivedRecipe": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedSource"
+          }
+        },
+        "parameters": {
+          "$ref": "#/$defs/DerivedOperation"
+        },
+        "measurement": {
+          "$ref": "#/$defs/MeasurementPolicy"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "sources",
+        "parameters",
+        "measurement"
+      ]
+    },
+    "DerivedSource": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "content_sha256": {
+          "type": "string"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/DerivedStorage"
+        },
+        "parent_result": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "content_sha256",
+        "crs",
+        "snapshot"
+      ]
+    },
+    "DerivedStorage": {
+      "oneOf": [
+        {
+          "description": "An immutable private generation of the package database.",
+          "type": "object",
+          "properties": {
+            "table": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "table"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "table"
+          ]
+        },
+        {
+          "description": "Files always use the normal package asset store with checked hash and size.",
+          "type": "object",
+          "properties": {
+            "file": {
+              "$ref": "#/$defs/ManagedTerrainFile"
+            },
+            "kind": {
+              "type": "string",
+              "const": "file"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "file"
+          ]
+        }
+      ]
+    },
+    "DerivedOperation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key_column": {
+              "type": "string"
+            },
+            "selection": {
+              "$ref": "#/$defs/DerivedSelection"
+            },
+            "operation": {
+              "type": "string",
+              "const": "extract_by_key_v1"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "key_column",
+            "selection"
+          ]
+        }
+      ]
+    },
+    "DerivedSelection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "all"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Sorted unique values of an explicit source column. Never DuckDB rowids.",
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "keys"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "values"
+          ]
+        }
+      ]
+    },
+    "DerivedOutput": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "layer_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "storage": {
+          "$ref": "#/$defs/DerivedStorage"
+        },
+        "content_sha256": {
+          "type": "string"
+        },
+        "records": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedField"
+          }
+        },
+        "lineage": {
+          "$ref": "#/$defs/DerivedLineage"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "storage",
+        "content_sha256",
+        "records",
+        "schema",
+        "lineage"
+      ]
+    },
+    "DerivedField": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data_type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "data_type"
+      ]
+    },
+    "DerivedLineage": {
+      "oneOf": [
+        {
+          "description": "Raster grids and summaries depend on the ordered recipe sources as a whole.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "source_set"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "cardinality": {
+              "$ref": "#/$defs/LineageCardinality"
+            },
+            "edges_table": {
+              "description": "Sorted result-key/source-snapshot/source-key relationships. Stored in\nthe DB so statewide features do not inflate project.json.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "feature_edges"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "cardinality",
+            "edges_table"
+          ]
+        }
+      ]
+    },
+    "LineageCardinality": {
+      "type": "string",
+      "enum": [
+        "one_to_one",
+        "split",
+        "aggregate",
+        "many_to_many"
       ]
     }
   }

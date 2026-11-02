@@ -90,6 +90,7 @@
         {
           "type": "string",
           "enum": [
+            "analysis",
             "export",
             "terrain_render",
             "import"

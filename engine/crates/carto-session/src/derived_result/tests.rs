@@ -181,3 +181,123 @@ fn analysis_adapters_compare_and_apply_the_reviewed_output_once() {
         1
     );
 }
+
+#[test]
+fn abandoned_queued_and_prepared_native_results_cancel_and_keep_the_map() {
+    let (_dir, s, mut r) = map();
+    for do_prepare in [false, true] {
+        r.operation_id = ResultId::new_v4();
+        let BeginExtract::New(snapshot) = s.begin_extract_result(r.clone()).unwrap() else {
+            panic!("new job expected")
+        };
+        let id = snapshot.job_id().unwrap().to_string();
+        if do_prepare {
+            drop(snapshot.prepare().unwrap());
+        } else {
+            drop(snapshot);
+        }
+        assert_eq!(
+            s.jobs().record(&id).unwrap().state,
+            crate::JobState::Cancelled
+        );
+        assert!(s.inspect_results().is_empty());
+        assert!(
+            s.db.as_ref()
+                .unwrap()
+                .describe(&result_table(r.operation_id, "output"))
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn mismatched_output_identity_or_physical_table_cannot_redirect_refresh() {
+    let (_dir, mut s, r) = map();
+    let prepared = prepare(&s, &r);
+    let preview = prepared.preview().clone();
+    s.commit_extract_result(prepared, &preview.preview_digest)
+        .unwrap();
+    let id = preview.result.id;
+    let mut doc: serde_json::Value = serde_json::from_str(&s.project_json().unwrap()).unwrap();
+    doc["derived_results"][id.to_string()]["outputs"][0]["layer_id"] = serde_json::json!(r.source);
+    assert!(carto_core::Project::from_json(&doc.to_string()).is_err());
+    let LayerKind::Vector {
+        source: VectorSource::Table { table, .. },
+        ..
+    } = &mut s.project.layer_mut(LayerId(id)).unwrap().kind
+    else {
+        panic!("expected table")
+    };
+    *table = "unrelated_project_table".into();
+    assert!(s.project_json().is_err());
+    let refresh = ExtractResultRequest {
+        operation_id: ResultId::new_v4(),
+        replace: Some(id),
+        ..r
+    };
+    assert!(s.begin_extract_result(refresh).is_err());
+}
+
+#[test]
+fn controlled_refresh_identifies_its_protected_output_and_honors_stop() {
+    use crate::{InvokeRequest, Outcome};
+    use serde_json::json;
+    let (_dir, mut s, r) = map();
+    let prepared = prepare(&s, &r);
+    let preview = prepared.preview().clone();
+    s.commit_extract_result(prepared, &preview.preview_digest)
+        .unwrap();
+    let id = preview.result.id;
+    s.set_layer_assistant_protected(&id.to_string(), true)
+        .unwrap();
+    let revision = s.revision();
+    let refresh = ExtractResultRequest {
+        operation_id: ResultId::new_v4(),
+        replace: Some(id),
+        ..r
+    };
+    let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let read = InvokeRequest::new("data.result.preview", json!({"request":refresh}));
+    let preview = s.invoke_agent_controlled(&run, read);
+    let Outcome::Success { result, .. } = preview else {
+        panic!("preview: {}", preview.to_json())
+    };
+    let mut apply = InvokeRequest::new(
+        "data.result.apply",
+        json!({"request":refresh,"preview_digest":result["preview"]["preview_digest"]}),
+    );
+    let answer = s.invoke_agent_controlled(&run, apply.clone());
+    let Outcome::NeedsApproval { approval_id, .. } = answer else {
+        panic!("protected output: {}", answer.to_json())
+    };
+    assert_eq!(s.revision(), revision);
+    s.grant_agent_approval(&run, &approval_id).unwrap();
+    apply.approval_id = Some(approval_id);
+    assert!(s.invoke_agent_controlled(&run, apply).is_ok());
+    let published = s.revision();
+    assert_eq!(published, revision + 1);
+    run.stop();
+    let stopped = InvokeRequest::new("data.result.preview", json!({"request":refresh}));
+    assert!(!s.invoke_agent_controlled(&run, stopped).is_ok());
+    assert_eq!(s.revision(), published);
+}
+
+#[test]
+fn source_inspection_aborts_on_document_close() {
+    let (_dir, mut s, request) = map();
+    let table = s.snapshot_extract_table(request.source).unwrap();
+    let estimate = s
+        .snapshot_extract_inspection(request.source, request.key_column)
+        .unwrap();
+    let control = TerrainReadControl::new(32 << 20).unwrap();
+    s.close_terrain_authoring();
+    assert!(matches!(
+        table.key_columns(&control),
+        Err(SessionError::Cancelled)
+    ));
+    assert!(matches!(
+        estimate.estimate(&control),
+        Err(SessionError::Cancelled)
+    ));
+}

@@ -5,6 +5,7 @@ import CartoEngine
 import SwiftUI
 
 enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
+    case extract = "Extract Features by Identifier"
     case surface = "Build Terrain Surface"
     case contours = "Generate Contours"
     case classes = "Generate Class Polygons"
@@ -15,6 +16,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
 
     var tools: [String] {
         switch self {
+        case .extract: ["data.result.preview", "data.result.apply"]
         case .surface: ["terrain.surface.run"]
         case .contours: ["terrain.contours.run"]
         case .classes: ["terrain.classes.run"]
@@ -25,6 +27,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .extract: "point.3.connected.trianglepath.dotted"
         case .surface: "mountain.2"
         case .contours: "point.topleft.down.to.point.bottomright.curvepath"
         case .classes: "square.3.layers.3d"
@@ -37,6 +40,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
 @MainActor @Observable
 final class TerrainWorkspaceController {
     let document: MapDocument
+    let extract: SpatialResultModel
     let surface: TerrainSurfaceRecipeModel
     private(set) var recipe = TerrainWorkspaceRecipe.surface
     private(set) var sourceID: String?
@@ -57,6 +61,7 @@ final class TerrainWorkspaceController {
 
     init(document: MapDocument) {
         self.document = document
+        extract = SpatialResultModel(document: document)
         surface = TerrainSurfaceRecipeModel(document: document)
     }
 
@@ -94,6 +99,7 @@ final class TerrainWorkspaceController {
 
     func select(_ choice: TerrainWorkspaceRecipe, sourceID requested: String?) {
         let previous = recipe
+        if previous == .extract && choice != .extract { extract.retire() }
         recipe = choice
         let usesLayer = [.settings, .classes, .contours].contains(choice)
         let eligible = usesLayer ? eligibleLayers : []
@@ -108,6 +114,7 @@ final class TerrainWorkspaceController {
         classInfo = nil
         contourInfo = nil
         issue = nil
+        if choice == .extract { extract.reload(); return }
         if choice == .surface {
             if let requested { surface.reopen(layerID: requested) }
             return
@@ -125,6 +132,7 @@ final class TerrainWorkspaceController {
 
     func retire() {
         active = false
+        extract.retire()
         editor?.shutdown()
         editor = nil
         classRequest.cancel()
@@ -166,7 +174,7 @@ private struct TerrainRecipeEditor: View {
             ScrollView([.horizontal, .vertical]) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(workspace.recipe.rawValue).font(.title2.bold())
-                    if workspace.recipe != .surface && workspace.recipe != .importDEM {
+                    if workspace.recipe != .extract && workspace.recipe != .surface && workspace.recipe != .importDEM {
                         Picker("Elevation input", selection: Binding(get: { workspace.sourceID ?? "" }, set: {
                             workspace.onChoose?(workspace.recipe, $0)
                         })) {
@@ -176,6 +184,7 @@ private struct TerrainRecipeEditor: View {
                     }
                     if let problem = workspace.issue { Text(problem).foregroundStyle(.red) }
                     switch workspace.recipe {
+                    case .extract: SpatialResultForm(model: workspace.extract)
                     case .surface: TerrainSurfaceRecipeForm(model: workspace.surface)
                     case .importDEM: TerrainImportSheet(document: document) { workspace.onClose?() }
                     case .contours:
@@ -216,6 +225,8 @@ private struct TerrainRecipeReview: View {
                     Text("Recipe results").font(.headline)
                     if workspace.recipe == .surface {
                         TerrainSurfaceRecipeResults(model: workspace.surface)
+                    } else if workspace.recipe == .extract {
+                        Text("Choose a stable identifier such as a GNIS feature ID. Review the changes before adding or refreshing the result.")
                     } else if workspace.recipe == .settings {
                         Text("Relief settings edit the selected layer. Each accepted edit is undoable.")
                     } else {

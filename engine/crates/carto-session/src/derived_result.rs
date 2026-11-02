@@ -240,12 +240,13 @@ impl Session {
                 return Err(error("A result cannot refresh from itself"));
             }
             sources.push(id);
-            Some(
-                self.project
-                    .layer(id)
-                    .cloned()
-                    .ok_or_else(|| error("The previous result layer was removed"))?,
-            )
+            let layer = self
+                .project
+                .layer(id)
+                .ok_or_else(|| error("The previous result layer was removed"))?;
+            old.validate().map_err(error)?;
+            old.outputs[0].validate_live_table(layer).map_err(error)?;
+            Some(layer.clone())
         } else {
             None
         };
@@ -316,6 +317,15 @@ impl Session {
             measurement: self.measurement_policy().policy,
             parent_result,
         }))
+    }
+}
+impl Drop for ExtractSnapshot {
+    fn drop(&mut self) {
+        if let Some(job) = self.job.take() {
+            self.lease.gate.stop();
+            self.lease.control().cancel();
+            let _ = job.finish::<()>(Err(SessionError::Cancelled), Vec::new(), None);
+        }
     }
 }
 impl ExtractSnapshot {

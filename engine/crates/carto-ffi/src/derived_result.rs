@@ -62,6 +62,15 @@ impl PreparedExtractResult {
 }
 #[uniffi::export]
 impl Engine {
+    pub fn extract_result_key_columns(
+        &self,
+        source_layer: String,
+        control: Arc<TerrainOperationControl>,
+    ) -> Result<Vec<String>, EngineError> {
+        let id = source_layer.parse().map_err(failed)?;
+        let table = self.with(|s| s.snapshot_extract_table(id))?;
+        Ok(table.key_columns(&control.control)?)
+    }
     pub fn list_analysis_results(&self) -> Result<String, EngineError> {
         self.with(|s| Ok(serde_json::to_string(&s.result_summaries())?))
     }

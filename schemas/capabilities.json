@@ -10611,6 +10611,305 @@
       }
     },
     {
+      "id": "data.result.apply",
+      "version": 1,
+      "domain": "data",
+      "kind": "job",
+      "summary": "Publish the reviewed result as one undoable edit, or return the receipt for a repeated operation.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived-result.schema.json#/$defs/ExtractResultRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Finite extraction recipe, persistent key selection, intended operation UUID and optional refresh target."
+        },
+        {
+          "name": "preview_digest",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact digest returned by the preview of this request."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/ResultRunOutcome"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "unlocked",
+        "terrain_writable"
+      ],
+      "cancellable": true,
+      "undoable": true,
+      "owner": "#432",
+      "tests": [
+        "analysis_adapters_compare_and_apply_the_reviewed_output_once"
+      ],
+      "bindings": {
+        "session": [
+          "Session.commit_extract_result"
+        ],
+        "ffi": [
+          "Engine.commit_extract_result_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "SpatialResultForm"
+        ]
+      }
+    },
+    {
+      "id": "data.result.check",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Compare current source content with the saved snapshot and explain a stale or missing source.",
+      "arguments": [
+        {
+          "name": "result_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable UUID of the saved analysis result."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/ResultStatus"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#432",
+      "tests": [
+        "analysis_adapters_compare_and_apply_the_reviewed_output_once"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_result_status"
+        ],
+        "ffi": [
+          "Engine.analysis_result_status"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "SpatialResultForm"
+        ]
+      }
+    },
+    {
+      "id": "data.result.check_estimate",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Estimate source features and storage bytes and validate keys before running extraction.",
+      "arguments": [
+        {
+          "name": "source",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Physical vector source to estimate."
+        },
+        {
+          "name": "key_column",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Persistent unique source identifier column."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/ExtractEstimate"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#432",
+      "tests": [
+        "analysis_adapters_compare_and_apply_the_reviewed_output_once"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_extract_inspection"
+        ],
+        "ffi": [
+          "Engine.estimate_extract_result"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "SpatialResultForm"
+        ]
+      }
+    },
+    {
+      "id": "data.result.get",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Inspect the durable recipe, measurement policy, snapshots, output schema, warnings and lineage.",
+      "arguments": [
+        {
+          "name": "result_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable UUID of the saved analysis result."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/DerivedResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#432",
+      "tests": [
+        "analysis_adapters_compare_and_apply_the_reviewed_output_once"
+      ],
+      "bindings": {
+        "session": [
+          "Session.inspect_results"
+        ],
+        "ffi": [
+          "Engine.analysis_result_descriptor"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "SpatialResultForm"
+        ]
+      }
+    },
+    {
+      "id": "data.result.list",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Read saved analysis results and stable source and output identities.",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "derived-result.schema.json#/$defs/ResultSummary"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#432",
+      "tests": [
+        "analysis_adapters_compare_and_apply_the_reviewed_output_once"
+      ],
+      "bindings": {
+        "session": [
+          "Session.result_summaries"
+        ],
+        "ffi": [
+          "Engine.list_analysis_results"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "SpatialResultForm"
+        ]
+      }
+    },
+    {
+      "id": "data.result.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "job",
+      "summary": "Privately stage and compare features, schema, labels and manual edits before acceptance.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived-result.schema.json#/$defs/ExtractResultRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Finite extraction recipe, persistent key selection, intended operation UUID and optional refresh target."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/ResultRunOutcome"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "unlocked",
+        "terrain_writable"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#432",
+      "tests": [
+        "analysis_adapters_compare_and_apply_the_reviewed_output_once"
+      ],
+      "bindings": {
+        "session": [
+          "Session.begin_extract_result"
+        ],
+        "ffi": [
+          "Engine.begin_extract_result"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "SpatialResultForm"
+        ]
+      }
+    },
+    {
       "id": "data.vector.import",
       "version": 1,
       "domain": "data",

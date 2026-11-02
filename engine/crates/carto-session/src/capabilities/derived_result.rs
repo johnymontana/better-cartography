@@ -116,8 +116,14 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#432",
         tests: &["analysis_adapters_compare_and_apply_the_reviewed_output_once"],
         bindings: Bindings {
-            session: &["Session.snapshot_extract_inspection"],
-            ffi: &["Engine.estimate_extract_result"],
+            session: &[
+                "Session.snapshot_extract_inspection",
+                "Session.snapshot_extract_table",
+            ],
+            ffi: &[
+                "Engine.estimate_extract_result",
+                "Engine.extract_result_key_columns",
+            ],
             cli: &["capability invoke"],
             native: &["SpatialResultForm"],
         },

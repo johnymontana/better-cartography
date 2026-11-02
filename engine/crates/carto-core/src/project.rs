@@ -541,6 +541,11 @@ impl Project {
             })?;
         }
         crate::derived::validate_index(&self.derived_results)?;
+        for output in self.derived_results.values().flat_map(|r| &r.outputs) {
+            if let Some(layer) = output.layer_id.and_then(|id| self.layer(id)) {
+                output.validate_live_table(layer)?;
+            }
+        }
         if let Some(policy) = &self.measurement_policy {
             policy.validate()?;
         }

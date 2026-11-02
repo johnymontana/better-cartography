@@ -6,7 +6,6 @@ pub struct ResultSummary {
     pub operation_id: ResultId,
     pub source: LayerId,
     pub source_key: String,
-    pub selection: DerivedSelection,
     pub output_layer: Option<LayerId>,
     pub records: u64,
 }
@@ -15,10 +14,7 @@ impl Session {
         self.inspect_results()
             .into_iter()
             .filter_map(|r| {
-                let DerivedOperation::ExtractByKeyV1 {
-                    key_column,
-                    selection,
-                } = &r.recipe.parameters;
+                let DerivedOperation::ExtractByKeyV1 { key_column, .. } = &r.recipe.parameters;
                 let first = r.outputs.first()?;
                 Some(ResultSummary {
                     result_id: r.id,
@@ -26,7 +22,6 @@ impl Session {
                     operation_id: r.run_id,
                     source: r.recipe.sources.first()?.layer_id,
                     source_key: key_column.clone(),
-                    selection: selection.clone(),
                     output_layer: first.layer_id,
                     records: first.records,
                 })
@@ -41,6 +36,12 @@ impl Session {
         if key_column.is_empty() {
             return Err(error("Choose a stable key column"));
         }
+        Ok(ExtractInspection {
+            table: self.snapshot_extract_table(source)?,
+            key_column,
+        })
+    }
+    pub fn snapshot_extract_table(&self, source: LayerId) -> Result<ExtractTable, SessionError> {
         let layer = self.project.layer(source).ok_or_else(|| {
             error("The source layer was removed. Its snapshot remains in the result.")
         })?;
@@ -57,7 +58,8 @@ impl Session {
         else {
             return Err(error("The source is no longer an imported vector table"));
         };
-        Ok(ExtractInspection {
+        Ok(ExtractTable {
+            owner: ReadOwner::capture(self)?,
             revision: self.revision(),
             db: self
                 .db
@@ -67,7 +69,6 @@ impl Session {
             table: table.clone(),
             geometry: geometry_column.clone(),
             crs: crs.to_auth_string(),
-            key_column,
         })
     }
     pub fn snapshot_result_status(
@@ -83,6 +84,7 @@ impl Session {
         let captured = &result.recipe.sources[0];
         let source = self.snapshot_extract_inspection(captured.layer_id, key_column.clone());
         Ok(ResultStatusInspection {
+            guard: self.terrain_read_guard()?,
             source,
             revision: self.revision(),
             recorded_hash: captured.content_sha256.clone(),
@@ -91,12 +93,55 @@ impl Session {
     }
 }
 
-pub struct ExtractInspection {
+struct ReadOwner {
+    guard: crate::terrain::TerrainReadGuard,
+    agent: Option<crate::AgentRunControl>,
+}
+impl ReadOwner {
+    fn capture(session: &Session) -> Result<Self, SessionError> {
+        Ok(Self {
+            guard: session.terrain_read_guard()?,
+            agent: session.active_agent_run(),
+        })
+    }
+    fn read<T>(
+        &self,
+        control: &TerrainReadControl,
+        work: impl FnOnce() -> Result<T, SessionError>,
+    ) -> Result<T, SessionError> {
+        let lease = self.guard.register(control)?;
+        let _stop = self
+            .agent
+            .as_ref()
+            .map(|run| run.track_read_cancellation(control.cancellation_token()))
+            .transpose()?;
+        let value = work();
+        lease.check()?;
+        value
+    }
+}
+pub struct ExtractTable {
+    owner: ReadOwner,
     revision: u64,
     db: Database,
     table: String,
     geometry: String,
     crs: String,
+}
+impl ExtractTable {
+    pub fn key_columns(self, control: &TerrainReadControl) -> Result<Vec<String>, SessionError> {
+        self.owner.read(control, || {
+            Ok(carto_data::derived_result::extract_key_columns(
+                self.db,
+                &self.table,
+                &self.geometry,
+                control,
+            )?)
+        })
+    }
+}
+pub struct ExtractInspection {
+    table: ExtractTable,
     key_column: String,
 }
 impl ExtractInspection {
@@ -104,7 +149,7 @@ impl ExtractInspection {
         self,
         control: &TerrainReadControl,
     ) -> Result<(u64, ExtractEstimate), SessionError> {
-        let revision = self.revision;
+        let revision = self.table.revision;
         let (estimate, _) = self.read(false, control)?;
         Ok((revision, estimate))
     }
@@ -113,18 +158,21 @@ impl ExtractInspection {
         fingerprint: bool,
         control: &TerrainReadControl,
     ) -> Result<(ExtractEstimate, Option<String>), SessionError> {
-        Ok(carto_data::derived_result::inspect_extract_input(
-            self.db,
-            &self.table,
-            &self.geometry,
-            &self.crs,
-            &self.key_column,
-            fingerprint,
-            control,
-        )?)
+        self.table.owner.read(control, || {
+            Ok(carto_data::derived_result::inspect_extract_input(
+                self.table.db,
+                &self.table.table,
+                &self.table.geometry,
+                &self.table.crs,
+                &self.key_column,
+                fingerprint,
+                control,
+            )?)
+        })
     }
 }
 pub struct ResultStatusInspection {
+    guard: crate::terrain::TerrainReadGuard,
     source: Result<ExtractInspection, SessionError>,
     revision: u64,
     recorded_hash: String,
@@ -146,8 +194,10 @@ impl ResultStatusInspection {
     pub fn read(self, control: &TerrainReadControl) -> Result<ResultStatus, SessionError> {
         control.check_cancelled()?;
         let result = self.source.and_then(|s| s.read(true, control));
+        self.guard.check()?;
         control.check_cancelled()?;
         let status = match result {
+            Err(SessionError::Cancelled) => return Err(SessionError::Cancelled),
             Err(e) => ResultSourceState::Unavailable {
                 reason: e.to_string(),
             },

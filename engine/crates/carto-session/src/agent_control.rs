@@ -1019,6 +1019,10 @@ const SAFE_ACTIONS: &[&str] = &[
 /// External job completion needs its own staged/owned publication contract;
 /// queue/start admission by itself does not prove the filesystem effect safe.
 const SAFE_JOBS: &[&str] = &[
+    // Private table staging registers the shared cancellation token before reading.
+    // Apply resolves its output protection and enters the History publication gate.
+    "data.result.preview",
+    "data.result.apply",
     // #506 attaches the exact run/registry owner through immutable preparation,
     // staged files and #579 issue/completion. File approval grants no network
     // authority; the network-capable variants have their own prerequisite.

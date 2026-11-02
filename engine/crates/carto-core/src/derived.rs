@@ -202,7 +202,7 @@ impl DerivedResult {
                 if self.recipe.sources.len() != 1
                     || self.outputs.len() != 1
                     || self.outputs[0].role != "features"
-                    || self.outputs[0].layer_id.is_none()
+                    || self.outputs[0].layer_id != Some(LayerId(self.id))
                     || !matches!(&self.recipe.sources[0].snapshot,DerivedStorage::Table{table} if table==&input)
                     || !matches!(&self.outputs[0].storage,DerivedStorage::Table{table} if table==&output)
                     || !matches!(&self.outputs[0].lineage,DerivedLineage::FeatureEdges{cardinality:LineageCardinality::OneToOne,edges_table} if edges_table==&edges)
@@ -240,6 +240,21 @@ impl DerivedResult {
             .iter()
             .map(|s| &s.snapshot)
             .chain(self.outputs.iter().map(|o| &o.storage))
+    }
+}
+impl DerivedOutput {
+    /// A removed output may still be inspected through its retained generation.
+    /// A live destination must actually read the materialization it claims.
+    pub fn validate_live_table(&self, layer: &crate::Layer) -> Result<(), String> {
+        if let DerivedStorage::Table { table } = &self.storage
+            && !matches!(&layer.kind, crate::LayerKind::Vector {
+                source: crate::VectorSource::Table { table: live, geometry_column, .. }, ..
+            } if live == table && self.schema.iter().any(|f| f.name == *geometry_column &&
+                (f.data_type == "GEOMETRY" || f.data_type.starts_with("GEOMETRY("))))
+        {
+            return Err("The result layer no longer reads its recorded geometry table".into());
+        }
+        Ok(())
     }
 }
 pub fn validate_index(index: &BTreeMap<ResultId, DerivedResult>) -> Result<(), String> {

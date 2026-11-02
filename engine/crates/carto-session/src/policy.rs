@@ -338,6 +338,25 @@ fn implicit_layer_ids(
             }
         }
     }
+    // Extraction reads its input. Only refreshing a result writes existing
+    // layers, whose identities come from the saved descriptor, never the caller.
+    if row.id == "data.result.apply" {
+        if let Some(result) = arguments
+            .pointer("/request/replace")
+            .and_then(Value::as_str)
+            .and_then(|id| id.parse().ok())
+            .and_then(|id| session.project.derived_results.get(&id))
+        {
+            out.extend(
+                result
+                    .outputs
+                    .iter()
+                    .filter_map(|output| output.layer_id)
+                    .map(|id| id.to_string()),
+            );
+        }
+        return;
+    }
     let changes = match row.id {
         "document.history.undo" => session.history.undo_changes(),
         "document.history.redo" => session.history.redo_changes(),

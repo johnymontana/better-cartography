@@ -1,0 +1,815 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ResultSchemas",
+  "type": "object",
+  "properties": {
+    "request": {
+      "$ref": "#/$defs/ExtractResultRequest"
+    },
+    "summary": {
+      "$ref": "#/$defs/ResultSummary"
+    },
+    "status": {
+      "$ref": "#/$defs/ResultStatus"
+    },
+    "estimate": {
+      "$ref": "#/$defs/ExtractEstimate"
+    },
+    "run": {
+      "$ref": "#/$defs/ResultRunOutcome"
+    },
+    "result": {
+      "$ref": "#/$defs/DerivedResult"
+    }
+  },
+  "required": [
+    "request",
+    "summary",
+    "status",
+    "estimate",
+    "run",
+    "result"
+  ],
+  "$defs": {
+    "ExtractResultRequest": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "description": "A fresh UUID per intended change; retries reuse this ID and the identical request.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "source": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "selection": {
+          "$ref": "#/$defs/DerivedSelection"
+        },
+        "replace": {
+          "description": "None creates a new independent result. A refresh leaves the old\ngeneration intact unless the user accepts the preview.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "source",
+        "name",
+        "key_column",
+        "selection"
+      ]
+    },
+    "DerivedSelection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "all"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Sorted unique values of an explicit source column. Never DuckDB rowids.",
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "keys"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "values"
+          ]
+        }
+      ]
+    },
+    "ResultSummary": {
+      "type": "object",
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "operation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "source": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "source_key": {
+          "type": "string"
+        },
+        "selection": {
+          "$ref": "#/$defs/DerivedSelection"
+        },
+        "output_layer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "records": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "result_id",
+        "name",
+        "operation_id",
+        "source",
+        "source_key",
+        "selection",
+        "records"
+      ]
+    },
+    "ResultStatus": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source": {
+          "$ref": "#/$defs/ResultSourceState"
+        }
+      },
+      "required": [
+        "revision",
+        "source"
+      ]
+    },
+    "ResultSourceState": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "current"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "stale"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "unavailable"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "ExtractEstimate": {
+      "type": "object",
+      "properties": {
+        "input_rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedField"
+          }
+        }
+      },
+      "required": [
+        "input_rows",
+        "source_bytes",
+        "fields"
+      ]
+    },
+    "DerivedField": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data_type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "data_type"
+      ]
+    },
+    "ResultRunOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "preview": {
+              "$ref": "#/$defs/ExtractPreview"
+            },
+            "outcome": {
+              "type": "string",
+              "const": "preview"
+            }
+          },
+          "required": [
+            "outcome",
+            "preview"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "receipt": {
+              "$ref": "#/$defs/ResultReceipt"
+            },
+            "outcome": {
+              "type": "string",
+              "const": "applied"
+            }
+          },
+          "required": [
+            "outcome",
+            "receipt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/JobState"
+            },
+            "diagnostic": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "outcome": {
+              "type": "string",
+              "const": "existing_job"
+            }
+          },
+          "required": [
+            "outcome",
+            "id",
+            "state"
+          ]
+        }
+      ]
+    },
+    "ExtractPreview": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/DerivedResult"
+        },
+        "estimate": {
+          "$ref": "#/$defs/ExtractEstimate"
+        },
+        "delta": {
+          "$ref": "#/$defs/ExtractDelta"
+        },
+        "schema_changed": {
+          "type": "boolean"
+        },
+        "source_changed": {
+          "type": "boolean"
+        },
+        "requires_review": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "preview_digest": {
+          "description": "A deterministic acceptance token for CLI/agent prepare and commit in different processes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result",
+        "estimate",
+        "delta",
+        "schema_changed",
+        "source_changed",
+        "requires_review",
+        "revision",
+        "preview_digest"
+      ]
+    },
+    "DerivedResult": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "applied_runs": {
+          "description": "Applied request hashes survive a restart and a subsequent refresh.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "recipe": {
+          "$ref": "#/$defs/DerivedRecipe"
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedOutput"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "run_id",
+        "applied_runs",
+        "name",
+        "recipe",
+        "outputs",
+        "warnings"
+      ]
+    },
+    "DerivedRecipe": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedSource"
+          }
+        },
+        "parameters": {
+          "$ref": "#/$defs/DerivedOperation"
+        },
+        "measurement": {
+          "$ref": "#/$defs/MeasurementPolicy"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "sources",
+        "parameters",
+        "measurement"
+      ]
+    },
+    "DerivedSource": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "content_sha256": {
+          "type": "string"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/DerivedStorage"
+        },
+        "parent_result": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "content_sha256",
+        "crs",
+        "snapshot"
+      ]
+    },
+    "DerivedStorage": {
+      "oneOf": [
+        {
+          "description": "An immutable private generation of the package database.",
+          "type": "object",
+          "properties": {
+            "table": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "table"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "table"
+          ]
+        },
+        {
+          "description": "Files always use the normal package asset store with checked hash and size.",
+          "type": "object",
+          "properties": {
+            "file": {
+              "$ref": "#/$defs/ManagedTerrainFile"
+            },
+            "kind": {
+              "type": "string",
+              "const": "file"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "file"
+          ]
+        }
+      ]
+    },
+    "ManagedTerrainFile": {
+      "description": "Large durable data stays in managed files. A snapshot retains those files\nuntil all current/history/export references are released; caches do not own them.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Relative to the project package, beneath `assets/terrain/`.",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "bytes"
+      ]
+    },
+    "DerivedOperation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key_column": {
+              "type": "string"
+            },
+            "selection": {
+              "$ref": "#/$defs/DerivedSelection"
+            },
+            "operation": {
+              "type": "string",
+              "const": "extract_by_key_v1"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "key_column",
+            "selection"
+          ]
+        }
+      ]
+    },
+    "MeasurementPolicy": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/MeasurementMethod"
+        },
+        "processing_crs": {
+          "description": "For planar measurement and future operations that construct geometry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tolerance_m": {
+          "description": "Physical comparison tolerance. Inspections retain full precision.",
+          "type": "number",
+          "format": "double"
+        },
+        "max_accuracy_m": {
+          "description": "Optional maximum published operation accuracy, in metres.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "vertical_unit": {
+          "$ref": "#/$defs/VerticalUnit"
+        },
+        "vertical_datum": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "tolerance_m",
+        "vertical_unit"
+      ]
+    },
+    "MeasurementMethod": {
+      "type": "string",
+      "enum": [
+        "ellipsoidal",
+        "planar"
+      ]
+    },
+    "VerticalUnit": {
+      "type": "string",
+      "enum": [
+        "unknown",
+        "metres",
+        "international_feet",
+        "us_survey_feet"
+      ]
+    },
+    "DerivedOutput": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "layer_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "storage": {
+          "$ref": "#/$defs/DerivedStorage"
+        },
+        "content_sha256": {
+          "type": "string"
+        },
+        "records": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedField"
+          }
+        },
+        "lineage": {
+          "$ref": "#/$defs/DerivedLineage"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "storage",
+        "content_sha256",
+        "records",
+        "schema",
+        "lineage"
+      ]
+    },
+    "DerivedLineage": {
+      "oneOf": [
+        {
+          "description": "Raster grids and summaries depend on the ordered recipe sources as a whole.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "source_set"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "cardinality": {
+              "$ref": "#/$defs/LineageCardinality"
+            },
+            "edges_table": {
+              "description": "Sorted result-key/source-snapshot/source-key relationships. Stored in\nthe DB so statewide features do not inflate project.json.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "feature_edges"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "cardinality",
+            "edges_table"
+          ]
+        }
+      ]
+    },
+    "LineageCardinality": {
+      "type": "string",
+      "enum": [
+        "one_to_one",
+        "split",
+        "aggregate",
+        "many_to_many"
+      ]
+    },
+    "ExtractDelta": {
+      "type": "object",
+      "properties": {
+        "added": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "changed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unchanged": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "examples": {
+          "description": "Count all affected keys; retain only a bounded, sorted sample for UI.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "affected_label_ids": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "affected_override_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "added",
+        "removed",
+        "changed",
+        "unchanged",
+        "examples",
+        "affected_label_ids",
+        "affected_override_keys"
+      ]
+    },
+    "ResultReceipt": {
+      "type": "object",
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "operation_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "result_id",
+        "operation_id"
+      ]
+    },
+    "JobState": {
+      "description": "Where a job is. Terminal: `completed`, `failed`, `cancelled`,\n`unknown_effect`. Transitions: queued → running | cancelled | failed;\nrunning → cancelling | completed | failed | cancelled | unknown_effect;\ncancelling → cancelled | completed | failed | unknown_effect.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        {
+          "description": "Cancel was acknowledged; teardown has not finished yet.",
+          "type": "string",
+          "const": "cancelling"
+        },
+        {
+          "description": "The job's external effect cannot be proven absent (a failed\nrollback, or the session closed while it ran).",
+          "type": "string",
+          "const": "unknown_effect"
+        }
+      ]
+    }
+  }
+}
