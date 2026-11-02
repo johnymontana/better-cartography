@@ -12,6 +12,9 @@ import Observation
 /// next time the document state refreshes.
 @MainActor @Observable
 final class LayoutWorkspaceModel {
+    @ObservationIgnored var appearanceDrafts: [String: ArtworkAppearanceDraftState] = [:]
+    var gradientHandles: ArtworkGradientOverlayState?
+    var appearanceGestureGeneration = 0
     let document: MapDocument
     /// The page the inspector edits; the first page when `nil` or removed.
     /// Another page discards the pen's draft (#858).

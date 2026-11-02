@@ -121,6 +121,9 @@ where
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SlotPatch {
+    /// Replace this slot’s paint with an editable artwork gradient or package pattern.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface: Option<carto_core::art::surface_paint::SurfacePaint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paint: Option<PaintRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -148,6 +151,47 @@ pub struct SlotPatch {
     pub overprint: Option<bool>,
 }
 
+/// A stack edit bound to a specific artwork and the revision it was inspected at.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AppearanceEdit {
+    MoveHandle {
+        slot_id: String,
+        handle: GradientHandle,
+        page_pt: [f64; 2],
+    },
+    Add {
+        spec: SlotSpec,
+    },
+    Set {
+        slot_id: String,
+        patch: SlotPatch,
+    },
+    Duplicate {
+        slot_id: String,
+    },
+    Remove {
+        slot_id: String,
+    },
+    Reorder {
+        slot_ids: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GradientHandle {
+    Start,
+    End,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GradientHandles {
+    pub slot_id: SlotId,
+    pub start_pt: [f64; 2],
+    pub end_pt: [f64; 2],
+}
+
 /// A node's appearance as `art.appearance.get` reports it: whose it is and
 /// its slots, bottom first (always this shape, whatever form the project
 /// file holds it in).
@@ -156,6 +200,8 @@ pub struct AppearanceRecord {
     pub art_id: ArtId,
     pub name: String,
     pub slots: Vec<AppearanceSlot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gradient_handles: Vec<GradientHandles>,
 }
 
 fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
@@ -216,7 +262,90 @@ fn slot_refusal(e: ArtError, edited: Option<usize>) -> SessionError {
 }
 
 impl Session {
-    /// The appearance of artwork `art_id`: its slots, bottom first.
+    /// Apply one edit against the artwork and revision the caller inspected.
+    pub fn art_appearance_edit(
+        &mut self,
+        art_id: &str,
+        revision: u64,
+        edit: AppearanceEdit,
+    ) -> Result<bool, SessionError> {
+        self.terrain_writable()?;
+        self.check_revision(Some(revision))?;
+        match edit {
+            AppearanceEdit::MoveHandle {
+                slot_id,
+                handle,
+                page_pt,
+            } => {
+                let id = self.existing_art(art_id)?;
+                self.check_art_unlocked(id)?;
+                let node = self.project.art(id).expect("checked artwork");
+                let index = slot_index(&node.appearance, &slot_id)?;
+                let mut gradient = node.appearance.slots()[index]
+                    .paint
+                    .gradient()
+                    .cloned()
+                    .ok_or_else(|| invalid("/slot_id", "this slot has no gradient handles"))?;
+                let inverse = carto_core::art::transform::invert(
+                    &self.gradient_to_page(node, gradient.units),
+                )
+                .ok_or_else(|| invalid("/page_pt", "this gradient has no invertible area"))?;
+                let point = carto_core::art::apply_transform(&inverse, page_pt);
+                match handle {
+                    GradientHandle::Start => gradient.start = point,
+                    GradientHandle::End => gradient.end = point,
+                }
+                self.art_appearance_set(
+                    art_id,
+                    &slot_id,
+                    SlotPatch {
+                        surface: Some(carto_core::art::surface_paint::SurfacePaint::Gradient(
+                            gradient,
+                        )),
+                        ..Default::default()
+                    },
+                )
+            }
+            AppearanceEdit::Add { spec } => self.art_appearance_add(art_id, spec).map(|_| true),
+            AppearanceEdit::Set { slot_id, patch } => {
+                self.art_appearance_set(art_id, &slot_id, patch)
+            }
+            AppearanceEdit::Remove { slot_id } => self.art_appearance_remove(art_id, &slot_id),
+            AppearanceEdit::Reorder { slot_ids } => self.art_appearance_reorder(
+                art_id,
+                &slot_ids.iter().map(String::as_str).collect::<Vec<_>>(),
+            ),
+            AppearanceEdit::Duplicate { slot_id } => {
+                let id = self.existing_art(art_id)?;
+                self.check_art_unlocked(id)?;
+                let before = self.appearance_of(id);
+                let index = slot_index(&before, &slot_id)? + 1;
+                let mut slots = before.slots().to_vec();
+                let mut copy = slots[index - 1].clone();
+                copy.id = SlotId::new();
+                slots.insert(index, copy);
+                let after = before.clone().with_slots(slots);
+                self.commit_appearance(id, before, after, Some(index))
+            }
+        }
+    }
+
+    fn gradient_to_page(
+        &self,
+        node: &carto_core::art::ArtNode,
+        units: carto_core::art::surface_paint::GradientSpace,
+    ) -> [f64; 6] {
+        use carto_core::art::{IDENTITY, transform::compose};
+        if units == carto_core::art::surface_paint::GradientSpace::Page {
+            return IDENTITY;
+        }
+        let parent = self.project.parent_transform(node.id).unwrap_or(IDENTITY);
+        compose(
+            &compose(&parent, &node.transform),
+            &node.object_paint_to_local(),
+        )
+    }
+
     pub fn art_appearance_get(&self, art_id: &str) -> Result<AppearanceRecord, SessionError> {
         let id = self.existing_art(art_id)?;
         let node = self.project.art(id).expect("checked above");
@@ -224,6 +353,20 @@ impl Session {
             art_id: id,
             name: node.name.clone(),
             slots: node.appearance.slots().to_vec(),
+            gradient_handles: node
+                .appearance
+                .slots()
+                .iter()
+                .filter_map(|slot| {
+                    let gradient = slot.paint.gradient()?;
+                    let basis = self.gradient_to_page(node, gradient.units);
+                    Some(GradientHandles {
+                        slot_id: slot.id,
+                        start_pt: carto_core::art::apply_transform(&basis, gradient.start),
+                        end_pt: carto_core::art::apply_transform(&basis, gradient.end),
+                    })
+                })
+                .collect(),
         })
     }
 
@@ -320,7 +463,26 @@ impl Session {
                 }
             }
         }
-        if let Some(paint) = &patch.paint {
+        if let Some(surface) = &patch.surface {
+            if patch.paint.is_some() {
+                return Err(invalid(
+                    "/surface",
+                    "choose one solid, gradient or pattern paint",
+                ));
+            }
+            surface.validate().map_err(|e| refused("", e))?;
+            if let carto_core::art::surface_paint::SurfacePaint::Pattern(p) = surface {
+                let asset = self.assets.get(&p.asset).ok_or_else(|| {
+                    invalid(
+                        "/surface/asset",
+                        "the selected asset is missing from the package",
+                    )
+                })?;
+                carto_render::validate_pattern_tile(&p.asset, asset, p.scale)
+                    .map_err(|error| invalid("/surface/asset", error))?;
+            }
+            slot.paint = Paint::from_surface(surface.clone());
+        } else if let Some(paint) = &patch.paint {
             slot.paint = self.slot_paint(paint)?;
         }
         if let Some(v) = patch.opacity {
@@ -506,6 +668,118 @@ mod tests {
 
     fn slots(s: &Session, art: &str) -> Vec<AppearanceSlot> {
         s.art_appearance_get(art).unwrap().slots
+    }
+
+    #[test]
+    fn surface_paint_edit_on_cubic_uses_its_tight_extrema_for_both_handles() {
+        let (mut s, page) = session();
+        let spec = serde_json::from_value(serde_json::json!({
+            "svg_d":"M0 0 C0 100 100 100 100 0 Z",
+            "at_pt":[20,10],"fill":"#ffffff"
+        }))
+        .unwrap();
+        let art = s.add_path(&page, spec).unwrap().node.id.to_string();
+        let slot = s.art_appearance_get(&art).unwrap().slots[0].id;
+        let edit = serde_json::from_value(serde_json::json!({
+            "action":"set","slot_id":slot,"patch":{"surface":{
+                "type":"gradient","shape":"linear","units":"object","start":[0.5,0.],"end":[0.5,1.],
+                "stops":[{"offset":0,"color":"#ffffff"},{"offset":1,"color":"#000000"}]
+            }}
+        }))
+        .unwrap();
+        assert!(s.art_appearance_edit(&art, s.revision(), edit).unwrap());
+        let handles = &s.art_appearance_get(&art).unwrap().gradient_handles[0];
+        assert_eq!(handles.start_pt, [70., 10.]);
+        assert_eq!(handles.end_pt, [70., 85.]);
+    }
+
+    #[test]
+    fn surface_paint_edit_round_trip_and_guards() {
+        use serde_json::json;
+        let (mut s, page) = session();
+        let art = rect(&mut s, &page, Color::BLACK);
+        let slot = slots(&s, &art)[0].id.to_string();
+        let edit = |s: &mut Session, json: serde_json::Value| {
+            s.art_appearance_edit(&art, s.revision(), serde_json::from_value(json).unwrap())
+        };
+        let stops = json!([{"offset":0, "color":"#112233"},{"offset":1, "color":"#f1f2f3"}]);
+        let gradient = json!({"type":"gradient","shape":"linear","units":"object","start":[0.0,0.5],"end":[1.0,0.5],"stops":stops});
+        let set = json!({"action":"set","slot_id":slot,"patch":{"surface":gradient}});
+        let before = s.revision();
+        assert!(edit(&mut s, set.clone()).unwrap());
+        assert_eq!(s.project().schema_version, 13);
+        assert!(!edit(&mut s, set.clone()).unwrap());
+        assert!(
+            s.art_appearance_edit(&art, before, serde_json::from_value(set.clone()).unwrap())
+                .is_err()
+        );
+        let first = s.art_appearance_get(&art).unwrap();
+        assert_eq!(first.gradient_handles.len(), 1);
+        let start = first.gradient_handles[0].start_pt;
+        let end = first.gradient_handles[0].end_pt;
+        let middle = [(start[0] + end[0]) / 2., start[1]];
+        let move_end =
+            json!({"action":"move_handle","slot_id":slot,"handle":"end","page_pt":middle});
+        assert!(edit(&mut s, move_end).unwrap());
+        let moved = s.art_appearance_get(&art).unwrap();
+        for (actual, expected) in moved.gradient_handles[0].end_pt.into_iter().zip(middle) {
+            assert!(
+                (actual - expected).abs() < 1e-10,
+                "page-space endpoint differs by more than rounding"
+            );
+        }
+        assert!((moved.slots[0].paint.gradient().unwrap().end[0] - 0.5).abs() < 1e-12);
+        s.undo().unwrap();
+        assert_eq!(s.art_appearance_get(&art).unwrap(), first);
+        s.undo().unwrap();
+        assert_eq!(s.project().schema_version, 6);
+        s.redo().unwrap();
+        assert_eq!(s.art_appearance_get(&art).unwrap(), first);
+        // The original art-node setter can replace the final gradient.
+        assert!(
+            s.set_art(
+                &art,
+                crate::ArtPatch {
+                    fill: Some(Some(Color::BLACK.into())),
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+        );
+        assert_eq!(s.project().schema_version, 6);
+        s.undo().unwrap();
+        assert_eq!(s.project().schema_version, 13);
+        assert_eq!(s.art_appearance_get(&art).unwrap(), first);
+        assert!(edit(&mut s, json!({"action":"duplicate","slot_id":slot})).unwrap());
+        let copy = slots(&s, &art);
+        assert_eq!(copy.len(), 2);
+        assert_ne!(copy[0].id, copy[1].id);
+        assert_eq!(copy[0].paint, copy[1].paint);
+        let rev = s.revision();
+        let bad = json!({"action":"set", "slot_id":slot, "patch":{"surface":{"type":"pattern","asset":"missing.png", "origin_pt":[0,0],"rotation_deg":30,"scale":1}}});
+        assert!(edit(&mut s, bad).is_err());
+        assert_eq!(rev, s.revision());
+        let project: serde_json::Value = serde_json::from_str(&s.project_json().unwrap()).unwrap();
+        let validator =
+            jsonschema::validator_for(&carto_core::schema::project().to_value()).unwrap();
+        assert!(validator.is_valid(&project));
+        let mut spoof = project.clone();
+        spoof["schema_version"] = 8.into();
+        assert!(!validator.is_valid(&spoof));
+        assert!(carto_core::Project::from_json(&spoof.to_string()).is_err());
+        assert!(carto_core::Project::from_json(&project.to_string()).is_ok());
+        s.set_measurement_policy(s.revision(), Default::default())
+            .unwrap();
+        let mixed: serde_json::Value = serde_json::from_str(&s.project_json().unwrap()).unwrap();
+        assert_eq!(mixed["schema_version"], 13);
+        assert!(validator.is_valid(&mixed));
+        assert!(carto_core::Project::from_json(&mixed.to_string()).is_ok());
+        for slot in copy {
+            edit(&mut s, json!({"action":"remove","slot_id":slot.id})).unwrap();
+        }
+        assert_eq!(s.project().schema_version, 9);
+        s.undo().unwrap();
+        assert_eq!(s.project().schema_version, 13);
     }
 
     fn stroke(width_pt: f64, color: Color) -> SlotSpec {

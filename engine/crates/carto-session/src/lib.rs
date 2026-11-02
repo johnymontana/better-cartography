@@ -11888,7 +11888,9 @@ pub use tile_table::{
 // Pages and their artwork (#837).
 mod art;
 mod preflight;
-pub use art::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
+pub use art::{
+    AppearanceEdit, AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest,
+};
 pub use art::{
     ArtRecord, AttributionCode, AttributionDiagnostic, AttributionPatch, AttributionRecord,
     AttributionRegeneration, AttributionSource, AttributionSpec, CreditOrigin, DEFAULT_TEXT_FILL,

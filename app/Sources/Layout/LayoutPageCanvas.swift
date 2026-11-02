@@ -101,6 +101,14 @@ struct LayoutPageCanvas: View {
                     .accessibilityAction(named: "Place Image") { PlaceImage.choose(into: model) }
                     // #852: the selected frame's map contents, or back to the frame.
                     .accessibilityAction(named: "Edit Map Contents") { model.toggleFrameContents() }
+                    // The accessible page summary and the two editable handles are siblings.
+                    .overlay {
+                        if let edit = model.gradientHandles,
+                           model.selection.items.count == 1, model.selection.items.first?.id == edit.itemID,
+                           let geometry = pasteboard.geometry(page, in: proxy.size) {
+                            ArtworkGradientOverlay(model: model, state: edit, geometry: geometry)
+                        }
+                    }
                     .onAppear { model.canvasSize = proxy.size; model.pruneSelection() }
                     .onChange(of: proxy.size) { _, size in model.canvasSize = size }
                     .onChange(of: model.document.state.pageGeneration) { _, _ in

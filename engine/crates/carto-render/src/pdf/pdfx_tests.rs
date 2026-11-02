@@ -134,7 +134,7 @@ fn fixture(spot: bool) -> (DisplayList, PdfPageLayers) {
         [30.0, 160.0],
         100.0,
         Paint {
-            gradient: Some(gradient),
+            gradient: Some(Box::new(gradient)),
             ..Paint::from(Color::BLACK)
         },
     ));

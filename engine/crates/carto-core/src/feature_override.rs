@@ -603,6 +603,38 @@ mod tests {
                 "{bad_version}"
             );
         }
+        // Page paint takes precedence over the separately held representation geometry.
+        use crate::art::{Appearance, ArtKind, ArtNode, Page};
+        let mut page = Page::new("Paint", [100., 100.]);
+        let mut patch = ArtNode::new(
+            "Key",
+            ArtKind::Rect {
+                w: 12.,
+                h: 8.,
+                corner: 0.,
+            },
+        );
+        patch.appearance = Appearance::fill(serde_json::from_value(serde_json::json!({
+            "type":"gradient", "shape":"linear", "units":"object", "start":[0.,0.], "end":[1.,0.],
+            "stops":[{"offset":0.,"color":"#000000"},{"offset":1.,"color":"#ffffff"}]
+        })).unwrap());
+        page.items.push(patch);
+        p.pages.push(page);
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 13);
+        let painted = serde_json::to_value(&p).unwrap();
+        assert!(schema.is_valid(&painted));
+        assert_eq!(
+            serde_json::from_value::<Project>(painted.clone()).unwrap(),
+            p
+        );
+        let mut too_old = painted;
+        too_old["schema_version"] = 12.into();
+        assert!(!schema.is_valid(&too_old));
+        assert!(serde_json::from_value::<Project>(too_old).is_err());
+        p.pages.pop();
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 12);
         p.layer_mut(id).unwrap().feature_overrides.conflicts.clear();
         p.refresh_schema_version();
         assert_eq!(p.schema_version, 9);

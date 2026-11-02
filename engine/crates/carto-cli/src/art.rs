@@ -464,6 +464,12 @@ fn parse_color_or_none(text: &str) -> Result<ColorOrNone, String> {
 /// `cmyk(100,72,0,6)`, `spot “Reflex Blue” 100%`) and ` swatch:<id>` when
 /// it is linked to a swatch.
 pub(crate) fn paint_text(p: &Paint) -> String {
+    if let Some(g) = p.gradient() {
+        return format!("{:?} gradient, {} stops", g.shape, g.stops.len()).to_lowercase();
+    }
+    if let Some(pattern) = p.pattern() {
+        return format!("pattern {} at {} pt/px", pattern.asset, pattern.scale);
+    }
     match p.swatch() {
         Some(id) => format!("{} swatch:{id}", p.value()),
         None => p.value().to_string(),

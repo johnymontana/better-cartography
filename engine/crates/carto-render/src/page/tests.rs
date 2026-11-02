@@ -229,3 +229,220 @@ fn the_svg_is_in_points_and_identical_at_any_dpi() {
     assert!(!svg.contains("dpi"));
     assert_eq!(IDENTITY, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
 }
+
+#[test]
+fn artwork_gradient_and_pattern_remain_in_page_space_under_a_scaled_node() {
+    use carto_core::art::surface_paint::SurfacePaint;
+    use carto_core::display_list::{PaintTransform, PatternOrigin};
+    use serde_json::json;
+
+    let mut node = ArtNode::new(
+        "Bank",
+        ArtKind::Rect {
+            w: 40.,
+            h: 30.,
+            corner: 0.,
+        },
+    );
+    node.transform = [1.5, 0., 0., 0.75, 10., 5.];
+    let mut assets = carto_core::Assets::new();
+    assets.add("stripe.svg", br##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#fff"/><rect width="2" height="4" fill="#000"/></svg>"##.to_vec()).unwrap();
+    let gradient = json!({"type":"gradient","shape":"linear","units":"page","start":[10,5],"end":[70,5],"stops":[{"offset":0,"color":"#000000"},{"offset":1,"color":"#ffffff"}]});
+    let pattern = json!({"type":"pattern","asset":"stripe.svg","scale":2,"origin_pt":[10,5],"rotation_deg":90});
+    let mut warnings = vec![];
+    for (source, test_gradient) in [(gradient, true), (pattern, false)] {
+        let surface: SurfacePaint = serde_json::from_value(source).unwrap();
+        surface.validate().unwrap();
+        node.appearance = Appearance::fill(Paint::from_surface(surface));
+        let g = shape_group(&node, &node.transform, &assets, &mut warnings).unwrap();
+        let Item::Path(path) = &g.items[0] else {
+            panic!("shape path")
+        };
+        let fill = path.fill.as_ref().unwrap();
+        if test_gradient {
+            assert!(matches!(
+                fill.gradient.as_ref().unwrap().units,
+                carto_core::display_list::GradientUnits::TransformedPoints(_)
+            ));
+        } else {
+            let placed = fill.pattern.as_ref().unwrap();
+            let PatternOrigin::Placed(t) = placed.origin else {
+                panic!("pattern has no placement")
+            };
+            // +90° in page space, hence the x-axis of the tile points down.
+            let m = t.matrix();
+            assert!(m[0].abs() < 1e-6 && (m[1] - 1. / 0.75).abs() < 1e-6);
+            assert_ne!(t, PaintTransform::new(IDENTITY_TRANSFORM));
+        }
+        let mut dl = DisplayList::default();
+        dl.root.push(Item::Group(g));
+        let rgba = crate::raster::render_rgba(&dl, 80, 40, Some(Color::WHITE)).unwrap();
+        let at = |x: usize, y: usize| rgba[(y * 80 + x) * 4];
+        let svg = crate::svg::write_svg(&dl, 80, 40, None, &Default::default())
+            .unwrap()
+            .svg;
+        if let Some((pdf, _)) =
+            crate::pdf::tests::poppler_and_raster("artwork_paint_placement", &dl, [80, 40])
+        {
+            let controls = if test_gradient {
+                [(11, 12), (40, 12), (68, 12)]
+            } else {
+                [(24, 7), (24, 11), (36, 11)]
+            };
+            for (x, y) in controls {
+                assert!(
+                    at(x, y).abs_diff(pdf[(y * 80 + x) * 4]) < 12,
+                    "PDF placement at ({x},{y}) differs from Skia"
+                );
+            }
+        }
+        if test_gradient {
+            assert!(at(11, 12) < 14 && (121..136).contains(&at(40, 12)) && at(68, 12) > 237);
+            assert!(svg.contains("gradientTransform="));
+        } else {
+            assert!(svg.contains("patternTransform="));
+            assert!(
+                at(24, 7) < 20 && at(24, 11) > 235,
+                "the 4 pt stripes repeat vertically"
+            );
+            assert_eq!(at(24, 11), at(36, 11));
+        }
+    }
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn artwork_gradient_uses_tight_cubic_bounds_for_linear_and_radial_paint() {
+    use carto_core::art::path::parse_svg_d;
+    use resvg::{tiny_skia, usvg};
+    let mut node = ArtNode::new(
+        "Cubic arch",
+        ArtKind::Path {
+            subpaths: parse_svg_d("M0 0 C0 100 100 100 100 0 Z").unwrap(),
+            fill_rule: Default::default(),
+        },
+    );
+    assert_eq!(node.object_paint_to_local(), [100., 0., 0., 75., 0., 0.]);
+    for shape in ["linear", "radial"] {
+        let start = if shape == "linear" {
+            [0.5, 0.]
+        } else {
+            [0.5, 0.5]
+        };
+        let surface = serde_json::from_value(serde_json::json!({
+            "type":"gradient","shape":shape,"units":"object","start":start,"end":[0.5,1.0],
+            "stops":[{"offset":0,"color":"#ffffff"},{"offset":1,"color":"#000000"}]
+        }))
+        .unwrap();
+        node.appearance = Appearance::fill(Paint::from_surface(surface));
+        let group = shape_group(&node, &IDENTITY, &Default::default(), &mut Vec::new()).unwrap();
+        let mut list = DisplayList::default();
+        list.root.push(Item::Group(group));
+        let raster = crate::raster::render_rgba(&list, 100, 80, Some(Color::WHITE)).unwrap();
+        let svg = crate::svg::write_svg(&list, 100, 80, None, &Default::default())
+            .unwrap()
+            .svg;
+        let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+        let mut svg_pixels = tiny_skia::Pixmap::new(100, 80).unwrap();
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::identity(),
+            &mut svg_pixels.as_mut(),
+        );
+        let pdf = crate::pdf::tests::poppler_and_raster("cubic_artwork_paint", &list, [100, 80]);
+        for (x, y) in [(50usize, 70usize), (85, 37), (50, 38)] {
+            let fraction = [(x as f64 + 0.5) / 100., (y as f64 + 0.5) / 75.];
+            let t = if shape == "linear" {
+                fraction[1]
+            } else {
+                2. * (fraction[0] - 0.5).hypot(fraction[1] - 0.5)
+            };
+            let expected = (255. * (1. - t.clamp(0., 1.))).round() as u8;
+            let i = (y * 100 + x) * 4;
+            for (backend, v) in [("Skia", raster[i]), ("SVG", svg_pixels.data()[i])] {
+                assert!(
+                    v.abs_diff(expected) <= 4,
+                    "{backend} {shape} ({x},{y}) expected {expected}, got {v}"
+                );
+            }
+            if let Some((pixels, _)) = &pdf {
+                assert!(
+                    pixels[i].abs_diff(expected) <= 6,
+                    "PDF {shape} ({x},{y}) expected {expected}, got {}",
+                    pixels[i]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn artwork_fractional_svg_tile_uses_the_exact_rotated_period() {
+    use carto_core::display_list::PatternOrigin;
+    let mut assets = carto_core::Assets::new();
+    assets.add("tile.svg", br##"<svg xmlns="http://www.w3.org/2000/svg" width="10.5" height="7"><rect width="10.5" height="7" fill="#ffffff"/><rect width="5.25" height="7" fill="#000000"/></svg>"##.to_vec()).unwrap();
+    let surface=serde_json::from_value(serde_json::json!({"type":"pattern","asset":"tile.svg","scale":0.15,"origin_pt":[2,3],"rotation_deg":90})).unwrap();
+    let mut node = rect_at(0., 0.);
+    node.appearance = Appearance::fill(Paint::from_surface(surface));
+    let g = shape_group(&node, &IDENTITY, &assets, &mut Vec::new()).unwrap();
+    let Item::Path(item) = &g.items[0] else {
+        panic!("shape path")
+    };
+    let pattern = item.fill.as_ref().unwrap().pattern.as_ref().unwrap();
+    let PatternOrigin::Placed(placement) = pattern.origin else {
+        panic!("missing placement")
+    };
+    let [a, b, c, d, tx, ty] = placement.matrix();
+    assert!(a.abs() < 1e-6 && d.abs() < 1e-6 && tx == 2. && ty == 3.);
+    assert!((b * pattern.image.width as f32 - 1.575).abs() < 1e-6);
+    assert!((c * pattern.image.height as f32 + 1.05).abs() < 1e-6);
+    assert!(
+        pattern.image.rgba.chunks_exact(4).all(|p| p[3] == 255),
+        "fractional dimensions must not leave a transparent gutter"
+    );
+    // Ten display pixels per page point expose both halves of the physical tile.
+    let mut list = DisplayList::default();
+    list.root.transform = [10., 0., 0., 10., 0., 0.];
+    list.root.push(Item::Group(g));
+    let raster = crate::raster::render_rgba(&list, 80, 100, Some(Color::WHITE)).unwrap();
+    let svg = crate::svg::write_svg(&list, 80, 100, None, &Default::default())
+        .unwrap()
+        .svg;
+    let tree = resvg::usvg::Tree::from_str(&svg, &Default::default()).unwrap();
+    let mut svg_pixels = resvg::tiny_skia::Pixmap::new(80, 100).unwrap();
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::identity(),
+        &mut svg_pixels.as_mut(),
+    );
+    let pdf = crate::pdf::tests::poppler_and_raster("fractional_artwork_pattern", &list, [80, 100]);
+    for (y, expected) in [
+        (33usize, 0u8),
+        (41, 255),
+        (49, 0),
+        (57, 255),
+        (65, 0),
+        (73, 255),
+        (81, 0),
+        (89, 255),
+    ] {
+        let i = (y * 80 + 40) * 4;
+        assert!(
+            raster[i].abs_diff(expected) < 30,
+            "Skia at {y}: {}",
+            raster[i]
+        );
+        assert!(
+            svg_pixels.data()[i].abs_diff(expected) < 30,
+            "SVG at {y}: {}",
+            svg_pixels.data()[i]
+        );
+        if let Some((pixels, _)) = &pdf {
+            assert!(
+                pixels[i].abs_diff(expected) < 30,
+                "PDF at {y}: {}",
+                pixels[i]
+            );
+        }
+    }
+}

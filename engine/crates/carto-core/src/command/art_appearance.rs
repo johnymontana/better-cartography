@@ -56,6 +56,9 @@ impl Command for SetArtAppearance {
         }
         self.name = node.name.clone();
         node.appearance = self.after.clone();
+        if self.before.contains_surface_paint() != self.after.contains_surface_paint() {
+            project.refresh_schema_version();
+        }
         Ok(())
     }
 
@@ -70,6 +73,9 @@ impl Command for SetArtAppearance {
             )));
         }
         node.appearance = self.before.clone();
+        if self.before.contains_surface_paint() != self.after.contains_surface_paint() {
+            project.refresh_schema_version();
+        }
         Ok(())
     }
 }

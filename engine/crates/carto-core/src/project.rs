@@ -23,12 +23,14 @@ const VISIBILITY_SCHEMA_VERSION: u32 = 7;
 const TERRAIN_SURFACE_SCHEMA_VERSION: u32 = 8;
 const MEASUREMENT_SCHEMA_VERSION: u32 = 9;
 const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
-pub const SCHEMA_VERSION: u32 = REPRESENTATION_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9 and 12";
+const ART_PAINT_SCHEMA_VERSION: u32 = 13;
+pub const SCHEMA_VERSION: u32 = ART_PAINT_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9 and 12–13";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(MEASUREMENT_SCHEMA_VERSION)).contains(&version)
-        || version == u64::from(REPRESENTATION_SCHEMA_VERSION)
+        || (u64::from(REPRESENTATION_SCHEMA_VERSION)..=u64::from(ART_PAINT_SCHEMA_VERSION))
+            .contains(&version)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -138,28 +140,51 @@ impl FromStr for DocumentId {
     }
 }
 
+fn project_reader_schema(schema: &mut schemars::Schema) {
+    use serde_json::{Value, json};
+    let field = |name: &str, value: Value| json!({"type":"object","required":[name],"properties":{(name):value}});
+    let contains = |name: &str, item: Value| field(name, json!({"type":"array","contains":item}));
+    let paint = field("type", json!({"enum":["gradient","pattern"]}));
+    let appearance = json!({"anyOf":[field("fill", paint.clone()), field("stroke", field("paint", paint.clone())), contains("slots", field("paint", paint))]});
+    let node = json!({"$anchor":"paintedArt","anyOf":[field("appearance", appearance), field("kind", contains("children", json!({"$ref":"#paintedArt"})))]});
+    let art = contains("pages", contains("items", node));
+    let terrain = contains(
+        "layers",
+        json!({"$anchor":"surfaceLayer","anyOf":[
+            field("provenance", field("kind", json!({"const":"terrain_surface_v1"}))),
+            contains("children", json!({"$ref":"#surfaceLayer"}))
+        ]}),
+    );
+    // A geometry override can be active for a layer/frame, or held after a refresh.
+    let geometry_override = field("geometry", json!({"type": "object"}));
+    let representation_map = json!({"$anchor": "representationMap",
+        "not": {"additionalProperties": {"not": geometry_override}}});
+    let representation_layer = json!({"$anchor":"representationLayer","anyOf":[
+        contains("children", json!({"$ref":"#representationLayer"})),
+        field("feature_overrides",json!({"anyOf":[
+            field("layer", representation_map),
+            field("frames", json!({"not":{"additionalProperties":{"not":{"$ref":"#representationMap"}}}})),
+            contains("conflicts", field("override", geometry_override))
+        ]}))
+    ]});
+    let representation = contains("layers", representation_layer);
+    let has_representation = contains("layers", json!({"$ref":"#representationLayer"}));
+    let modern = json!({"anyOf":[has_representation, {"$ref":"#complexArtwork"}]});
+    let higher = json!({"anyOf":[contains("layers", json!({"$ref":"#surfaceLayer"})), modern]});
+    schema.insert("oneOf".into(), json!([
+        {"properties":{"schema_version":{"const":6},"measurement_policy":false},"not":{"anyOf":[{"required":["visibility"]},higher]}},
+        {"properties":{"schema_version":{"const":7},"measurement_policy":false,"visibility":{"type":"object"}},"required":["visibility"],"not":higher},
+        {"properties":{"schema_version":{"const":8},"measurement_policy":false,"visibility":{"type":"object"}},"allOf":[terrain],"not":modern},
+        {"properties":{"schema_version":{"const":9},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"required":["measurement_policy"],"not":modern},
+        {"properties":{"schema_version":{"const":12},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"allOf":[representation],"not":{"$ref":"#complexArtwork"}},
+        {"properties":{"schema_version":{"const":13},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"allOf":[{"$anchor":"complexArtwork","allOf":[art]}]}
+    ]));
+}
+
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
-#[schemars(extend("oneOf" = [
-    {"properties":{"schema_version":{"const":6},"measurement_policy":false,"layers":{"not":{"contains":{"anyOf":[{"$ref":"#surfaceLayer"},{"$ref":"#representationLayer"}]}}}},
-     "not":{"required":["visibility"]}},
-    {"properties":{"schema_version":{"const":7},"measurement_policy":false,"visibility":{"type":"object"},"layers":{"not":{"contains":{"anyOf":[{"$ref":"#surfaceLayer"},{"$ref":"#representationLayer"}]}}}},
-     "required":["visibility"]},
-    {"properties":{"schema_version":{"const":8},"measurement_policy":false,"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"surfaceLayer","anyOf":[
-        {"required":["provenance"],"properties":{"provenance":{"type":"object","required":["kind"],"properties":{"kind":{"const":"terrain_surface_v1"}}}}},
-        {"required":["children"],"properties":{"children":{"type":"array","contains":{"$ref":"#surfaceLayer"}}}}
-   ]},"not":{"contains":{"$ref":"#representationLayer"}}}}},
-    {"properties":{"schema_version":{"const":9},"visibility":{"type":"object"},"measurement_policy":{"type":"object"},"layers":{"not":{"contains":{"$ref":"#representationLayer"}}}},"required":["measurement_policy"]},
-    {"properties":{"schema_version":{"const":12},"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"representationLayer","anyOf":[
-        {"required":["children"],"properties":{"children":{"contains":{"$ref":"#representationLayer"}}}},
-        {"required":["feature_overrides"],"properties":{"feature_overrides":{"anyOf":[
-            {"required":["layer"],"properties":{"layer":{"$anchor":"representationMap","not":{"additionalProperties":{"not":{"required":["geometry"],"properties":{"geometry":{"type":"object"}}}}}}}},
-            {"required":["frames"],"properties":{"frames":{"not":{"additionalProperties":{"not":{"$ref":"#representationMap"}}}}}},
-            {"required":["conflicts"],"properties":{"conflicts":{"contains":{"required":["override"],"properties":{"override":{"required":["geometry"],"properties":{"geometry":{"type":"object"}}}}}}}}
-        ]}}}
-    ]}}},"required":["layers"]}
-]))]
+#[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 12))]
+    #[schemars(range(min = 6, max = 13))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -463,13 +488,21 @@ impl Project {
             .map(Layer::minimum_schema_version)
             .max()
             .unwrap_or(BASE_SCHEMA_VERSION);
-        layer_minimum.max(if self.measurement_policy.is_some() {
-            MEASUREMENT_SCHEMA_VERSION
-        } else if self.visibility.is_some() {
-            VISIBILITY_SCHEMA_VERSION
-        } else {
-            BASE_SCHEMA_VERSION
-        })
+        layer_minimum.max(
+            if self.pages.iter().any(|page| {
+                page.items
+                    .iter()
+                    .any(crate::art::ArtNode::contains_surface_paint)
+            }) {
+                ART_PAINT_SCHEMA_VERSION
+            } else if self.measurement_policy.is_some() {
+                MEASUREMENT_SCHEMA_VERSION
+            } else if self.visibility.is_some() {
+                VISIBILITY_SCHEMA_VERSION
+            } else {
+                BASE_SCHEMA_VERSION
+            },
+        )
     }
 
     pub fn refresh_schema_version(&mut self) {

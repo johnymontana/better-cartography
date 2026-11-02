@@ -30,6 +30,10 @@ struct LayoutPageInspector: View {
                     }
                     LabeledContent("Stored as", value: "physical points")
                 }
+                if model.selection.items.count == 1, let item = model.selection.items.first,
+                   item.kind == .rect || item.kind == .path {
+                    ArtworkAppearanceInspector(model: model, item: item).id(item.id)
+                }
                 // #847: one selected map frame shows its box and contents.
                 if let item = model.selectedFrameItem, let frame = model.frameRecord(item.id) {
                     LayoutFrameInspector(model: model, frame: frame)

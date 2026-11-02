@@ -1907,6 +1907,68 @@
       }
     },
     {
+      "id": "art.appearance.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Add, duplicate, change, remove or reorder artwork appearance slots at the inspected revision. Rectangle and path paints accept linear or radial gradients and package patterns.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The artwork node's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the inspected artwork."
+        },
+        {
+          "name": "edit",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/AppearanceEdit",
+          "unit": "none",
+          "required": true,
+          "doc": "A typed slot edit."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#877",
+      "tests": [
+        "surface_paint_edit_round_trip_and_guards"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_appearance_edit"
+        ],
+        "ffi": [
+          "Engine.art_appearance_edit_native"
+        ],
+        "cli": [
+          "art appearance edit"
+        ],
+        "native": [
+          "ArtworkAppearanceInspector"
+        ]
+      }
+    },
+    {
       "id": "art.appearance.get",
       "version": 1,
       "domain": "art",
@@ -1948,7 +2010,9 @@
         "cli": [
           "art appearance get"
         ],
-        "native": []
+        "native": [
+          "ArtworkAppearanceInspector"
+        ]
       }
     },
     {

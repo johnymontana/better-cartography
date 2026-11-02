@@ -28,6 +28,15 @@ use crate::{open_cli_session, save_cli_session};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum AppearanceAction {
+    /// Apply a typed stack operation, including a gradient or pattern, at the inspected revision.
+    Edit {
+        package: PathBuf,
+        art_id: String,
+        #[arg(long)]
+        expected_revision: u64,
+        #[arg(long)]
+        edit_json: String,
+    },
     /// A node's slots, bottom first, one line each:
     /// `<i> <slot_id> fill <paint>` or
     /// `<i> <slot_id> stroke <paint> <w> pt cap <cap> join <join> solid|dash <a,b,…> align center`,
@@ -282,6 +291,22 @@ fn refusal(e: SessionError) -> anyhow::Error {
 
 pub(crate) fn run(action: AppearanceAction, events: bool) -> Result<()> {
     match action {
+        AppearanceAction::Edit {
+            package,
+            art_id,
+            expected_revision,
+            edit_json,
+        } => {
+            let mut s = open_cli_session(&package)?;
+            let edit = serde_json::from_str(&edit_json).context("reading appearance edit JSON")?;
+            let changed = s
+                .art_appearance_edit(&art_id, expected_revision, edit)
+                .map_err(refusal)?;
+            if changed {
+                save_cli_session(&mut s, &package, events)?;
+            }
+            println!("{changed}");
+        }
         AppearanceAction::Get {
             package,
             art_id,
@@ -368,6 +393,7 @@ pub(crate) fn run(action: AppearanceAction, events: bool) -> Result<()> {
             no_overprint,
         } => {
             let patch = SlotPatch {
+                surface: None,
                 paint,
                 width_pt: width,
                 cap,

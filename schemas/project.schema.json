@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 12
+      "maximum": 13
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -118,25 +118,36 @@
         "schema_version": {
           "const": 6
         },
-        "measurement_policy": false,
-        "layers": {
-          "not": {
-            "contains": {
-              "anyOf": [
-                {
-                  "$ref": "#surfaceLayer"
-                },
-                {
-                  "$ref": "#representationLayer"
-                }
-              ]
-            }
-          }
-        }
+        "measurement_policy": false
       },
       "not": {
-        "required": [
-          "visibility"
+        "anyOf": [
+          {
+            "required": [
+              "visibility"
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "layers": {
+                    "type": "array",
+                    "contains": {
+                      "$ref": "#surfaceLayer"
+                    }
+                  }
+                },
+                "required": [
+                  "layers"
+                ]
+              },
+              {
+                "$ref": "#complexArtwork"
+              }
+            ]
+          }
         ]
       }
     },
@@ -148,25 +159,32 @@
         "measurement_policy": false,
         "visibility": {
           "type": "object"
-        },
-        "layers": {
-          "not": {
-            "contains": {
-              "anyOf": [
-                {
-                  "$ref": "#surfaceLayer"
-                },
-                {
-                  "$ref": "#representationLayer"
-                }
-              ]
-            }
-          }
         }
       },
       "required": [
         "visibility"
-      ]
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "layers": {
+                "type": "array",
+                "contains": {
+                  "$ref": "#surfaceLayer"
+                }
+              }
+            },
+            "required": [
+              "layers"
+            ]
+          },
+          {
+            "$ref": "#complexArtwork"
+          }
+        ]
+      }
     },
     {
       "properties": {
@@ -176,50 +194,61 @@
         "measurement_policy": false,
         "visibility": {
           "type": "object"
-        },
-        "layers": {
-          "contains": {
-            "$anchor": "surfaceLayer",
-            "anyOf": [
-              {
-                "properties": {
-                  "provenance": {
+        }
+      },
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "layers": {
+              "type": "array",
+              "contains": {
+                "$anchor": "surfaceLayer",
+                "anyOf": [
+                  {
                     "type": "object",
                     "properties": {
-                      "kind": {
-                        "const": "terrain_surface_v1"
+                      "provenance": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "terrain_surface_v1"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
                       }
                     },
                     "required": [
-                      "kind"
+                      "provenance"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "children": {
+                        "type": "array",
+                        "contains": {
+                          "$ref": "#surfaceLayer"
+                        }
+                      }
+                    },
+                    "required": [
+                      "children"
                     ]
                   }
-                },
-                "required": [
-                  "provenance"
-                ]
-              },
-              {
-                "properties": {
-                  "children": {
-                    "type": "array",
-                    "contains": {
-                      "$ref": "#surfaceLayer"
-                    }
-                  }
-                },
-                "required": [
-                  "children"
                 ]
               }
-            ]
-          },
-          "not": {
-            "contains": {
-              "$ref": "#representationLayer"
             }
-          }
+          },
+          "required": [
+            "layers"
+          ]
         }
+      ],
+      "not": {
+        "$ref": "#complexArtwork"
       }
     },
     {
@@ -227,131 +256,184 @@
         "schema_version": {
           "const": 9
         },
-        "visibility": {
-          "type": "object"
-        },
         "measurement_policy": {
           "type": "object"
         },
-        "layers": {
-          "not": {
-            "contains": {
-              "$ref": "#representationLayer"
-            }
-          }
+        "visibility": {
+          "type": "object"
         }
       },
       "required": [
         "measurement_policy"
-      ]
+      ],
+      "not": {
+        "$ref": "#complexArtwork"
+      }
     },
     {
       "properties": {
         "schema_version": {
-          "const": 12
+          "const": 13
+        },
+        "measurement_policy": {
+          "type": "object"
         },
         "visibility": {
           "type": "object"
-        },
-        "layers": {
-          "contains": {
-            "$anchor": "representationLayer",
-            "anyOf": [
-              {
-                "properties": {
-                  "children": {
-                    "contains": {
-                      "$ref": "#representationLayer"
-                    }
-                  }
-                },
-                "required": [
-                  "children"
-                ]
-              },
-              {
-                "properties": {
-                  "feature_overrides": {
-                    "anyOf": [
-                      {
-                        "properties": {
-                          "layer": {
-                            "$anchor": "representationMap",
-                            "not": {
-                              "additionalProperties": {
-                                "not": {
-                                  "properties": {
-                                    "geometry": {
-                                      "type": "object"
-                                    }
-                                  },
-                                  "required": [
-                                    "geometry"
-                                  ]
-                                }
-                              }
-                            }
-                          }
-                        },
-                        "required": [
-                          "layer"
-                        ]
-                      },
-                      {
-                        "properties": {
-                          "frames": {
-                            "not": {
-                              "additionalProperties": {
-                                "not": {
-                                  "$ref": "#representationMap"
-                                }
-                              }
-                            }
-                          }
-                        },
-                        "required": [
-                          "frames"
-                        ]
-                      },
-                      {
-                        "properties": {
-                          "conflicts": {
-                            "contains": {
+        }
+      },
+      "allOf": [
+        {
+          "$anchor": "complexArtwork",
+          "allOf": [
+            {
+              "type": "object",
+              "properties": {
+                "pages": {
+                  "type": "array",
+                  "contains": {
+                    "type": "object",
+                    "properties": {
+                      "items": {
+                        "type": "array",
+                        "contains": {
+                          "$anchor": "paintedArt",
+                          "anyOf": [
+                            {
+                              "type": "object",
                               "properties": {
-                                "override": {
-                                  "properties": {
-                                    "geometry": {
-                                      "type": "object"
+                                "appearance": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "fill": {
+                                          "type": "object",
+                                          "properties": {
+                                            "type": {
+                                              "enum": [
+                                                "gradient",
+                                                "pattern"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "type"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "fill"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "stroke": {
+                                          "type": "object",
+                                          "properties": {
+                                            "paint": {
+                                              "type": "object",
+                                              "properties": {
+                                                "type": {
+                                                  "enum": [
+                                                    "gradient",
+                                                    "pattern"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "type"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "paint"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "stroke"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "slots": {
+                                          "type": "array",
+                                          "contains": {
+                                            "type": "object",
+                                            "properties": {
+                                              "paint": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "enum": [
+                                                      "gradient",
+                                                      "pattern"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "type"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "paint"
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "slots"
+                                      ]
                                     }
-                                  },
-                                  "required": [
-                                    "geometry"
                                   ]
                                 }
                               },
                               "required": [
-                                "override"
+                                "appearance"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "object",
+                                  "properties": {
+                                    "children": {
+                                      "type": "array",
+                                      "contains": {
+                                        "$ref": "#paintedArt"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "children"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
                               ]
                             }
-                          }
-                        },
-                        "required": [
-                          "conflicts"
-                        ]
+                          ]
+                        }
                       }
+                    },
+                    "required": [
+                      "items"
                     ]
                   }
-                },
-                "required": [
-                  "feature_overrides"
-                ]
-              }
-            ]
-          }
+                }
+              },
+              "required": [
+                "pages"
+              ]
+            }
+          ]
         }
-      },
-      "required": [
-        "layers"
       ]
     }
   ],
@@ -780,17 +862,6 @@
           },
           "minItems": 2,
           "maxItems": 2
-        },
-        "geometry": {
-          "description": "A source-linked edited path, scoped like the other fields.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/GeometryOverride"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "additionalProperties": false
@@ -799,197 +870,6 @@
       "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
       "type": "string",
       "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
-    },
-    "GeometryOverride": {
-      "type": "object",
-      "properties": {
-        "base_hash": {
-          "description": "SHA-256 of the authoritative source geometry's WKB. A CRS comparison\nis also mandatory before reusing those coordinates.",
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "crs": {
-          "$ref": "#/$defs/Crs"
-        },
-        "path": {
-          "$ref": "#/$defs/SourcePath"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "base_hash",
-        "crs",
-        "path"
-      ]
-    },
-    "SourcePath": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "Point"
-            },
-            "coordinates": {
-              "type": "array",
-              "items": {
-                "type": "number",
-                "format": "double"
-              },
-              "minItems": 2,
-              "maxItems": 2
-            }
-          },
-          "required": [
-            "type",
-            "coordinates"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "MultiPoint"
-            },
-            "coordinates": {
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": "number",
-                  "format": "double"
-                },
-                "minItems": 2,
-                "maxItems": 2
-              }
-            }
-          },
-          "required": [
-            "type",
-            "coordinates"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "LineString"
-            },
-            "coordinates": {
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": "number",
-                  "format": "double"
-                },
-                "minItems": 2,
-                "maxItems": 2
-              }
-            }
-          },
-          "required": [
-            "type",
-            "coordinates"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "MultiLineString"
-            },
-            "coordinates": {
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": "array",
-                  "items": {
-                    "type": "number",
-                    "format": "double"
-                  },
-                  "minItems": 2,
-                  "maxItems": 2
-                }
-              }
-            }
-          },
-          "required": [
-            "type",
-            "coordinates"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "Polygon"
-            },
-            "coordinates": {
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": "array",
-                  "items": {
-                    "type": "number",
-                    "format": "double"
-                  },
-                  "minItems": 2,
-                  "maxItems": 2
-                }
-              }
-            }
-          },
-          "required": [
-            "type",
-            "coordinates"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "MultiPolygon"
-            },
-            "coordinates": {
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": "array",
-                  "items": {
-                    "type": "array",
-                    "items": {
-                      "type": "number",
-                      "format": "double"
-                    },
-                    "minItems": 2,
-                    "maxItems": 2
-                  }
-                }
-              }
-            }
-          },
-          "required": [
-            "type",
-            "coordinates"
-          ],
-          "additionalProperties": false
-        }
-      ]
     },
     "FeatureOverrideConflict": {
       "description": "An override a refresh held back (see the module documentation): kept\nas it was, drawn nowhere, until it is kept, relinked or reset.",
@@ -1039,11 +919,6 @@
           "description": "Its key names several features, before or after the refresh.",
           "type": "string",
           "const": "ambiguous"
-        },
-        {
-          "description": "The key still matches but its source path differs from the accepted base.",
-          "type": "string",
-          "const": "geometry_changed"
         }
       ]
     },
@@ -5192,6 +5067,93 @@
         {
           "type": "object",
           "properties": {
+            "shape": {
+              "$ref": "#/$defs/GradientShape2"
+            },
+            "units": {
+              "$ref": "#/$defs/GradientSpace"
+            },
+            "start": {
+              "description": "Linear endpoints, or the centre and a point on the radius.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "end": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "stops": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtGradientStop"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "gradient"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "shape",
+            "units",
+            "start",
+            "end",
+            "stops"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "scale": {
+              "description": "Page points per tile pixel.",
+              "type": "number",
+              "format": "double"
+            },
+            "origin_pt": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "rotation_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "pattern"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "asset",
+            "scale",
+            "origin_pt",
+            "rotation_deg"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "color": {
               "$ref": "#/$defs/ColorValue"
             },
@@ -5217,6 +5179,37 @@
             "color"
           ]
         }
+      ]
+    },
+    "GradientShape2": {
+      "type": "string",
+      "enum": [
+        "linear",
+        "radial"
+      ]
+    },
+    "GradientSpace": {
+      "type": "string",
+      "enum": [
+        "object",
+        "page"
+      ]
+    },
+    "ArtGradientStop": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "number",
+          "format": "double"
+        },
+        "color": {
+          "$ref": "#/$defs/ColorValue"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "offset",
+        "color"
       ]
     },
     "ColorValue": {

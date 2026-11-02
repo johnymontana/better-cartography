@@ -264,6 +264,7 @@ impl Command for UngroupArt {
         siblings.splice(place.index..place.index, baked);
         validate_or_restore(project, place.page, &snapshot)?;
         self.before = Some(snapshot);
+        project.refresh_schema_version();
         Ok(())
     }
 
@@ -271,7 +272,9 @@ impl Command for UngroupArt {
         self.before
             .take()
             .ok_or_else(|| other("nothing to restore"))?
-            .restore(project)
+            .restore(project)?;
+        project.refresh_schema_version();
+        Ok(())
     }
 }
 

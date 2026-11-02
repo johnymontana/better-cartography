@@ -432,7 +432,7 @@ fn a_cmyk_paint_with_a_gradient_is_a_shading_and_its_own_colour_overprints() {
     let k = ColorValue::cmyk(0.0, 0.0, 0.0, 100.0);
     let graded = Paint {
         overprint: true,
-        gradient: Some(Gradient::linear_at_angle(
+        gradient: Some(Box::new(Gradient::linear_at_angle(
             0.0,
             vec![
                 GradientStop {
@@ -444,7 +444,7 @@ fn a_cmyk_paint_with_a_gradient_is_a_shading_and_its_own_colour_overprints() {
                     color: Color::WHITE,
                 },
             ],
-        )),
+        ))),
         ..tagged(&navy())
     };
     let dl = list(vec![named(
@@ -480,13 +480,13 @@ fn a_cmyk_paint_with_a_gradient_is_a_shading_and_its_own_colour_overprints() {
 #[test]
 fn spot_inks_under_gradients_patterns_and_blend_modes_are_refused() {
     let gradient = Paint {
-        gradient: Some(Gradient::linear_at_angle(
+        gradient: Some(Box::new(Gradient::linear_at_angle(
             0.0,
             vec![GradientStop {
                 offset: 0.0,
                 color: Color::WHITE,
             }],
-        )),
+        ))),
         ..tagged(&reflex_blue(100.0))
     };
     let refused = |dl: &DisplayList| match check(dl) {

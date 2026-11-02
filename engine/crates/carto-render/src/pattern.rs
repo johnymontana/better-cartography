@@ -7,9 +7,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 type Tile = Arc<Result<ImageData, String>>;
-type Cache = HashMap<(String, u64, u64), Tile>;
+type Cache = HashMap<(String, u64, u64, bool), Tile>;
 
 pub(crate) fn tile_for(name: &str, asset: &Asset, scale: f64) -> Tile {
+    cached_tile(name, asset, scale, false)
+}
+
+fn cached_tile(name: &str, asset: &Asset, scale: f64, fill_sample_extent: bool) -> Tile {
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
     let key = (
         name.to_owned(),
@@ -19,6 +23,7 @@ pub(crate) fn tile_for(name: &str, asset: &Asset, scale: f64) -> Tile {
         } else {
             0
         },
+        fill_sample_extent,
     );
     let mut cache = CACHE
         .get_or_init(Mutex::default)
@@ -27,13 +32,41 @@ pub(crate) fn tile_for(name: &str, asset: &Asset, scale: f64) -> Tile {
     if let Some(tile) = cache.get(&key) {
         return tile.clone();
     }
-    let tile = Arc::new(decode(name, asset, scale));
+    let tile = Arc::new(decode_tile(name, asset, scale, fill_sample_extent));
     // Bound obsolete asset revisions retained across document edits.
     if cache.len() >= 128 {
         cache.clear();
     }
     cache.insert(key, tile.clone());
     tile
+}
+
+/// The repeat period is the source size times its requested physical scale.
+/// Integer sampling dimensions are independent of those two physical sides.
+pub(crate) fn artwork_tile(
+    name: &str,
+    asset: &Asset,
+    scale: f64,
+) -> Result<(ImageData, [f64; 2]), String> {
+    if Asset::kind(name) != "svg" {
+        let tile = tile_for(name, asset, scale);
+        return Ok((tile.as_ref().clone()?, [scale, scale]));
+    }
+    let parsed = svg_symbol::symbol_for(name, asset);
+    let symbol = parsed.as_ref().as_ref().map_err(ToString::to_string)?;
+    let natural_width = f64::from(symbol.width * symbol.native_size);
+    let natural_height = f64::from(symbol.height * symbol.native_size);
+    // Retain source detail when repeating a small tile at print resolution.
+    let sampling_scale = scale.max((4096. / natural_width.max(natural_height)).min(1.));
+    let tile = cached_tile(name, asset, sampling_scale, true);
+    let image = tile.as_ref().as_ref().map_err(Clone::clone)?;
+    let sx = natural_width * scale / f64::from(image.width);
+    let sy = natural_height * scale / f64::from(image.height);
+    Ok((image.clone(), [sx, sy]))
+}
+
+pub fn validate_pattern_tile(name: &str, asset: &Asset, scale: f64) -> Result<(), String> {
+    artwork_tile(name, asset, scale).map(|_| ())
 }
 
 fn size(w: f32, h: f32) -> Result<(u32, u32), String> {
@@ -44,12 +77,33 @@ fn size(w: f32, h: f32) -> Result<(u32, u32), String> {
 }
 
 pub(crate) fn decode(name: &str, asset: &Asset, scale: f64) -> Result<ImageData, String> {
+    decode_tile(name, asset, scale, false)
+}
+
+fn decode_tile(
+    name: &str,
+    asset: &Asset,
+    scale: f64,
+    fill_sample_extent: bool,
+) -> Result<ImageData, String> {
     if Asset::kind(name) == "svg" {
         let parsed = svg_symbol::symbol_for(name, asset);
         let symbol = parsed.as_ref().as_ref().map_err(ToString::to_string)?;
         let long = symbol.native_size * scale as f32;
         let (width, height) = size(symbol.width * long, symbol.height * long)?;
         let mut dl = DisplayList::default();
+        if fill_sample_extent {
+            // Fill the complete sample rectangle, including when the requested
+            // dimensions round up by different fractions in each direction.
+            dl.root.transform = [
+                width as f32 / (symbol.width * long),
+                0.,
+                0.,
+                height as f32 / (symbol.height * long),
+                0.,
+                0.,
+            ];
+        }
         for p in symbol.place(
             [symbol.width * long / 2.0, symbol.height * long / 2.0],
             long,

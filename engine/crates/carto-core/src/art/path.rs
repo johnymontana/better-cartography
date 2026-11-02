@@ -53,7 +53,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::appearance::layer_items;
+use super::appearance::{AppearanceSlot, layer_items_with};
 use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT, apply_transform};
 use crate::display_list::{self, Item, PathItem};
 
@@ -367,6 +367,20 @@ pub fn to_ir_path(subpaths: &[Subpath], fill_rule: FillRule) -> display_list::Pa
 /// is closed or none is; with both, the fill of the closed ones under the
 /// stroke of all, bottom first. Nothing when nothing paints it.
 pub fn to_items(subpaths: &[Subpath], fill_rule: FillRule, appearance: &Appearance) -> Vec<Item> {
+    to_items_with(
+        subpaths,
+        fill_rule,
+        appearance,
+        &mut AppearanceSlot::ir_paint,
+    )
+}
+
+pub(super) fn to_items_with(
+    subpaths: &[Subpath],
+    fill_rule: FillRule,
+    appearance: &Appearance,
+    paint: &mut dyn FnMut(&AppearanceSlot) -> crate::display_list::Paint,
+) -> Vec<Item> {
     let closed: Vec<Subpath> = subpaths.iter().filter(|s| s.closed).cloned().collect();
     let item = |subpaths: &[Subpath], fill, stroke| {
         Item::Path(PathItem {
@@ -376,7 +390,7 @@ pub fn to_items(subpaths: &[Subpath], fill_rule: FillRule, appearance: &Appearan
             feature: None,
         })
     };
-    layer_items(appearance, |fill, stroke| {
+    layer_items_with(appearance, paint, |fill, stroke| {
         let fill = fill.filter(|_| !closed.is_empty());
         if fill.is_none() && stroke.is_none() {
             return Vec::new();

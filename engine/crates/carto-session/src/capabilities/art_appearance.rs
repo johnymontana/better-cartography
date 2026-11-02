@@ -57,6 +57,44 @@ const TESTS: &[&str] = &[
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "art.appearance.apply",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Action,
+        summary: "Add, duplicate, change, remove or reorder artwork appearance slots at the inspected revision. Rectangle and path paints accept linear or radial gradients and package patterns.",
+        arguments: &[
+            ART,
+            arg(
+                "expected_revision",
+                ValueType::Integer,
+                Unit::Revision,
+                "Revision of the inspected artwork.",
+            ),
+            arg(
+                "edit",
+                ValueType::Json {
+                    schema: "art.schema.json#/$defs/AppearanceEdit",
+                },
+                Unit::None,
+                "A typed slot edit.",
+            ),
+        ],
+        result: ValueType::Boolean,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainWritable],
+        cancellable: false,
+        undoable: true,
+        owner: "#877",
+        tests: &["surface_paint_edit_round_trip_and_guards"],
+        bindings: Bindings {
+            session: &["Session.art_appearance_edit"],
+            ffi: &["Engine.art_appearance_edit_native"],
+            cli: &["art appearance edit"],
+            native: &["ArtworkAppearanceInspector"],
+        },
+    },
+    Capability {
         id: "art.appearance.get",
         version: 1,
         domain: Domain::Art,
@@ -77,7 +115,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.art_appearance_get"],
             ffi: &["Engine.art_appearance_get"],
             cli: &["art appearance get"],
-            native: &[],
+            native: &["ArtworkAppearanceInspector"],
         },
     },
     Capability {

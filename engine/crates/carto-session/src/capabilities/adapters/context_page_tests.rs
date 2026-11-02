@@ -527,6 +527,10 @@ const TABLE: &[(&str, Template)] = &[
         |i| json!({"art_id": i.photo, "crop_px": [0.0, 0.0, 4.0, 4.0]}),
     ),
     ("art.appearance.get", |i| json!({"art_id": i.card})),
+    ("art.appearance.apply", |i| {
+        json!({"art_id": i.card, "expected_revision": i.revision,
+                   "edit": {"action": "duplicate", "slot_id": i.slot}})
+    }),
     (
         "art.appearance.add",
         |i| json!({"art_id": i.card, "kind": "stroke", "paint": "#ff0000", "width_pt": 2.0}),

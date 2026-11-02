@@ -383,3 +383,86 @@ fn a_dashed_cased_line_keeps_every_slot_width_through_a_scale() {
         [format!("edited slot {core}")]
     );
 }
+
+#[test]
+fn gradient_handles_round_trip_through_revision_bound_cli_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("gradient.bcarto");
+    let p = path(&package);
+    carto(&["new", p]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    let rect = carto(&[
+        "art",
+        "add",
+        p,
+        "rect",
+        "--page",
+        "1",
+        "--at",
+        "10pt,20pt",
+        "--size",
+        "80pt,40pt",
+        "--fill",
+        "#fff",
+    ]);
+    let art = word(&rect[0], 2);
+    let inspect = || -> Value {
+        serde_json::from_str(&carto(&["art", "appearance", "get", p, &art, "--json"])[0]).unwrap()
+    };
+    let document =
+        || -> Value { serde_json::from_str(&carto(&["describe", p, "--json"])[0]).unwrap() };
+    let id = inspect()["slots"][0]["id"].as_str().unwrap().to_string();
+    let revision = document()["revision"].as_u64().unwrap();
+    let set = serde_json::json!({"action":"set","slot_id":id,"patch":{"surface":{
+        "type":"gradient","shape":"linear","units":"object","start":[0,0.5],"end":[1,0.5],
+        "stops":[{"offset":0,"color":"#d9eef0"},{"offset":1,"color":"#266578"}]
+    }}})
+    .to_string();
+    let apply = |revision: u64, edit: &str| {
+        run(&[
+            "art",
+            "appearance",
+            "edit",
+            p,
+            &art,
+            "--expected-revision",
+            &revision.to_string(),
+            "--edit-json",
+            edit,
+        ])
+    };
+    let first = apply(revision, &set);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let original = inspect();
+    assert_eq!(
+        original["gradient_handles"][0]["end_pt"],
+        serde_json::json!([90.0, 40.0])
+    );
+    let moved =
+        serde_json::json!({"action":"move_handle","slot_id":id,"handle":"end","page_pt":[50,50]})
+            .to_string();
+    assert!(!apply(revision, &moved).status.success());
+    assert_eq!(original, inspect());
+    assert!(apply(revision + 1, &moved).status.success());
+    carto(&[
+        "art",
+        "appearance",
+        "add",
+        p,
+        &art,
+        "--stroke",
+        "2pt",
+        "#333",
+    ]);
+    let final_record = inspect();
+    assert_eq!(
+        final_record["slots"][0]["paint"]["end"],
+        serde_json::json!([0.5, 0.75])
+    );
+    assert_eq!(final_record["slots"][1]["kind"]["width_pt"], 2.0);
+    assert_eq!(document()["schema_version"], 13);
+}

@@ -262,7 +262,11 @@ extension LayoutWorkspaceModel {
     /// Escape: crop mode's first, then contents mode's (#852), then #849's.
     @discardableResult
     func escape() -> Bool {
-        cancelCrop() || cancelFrameContents() || cancelSelectionOrDrag()
+        if gradientHandles != nil {
+            gradientHandles = nil
+            return true
+        }
+        return cancelCrop() || cancelFrameContents() || cancelSelectionOrDrag()
     }
 
     /// What the overlay draws: crop mode's source and crop handles, or the

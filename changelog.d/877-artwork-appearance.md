@@ -1,0 +1,1 @@
+- Edit a rectangle or path’s fill and stroke stack in the Layout inspector. Add, duplicate, reorder and hide slots, set their opacity and blend, edit linear or radial stops in page or object units, and drag either gradient handle on the page. Package PNG or SVG tiles repeat at their saved scale, origin and rotation. Documents using these paints require reader v13 (#877).

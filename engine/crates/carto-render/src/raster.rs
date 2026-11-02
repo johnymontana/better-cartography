@@ -828,7 +828,7 @@ fn draw_marker_run(canvas: &Canvas, items: &[Item]) -> Option<usize> {
     let in_points = |paint: Option<&Paint>| {
         paint
             .and_then(|p| p.gradient.as_ref())
-            .is_some_and(|g| g.units == GradientUnits::Points)
+            .is_some_and(|g| g.units != GradientUnits::Bounds)
     };
     if in_points(first.fill.as_ref()) || in_points(first.stroke.as_ref().map(|s| &s.paint)) {
         return None;
@@ -942,10 +942,12 @@ fn set_paint(paint: &mut SkPaint, p: &Paint, bounds: Option<[f32; 4]>) {
             dest: [0.0; 4],
         };
         if let Some(image) = sk_image(&i) {
+            let mut placement = sk_matrix(&pattern.origin.matrix());
+            placement.pre_scale((pattern.scale, pattern.scale), None);
             paint.set_shader(image.to_shader(
                 (TileMode::Repeat, TileMode::Repeat),
                 SamplingOptions::new(FilterMode::Nearest, MipmapMode::None),
-                &Matrix::scale((pattern.scale, pattern.scale)),
+                &placement,
             ));
             return;
         }
@@ -976,6 +978,7 @@ pub(crate) fn gradient_shader(g: &Gradient, bounds: Option<[f32; 4]>) -> Option<
     let skia = gradient::Gradient::new(colors, gradient::Interpolation::default());
     let matrix = match g.units {
         GradientUnits::Points => None,
+        GradientUnits::TransformedPoints(t) => Some(sk_matrix(&t.matrix())),
         GradientUnits::Bounds => {
             let [x0, y0, x1, y1] = bounds?;
             let mut m = Matrix::translate((x0, y0));
@@ -1315,14 +1318,17 @@ mod tests {
             overprint: false,
             pattern: None,
             color: Color::BLACK,
-            gradient: Some(Gradient::linear_at_angle(90.0, two_stops(red, blue))),
+            gradient: Some(Box::new(Gradient::linear_at_angle(
+                90.0,
+                two_stops(red, blue),
+            ))),
         };
         let radial = Paint {
             tagged: None,
             overprint: false,
             pattern: None,
             color: Color::BLACK,
-            gradient: Some(Gradient::radial_in_bounds(two_stops(red, blue))),
+            gradient: Some(Box::new(Gradient::radial_in_bounds(two_stops(red, blue)))),
         };
         let fill = |path, paint: &Paint| PathItem {
             path,
@@ -1379,7 +1385,7 @@ mod tests {
             overprint: false,
             pattern: None,
             color: Color::BLACK,
-            gradient: Some(points),
+            gradient: Some(Box::new(points)),
         };
         let dl = gradient_scene(vec![fill(square(0.0), &paint), fill(square(32.0), &paint)]);
         let buf = render_rgba(&dl, 64, 32, Some(Color::WHITE)).unwrap();
@@ -1405,7 +1411,10 @@ mod tests {
             overprint: false,
             pattern: None,
             color: Color::rgb(0, 255, 0),
-            gradient: Some(Gradient::linear_at_angle(0.0, two_stops(red, blue))),
+            gradient: Some(Box::new(Gradient::linear_at_angle(
+                0.0,
+                two_stops(red, blue),
+            ))),
         };
         let line = |points: &[[f32; 2]]| PathItem {
             path: Path::polyline(points),

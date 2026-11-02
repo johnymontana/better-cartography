@@ -1204,4 +1204,4 @@ fn pdf_blend(mode: BlendMode) -> PdfBlend {
 #[cfg(test)]
 mod document_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

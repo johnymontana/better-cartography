@@ -94,6 +94,9 @@
     "appearance_record": {
       "$ref": "#/$defs/AppearanceRecord"
     },
+    "appearance_edit": {
+      "$ref": "#/$defs/AppearanceEdit"
+    },
     "appearance_slot": {
       "$ref": "#/$defs/AppearanceSlot"
     },
@@ -276,6 +279,7 @@
     "text_frame",
     "text_layout",
     "appearance_record",
+    "appearance_edit",
     "appearance_slot",
     "slot_spec",
     "slot_patch",
@@ -2627,6 +2631,93 @@
         {
           "type": "object",
           "properties": {
+            "shape": {
+              "$ref": "#/$defs/GradientShape"
+            },
+            "units": {
+              "$ref": "#/$defs/GradientSpace"
+            },
+            "start": {
+              "description": "Linear endpoints, or the centre and a point on the radius.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "end": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "stops": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtGradientStop"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "gradient"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "shape",
+            "units",
+            "start",
+            "end",
+            "stops"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "scale": {
+              "description": "Page points per tile pixel.",
+              "type": "number",
+              "format": "double"
+            },
+            "origin_pt": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "rotation_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "pattern"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "asset",
+            "scale",
+            "origin_pt",
+            "rotation_deg"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "color": {
               "$ref": "#/$defs/ColorValue"
             },
@@ -2652,6 +2743,37 @@
             "color"
           ]
         }
+      ]
+    },
+    "GradientShape": {
+      "type": "string",
+      "enum": [
+        "linear",
+        "radial"
+      ]
+    },
+    "GradientSpace": {
+      "type": "string",
+      "enum": [
+        "object",
+        "page"
+      ]
+    },
+    "ArtGradientStop": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "number",
+          "format": "double"
+        },
+        "color": {
+          "$ref": "#/$defs/ColorValue"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "offset",
+        "color"
       ]
     },
     "SwatchId": {
@@ -5142,12 +5264,184 @@
           "items": {
             "$ref": "#/$defs/AppearanceSlot"
           }
+        },
+        "gradient_handles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GradientHandles"
+          }
         }
       },
       "required": [
         "art_id",
         "name",
         "slots"
+      ]
+    },
+    "GradientHandles": {
+      "type": "object",
+      "properties": {
+        "slot_id": {
+          "$ref": "#/$defs/SlotId"
+        },
+        "start_pt": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "end_pt": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "slot_id",
+        "start_pt",
+        "end_pt"
+      ]
+    },
+    "AppearanceEdit": {
+      "description": "A stack edit bound to a specific artwork and the revision it was inspected at.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "slot_id": {
+              "type": "string"
+            },
+            "handle": {
+              "$ref": "#/$defs/GradientHandle"
+            },
+            "page_pt": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "action": {
+              "type": "string",
+              "const": "move_handle"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "slot_id",
+            "handle",
+            "page_pt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "spec": {
+              "$ref": "#/$defs/SlotSpec"
+            },
+            "action": {
+              "type": "string",
+              "const": "add"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "spec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "slot_id": {
+              "type": "string"
+            },
+            "patch": {
+              "$ref": "#/$defs/SlotPatch"
+            },
+            "action": {
+              "type": "string",
+              "const": "set"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "slot_id",
+            "patch"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "slot_id": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string",
+              "const": "duplicate"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "slot_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "slot_id": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "slot_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "slot_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "action": {
+              "type": "string",
+              "const": "reorder"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "slot_ids"
+          ]
+        }
+      ]
+    },
+    "GradientHandle": {
+      "type": "string",
+      "enum": [
+        "start",
+        "end"
       ]
     },
     "SlotSpec": {
@@ -5293,6 +5587,17 @@
       "description": "A change to one slot; absent fields are left as they are. The stroke\nfields (`width_pt`, `cap`, `join`, `dash`, `align`) are refused for a\nfill slot.",
       "type": "object",
       "properties": {
+        "surface": {
+          "description": "Replace this slot’s paint with an editable artwork gradient or package pattern.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SurfacePaint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "paint": {
           "anyOf": [
             {
@@ -5383,6 +5688,97 @@
         }
       },
       "additionalProperties": false
+    },
+    "SurfacePaint": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "shape": {
+              "$ref": "#/$defs/GradientShape"
+            },
+            "units": {
+              "$ref": "#/$defs/GradientSpace"
+            },
+            "start": {
+              "description": "Linear endpoints, or the centre and a point on the radius.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "end": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "stops": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtGradientStop"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "gradient"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "shape",
+            "units",
+            "start",
+            "end",
+            "stops"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "scale": {
+              "description": "Page points per tile pixel.",
+              "type": "number",
+              "format": "double"
+            },
+            "origin_pt": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "rotation_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "pattern"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "asset",
+            "scale",
+            "origin_pt",
+            "rotation_deg"
+          ]
+        }
+      ]
     },
     "DashOrNone": {
       "description": "Dash and gap lengths in points, an even number of them, or null for a solid line.",
