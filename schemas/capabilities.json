@@ -5569,12 +5569,16 @@
           "Session.add_text"
         ],
         "ffi": [
-          "Engine.art_add_text"
+          "Engine.art_add_text",
+          "Engine.art_add_text_native"
         ],
         "cli": [
           "art add text"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.commitText",
+          "LayoutTextEditor"
+        ]
       }
     },
     {
@@ -5683,7 +5687,10 @@
         "cli": [
           "art get"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.editText",
+          "LayoutTextEditor"
+        ]
       }
     },
     {
@@ -5831,15 +5838,20 @@
       ],
       "bindings": {
         "session": [
-          "Session.set_text"
+          "Session.set_text",
+          "Session.set_text_content_if_current"
         ],
         "ffi": [
-          "Engine.art_text_set"
+          "Engine.art_text_set",
+          "Engine.art_text_set_content_native"
         ],
         "cli": [
           "art set"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.commitText",
+          "LayoutTextEditor"
+        ]
       }
     },
     {
@@ -16510,12 +16522,16 @@
           "Session.add_legend"
         ],
         "ffi": [
-          "Engine.page_legend_add"
+          "Engine.page_legend_add",
+          "Engine.page_legend_add_native"
         ],
         "cli": [
           "art add legend"
         ],
-        "native": []
+        "native": [
+          "MapWindowController.addLegend",
+          "LayoutWorkspaceModel.addLegend"
+        ]
       }
     },
     {
@@ -16567,7 +16583,9 @@
         "cli": [
           "art get"
         ],
-        "native": []
+        "native": [
+          "LayoutLegendInspector"
+        ]
       }
     },
     {
@@ -16682,12 +16700,128 @@
           "Session.set_legend"
         ],
         "ffi": [
-          "Engine.page_legend_set"
+          "Engine.page_legend_set",
+          "Engine.page_legend_set_native"
         ],
         "cli": [
           "art set"
         ],
-        "native": []
+        "native": [
+          "LayoutLegendInspector"
+        ]
+      }
+    },
+    {
+      "id": "page.legend_override.apply",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Edit one legend entry's label or visibility, reorder all configured entries, or explicitly reconcile one orphan by assigning it to an unedited entry or discarding it. One reversible change. A stale revision, locked legend or ambiguous target is refused.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The legend's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Map revision from page.legend_override.list."
+        },
+        {
+          "name": "action",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/LegendOverrideAction",
+          "unit": "none",
+          "required": true,
+          "doc": "A set, reorder or reconcile operation. In set, null restores the source label. In reconcile, entry_id null discards only the named orphan."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#886",
+      "tests": [
+        "manual_legend_entries_follow_their_rule_or_require_reconciliation",
+        "a_legend_is_added_read_and_follows_a_new_rule_from_the_cli",
+        "every_page_and_art_row_is_reachable_from_the_selection"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_legend_override"
+        ],
+        "ffi": [
+          "Engine.page_legend_edit_override"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LayoutLegendInspector"
+        ]
+      }
+    },
+    {
+      "id": "page.legend_override.list",
+      "version": 1,
+      "domain": "page",
+      "kind": "inspect",
+      "summary": "Inspect all configured legend samples, including hidden and overflow entries, and manual edits whose source rule disappeared. Each row reports its source label, effective label, sample kind and manual state. Returns the revision required to edit.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The legend's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/LegendOverridesRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#886",
+      "tests": [
+        "manual_legend_entries_follow_their_rule_or_require_reconciliation",
+        "a_legend_is_added_read_and_follows_a_new_rule_from_the_cli",
+        "every_page_and_art_row_is_reachable_from_the_selection"
+      ],
+      "bindings": {
+        "session": [
+          "Session.legend_overrides"
+        ],
+        "ffi": [
+          "Engine.page_legend_overrides"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LayoutLegendInspector"
+        ]
       }
     },
     {
@@ -17033,16 +17167,22 @@
       "bindings": {
         "session": [
           "Session.preflight_run",
-          "Session.preflight_snapshot"
+          "Session.preflight_snapshot",
+          "Session.apply_preflight_remedy"
         ],
         "ffi": [
           "Engine.preflight_run",
-          "Engine.preflight_accept_warning"
+          "Engine.preflight_accept_warning",
+          "Engine.preflight_refresh",
+          "Engine.preflight_prepare_remedy",
+          "Engine.preflight_apply_remedy"
         ],
         "cli": [
           "preflight"
         ],
-        "native": []
+        "native": [
+          "LayoutPreflightInspector"
+        ]
       }
     },
     {
@@ -17801,6 +17941,211 @@
         "native": [
           "MapDocument.setProjection",
           "ProjectionPicker"
+        ]
+      }
+    },
+    {
+      "id": "projection.measurement.get",
+      "version": 1,
+      "domain": "projection",
+      "kind": "inspect",
+      "summary": "Measure horizontal length and area from a feature or supplied WKT using one pinned operation.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "measurement.schema.json#/$defs/MeasurementRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Feature or WKT and source CRS, with an optional per-call policy."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "measurement.schema.json#/$defs/MeasurementRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#431",
+      "tests": [
+        "measurement_adapters_share_policy_and_refuse_stale_edits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.inspect_measurement"
+        ],
+        "ffi": [
+          "Engine.inspect_measurement"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MeasurementInspector"
+        ]
+      }
+    },
+    {
+      "id": "projection.measurement_policy.get",
+      "version": 1,
+      "domain": "projection",
+      "kind": "inspect",
+      "summary": "Read the saved horizontal measurement policy and document revision.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "measurement.schema.json#/$defs/PolicyInspection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#431",
+      "tests": [
+        "measurement_adapters_share_policy_and_refuse_stale_edits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.measurement_policy"
+        ],
+        "ffi": [
+          "Engine.measurement_policy"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MeasurementInspector",
+          "MapDocument.showMeasurementInspector"
+        ]
+      }
+    },
+    {
+      "id": "projection.measurement_policy.set",
+      "version": 1,
+      "domain": "projection",
+      "kind": "action",
+      "summary": "Save a revision-checked measurement policy as one undo step.",
+      "arguments": [
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Project revision observed before editing."
+        },
+        {
+          "name": "policy",
+          "type": "json",
+          "schema": "measurement.schema.json#/$defs/MeasurementPolicy",
+          "unit": "none",
+          "required": true,
+          "doc": "Complete policy with ground tolerance in metres."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#431",
+      "tests": [
+        "measurement_adapters_share_policy_and_refuse_stale_edits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_measurement_policy"
+        ],
+        "ffi": [
+          "Engine.set_measurement_policy"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MeasurementInspector"
+        ]
+      }
+    },
+    {
+      "id": "projection.processing_crs.check",
+      "version": 1,
+      "domain": "projection",
+      "kind": "inspect",
+      "summary": "Validate a selected projected CRS or suggest a local UTM CRS for a WGS84 extent.",
+      "arguments": [
+        {
+          "name": "source_crs",
+          "type": "crs",
+          "unit": "none",
+          "required": true,
+          "doc": "Declared source CRS."
+        },
+        {
+          "name": "extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "none",
+          "required": true,
+          "doc": "WGS84 decimal degrees in longitude/latitude order."
+        },
+        {
+          "name": "target_crs",
+          "type": "crs",
+          "unit": "none",
+          "required": false,
+          "doc": "Explicit choice; omit for a local UTM suggestion."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "measurement.schema.json#/$defs/ProcessingCrsInspection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#431",
+      "tests": [
+        "measurement_adapters_share_policy_and_refuse_stale_edits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.inspect_processing_crs"
+        ],
+        "ffi": [
+          "Engine.inspect_processing_crs"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MeasurementInspector"
         ]
       }
     },

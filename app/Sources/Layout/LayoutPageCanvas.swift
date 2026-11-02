@@ -109,6 +109,11 @@ struct LayoutPageCanvas: View {
                     .onChange(of: page.id) { _, _ in
                         model.cancelDrag(); model.exitCrop(); model.exitFrameContents(); model.pruneSelection()
                     }
+                    .overlay(alignment: .topLeading) {
+                        if let geometry = pasteboard.geometry(page, in: proxy.size) {
+                            LayoutTextOverlay(model: model, page: page, geometry: geometry, canvas: proxy.size)
+                        }
+                    }
                     .overlay(alignment: .top) {
                         if let contents = model.activeFrameContents {
                             LayoutFrameContentsBadge(contents: contents).padding(.top, 16)
@@ -149,6 +154,22 @@ struct LayoutPageCanvas: View {
                     LayoutAddPageMenu(model: model, custom: { addingCustom = true })
                         .fixedSize()
                 }
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            if let draft = model.textDraft {
+                HStack {
+                    Button("Discard Text Edit") { model.dismissText(); model.focusPageCanvas?() }
+                    Button("Finish Editing") {
+                        if model.finishTextEditing() { model.focusPageCanvas?() }
+                    }
+                    if model.selectedPage?.id != draft.pageID {
+                        Button("Copy Draft") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(draft.content, forType: .string)
+                        }
+                    }
+                }.padding(6).cartoFloatingSurface(in: RoundedRectangle(cornerRadius: 8)).padding(12)
             }
         }
         .sheet(isPresented: $addingCustom) { LayoutCustomPageSheet(model: model) }

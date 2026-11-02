@@ -52,8 +52,28 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(s.set_legend(&id, patch)?, "Legend edited"))
 }
 
+fn overrides(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("art_id")?;
+    Ok(Reply::value(
+        result_json(&s.legend_overrides(&id)?)?,
+        "Legend entries and orphaned edits",
+    ))
+}
+
+fn edit_override(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("art_id")?;
+    let revision = a.get::<u64>("expected_revision")?;
+    let action = a.get::<crate::LegendOverrideAction>("action")?;
+    Ok(Reply::value(
+        s.edit_legend_override(&id, revision, action)?,
+        "Legend entry edit",
+    ))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("page.legend.add", add),
     ("page.legend.get", get),
     ("page.legend.set", set),
+    ("page.legend_override.list", overrides),
+    ("page.legend_override.apply", edit_override),
 ];

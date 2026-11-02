@@ -76,6 +76,9 @@ final class LayoutWorkspaceModel {
     /// The path the pen is drawing (#858, `PenTool`): drawn by the pen
     /// overlay, sent to the engine only when it is finished.
     var penDraft: LayoutPenDraft?
+    var textPress: LayoutTextPress?
+    var textDraft: LayoutTextDraft?
+    @ObservationIgnored var focusPageCanvas: (() -> Void)?
     /// The anchor tool's selected nodes and running drag (#861, `NodeTool`):
     /// presentation only, a drag sent to the engine only when it ends.
     var nodeSelection = LayoutNodeSelection()
@@ -121,6 +124,8 @@ final class LayoutWorkspaceModel {
 
     func select(_ id: String?) {
         if id != selectedPage?.id {
+            guard finishTextEditing() else { return }
+            textPress = nil
             pasteboard = .fit
             // The page item selection is of one page (#849).
             drag = nil
@@ -181,6 +186,7 @@ final class LayoutWorkspaceModel {
     /// (or before, for the last) is selected.
     @discardableResult
     func removePage(_ pageID: String) -> Bool {
+        if textDraft?.pageID == pageID, !finishTextEditing() { return false }
         let before = pages
         guard let index = before.firstIndex(where: { $0.id == pageID }) else { return false }
         let changed = document.performEngineEdit("Remove Page", onError: { [weak self] in self?.fail($0) }) { engine in

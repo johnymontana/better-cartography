@@ -1395,6 +1395,8 @@ pub struct SetStyle {
     pub id: LayerId,
     pub style: VectorStyle,
     previous: Option<VectorStyle>,
+    redraw_legends: bool,
+    previous_overrides: Vec<(crate::PageId, crate::ArtId, crate::art::LegendOverrides)>,
 }
 
 impl SetStyle {
@@ -1403,6 +1405,8 @@ impl SetStyle {
             id,
             style,
             previous: None,
+            redraw_legends: false,
+            previous_overrides: Vec::new(),
         }
     }
 
@@ -1428,7 +1432,11 @@ impl Command for SetStyle {
         }]
     }
     fn changes(&self) -> ChangeSet {
-        ChangeSet::layer(self.id, ChangeFacet::Style)
+        let mut changed = ChangeSet::layer(self.id, ChangeFacet::Style);
+        if self.redraw_legends {
+            changed.document.insert(ChangeFacet::Page);
+        }
+        changed
     }
 
     fn label(&self) -> String {
@@ -1437,7 +1445,44 @@ impl Command for SetStyle {
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         let style = Self::style_mut(project, self.id)?;
-        self.previous = Some(std::mem::replace(style, self.style.clone()));
+        let before = std::mem::replace(style, self.style.clone());
+        self.previous_overrides.clear();
+        self.redraw_legends = false;
+        for page in &mut project.pages {
+            let legends: Vec<_> = crate::art::group::all_nodes(&page.items)
+                .into_iter()
+                .filter_map(|n| {
+                    let crate::ArtKind::Legend { overrides, .. } = &n.kind else {
+                        return None;
+                    };
+                    self.redraw_legends = true;
+                    overrides
+                        .values()
+                        .any(|e| !e.detached && e.entry.layer_id == self.id)
+                        .then_some(n.id)
+                })
+                .collect();
+            for id in legends {
+                let Some(crate::ArtNode {
+                    kind: crate::ArtKind::Legend { overrides, .. },
+                    ..
+                }) = page.art_mut(id)
+                else {
+                    continue;
+                };
+                let previous = overrides.clone();
+                for edit in overrides
+                    .values_mut()
+                    .filter(|e| e.entry.layer_id == self.id)
+                {
+                    edit.follow_style(&before.rules, &self.style.rules);
+                }
+                if previous != *overrides {
+                    self.previous_overrides.push((page.id, id, previous));
+                }
+            }
+        }
+        self.previous = Some(before);
         Ok(())
     }
 
@@ -1445,6 +1490,19 @@ impl Command for SetStyle {
         let style = Self::style_mut(project, self.id)?;
         if let Some(prev) = self.previous.take() {
             *style = prev;
+        }
+        for (page, id, saved) in self.previous_overrides.drain(..) {
+            if let Some(crate::ArtNode {
+                kind: crate::ArtKind::Legend { overrides, .. },
+                ..
+            }) = project
+                .pages
+                .iter_mut()
+                .find(|p| p.id == page)
+                .and_then(|p| p.art_mut(id))
+            {
+                *overrides = saved;
+            }
         }
         Ok(())
     }

@@ -197,10 +197,7 @@ fn run_in_directory(
             process.send(json!({"protocol":1,"type":"turn","index":index,"turn":turn}))?;
             process.wait_for("turn_ready", Some(index), deadline)?;
         }
-        process.send(json!({"protocol":1,"type":"finish"}))?;
-        let done = process.wait_for("done", None, deadline)?;
-        process.finish(deadline.min(Instant::now() + Duration::from_secs(2)))?;
-        Ok::<_, anyhow::Error>(done)
+        process.finish(deadline)
     })();
     let done = match execution {
         Ok(done) => done,
@@ -494,7 +491,11 @@ impl RunnerProcess {
         }
     }
 
-    fn finish(&mut self, deadline: Instant) -> Result<()> {
+    fn finish(&mut self, deadline: Instant) -> Result<Value> {
+        self.send(json!({"protocol":1,"type":"finish"}))?;
+        let done = self.wait_for("done", None, deadline)?;
+        // The task's single wall-clock budget includes the runner releasing
+        // its resources and exiting. A terminal message alone cannot qualify it.
         self.input.take();
         match self.next(deadline)? {
             PipeEvent::Eof => {}
@@ -512,7 +513,7 @@ impl RunnerProcess {
                 if !status.success() {
                     bail!("runner exited unsuccessfully after its result");
                 }
-                return Ok(());
+                return Ok(done);
             }
             if Instant::now() >= deadline {
                 bail!("runner did not exit after its result");
@@ -810,6 +811,43 @@ mod tests {
             second.wait_for("ready", None, deadline).unwrap()["document_id"],
             "b"
         );
+    }
+
+    #[test]
+    fn terminal_result_requires_eof_and_successful_exit_within_the_task_budget() {
+        let root = tempfile::tempdir().unwrap();
+        let done = json!({"protocol":1,"type":"done","task_id":"fixture","outcome":"completed",
+            "package":"final.bcarto","document_id":"fixture","saved_revision":0,"tool_calls":0,
+            "has_in_flight_effect":false,"unknown_effect":false,"provider_kind":"mock",
+            "generation_started":true,"metadata":{"schema_version":1,"hardware":{},"provider_kind":"mock"},
+            "verified_tool_artifact":"verified-tools.jsonl","verified_tool_artifact_sha256":"test",
+            "verified_tool_records":0});
+        for (exit_script, budget, expected_error) in [
+            ("sleep 3", 30, None),
+            ("printf '%s\\n' \"$1\"", 30, Some("further messages")),
+            ("exit 1", 30, Some("exited unsuccessfully")),
+            ("sleep 60", 1, Some("deadline exceeded")),
+        ] {
+            let out = tempfile::tempdir().unwrap();
+            let script = format!(
+                "IFS= read -r finish || exit 1; printf '%s\\n' \"$1\"; cat >/dev/null; {exit_script}"
+            );
+            let args = [
+                "-c".into(),
+                script.into(),
+                "runner".into(),
+                done.to_string().into(),
+            ];
+            let mut process =
+                RunnerProcess::spawn(Path::new("/bin/sh"), &args, root.path(), out.path()).unwrap();
+            let result = process.finish(Instant::now() + Duration::from_secs(budget));
+            if let Some(reason) = expected_error {
+                let message = result.unwrap_err().to_string();
+                assert!(message.contains(reason), "{exit_script}: {message}");
+            } else {
+                assert_eq!(result.unwrap(), done);
+            }
+        }
     }
 
     #[test]

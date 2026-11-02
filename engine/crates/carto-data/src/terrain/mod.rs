@@ -14,7 +14,7 @@ mod http;
 pub use grid::fit_processing_grid;
 mod inspect;
 mod native;
-mod projection;
+pub(crate) mod projection;
 mod provider;
 mod range_vsi;
 mod terrain_png;

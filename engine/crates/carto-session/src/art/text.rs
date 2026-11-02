@@ -314,6 +314,30 @@ impl Session {
         })
     }
 
+    /// Keep an intervening text edit, including a byte-distinct Unicode spelling.
+    pub fn set_text_content_if_current(
+        &mut self,
+        art_id: &str,
+        original: &str,
+        content: String,
+    ) -> Result<bool, SessionError> {
+        let id = self.existing_art(art_id)?;
+        let current = self
+            .project
+            .art(id)
+            .ok_or_else(|| SessionError::ArtNotFound(art_id.into()))?;
+        if !matches!(&current.kind, ArtKind::Text { content, .. } if content == original) {
+            return Err(SessionError::Other("The text changed since editing began. Copy or discard this draft and reopen the current text.".into()));
+        }
+        self.set_text(
+            art_id,
+            TextPatch {
+                content: Some(content),
+                ..Default::default()
+            },
+        )
+    }
+
     /// Change a text's content, font, alignment or tracking as one undo
     /// step; `false`, and no step, when nothing changes. Refused for a
     /// locked node and for a node of another kind; invalid values change

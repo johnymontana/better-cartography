@@ -10,7 +10,7 @@ struct LayoutInspectorTabs: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("Layout inspector", selection: Binding(get: { showingPreflight }, set: { requested in
-                guard !model.document.pendingEdits.hasPendingEdits, model.penDraft == nil else {
+                guard !model.hasPreflightGesture, model.finishTextEditing(), model.preflightCanChangeSelection else {
                     tabRefusal = "Finish or cancel the current edit before switching inspector tabs."
                     return
                 }
@@ -37,6 +37,7 @@ struct LayoutPreflightInspector: View {
     let model: LayoutWorkspaceModel
     @Bindable var review: PrintPreflightReview
     @State private var refreshCount = 0
+    @State private var documentLocation: PrintFinding?
 
     var body: some View {
         let key = review.key(model.document)
@@ -45,6 +46,10 @@ struct LayoutPreflightInspector: View {
                 Picker("Profile", selection: $review.request.profile) {
                     Text("PDF/X-4").tag("pdfx4")
                     Text("Proof").tag("proof")
+                }
+                if review.request.profile == "pdfx4" {
+                    TextField("Output intent", text: $review.request.outputIntent, prompt: Text("Document press profile"))
+                        .help("Leave empty to use the document’s working CMYK profile, or enter an ICC reference such as asset:press.icc.")
                 }
                 Picker("Scope", selection: $review.request.pageID) {
                     Text("Entire document").tag(String?.none)
@@ -81,6 +86,25 @@ struct LayoutPreflightInspector: View {
             if let page = review.request.pageID, !valid.contains(page) { review.request.pageID = nil }
         }
         .accessibilityLabel("Print preflight")
+        .sheet(isPresented: Binding(get: { documentLocation != nil }, set: { if !$0 { documentLocation = nil } })) {
+            if let location = documentLocation {
+                Form {
+                    Section("Document") {
+                        LabeledContent("Name", value: model.document.displayName)
+                        LabeledContent("Profile", value: review.request.profile == "pdfx4" ? "PDF/X-4" : "Proof")
+                        LabeledContent("Requested output intent", value: review.request.outputIntent.isEmpty ? "Document press profile" : review.request.outputIntent)
+                        if let current = review.result, current.key == review.key(model.document),
+                           let live = current.report.findings.first(where: { $0.target == location.target && $0.code == location.code }) {
+                            Text(live.message)
+                        } else {
+                            Text("This finding has changed. Check the current report.")
+                        }
+                    }
+                }
+                .formStyle(.grouped).frame(minWidth: 340, minHeight: 180)
+                .toolbar { Button("Done") { documentLocation = nil }.keyboardShortcut(.defaultAction) }
+            }
+        }
     }
 
     private struct Refresh: Equatable { let key: PrintPreflightReview.Key; let count: Int }
@@ -97,15 +121,21 @@ struct LayoutPreflightInspector: View {
             }
             Text(finding.message).font(.callout).fixedSize(horizontal: false, vertical: true)
             DisclosureGroup("Evidence") { Text(finding.evidence.jsonText).font(.caption.monospaced()).textSelection(.enabled) }
-            if finding.target.type != "document" {
-                Button("Locate") { model.locatePreflight(finding.target) }
-                    .accessibilityLabel("Locate \(finding.code)")
-            } else {
-                Text("Document settings").font(.caption).foregroundStyle(.secondary)
+            Button("Locate") {
+                guard shown.key == review.key(model.document) else { return }
+                if finding.target.type == "document" {
+                    guard review.beginNavigation(available: model.preflightCanChangeSelection) else { return }
+                    guard finding.target.documentID == model.document.engine.documentId() else { return }
+                    model.setSelection([])
+                    documentLocation = finding
+                } else {
+                    model.locatePreflight(finding.target)
+                }
             }
+            .accessibilityLabel("Locate \(finding.code)")
             ForEach(finding.remedies.indices, id: \.self) { choice in
                 Button(finding.remedies[choice].title) {
-                    Task { await review.apply(row: row, choice: choice, from: shown, in: model.document) }
+                    Task { await review.apply(row: row, choice: choice, from: shown, in: model.document, canApply: { model.preflightCanChangeSelection }) }
                 }
                 .disabled(review.acting || model.document.isLocked)
             }
@@ -139,15 +169,24 @@ extension LayoutWorkspaceModel {
         let sequence = UUID()
     }
 
+    /// Running canvas gestures have not entered document history yet. Preserve
+    /// them until their owner commits or cancels, including when focus changes.
+    var hasPreflightGesture: Bool {
+        drag != nil || nodeDrag != nil || penDraft != nil || textPress != nil
+            || crop?.gesture != nil || frameContents?.gesture != nil
+    }
+
+    var preflightCanChangeSelection: Bool {
+        !hasPreflightGesture && textDraft == nil && !document.hasRegisteredDrafts
+    }
+
     /// Reveal in both the page tree and the pasteboard, including an item
     /// below a collapsed group or outside the current zoomed viewport.
     func locatePreflight(_ target: PrintFindingTarget) {
-        guard !document.pendingEdits.hasPendingEdits, penDraft == nil else {
-            document.printReview.refuseNavigation()
-            return
-        }
+        guard document.printReview.beginNavigation(available: preflightCanChangeSelection) else { return }
         guard let pageID = target.pageID, pages.contains(where: { $0.id == pageID }) else { return }
         select(pageID)
+        guard selectedPage?.id == pageID else { return }
         crop = nil
         frameContents = nil
         drag = nil

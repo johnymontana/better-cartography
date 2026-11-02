@@ -7,11 +7,15 @@ import Observation
 struct PrintPreflightRequest: Hashable, Sendable {
     var profile = "pdfx4"
     var pageID: String?
+    var outputIntent = ""
 
     var json: String {
         let scope: JSONValue = pageID.map { .object(["type": .string("page"), "page_id": .string($0)]) }
             ?? .object(["type": .string("document")])
-        return JSONValue.object(["profile": .string(profile), "scope": scope]).jsonText
+        var arguments: [String: JSONValue] = ["profile": .string(profile), "scope": scope]
+        let intent = outputIntent.trimmingCharacters(in: .whitespacesAndNewlines)
+        if profile == "pdfx4", !intent.isEmpty { arguments["output_intent"] = .string(intent) }
+        return JSONValue.object(arguments).jsonText
     }
 }
 
@@ -115,12 +119,18 @@ final class PrintPreflightReview {
     private(set) var result: Result?
     private(set) var error: String?
     private(set) var acting = false
+    @ObservationIgnored private var reading: (key: Key, id: UUID, task: Task<Void, Never>)?
     private var readID = UUID()
     private var receiptLifetime: String?
     private var receipts: [PrintPreflightRequest: String] = [:]
 
-    func refuseNavigation() {
-        error = "Finish or cancel the current edit before locating artwork."
+    func beginNavigation(available: Bool) -> Bool {
+        error = available ? nil : "Finish or cancel the current edit before locating artwork."
+        return available
+    }
+
+    private func refusePendingCorrection() {
+        error = "Finish or cancel the current edit before applying a preflight correction."
     }
 
     func key(_ document: MapDocument) -> Key {
@@ -134,8 +144,21 @@ final class PrintPreflightReview {
     }
 
     func refresh(_ document: MapDocument, for key: Key) async {
+        guard matches(key, document) else { return }
+        if let reading, reading.key == key, readID == reading.id {
+            await reading.task.value
+            return
+        }
+        reading?.task.cancel()
         let id = UUID()
         readID = id
+        let task = Task { await load(document, key: key, id: id) }
+        reading = (key, id, task)
+        await task.value
+        if reading?.id == id { reading = nil }
+    }
+
+    private func load(_ document: MapDocument, key: Key, id: UUID) async {
         let lifetime = "\(key.incarnation)/\(key.revision)"
         if lifetime != receiptLifetime { receipts.removeAll(); receiptLifetime = lifetime }
         error = nil
@@ -186,10 +209,12 @@ final class PrintPreflightReview {
         }
     }
 
-    func apply(row: Int, choice: Int, from shown: Result, in document: MapDocument) async {
+    func apply(row: Int, choice: Int, from shown: Result, in document: MapDocument,
+               canApply: @MainActor () -> Bool = { true }) async {
         guard !acting, matches(shown.key, document), result?.json == shown.json,
               shown.report.findings.indices.contains(row),
               shown.report.findings[row].remedies.indices.contains(choice) else { return }
+        guard !document.hasRegisteredDrafts, canApply() else { refusePendingCorrection(); return }
         let title = shown.report.findings[row].remedies[choice].title
         let engine = document.engine, history = engine.documentLifecycleControl()
         acting = true
@@ -199,6 +224,7 @@ final class PrintPreflightReview {
                 try engine.preflightPrepareRemedy(reportJson: shown.json, row: UInt32(row), choice: UInt32(choice))
             }.value
             guard matches(shown.key, document), !Task.isCancelled else { return }
+            guard !document.hasRegisteredDrafts, canApply() else { refusePendingCorrection(); return }
             error = nil
             document.performScopedEngineEdit(title, expectedHistory: history, onError: { self.error = tableErrorMessage($0) }) { engine, admission in
                 try engine.preflightApplyRemedy(admission: admission, remedy: correction)

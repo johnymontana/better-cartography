@@ -95,11 +95,11 @@ struct LayoutPenDraft: Equatable {
 /// on the first node commits it as one undo step named "Add Path"; Escape,
 /// a page switch or another tool discards it with no engine call.
 extension LayoutWorkspaceModel {
-    /// Choose `tool`; `false` for a tool that is not available yet (Text,
-    /// #864). Another tool drops the draft and any running gesture.
+    /// Commit pending text before switching tools. A refused edit keeps
+    /// the text available to repair or discard.
     @discardableResult
     func chooseTool(_ tool: LayoutTool) -> Bool {
-        guard tool.isAvailable else { return false }
+        guard finishTextEditing() else { return false }
         self.tool = tool
         return true
     }
@@ -107,6 +107,7 @@ extension LayoutWorkspaceModel {
     /// Called when `tool` changes.
     func toolChanged(from old: LayoutTool) {
         guard tool != old else { return }
+        textPress = nil
         penDraft = nil
         cancelDrag()
         exitCrop()
@@ -119,16 +120,20 @@ extension LayoutWorkspaceModel {
     /// The canvas's press: the pen's when the pen is chosen, else crop
     /// mode's (#874) or a selection gesture.
     func canvasMouseDown(at viewPoint: CGPoint, shift: Bool) {
+        guard finishTextEditing() else { return }
+        if tool == .text { textDown(at: viewPoint); return }
         if tool == .anchor { anchorDown(at: viewPoint, shift: shift); return }
         if tool == .pen { penDown(at: viewPoint, shift: shift) } else { pointerDown(at: viewPoint, extend: shift) }
     }
 
     func canvasMouseDragged(to viewPoint: CGPoint, shift: Bool) {
+        if tool == .text { textDragged(to: viewPoint); return }
         if tool == .anchor { anchorDragged(to: viewPoint, shift: shift); return }
         if tool == .pen { penDragged(to: viewPoint, shift: shift) } else { pointerDragged(to: viewPoint, constrained: shift) }
     }
 
     func canvasMouseUp() {
+        if tool == .text { textUp(); return }
         if tool == .anchor { anchorUp(); return }
         if tool == .pen { penUp() } else { pointerUp() }
     }
@@ -137,6 +142,7 @@ extension LayoutWorkspaceModel {
     /// (#852) or isolates a group (#855); the pen places nodes and does
     /// none of them, and the anchor tool inserts a node (#861).
     func canvasDoubleClick(at viewPoint: CGPoint) -> Bool {
+        if (tool == .select || tool == .text), editText(at: viewPoint) { return true }
         if tool == .anchor { return insertNode(atView: viewPoint) }
         return tool == .pen
             ? false : (enterCrop(atView: viewPoint) || enterFrameContents(atView: viewPoint) || isolate(at: viewPoint))
@@ -145,7 +151,9 @@ extension LayoutWorkspaceModel {
     /// Escape: drops the pen's draft, else ends crop mode (#874) or
     /// contents mode (#852), else does what #849 does.
     func canvasEscape() -> Bool {
-        anchorEscape() || discardPen() || escape()
+        if textDraft != nil { _ = finishTextEditing(); return true }
+        if textPress != nil { textPress = nil; return true }
+        return anchorEscape() || discardPen() || escape()
     }
 
     /// Delete: takes back the draft's last node, so a misplaced click never

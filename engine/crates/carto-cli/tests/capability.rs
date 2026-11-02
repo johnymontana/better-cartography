@@ -639,3 +639,32 @@ fn shared_layer_and_projection_invocations_persist_like_session() {
     assert!(page[0]["result"]["next_offset"].is_null());
     assert_eq!(page[0]["revision"], reopened.revision());
 }
+
+#[test]
+fn measurement_record_uses_the_shared_ellipsoid_and_keeps_the_project_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Metric.bcarto");
+    let package = path.to_str().unwrap();
+    ok(&carto(&["new", package, "--name", "Metric"], None));
+    let file = path.join("project.json");
+    let original = std::fs::read(&file).unwrap();
+    let arguments = r#"{"request":{"source":{"type":"wkt","source_crs":"EPSG:4326","wkt":"LINESTRING(179.5 0,-179.5 0)"}}}"#;
+    let outcome = carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "projection.measurement.get",
+            "--args",
+            arguments,
+        ],
+        None,
+    );
+    let out = lines(ok(&outcome));
+    let record = &out[0]["result"];
+    assert_eq!(record["policy"]["method"], "ellipsoidal");
+    assert_eq!(record["dimensions"]["measured_axes"], "XY");
+    assert!((record["length_m"].as_f64().unwrap() - 111_319.490_793_274).abs() < 0.001);
+    assert_eq!(record["recipe"]["source"]["type"], "wkt");
+    assert_eq!(std::fs::read(file).unwrap(), original);
+}
