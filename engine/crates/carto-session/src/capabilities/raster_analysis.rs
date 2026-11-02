@@ -122,7 +122,14 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &["raster_analysis_capabilities_preview_apply_export_and_retry"],
         bindings: Bindings {
             session: &["Session.begin_prepare_raster"],
-            ffi: &["Engine.begin_prepare_raster"],
+            ffi: &[
+                "Engine.begin_prepare_raster",
+                "RasterPrepareOperation.applied_receipt",
+                "RasterPrepareOperation.job_id",
+                "RasterPrepareOperation.prepare",
+                "PreparedAnalysisRaster.preview_json",
+                "PreparedAnalysisRaster.discard",
+            ],
             cli: &["capability invoke"],
             native: &["RasterPreparationForm"],
         },
