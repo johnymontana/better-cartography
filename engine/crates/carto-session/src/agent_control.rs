@@ -951,6 +951,7 @@ const SAFE_ACTIONS: &[&str] = &[
     // #902: bounded geometry edits use exact source/document/revision checks
     // and publish only once through History's scoped commit admission.
     "feature.override_geometry.set",
+    "feature.anchor.set",
     "feature.override_geometry.remove",
     "host.context.set",
     "label.layer_overrides.remove",

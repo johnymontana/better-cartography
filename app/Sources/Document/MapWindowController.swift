@@ -139,7 +139,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             return true
         }
         window.contentViewController = shell
-        canvas.onLabelsModeChanged = { [weak self] enabled in self?.toolControl?.selectedSegment = enabled ? 1 : 0 }
+        canvas.onLabelsModeChanged = { [weak self] enabled in self?.toolControl?.selectedSegment = self?.canvas?.anchorsMode == true ? 2 : (enabled ? 1 : 0) }
         inspector.onSelect = { [weak self] tab in self?.shellPreferences.tab = tab; self?.savePreferences() }
         inspector.onShowAttributes = { [weak self] in self?.showAttributeTable() }
         shell.onLayout = { [weak self] in
@@ -418,7 +418,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     @IBAction func showData(_ sender: Any?) { showInspector(tab: .data) }
     @IBAction func showHistory(_ sender: Any?) { showInspector(tab: .history) }
     @IBAction func toggleLabels(_ sender: Any?) { canvas?.toggleLabels(sender) }
-    @objc private func chooseCanvasTool(_ sender: NSSegmentedControl) { canvas?.setLabelsMode(sender.selectedSegment == 1) }
+    @objc private func chooseCanvasTool(_ sender: NSSegmentedControl) {
+        if sender.selectedSegment == 2 { canvas?.setAnchorsMode() } else { canvas?.setLabelsMode(sender.selectedSegment == 1) }
+    }
     @IBAction func toggleAttributeTable(_ sender: Any?) {
         guard let attributeTable else { return }
         attributeTable.isCollapsed.toggle()
@@ -589,11 +591,12 @@ extension MapWindowController: NSToolbarDelegate {
         let item = NSToolbarItem(itemIdentifier: identifier)
         if identifier == Self.canvasTools {
             item.label = "Canvas Tool"
-            let control = NSSegmentedControl(labels: ["Pan", "Labels"], trackingMode: .selectOne,
+            let control = NSSegmentedControl(labels: ["Pan", "Labels", "Edit Anchors"], trackingMode: .selectOne,
                 target: self, action: #selector(chooseCanvasTool(_:)))
-            control.selectedSegment = canvas?.labelsMode == true ? 1 : 0
+            control.selectedSegment = canvas?.anchorsMode == true ? 2 : (canvas?.labelsMode == true ? 1 : 0)
             control.setToolTip("Pan the map. Press L on the canvas to switch tools.", forSegment: 0)
             control.setToolTip("Select, move, rotate and edit labels. Press L on the canvas to switch tools.", forSegment: 1)
+            control.setToolTip("Inspect a feature and edit its drawn geometry. Press A on the canvas.", forSegment: 2)
             control.setAccessibilityLabel("Canvas tool"); item.view = control; toolControl = control
         } else if identifier == Self.assistantToolbar {
             guard let document = inspector?.document else { return nil }

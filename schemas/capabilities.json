@@ -12552,6 +12552,148 @@
       }
     },
     {
+      "id": "feature.anchor.get",
+      "version": 1,
+      "domain": "feature",
+      "kind": "inspect",
+      "summary": "Locate a drawn feature and inspect its source and representation anchors.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "representation.schema.json#/$defs/AnchorQuery",
+          "unit": "none",
+          "required": true,
+          "doc": "Surface and target in map view points or frame trim-page points. See the typed request for the coordinate and revision guards."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "representation.schema.json#/$defs/AnchorSelection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#904",
+      "tests": [
+        "anchors_pick_and_move_the_drawn_road_without_changing_source"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_anchor_inspect"
+        ],
+        "ffi": [
+          "Engine.feature_anchor_inspect"
+        ],
+        "cli": [
+          "feature anchor inspect"
+        ],
+        "native": [
+          "RepresentationAnchorEditor"
+        ]
+      }
+    },
+    {
+      "id": "feature.anchor.set",
+      "version": 1,
+      "domain": "feature",
+      "kind": "action",
+      "summary": "Move a representation anchor or restore its source path.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The feature's key: the value, as text, of the layer's feature key column (feature.override.get reports it as key_column), or its rowid when the layer has none."
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable ID of the inspected document."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision at inspection."
+        },
+        {
+          "name": "base_hash",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "SHA-256 of the source WKB returned by geometry.get."
+        },
+        {
+          "name": "surface",
+          "type": "json",
+          "schema": "representation.schema.json#/$defs/AnchorSurface",
+          "unit": "none",
+          "required": true,
+          "doc": "Map viewport in view points or layout frame in trim-page points."
+        },
+        {
+          "name": "action",
+          "type": "json",
+          "schema": "representation.schema.json#/$defs/AnchorAction",
+          "unit": "none",
+          "required": true,
+          "doc": "Move one displayed anchor with optional snapping, or reset this representation to its source."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "representation.schema.json#/$defs/FeatureOverrideEdit"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#904",
+      "tests": [
+        "anchors_pick_and_move_the_drawn_road_without_changing_source"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_anchor_edit"
+        ],
+        "ffi": [
+          "Engine.feature_anchor_edit"
+        ],
+        "cli": [
+          "feature anchor edit"
+        ],
+        "native": [
+          "RepresentationAnchorEditor"
+        ]
+      }
+    },
+    {
       "id": "feature.override.get",
       "version": 1,
       "domain": "feature",

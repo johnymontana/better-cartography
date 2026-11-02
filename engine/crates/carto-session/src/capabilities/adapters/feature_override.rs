@@ -108,7 +108,33 @@ fn geometry_edit(
     ))
 }
 
+fn anchor_inspect(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let result = s.feature_anchor_inspect(a.get("request")?)?;
+    Ok(Reply::value(
+        result_json(&crate::feature_override::AnchorSelection { selection: result })?,
+        "Inspect representation anchors",
+    ))
+}
+fn anchor_edit(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let request = crate::AnchorEdit {
+        surface: a.get("surface")?,
+        action: a.get("action")?,
+        layer_id: a.layer_id("layer_id")?,
+        key: a.str("key")?,
+        document_id: a.str("document_id")?,
+        revision: a.get("expected_revision")?,
+        base_hash: a.str("base_hash")?,
+    };
+    let result = s.feature_anchor_edit_for(request, EditIntent::Capability)?;
+    Ok(Reply::value(
+        result_json(&result)?,
+        "Edit representation anchors",
+    ))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("feature.anchor.get", anchor_inspect),
+    ("feature.anchor.set", anchor_edit),
     ("feature.override_geometry.get", geometry_get),
     ("feature.override_geometry.set", geometry_set),
     ("feature.override_geometry.remove", geometry_remove),

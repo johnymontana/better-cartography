@@ -57,16 +57,11 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
     func draw(in view: MTKView) {
         guard let queue, view.bounds.width >= 1, view.bounds.height >= 1, let drawable = view.currentDrawable
         else { return }
-        let texture = drawable.texture
-        guard let device = view.device, let request,
-              let geometry = request.pasteboard.geometry(request.page, in: view.bounds.size)
-        else { clear(drawable, queue: queue); return }
-        let (zoom, offset) = geometry.artworkTransform(pixelsPerPoint: Double(texture.width) / Double(view.bounds.width))
         do {
-            try engine.renderPageIntoTexture(
-                pageId: request.page.id, device: Self.handle(device), queue: Self.handle(queue),
-                texture: Self.handle(texture), width: UInt32(texture.width), height: UInt32(texture.height),
-                zoom: zoom, offsetX: Double(offset.x), offsetY: Double(offset.y))
+            guard try renderArtwork(into: drawable.texture, viewSize: view.bounds.size) else {
+                clear(drawable, queue: queue)
+                return
+            }
             lastError = nil
         } catch {
             // Nothing stale stays on the page: an undrawable page is blank,
@@ -83,6 +78,18 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
         commands.present(drawable)
         commands.commit()
         framesDrawn += 1
+    }
+
+    /// Draw the current request with the same page-to-view transform as its guides.
+    func renderArtwork(into texture: any MTLTexture, viewSize: CGSize) throws -> Bool {
+        guard let request, let queue, viewSize.width >= 1, viewSize.height >= 1,
+              let geometry = request.pasteboard.geometry(request.page, in: viewSize) else { return false }
+        let (zoom, offset) = geometry.artworkTransform(pixelsPerPoint: Double(texture.width) / Double(viewSize.width))
+        try engine.renderPageIntoTexture(
+            pageId: request.page.id, device: Self.handle(texture.device), queue: Self.handle(queue),
+            texture: Self.handle(texture), width: UInt32(texture.width), height: UInt32(texture.height),
+            zoom: zoom, offsetX: Double(offset.x), offsetY: Double(offset.y))
+        return true
     }
 
     /// Present a transparent frame.
@@ -128,7 +135,7 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     var onControlModifier: ((Bool) -> Void)?
     var onFinalDragPoint: ((CGPoint, Bool) -> Void)?
     var onMouseDragged: ((CGPoint, Bool) -> Void)?
-    var onMouseUp: (() -> Void)?
+    var onMouseUp: ((CGPoint) -> Void)?
     /// An arrow key's nudge in page points; `false` when nothing moved, so
     /// the key goes on up the responder chain.
     var onNudge: ((Double, Double) -> Bool)?
@@ -245,7 +252,7 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     override func mouseUp(with event: NSEvent) {
         onControlModifier?(event.modifierFlags.contains(.control))
         onFinalDragPoint?(viewPoint(event), event.modifierFlags.contains(.shift))
-        onMouseUp?()
+        onMouseUp?(viewPoint(event))
     }
 
     // MARK: Pen (#858)
@@ -333,7 +340,10 @@ struct LayoutPageArtworkView: NSViewRepresentable {
             guard let view else { return }
             view.window?.makeFirstResponder(view)
         }
-        view.onPan = { [weak model] dx, dy in model?.pan(dx: Double(dx), dy: Double(dy)) }
+        view.onPan = { [weak model] dx, dy in
+            guard let model, model.activeFrameAnchorEditor?.hasDrag != true else { return }
+            model.pan(dx: Double(dx), dy: Double(dy))
+        }
         // #852: over a frame in contents mode a pinch zooms its map.
         view.onMagnify = { [weak model] delta, point, phase in
             model?.canvasMagnify(by: Double(delta), at: point, phase: phase)
@@ -350,16 +360,22 @@ struct LayoutPageArtworkView: NSViewRepresentable {
         view.onMouseDown = { [weak model] point, shift in model?.canvasMouseDown(at: point, shift: shift) }
         view.onDoubleClick = { [weak model] point in model?.canvasDoubleClick(at: point) ?? false }
         view.onMouseDragged = { [weak model] point, shift in model?.canvasMouseDragged(to: point, shift: shift) }
-        view.onMouseUp = { [weak model] in model?.canvasMouseUp() }
+        view.onMouseUp = { [weak model] point in model?.canvasMouseUp(at: point) }
         view.onMouseMoved = { [weak model] point, shift in model?.penMoved(to: point, shift: shift) }
         view.onTool = { [weak model] tool in model?.chooseTool(tool) ?? false }
         view.onReturn = { [weak model] in model?.canvasReturn() ?? false }
         // #874: drop images to place them.
-        view.onDropFiles = { [weak model] urls, point in model?.dropImages(urls, atView: point) ?? false }
+        view.onDropFiles = { [weak model] urls, point in
+            guard let model, model.frameAnchorEditor == nil else { return false }
+            return model.dropImages(urls, atView: point)
+        }
         // In contents mode (#852) an arrow pans the map, never the frame.
         view.onNudge = { [weak model] dx, dy in model?.canvasNudge(dx: dx, dy: dy) ?? false }
         view.onDelete = { [weak model] in model?.canvasDelete() ?? false }
-        view.onSelectAll = { [weak model] in model?.selectAll() }
+        view.onSelectAll = { [weak model] in
+            guard let model, model.frameAnchorEditor == nil else { return }
+            model.selectAll()
+        }
         view.onCancel = { [weak model] in model?.canvasEscape() ?? false }
         view.hasSelection = { [weak model] in model.map { !$0.selection.isEmpty } ?? false }
         renderer.request = request

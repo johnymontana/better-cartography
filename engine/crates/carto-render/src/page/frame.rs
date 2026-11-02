@@ -244,6 +244,7 @@ pub(super) fn frame_group(
     ));
     items.extend(frame::neatline_items(w, h, &node.appearance));
     Ok(Group {
+        id: Some(format!("frame-{}", node.id)),
         name: Some(node.name.clone()),
         transform: node.transform.map(|v| v as f32),
         items,

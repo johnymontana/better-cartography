@@ -2,6 +2,7 @@
 import AppKit
 import CartoEngine
 import Foundation
+import Metal
 import Testing
 
 /// Frame versus contents mode (#852, board 19): a double-click on a map
@@ -64,6 +65,131 @@ struct FrameContentsModeTests {
     }
 
     private func close(_ v: Double, _ w: Double) -> Bool { abs(v - w) <= 1e-9 * max(1, abs(v), abs(w)) }
+
+    /// Requests a frame through the page canvas and reads the same Metal rendering path it presents.
+    /// A fixed crop around the picked road keeps UI handles and selection chrome out of the comparison.
+    private func underlayReader(_ f: Fixture, around point: CGPoint) throws -> () throws -> Data {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let queue = try #require(device.makeCommandQueue())
+        let renderer = LayoutPageRenderer(engine: f.document.engine, queue: queue)
+        let size = f.model.canvasSize
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: Int(size.width), height: Int(size.height), mipmapped: false)
+        descriptor.storageMode = .shared
+        descriptor.usage = [.renderTarget, .shaderRead]
+        let texture = try #require(device.makeTexture(descriptor: descriptor))
+        let crop = MTLRegionMake2D(Int(point.x) - 32, Int(point.y) - 24, 64, 48)
+        var redraws = 0
+        renderer.requestDisplay = { redraws += 1 }
+        return {
+            let before = redraws
+            renderer.request = f.model.drawRequest
+            try #require(redraws == before + 1, "The live frame must request a redraw at fixed zoom.")
+            let rendered = try renderer.renderArtwork(into: texture, viewSize: size)
+            try #require(rendered)
+            let fence = try #require(queue.makeCommandBuffer())
+            fence.commit()
+            fence.waitUntilCompleted()
+            try #require(fence.status == .completed)
+            var bytes = Data(count: 64 * 48 * 4)
+            bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+                if let address = buffer.baseAddress {
+                    texture.getBytes(address, bytesPerRow: 64 * 4, from: crop, mipmapLevel: 0)
+                }
+            }
+            return bytes
+        }
+    }
+
+    @Test func frameAnchorsUseTrimPagePointsAndCommitOnlyTheReleasedVertex() async throws {
+        let f = try fixture("frame-anchors")
+        defer { f.document.close() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).geojson")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"High Route"},"geometry":{"type":"LineString","coordinates":[[-1,0],[1,0]]}}]}"#.utf8).write(to: file)
+        step(f) {
+            #expect(f.document.performEngineEdit("Import Route") { engine in
+                _ = try engine.importVector(path: file.path, name: "High Route")
+                return true
+            })
+            #expect(f.model.setFrame(f.frame, LayoutFramePatch(center: [0, 0], scaleDenominator: 10_000_000, clip: true),
+                                     actionName: "Set Route View"))
+        }
+        f.model.pasteboard = LayoutPasteboard(zoom: 1.5)
+        let view = try #require(f.model.pageGeometry)
+        #expect(f.model.enterFrameContents(f.frame))
+        f.model.beginFrameAnchorEditing()
+        let editor = try #require(f.model.activeFrameAnchorEditor)
+        #expect(editor.surface == .frame(pageID: f.page.id, frameID: f.frame))
+        let box = try #require(f.model.activeFrameContents?.box)
+        func inspected() async throws -> AnchorInspection {
+            let deadline = ContinuousClock.now + .seconds(30)
+            while editor.inspecting, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            return try #require(editor.inspection)
+        }
+        let middle = view.viewPoint(CGPoint(x: box.midX, y: box.midY))
+        f.model.canvasMouseDown(at: middle, shift: false)
+        f.model.canvasMouseUp(at: middle)
+        let source = try await inspected()
+        #expect(source.geometry.scope == "frame:\(f.frame)")
+        #expect(source.geometry.representation == nil)
+        #expect(editor.drawing(transform: view.viewPoint).clipPath != nil)
+        let vertex = try #require(source.drawnDisplay.vertices.first).position
+        let start = view.viewPoint(CGPoint(x: vertex.x, y: vertex.y))
+        let readUnderlay = try underlayReader(f, around: middle)
+        let originalPixels = try readUnderlay()
+        let original = f.document.engine.revision()
+        f.model.canvasMouseDown(at: start, shift: false)
+        #expect(editor.hasDrag)
+        f.model.canvasMouseDragged(to: CGPoint(x: start.x, y: start.y + 8), shift: false)
+        #expect(f.model.canvasDelete() && f.model.canvasNudge(dx: 1, dy: 0))
+        #expect(f.document.engine.revision() == original)
+        #expect(f.model.canvasEscape() && !editor.hasDrag)
+        f.model.canvasMouseUp(at: start)
+        #expect(f.document.engine.revision() == original)
+        f.model.canvasMouseDown(at: start, shift: false)
+        f.model.canvasMouseDragged(to: CGPoint(x: start.x, y: start.y + 8), shift: false)
+        let released = CGPoint(x: start.x, y: start.y + 22)
+        step(f) { f.model.canvasMouseUp(at: released) }
+        let edited = try await inspected()
+        let point = try #require(edited.drawnDisplay.vertices.first).position
+        #expect(f.document.engine.revision() == original + 1)
+        #expect(abs(point.y - view.pagePoint(released).y) < 0.01)
+        #expect(edited.geometry.sourcePath == source.geometry.sourcePath)
+        #expect(edited.geometry.representation != nil)
+        let mapOnly = try RepresentationInspection.decode(
+            f.document.engine.featureGeometryGet(layerId: source.geometry.layerId, key: source.geometry.key, frameId: nil))
+        #expect(mapOnly.representation == nil && mapOnly.sourcePath == source.geometry.sourcePath)
+        #expect(f.model.activeFrameContents?.box == box)
+        #expect(try readUnderlay() != originalPixels)
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        #expect(try readUnderlay() == originalPixels)
+        f.model.canvasMouseDown(at: middle, shift: false)
+        #expect(try await inspected().geometry.representation == nil)
+    }
+
+    @Test func changingViewToolOrSelectionRetiresFrameAnchors() throws {
+        let f = try fixture("retire-frame-anchors")
+        defer { f.document.close() }
+        #expect(f.model.enterFrameContents(f.frame))
+        f.model.beginFrameAnchorEditing()
+        let original = try #require(f.model.activeFrameAnchorEditor)
+        let revision = f.document.engine.revision()
+        f.model.pasteboard = LayoutPasteboard(zoom: 2)
+        #expect(original.surface == nil && f.model.activeFrameAnchorEditor == nil)
+        f.model.beginFrameAnchorEditing()
+        let other = try #require(f.model.activeFrameAnchorEditor)
+        f.model.deselectAll()
+        f.model.canvasMouseUp(at: .zero)
+        #expect(other.surface == nil && f.model.frameContents == nil)
+        #expect(f.model.enterFrameContents(f.frame))
+        f.model.beginFrameAnchorEditing()
+        let last = try #require(f.model.activeFrameAnchorEditor)
+        #expect(f.model.chooseTool(.pen))
+        #expect(last.surface == nil && f.model.frameContents == nil)
+        #expect(f.document.engine.revision() == revision)
+    }
 
     private func drag(_ f: Fixture, from a: CGPoint, to b: CGPoint, steps: Int = 8) {
         f.model.pointerDown(at: f.geometry.viewPoint(a), extend: false)
