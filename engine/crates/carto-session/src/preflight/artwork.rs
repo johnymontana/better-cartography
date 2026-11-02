@@ -40,21 +40,24 @@ fn credit_severity(
     }
 }
 
-fn paints(slot: &AppearanceSlot) -> bool {
-    slot.enabled
-        && slot.opacity > 0.0
-        && slot.paint.color().a > 0
+fn paints(slot: &AppearanceSlot, assets: &carto_core::Assets) -> bool {
+    carto_render::artwork_slot_has_ink(slot, assets)
         && !matches!(slot.kind, SlotKind::Stroke { width_pt, .. } if width_pt == 0.0)
 }
 
 /// Expand the page-space geometry bounds by the centered stroke radius
 /// through the affine transform (including scale, rotation and shear).
-fn with_strokes(bounds: Bounds, node: &ArtNode, transform: &[f64; 6]) -> Bounds {
+fn with_strokes(
+    bounds: Bounds,
+    node: &ArtNode,
+    transform: &[f64; 6],
+    assets: &carto_core::Assets,
+) -> Bounds {
     let radius = node
         .appearance
         .slots()
         .iter()
-        .filter(|s| paints(s))
+        .filter(|s| paints(s, assets))
         .filter_map(|s| match s.kind {
             SlotKind::Stroke { width_pt, .. } => Some(width_pt / 2.0),
             SlotKind::Fill => None,
@@ -192,7 +195,8 @@ impl PageCheck<'_> {
             }
             let geometry =
                 crate::art::shaped_bounds_in(&self.session.project, node, parent, &self.page.items);
-            let bounds = with_strokes(geometry, node, &world);
+            let assets = &self.session.assets;
+            let bounds = with_strokes(geometry, node, &world, assets);
             if clip.is_some_and(|c| intersection(bounds, c).is_none()) {
                 continue;
             }
@@ -201,8 +205,8 @@ impl PageCheck<'_> {
                 art_id: node.id,
             };
             let slots = node.appearance.slots();
-            let painted = slots.iter().any(paints);
-            let filled = slots.iter().any(|s| s.kind.is_fill() && paints(s));
+            let painted = slots.iter().any(|s| paints(s, assets));
+            let filled = slots.iter().any(|s| s.kind.is_fill() && paints(s, assets));
             let mut ink = Some(bounds);
             match &node.kind {
                 ArtKind::Text { .. } if filled => {
@@ -335,7 +339,11 @@ impl PageCheck<'_> {
                 };
                 let slots = slots
                     .iter()
-                    .filter(|s| paints(s) && matches!(s.paint.value(), ColorValue::Spot { .. }))
+                    .filter(|s| {
+                        paints(s, assets)
+                            && !s.paint.is_surface()
+                            && matches!(s.paint.value(), ColorValue::Spot { .. })
+                    })
                     .collect::<Vec<_>>();
                 let remedy = match slots.as_slice() {
                     [slot] if all_slot_inks && !locked => Some((

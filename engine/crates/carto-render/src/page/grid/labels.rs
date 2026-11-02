@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use carto_core::art::frame_grid::{GridLabelFormat, GridLabels, GridSide};
 use carto_core::{
-    Project,
+    Assets, Project,
     art::{
         self, ArtId, ArtKind, ArtNode, GridKind, IDENTITY, Page, SlotKind, TextAlign,
         transform::{compose, invert},
@@ -33,6 +33,15 @@ pub fn frame_grid_label_counts(
     frame_id: ArtId,
     lines: &GridLines,
 ) -> Vec<(usize, usize)> {
+    frame_grid_label_counts_with_assets(project, frame_id, lines, &Assets::new())
+}
+
+pub fn frame_grid_label_counts_with_assets(
+    project: &Project,
+    frame_id: ArtId,
+    lines: &GridLines,
+    assets: &Assets,
+) -> Vec<(usize, usize)> {
     let mut occupied = vec![];
     // Reproduce compilation order up to the inspected frame: edge labels
     // already placed for another frame participate in the same page collision pass.
@@ -50,10 +59,10 @@ pub fn frame_grid_label_counts(
                 continue;
             }
             let earlier = super::frame_grid_lines(view, *w, *h, &project.crs);
-            layout(project, node.id, &earlier, &mut occupied);
+            layout(project, node.id, &earlier, &mut occupied, assets);
         }
     }
-    layout(project, frame_id, lines, &mut occupied).counts
+    layout(project, frame_id, lines, &mut occupied, assets).counts
 }
 
 fn label_text(axis: GridAxis, value: f64, setting: &GridLabels, metres: f64) -> String {
@@ -126,6 +135,7 @@ fn obst_bounds(
     node: &ArtNode,
     parent: &Affine,
     world: &Affine,
+    assets: &Assets,
 ) -> Option<Bounds> {
     let items = &page.items;
     match &node.kind {
@@ -156,7 +166,7 @@ fn obst_bounds(
             .appearance
             .slots()
             .iter()
-            .any(|s| s.enabled && s.opacity > 0.0 && s.paint.color().a > 0) =>
+            .any(|s| crate::artwork_slot_has_ink(s, assets)) =>
         {
             Some(node.bounds_through(world))
         }
@@ -167,13 +177,19 @@ fn obst_bounds(
 /// A rectangular neatline can enclose an entire map. Only its painted
 /// outline reserves space. Use the same rounded, transformed outline as
 /// rendering, in bounded sections so a diagonal edge leaves its interior free.
-fn rectangle_obstacles(node: &ArtNode, parent: &Affine, world: &Affine, out: &mut Vec<Obstacle>) {
+fn rectangle_obstacles(
+    node: &ArtNode,
+    parent: &Affine,
+    world: &Affine,
+    out: &mut Vec<Obstacle>,
+    assets: &Assets,
+) {
     let mut width = 0.0_f64;
     for slot in node
         .appearance
         .slots()
         .iter()
-        .filter(|s| s.enabled && s.opacity > 0.0 && s.paint.color().a > 0)
+        .filter(|s| crate::artwork_slot_has_ink(s, assets))
     {
         match slot.kind {
             SlotKind::Fill => {
@@ -216,7 +232,7 @@ fn rectangle_obstacles(node: &ArtNode, parent: &Affine, world: &Affine, out: &mu
     }
 }
 
-fn obstacles(project: &Project, page: &Page, frame: ArtId) -> Vec<Obstacle> {
+fn obstacles(project: &Project, page: &Page, frame: ArtId, assets: &Assets) -> Vec<Obstacle> {
     fn visit(
         project: &Project,
         page: &Page,
@@ -224,6 +240,7 @@ fn obstacles(project: &Project, page: &Page, frame: ArtId) -> Vec<Obstacle> {
         nodes: &[ArtNode],
         parent: &Affine,
         out: &mut Vec<Obstacle>,
+        assets: &Assets,
     ) {
         for node in nodes.iter().filter(|n| n.visible && n.id != frame) {
             let world = compose(parent, &node.transform);
@@ -242,18 +259,27 @@ fn obstacles(project: &Project, page: &Page, frame: ArtId) -> Vec<Obstacle> {
                             std::slice::from_ref(child),
                             &world,
                             out,
+                            assets,
                         );
                     }
                 }
             } else if matches!(node.kind, ArtKind::Rect { .. }) {
-                rectangle_obstacles(node, parent, &world, out);
-            } else if let Some(b) = obst_bounds(project, page, node, parent, &world) {
+                rectangle_obstacles(node, parent, &world, out, assets);
+            } else if let Some(b) = obst_bounds(project, page, node, parent, &world, assets) {
                 out.push(Obstacle::new(b.map(|x| x as f32)));
             }
         }
     }
     let mut out = vec![];
-    visit(project, page, frame, &page.items, &IDENTITY, &mut out);
+    visit(
+        project,
+        page,
+        frame,
+        &page.items,
+        &IDENTITY,
+        &mut out,
+        assets,
+    );
     out
 }
 
@@ -353,6 +379,7 @@ pub(super) fn layout(
     frame: ArtId,
     lines: &GridLines,
     occupied: &mut Vec<Obstacle>,
+    assets: &Assets,
 ) -> Placement {
     let mut placed = Placement {
         counts: vec![(0, 0); lines.grids.len()],
@@ -457,7 +484,7 @@ pub(super) fn layout(
         }
     }
     let mut items = vec![];
-    let mut avoid = obstacles(project, page, frame);
+    let mut avoid = obstacles(project, page, frame, assets);
     avoid.extend(occupied.iter().cloned());
     for winner in place_with(&candidates, &avoid, Budget::GREEDY) {
         occupied.extend(

@@ -1,19 +1,28 @@
 //! Decoded pattern tiles shared by scenes; SVG parsing shares the marker cache.
 use crate::{raster, svg_symbol};
 use carto_core::display_list::{DisplayList, ImageData, Item, PathItem, Stroke};
-use carto_core::{Asset, Color};
+use carto_core::{Asset, Assets, Color, art::AppearanceSlot};
 use skia_safe::{AlphaType, ColorType, Data, ImageInfo, images, surfaces};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 type Tile = Arc<Result<ImageData, String>>;
-type Cache = HashMap<(String, u64, u64, bool), Tile>;
+struct DecodedTile {
+    pixels: Tile,
+    has_ink: OnceLock<bool>,
+}
+type Cache = HashMap<(String, u64, u64, bool), Arc<DecodedTile>>;
 
 pub(crate) fn tile_for(name: &str, asset: &Asset, scale: f64) -> Tile {
-    cached_tile(name, asset, scale, false)
+    cached_tile(name, asset, scale, false).pixels.clone()
 }
 
-fn cached_tile(name: &str, asset: &Asset, scale: f64, fill_sample_extent: bool) -> Tile {
+fn cached_tile(
+    name: &str,
+    asset: &Asset,
+    scale: f64,
+    fill_sample_extent: bool,
+) -> Arc<DecodedTile> {
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
     let key = (
         name.to_owned(),
@@ -32,7 +41,10 @@ fn cached_tile(name: &str, asset: &Asset, scale: f64, fill_sample_extent: bool) 
     if let Some(tile) = cache.get(&key) {
         return tile.clone();
     }
-    let tile = Arc::new(decode_tile(name, asset, scale, fill_sample_extent));
+    let tile = Arc::new(DecodedTile {
+        pixels: Arc::new(decode_tile(name, asset, scale, fill_sample_extent)),
+        has_ink: OnceLock::new(),
+    });
     // Bound obsolete asset revisions retained across document edits.
     if cache.len() >= 128 {
         cache.clear();
@@ -48,9 +60,17 @@ pub(crate) fn artwork_tile(
     asset: &Asset,
     scale: f64,
 ) -> Result<(ImageData, [f64; 2]), String> {
+    let (tile, placement) = placed_tile(name, asset, scale)?;
+    Ok((tile.pixels.as_ref().clone()?, placement))
+}
+
+fn placed_tile(
+    name: &str,
+    asset: &Asset,
+    scale: f64,
+) -> Result<(Arc<DecodedTile>, [f64; 2]), String> {
     if Asset::kind(name) != "svg" {
-        let tile = tile_for(name, asset, scale);
-        return Ok((tile.as_ref().clone()?, [scale, scale]));
+        return Ok((cached_tile(name, asset, scale, false), [scale, scale]));
     }
     let parsed = svg_symbol::symbol_for(name, asset);
     let symbol = parsed.as_ref().as_ref().map_err(ToString::to_string)?;
@@ -59,10 +79,39 @@ pub(crate) fn artwork_tile(
     // Retain source detail when repeating a small tile at print resolution.
     let sampling_scale = scale.max((4096. / natural_width.max(natural_height)).min(1.));
     let tile = cached_tile(name, asset, sampling_scale, true);
-    let image = tile.as_ref().as_ref().map_err(Clone::clone)?;
+    let image = tile.pixels.as_ref().as_ref().map_err(Clone::clone)?;
     let sx = natural_width * scale / f64::from(image.width);
     let sy = natural_height * scale / f64::from(image.height);
-    Ok((image.clone(), [sx, sy]))
+    Ok((tile, [sx, sy]))
+}
+
+/// Whether any part of this enabled artwork paint can deposit ink. Layout
+/// collisions and print preflight use the same stops and sampled package tile
+/// as page compilation. Scan each decoded tile's alpha channel at most once.
+pub fn artwork_slot_has_ink(slot: &AppearanceSlot, assets: &Assets) -> bool {
+    if !slot.enabled || slot.opacity <= 0. {
+        return false;
+    }
+    if let Some(gradient) = slot.paint.gradient() {
+        return gradient
+            .stops
+            .iter()
+            .any(|stop| Color::from(&stop.color).a > 0);
+    }
+    if let Some(pattern) = slot.paint.pattern() {
+        return assets
+            .get(&pattern.asset)
+            .and_then(|asset| placed_tile(&pattern.asset, asset, pattern.scale).ok())
+            .is_some_and(|(tile, _)| {
+                *tile.has_ink.get_or_init(|| {
+                    tile.pixels
+                        .as_ref()
+                        .as_ref()
+                        .is_ok_and(|image| image.rgba.chunks_exact(4).any(|px| px[3] > 0))
+                })
+            });
+    }
+    slot.paint.color().a > 0
 }
 
 pub fn validate_pattern_tile(name: &str, asset: &Asset, scale: f64) -> Result<(), String> {

@@ -361,3 +361,38 @@ fn preflight_does_not_certify_a_credit_clipped_by_a_rounded_corner() {
         .unwrap();
     assert_eq!(note.evidence["ink_box_fully_visible"], false);
 }
+
+#[test]
+fn preflight_checks_every_gradient_stop_and_the_actual_pattern_tile_at_trim() {
+    use carto_core::art::{Appearance, Paint};
+    let (_dir, mut s) = fixture();
+    s.project.pages[0].items.truncate(1);
+    let rect = s.project.pages[0].items[0].id;
+    let clear_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red" opacity="0"/></svg>"#;
+    s.assets.insert("clear.svg", clear_svg.to_vec()).unwrap();
+    let gradient = |last| json!({"type":"gradient","shape":"linear","units":"object","start":[0,0],"end":[0,1],"stops":[{"offset":0,"color":"#00000000"},{"offset":1,"color": last}]});
+    let pattern = |asset| json!({"type":"pattern","asset":asset,"scale":0.5,"origin_pt":[0,0],"rotation_deg":15});
+    for (paint, enabled, opacity, visible) in [
+        (gradient("#991100"), true, 1., true),
+        (gradient("#99110000"), true, 1., false),
+        (gradient("#991100"), false, 1., false),
+        (pattern("gradient.png"), true, 1., true),
+        (pattern("gradient.png"), true, 0., false),
+        (pattern("clear.svg"), true, 1., false),
+    ] {
+        let mut slot = s.project.art(rect).unwrap().appearance.slots()[0].clone();
+        slot.paint = serde_json::from_value::<Paint>(paint.clone()).unwrap();
+        slot.enabled = enabled;
+        slot.opacity = opacity;
+        s.project.art_mut(rect).unwrap().appearance = Appearance::from_slots(vec![slot]);
+        let report = s.preflight_run(&request()).unwrap();
+        assert_eq!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == FindingCode::Bleed && f.evidence["art_id"] == json!(rect)),
+            visible,
+            "{paint}, enabled {enabled}, opacity {opacity}"
+        );
+    }
+}

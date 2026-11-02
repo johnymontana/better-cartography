@@ -30,7 +30,7 @@ mod text;
 mod tile_loader;
 
 pub use cache::{Frame, FrameKind, SceneCache, SceneObserver};
-pub use pattern::validate_pattern_tile;
+pub use pattern::{artwork_slot_has_ink, validate_pattern_tile};
 pub use picture::PictureKeys;
 pub use raster::{
     DEFAULT_TILE, JPEG_MAX_SIDE, JpegError, PngWriter, SampleDepth, Strip, StripRenderer,
