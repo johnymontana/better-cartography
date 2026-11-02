@@ -226,7 +226,7 @@ impl<'de> Deserialize<'de> for Project {
             .ok_or_else(|| serde::de::Error::custom("missing/invalid project schema_version"))?;
         if !supported_schema_version(version) {
             return Err(serde::de::Error::custom(format!(
-                "unsupported project schema version {version}; this build reads versions 1–{SCHEMA_VERSION}"
+                "unsupported project schema version {version}; supported versions are 1–{SCHEMA_VERSION}"
             )));
         }
         fn migrate_layers(value: &mut serde_json::Value, depth: usize) -> Result<(), String> {
