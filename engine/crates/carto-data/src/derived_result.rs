@@ -345,13 +345,27 @@ pub fn inspect_extract_input(
 ) -> Result<(ExtractEstimate, Option<String>), DataError> {
     check(control)?;
     db.conn().execute_batch("BEGIN TRANSACTION READ ONLY")?;
+    inspect_extract_input_on(&db, table, geometry, crs, key, fingerprint, control)
+}
+/// Compute the stable field/WKB fingerprint on the caller's existing transaction.
+/// Callers requiring multiple checks must own and pin a single read snapshot.
+pub fn inspect_extract_input_on(
+    db: &Database,
+    table: &str,
+    geometry: &str,
+    crs: &str,
+    key: &str,
+    fingerprint: bool,
+    control: &TerrainReadControl,
+) -> Result<(ExtractEstimate, Option<String>), DataError> {
+    check(control)?;
     let _interrupt = InterruptGuard::new(
         db.conn(),
         control.cancellation_token().clone(),
         "extract-inspect-cancel",
     )
     .map_err(invalid)?;
-    let source = inspect(&db, table, geometry, key)?;
+    let source = inspect(db, table, geometry, key)?;
     let digest = if fingerprint {
         let query = format!(
             "(SELECT {}::VARCHAR AS k, {} AS sig FROM {}) source_rows",
@@ -360,7 +374,7 @@ pub fn inspect_extract_input(
             source.qualified
         );
         Some(hash_ledger(
-            &db,
+            db,
             &query,
             &source.estimate.fields,
             crs,

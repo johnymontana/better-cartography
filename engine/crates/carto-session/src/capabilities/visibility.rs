@@ -3,6 +3,130 @@ use super::prelude::*;
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "terrain.visibility.scenario.get",
+        version: 1,
+        domain: Domain::Terrain,
+        kind: Kind::Inspect,
+        summary: "Read a page of saved observer identities, evidence and reasons, with the source freshness status.",
+        arguments: &[
+            arg(
+                "scenario_id",
+                ValueType::String,
+                Unit::None,
+                "Stable scenario identifier.",
+            ),
+            opt(
+                "after",
+                ValueType::String,
+                Unit::None,
+                "Exclusive local feature ID for the next page.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "visibility.schema.json#/$defs/ScenarioInspection",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Database],
+        cancellable: true,
+        undoable: false,
+        owner: "#993",
+        tests: &["saved_scenario_retains_checked_reasons_and_tracks_evidence_edits"],
+        bindings: Bindings {
+            session: &["Session.capture_observer_scenario"],
+            ffi: &[
+                "Engine.observer_scenario_options",
+                "Engine.inspect_observer_scenario",
+            ],
+            cli: &["capability invoke"],
+            native: &["ObserverScenarioSheet"],
+        },
+    },
+    Capability {
+        id: "terrain.visibility.scenario.preview",
+        version: 1,
+        domain: Domain::Terrain,
+        kind: Kind::Job,
+        summary: "Stage the explicit site or date selection and compare each membership decision with the last saved generation.",
+        arguments: &[arg(
+            "request",
+            ValueType::Json {
+                schema: "visibility.schema.json#/$defs/ScenarioRequest",
+            },
+            Unit::None,
+            "Stable operation and scenario IDs, source fork, expected revision and evidence question.",
+        )],
+        result: ValueType::Json {
+            schema: "visibility.schema.json#/$defs/ScenarioReview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::Database,
+            Prerequisite::TerrainWritable,
+            Prerequisite::Unlocked,
+        ],
+        cancellable: true,
+        undoable: false,
+        owner: "#993",
+        tests: &["saved_scenario_retains_checked_reasons_and_tracks_evidence_edits"],
+        bindings: Bindings {
+            session: &["Session.begin_observer_scenario"],
+            ffi: &[
+                "Engine.prepare_observer_scenario",
+                "PreparedObserverScenario.preview_json",
+                "PreparedObserverScenario.discard",
+            ],
+            cli: &["capability invoke"],
+            native: &["ObserverScenarioSheet"],
+        },
+    },
+    Capability {
+        id: "terrain.visibility.scenario.apply",
+        version: 1,
+        domain: Domain::Terrain,
+        kind: Kind::Job,
+        summary: "Save precisely the reviewed membership and source evidence in one undoable step.",
+        arguments: &[
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "visibility.schema.json#/$defs/ScenarioRequest",
+                },
+                Unit::None,
+                "Stable operation and scenario IDs, source fork, expected revision and evidence question.",
+            ),
+            arg(
+                "preview_digest",
+                ValueType::String,
+                Unit::None,
+                "Digest of the exact reviewed membership.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "visibility.schema.json#/$defs/ScenarioApplied",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::Database,
+            Prerequisite::TerrainWritable,
+            Prerequisite::Unlocked,
+        ],
+        cancellable: true,
+        undoable: true,
+        owner: "#993",
+        tests: &["saved_scenario_retains_checked_reasons_and_tracks_evidence_edits"],
+        bindings: Bindings {
+            session: &["Session.commit_observer_scenario"],
+            ffi: &["Engine.commit_observer_scenario_native"],
+            cli: &["capability invoke"],
+            native: &["ObserverScenarioSheet"],
+        },
+    },
+    Capability {
         id: "terrain.visibility.get",
         version: 1,
         domain: Domain::Terrain,

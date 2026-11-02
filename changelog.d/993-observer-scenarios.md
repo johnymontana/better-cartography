@@ -1,0 +1,1 @@
+Save historical and contemporary lookout scenarios from cited staffing and structure records. Review the decision for each physical site, compare edits with the saved generation, and inspect membership after reopening the map.

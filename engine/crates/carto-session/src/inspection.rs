@@ -219,6 +219,32 @@ impl Session {
         }
         if matches!(
             row.id,
+            "terrain.visibility.scenario.get"
+                | "terrain.visibility.scenario.preview"
+                | "terrain.visibility.scenario.apply"
+        ) {
+            return match crate::observer_cohorts::ScenarioCall::capture(
+                self,
+                &mut arguments,
+                row.id,
+            ) {
+                Ok(call) => PreparedInvocation::Analysis(Box::new(
+                    crate::analysis_invocation::AnalysisInvocation::new(
+                        self,
+                        row,
+                        request,
+                        registry,
+                        move || call.prepare(),
+                        |session, done| done.finish(session),
+                    ),
+                )),
+                Err(err) => PreparedInvocation::Complete(
+                    outcome_of_error(row, &request.arguments, err).into(),
+                ),
+            };
+        }
+        if matches!(
+            row.id,
             "data.geographic.get" | "data.geographic.preview" | "data.geographic.apply"
         ) {
             return match crate::geographic_fork::invocation::Call::capture(

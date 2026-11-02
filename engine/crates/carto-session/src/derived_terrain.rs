@@ -296,6 +296,18 @@ impl Session {
             .project
             .layer(Self::parse_id(id)?)
             .ok_or_else(|| error("layer does not exist"))?;
+        if self
+            .project
+            .visibility
+            .iter()
+            .flat_map(|v| &v.scenarios)
+            .filter_map(|s| s.cohort.as_ref())
+            .any(|c| c.snapshot.layer_id == layer.id)
+        {
+            return Err(error(
+                "Change this saved membership through Observer Scenarios, where its evidence and counts can be reviewed together.",
+            ));
+        }
         if let LayerKind::Vector {
             source: VectorSource::Table { table, .. },
             ..
@@ -915,6 +927,11 @@ pub(crate) fn referenced_generation_tables(project: &Project) -> BTreeSet<String
     let mut tables = BTreeSet::new();
     visit(&project.layers, &mut tables);
     use carto_core::derived::{DerivedLineage, DerivedStorage};
+    if let Some(settings) = &project.visibility {
+        for receipt in settings.scenarios.iter().filter_map(|s| s.cohort.as_ref()) {
+            tables.insert(receipt.table());
+        }
+    }
     for fork in project.geographic_forks.values() {
         tables.insert(fork.base_table());
         for binding in fork.lookout_records.values() {

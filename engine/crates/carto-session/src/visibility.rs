@@ -96,6 +96,10 @@ impl Session {
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct VisibilitySchemas {
+    scenario_applied: crate::observer_cohorts::ScenarioApplied,
+    scenario_request: crate::observer_cohorts::ScenarioRequest,
+    scenario_review: crate::observer_cohorts::ScenarioReview,
+    scenario_inspection: crate::observer_cohorts::ScenarioInspection,
     inspection: VisibilityInspection,
     assumptions: VisibilityAssumptions,
 }

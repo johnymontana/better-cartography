@@ -52,6 +52,7 @@ pub mod derived_terrain;
 pub mod geographic_fork;
 pub mod map_export;
 pub mod measurement;
+pub mod observer_cohorts;
 mod pmtiles;
 pub mod policy;
 pub mod terrain;

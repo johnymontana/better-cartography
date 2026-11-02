@@ -665,3 +665,154 @@ fn lookout_evidence_requires_explicit_source_reconciliation_and_retains_both_ori
     }
     assert_eq!(std::fs::read_to_string(src).unwrap(), bytes);
 }
+
+#[test]
+fn saved_scenario_retains_checked_reasons_and_tracks_evidence_edits() {
+    use crate::observer_cohorts::ScenarioRequest;
+    use carto_core::lookout_evidence::LookoutRecord;
+    use carto_core::visibility::cohorts::*;
+    use carto_data::derived_result::geographic::{
+        GeographicPage, GeographicQuery, GeographicVersion, LookoutUpdate,
+    };
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("qa-sites.geojson");
+    std::fs::write(&file,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"key":"0007","name":"Bald Mountain"},"geometry":{"type":"Point","coordinates":[-114,48]}},{"type":"Feature","properties":{"key":"0008","name":"Bald Mountain"},"geometry":{"type":"Point","coordinates":[-113,47]}}]}"#).unwrap();
+    let mut s = Session::new("Documented seasons");
+    let original = s.import_vector(&file, None).unwrap().id.parse().unwrap();
+    let source = apply(
+        &mut s,
+        GeographicAction::Fork {
+            source: original,
+            source_key: "key".into(),
+            name: "Curated points".into(),
+        },
+    )
+    .fork
+    .layer_id;
+    let control = || TerrainReadControl::new(128 << 20).unwrap();
+    let (_, page) = s
+        .snapshot_geographic_inspection(source)
+        .unwrap()
+        .read(
+            GeographicQuery::Features {
+                version: GeographicVersion::Local,
+                after: None,
+                source_key: Some("0007".into()),
+            },
+            &control(),
+        )
+        .unwrap();
+    let GeographicPage::Ids { ids, .. } = page else {
+        panic!()
+    };
+    let feature = ids[0].clone();
+    let mut record:LookoutRecord=serde_json::from_value(json!({"site_id":"site-7","citations":{"log":{"citation":"QA season roster, page 1","confidence":"documented"}},
+        "structures":{"tower":{"status":"replaced","citation_id":"log"}},"episodes":{"summer":{"structure_id":"tower","status":"staffed","observed_on":{"year":1966,"qualifier":"reported"},"continuous":false,"citation_id":"log"}},"heights":{}})).unwrap();
+    let curate = |record| GeographicAction::CurateLookout {
+        layer: source,
+        update: Box::new(LookoutUpdate {
+            feature_id: feature.clone(),
+            record,
+            correction: None,
+            reconcile_source: None,
+        }),
+    };
+    apply(&mut s, curate(record.clone()));
+    let defaults = s.visibility_settings().settings;
+    s.set_visibility_settings(
+        crate::VisibilityAssumptions {
+            observer_height_m: None,
+            target_height_m: defaults.target_height_m,
+            max_distance_m: defaults.max_distance_m,
+            curvature_coefficient: defaults.curvature_coefficient,
+        },
+        s.revision(),
+    )
+    .unwrap();
+    let day = |month, day| CalendarDay {
+        year: 1966,
+        month,
+        day,
+    };
+    let req = ScenarioRequest {
+        operation_id: Uuid::new_v4(),
+        expected_revision: s.revision(),
+        scenario_id: "historical".into(),
+        definition: CohortDefinition {
+            source_fork: source,
+            purpose: "Documented regional season, incomplete coverage".into(),
+            question: CohortQuestion::OperatingDuring {
+                start: day(1, 1),
+                end: day(12, 31),
+            },
+            unknown: UnknownMembership::KeepUncertain,
+            selected_features: None,
+        },
+    };
+    let refused = s
+        .begin_observer_scenario(req.clone(), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert!(s.commit_observer_scenario(refused, "different").is_err());
+    assert_eq!(s.revision(), req.expected_revision);
+    let work = s
+        .begin_observer_scenario(req.clone(), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let digest = work.review.digest.clone();
+    assert_eq!(
+        (
+            work.review.receipt.included,
+            work.review.receipt.excluded,
+            work.review.receipt.uncertain
+        ),
+        (1, 0, 1)
+    );
+    let layer = s.commit_observer_scenario(work, &digest).unwrap();
+    assert!(s.project.layer(layer).is_some());
+    let read = |s: &Session| {
+        s.capture_observer_scenario("historical".into())
+            .unwrap()
+            .read(None, &control())
+            .unwrap()
+    };
+    let accepted = read(&s);
+    assert!(accepted.current);
+    assert_eq!(accepted.page.rows.len(), 2);
+    let row = accepted
+        .page
+        .rows
+        .iter()
+        .find(|r| r.site_id == "site-7")
+        .unwrap();
+    assert_eq!(row.decision.membership, Membership::Included);
+    assert_eq!(
+        row.decision.episode_ids.iter().next().map(String::as_str),
+        Some("summer")
+    );
+    s.undo().unwrap();
+    assert!(s.capture_observer_scenario("historical".into()).is_err());
+    s.redo().unwrap();
+    assert!(read(&s).current);
+    s.set_layer_visibility(&source.to_string(), false).unwrap();
+    assert!(read(&s).current);
+    record.citations.get_mut("log").unwrap().reviewer_note =
+        Some("QA checked the cited page".into());
+    apply(&mut s, curate(record));
+    let stale = read(&s);
+    assert!(!stale.current);
+    assert_eq!(accepted.receipt.snapshot, stale.receipt.snapshot);
+    s.undo().unwrap();
+    assert!(read(&s).current);
+    let dest = dir.path().join("Regional cohort.bcarto");
+    s.save_package(&dest).unwrap();
+    let reopened = Session::open_package(&dest).unwrap();
+    let restored = read(&reopened);
+    assert_eq!(reopened.project.schema_version, 33);
+    assert_eq!(restored.receipt, accepted.receipt);
+    assert_eq!(restored.page.rows.len(), 2);
+    assert!(restored.current);
+}

@@ -1,5 +1,6 @@
 //! Immutable generations for authoritative geographic edits. The original source table is
 //! only read, including when a saved local layer is opened without its provider.
+pub mod cohort;
 mod inspection;
 mod lookout;
 pub use lookout::*;

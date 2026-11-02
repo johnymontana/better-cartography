@@ -58,7 +58,7 @@ fn identifier(text: &str) -> bool {
 }
 
 impl VisibilitySnapshot {
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         !self.layer_id.0.is_nil()
             && self.sha256.len() == 64
             && self
@@ -237,6 +237,19 @@ impl VisibilitySettings {
                     InvalidIdentity,
                     "scenarios",
                     "give each scenario a unique stable ID",
+                );
+            }
+            if let Some(cohort) = &scenario.cohort
+                && (cohort.validate().is_err()
+                    || scenario
+                        .membership
+                        .as_ref()
+                        .is_some_and(|s| *s != cohort.snapshot))
+            {
+                return fail(
+                    InvalidValue,
+                    "scenarios",
+                    "the cohort recipe, source stamp and membership snapshot must agree",
                 );
             }
             if scenario

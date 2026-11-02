@@ -480,6 +480,41 @@ impl ReplaceFork {
                 "The editable layer changed before this history step.".into(),
             ));
         }
+        // Retain the checked generation for inspection. Only a still-current cohort
+        // can supply numerical analysis, including when Undo restores the earlier evidence.
+        let pins = p
+            .visibility
+            .iter()
+            .flat_map(|v| v.scenarios.iter())
+            .filter_map(|scenario| {
+                let cohort = scenario.cohort.as_ref()?;
+                if cohort.definition.source_fork != id {
+                    return None;
+                }
+                Some((scenario.id.clone(), cohort))
+            })
+            .map(|(scenario, cohort)| {
+                let current = new
+                    .map(|(fork, _)| {
+                        carto_data::derived_result::geographic::cohort::source_stamp(
+                            fork,
+                            &cohort.definition,
+                        )
+                    })
+                    .transpose()
+                    .map_err(|e| CommandError::Other(e.to_string()))?;
+                let membership = (current.as_ref() == Some(&cohort.source_sha256))
+                    .then(|| cohort.snapshot.clone());
+                Ok((scenario, membership))
+            })
+            .collect::<Result<BTreeMap<_, _>, CommandError>>()?;
+        if let Some(v) = &mut p.visibility {
+            for s in &mut v.scenarios {
+                if let Some(snapshot) = pins.get(&s.id) {
+                    s.membership.clone_from(snapshot);
+                }
+            }
+        }
         match new {
             Some((fork, layer)) => {
                 if let Some(existing) = p.layer_mut(id) {
@@ -493,6 +528,11 @@ impl ReplaceFork {
                 p.detach(id);
                 p.geographic_forks.remove(&id);
             }
+        }
+        if old.is_some_and(|(f, _)| !f.lookout_records.is_empty())
+            != new.is_some_and(|(f, _)| !f.lookout_records.is_empty())
+        {
+            p.refresh_schema_version();
         }
         Ok(())
     }

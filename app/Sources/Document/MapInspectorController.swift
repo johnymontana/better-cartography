@@ -174,9 +174,12 @@ private struct InspectorStyleContent: View {
 private struct InspectorDataView: View {
     let document: MapDocument
     let showAttributes: () -> Void
+    @State private var scenarios = false
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                Button("Observer Scenarios…") { scenarios = true }
+                    .sheet(isPresented: $scenarios) { ObserverScenarioSheet(document: document) }
                 if let layer = document.state.layers.first(where: { $0.id == document.state.selectedLayerID }) {
                     Text(layer.name).font(.headline)
                     LabeledContent("Kind", value: layer.kind.capitalized)

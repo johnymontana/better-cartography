@@ -3676,4 +3676,5 @@ mod page_north_arrow;
 mod derived_result;
 mod geographic_fork;
 mod measurement;
+mod observer_cohorts;
 mod page_legend;

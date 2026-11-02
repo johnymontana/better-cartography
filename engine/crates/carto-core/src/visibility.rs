@@ -9,6 +9,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod cohorts;
+#[cfg(test)]
+mod cohorts_tests;
 mod estimate;
 pub use estimate::{VisibilityEstimate, VisibilityGridEstimate};
 mod validation;
@@ -105,6 +108,8 @@ pub struct VisibilitySnapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ScenarioClaim {
+    DocumentedSites,
+    StandingStructures,
     HistoricalOperating,
     CurrentOperating,
 }
@@ -120,6 +125,8 @@ pub struct VisibilityScenario {
     pub claim: ScenarioClaim,
     /// None means membership and completeness are unknown, not an empty cohort.
     pub membership: Option<VisibilitySnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cohort: Option<cohorts::CohortReceipt>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -162,6 +169,7 @@ impl VisibilitySettings {
             id: id.into(),
             claim,
             membership: None,
+            cohort: None,
         })
         .collect();
         Self {

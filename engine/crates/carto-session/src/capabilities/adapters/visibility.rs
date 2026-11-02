@@ -25,7 +25,26 @@ fn set(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     ))
 }
 
+fn scenario(s: &mut Session, a: &mut Arguments, row: &str) -> Result<Reply, SessionError> {
+    let (value, msg) = crate::observer_cohorts::ScenarioCall::capture(s, a, row)?
+        .prepare()?
+        .finish(s)?;
+    Ok(Reply::value(value, msg))
+}
+fn scenario_get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    scenario(s, a, "terrain.visibility.scenario.get")
+}
+fn scenario_preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    scenario(s, a, "terrain.visibility.scenario.preview")
+}
+fn scenario_apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    scenario(s, a, "terrain.visibility.scenario.apply")
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("terrain.visibility.scenario.get", scenario_get),
+    ("terrain.visibility.scenario.preview", scenario_preview),
+    ("terrain.visibility.scenario.apply", scenario_apply),
     ("terrain.visibility.get", get),
     ("terrain.visibility.set", set),
 ];
