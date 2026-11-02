@@ -1,0 +1,1 @@
+Format selected page text in the Typography inspector. It shows mixed values, local overrides, font substitutions and overset area text. Create and manage named character and paragraph styles in Library ▸ Graphic & Text Styles.

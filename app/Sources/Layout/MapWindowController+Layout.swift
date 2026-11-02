@@ -19,6 +19,13 @@ extension MapWindowController {
         model.snapping.toggle()
     }
 
+    @IBAction func showTextStyles(_ sender: Any?) {
+        showLayout()
+        guard isLayoutVisible, let layoutWorkspace else { return }
+        presentLayoutInspector()
+        layoutWorkspace.model.showTypeLibrary = true
+    }
+
     func showLayout() {
         guard let layoutWorkspace, isLayoutAvailable, !isLayoutVisible else { return }
         // The layout hides the layer list and the inspector tabs (or the

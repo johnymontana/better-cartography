@@ -170,9 +170,12 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &["text_style_list_matches_session"],
         bindings: Bindings {
             session: &["Session.text_style_list"],
-            ffi: &["Engine.text_style_list"],
+            ffi: &["Engine.text_style_list", "Engine.typography_library"],
             cli: &["art text-style list"],
-            native: &[],
+            native: &[
+                "MapWindowController.showTextStyles",
+                "LayoutTextStylesLibrary",
+            ],
         },
     },
     Capability {
@@ -217,9 +220,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.text_style_add"],
-            ffi: &["Engine.text_style_add"],
+            ffi: &["Engine.text_style_add", "Engine.typography_edit"],
             cli: &["art text-style add"],
-            native: &[],
+            native: &["LayoutTextStylesLibrary"],
         },
     },
     Capability {
@@ -272,9 +275,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.text_style_set"],
-            ffi: &["Engine.text_style_set"],
+            ffi: &["Engine.text_style_set", "Engine.typography_edit"],
             cli: &["art text-style set"],
-            native: &[],
+            native: &["LayoutTextStylesLibrary"],
         },
     },
     Capability {
@@ -282,8 +285,22 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Remove a text style as one undo step. Texts and style runs set in it keep their values and are unlinked; Undo relinks them. Refused while another style is based on it.",
-        arguments: &[STYLE],
+        summary: "Remove a text style as one undo step. Without a replacement, texts keep their values and are unlinked, and derived styles prevent removal. With a compatible replacement, rebind texts, runs and derived styles together.",
+        arguments: &[
+            STYLE,
+            opt(
+                "only_if_unused",
+                ValueType::Boolean,
+                Unit::None,
+                "Require a replacement for any style with users.",
+            ),
+            opt(
+                "replacement",
+                ValueType::String,
+                Unit::None,
+                "Compatible style to rebind users to before removing this style.",
+            ),
+        ],
         result: ValueType::Boolean,
         availability: Availability::Implemented,
         effect: Effect::StagedDestructiveEdit,
@@ -293,10 +310,14 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#867",
         tests: TESTS,
         bindings: Bindings {
-            session: &["Session.text_style_remove"],
-            ffi: &["Engine.text_style_remove"],
+            session: &[
+                "Session.text_style_remove",
+                "Session.text_style_replace",
+                "Session.text_style_delete",
+            ],
+            ffi: &["Engine.text_style_remove", "Engine.typography_edit"],
             cli: &["art text-style remove"],
-            native: &[],
+            native: &["LayoutTextStylesLibrary"],
         },
     },
     Capability {
@@ -304,7 +325,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Apply a style to a text as one undo step. A paragraph style is the whole text's (no range): it takes every value the style sets and its overrides are cleared. A character style is set on a range (the whole text when omitted), splitting and merging style runs: the runs there drop their own character values and take the style's (the paragraph's where it sets none). Without style_id the text's paragraph style (no range) or the character styles in range are unlinked, keeping their values. Unchanged when nothing changes; refused while the text is locked.",
+        summary: "Apply a style to a text as one undo step. A paragraph style is the whole text's (no range): it takes every value the style sets and its overrides are cleared. A character style is set on a range (the whole text when omitted), splitting and merging style runs: the runs there drop their own character values and take the style's (the paragraph's where it sets none). Without style_id the text's paragraph style (no range) or the character styles in range are unlinked, keeping their values. Set keep_overrides to retain locally set character properties and existing overrides. Unchanged when nothing changes; refused while the text is locked.",
         arguments: &[
             ART,
             opt(
@@ -314,6 +335,12 @@ pub(super) const ROWS: &[Capability] = &[
                 "The style's id or name; omitted to unlink.",
             ),
             RANGE,
+            opt(
+                "keep_overrides",
+                ValueType::Boolean,
+                Unit::None,
+                "Keep locally set character values and existing overrides when applying a style.",
+            ),
         ],
         result: ValueType::Boolean,
         availability: Availability::Implemented,
@@ -324,10 +351,13 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#867",
         tests: TESTS,
         bindings: Bindings {
-            session: &["Session.text_apply_style"],
-            ffi: &["Engine.art_text_apply_style"],
+            session: &[
+                "Session.text_apply_style",
+                "Session.text_apply_style_with_overrides",
+            ],
+            ffi: &["Engine.art_text_apply_style", "Engine.typography_edit"],
             cli: &["art text-style apply"],
-            native: &[],
+            native: &["LayoutTypographyInspector", "LayoutTextStylesLibrary"],
         },
     },
     Capability {
@@ -361,9 +391,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.text_set_range"],
-            ffi: &["Engine.art_text_set_range"],
+            ffi: &["Engine.art_text_set_range", "Engine.typography_edit"],
             cli: &["art text-style range"],
-            native: &[],
+            native: &["LayoutTypographyInspector"],
         },
     },
     Capability {
@@ -392,9 +422,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.text_reset_override"],
-            ffi: &["Engine.art_text_reset_override"],
+            ffi: &["Engine.art_text_reset_override", "Engine.typography_edit"],
             cli: &["art text-style reset"],
-            native: &[],
+            native: &["LayoutTypographyInspector"],
         },
     },
 ];

@@ -71,6 +71,8 @@ pub use image::{
 mod scale_bar;
 pub use scale_bar::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 // Paragraph and character styles (#867).
+mod typography;
+pub use typography::TypographySelection;
 mod text_style;
 pub use text_style::{
     ResolvedStyle, TextRunRecord, TextStyleLink, TextStyleProps, TextStyleRecord, TextStyleSpec,

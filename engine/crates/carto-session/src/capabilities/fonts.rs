@@ -28,9 +28,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.font_report"],
-            ffi: &["Engine.fonts_report"],
+            ffi: &["Engine.fonts_report", "Engine.typography_library"],
             cli: &["fonts report"],
-            native: &[],
+            native: &["LayoutTypographyInspector"],
         },
     },
     Capability {

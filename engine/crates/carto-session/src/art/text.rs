@@ -96,6 +96,9 @@ pub struct TextRecord {
     #[serde(flatten)]
     pub record: ArtRecord,
     pub layout: TextLayout,
+    /// Effective character values for an optional inspector range.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection: Option<super::TypographySelection>,
     /// The paragraph style the text is set in, by id and name (#867).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paragraph_style: Option<super::TextStyleLink>,
@@ -311,6 +314,7 @@ impl Session {
             paragraph_style,
             overrides,
             runs,
+            selection: None,
         })
     }
 
@@ -382,6 +386,7 @@ impl Session {
     /// a locked node, a node that is not text, an invalid box or offset, and
     /// a path that is not a path on the text's page; nothing changes then.
     pub fn set_text_frame(&mut self, art_id: &str, frame: TextFrame) -> Result<bool, SessionError> {
+        self.terrain_writable()?;
         let record = self.text_get(art_id)?;
         let id = record.record.node.id;
         self.check_art_unlocked(id)?;

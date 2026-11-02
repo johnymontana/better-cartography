@@ -21,7 +21,7 @@ struct LayoutTextOverlay: View {
             let y = min(max(0, anchor.y - (box == nil ? font : 0)), max(0, canvas.height - 48))
             let width = max(1, min(box?.width ?? 250, canvas.width - x))
             let height = min(max(48, box?.height ?? (font * 3)), max(48, canvas.height - y))
-            LayoutTextEditor(draft: draft, model: model, scale: geometry.scale, fontSize: font)
+            LayoutTextEditor(draft: draft, model: model, scale: geometry.scale, fontSize: font, typography: model.typographyTarget()?.record)
                 .id(draft.id)
                 .frame(width: width, height: height)
                 .overlay { RoundedRectangle(cornerRadius: 2).stroke(Color.accentColor).allowsHitTesting(false) }
@@ -41,6 +41,7 @@ struct LayoutTextEditor: NSViewRepresentable {
     let model: LayoutWorkspaceModel
     let scale: CGFloat
     let fontSize: CGFloat
+    var typography: TypographyRecord? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(draft, model: model) }
 
@@ -62,8 +63,12 @@ struct LayoutTextEditor: NSViewRepresentable {
         text.configureWrapping(box: draft.box, inset: draft.inset, zoom: scale)
         text.setAccessibilityLabel("Page text")
         text.string = draft.content
-        text.setSelectedRange(NSRange(location: (draft.content as NSString).length, length: 0))
+        text.setSelectedRange(draft.selectedUTF16)
         text.delegate = context.coordinator
+        let coordinator = context.coordinator
+        Task { @MainActor [weak text, weak coordinator] in
+            if let text { coordinator?.sync(text) }
+        }
         text.compositionChanged = { [weak coordinator = context.coordinator] text in coordinator?.sync(text) }
         text.finish = { [weak model] in
             if let model, model.finishTextEditing() { model.focusPageCanvas?() }
@@ -75,8 +80,13 @@ struct LayoutTextEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? LayoutTitleTextView else { return }
         view.configureWrapping(box: draft.box, inset: draft.inset, zoom: scale)
-        if view.font?.pointSize != fontSize {
-            view.font = NSFont(name: draft.family, size: fontSize) ?? .systemFont(ofSize: fontSize)
+        if let typography, !draft.changed, !draft.composing {
+            view.displayTypography(typography, scale: fontSize / max(draft.localSizePt, 0.001))
+        } else {
+            view.typographyKey = nil
+            if draft.artID == nil, view.font?.pointSize != fontSize {
+                view.font = NSFont(name: draft.family, size: fontSize) ?? .systemFont(ofSize: fontSize)
+            }
         }
     }
 
@@ -97,6 +107,7 @@ struct LayoutTextEditor: NSViewRepresentable {
 }
 
 final class LayoutTitleTextView: NSTextView {
+    fileprivate var typographyKey: String?
     var finish: (() -> Void)?
     var compositionChanged: ((NSTextView) -> Void)?
     private let typingUndo = UndoManager()
@@ -158,5 +169,47 @@ final class LayoutTitleTextView: NSTextView {
             let original = compositionOriginal ?? ""
             insertText(original, replacementRange: range)
         } else { finish?() }
+    }
+}
+
+extension LayoutTitleTextView {
+    /// Paint the editing overlay from the stored, resolved run values. Updating
+    /// typography must preserve the NSTextView's selection and IME ownership.
+    func displayTypography(_ record: TypographyRecord, scale: Double) {
+        guard !hasMarkedText(), let storage = textStorage,
+              let content = record.text.node.kind["content"]?.stringValue, content.utf8.elementsEqual(string.utf8),
+              let base = record.text.node.kind["font"]?.objectValue else { return }
+        func font(_ family: String, _ size: Double, _ weight: Double, _ italic: Bool) -> NSFont {
+            let pt = min(512, max(1, size * scale))
+            let traits: NSFontTraitMask = italic ? [.italicFontMask] : []
+            // NSFontManager has 0…15 weight values, regular=5 and bold=9.
+            let nativeWeight = min(15, max(0, Int((5 + (weight - 400) / 75).rounded())))
+            return NSFontManager.shared.font(withFamily: family, traits: traits, weight: nativeWeight, size: pt)
+                ?? NSFont(name: family, size: pt) ?? .systemFont(ofSize: pt)
+        }
+        let family = base["family"]?.stringValue ?? "Helvetica"
+        let size = base["size_pt"]?.doubleValue ?? 12
+        let weight = base["weight"]?.doubleValue ?? 400
+        let italic = base["italic"]?.boolValue ?? false
+        let tracking = record.text.node.kind["tracking_pt"]?.doubleValue ?? 0
+        // Skip unchanged storage to keep keyboard navigation and undo independent.
+        let key = "\(record.text.node.id)#\(record.revision)#\(scale)"
+        guard typographyKey != key else { return }
+        typographyKey = key
+        storage.beginEditing()
+        defer { storage.endEditing() }
+        let all = NSRange(location: 0, length: storage.length)
+        storage.addAttributes([.font: font(family,size,weight,italic), .kern: tracking * scale], range: all)
+        for run in record.text.node.kind["runs"]?.arrayValue ?? [] {
+            guard let r = run.objectValue, let offsets = r["range"]?.arrayValue, offsets.count == 2,
+                  let start = offsets[0].doubleValue, let end = offsets[1].doubleValue,
+                  let lo = content.utf8.index(content.utf8.startIndex, offsetBy: Int(start), limitedBy: content.utf8.endIndex),
+                  let hi = content.utf8.index(content.utf8.startIndex, offsetBy: Int(end), limitedBy: content.utf8.endIndex) else { continue }
+            let p = r["props"]?.objectValue ?? [:]
+            storage.addAttributes([.font: font(p["font"]?.stringValue ?? family, p["size_pt"]?.doubleValue ?? size,
+                                               p["weight"]?.doubleValue ?? weight, p["italic"]?.boolValue ?? italic),
+                                   .kern: (p["tracking_pt"]?.doubleValue ?? tracking) * scale],
+                                  range: NSRange(lo..<hi, in: content))
+        }
     }
 }

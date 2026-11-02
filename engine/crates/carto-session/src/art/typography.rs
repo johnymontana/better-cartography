@@ -1,0 +1,160 @@
+//! The inspector and CLI share grapheme selection and effective named-style values.
+use carto_core::art::text_style::{CharBase, check_range, grapheme_boundaries};
+use carto_core::art::{
+    ArtKind, CharProps, MAX_ART_EXTENT_PT, TextFrame, TextProp, TextRun, TextStyleId,
+};
+use serde::Serialize;
+
+use super::TextRecord;
+use crate::{Session, SessionError, ValidationProblem};
+
+/// Character values common to the inspected UTF-8 range. Every mixed property
+/// is named explicitly. `range` is also the range a subsequent edit will use.
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+pub struct TypographySelection {
+    pub range: [usize; 2],
+    pub caret: bool,
+    pub common: CharProps,
+    pub mixed: Vec<TextProp>,
+    pub char_style: Option<TextStyleId>,
+    pub mixed_style: bool,
+    pub overrides: Vec<TextProp>,
+    /// Area box with the exact height required by the shared line shaper.
+    pub expanded_frame: Option<TextFrame>,
+}
+
+fn invalid_range(message: impl Into<String>) -> SessionError {
+    SessionError::Validation(vec![ValidationProblem {
+        path: "/range".into(),
+        code: "range".into(),
+        message: message.into(),
+    }])
+}
+
+fn selected_range(
+    content: &str,
+    input: Option<[usize; 2]>,
+) -> Result<([usize; 2], bool), SessionError> {
+    let Some([start, end]) = input else {
+        return Ok(([0, content.len()], false));
+    };
+    if start != end {
+        check_range(content, [start, end]).map_err(|e| invalid_range(e.message))?;
+        return Ok(([start, end], false));
+    }
+    let boundaries = grapheme_boundaries(content);
+    let at = boundaries
+        .binary_search(&start)
+        .map_err(|_| invalid_range("Place the caret on a grapheme boundary within this text."))?;
+    let range = if let Some(&next) = boundaries.get(at + 1) {
+        [start, next]
+    } else {
+        [boundaries[at.saturating_sub(1)], end]
+    };
+    Ok((range, true))
+}
+
+fn props(base: &CharBase, run: Option<&TextRun>) -> CharProps {
+    let effective = run.map_or_else(|| base.clone(), |r| base.with(&r.props));
+    CharProps {
+        font: Some(effective.font),
+        size_pt: Some(effective.size_pt),
+        weight: Some(effective.weight),
+        italic: Some(effective.italic),
+        tracking_pt: Some(effective.tracking_pt),
+        fill: effective.fill,
+    }
+}
+
+impl Session {
+    /// Inspect the selected characters, including unstyled gaps. A zero-length
+    /// caret selects the grapheme at its position, or the preceding one at EOF.
+    pub fn text_get_range(
+        &self,
+        art_id: &str,
+        range: Option<[usize; 2]>,
+    ) -> Result<TextRecord, SessionError> {
+        let mut record = self.text_get(art_id)?;
+        let node = &record.record.node;
+        let ArtKind::Text {
+            content,
+            runs,
+            frame,
+            ..
+        } = &node.kind
+        else {
+            unreachable!("text record")
+        };
+        let (range, caret) = selected_range(content, range)?;
+        let base = CharBase::of(node).expect("text record");
+        let mut segments = Vec::new();
+        let mut next = range[0];
+        for run in runs
+            .iter()
+            .filter(|r| r.range[0] < range[1] && range[0] < r.range[1])
+        {
+            if next < run.range[0] {
+                segments.push(None);
+            }
+            segments.push(Some(run));
+            next = run.range[1];
+        }
+        if segments.is_empty() || next < range[1] {
+            segments.push(None);
+        }
+        let mut common = props(&base, segments[0]);
+        let style = segments[0].and_then(|r| r.char_style);
+        let mut mixed = Vec::new();
+        let mut overrides = Vec::new();
+        let mut mixed_style = false;
+        for run in segments {
+            let effective = props(&base, run);
+            for property in TextProp::CHARACTER {
+                let mut current = common.clone();
+                current.take(property, &effective);
+                if current != common && !mixed.contains(&property) {
+                    mixed.push(property);
+                    common.take(property, &CharProps::default());
+                }
+                if run.is_some_and(|r| {
+                    r.overrides.contains(&property)
+                        || (r.char_style.is_none() && r.props.sets(property))
+                }) && !overrides.contains(&property)
+                {
+                    overrides.push(property);
+                }
+            }
+            mixed_style |= style != run.and_then(|r| r.char_style);
+        }
+        let expanded_frame = match (frame, record.layout.required_box_height_pt) {
+            (
+                TextFrame::Area {
+                    w,
+                    h,
+                    inset,
+                    valign,
+                },
+                Some(required),
+            ) if record.layout.overset && required > *h && required <= MAX_ART_EXTENT_PT => {
+                Some(TextFrame::Area {
+                    w: *w,
+                    h: required,
+                    inset: *inset,
+                    valign: *valign,
+                })
+            }
+            _ => None,
+        };
+        record.selection = Some(TypographySelection {
+            range,
+            caret,
+            common,
+            mixed,
+            char_style: if mixed_style { None } else { style },
+            mixed_style,
+            overrides,
+            expanded_frame,
+        });
+        Ok(record)
+    }
+}

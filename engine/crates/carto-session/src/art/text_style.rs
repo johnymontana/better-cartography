@@ -322,6 +322,7 @@ impl Session {
     /// Add a text style as one undo step ("Add text style “…”") and return
     /// its record. The name is trimmed.
     pub fn text_style_add(&mut self, spec: TextStyleSpec) -> Result<TextStyleRecord, SessionError> {
+        self.terrain_writable()?;
         let based_on = match &spec.based_on {
             Some(s) => Some(self.existing_text_style(s, "/based_on")?),
             None => None,
@@ -361,6 +362,7 @@ impl Session {
         style: &str,
         update: TextStyleUpdate,
     ) -> Result<bool, SessionError> {
+        self.terrain_writable()?;
         let id = self.existing_text_style(style, "/style_id")?;
         let based_on = match &update.based_on {
             Some(Some(s)) => Some(Some(self.existing_text_style(s, "/based_on")?)),
@@ -415,6 +417,7 @@ impl Session {
     /// every text and run linked to it keeps its values and is unlinked;
     /// Undo relinks them. Refused while another style is based on it.
     pub fn text_style_remove(&mut self, style: &str) -> Result<(), SessionError> {
+        self.terrain_writable()?;
         let id = self.existing_text_style(style, "/style_id")?;
         let children: Vec<String> = (self.project.text_styles.iter())
             .filter(|s| s.based_on == Some(id))
@@ -438,9 +441,60 @@ impl Session {
         Ok(())
     }
 
+    /// Delete a style only when unused, or explicitly reassign all of its users.
+    pub fn text_style_delete(
+        &mut self,
+        style: &str,
+        replacement: Option<&str>,
+    ) -> Result<(), SessionError> {
+        if let Some(to) = replacement {
+            return self.text_style_replace(style, to);
+        }
+        self.terrain_writable()?;
+        let id = self.existing_text_style(style, "/style_id")?;
+        let usage = self.style_record(self.text_style(id));
+        if usage.text_count > 0
+            || usage.run_count > 0
+            || self
+                .project
+                .text_styles
+                .iter()
+                .any(|other| other.based_on == Some(id))
+        {
+            return Err(problem(
+                "/replacement",
+                "in_use",
+                "Choose a replacement for this style's users, or cancel.",
+            ));
+        }
+        self.text_style_remove(style)
+    }
+
+    /// Replace direct users and derived styles before deleting the original, in one undo step.
+    pub fn text_style_replace(
+        &mut self,
+        style: &str,
+        replacement: &str,
+    ) -> Result<(), SessionError> {
+        self.terrain_writable()?;
+        let id = self.existing_text_style(style, "/style_id")?;
+        let to = self.existing_text_style(replacement, "/replacement")?;
+        let (_, nodes) = RemoveTextStyle::replacement_state(self.project(), id, to)
+            .map_err(|e| problem("/replacement", "style", e.to_string()))?;
+        for (art, next) in nodes {
+            text::check_shaped_reach(
+                &self.at_page(art, &next),
+                self.page_items_of(art),
+                "/replacement",
+            )?;
+        }
+        self.execute_art_command(Box::new(RemoveTextStyle::replacing(id, to)))
+    }
+
     /// The text node `art_id`, unlocked: its id and node. Another kind is
     /// refused at `/art_id`.
     fn styled_text(&self, art_id: &str) -> Result<(ArtId, ArtNode), SessionError> {
+        self.terrain_writable()?;
         let record = self.text_get(art_id)?;
         let id = record.record.node.id;
         self.check_art_unlocked(id)?;
@@ -526,6 +580,20 @@ impl Session {
         style: Option<&str>,
         range: Option<[usize; 2]>,
     ) -> Result<bool, SessionError> {
+        self.text_apply_style_with_overrides(art_id, style, range, false)
+    }
+
+    /// Apply a named style, optionally retaining the selection's local formatting.
+    /// An unlinked run's explicit values become overrides on its first style.
+    /// A linked run retains only its overrides, never values inherited from the old style.
+    pub fn text_apply_style_with_overrides(
+        &mut self,
+        art_id: &str,
+        style: Option<&str>,
+        range: Option<[usize; 2]>,
+        keep_overrides: bool,
+    ) -> Result<bool, SessionError> {
+        self.terrain_writable()?;
         let (id, node) = self.styled_text(art_id)?;
         let style = match style {
             Some(s) => Some(self.existing_text_style(s, "/style_id")?),
@@ -559,7 +627,9 @@ impl Session {
             }
             (Some(TextStyleKind::Paragraph), None) => {
                 *paragraph_style = style;
-                overrides.clear();
+                if !keep_overrides {
+                    overrides.clear();
+                }
             }
             (None, None) => {
                 *paragraph_style = None;
@@ -568,11 +638,17 @@ impl Session {
             (Some(TextStyleKind::Character) | None, range) => {
                 let range = range.unwrap_or(whole);
                 let edited = edit_range(content, runs, range, |r| {
-                    r.char_style = style;
-                    r.overrides.clear();
-                    if style.is_some() {
+                    if style.is_some() && keep_overrides {
+                        if r.char_style.is_none() {
+                            r.overrides = r.props.set_props();
+                        }
+                    } else if style.is_some() {
                         r.props = CharProps::default();
+                        r.overrides.clear();
+                    } else {
+                        r.overrides.clear();
                     }
+                    r.char_style = style;
                 })
                 .map_err(at_range)?;
                 *runs = normalize_runs(content, edited, &base).map_err(at_range)?;
