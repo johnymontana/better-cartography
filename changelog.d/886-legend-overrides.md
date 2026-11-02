@@ -1,0 +1,1 @@
+- Layout can add a legend linked to a map frame. Its inspector lets you rename, reorder and hide entries, and reconcile retained edits when a rule is removed. These edits support Undo and appear in page exports.

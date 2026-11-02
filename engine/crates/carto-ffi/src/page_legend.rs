@@ -4,7 +4,7 @@
 //! removal that says what to do with legends linked to a removed frame is
 //! `Engine.art_remove_with`, as for scale bars.
 
-use carto_session::{LegendPatch, LegendSpec, SessionError};
+use carto_session::{LegendOverrideAction, LegendPatch, LegendSpec, SessionError};
 
 use crate::{Engine, EngineError};
 
@@ -30,6 +30,17 @@ impl Engine {
         serde_json::to_string(&record).map_err(failed)
     }
 
+    pub fn page_legend_add_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        page_id: String,
+        spec_json: String,
+    ) -> Result<String, EngineError> {
+        let spec: LegendSpec = serde_json::from_str(&spec_json).map_err(failed)?;
+        let record = self.with_native_edit(&admission, |s| s.add_legend(&page_id, spec))?;
+        serde_json::to_string(&record).map_err(failed)
+    }
+
     /// One legend's `LegendRecord` as JSON: its record and its entries as
     /// laid out from its frame now (each entry's id, label, sample kind and
     /// box; the ids that do not fit; diagnostics), or a `warning` saying
@@ -37,6 +48,27 @@ impl Engine {
     pub fn page_legend_get(&self, art_id: String) -> Result<String, EngineError> {
         let legend = self.with(|s| s.legend_get(&art_id))?;
         serde_json::to_string(&legend).map_err(failed)
+    }
+
+    /// All configured samples and their retained orphaned edits, before the
+    /// visibility policy and column limit are applied, with the revision to edit.
+    pub fn page_legend_overrides(&self, art_id: String) -> Result<String, EngineError> {
+        let record = self.with(|s| s.legend_overrides(&art_id))?;
+        serde_json::to_string(&record).map_err(failed)
+    }
+
+    /// A typed set, reorder, or reconcile action applied to the inspected revision.
+    pub fn page_legend_edit_override(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        art_id: String,
+        expected_revision: u64,
+        action_json: String,
+    ) -> Result<bool, EngineError> {
+        let action: LegendOverrideAction = serde_json::from_str(&action_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            s.edit_legend_override(&art_id, expected_revision, action)
+        })
     }
 
     /// Change a legend from a `LegendPatch` JSON object (`frame`,
@@ -48,6 +80,20 @@ impl Engine {
     pub fn page_legend_set(&self, art_id: String, patch_json: String) -> Result<bool, EngineError> {
         let patch: LegendPatch = serde_json::from_str(&patch_json).map_err(failed)?;
         self.with(|s| s.set_legend(&art_id, patch))
+    }
+
+    pub fn page_legend_set_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        art_id: String,
+        expected_revision: u64,
+        patch_json: String,
+    ) -> Result<bool, EngineError> {
+        let patch: LegendPatch = serde_json::from_str(&patch_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.set_legend(&art_id, patch)
+        })
     }
 }
 
@@ -141,6 +187,32 @@ mod tests {
             2
         );
         engine.undo().unwrap();
+        let revision = engine.revision();
+        let owner = engine.document_lifecycle_control();
+        let admission = owner.begin_native_edit().unwrap();
+        assert!(
+            engine
+                .page_legend_set_native(
+                    admission.clone(),
+                    legend.clone(),
+                    revision - 1,
+                    r#"{"columns":3}"#.into()
+                )
+                .is_err()
+        );
+        owner.invalidate();
+        assert!(
+            engine
+                .page_legend_set_native(
+                    admission.clone(),
+                    legend.clone(),
+                    revision,
+                    r#"{"columns":3}"#.into()
+                )
+                .is_err()
+        );
+        admission.finish();
+        assert_eq!(engine.revision(), revision);
         assert_eq!(engine.art_get(legend).unwrap(), before);
     }
 }

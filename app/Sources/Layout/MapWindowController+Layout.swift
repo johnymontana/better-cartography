@@ -102,6 +102,13 @@ extension MapWindowController {
     /// Enabled while the Layout workspace shows a page.
     var canAddMapFrame: Bool { isLayoutVisible && layoutWorkspace?.model.selectedPage != nil }
 
+    var canAddLegend: Bool { canAddMapFrame && layoutWorkspace?.model.pageItems.contains { $0.kind == .frame } == true }
+
+    @IBAction func addLegend(_ sender: Any?) {
+        guard canAddLegend else { NSSound.beep(); return }
+        layoutWorkspace?.model.addLegend()
+    }
+
     @IBAction func addMapFrame(_ sender: Any?) {
         guard canAddMapFrame else { NSSound.beep(); return }
         layoutWorkspace?.model.addMapFrame()

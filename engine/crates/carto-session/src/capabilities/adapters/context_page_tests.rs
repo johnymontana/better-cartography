@@ -21,6 +21,8 @@ use crate::{ContextPageQuery, ContextSection, HostContext, Session, TextRangeRef
 /// The ids of the fixture's page, layer and selected artwork, taken from
 /// the context snapshot (`page`, `selection.art`), as the agent reads them.
 struct Ids {
+    revision: u64,
+    legend_entries: Vec<carto_core::art::LegendEntryId>,
     page: String,
     layer: String,
     /// A rectangle with a fill and a stroke.
@@ -276,6 +278,15 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         .map(|node| node["id"].as_u64().unwrap())
         .collect();
     let ids = Ids {
+        revision: s.revision(),
+        legend_entries: s
+            .legend_overrides(&by_name("Key"))
+            .unwrap()
+            .list
+            .entries
+            .into_iter()
+            .map(|r| r.entry_id)
+            .collect(),
         page: snap.page.as_ref().expect("the page card").id.clone(),
         layer: snap.selection.layers[0].id.clone(),
         card,
@@ -343,6 +354,11 @@ const TABLE: &[(&str, Template)] = &[
         |i| json!({"page_id": i.page, "frame": i.frame, "at_pt": [360.0, 700.0]}),
     ),
     ("page.legend.get", |i| json!({"art_id": i.legend})),
+    ("page.legend_override.list", |i| json!({"art_id": i.legend})),
+    (
+        "page.legend_override.apply",
+        |i| json!({"art_id": i.legend, "expected_revision":i.revision,"action":{"op":"reorder","entry_ids":i.legend_entries}}),
+    ),
     (
         "page.legend.set",
         |i| json!({"art_id": i.legend, "columns": 2}),
