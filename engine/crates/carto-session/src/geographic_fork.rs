@@ -494,6 +494,11 @@ impl ReplaceFork {
                 p.geographic_forks.remove(&id);
             }
         }
+        if old.is_some_and(|(f, _)| !f.lookout_records.is_empty())
+            != new.is_some_and(|(f, _)| !f.lookout_records.is_empty())
+        {
+            p.refresh_schema_version();
+        }
         Ok(())
     }
 }
