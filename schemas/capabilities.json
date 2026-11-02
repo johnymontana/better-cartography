@@ -8260,6 +8260,53 @@
       }
     },
     {
+      "id": "catalog.lookout.describe",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Inspect the verified 2021 Montana GNIS source extract and diagnostics offline. A layer id inspects its retained statewide source rows and attribution.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Inspect the exact raw extract attached to this acquired layer."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/LookoutInventory"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#991",
+      "tests": [
+        "frozen_gnis_rows_preserve_distinct_site_ids_and_unknowns",
+        "lookout_candidates_retain_diagnostics_across_reorder"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_lookout_inventory"
+        ],
+        "ffi": [
+          "Engine.catalog_lookout_inventory",
+          "Engine.catalog_layer_lookout_inventory"
+        ],
+        "cli": [
+          "catalog lookouts"
+        ],
+        "native": [
+          "CatalogLookoutInventorySection"
+        ]
+      }
+    },
+    {
       "id": "catalog.offline.describe",
       "version": 1,
       "domain": "catalog",

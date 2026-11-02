@@ -143,6 +143,41 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.lookout.describe",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Inspect the verified 2021 Montana GNIS source extract and diagnostics offline. A layer id inspects its retained statewide source rows and attribution.",
+        arguments: &[opt(
+            "layer_id",
+            ValueType::String,
+            Unit::None,
+            "Inspect the exact raw extract attached to this acquired layer.",
+        )],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/LookoutInventory",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#991",
+        tests: &[
+            "frozen_gnis_rows_preserve_distinct_site_ids_and_unknowns",
+            "lookout_candidates_retain_diagnostics_across_reorder",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_lookout_inventory"],
+            ffi: &[
+                "Engine.catalog_lookout_inventory",
+                "Engine.catalog_layer_lookout_inventory",
+            ],
+            cli: &["catalog lookouts"],
+            native: &["CatalogLookoutInventorySection"],
+        },
+    },
+    Capability {
         id: "catalog.dataset.describe",
         version: 1,
         domain: Domain::Catalog,

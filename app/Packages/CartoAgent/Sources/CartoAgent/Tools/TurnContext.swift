@@ -28,6 +28,7 @@ public final class TurnContext: Sendable {
         var lastKnownRevision: UInt64
         var proposalRequired = false
         var labelOverlapRequired = false
+        var catalogLookouts = false
         var catalogPlanRequired = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
@@ -48,9 +49,18 @@ public final class TurnContext: Sendable {
     /// proposal, and it never adds data. Only the trusted host goal sets this
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
+    var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
+
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
-        state.withLock { if !$0.proposalRequired { $0.catalogPlanRequired = true } }
+        let words = request.text.lowercased().split { !$0.isLetter }
+        let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
+        state.withLock {
+            if !$0.proposalRequired {
+                $0.catalogPlanRequired = true
+                $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
+            }
+        }
     }
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.

@@ -371,6 +371,19 @@ struct CatalogQueryInterpretationTests {
         #expect(model.collection == .overture(product: "buildings"))
     }
 
+    @Test func aLiteralLookoutTitleKeepsItsSourcesVisible() async throws {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client, interpreter: StubCatalogInterpreter(.json(Self.phrases[0].modelJSON)))
+        defer { document.close() }
+        model.loadIndex()
+        await model.settle()
+        model.submitQuery("Montana fire lookouts")
+        await model.settleInterpretation()
+        #expect(model.interpretation?.source == .keywords)
+        #expect(model.collection == .suggested)
+        #expect(Set(model.visibleHits.map(\.datasetId)).isSuperset(of: ["gnis.montana-lookout-sites", "ffla.montana-lookouts"]))
+    }
+
     /// The first search superseded by a submitted query in the same turn
     /// (⌘K "Find …" on a catalog never opened) still leaves the index filled.
     @Test func supersededFirstSearchStillFillsTheIndex() async throws {

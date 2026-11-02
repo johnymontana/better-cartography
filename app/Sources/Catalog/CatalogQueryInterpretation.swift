@@ -392,7 +392,13 @@ extension CatalogSearchModel {
         guard !trimmed.isEmpty else { search(); return }
         let keywords = CatalogKeywordInterpreter.interpret(text)
         if keywords.isEmpty { search(); interpretationRun.applied = chipFingerprint } else { applyInterpretation(keywords) }
-        guard let interpreter else { return }
+        // A literal title search already identifies cached datasets. An
+        // inferred collection or area could hide those exact results.
+        let titleWords = CatalogKeywordInterpreter.tokens(trimmed)
+        func matchesTitle(in hits: [CatalogSearchHit]) -> Bool {
+            titleWords.count >= 2 && hits.contains { CatalogKeywordInterpreter.tokens($0.title).starts(with: titleWords) }
+        }
+        guard let interpreter, !matchesTitle(in: index) else { return }
         let sequence = interpretationRun.sequence
         let titles = Array(index.map(\.title).prefix(40))
         let timeout = interpretationRun.timeout
@@ -404,7 +410,8 @@ extension CatalogSearchModel {
             self.interpretationState.isInterpreting = false
             // A chip the user changed meanwhile (through any control) wins,
             // and so does a field edited since, even without Return.
-            guard let reply, let interpretation = CatalogQueryInterpretation.validated(reply: reply, query: text),
+            guard !matchesTitle(in: self.index),
+                  let reply, let interpretation = CatalogQueryInterpretation.validated(reply: reply, query: text),
                   !self.interpretationState.userEdited, self.query == text,
                   self.chipFingerprint == self.interpretationRun.applied else { return }
             self.applyInterpretation(interpretation)

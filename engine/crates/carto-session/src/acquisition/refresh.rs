@@ -479,7 +479,7 @@ impl Session {
                 ));
             }
         };
-        let snapshot: SourceSnapshot = serde_json::from_value(snapshot.clone()).map_err(|e| {
+        let snapshot = SourceSnapshot::from_stored(snapshot).map_err(|e| {
             problem(
                 "/layer_id",
                 "range",

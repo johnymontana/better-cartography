@@ -2045,6 +2045,7 @@ impl Session {
     /// undo history is cleared.
     pub fn load_project_json(&mut self, json: &str) -> Result<(), SessionError> {
         let mut project = Project::from_json(json)?;
+        layer_source::validate_frozen_sources(&project.layers)?;
         let migrated = package_io::source_schema_version(json)?;
         let epoch = self.agent_epoch.clone();
         if epoch.is_invalidated() {

@@ -233,7 +233,7 @@ impl Session {
         let source_pinning = match &layer.source {
             None | Some(LayerSource::TerrainSurfaceV1 { .. }) => SourcePinning::NotApplicable,
             Some(LayerSource::Catalog { snapshot }) => {
-                match SourceSnapshot::deserialize(snapshot) {
+                match SourceSnapshot::from_stored(snapshot) {
                     Ok(snapshot) => {
                         covered_area = snapshot.delivered_area;
                         requested_area = Some(snapshot.requested_area.clone());

@@ -74,6 +74,36 @@ pub(crate) fn invalid(path: &str, code: &str, message: impl Into<String>) -> Ses
 }
 
 impl Session {
+    /// Inspect the frozen statewide source, or reparse the exact extract retained by an acquired layer.
+    pub fn catalog_lookout_inventory(
+        &self,
+        layer_id: Option<&str>,
+    ) -> Result<carto_catalog::lookout::LookoutInventory, SessionError> {
+        if let Some(layer_id) = layer_id {
+            let report = self
+                .layer_source(layer_id)?
+                .ok_or_else(|| SessionError::Other("This layer has no catalog source".into()))?;
+            let snapshot = report.snapshot;
+            if snapshot.dataset_id != carto_catalog::lookout::DATASET
+                || snapshot.provider_id != "gnis"
+            {
+                return Err(SessionError::Other(
+                    "This layer is not a GNIS Montana lookout candidate acquisition".into(),
+                ));
+            }
+            return snapshot
+                .lookout
+                .ok_or_else(|| {
+                    SessionError::Other("The retained GNIS source extract is missing".into())
+                })?
+                .inventory()
+                .map_err(SessionError::Other);
+        }
+        carto_catalog::lookout::bundled_extract()
+            .verified_inventory()
+            .map_err(SessionError::Other)
+    }
+
     /// Search the bundled catalog: hits that explain why they matched, with
     /// estimates for `request.area` when one is given. A map extent that is
     /// not one lon/lat rectangle gives every estimate unknown with the

@@ -78,20 +78,34 @@ impl AcquisitionRunner for PinnedFilesRunner {
             .into());
         }
         let (location, digest) = &pinned[0];
+        let transport = location.as_str();
+        // Preserve the real release identity in the GNIS fault-server fixture.
+        // All HTTP operations, including a HEAD fallback or a range restart,
+        // are served by the test transport. Production has no override.
+        #[cfg(test)]
+        let fixture = descriptor
+            .network
+            .destination_host
+            .parse::<std::net::SocketAddr>()
+            .ok()
+            .filter(|host| host.ip().is_loopback() && transport == carto_catalog::lookout::URL)
+            .map(|host| format!("http://{host}/montana.txt"));
+        #[cfg(test)]
+        let transport = fixture.as_deref().unwrap_or(transport);
         let client = Client {
             credential: &plan.credential,
         };
 
         cx.enter(Stage::ResolveRelease)?;
-        let mut probe = client.probe(cx, location)?;
+        let mut probe = client.probe(cx, transport)?;
 
         cx.enter(Stage::Download)?;
         let file = cx.staging().join(file_name(location));
-        let mut downloaded = match client.download(cx, location, &probe, &file) {
+        let mut downloaded = match client.download(cx, transport, &probe, &file) {
             Err(Fetch::Changed) => {
                 // The file changed under us: start it again, once.
-                probe = client.probe(cx, location)?;
-                match client.download(cx, location, &probe, &file) {
+                probe = client.probe(cx, transport)?;
+                match client.download(cx, transport, &probe, &file) {
                     Err(Fetch::Changed) => {
                         return Err(AcquisitionFailure::Changed {
                             location: without_query(location),
@@ -120,6 +134,14 @@ impl AcquisitionRunner for PinnedFilesRunner {
             }
             .into());
         }
+        if descriptor.id == carto_catalog::lookout::DATASET {
+            #[cfg(test)]
+            if fixture.is_some() {
+                downloaded.asset.location = location.clone();
+            }
+            downloaded.asset.sha256 = Some(sha256);
+            return super::lookout::prepare(&file, downloaded.asset, cx);
+        }
         let info = carto_data::vector_info(&file).map_err(|e| AcquisitionFailure::Verify {
             reason: format!("the download is not readable vector data: {e}"),
         })?;
@@ -139,6 +161,7 @@ impl AcquisitionRunner for PinnedFilesRunner {
         cx.bytes(count, Some(count))?;
         downloaded.asset.sha256 = Some(sha256);
         Ok(Delivered {
+            lookout: None,
             file,
             assets: vec![downloaded.asset],
             delivered_detail: None,

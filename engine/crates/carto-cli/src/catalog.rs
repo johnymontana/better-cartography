@@ -32,6 +32,13 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CatalogAction {
+    /// Report statewide candidates, source fields, diagnostics and all retained unknowns. Reads no network.
+    Lookouts {
+        #[arg(long, requires = "layer")]
+        package: Option<PathBuf>,
+        #[arg(long, requires = "package")]
+        layer: Option<String>,
+    },
     /// Search the bundled descriptors, offline. One hit per line:
     /// `<dataset_id>  <title>  <provider>  <geometry>  licence <status[: name]>
     /// features <n|unknown[: reason]>  matched <field:term,...>`, then
@@ -1296,6 +1303,15 @@ pub(crate) fn lines(
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
     match action {
+        CatalogAction::Lookouts { package, layer } => {
+            let session = match package {
+                Some(path) => open(&path)?,
+                None => Session::new("GNIS source inspection"),
+            };
+            Ok(vec![serde_json::to_string_pretty(
+                &session.catalog_lookout_inventory(layer.as_deref())?,
+            )?])
+        }
         CatalogAction::Search {
             words,
             offline,

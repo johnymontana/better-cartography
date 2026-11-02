@@ -210,7 +210,7 @@ impl Session {
         let Some(LayerSource::Catalog { snapshot: value }) = &layer.source else {
             return Err(unsupported(self, layer));
         };
-        let snapshot = SourceSnapshot::deserialize(value).map_err(|e| {
+        let snapshot = SourceSnapshot::from_stored(value).map_err(|e| {
             problem(
                 "/layer_id",
                 "unsupported",
