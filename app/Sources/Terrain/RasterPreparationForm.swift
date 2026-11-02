@@ -4,7 +4,7 @@ import CartoEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct Choice: Decodable, Identifiable, Sendable {
+struct RasterInputChoice: Decodable, Identifiable, Sendable {
     let input: PreparationInput, name: String
     var id: PreparationInput { input }
 }
@@ -82,7 +82,7 @@ final class RasterPreparationModel {
     func editDraft(_ next: PreparationDraft) { if next != draft { invalidate(); draft = next } }
     func editName(_ next: String) { if next != name { invalidate(); name = next } }
     var name = "Prepared raster"
-    fileprivate private(set) var choices: [Choice] = []
+    fileprivate private(set) var choices: [RasterInputChoice] = []
     fileprivate private(set) var saved: [SavedGrid] = []
     fileprivate private(set) var header: SourceReport?
     fileprivate private(set) var preview: GridPreview?
@@ -107,7 +107,7 @@ final class RasterPreparationModel {
     func reload() {
         invalidate()
         do {
-            choices = try decode([Choice].self, document.engine.rasterPreparationInputs())
+            choices = try decode([RasterInputChoice].self, document.engine.rasterPreparationInputs())
             saved = try decode([SavedGrid].self, document.engine.preparedRasterResults())
             chooseResult(saved.contains { $0.id == savedId } ? savedId : "")
         } catch { message = tableErrorMessage(error) }

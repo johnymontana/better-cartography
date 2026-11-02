@@ -110,7 +110,12 @@ pub(crate) fn available_bytes(dir: &Path) -> Result<u64> {
     )
 }
 
-fn band_info(ds: &Dataset, n: u32) -> Result<PreparedBandInfo> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ValidityReader {
+    Warp,
+    Sample,
+}
+fn band_info(ds: &Dataset, n: u32, reader: ValidityReader) -> Result<PreparedBandInfo> {
     let b = ds.rasterband(n as usize)?;
     let flags = b.mask_flags()?;
     if !flags.is_all_valid() && !flags.is_per_dataset() && !flags.is_nodata() {
@@ -162,7 +167,11 @@ fn band_info(ds: &Dataset, n: u32) -> Result<PreparedBandInfo> {
             )));
         }
     };
-    if flags.is_per_dataset() && !flags.is_alpha() && nodata.is_some() {
+    if reader == ValidityReader::Warp
+        && flags.is_per_dataset()
+        && !flags.is_alpha()
+        && nodata.is_some()
+    {
         return Err(fail(format!(
             "Band {n} declares both a dataset mask and nodata; normalize this source before warping so neither validity rule is lost"
         )));
@@ -222,6 +231,7 @@ pub(crate) fn source_header(
     ds: &Dataset,
     selected: &[u32],
     alpha: RasterAlphaPolicy,
+    reader: ValidityReader,
 ) -> Result<SourceHeader> {
     if !ds.gcps().is_empty()
         || ["RPC", "GEOLOCATION"].iter().any(|domain| {
@@ -254,7 +264,7 @@ pub(crate) fn source_header(
     }
     let bands = selected
         .iter()
-        .map(|&n| band_info(ds, n))
+        .map(|&n| band_info(ds, n, reader))
         .collect::<Result<Vec<_>>>()?;
     let mut alpha_band = None;
     for n in 1..=ds.raster_count() {
@@ -305,7 +315,7 @@ impl RasterPreparationPlan {
         let source_stamp = crate::terrain::FileStamp::read(input).map_err(fail)?;
         raster::configure_gdal();
         let ds = raster::open_geotiff_only(input)?;
-        let source = source_header(&ds, &spec.bands, spec.alpha)?;
+        let source = source_header(&ds, &spec.bands, spec.alpha, ValidityReader::Warp)?;
         let target_ref = crate::vector::quiet_spatial_ref(&spec.grid.crs.to_auth_string())
             .ok_or_else(|| fail("Target CRS is invalid"))?;
         if target_ref.is_compound() || !(target_ref.is_projected() || target_ref.is_geographic()) {
@@ -415,7 +425,12 @@ impl RasterPreparationPlan {
             .ok_or_else(|| fail("Native raster working-set estimate overflowed"))?;
         let _reservation = control.reserve_bytes(memory).map_err(fail)?;
         let src = raster::open_geotiff_only(&snapshot)?;
-        let header = source_header(&src, &self.spec.bands, self.spec.alpha)?;
+        let header = source_header(
+            &src,
+            &self.spec.bands,
+            self.spec.alpha,
+            ValidityReader::Warp,
+        )?;
         if header.crs != self.info.source_crs
             || header.affine != self.info.source_affine
             || header.size != self.info.source_size
@@ -483,7 +498,7 @@ pub fn inspect_source(path: &Path, control: &TerrainReadControl) -> Result<Raste
     let mut bands = Vec::new();
     for n in 1..=ds.raster_count() as u32 {
         control.check_cancelled().map_err(fail)?;
-        bands.push(match band_info(&ds, n) {
+        bands.push(match band_info(&ds, n, ValidityReader::Warp) {
             Ok(band) => InspectedBand::Available { band },
             Err(e) => InspectedBand::Unsupported {
                 source_band: n,

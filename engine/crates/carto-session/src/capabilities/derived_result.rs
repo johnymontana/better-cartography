@@ -220,7 +220,7 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
-        id: "data.samples.inspect",
+        id: "data.samples.query",
         version: 1,
         domain: Domain::Data,
         kind: Kind::Inspect,
@@ -239,7 +239,7 @@ pub(super) const ROWS: &[Capability] = &[
         availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument],
-        cancellable: true,
+        cancellable: false,
         undoable: false,
         owner: "#451",
         tests: &["point_sampling_read_only_and_controlled_result_round_trip"],

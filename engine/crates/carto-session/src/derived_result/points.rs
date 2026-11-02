@@ -268,6 +268,50 @@ mod tests {
         }
     }
     #[test]
+    fn point_sampling_stop_discard_revocation_and_external_replacement_preserve_inputs() {
+        for refusal in ["Stop", "Discard", "read only", "replaced"] {
+            let (dir, mut session, request) = fixture();
+            let before = serde_json::to_value(&session.project).unwrap();
+            let revision = session.revision();
+            let BeginExtract::New(work) = session.begin_sample_points(request).unwrap() else {
+                panic!("expected new operation")
+            };
+            let job = work.job_id().unwrap().to_string();
+            if refusal == "Stop" {
+                session.cancel_job(&job).unwrap();
+                assert!(work.prepare().is_err());
+            } else {
+                let preview = work.prepare().unwrap();
+                if refusal == "Discard" {
+                    preview.discard().unwrap();
+                } else {
+                    if refusal == "read only" {
+                        session.set_terrain_edit_permission(false);
+                    } else {
+                        let original = dir.path().join("elevations.tif");
+                        let replacement = dir.path().join("replacement.tif");
+                        fs::copy(&original, &replacement).unwrap();
+                        fs::rename(replacement, original).unwrap();
+                    }
+                    let digest = preview.preview().preview_digest.clone();
+                    assert!(session.commit_extract_result(preview, &digest).is_err());
+                }
+            }
+            assert_eq!(
+                serde_json::to_value(&session.project).unwrap(),
+                before,
+                "{refusal}"
+            );
+            assert_eq!(session.revision(), revision, "{refusal}");
+            assert!(session.inspect_results().is_empty(), "{refusal}");
+            assert!(!matches!(
+                session.job_record(&job).unwrap().state,
+                crate::JobState::Completed
+            ));
+        }
+    }
+
+    #[test]
     fn point_sampling_read_only_and_controlled_result_round_trip() {
         let (dir, mut s, r) = fixture();
         let read = PointReadRequest {
@@ -281,7 +325,7 @@ mod tests {
             ],
         };
         let rev = s.revision();
-        let report = controlled(&mut s, "data.samples.inspect", json!({"request":read}));
+        let report = controlled(&mut s, "data.samples.query", json!({"request":read}));
         assert_eq!(
             report["values"],
             json!([{"status":"valid","value":141.},{"status":"missing","reason":"nodata"},{"status":"missing","reason":"outside_coverage"}])
@@ -359,11 +403,7 @@ mod tests {
             Some(LayerId(id))
         );
         fs::remove_file(dir.path().join("elevations.tif")).unwrap();
-        let missing = controlled(
-            &mut reopened,
-            "data.samples.inspect",
-            json!({"request":read}),
-        );
+        let missing = controlled(&mut reopened, "data.samples.query", json!({"request":read}));
         assert_eq!(missing["counts"]["missing"]["missing_tile"], 3);
         assert!(matches!(
             reopened

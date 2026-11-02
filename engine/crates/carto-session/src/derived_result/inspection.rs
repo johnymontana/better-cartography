@@ -106,7 +106,7 @@ impl Session {
                 let points =
                     self.snapshot_extract_inspection(captured.layer_id, record.key_column.clone());
                 (
-                    points.and_then(|p| raster.map(|r| StatusInput::Points(p, r))),
+                    points.and_then(|p| raster.map(|r| StatusInput::Points(Box::new(p), r))),
                     super::signature(&(
                         &captured.content_sha256,
                         super::signature(&(&dem.content_sha256, &record.terrain))?,
@@ -212,7 +212,7 @@ impl ExtractInspection {
 }
 enum StatusInput {
     Points(
-        ExtractInspection,
+        Box<ExtractInspection>,
         crate::raster_analysis::RasterSourceSnapshot,
     ),
     Extract(ExtractInspection),

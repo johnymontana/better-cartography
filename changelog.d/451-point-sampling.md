@@ -1,0 +1,1 @@
+Inspect a numeric raster band at a coordinate or add sampled attributes to point features from Geoprocessing. The result records the original point geometry, source band, horizontal transform, sampling method, units, and any missing values.

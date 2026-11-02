@@ -82,7 +82,12 @@ impl PointRaster {
         )?;
         source.check().map_err(error)?;
         let ds = raster::open_geotiff_only(&snapshot)?;
-        let h = raster_prepare::source_header(&ds, &[sampling.band], sampling.alpha)?;
+        let h = raster_prepare::source_header(
+            &ds,
+            &[sampling.band],
+            sampling.alpha,
+            raster_prepare::ValidityReader::Sample,
+        )?;
         let block_bytes = terrain::tiff_scratch_bound(&snapshot, control).map_err(error)?;
         let allocation = block_bytes
             .checked_add((TILE * TILE * 32) as u64)
@@ -439,6 +444,53 @@ mod tests {
         assert!(covered.sample(Some([0.5, 2.5])).is_err());
     }
 
+    #[test]
+    fn point_sampling_respects_both_the_explicit_gdal_mask_and_the_nodata_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("supported.tif");
+        let mut ds = DriverManager::get_driver_by_name("GTiff")
+            .unwrap()
+            .create_with_band_type::<f64, _>(&path, 3, 1, 1)
+            .unwrap();
+        ds.set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(3857).unwrap())
+            .unwrap();
+        ds.set_geo_transform(&[0., 1., 0., 1., 0., -1.]).unwrap();
+        let mut b = ds.rasterband(1).unwrap();
+        b.set_no_data_value(Some(f64::NAN)).unwrap();
+        b.write(
+            (0, 0),
+            (3, 1),
+            &mut Buffer::new((3, 1), vec![0., 100., f64::NAN]),
+        )
+        .unwrap();
+        b.create_mask_band(true).unwrap();
+        b.open_mask_band()
+            .unwrap()
+            .write(
+                (0, 0),
+                (3, 1),
+                &mut Buffer::new((3, 1), vec![255u8, 0, 255]),
+            )
+            .unwrap();
+        ds.close().unwrap();
+        let mut raster = sampler(
+            &path,
+            &Crs::WEB_MERCATOR,
+            RasterInterpolation::Nearest,
+            false,
+            false,
+        );
+        assert_eq!(
+            raster.sample(Some([0.5, 0.5])).unwrap(),
+            PointValue::Valid { value: 0. }
+        );
+        for x in [1.5, 2.5] {
+            assert_eq!(
+                raster.sample(Some([x, 0.5])).unwrap(),
+                SampleMissing::Nodata.into()
+            );
+        }
+    }
     #[test]
     fn point_sampling_reprojects_known_geographic_centres_and_retains_verified_receipt() {
         let dir = tempfile::tempdir().unwrap();

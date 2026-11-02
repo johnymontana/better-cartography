@@ -14,7 +14,7 @@ private struct ExtractDraft: Encodable {
     let selection: KeySelection
     let replace: String?
 }
-private struct ResultSummaryInfo: Decodable, Identifiable, Sendable {
+struct ResultSummaryInfo: Decodable, Identifiable, Sendable {
     let result_id: String
     let name: String
     let source: String
@@ -29,7 +29,7 @@ private struct SavedExtract: Decodable, Sendable {
     }
     let recipe: Recipe
 }
-private struct ResultPreviewInfo: Decodable, Sendable {
+struct ResultPreviewInfo: Decodable, Sendable {
     struct Descriptor: Decodable, Sendable {
         struct Output: Decodable, Sendable {
             let records: UInt64
@@ -55,12 +55,12 @@ private struct EstimateInfo: Decodable, Sendable {
     let estimate: Estimate
     let revision: UInt64
 }
-private struct SourceCheck: Decodable, Sendable {
+struct SourceCheck: Decodable, Sendable {
     struct Status: Decodable, Sendable { let state: String; let reason: String? }
     let source: Status
     let revision: UInt64
 }
-private func decodeResult<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+func decodeResult<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
     try JSONDecoder().decode(type, from: Data(json.utf8))
 }
 

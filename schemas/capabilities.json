@@ -11168,7 +11168,8 @@
         ],
         "ffi": [
           "Engine.list_analysis_results",
-          "Engine.prepared_raster_results"
+          "Engine.prepared_raster_results",
+          "Engine.sampled_point_results"
         ],
         "cli": [
           "capability invoke"
@@ -11227,6 +11228,163 @@
         ],
         "native": [
           "SpatialResultForm"
+        ]
+      }
+    },
+    {
+      "id": "data.samples.apply",
+      "version": 1,
+      "domain": "data",
+      "kind": "job",
+      "summary": "Publish reviewed point attributes.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived-result.schema.json#/$defs/SamplePointsRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Points, stable key, selected raster and tile, band, sampling method, scale, alpha, field prefix, collision policy and optional refresh."
+        },
+        {
+          "name": "preview_digest",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact digest returned by the preview of this request."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/ResultRunOutcome"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "unlocked",
+        "terrain_writable"
+      ],
+      "cancellable": true,
+      "undoable": true,
+      "owner": "#451",
+      "tests": [
+        "point_sampling_read_only_and_controlled_result_round_trip"
+      ],
+      "bindings": {
+        "session": [
+          "Session.commit_extract_result"
+        ],
+        "ffi": [
+          "Engine.commit_extract_result_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "RasterPointSamplesForm"
+        ]
+      }
+    },
+    {
+      "id": "data.samples.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "job",
+      "summary": "Prepare raster samples for point features.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived-result.schema.json#/$defs/SamplePointsRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Points, stable key, selected raster and tile, band, sampling method, scale, alpha, field prefix, collision policy and optional refresh."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/ResultRunOutcome"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "unlocked",
+        "terrain_writable"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#451",
+      "tests": [
+        "point_sampling_read_only_and_controlled_result_round_trip"
+      ],
+      "bindings": {
+        "session": [
+          "Session.begin_sample_points"
+        ],
+        "ffi": [
+          "Engine.begin_point_samples"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "RasterPointSamplesForm"
+        ]
+      }
+    },
+    {
+      "id": "data.samples.query",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Read raster values at point coordinates.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived-result.schema.json#/$defs/PointReadRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Local raster, explicit point CRS and XY positions, selected band, interpolation, value scale and alpha handling."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived-result.schema.json#/$defs/PointReadReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#451",
+      "tests": [
+        "point_sampling_read_only_and_controlled_result_round_trip"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_point_samples"
+        ],
+        "ffi": [
+          "Engine.inspect_raster_at_points"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "RasterPointSamplesForm"
         ]
       }
     },

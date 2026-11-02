@@ -9,6 +9,15 @@
     "request": {
       "$ref": "#/$defs/ExtractResultRequest"
     },
+    "sample_points": {
+      "$ref": "#/$defs/SamplePointsRequest"
+    },
+    "read_points": {
+      "$ref": "#/$defs/PointReadRequest"
+    },
+    "point_report": {
+      "$ref": "#/$defs/PointReadReport"
+    },
     "summary": {
       "$ref": "#/$defs/ResultSummary"
     },
@@ -28,6 +37,9 @@
   "required": [
     "raster",
     "request",
+    "sample_points",
+    "read_points",
+    "point_report",
     "summary",
     "status",
     "estimate",
@@ -1017,6 +1029,23 @@
           "type": "object",
           "properties": {
             "record": {
+              "$ref": "#/$defs/PointSamplingRecord"
+            },
+            "operation": {
+              "type": "string",
+              "const": "sample_points_v1"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "record"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "record": {
               "$ref": "#/$defs/RasterPreparationRecord"
             },
             "operation": {
@@ -1053,15 +1082,17 @@
         }
       ]
     },
-    "RasterPreparationRecord": {
-      "description": "Durable sample evidence from the exact input snapshot and materialization.",
+    "PointSamplingRecord": {
       "type": "object",
       "properties": {
-        "spec": {
-          "$ref": "#/$defs/RasterPreparation"
+        "key_column": {
+          "type": "string"
         },
-        "input": {
-          "$ref": "#/$defs/PreparedRasterInfo"
+        "fields": {
+          "$ref": "#/$defs/SampleFields"
+        },
+        "evidence": {
+          "$ref": "#/$defs/PointSampleEvidence"
         },
         "terrain": {
           "anyOf": [
@@ -1073,18 +1104,161 @@
             }
           ]
         },
-        "samples": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/BandResult"
-          }
+        "counts": {
+          "$ref": "#/$defs/SampleCounts"
         }
       },
       "additionalProperties": false,
       "required": [
-        "spec",
-        "input",
-        "samples"
+        "key_column",
+        "fields",
+        "evidence",
+        "counts"
+      ]
+    },
+    "SampleFields": {
+      "type": "object",
+      "properties": {
+        "prefix": {
+          "type": "string"
+        },
+        "collision": {
+          "$ref": "#/$defs/SampleFieldCollision"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "prefix",
+        "collision"
+      ]
+    },
+    "SampleFieldCollision": {
+      "type": "string",
+      "enum": [
+        "refuse",
+        "numbered_prefix"
+      ]
+    },
+    "PointSampleEvidence": {
+      "type": "object",
+      "properties": {
+        "source_sha256": {
+          "type": "string"
+        },
+        "source_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "raster_size": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "affine": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "points_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "raster_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "operation": {
+          "$ref": "#/$defs/ResolvedHorizontalOperation"
+        },
+        "band": {
+          "$ref": "#/$defs/PreparedBandInfo"
+        },
+        "sampling": {
+          "$ref": "#/$defs/PointSampling"
+        },
+        "vertical_reference": {
+          "description": "Named only when supplied by the corresponding, verified terrain source.",
+          "$ref": "#/$defs/VerticalReference"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_sha256",
+        "source_bytes",
+        "raster_size",
+        "affine",
+        "points_crs",
+        "raster_crs",
+        "operation",
+        "band",
+        "sampling",
+        "vertical_reference"
+      ]
+    },
+    "PointSampling": {
+      "type": "object",
+      "properties": {
+        "band": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "method": {
+          "$ref": "#/$defs/RasterInterpolation"
+        },
+        "values": {
+          "$ref": "#/$defs/RasterValueMode"
+        },
+        "alpha": {
+          "$ref": "#/$defs/RasterAlphaPolicy"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "band",
+        "method",
+        "values",
+        "alpha"
+      ]
+    },
+    "VerticalReference": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "const": "named"
+            }
+          },
+          "required": [
+            "status",
+            "name"
+          ]
+        }
       ]
     },
     "TerrainRasterIdentity": {
@@ -1269,38 +1443,6 @@
         "unknown"
       ]
     },
-    "VerticalReference": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "unknown"
-            }
-          },
-          "required": [
-            "status"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "status": {
-              "type": "string",
-              "const": "named"
-            }
-          },
-          "required": [
-            "status",
-            "name"
-          ]
-        }
-      ]
-    },
     "TerrainProvenance": {
       "type": "object",
       "properties": {
@@ -1360,6 +1502,91 @@
         "field",
         "value",
         "reason"
+      ]
+    },
+    "SampleCounts": {
+      "type": "object",
+      "properties": {
+        "valid": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "missing": {
+          "type": "object",
+          "properties": {
+            "missing_point": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "missing_tile": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "nodata": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "nonfinite_sample": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "outside_coverage": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "transform_failure": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "valid",
+        "missing"
+      ]
+    },
+    "RasterPreparationRecord": {
+      "description": "Durable sample evidence from the exact input snapshot and materialization.",
+      "type": "object",
+      "properties": {
+        "spec": {
+          "$ref": "#/$defs/RasterPreparation"
+        },
+        "input": {
+          "$ref": "#/$defs/PreparedRasterInfo"
+        },
+        "terrain": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerrainRasterIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BandResult"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec",
+        "input",
+        "samples"
       ]
     },
     "BandResult": {
@@ -1750,6 +1977,184 @@
         "name",
         "key_column",
         "selection"
+      ]
+    },
+    "SamplePointsRequest": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "operation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "raster": {
+          "$ref": "#/$defs/RasterInput"
+        },
+        "sampling": {
+          "$ref": "#/$defs/PointSampling"
+        },
+        "fields": {
+          "$ref": "#/$defs/SampleFields"
+        },
+        "replace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "operation_id",
+        "name",
+        "source",
+        "key_column",
+        "raster",
+        "sampling",
+        "fields"
+      ]
+    },
+    "PointReadRequest": {
+      "type": "object",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/RasterInput"
+        },
+        "points_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "sampling": {
+          "$ref": "#/$defs/PointSampling"
+        },
+        "coordinates": {
+          "type": "array",
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "points_crs",
+        "sampling",
+        "coordinates"
+      ]
+    },
+    "PointReadReport": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PointSampleEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PointValue"
+          }
+        },
+        "counts": {
+          "$ref": "#/$defs/SampleCounts"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "values",
+        "counts",
+        "warnings"
+      ]
+    },
+    "PointValue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "number",
+              "format": "double"
+            },
+            "status": {
+              "type": "string",
+              "const": "valid"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/SampleMissing"
+            },
+            "status": {
+              "type": "string",
+              "const": "missing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "SampleMissing": {
+      "type": "string",
+      "enum": [
+        "outside_coverage",
+        "nodata",
+        "missing_tile",
+        "transform_failure",
+        "missing_point",
+        "nonfinite_sample"
       ]
     },
     "ResultSummary": {
