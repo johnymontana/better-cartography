@@ -216,7 +216,7 @@ fn agent_local_intake_runs_off_lock_and_gates_stop_close_and_stale_publication()
             let Outcome::NeedsApproval { approval_id, .. } = v.into_outcome() else {
                 panic!("expected approval or detached work for {op}")
             };
-            s.grant_approval(&approval_id).unwrap();
+            s.grant_agent_approval(run, &approval_id).unwrap();
             request.approval_id = Some(approval_id);
             response = s.prepare_agent_invocation(run, request);
         }
