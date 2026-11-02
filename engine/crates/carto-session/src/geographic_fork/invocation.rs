@@ -11,7 +11,7 @@ pub enum GeographicOutcome {
     Applied { layer: LayerId },
 }
 pub(crate) enum Call {
-    Read(GeographicInspection, GeographicQuery),
+    Read(Box<GeographicInspection>, GeographicQuery),
     Change(BeginGeographicEdit, Option<String>),
 }
 pub(crate) enum Completion {
@@ -26,7 +26,7 @@ impl Call {
     ) -> Result<Self, SessionError> {
         if row == "data.geographic.get" {
             return Ok(Self::Read(
-                s.snapshot_geographic_inspection(args.get("layer")?)?,
+                Box::new(s.snapshot_geographic_inspection(args.get("layer")?)?),
                 args.get("query")?,
             ));
         }
