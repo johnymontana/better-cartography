@@ -383,6 +383,9 @@ struct LayoutSelectionTests {
         let f = try fixture("guides")
         defer { f.document.close() }
         let y = f.model.unit.points(30)
+        #expect(!f.model.beginGuide(at: CGPoint(x: 100, y: -1)))
+        #expect(!f.model.beginGuide(at: CGPoint(x: -1, y: 100)))
+        #expect(f.model.guideDrag == nil)
         let start = CGPoint(x: f.geometry.trim.midX, y: 5)
         f.model.canvasMouseDown(at: start, shift: false)
         let drop = f.geometry.viewPoint(CGPoint(x: 70, y: y))

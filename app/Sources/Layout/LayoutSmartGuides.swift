@@ -102,7 +102,10 @@ extension LayoutWorkspaceModel {
     }
 
     func beginGuide(at p: CGPoint) -> Bool {
-        guard let g = pageGeometry, let page = selectedPage, let origin = gestureOrigin() else { return false }
+        // A captured gesture can report points beyond the view. Rulers
+        // occupy only their visible strips, including when zoom crops the page.
+        guard CGRect(origin: .zero, size: canvasSize).contains(p),
+              let g = pageGeometry, let page = selectedPage, let origin = gestureOrigin() else { return false }
         let onTop = p.y <= Self.rulerWidth
         let onLeft = p.x <= Self.rulerWidth
         let local = g.pagePoint(p)
