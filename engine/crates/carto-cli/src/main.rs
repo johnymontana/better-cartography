@@ -18,6 +18,7 @@ mod art;
 mod art_appearance;
 mod art_frame;
 mod art_frame_override;
+mod visibility;
 // `carto art grid` (#872).
 mod art_frame_grid;
 mod art_image;
@@ -364,6 +365,11 @@ enum Command {
     Color {
         #[command(subcommand)]
         action: color::ColorAction,
+    },
+    /// Inspect or edit the document's planned visibility analysis (#990).
+    Visibility {
+        #[command(subcommand)]
+        action: visibility::VisibilityAction,
     },
     /// Per-feature overrides (#876): `carto feature override
     /// set|get|remove|list`, one feature recoloured, hidden or its symbol
@@ -2368,6 +2374,7 @@ fn main() -> Result<()> {
         Command::Page { action } => page::run(action, events)?,
         Command::Art { action } => art::run(action, events)?,
         Command::Color { action } => color::run(action, events)?,
+        Command::Visibility { action } => visibility::run(action, events)?,
         Command::Feature { action } => feature::run(action, events)?,
         Command::Fonts { action } => fonts::run(action, events)?,
     }

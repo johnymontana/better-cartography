@@ -2034,7 +2034,11 @@ impl Session {
     }
 
     pub fn manifest_json(&self) -> Result<String, SessionError> {
-        Ok(Manifest::new().to_json()?)
+        Ok(Manifest {
+            schema_version: self.project.schema_version,
+            ..Manifest::new()
+        }
+        .to_json()?)
     }
 
     /// Replace the project model (used by the app's document loading). The
@@ -11987,3 +11991,6 @@ pub use svg_import::{
     MAX_SVG_BYTES, PreparedSvg, SvgExternalRef, SvgImportReport, SvgImportResult, SvgImportSpec,
     SvgReportEntry, SvgStatus,
 };
+
+mod visibility;
+pub use visibility::{VisibilityAssumptions, VisibilityInspection};

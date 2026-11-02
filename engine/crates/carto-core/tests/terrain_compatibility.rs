@@ -2,7 +2,7 @@
 use carto_core::command::{AddLayer, History};
 use carto_core::terrain::{LegacyTerrainNode, LegacyTerrainPipeline, TerrainDocument};
 use carto_core::{
-    Crs, Layer, LayerKind, Project, RasterSource, SCHEMA_VERSION, VectorSource, VectorStyle,
+    BASE_SCHEMA_VERSION, Crs, Layer, LayerKind, Project, RasterSource, VectorSource, VectorStyle,
 };
 use serde_json::{Value, json};
 
@@ -56,8 +56,8 @@ fn all_project_deserialization_paths_migrate_nested_legacy_sources_identically()
             },
             native
         );
-        assert_eq!(native.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 6);
+        assert_eq!(native.schema_version, BASE_SCHEMA_VERSION);
+        assert_eq!(BASE_SCHEMA_VERSION, 6);
         let current = serde_json::to_value(&native).unwrap();
         let layer = &current["layers"][0]["children"][0];
         assert!((layer["opacity"].as_f64().unwrap() - 0.7).abs() < 1e-6);

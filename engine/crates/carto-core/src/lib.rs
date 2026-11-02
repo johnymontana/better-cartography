@@ -24,6 +24,7 @@ pub mod raster_style;
 pub mod schema;
 pub mod style;
 pub mod terrain;
+pub mod visibility;
 
 pub use art::{Appearance, ArtId, ArtKind, ArtNode, Guide, GuideAxis, Page, PageId, Paint, Stroke};
 pub use assets::{Asset, AssetError, Assets};
@@ -31,8 +32,8 @@ pub use feature_override::{FeatureOverride, FeatureOverrides};
 pub use geo::{Bbox, Crs};
 pub use layer_source::LayerSource;
 pub use project::{
-    DocumentId, LabelOverride, Layer, LayerId, LayerKind, OgcServiceLink, Project, RasterSource,
-    SCHEMA_VERSION, TileUrl, VectorSource, View,
+    BASE_SCHEMA_VERSION, DocumentId, LabelOverride, Layer, LayerId, LayerKind, OgcServiceLink,
+    Project, RasterSource, SCHEMA_VERSION, TileUrl, VectorSource, View,
 };
 pub use raster_style::{BandStyle, Levels, RampSpec, RasterStyle, Resampling};
 pub use style::{

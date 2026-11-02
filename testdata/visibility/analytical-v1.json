@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "source": "Synthetic terrain profiles and observer identities constructed for Better Cartography",
+  "license": "CC0-1.0",
+  "grid": {
+    "crs": "EPSG:32100",
+    "upper_left_corner_m": [500000, 200050],
+    "columns": 5,
+    "rows": 5,
+    "cell_size_m": 10,
+    "test_row_index": 2,
+    "curvature_coefficient": 0
+  },
+  "tolerances": { "height_conversion_m": 1e-9, "coverage_class_mismatches": 0, "count_error": 0 },
+  "profiles": {
+    "flat": [0, 0, 0, 0, 0],
+    "ridge": [0, 0, 4, 0, 0],
+    "gap": [0, 0, null, 0, 0]
+  },
+  "sightlines": [
+    { "profile": "flat", "from_col": 0, "to_col": 4, "eye_m": 2, "target_m": 0, "range_m": 40, "expect": "visible" },
+    { "profile": "flat", "from_col": 0, "to_col": 4, "eye_m": 2, "target_m": 0, "range_m": 39, "expect": "out_of_range" },
+    { "profile": "ridge", "from_col": 0, "to_col": 4, "eye_m": 2, "target_m": 0, "range_m": 40, "expect": "invisible" },
+    { "profile": "ridge", "from_col": 0, "to_col": 4, "eye_m": 10, "target_m": 0, "range_m": 40, "expect": "visible" },
+    { "profile": "ridge", "from_col": 0, "to_col": 4, "eye_m": 2, "target_m": 8, "range_m": 40, "expect": "visible" },
+    { "profile": "ridge", "from_col": 4, "to_col": 0, "eye_m": 2, "target_m": 0, "range_m": 40, "expect": "invisible" },
+    { "profile": "gap", "from_col": 0, "to_col": 4, "eye_m": 2, "target_m": 0, "range_m": 40, "expect": "unknown" },
+    { "profile": "flat", "from_col": -1, "to_col": 4, "eye_m": 2, "target_m": 0, "range_m": 60, "expect": "reject_observer" }
+  ],
+  "unit_conversions": [
+    { "value": 10, "unit": "international_foot", "expect_m": 3.048 },
+    { "value": 10, "unit": "metre", "expect_m": 10 },
+    { "value": 0, "unit": "metre", "expect_m": 0 },
+    { "value": null, "unit": "metre", "expect_m": null }
+  ],
+  "network_cells": [
+    { "contributions": [], "complete_cohort": true, "known_visible": 0, "exact": true, "union": "invisible" },
+    { "contributions": [], "complete_cohort": false, "known_visible": 0, "exact": false, "union": "unknown" },
+    { "contributions": [["A", "visible"], ["A", "visible"], ["B", "visible"]], "complete_cohort": true, "known_visible": 2, "exact": true, "union": "visible" },
+    { "contributions": [["A", "invisible"], ["B", "out_of_range"]], "complete_cohort": true, "known_visible": 0, "exact": true, "union": "invisible" },
+    { "contributions": [["A", "visible"], ["B", "unknown"]], "complete_cohort": true, "known_visible": 1, "exact": false, "union": "visible" },
+    { "contributions": [["A", "invisible"], ["B", "unknown"]], "complete_cohort": true, "known_visible": 0, "exact": false, "union": "unknown" }
+  ],
+  "overflow_probe": { "distinct_visible_sites": 300, "known_visible": 300, "exact": true },
+  "comparison": {
+    "axes": ["invisible", "visible", "unknown"],
+    "historical_rows_current_columns": [
+      ["neither", "current_only", "unknown"],
+      ["historical_only", "both", "unknown"],
+      ["unknown", "unknown", "unknown"]
+    ]
+  }
+}

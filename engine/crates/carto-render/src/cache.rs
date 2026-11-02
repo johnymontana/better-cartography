@@ -242,6 +242,8 @@ impl Key {
             color: _,
             // Nor the text styles, which only page text uses (#867).
             text_styles: _,
+            // Declared analysis settings do not draw a layer.
+            visibility: _,
         } = &self.project;
         self.data_version == other.data_version
             && self.terrain_compatibility == other.terrain_compatibility
@@ -274,6 +276,8 @@ fn same_project(a: &Project, b: &Project) -> bool {
         color: _,
         // Nor the text styles, which only page text uses (#867).
         text_styles: _,
+        // Declared analysis settings do not draw a layer.
+        visibility: _,
     } = a;
     *schema_version == b.schema_version
         && *name == b.name

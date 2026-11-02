@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::project::{Project, SCHEMA_VERSION};
+use crate::project::{BASE_SCHEMA_VERSION, Project, SCHEMA_VERSION};
 
 pub const PROJECT_FILE: &str = "project.json";
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -40,7 +40,7 @@ impl Manifest {
     pub fn new() -> Self {
         let now = now_secs();
         Manifest {
-            schema_version: SCHEMA_VERSION,
+            schema_version: BASE_SCHEMA_VERSION,
             engine_version: env!("CARGO_PKG_VERSION").to_string(),
             created: now,
             modified: now,
@@ -119,7 +119,7 @@ pub fn save(project: &Project, dir: &Path) -> Result<Manifest, PackageError> {
         }
         Err(_) => Manifest::new(),
     };
-    manifest.schema_version = SCHEMA_VERSION;
+    manifest.schema_version = project.schema_version;
     manifest.engine_version = env!("CARGO_PKG_VERSION").to_string();
     manifest.modified = now_secs();
 
@@ -196,7 +196,7 @@ mod tests {
         let back = load(&dir).unwrap();
         assert_eq!(back.document_id, p.document_id);
         assert_eq!(back.revision, 9);
-        assert_eq!(back.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 6);
+        assert_eq!(back.schema_version, BASE_SCHEMA_VERSION);
+        assert_eq!(BASE_SCHEMA_VERSION, 6);
     }
 }

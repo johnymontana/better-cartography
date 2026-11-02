@@ -225,7 +225,7 @@ mod tests {
                 old.as_object_mut().unwrap().remove(key);
             }
             let migrated: Project = serde_json::from_value(old.clone()).unwrap();
-            assert_eq!(migrated.schema_version, crate::project::SCHEMA_VERSION);
+            assert_eq!(migrated.schema_version, crate::project::BASE_SCHEMA_VERSION);
             assert!(migrated.terrain_presets.is_empty());
             old["terrain_presets"] = serde_json::json!({});
             assert!(serde_json::from_value::<Project>(old).is_err());

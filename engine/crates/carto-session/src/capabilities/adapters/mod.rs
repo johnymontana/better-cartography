@@ -134,6 +134,7 @@ mod style;
 mod terrain;
 mod tile;
 mod view;
+mod visibility;
 
 pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     document::HANDLERS,
@@ -155,6 +156,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     data::HANDLERS,
     tile::HANDLERS,
     view::HANDLERS,
+    visibility::HANDLERS,
     catalog::HANDLERS,
     layer_source::HANDLERS,
     offline::HANDLERS,
