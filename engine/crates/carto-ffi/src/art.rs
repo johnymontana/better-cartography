@@ -107,6 +107,31 @@ impl Engine {
         to_json!(self.with(|s| s.add_text(&page_id, spec))?)
     }
 
+    /// Publish a new native text draft only while its original edit scope
+    /// is still active, including at the final History publication point.
+    pub fn art_add_text_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        page_id: String,
+        spec_json: String,
+    ) -> Result<String, EngineError> {
+        let spec = from_json!(spec_json, TextSpec)?;
+        to_json!(self.with_native_edit(&admission, |s| s.add_text(&page_id, spec))?)
+    }
+
+    /// Compare the original UTF-8 text and apply the draft under one lock.
+    pub fn art_text_set_content_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        art_id: String,
+        original: String,
+        content: String,
+    ) -> Result<bool, EngineError> {
+        self.with_native_edit(&admission, |s| {
+            s.set_text_content_if_current(&art_id, &original, content)
+        })
+    }
+
     /// One text's `TextRecord` as JSON: its record and its layout by the
     /// label shaper (lines, glyph box, requested and resolved family) (#845).
     pub fn art_text_get(&self, art_id: String) -> Result<String, EngineError> {
@@ -349,6 +374,32 @@ mod tests {
                 .art_add_text(page_id, json!({"content": "x"}).to_string())
                 .is_err()
         );
+        let revision = engine.revision();
+        let owner = engine.document_lifecycle_control();
+        let admission = owner.begin_native_edit().unwrap();
+        assert!(
+            engine
+                .art_text_set_content_native(
+                    admission.clone(),
+                    art.clone(),
+                    "old title".into(),
+                    "replacement".into()
+                )
+                .is_err()
+        );
+        owner.invalidate();
+        assert!(
+            engine
+                .art_text_set_content_native(
+                    admission.clone(),
+                    art.clone(),
+                    content.into(),
+                    "replacement".into()
+                )
+                .is_err()
+        );
+        admission.finish();
+        assert_eq!(engine.revision(), revision);
         assert_eq!(engine.art_get(art).unwrap(), before);
     }
 }

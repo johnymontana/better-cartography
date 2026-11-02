@@ -3,6 +3,7 @@ import AppKit
 import CartoEngine
 
 struct LayoutTextPress {
+    let owner: DocumentLifecycleControl
     let pageID: String
     let start: CGPoint
     var end: CGPoint
@@ -19,7 +20,7 @@ final class LayoutTextDraft: Identifiable {
     let id = UUID()
     let pageID: String
     let artID: String?
-    let incarnation: String
+    let owner: DocumentLifecycleControl
     let anchor: CGPoint
     let box: CGRect?
     let inset: Double
@@ -30,9 +31,9 @@ final class LayoutTextDraft: Identifiable {
     var content: String
     var composing = false
 
-    init(pageID: String, artID: String? = nil, incarnation: String, anchor: CGPoint, box: CGRect?,
+    init(pageID: String, artID: String? = nil, owner: DocumentLifecycleControl, anchor: CGPoint, box: CGRect?,
          content: String = "", family: String = "Helvetica", sizePt: Double = 18, inset: Double = 0) {
-        self.pageID = pageID; self.artID = artID; self.incarnation = incarnation
+        self.pageID = pageID; self.artID = artID; self.owner = owner
         self.anchor = anchor; self.box = box; self.original = content; self.content = content
         self.family = family; self.sizePt = sizePt; self.inset = inset
     }
@@ -77,10 +78,12 @@ private struct PageTextRecord: Decodable {
 
 extension LayoutWorkspaceModel {
     func textDown(at point: CGPoint) {
+        let owner = document.engine.documentLifecycleControl()
+        guard !owner.isClosed() else { return }
         guard let page = selectedPage, let geometry = pageGeometry, geometry.trim.contains(point) else { return }
         guard !document.isLocked else { refuse("Unlock the document to add text."); return }
         let start = geometry.pagePoint(point)
-        textPress = LayoutTextPress(pageID: page.id, start: start, end: start)
+        textPress = LayoutTextPress(owner: owner, pageID: page.id, start: start, end: start)
     }
 
     func textDragged(to point: CGPoint) {
@@ -91,19 +94,28 @@ extension LayoutWorkspaceModel {
     func textUp() {
         guard let press = textPress else { return }
         textPress = nil
-        guard press.pageID == selectedPage?.id, let geometry = pageGeometry else { return }
+        guard ownsTextGesture(press.owner), press.pageID == selectedPage?.id, let geometry = pageGeometry else { return }
         let box = press.bounds
         let area = min(box.width, box.height) * geometry.scale >= Self.dragThresholdView
-        if !area, editText(at: geometry.viewPoint(press.start)) { return }
+        if !area, editText(at: geometry.viewPoint(press.start), owner: press.owner) { return }
         clearError()
         setSelection([])
-        textDraft = LayoutTextDraft(pageID: press.pageID, incarnation: document.engine.documentLifecycleControl().incarnationId(),
+        textDraft = LayoutTextDraft(pageID: press.pageID, owner: press.owner,
                                     anchor: area ? box.origin : press.start, box: area ? box : nil)
     }
 
     /// Return true for any text we hit, including a locked one: falling
     /// through must not create another text box at the same location.
     func editText(at point: CGPoint) -> Bool {
+        editText(at: point, owner: document.engine.documentLifecycleControl())
+    }
+
+    private func ownsTextGesture(_ owner: DocumentLifecycleControl) -> Bool {
+        !owner.isClosed() && owner.incarnationId() == document.engine.documentLifecycleControl().incarnationId()
+    }
+
+    private func editText(at point: CGPoint, owner: DocumentLifecycleControl) -> Bool {
+        guard ownsTextGesture(owner) else { return true }
         guard let page = selectedPage, let geometry = pageGeometry,
               let id = hitItem(at: geometry.pagePoint(point), tolerancePt: Self.hitToleranceView / geometry.scale),
               let item = pageItems.first(where: { $0.id == id }), item.kind == .text else { return false }
@@ -129,8 +141,9 @@ extension LayoutWorkspaceModel {
                 box = CGRect(origin: origin, size: CGSize(width: w * scaleX, height: h * scaleY))
             } else { box = nil }
             let anchor = box?.origin ?? CGPoint(x: item.bounds.minX, y: origin.y)
+            guard ownsTextGesture(owner) else { return true }
             clearError(); cancelDrag(); setSelection([id])
-            textDraft = LayoutTextDraft(pageID: page.id, artID: id, incarnation: document.engine.documentLifecycleControl().incarnationId(),
+            textDraft = LayoutTextDraft(pageID: page.id, artID: id, owner: owner,
                                         anchor: anchor, box: box, content: kind.content,
                                         family: kind.font.family, sizePt: kind.font.size_pt * scaleY,
                                         inset: (kind.frame?.inset ?? 0) * scaleX)
@@ -175,8 +188,7 @@ extension LayoutWorkspaceModel {
 
     private func validateText(_ draft: LayoutTextDraft) throws {
         guard !draft.composing else { throw textError("Finish or cancel the input composition before saving the page text.") }
-        let control = document.engine.documentLifecycleControl()
-        guard !control.isClosed(), control.incarnationId() == draft.incarnation else {
+        guard ownsTextGesture(draft.owner) else {
             throw textError("The document was replaced. Copy or discard this draft before editing the reopened map.")
         }
         guard !document.isLocked else { throw textError("Unlock this document to save the page text.") }
@@ -191,18 +203,19 @@ extension LayoutWorkspaceModel {
     private func commitText(_ draft: LayoutTextDraft) throws {
         var refusal: Error?
         var added: String?
-        document.performEngineEdit(draft.artID == nil ? "Add Page Text" : "Edit Page Text", onError: { refusal = $0 }) { engine in
+        document.performScopedEngineEdit(draft.artID == nil ? "Add Page Text" : "Edit Page Text",
+                                         expectedHistory: draft.owner, onError: { refusal = $0 }) { engine, admission in
             try validateText(draft)
             guard draft.changed else { return false }
             if let id = draft.artID {
-                let patch = try JSONEncoder().encode(["content": draft.content])
-                return try engine.artTextSet(artId: id, patchJson: String(decoding: patch, as: UTF8.self))
+                return try engine.artTextSetContentNative(admission: admission, artId: id,
+                                                          original: draft.original, content: draft.content)
             }
             var spec: [String: Any] = ["at_pt": [draft.anchor.x, draft.anchor.y], "content": draft.content,
                                        "font": ["family": draft.family, "size_pt": draft.sizePt] as [String: Any]]
             if let box = draft.box { spec["frame"] = ["type": "area", "w": box.width, "h": box.height] as [String: Any] }
             let data = try JSONSerialization.data(withJSONObject: spec)
-            let json = try engine.artAddText(pageId: draft.pageID, specJson: String(decoding: data, as: UTF8.self))
+            let json = try engine.artAddTextNative(admission: admission, pageId: draft.pageID, specJson: String(decoding: data, as: UTF8.self))
             added = (try? JSONDecoder().decode(LayoutArtItem.self, from: Data(json.utf8)))?.id
             return true
         }

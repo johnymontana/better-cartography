@@ -42,6 +42,19 @@ struct LayoutTextToolTests {
         return try Fixture(document: doc, model: model, manager: manager, geometry: #require(model.pageGeometry))
     }
 
+    @Test func replacingDocumentBetweenPressAndReleaseCancelsTextGesture() throws {
+        let f = try fixture()
+        defer { f.document.close() }
+        let json = try f.document.engine.projectJson()
+        f.model.textDown(at: f.geometry.viewPoint(CGPoint(x: 100, y: 100)))
+        #expect(f.model.textPress != nil)
+        try f.document.engine.loadProjectJson(json: json)
+        let reopened = try f.document.engine.projectJson()
+        f.model.textUp()
+        #expect(f.model.textDraft == nil)
+        #expect(try f.document.engine.projectJson() == reopened)
+    }
+
     @Test func pointTitleAndDoubleClickEditAreEachOneUndoStep() throws {
         let f = try fixture()
         defer { f.document.close() }
@@ -157,8 +170,10 @@ struct LayoutTextToolTests {
     }
 
     @Test func nativeSelectionsTranslateWholeGraphemesToEngineScalarRanges() {
+        let doc = MapDocument()
+        defer { doc.close() }
         let content = "e\u{301}🧑🏽‍🌾山"
-        let draft = LayoutTextDraft(pageID: "p", artID: "t", incarnation: "i", anchor: .zero, box: nil, content: content)
+        let draft = LayoutTextDraft(pageID: "p", artID: "t", owner: doc.engine.documentLifecycleControl(), anchor: .zero, box: nil, content: content)
         let emoji = (content as NSString).range(of: "🧑🏽‍🌾")
         #expect(draft.selection(emoji) == .init(artID: "t", start: 2, end: 6))
         #expect(draft.selection(NSRange(location: 0, length: 1)) == nil)

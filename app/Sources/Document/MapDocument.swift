@@ -615,11 +615,20 @@ class MapDocument: DraftAwareDocument {
     @discardableResult
     func performEngineEdit(_ actionName: String, changesSchema: Bool = false,
                            onError: ((Error) -> Void)? = nil, _ edit: (Engine) throws -> Bool) -> Bool {
+        performScopedEngineEdit(actionName, changesSchema: changesSchema, onError: onError) { engine, _ in
+            try edit(engine)
+        }
+    }
+
+    @discardableResult
+    func performScopedEngineEdit(_ actionName: String, changesSchema: Bool = false,
+                                 expectedHistory: DocumentLifecycleControl? = nil, onError: ((Error) -> Void)? = nil,
+                                 _ edit: (Engine, NativeEditAdmission) throws -> Bool) -> Bool {
         do {
-            let admission = try beginNativeEngineEdit()
+            let admission = try beginNativeEngineEdit(expectedHistory: expectedHistory)
             defer { admission.finish() }
             try engine.setTerrainWritable(writable: !isLocked)
-            guard try edit(engine) else { return false }
+            guard try edit(engine, admission) else { return false }
             registerEngineUndo(actionName: actionName, changesSchema: changesSchema)
             if changesSchema { state.schemas.reset() }
             changed()
