@@ -105,7 +105,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.add_path"],
-            ffi: &["Engine.art_add_path"],
+            ffi: &["Engine.art_add_path", "Engine.art_add_path_native"],
             cli: &["art add path"],
             native: &["LayoutWorkspaceModel.commitPen", "LayoutPenOverlay"],
         },

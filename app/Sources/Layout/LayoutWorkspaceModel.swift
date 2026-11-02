@@ -57,6 +57,16 @@ final class LayoutWorkspaceModel {
     /// Contents mode on one map frame (#852, `FrameContentsMode`): a drag
     /// pans its map and a pinch zooms it, each sent only when it ends.
     var frameContents: LayoutFrameContents?
+    /// Presentation-only targeting controls. Guides themselves are owned by the engine page.
+    var snapping = true { didSet { if !snapping { snapFeedback = nil } } }
+    var gridEnabled = false
+    var gridSpacingPt = LayoutUnits.pointsPerMillimetre * 10
+    var snapFeedback: LayoutSnapFeedback?
+    var guideDrag: LayoutGuideDrag?
+    @ObservationIgnored var controlSuppressesSnap = false
+    @ObservationIgnored var dragOrigin: LayoutGestureOrigin?
+    @ObservationIgnored var draggedIDs: [String] = []
+    @ObservationIgnored var penOrigin: LayoutGestureOrigin?
     /// The pointer gesture on the page, if one is running (#849): drawn by
     /// the selection overlay, sent to the engine only when it ends.
     var drag: LayoutDrag?
@@ -73,7 +83,12 @@ final class LayoutWorkspaceModel {
     }
     /// The path the pen is drawing (#858, `PenTool`): drawn by the pen
     /// overlay, sent to the engine only when it is finished.
-    var penDraft: LayoutPenDraft?
+    var penDraft: LayoutPenDraft? {
+        didSet {
+            if penDraft == nil { penReview = nil; penOrigin = nil }
+        }
+    }
+    var penReview: LayoutPenReview?
     var textPress: LayoutTextPress?
     var textDraft: LayoutTextDraft?
     @ObservationIgnored var focusPageCanvas: (() -> Void)?
@@ -124,6 +139,8 @@ final class LayoutWorkspaceModel {
         if id != selectedPage?.id {
             guard finishTextEditing() else { return }
             textPress = nil
+            guideDrag = nil
+            snapFeedback = nil
             pasteboard = .fit
             // The page item selection is of one page (#849).
             drag = nil

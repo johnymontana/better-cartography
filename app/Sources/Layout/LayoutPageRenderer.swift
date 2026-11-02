@@ -121,6 +121,8 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     /// A double-click; `true` when it isolated a group (#855) or entered
     /// crop mode on an image (#874).
     var onDoubleClick: ((CGPoint) -> Bool)?
+    var onControlModifier: ((Bool) -> Void)?
+    var onFinalDragPoint: ((CGPoint, Bool) -> Void)?
     var onMouseDragged: ((CGPoint, Bool) -> Void)?
     var onMouseUp: (() -> Void)?
     /// An arrow key's nudge in page points; `false` when nothing moved, so
@@ -217,6 +219,7 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
 
     override func mouseDown(with event: NSEvent) {
         guard admitPointer?() != false else { return }
+        onControlModifier?(event.modifierFlags.contains(.control))
         window?.makeFirstResponder(self)
         // A double-click isolates a group (#855) or crops an image (#874);
         // on anything else it is a press like any other.
@@ -225,10 +228,19 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        onControlModifier?(event.modifierFlags.contains(.control))
         onMouseDragged?(viewPoint(event), event.modifierFlags.contains(.shift))
     }
 
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        onControlModifier?(event.modifierFlags.contains(.control))
+        onFinalDragPoint?(viewPoint(event), event.modifierFlags.contains(.shift))
+    }
+
     override func mouseUp(with event: NSEvent) {
+        onControlModifier?(event.modifierFlags.contains(.control))
+        onFinalDragPoint?(viewPoint(event), event.modifierFlags.contains(.shift))
         onMouseUp?()
     }
 
@@ -244,6 +256,7 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        onControlModifier?(event.modifierFlags.contains(.control))
         // The cursor rect sets it on entry; this keeps it under the
         // overlays above the view.
         if crosshair { NSCursor.crosshair.set() }
@@ -323,6 +336,13 @@ struct LayoutPageArtworkView: NSViewRepresentable {
         }
         // The chosen tool's gesture: the pen's (#858) or a selection's (#849).
         view.admitPointer = { [weak model] in model?.finishTextEditing() != false }
+        view.onControlModifier = { [weak model] in model?.controlSuppressesSnap = $0 }
+        view.onFinalDragPoint = { [weak model] point, shift in
+            guard let model else { return }
+            if model.guideDrag != nil { model.dragGuide(to: point) }
+            else if model.drag?.isActive == true { model.updateDrag(to: point, constrained: shift) }
+            else if model.penDraft?.press?.dragging == true { model.penDragged(to: point, shift: shift) }
+        }
         view.onMouseDown = { [weak model] point, shift in model?.canvasMouseDown(at: point, shift: shift) }
         view.onDoubleClick = { [weak model] point in model?.canvasDoubleClick(at: point) ?? false }
         view.onMouseDragged = { [weak model] point, shift in model?.canvasMouseDragged(to: point, shift: shift) }

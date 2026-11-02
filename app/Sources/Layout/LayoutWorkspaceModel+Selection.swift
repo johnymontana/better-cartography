@@ -119,6 +119,8 @@ extension LayoutWorkspaceModel {
     /// Nothing reaches the engine until `commitDrag`.
     func beginDrag(at viewPoint: CGPoint, extend: Bool) {
         guard let geometry = pageGeometry else { drag = nil; return }
+        dragOrigin = gestureOrigin()
+        defer { draggedIDs = selection.items.map(\.id) }
         let point = geometry.pagePoint(viewPoint)
         let threshold = Self.dragThresholdView / geometry.scale
         pressedItemID = nil
@@ -152,7 +154,35 @@ extension LayoutWorkspaceModel {
     /// overlay's preview changes.
     func updateDrag(to viewPoint: CGPoint, constrained: Bool) {
         guard var current = drag, let geometry = pageGeometry else { return }
-        current.update(to: geometry.pagePoint(viewPoint), constrained: constrained)
+        let raw = geometry.pagePoint(viewPoint)
+        current.update(to: raw, constrained: constrained)
+        if current.isActive, let preview = current.preview {
+            let probe: CGPoint
+            let moving: CGRect?
+            switch current.kind {
+            case .marquee: drag = current; return
+            case .move: probe = raw; moving = preview
+            case .resize(let handle): probe = handle.point(in: preview); moving = nil
+            }
+            let corrected = snapPoint(probe, movingBounds: moving, exclude: draggedIDs)
+            var snapped = CGPoint(x: raw.x + (corrected.x-probe.x), y: raw.y + (corrected.y-probe.y))
+            if constrained, case .move = current.kind {
+                // Preserve the axis chosen by the unsnapped Shift gesture.
+                // A small correction near the diagonal cannot turn the move by 90°.
+                if abs(raw.x-current.start.x) >= abs(raw.y-current.start.y) { snapped.y = current.start.y }
+                else { snapped.x = current.start.x }
+            }
+            current.update(to: snapped, constrained: constrained)
+            if let final = current.preview {
+                switch current.kind {
+                case .move: retainSnapLines(x: [final.minX,final.midX,final.maxX], y: [final.minY,final.midY,final.maxY])
+                case .resize(let handle):
+                    let p = handle.point(in: final)
+                    retainSnapLines(x: handle.scalesX ? [p.x] : [], y: handle.scalesY ? [p.y] : [])
+                case .marquee: break
+                }
+            }
+        }
         drag = current
     }
 
@@ -164,7 +194,12 @@ extension LayoutWorkspaceModel {
     func commitDrag() -> Bool {
         guard let gesture = drag else { return true }
         drag = nil
-        defer { pressedItemID = nil }
+        snapFeedback = nil
+        defer { pressedItemID = nil; dragOrigin = nil }
+        guard selectedPage?.id == dragOrigin?.pageID, draggedIDs == selection.items.map(\.id) else {
+            refuse("The selection changed during this gesture. Select the artwork again.")
+            return false
+        }
         guard gesture.isActive else {
             switch gesture.kind {
             case .marquee(let base): setSelection(base)
@@ -183,11 +218,11 @@ extension LayoutWorkspaceModel {
             let d = gesture.moveDelta
             guard d.width != 0 || d.height != 0 else { return true }
             return transform(["type": "move", "dx_pt": Double(d.width), "dy_pt": Double(d.height)],
-                             origin: nil, actionName: "Move Artwork")
+                             origin: nil, actionName: "Move Artwork", gesture: dragOrigin)
         case .resize:
             guard let (sx, sy, origin) = gesture.scale, sx != 1 || sy != 1 else { return true }
             return transform(["type": "scale", "sx": sx, "sy": sy, "keep_stroke_width": false],
-                             origin: origin, actionName: "Resize Artwork")
+                             origin: origin, actionName: "Resize Artwork", gesture: dragOrigin)
         }
     }
 
@@ -197,6 +232,8 @@ extension LayoutWorkspaceModel {
     func cancelDrag() -> Bool {
         guard drag != nil else { return false }
         drag = nil
+        dragOrigin = nil
+        snapFeedback = nil
         pressedItemID = nil
         return true
     }
@@ -250,7 +287,7 @@ extension LayoutWorkspaceModel {
 
     /// One `art_transform` of the selection; one undo step named
     /// `actionName`, none when the engine changed nothing.
-    private func transform(_ op: [String: Any], origin: CGPoint?, actionName: String) -> Bool {
+    private func transform(_ op: [String: Any], origin: CGPoint?, actionName: String, gesture: LayoutGestureOrigin? = nil) -> Bool {
         let ids = selection.items.map(\.id)
         guard !ids.isEmpty else { return false }
         var request: [String: Any] = ["art_ids": ids, "op": op]
@@ -258,12 +295,11 @@ extension LayoutWorkspaceModel {
         guard let data = try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return false }
         var refused = false
-        document.performEngineEdit(actionName, onError: { [weak self] error in
+        guard let captured = gesture ?? gestureOrigin() else { return false }
+        document.performScopedEngineEdit(actionName, expectedHistory: captured.history, onError: { [weak self] error in
             refused = true; self?.fail(error)
-        }) { engine in
-            let before = engine.revision()
-            _ = try engine.artTransform(requestJson: json)
-            return engine.revision() != before
+        }) { engine, admission in
+            try engine.artTransformNative(admission: admission, expectedRevision: captured.revision, requestJson: json)
         }
         if !refused { clearError() }
         return !refused

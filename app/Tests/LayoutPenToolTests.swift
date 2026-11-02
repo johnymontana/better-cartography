@@ -102,6 +102,56 @@ struct LayoutPenToolTests {
         #expect(closed["stroke"] as? String == "#000000")
     }
 
+    @Test func stalePathKeepsItsAnchorsUntilTheyAreReviewedAgainstTheSamePage() throws {
+        let f = try fixture("retained-anchors")
+        defer { f.document.close() }
+        press(f, CGPoint(x: 60, y: 70))
+        press(f, CGPoint(x: 110, y: 135))
+        let original = try #require(f.model.penDraft)
+        func addGuide(_ position: Double) throws {
+            let origin = try #require(f.model.gestureOrigin())
+            let guide = LayoutGuide(axis: .horizontal, positionPt: position)
+            #expect(step(f) { f.model.editGuide(guide, index: nil, remove: false, origin: origin) })
+        }
+        try addGuide(72)
+        let firstRevision = f.document.engine.revision()
+        #expect(!step(f) { f.model.commitPen(closed: true) })
+        #expect(f.model.penDraft == original)
+        #expect(f.model.penReview?.closed == true)
+        #expect(f.model.errorMessage != nil)
+        #expect(f.document.engine.revision() == firstRevision)
+        // An edit after the review is displayed requires renewed review.
+        try addGuide(90)
+        #expect(!step(f) { f.model.addReviewedPenPath() })
+        #expect(f.model.penDraft == original)
+        let reviewedRevision = f.document.engine.revision()
+        #expect(step(f) { f.model.addReviewedPenPath() })
+        #expect(f.document.engine.revision() == reviewedRevision + 1)
+        #expect(f.model.penDraft == nil)
+        #expect(f.model.selectedPage?.itemCount == 1)
+    }
+
+    @Test func samePageIDAfterReloadCannotAdoptTheRetainedPenDraft() throws {
+        let f = try fixture("replaced-anchors")
+        defer { f.document.close() }
+        press(f, CGPoint(x: 50, y: 65))
+        press(f, CGPoint(x: 120, y: 130))
+        let original = try #require(f.model.penDraft)
+        let json = try f.document.engine.projectJson()
+        try f.document.engine.loadProjectJson(json: json)
+        f.document.changed()
+        let revision = f.document.engine.revision()
+        #expect(!step(f) { f.model.commitPen(closed: false) })
+        #expect(f.model.penDraft == original)
+        #expect(!f.model.ownsPenPage)
+        #expect(!step(f) { f.model.addReviewedPenPath() })
+        #expect(f.model.penDrawing(f.geometry).isEmpty)
+        #expect(f.model.discardPen())
+        #expect(f.model.penDraft == nil)
+        #expect(f.document.engine.revision() == revision)
+        #expect(f.model.selectedPage?.itemCount == 0)
+    }
+
     @Test func shiftConstrainsTo45DegreeSteps() {
         let o = CGPoint(x: 100, y: 100)
         // Nearly horizontal: on the axis, the length along it kept.

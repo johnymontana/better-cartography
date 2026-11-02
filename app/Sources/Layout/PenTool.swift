@@ -90,10 +90,15 @@ struct LayoutPenDraft: Equatable {
     static let strokeWidthPt = 1.0
 }
 
-/// The pen tool's side of the workspace model (#858): presses, drags and
-/// keys build `penDraft`, which `LayoutPenOverlay` draws; Return or a click
-/// on the first node commits it as one undo step named "Add Path"; Escape,
-/// a page switch or another tool discards it with no engine call.
+/// The refused path's intended closure and the page revision now shown.
+struct LayoutPenReview {
+    let closed: Bool
+    let origin: LayoutGestureOrigin?
+}
+
+/// The pen tool's side of the workspace model (#858). Presses, drags and
+/// keys build the draft shown by LayoutPenOverlay. A successful finish is
+/// one "Add Path" undo step. Escape, another page or another tool discards it.
 extension LayoutWorkspaceModel {
     /// Commit pending text before switching tools. A refused edit keeps
     /// the text available to repair or discard.
@@ -108,6 +113,7 @@ extension LayoutWorkspaceModel {
     func toolChanged(from old: LayoutTool) {
         guard tool != old else { return }
         textPress = nil
+        snapFeedback = nil; guideDrag = nil
         penDraft = nil
         cancelDrag()
         exitCrop()
@@ -121,18 +127,22 @@ extension LayoutWorkspaceModel {
     /// mode's (#874) or a selection gesture.
     func canvasMouseDown(at viewPoint: CGPoint, shift: Bool) {
         guard finishTextEditing() else { return }
+        if beginGuide(at: viewPoint) { return }
         if tool == .text { textDown(at: viewPoint); return }
         if tool == .anchor { anchorDown(at: viewPoint, shift: shift); return }
         if tool == .pen { penDown(at: viewPoint, shift: shift) } else { pointerDown(at: viewPoint, extend: shift) }
     }
 
     func canvasMouseDragged(to viewPoint: CGPoint, shift: Bool) {
+        if guideDrag != nil { dragGuide(to: viewPoint); return }
         if tool == .text { textDragged(to: viewPoint); return }
         if tool == .anchor { anchorDragged(to: viewPoint, shift: shift); return }
         if tool == .pen { penDragged(to: viewPoint, shift: shift) } else { pointerDragged(to: viewPoint, constrained: shift) }
     }
 
     func canvasMouseUp() {
+        defer { snapFeedback = nil }
+        if guideDrag != nil { finishGuide(); return }
         if tool == .text { textUp(); return }
         if tool == .anchor { anchorUp(); return }
         if tool == .pen { penUp() } else { pointerUp() }
@@ -153,6 +163,8 @@ extension LayoutWorkspaceModel {
     func canvasEscape() -> Bool {
         if textDraft != nil { _ = finishTextEditing(); return true }
         if textPress != nil { textPress = nil; return true }
+        snapFeedback = nil
+        if guideDrag != nil { guideDrag = nil; return true }
         return anchorEscape() || discardPen() || escape()
     }
 
@@ -161,6 +173,7 @@ extension LayoutWorkspaceModel {
     /// selection (#849).
     func canvasDelete() -> Bool {
         if deleteNode() { return true }
+        if penReview != nil { return true }
         guard var draft = penDraft else { return deleteSelection() }
         _ = draft.nodes.popLast()
         draft.press = nil
@@ -175,8 +188,10 @@ extension LayoutWorkspaceModel {
     /// corner node, on a 45° ray from the last one with Shift. A press on
     /// the last node places nothing, so a double-click adds one node.
     func penDown(at viewPoint: CGPoint, shift: Bool) {
+        guard penReview == nil else { return }
         guard let page = selectedPage, let geometry = pageGeometry else { return }
         if let draft = penDraft, draft.pageID != page.id { penDraft = nil }
+        if penDraft == nil { penOrigin = gestureOrigin() }
         var draft = penDraft ?? LayoutPenDraft(pageID: page.id)
         let point = geometry.pagePoint(viewPoint)
         let tolerance = Self.hitToleranceView / geometry.scale
@@ -188,7 +203,9 @@ extension LayoutWorkspaceModel {
                   hypot(Double(point.x - last.p.x), Double(point.y - last.p.y)) <= tolerance {
             draft.press = nil
         } else {
-            let anchor = shift ? draft.nodes.last.map { LayoutPenDraft.shiftConstrained(point, from: $0.p) } ?? point : point
+            let snapped = snapPoint(point)
+            let anchor = shift ? draft.nodes.last.map { LayoutPenDraft.shiftConstrained(snapped, from: $0.p) } ?? snapped : snapped
+            retainSnapLines(x: [anchor.x], y: [anchor.y])
             draft.nodes.append(LayoutPenNode(p: anchor))
             draft.press = .init(anchor: anchor, thresholdPt: threshold, closes: false)
         }
@@ -207,7 +224,9 @@ extension LayoutWorkspaceModel {
             guard distance >= press.thresholdPt else { return }
             press.dragging = true
         }
-        let out = shift ? LayoutPenDraft.shiftConstrained(point, from: press.anchor) : point
+        let snapped = snapPoint(point)
+        let out = shift ? LayoutPenDraft.shiftConstrained(snapped, from: press.anchor) : snapped
+        retainSnapLines(x: [out.x], y: [out.y])
         // Back on the anchor: a corner again.
         draft.nodes[index].out = out == press.anchor ? nil : out
         draft.press = press
@@ -226,9 +245,13 @@ extension LayoutWorkspaceModel {
     /// The pointer moved with the button up: the rubber band follows it
     /// (on a 45° ray from the last node with Shift).
     func penMoved(to viewPoint: CGPoint, shift: Bool) {
+        guard penReview == nil else { return }
         guard tool == .pen, var draft = penDraft, draft.press == nil, let geometry = pageGeometry else { return }
         let point = geometry.pagePoint(viewPoint)
-        draft.rubberBand = shift ? draft.nodes.last.map { LayoutPenDraft.shiftConstrained(point, from: $0.p) } ?? point : point
+        let snapped = snapPoint(point)
+        let band = shift ? draft.nodes.last.map { LayoutPenDraft.shiftConstrained(snapped, from: $0.p) } ?? snapped : snapped
+        retainSnapLines(x: [band.x], y: [band.y])
+        draft.rubberBand = band
         if draft != penDraft { penDraft = draft }
     }
 
@@ -250,30 +273,59 @@ extension LayoutWorkspaceModel {
     }
 
     /// Send the draft as one `art.path.add` on its own page, one undo step
-    /// named "Add Path", and select the new path. The draft goes either
-    /// way; `false` when it had fewer than two nodes or the engine refused
-    /// it (`errorMessage` says why).
+    /// named "Add Path" and select the new path. Refusal retains the anchors
+    /// for explicit review against the current page, or Escape to discard.
     @discardableResult
     func commitPen(closed: Bool) -> Bool {
-        guard let draft = penDraft else { return false }
-        penDraft = nil
+        guard let draft = penDraft, penReview == nil else { return false }
         guard draft.nodes.count >= 2, let json = draft.specJSON(closed: closed) else { return false }
         var added: String?
-        let changed = document.performEngineEdit("Add Path", onError: { [weak self] in self?.fail($0) }) { engine in
-            let record = try engine.artAddPath(pageId: draft.pageID, specJson: json)
+        guard let origin = penOrigin, ownsPenPage else {
+            penReview = LayoutPenReview(closed: closed, origin: nil)
+            refuse("This path belongs to another page or document. Discard it to start a new path.")
+            return false
+        }
+        let changed = document.performScopedEngineEdit("Add Path", expectedHistory: origin.history,
+            onError: { [weak self] in self?.fail($0) }) { engine, admission in
+            let record = try engine.artAddPathNative(admission: admission, expectedRevision: origin.revision,
+                                                     pageId: draft.pageID, specJson: json)
             added = (try? JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any])
                 .flatMap { $0["node"] as? [String: Any] }?["id"] as? String
             return true
         }
-        guard changed else { return false }
+        guard changed else {
+            let current = gestureOrigin()
+            let samePage = current?.pageID == origin.pageID
+                && current?.history.incarnationId() == origin.history.incarnationId()
+            penReview = LayoutPenReview(closed: closed, origin: samePage ? current : nil)
+            return false
+        }
+        penDraft = nil
         clearError()
         if let added, selectedPage?.id == draft.pageID { setSelection([added]) }
         return true
     }
 
+    var ownsPenPage: Bool {
+        guard let draft = penDraft, let origin = penOrigin, draft.pageID == origin.pageID,
+              draft.pageID == selectedPage?.id, !origin.history.isClosed() else { return false }
+        return origin.history.incarnationId() == document.engine.documentLifecycleControl().incarnationId()
+    }
+
+    /// An explicit choice to use the shown anchor positions on the page
+    /// the user reviewed. If it changes again, the retry retains the draft.
+    @discardableResult
+    func addReviewedPenPath() -> Bool {
+        guard ownsPenPage, let review = penReview, let reviewed = review.origin,
+              reviewed.history.incarnationId() == penOrigin?.history.incarnationId() else { return false }
+        penOrigin = reviewed
+        penReview = nil
+        return commitPen(closed: review.closed)
+    }
+
     /// What the pen overlay draws on a page placed by `geometry`.
     func penDrawing(_ geometry: LayoutPageGeometry) -> LayoutPenDrawing {
-        guard let draft = penDraft, draft.pageID == selectedPage?.id else { return LayoutPenDrawing() }
+        guard let draft = penDraft, ownsPenPage else { return LayoutPenDrawing() }
         return LayoutPenDrawing.make(draft: draft, geometry: geometry,
                                      tolerancePt: Self.hitToleranceView / geometry.scale)
     }

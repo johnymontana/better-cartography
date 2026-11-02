@@ -81,6 +81,21 @@ impl Engine {
         to_json!(self.with(|s| s.add_path(&page_id, spec))?)
     }
 
+    /// Publish a pen draft against its originating document and revision.
+    pub fn art_add_path_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        page_id: String,
+        spec_json: String,
+    ) -> Result<String, EngineError> {
+        let spec = from_json!(spec_json, PathSpec)?;
+        to_json!(self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.add_path(&page_id, spec)
+        })?)
+    }
+
     /// One path's `PathRecord` as JSON: its record, SVG path data, local
     /// bounds and node count (#842).
     pub fn art_path_get(&self, art_id: String) -> Result<String, EngineError> {

@@ -949,6 +949,7 @@ const INSPECTED_BY: &[(&str, &str)] = &[
     ("layer.opacity.set", "layer.tree.list"),
     ("layer.scale_range.set", "layer.tree.list"),
     ("layer.visibility.set", "layer.tree.list"),
+    ("page.guide.set", "page.tree.list"),
     ("page.setup.set", "page.tree.list"),
     ("terrain.baseline.revert", "terrain.pipeline.get"),
     ("terrain.classes.run", "layer.tree.list"),
