@@ -144,7 +144,25 @@
                 ]
               },
               {
-                "$ref": "#complexArtwork"
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "layers": {
+                        "type": "array",
+                        "contains": {
+                          "$ref": "#representationLayer"
+                        }
+                      }
+                    },
+                    "required": [
+                      "layers"
+                    ]
+                  },
+                  {
+                    "$ref": "#complexArtwork"
+                  }
+                ]
               }
             ]
           }
@@ -181,7 +199,25 @@
             ]
           },
           {
-            "$ref": "#complexArtwork"
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "layers": {
+                    "type": "array",
+                    "contains": {
+                      "$ref": "#representationLayer"
+                    }
+                  }
+                },
+                "required": [
+                  "layers"
+                ]
+              },
+              {
+                "$ref": "#complexArtwork"
+              }
+            ]
           }
         ]
       }
@@ -248,7 +284,25 @@
         }
       ],
       "not": {
-        "$ref": "#complexArtwork"
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "layers": {
+                "type": "array",
+                "contains": {
+                  "$ref": "#representationLayer"
+                }
+              }
+            },
+            "required": [
+              "layers"
+            ]
+          },
+          {
+            "$ref": "#complexArtwork"
+          }
+        ]
       }
     },
     {
@@ -265,6 +319,157 @@
       },
       "required": [
         "measurement_policy"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "layers": {
+                "type": "array",
+                "contains": {
+                  "$ref": "#representationLayer"
+                }
+              }
+            },
+            "required": [
+              "layers"
+            ]
+          },
+          {
+            "$ref": "#complexArtwork"
+          }
+        ]
+      }
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 12
+        },
+        "measurement_policy": {
+          "type": "object"
+        },
+        "visibility": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "layers": {
+              "type": "array",
+              "contains": {
+                "$anchor": "representationLayer",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "children": {
+                        "type": "array",
+                        "contains": {
+                          "$ref": "#representationLayer"
+                        }
+                      }
+                    },
+                    "required": [
+                      "children"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "feature_overrides": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "layer": {
+                                "$anchor": "representationMap",
+                                "not": {
+                                  "additionalProperties": {
+                                    "not": {
+                                      "type": "object",
+                                      "properties": {
+                                        "geometry": {
+                                          "type": "object"
+                                        }
+                                      },
+                                      "required": [
+                                        "geometry"
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "required": [
+                              "layer"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "frames": {
+                                "not": {
+                                  "additionalProperties": {
+                                    "not": {
+                                      "$ref": "#representationMap"
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "required": [
+                              "frames"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "conflicts": {
+                                "type": "array",
+                                "contains": {
+                                  "type": "object",
+                                  "properties": {
+                                    "override": {
+                                      "type": "object",
+                                      "properties": {
+                                        "geometry": {
+                                          "type": "object"
+                                        }
+                                      },
+                                      "required": [
+                                        "geometry"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "override"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "conflicts"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "feature_overrides"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "layers"
+          ]
+        }
       ],
       "not": {
         "$ref": "#complexArtwork"
@@ -862,6 +1067,17 @@
           },
           "minItems": 2,
           "maxItems": 2
+        },
+        "geometry": {
+          "description": "A source-linked edited path, scoped like the other fields.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeometryOverride"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -870,6 +1086,197 @@
       "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
       "type": "string",
       "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
+    },
+    "GeometryOverride": {
+      "type": "object",
+      "properties": {
+        "base_hash": {
+          "description": "SHA-256 of the authoritative source geometry's WKB. A CRS comparison\nis also mandatory before reusing those coordinates.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "path": {
+          "$ref": "#/$defs/SourcePath"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "base_hash",
+        "crs",
+        "path"
+      ]
+    },
+    "SourcePath": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "Point"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MultiPoint"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "LineString"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MultiLineString"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "Polygon"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MultiPolygon"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "FeatureOverrideConflict": {
       "description": "An override a refresh held back (see the module documentation): kept\nas it was, drawn nowhere, until it is kept, relinked or reset.",
@@ -919,6 +1326,11 @@
           "description": "Its key names several features, before or after the refresh.",
           "type": "string",
           "const": "ambiguous"
+        },
+        {
+          "description": "The key still matches but its source path differs from the accepted base.",
+          "type": "string",
+          "const": "geometry_changed"
         }
       ]
     },
