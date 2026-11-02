@@ -322,6 +322,10 @@ type Template = fn(&Ids) -> Value;
 
 const TABLE: &[(&str, Template)] = &[
     ("page.tree.list", |_| json!({})),
+    (
+        "page.preflight.run",
+        |i| json!({"profile":"proof","scope":{"type":"page","page_id":i.page}}),
+    ),
     ("page.tree.add", |_| json!({"name": "Inset", "size": "A5"})),
     // The page holds the locked stamp: removing it is refused (REFUSED).
     ("page.tree.remove", |i| json!({"page_id": i.page})),
