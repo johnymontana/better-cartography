@@ -74,8 +74,13 @@ struct PrintPreflightTests {
         await review.apply(row: index, choice: 0, from: accepted, in: document)
         #expect(document.engine.revision() == after.report.revision)
         manager.undo()
+        // AppKit has applied the step. The inspector's revision changes when
+        // the document publishes its asynchronous history refresh.
+        try await document.synchronizeAgentContext(attachSelection: false)
         await review.refresh(document, for: review.key(document))
         let restored = try #require(review.result)
+        #expect(restored.report.revision == document.engine.revision())
+        #expect(restored.report.revision > after.report.revision)
         #expect(restored.report.findings.contains { $0.code == "TXT-01" })
         #expect(restored.report.accepted.isEmpty)
     }

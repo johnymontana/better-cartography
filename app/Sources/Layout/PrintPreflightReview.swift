@@ -58,14 +58,20 @@ struct PrintFinding: Decodable, Sendable {
         case "IMG-02":
             let ppi = evidence["effective_ppi"]?.arrayValue?.compactMap(\.doubleValue).min()
             let resolution = ppi.map { $0.formatted(.number.precision(.fractionLength(0...1))) } ?? "Unknown"
-            return "\(resolution) ppi effective. The profile requires \(count("required_ppi")) ppi. Pixels cannot be invented. Relink a finer image or accept the warning."
+            return "\(resolution) ppi at this size. The profile requires \(count("required_ppi")) ppi. Place the image at a smaller size, relink a higher-resolution image, or accept the warning."
         case "FONT-01":
             let families = evidence["font_uses"]?.arrayValue?.compactMap { $0["requested"]?.stringValue } ?? []
             return "Review the printed fonts and glyphs for \(families.joined(separator: ", "))."
         case "BLEED-01":
             return "Artwork reaches the trim. Bleed is \(count("bleed_pt")) pt and this profile requires \(count("required_bleed_pt")) pt."
         case "CLR-01":
-            return evidence["detail"]?.stringValue ?? "A spot ink is incompatible with the selected output intent."
+            if evidence["reason"]?.stringValue == "output_intent" {
+                if let requested = evidence["requested"]?.stringValue {
+                    return "The document cannot use “\(requested)” as its press profile. Choose an available ICC profile. See Evidence for the reason."
+                }
+                return "PDF/X-4 needs a press profile. Set a working CMYK profile for the document or specify a packaged ICC profile under Output intent."
+            }
+            return "A spot ink is incompatible with the selected output intent."
         case "ASSET-01":
             let asset = evidence["source_name"]?.stringValue ?? evidence["asset"]?.stringValue ?? "Artwork asset"
             return "\(asset) · \(evidence["reason"]?.stringValue?.replacingOccurrences(of: "_", with: " ") ?? "Review source")"
