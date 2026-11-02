@@ -7,9 +7,8 @@
 //! Slots are bottom first. A refused value of the slot being added or
 //! edited is reported at the argument that holds it (`/width_pt`,
 //! `/opacity`, `/dash`, `/paint`, …); one of another slot at
-//! `/slots/<i>/<field>`. Inside and outside stroke alignment arrive with
-//! #894 and are refused as `unavailable`; text takes one plain fill and no
-//! stroke (#845).
+//! `/slots/<i>/<field>`. Closed paths accept inside and outside alignment.
+//! Text takes one plain fill (#845).
 
 use carto_core::Appearance;
 use carto_core::art::{
@@ -31,8 +30,7 @@ pub enum SlotKindName {
     Stroke,
 }
 
-/// Where a stroke sits on the outline, as asked: only `center` draws today;
-/// `inside` and `outside` are refused as unavailable until #894.
+/// Where the stroke sits relative to a closed outline. Open paths use center.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StrokeAlignRequest {
@@ -67,6 +65,10 @@ pub struct SlotSpec {
     /// A stroke's alignment; center when absent.
     #[serde(default)]
     pub align: Option<StrokeAlignRequest>,
+    #[serde(default)]
+    pub width_profile: Option<Vec<[f64; 2]>>,
+    #[serde(default)]
+    pub markers: Option<carto_core::art::stroke_detail::StrokeMarkers>,
     /// 0 to 1; 1 when absent.
     #[serde(default)]
     pub opacity: Option<f64>,
@@ -97,6 +99,8 @@ impl SlotSpec {
             join: None,
             dash: None,
             align: None,
+            width_profile: None,
+            markers: None,
             opacity: None,
             blend: None,
             enabled: None,
@@ -140,6 +144,10 @@ pub struct SlotPatch {
     pub dash: Option<Option<Vec<f64>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align: Option<StrokeAlignRequest>,
+    #[serde(default)]
+    pub width_profile: Option<Vec<[f64; 2]>>,
+    #[serde(default)]
+    pub markers: Option<carto_core::art::stroke_detail::StrokeMarkers>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -220,25 +228,18 @@ fn missing_slot(slot_id: &str) -> SessionError {
     )
 }
 
-/// The alignment a stroke may be stored with: centred; inside and outside
-/// are refused as unavailable until #894.
-fn align_of(align: StrokeAlignRequest) -> Result<StrokeAlign, SessionError> {
-    match align {
-        StrokeAlignRequest::Center => Ok(StrokeAlign::Center),
-        StrokeAlignRequest::Inside | StrokeAlignRequest::Outside => Err(refused(
-            "",
-            ArtError::unavailable(
-                ArtField::SlotAlign,
-                "#894",
-                "stroke alignment inside or outside the outline arrives with #894; \
-                 give center",
-            ),
-        )),
+impl From<StrokeAlignRequest> for StrokeAlign {
+    fn from(value: StrokeAlignRequest) -> Self {
+        match value {
+            StrokeAlignRequest::Center => Self::Center,
+            StrokeAlignRequest::Inside => Self::Inside,
+            StrokeAlignRequest::Outside => Self::Outside,
+        }
     }
 }
 
 /// Refuse the stroke fields given for a fill slot, at the first one.
-fn no_stroke_fields(given: [(bool, &str); 5]) -> Result<(), SessionError> {
+fn no_stroke_fields<const N: usize>(given: [(bool, &str); N]) -> Result<(), SessionError> {
     match given.into_iter().find(|(given, _)| *given) {
         Some((_, field)) => Err(invalid(
             &format!("/{field}"),
@@ -387,6 +388,8 @@ impl Session {
                     (spec.join.is_some(), "join"),
                     (spec.dash.is_some(), "dash"),
                     (spec.align.is_some(), "align"),
+                    (spec.width_profile.is_some(), "width_profile"),
+                    (spec.markers.is_some(), "markers"),
                 ])?;
                 SlotKind::Fill
             }
@@ -395,7 +398,9 @@ impl Session {
                 cap: spec.cap.unwrap_or(LineCap::Butt),
                 join: spec.join.unwrap_or(LineJoin::Miter),
                 dash: spec.dash,
-                align: spec.align.map_or(Ok(StrokeAlign::Center), align_of)?,
+                align: spec.align.map(StrokeAlign::from).unwrap_or_default(),
+                width_profile: spec.width_profile.unwrap_or_default(),
+                markers: spec.markers.unwrap_or_default(),
             },
         };
         let slot = AppearanceSlot {
@@ -438,6 +443,8 @@ impl Session {
                 (patch.join.is_some(), "join"),
                 (patch.dash.is_some(), "dash"),
                 (patch.align.is_some(), "align"),
+                (patch.width_profile.is_some(), "width_profile"),
+                (patch.markers.is_some(), "markers"),
             ])?,
             SlotKind::Stroke {
                 width_pt,
@@ -445,7 +452,15 @@ impl Session {
                 join,
                 dash,
                 align,
+                width_profile,
+                markers,
             } => {
+                if let Some(v) = patch.width_profile {
+                    *width_profile = v;
+                }
+                if let Some(v) = patch.markers {
+                    *markers = v;
+                }
                 if let Some(v) = patch.width_pt {
                     *width_pt = v;
                 }
@@ -459,7 +474,7 @@ impl Session {
                     dash.clone_from(v);
                 }
                 if let Some(v) = patch.align {
-                    *align = align_of(v)?;
+                    *align = v.into();
                 }
             }
         }
@@ -590,6 +605,7 @@ impl Session {
         after: Appearance,
         edited: Option<usize>,
     ) -> Result<bool, SessionError> {
+        self.terrain_writable()?;
         let node = self
             .project
             .art(id)
@@ -940,6 +956,48 @@ mod tests {
     }
 
     #[test]
+    fn stroke_detail_schema_follows_page_edits_undo_and_reopen() {
+        let (mut s, page) = session();
+        let art = rect(&mut s, &page, Color::WHITE);
+        let slot = s
+            .art_appearance_add(
+                &art,
+                SlotSpec {
+                    align: Some(StrokeAlignRequest::Inside),
+                    ..stroke(4., Color::BLACK)
+                },
+            )
+            .unwrap();
+        s.set_measurement_policy(
+            s.revision(),
+            carto_core::measurement::MeasurementPolicy::default(),
+        )
+        .unwrap();
+        let value = serde_json::to_value(&s.project).unwrap();
+        assert_eq!(value["schema_version"], 15);
+        assert_eq!(
+            carto_core::Project::from_json(&value.to_string())
+                .unwrap()
+                .schema_version,
+            15
+        );
+        for version in [6, 7, 8, 9, 14, 16] {
+            let mut under = value.clone();
+            under["schema_version"] = version.into();
+            assert!(
+                carto_core::Project::from_json(&under.to_string()).is_err(),
+                "accepted {version}"
+            );
+        }
+        assert!(s.art_appearance_remove(&art, &slot.id.to_string()).unwrap());
+        assert_eq!(s.project.schema_version, 9);
+        s.undo().unwrap();
+        assert_eq!(s.project.schema_version, 15);
+        s.redo().unwrap();
+        assert_eq!(s.project.schema_version, 9);
+    }
+
+    #[test]
     fn bad_slots_locks_and_text_are_refused_without_a_change() {
         let (mut s, page) = session();
         let art = rect(&mut s, &page, Color::rgb(0xcc, 0x33, 0x33));
@@ -949,12 +1007,12 @@ mod tests {
             .art_appearance_add(
                 &art,
                 SlotSpec {
-                    align: Some(StrokeAlignRequest::Outside),
+                    width_profile: Some(vec![[0.0, 0.0], [0.5, 6.0]]),
                     ..stroke(1.0, Color::BLACK)
                 },
             )
             .unwrap_err();
-        assert_eq!(refused_at(e), ("/align".into(), "unavailable".into()));
+        assert_eq!(refused_at(e), ("/width_profile".into(), "range".into()));
         let e = s
             .art_appearance_set(
                 &art,

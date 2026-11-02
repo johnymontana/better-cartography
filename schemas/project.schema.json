@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 13
+      "maximum": 15
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -160,7 +160,14 @@
                     ]
                   },
                   {
-                    "$ref": "#complexArtwork"
+                    "anyOf": [
+                      {
+                        "$ref": "#complexArtwork"
+                      },
+                      {
+                        "$ref": "#detailedStrokes"
+                      }
+                    ]
                   }
                 ]
               }
@@ -215,7 +222,14 @@
                 ]
               },
               {
-                "$ref": "#complexArtwork"
+                "anyOf": [
+                  {
+                    "$ref": "#complexArtwork"
+                  },
+                  {
+                    "$ref": "#detailedStrokes"
+                  }
+                ]
               }
             ]
           }
@@ -300,7 +314,14 @@
             ]
           },
           {
-            "$ref": "#complexArtwork"
+            "anyOf": [
+              {
+                "$ref": "#complexArtwork"
+              },
+              {
+                "$ref": "#detailedStrokes"
+              }
+            ]
           }
         ]
       }
@@ -337,7 +358,14 @@
             ]
           },
           {
-            "$ref": "#complexArtwork"
+            "anyOf": [
+              {
+                "$ref": "#complexArtwork"
+              },
+              {
+                "$ref": "#detailedStrokes"
+              }
+            ]
           }
         ]
       }
@@ -472,7 +500,14 @@
         }
       ],
       "not": {
-        "$ref": "#complexArtwork"
+        "anyOf": [
+          {
+            "$ref": "#complexArtwork"
+          },
+          {
+            "$ref": "#detailedStrokes"
+          }
+        ]
       }
     },
     {
@@ -611,6 +646,184 @@
                                       "type": "array",
                                       "contains": {
                                         "$ref": "#paintedArt"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "children"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "items"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "pages"
+              ]
+            }
+          ]
+        }
+      ],
+      "not": {
+        "$ref": "#detailedStrokes"
+      }
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 15
+        },
+        "measurement_policy": {
+          "type": "object"
+        },
+        "visibility": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "$anchor": "detailedStrokes",
+          "allOf": [
+            {
+              "type": "object",
+              "properties": {
+                "pages": {
+                  "type": "array",
+                  "contains": {
+                    "type": "object",
+                    "properties": {
+                      "items": {
+                        "type": "array",
+                        "contains": {
+                          "$anchor": "strokeDetailNode",
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "appearance": {
+                                  "type": "object",
+                                  "properties": {
+                                    "slots": {
+                                      "type": "array",
+                                      "contains": {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "allOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "const": "stroke"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "type"
+                                                ]
+                                              },
+                                              {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "align": {
+                                                        "enum": [
+                                                          "inside",
+                                                          "outside"
+                                                        ]
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "align"
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "width_profile": {
+                                                        "type": "array",
+                                                        "minItems": 1
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "width_profile"
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "markers": {
+                                                        "anyOf": [
+                                                          {
+                                                            "type": "object",
+                                                            "properties": {
+                                                              "start": {
+                                                                "type": "object"
+                                                              }
+                                                            },
+                                                            "required": [
+                                                              "start"
+                                                            ]
+                                                          },
+                                                          {
+                                                            "type": "object",
+                                                            "properties": {
+                                                              "end": {
+                                                                "type": "object"
+                                                              }
+                                                            },
+                                                            "required": [
+                                                              "end"
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "markers"
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "kind"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "slots"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "appearance"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "object",
+                                  "properties": {
+                                    "children": {
+                                      "type": "array",
+                                      "contains": {
+                                        "$ref": "#strokeDetailNode"
                                       }
                                     }
                                   },
@@ -5936,6 +6149,21 @@
               "$ref": "#/$defs/StrokeAlign",
               "default": "center"
             },
+            "width_profile": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "markers": {
+              "$ref": "#/$defs/StrokeMarkers"
+            },
             "type": {
               "type": "string",
               "const": "stroke"
@@ -5950,10 +6178,55 @@
       ]
     },
     "StrokeAlign": {
-      "description": "Where a stroke slot's line sits on the outline: centred on it. Inside\nand outside alignment arrive with #894; nothing that cannot be drawn is\nstored.",
+      "description": "Placement of the stroke relative to a path. Inside and outside apply to closed contours.",
       "type": "string",
       "enum": [
-        "center"
+        "center",
+        "inside",
+        "outside"
+      ]
+    },
+    "StrokeMarkers": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeMarker"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeMarker"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "StrokeMarker": {
+      "type": "object",
+      "properties": {
+        "shape": {
+          "$ref": "#/$defs/MarkerShape"
+        },
+        "size_pt": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "shape",
+        "size_pt"
       ]
     },
     "Effect": {

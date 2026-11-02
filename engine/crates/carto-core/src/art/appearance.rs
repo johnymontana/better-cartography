@@ -262,9 +262,7 @@ impl SlotId {
         SlotId(Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0002));
 }
 
-/// Where a stroke slot's line sits on the outline: centred on it. Inside
-/// and outside alignment arrive with #894; nothing that cannot be drawn is
-/// stored.
+/// Placement of the stroke relative to a path. Inside and outside apply to closed contours.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -272,6 +270,8 @@ impl SlotId {
 pub enum StrokeAlign {
     #[default]
     Center,
+    Inside,
+    Outside,
 }
 
 fn butt() -> LineCap {
@@ -315,10 +315,22 @@ pub enum SlotKind {
         dash: Option<Vec<f64>>,
         #[serde(default)]
         align: StrokeAlign,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        width_profile: Vec<[f64; 2]>,
+        #[serde(
+            default,
+            skip_serializing_if = "super::stroke_detail::StrokeMarkers::is_empty"
+        )]
+        markers: super::stroke_detail::StrokeMarkers,
     },
 }
 
 impl SlotKind {
+    /// Whether this slot needs a path outline and endpoint geometry.
+    pub fn uses_stroke_detail(&self) -> bool {
+        matches!(self, Self::Stroke {align,width_profile,markers,..} if *align!=StrokeAlign::Center || !width_profile.is_empty() || !markers.is_empty())
+    }
+
     /// A plain stroke `width_pt` wide: butt caps, miter joins, solid,
     /// centred.
     pub fn stroke(width_pt: f64) -> SlotKind {
@@ -328,6 +340,8 @@ impl SlotKind {
             join: LineJoin::Miter,
             dash: None,
             align: StrokeAlign::Center,
+            width_profile: Vec::new(),
+            markers: Default::default(),
         }
     }
 
@@ -417,9 +431,18 @@ impl AppearanceSlot {
                 format!("{what} opacity must be 0 to 1, not {}", self.opacity),
             ));
         }
-        let SlotKind::Stroke { width_pt, dash, .. } = &self.kind else {
+        let SlotKind::Stroke {
+            width_pt,
+            dash,
+            width_profile,
+            markers,
+            ..
+        } = &self.kind
+        else {
             return Ok(());
         };
+        super::stroke_detail::validate_profile(width_profile)?;
+        markers.validate()?;
         if !(width_pt.is_finite() && (0.0..=MAX_ART_EXTENT_PT).contains(width_pt)) {
             return Err(ArtError::new(
                 ArtField::SlotWidthPt,
@@ -457,13 +480,17 @@ impl AppearanceSlot {
                 join,
                 dash,
                 align: StrokeAlign::Center,
-            } if *width_pt > 0.0 => Some(dl::Stroke {
-                paint: paint(self),
-                width: *width_pt as f32,
-                cap: *cap,
-                join: *join,
-                dash: dash.as_ref().map(|d| d.iter().map(|v| *v as f32).collect()),
-            }),
+                width_profile,
+                markers,
+            } if width_profile.is_empty() && markers.is_empty() && *width_pt > 0.0 => {
+                Some(dl::Stroke {
+                    paint: paint(self),
+                    width: *width_pt as f32,
+                    cap: *cap,
+                    join: *join,
+                    dash: dash.as_ref().map(|d| d.iter().map(|v| *v as f32).collect()),
+                })
+            }
             _ => None,
         }
     }
@@ -643,8 +670,8 @@ impl Appearance {
     /// a transform's scale would change on the page.
     pub fn has_scalable_stroke(&self) -> bool {
         self.slots.iter().any(|s| {
-            matches!(&s.kind, SlotKind::Stroke { width_pt, dash, .. }
-                if *width_pt > 0.0 || dash.is_some())
+            matches!(&s.kind, SlotKind::Stroke { width_pt, dash, width_profile, markers, .. }
+                if *width_pt > 0.0 || dash.is_some() || width_profile.iter().any(|v| v[1] > 0.) || !markers.is_empty())
         })
     }
 
@@ -655,8 +682,21 @@ impl Appearance {
     pub fn with_strokes_scaled(&self, factor: f64) -> Appearance {
         let mut next = self.clone();
         for slot in &mut next.slots {
-            if let SlotKind::Stroke { width_pt, dash, .. } = &mut slot.kind {
+            if let SlotKind::Stroke {
+                width_pt,
+                dash,
+                width_profile,
+                markers,
+                ..
+            } = &mut slot.kind
+            {
                 *width_pt *= factor;
+                for stop in width_profile {
+                    stop[1] *= factor;
+                }
+                for marker in [&mut markers.start, &mut markers.end].into_iter().flatten() {
+                    marker.size_pt *= factor;
+                }
                 if let Some(dash) = dash {
                     for v in dash.iter_mut() {
                         *v *= factor;
@@ -667,12 +707,12 @@ impl Appearance {
         next
     }
 
-    /// The widest line an enabled stroke slot draws, in points; `None`
-    /// when none draws one.
+    /// Width of the widest enabled centered constant-width slot. Detailed
+    /// slots are hit-tested against the filled geometry they draw.
     pub fn widest_enabled_stroke_pt(&self) -> Option<f64> {
         self.slots
             .iter()
-            .filter(|s| s.enabled)
+            .filter(|s| s.enabled && !s.kind.uses_stroke_detail())
             .filter_map(|s| match s.kind {
                 SlotKind::Stroke { width_pt, .. } if width_pt > 0.0 => Some(width_pt),
                 _ => None,
@@ -708,7 +748,11 @@ impl Appearance {
                 join: LineJoin::Miter,
                 dash: None,
                 align: StrokeAlign::Center,
+                width_profile,
+                markers,
             } = &first.kind
+            && width_profile.is_empty()
+            && markers.is_empty()
         {
             stroke = Some(Stroke::new(first.paint.clone(), *width_pt));
             rest = tail;
@@ -927,13 +971,16 @@ pub(super) fn layer_items(
     appearance: &Appearance,
     make: impl Fn(Option<dl::Paint>, Option<dl::Stroke>) -> Vec<Item>,
 ) -> Vec<Item> {
-    layer_items_with(appearance, &mut AppearanceSlot::ir_paint, make)
+    layer_items_with(appearance, &mut AppearanceSlot::ir_paint, make, |_, _| {
+        Vec::new()
+    })
 }
 
 pub(super) fn layer_items_with(
     appearance: &Appearance,
     paint: &mut dyn FnMut(&AppearanceSlot) -> dl::Paint,
     make: impl Fn(Option<dl::Paint>, Option<dl::Stroke>) -> Vec<Item>,
+    detailed: impl Fn(&AppearanceSlot, dl::Paint) -> Vec<Item>,
 ) -> Vec<Item> {
     let drawn: Vec<&AppearanceSlot> = appearance
         .slots
@@ -941,6 +988,7 @@ pub(super) fn layer_items_with(
         .filter(|s| {
             s.enabled
                 && (s.kind.is_fill()
+                    || s.kind.uses_stroke_detail()
                     || matches!(s.kind, SlotKind::Stroke { width_pt, .. } if width_pt > 0.0))
         })
         .collect();
@@ -959,7 +1007,11 @@ pub(super) fn layer_items_with(
             i += 2;
             continue;
         }
-        let own = make(fill, slot.ir_stroke(paint));
+        let own = if slot.kind.uses_stroke_detail() {
+            detailed(slot, paint(slot))
+        } else {
+            make(fill, slot.ir_stroke(paint))
+        };
         if slot.is_plain() {
             items.extend(own);
         } else if !own.is_empty() {
@@ -1084,6 +1136,8 @@ mod tests {
                         join: LineJoin::Bevel,
                         dash: Some(vec![6.0, 2.0]),
                         align: StrokeAlign::Center,
+                        width_profile: Vec::new(),
+                        markers: Default::default(),
                     },
                     Color::WHITE,
                 )
@@ -1203,7 +1257,8 @@ mod tests {
             r#"{"fill":null,"slots":[]}"#,
             r#"{"stack":[]}"#,
             r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"fill"},"paint":{"type":"solid","color":"#000000"},"glow":1}]}"##,
-            r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"stroke","width_pt":1,"align":"inside"},"paint":{"type":"solid","color":"#000000"}}]}"##,
+            r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"stroke","width_pt":1,"alignment":"inside"},"paint":{"type":"solid","color":"#000000"}}]}"##,
+            r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"stroke","width_pt":1,"align":"diagonal"},"paint":{"type":"solid","color":"#000000"}}]}"##,
             r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"hatch"},"paint":{"type":"solid","color":"#000000"}}]}"##,
         ] {
             assert!(serde_json::from_str::<Appearance>(bad).is_err(), "{bad}");

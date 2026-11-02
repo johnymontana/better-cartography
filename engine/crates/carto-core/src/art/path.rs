@@ -390,21 +390,26 @@ pub(super) fn to_items_with(
             feature: None,
         })
     };
-    layer_items_with(appearance, paint, |fill, stroke| {
-        let fill = fill.filter(|_| !closed.is_empty());
-        if fill.is_none() && stroke.is_none() {
-            return Vec::new();
-        }
-        // `fill` is only set when a subpath is closed.
-        if fill.is_some() && closed.len() < subpaths.len() {
-            let mut items = vec![item(&closed, fill, None)];
-            if stroke.is_some() {
-                items.push(item(subpaths, None, stroke));
+    layer_items_with(
+        appearance,
+        paint,
+        |fill, stroke| {
+            let fill = fill.filter(|_| !closed.is_empty());
+            if fill.is_none() && stroke.is_none() {
+                return Vec::new();
             }
-            return items;
-        }
-        vec![item(subpaths, fill, stroke)]
-    })
+            // `fill` is only set when a subpath is closed.
+            if fill.is_some() && closed.len() < subpaths.len() {
+                let mut items = vec![item(&closed, fill, None)];
+                if stroke.is_some() {
+                    items.push(item(subpaths, None, stroke));
+                }
+                return items;
+            }
+            vec![item(subpaths, fill, stroke)]
+        },
+        |slot, ink| super::stroke_detail::items(subpaths, fill_rule, slot, ink),
+    )
 }
 
 // --- SVG path data ------------------------------------------------------------

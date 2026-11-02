@@ -28,6 +28,8 @@ fn add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         join: a.opt::<LineJoin>("join")?,
         dash: a.opt::<Vec<f64>>("dash")?,
         align: a.opt::<StrokeAlignRequest>("align")?,
+        width_profile: a.opt("width_profile")?,
+        markers: a.opt("markers")?,
         opacity: a.opt_f64("opacity")?,
         blend: a.opt::<BlendMode>("blend")?,
         enabled: a.opt_bool("enabled")?,
@@ -51,6 +53,8 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         // Given as null, a solid line; absent, unchanged.
         dash: a.opt::<Option<Vec<f64>>>("dash")?,
         align: a.opt::<StrokeAlignRequest>("align")?,
+        width_profile: a.opt("width_profile")?,
+        markers: a.opt("markers")?,
         opacity: a.opt_f64("opacity")?,
         blend: a.opt::<BlendMode>("blend")?,
         enabled: a.opt_bool("enabled")?,

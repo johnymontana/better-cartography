@@ -158,7 +158,9 @@ fn art_appearance_adapters_match_session_and_one_history_step() {
     // Add, with every argument.
     let args = json!({"art_id": art, "kind": "stroke", "paint": "#ff000080",
         "width_pt": 6.0, "cap": "round", "join": "bevel", "dash": [6.0, 2.0],
-        "align": "center", "opacity": 0.5, "blend": "multiply", "enabled": false,
+        "align": "center", "width_profile": [[0,0],[0.5,6],[1,0]],
+        "markers":{"end":{"shape":"triangle","size_pt":8}},
+        "opacity": 0.5, "blend": "multiply", "enabled": false,
         "overprint": true, "index": 0});
     let id = art.clone();
     assert_edit_matches(
@@ -175,6 +177,14 @@ fn art_appearance_adapters_match_session_and_one_history_step() {
                     join: Some(LineJoin::Bevel),
                     dash: Some(vec![6.0, 2.0]),
                     align: Some(StrokeAlignRequest::Center),
+                    width_profile: Some(vec![[0., 0.], [0.5, 6.], [1., 0.]]),
+                    markers: Some(carto_core::art::stroke_detail::StrokeMarkers {
+                        start: None,
+                        end: Some(carto_core::art::stroke_detail::StrokeMarker {
+                            shape: carto_core::MarkerShape::Triangle,
+                            size_pt: 8.,
+                        }),
+                    }),
                     opacity: Some(0.5),
                     blend: Some(BlendMode::Multiply),
                     enabled: Some(false),
@@ -195,13 +205,17 @@ fn art_appearance_adapters_match_session_and_one_history_step() {
         result_json(&s.art_appearance_get(&art).unwrap().slots[0]).unwrap()
     );
     assert_eq!(added["kind"]["dash"], json!([6.0, 2.0]));
+    assert_eq!(added["kind"]["width_profile"][1], json!([0.5, 6.0]));
+    assert_eq!(added["kind"]["markers"]["end"]["shape"], "triangle");
     s.undo().unwrap();
     assert_reads_every_argument(&mut s, "art.appearance.add", args);
     s.undo().unwrap();
     // Set, with every argument.
     let args = json!({"art_id": art, "slot_id": slots[1], "paint": "#000000",
         "width_pt": 1.5, "cap": "square", "join": "round", "dash": [3.0, 1.0],
-        "align": "center", "opacity": 0.75, "blend": "screen", "enabled": true,
+        "align": "center", "width_profile": [[0,2],[1,3]],
+        "markers": {"start":{"shape":"diamond","size_pt":5}},
+        "opacity": 0.75, "blend": "screen", "enabled": true,
         "overprint": true});
     let (id, slot) = (art.clone(), slots[1].clone());
     assert_edit_matches(
@@ -212,7 +226,9 @@ fn art_appearance_adapters_match_session_and_one_history_step() {
         &move |s| {
             let patch: SlotPatch = serde_json::from_value(json!({"paint": "#000000",
             "width_pt": 1.5, "cap": "square", "join": "round", "dash": [3.0, 1.0],
-            "align": "center", "opacity": 0.75, "blend": "screen", "enabled": true,
+            "align": "center", "width_profile": [[0,2],[1,3]],
+        "markers": {"start":{"shape":"diamond","size_pt":5}},
+        "opacity": 0.75, "blend": "screen", "enabled": true,
             "overprint": true}))
             .unwrap();
             assert!(s.art_appearance_set(&id, &slot, patch).unwrap());
@@ -331,9 +347,9 @@ fn art_appearance_rows_report_missing_targets_locks_and_bad_slots() {
         ),
         (
             "art.appearance.add",
-            json!({"art_id": art, "kind": "stroke", "paint": "#ffffff", "align": "inside"}),
-            "/align",
-            "unavailable",
+            json!({"art_id": art, "kind": "stroke", "paint": "#ffffff", "width_profile": [[0,0],[0.5,6]]}),
+            "/width_profile",
+            "range",
         ),
         (
             "art.appearance.set",
@@ -364,9 +380,6 @@ fn art_appearance_rows_report_missing_targets_locks_and_bad_slots() {
             "{operation}: {}",
             errors[0].message
         );
-        if code == "unavailable" {
-            assert!(errors[0].message.contains("#894"), "{}", errors[0].message);
-        }
     }
     assert_eq!(s.revision(), revision, "nothing was committed");
     // A locked node refuses every edit, and its appearance can be read.
