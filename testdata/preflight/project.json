@@ -1,0 +1,304 @@
+{
+  "schema_version": 6,
+  "document_id": "00000893-0000-4000-8000-0000000000c8",
+  "revision": 17,
+  "name": "Preflight fixture",
+  "crs": {
+    "kind": "epsg",
+    "code": 3857
+  },
+  "view": {
+    "extent": {
+      "min_x": -1,
+      "min_y": -1,
+      "max_x": 1,
+      "max_y": 1
+    },
+    "rotation_deg": 0
+  },
+  "layers": [],
+  "terrain_presets": {},
+  "pages": [
+    {
+      "id": "00000893-0000-4000-8000-000000000064",
+      "name": "Preflight sheet",
+      "size_pt": [
+        400,
+        300
+      ],
+      "margins_pt": [
+        10,
+        10,
+        10,
+        10
+      ],
+      "bleed_pt": 0,
+      "guides": [],
+      "items": [
+        {
+          "id": "00000893-0000-4000-8000-000000000001",
+          "name": "Footer at trim",
+          "visible": true,
+          "locked": false,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            10,
+            290
+          ],
+          "appearance": {
+            "fill": {
+              "type": "solid",
+              "color": "#35484c"
+            },
+            "stroke": null
+          },
+          "kind": {
+            "type": "rect",
+            "w": 90,
+            "h": 10
+          }
+        },
+        {
+          "id": "00000893-0000-4000-8000-000000000002",
+          "name": "Title",
+          "visible": true,
+          "locked": false,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            22,
+            30
+          ],
+          "appearance": {
+            "fill": {
+              "type": "solid",
+              "color": "#35484c"
+            },
+            "stroke": null
+          },
+          "kind": {
+            "type": "text",
+            "anchor": [
+              0,
+              0
+            ],
+            "content": "Fire lookouts",
+            "font": {
+              "family": "Aventa Next",
+              "size_pt": 12,
+              "weight": 400,
+              "italic": false
+            },
+            "align": "left",
+            "tracking_pt": 0
+          }
+        },
+        {
+          "id": "00000893-0000-4000-8000-000000000003",
+          "name": "Field note",
+          "visible": true,
+          "locked": false,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            22,
+            50
+          ],
+          "appearance": {
+            "fill": {
+              "type": "solid",
+              "color": "#35484c"
+            },
+            "stroke": null
+          },
+          "kind": {
+            "type": "text",
+            "anchor": [
+              0,
+              0
+            ],
+            "content": "First line\nSecond line\nThird line",
+            "font": {
+              "family": "Helvetica",
+              "size_pt": 12,
+              "weight": 400,
+              "italic": false
+            },
+            "align": "left",
+            "tracking_pt": 0,
+            "frame": {
+              "type": "area",
+              "w": 160,
+              "h": 15
+            }
+          }
+        },
+        {
+          "id": "00000893-0000-4000-8000-000000000004",
+          "name": "Locator relief",
+          "visible": true,
+          "locked": false,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            20,
+            95
+          ],
+          "appearance": {
+            "fill": null,
+            "stroke": null
+          },
+          "kind": {
+            "type": "image",
+            "asset": "gradient.png",
+            "sha256": "12ef80170d1eca8a19798724348cc87495278e55132ed15b73246428b5c6bd1e",
+            "px": [
+              32,
+              16
+            ],
+            "crop_px": [
+              0,
+              0,
+              32,
+              16
+            ],
+            "w": 32,
+            "h": 16,
+            "source_name": "gradient.png"
+          }
+        },
+        {
+          "id": "00000893-0000-4000-8000-000000000005",
+          "name": "Spot legend key",
+          "visible": true,
+          "locked": false,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            20,
+            145
+          ],
+          "appearance": {
+            "fill": {
+              "type": "solid",
+              "color": {
+                "model": "spot",
+                "name": "Reflex Blue",
+                "tint": 100,
+                "alternate": "#001489"
+              }
+            },
+            "stroke": null
+          },
+          "kind": {
+            "type": "rect",
+            "w": 32,
+            "h": 10
+          }
+        },
+        {
+          "id": "00000893-0000-4000-8000-000000000006",
+          "name": "Unavailable picture",
+          "visible": true,
+          "locked": false,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            90,
+            95
+          ],
+          "appearance": {
+            "fill": null,
+            "stroke": null
+          },
+          "kind": {
+            "type": "image",
+            "asset": "unavailable.png",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "px": [
+              32,
+              16
+            ],
+            "crop_px": [
+              0,
+              0,
+              32,
+              16
+            ],
+            "w": 32,
+            "h": 16,
+            "source_name": "unavailable.png"
+          }
+        },
+        {
+          "id": "00000893-0000-4000-8000-000000000007",
+          "name": "Stored source credit",
+          "visible": true,
+          "locked": false,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            20,
+            245
+          ],
+          "appearance": {
+            "fill": {
+              "type": "solid",
+              "color": "#35484c"
+            },
+            "stroke": null
+          },
+          "kind": {
+            "type": "attribution",
+            "scope": {
+              "type": "page"
+            },
+            "text_style": {
+              "font": {
+                "family": "Helvetica",
+                "size_pt": 12,
+                "weight": 400,
+                "italic": false
+              }
+            },
+            "credits": [
+              "Previously visible source"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "00000893-0000-4000-8000-000000000065",
+      "name": "Blank verso",
+      "size_pt": [
+        400,
+        300
+      ],
+      "margins_pt": [
+        10,
+        10,
+        10,
+        10
+      ],
+      "bleed_pt": 0,
+      "guides": [],
+      "items": []
+    }
+  ]
+}

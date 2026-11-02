@@ -16979,6 +16979,73 @@
       }
     },
     {
+      "id": "page.preflight.run",
+      "version": 1,
+      "domain": "page",
+      "kind": "inspect",
+      "summary": "Inspect visible page artwork at one document revision for bleed, fonts, overset, image PPI, RGB output intent conflicts with spot inks, managed image integrity and attribution. Returns stable page/artwork targets and revision-guarded remedies.",
+      "arguments": [
+        {
+          "name": "profile",
+          "type": "enum",
+          "values": [
+            "pdfx4",
+            "proof"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Print profile. Both check 3 mm bleed at trim and 300 ppi effective resolution. PDF/X-4 checks the output intent."
+        },
+        {
+          "name": "scope",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/PreflightScope",
+          "unit": "none",
+          "required": false,
+          "doc": "The document by default, or one page identified by its UUID."
+        },
+        {
+          "name": "output_intent",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "PDF/X output profile reference. The document working CMYK profile when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/PreflightReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#893",
+      "tests": [
+        "preflight_fixture_reports_seven_targets_and_undoable_remedies",
+        "preflight_snapshot_and_warning_acceptance_are_revision_bound"
+      ],
+      "bindings": {
+        "session": [
+          "Session.preflight_run",
+          "Session.preflight_snapshot"
+        ],
+        "ffi": [
+          "Engine.preflight_run",
+          "Engine.preflight_accept_warning"
+        ],
+        "cli": [
+          "preflight"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "page.scale_bar.add",
       "version": 1,
       "domain": "page",

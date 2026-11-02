@@ -3608,6 +3608,7 @@ mod catalog_proposal;
 
 // Pages and their artwork, as JSON text (#837).
 mod art;
+mod preflight;
 // Map frames on pages, as JSON text (#844).
 mod art_frame;
 // Area and path text (#851).

@@ -93,6 +93,7 @@ mod page;
 mod page_attribution;
 mod page_export;
 mod page_furniture;
+mod page_preflight;
 // Graticules and projected grids of a map frame (#872).
 mod page_frame_grid;
 mod page_legend;
@@ -613,6 +614,7 @@ pub fn manifest() -> &'static [Capability] {
             feature_override_conflict::ROWS,
             fonts::ROWS,
             page_attribution::ROWS,
+            page_preflight::ROWS,
             art_image::ROWS,
             page_furniture::ROWS,
             art_effect::ROWS,
