@@ -158,6 +158,58 @@ impl Session {
             sources,
         })
     }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn register_analysis_job(
+        &self,
+        lease: &ResultLease,
+        source: LayerId,
+        run: ResultId,
+        sig: &str,
+        operations: [&'static str; 2],
+        label: String,
+        preview_only: bool,
+        inline: bool,
+    ) -> Result<JobTicket, SessionError> {
+        let gate = lease.gate.clone();
+        let control = lease.control();
+        let cancel = control.clone();
+        // Include the request digest in the registration and refuse conflicting live requests under the same identity.
+        let key = if preview_only {
+            format!("preview:{}:{}", run, ResultId::new_v4())
+        } else {
+            format!("derived:{}:{sig}", run)
+        };
+        let prefix = format!("derived:{}:", run);
+        if self.jobs().list().iter().any(|r| {
+            r.idempotency_key
+                .as_ref()
+                .is_some_and(|s| s.starts_with(&prefix) && s != &key)
+        }) {
+            return Err(error("This operation ID was used for different parameters"));
+        }
+        let mut spec = JobSpec::import(
+            if preview_only {
+                operations[0]
+            } else {
+                operations[1]
+            },
+            JobRequest {
+                idempotency_key: Some(key),
+                label: None,
+            },
+        )
+        .labelled(label)
+        .for_layer(source)
+        .on_cancel(move || {
+            gate.stop();
+            cancel.cancel()
+        });
+        spec.kind = JobKind::Analysis;
+        if inline {
+            spec = spec.run_inline();
+        }
+        self.register_job_with_read_cancellation(spec, control.cancellation_token())
+    }
     pub fn begin_extract_result(
         &self,
         request: ExtractResultRequest,
@@ -263,48 +315,19 @@ impl Session {
             .as_ref()
             .ok_or(SessionError::NoDatabase)?
             .try_clone()?;
-        let gate = lease.gate.clone();
-        let cancel = control.clone();
-        // Include the request digest in the registration and refuse conflicting live requests under the same identity.
-        let key = if preview_only {
-            format!("preview:{}:{}", request.operation_id, ResultId::new_v4())
-        } else {
-            format!("derived:{}:{sig}", request.operation_id)
+        let job = match self.register_analysis_job(
+            &lease,
+            source.id,
+            request.operation_id,
+            &sig,
+            ["data.result.preview", "data.result.apply"],
+            format!("Prepare {}", request.name),
+            preview_only,
+            inline,
+        )? {
+            JobTicket::Existing(r) => return Ok(BeginExtract::Existing(r)),
+            JobTicket::New(j) => j,
         };
-        let prefix = format!("derived:{}:", request.operation_id);
-        if self.jobs().list().iter().any(|r| {
-            r.idempotency_key
-                .as_ref()
-                .is_some_and(|s| s.starts_with(&prefix) && s != &key)
-        }) {
-            return Err(error("This operation ID was used for different parameters"));
-        }
-        let mut spec = JobSpec::import(
-            if preview_only {
-                "data.result.preview"
-            } else {
-                "data.result.apply"
-            },
-            JobRequest {
-                idempotency_key: Some(key),
-                label: None,
-            },
-        )
-        .labelled(format!("Prepare {}", request.name))
-        .for_layer(source.id)
-        .on_cancel(move || {
-            gate.stop();
-            cancel.cancel()
-        });
-        spec.kind = JobKind::Analysis;
-        if inline {
-            spec = spec.run_inline();
-        }
-        let job =
-            match self.register_job_with_read_cancellation(spec, control.cancellation_token())? {
-                JobTicket::Existing(r) => return Ok(BeginExtract::Existing(r)),
-                JobTicket::New(j) => j,
-            };
         Ok(BeginExtract::New(ExtractSnapshot {
             lease,
             job: Some(job),

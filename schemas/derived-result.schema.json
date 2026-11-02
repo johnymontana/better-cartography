@@ -129,9 +129,6 @@
         "source_key": {
           "type": "string"
         },
-        "selection": {
-          "$ref": "#/$defs/DerivedSelection"
-        },
         "output_layer": {
           "type": [
             "string",
@@ -151,7 +148,6 @@
         "operation_id",
         "source",
         "source_key",
-        "selection",
         "records"
       ]
     },

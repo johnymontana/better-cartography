@@ -10655,7 +10655,9 @@
       ],
       "bindings": {
         "session": [
-          "Session.commit_extract_result"
+          "Session.commit_extract_result",
+          "Session.publish_derived_result",
+          "Session.publish_staged_command"
         ],
         "ffi": [
           "Engine.commit_extract_result_native"
@@ -10756,10 +10758,12 @@
       ],
       "bindings": {
         "session": [
-          "Session.snapshot_extract_inspection"
+          "Session.snapshot_extract_inspection",
+          "Session.snapshot_extract_table"
         ],
         "ffi": [
-          "Engine.estimate_extract_result"
+          "Engine.estimate_extract_result",
+          "Engine.extract_result_key_columns"
         ],
         "cli": [
           "capability invoke"
@@ -10896,7 +10900,8 @@
       ],
       "bindings": {
         "session": [
-          "Session.begin_extract_result"
+          "Session.begin_extract_result",
+          "Session.capture_result_lease"
         ],
         "ffi": [
           "Engine.begin_extract_result"

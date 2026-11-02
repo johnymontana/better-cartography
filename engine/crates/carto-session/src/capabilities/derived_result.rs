@@ -158,7 +158,10 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#432",
         tests: &["analysis_adapters_compare_and_apply_the_reviewed_output_once"],
         bindings: Bindings {
-            session: &["Session.begin_extract_result"],
+            session: &[
+                "Session.begin_extract_result",
+                "Session.capture_result_lease",
+            ],
             ffi: &["Engine.begin_extract_result"],
             cli: &["capability invoke"],
             native: &["SpatialResultForm"],
@@ -202,7 +205,11 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#432",
         tests: &["analysis_adapters_compare_and_apply_the_reviewed_output_once"],
         bindings: Bindings {
-            session: &["Session.commit_extract_result"],
+            session: &[
+                "Session.commit_extract_result",
+                "Session.publish_derived_result",
+                "Session.publish_staged_command",
+            ],
             ffi: &["Engine.commit_extract_result_native"],
             cli: &["capability invoke"],
             native: &["SpatialResultForm"],
