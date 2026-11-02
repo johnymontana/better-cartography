@@ -948,6 +948,10 @@ const SAFE_ACTIONS: &[&str] = &[
     "data.raster_url.import",
     "document.history.redo",
     "document.history.undo",
+    // #902: bounded geometry edits use exact source/document/revision checks
+    // and publish only once through History's scoped commit admission.
+    "feature.override_geometry.set",
+    "feature.override_geometry.remove",
     "host.context.set",
     "label.layer_overrides.remove",
     "label.override.remove",

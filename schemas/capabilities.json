@@ -8762,7 +8762,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "RefreshOutcome: job_id, layer_id, table (the table the layer now reads), snapshot (catalog.schema.json#/$defs/SourceSnapshot, the new source record), previous_release, counts, kept[] (keys whose values were kept), label_overrides {kept, lost[]}, overrides {kept[], orphaned[], ambiguous[]} (the feature overrides as carried: orphaned and ambiguous ones are now held back, listed by feature.override_conflict.list; Undo restores them all)."
+        "shape": "RefreshOutcome: job_id, layer_id, table (the table the layer now reads), snapshot (catalog.schema.json#/$defs/SourceSnapshot, the new source record), previous_release, counts, kept[] (keys whose values were kept), label_overrides {kept, lost[]}, overrides {kept[], orphaned[], ambiguous[], geometry_changed[], previously_held[]} (the feature overrides as carried: missing or ambiguous matches and changed source paths are held back, listed by feature.override_conflict.list; Undo restores them all)."
       },
       "availability": {
         "state": "implemented"
@@ -8833,7 +8833,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "RefreshPreview: refresh_id, job_id, layer_id, layer_name, revision, dataset_id, provider_id, from_release, to_release, same_release, plan_id, area, clip, destination, download_bytes, feature_key, counts {live_total, candidate_total, added, removed, changed, changed_attributes, changed_geometry, unchanged, ambiguous, unkeyed_live, unkeyed_candidate}, added[], removed[], ambiguous[] (keys, at most 50), changed[] ({key, geometry_changed, attributes[{column, live, candidate}]}), edits {detection: unknown, reason, candidates[], default: keep_mine}, schema {geometry_column, crs_from, crs_to, mapping[{from, to, data_type_from, data_type_to, kind: same|renamed|type_changed|dropped, evidence}], added[{name, data_type}]}, references[{column, where: style|labels, expression}], label_overrides {kept, lost[]}, blockers[{code, reason}], applicable, overrides {kept[], orphaned[], ambiguous[]} (feature overrides, each {layer_id, scope: layer|frame:<id>, frame_id, key, new_key (when a rowid key changes), override}: kept stay active; orphaned (feature gone) and ambiguous (key names several features) are held back, inactive, for feature.override_conflict.set_resolution)."
+        "shape": "RefreshPreview: refresh_id, job_id, layer_id, layer_name, revision, dataset_id, provider_id, from_release, to_release, same_release, plan_id, area, clip, destination, download_bytes, feature_key, counts {live_total, candidate_total, added, removed, changed, changed_attributes, changed_geometry, unchanged, ambiguous, unkeyed_live, unkeyed_candidate}, added[], removed[], ambiguous[] (keys, at most 50), changed[] ({key, geometry_changed, attributes[{column, live, candidate}]}), edits {detection: unknown, reason, candidates[], default: keep_mine}, schema {geometry_column, crs_from, crs_to, mapping[{from, to, data_type_from, data_type_to, kind: same|renamed|type_changed|dropped, evidence}], added[{name, data_type}]}, references[{column, where: style|labels, expression}], label_overrides {kept, lost[]}, blockers[{code, reason}], applicable, overrides {kept[], orphaned[], ambiguous[], geometry_changed[], previously_held[]} (feature overrides, each {layer_id, scope: layer|frame:<id>, frame_id, key, new_key (when a rowid key changes), override}: kept stay active; orphaned (feature gone), ambiguous (key names several features), and changed source paths are held back, inactive, for feature.override_conflict.set_resolution)."
       },
       "availability": {
         "state": "implemented"
@@ -12770,7 +12770,7 @@
       "version": 1,
       "domain": "feature",
       "kind": "action",
-      "summary": "Resolve one feature override a refresh held back, in the layer-wide scope or one map frame, as one undo step: keep it (left inactive, the decision recorded; unchanged when already kept), relink it to key `to` in the same scope, where it draws again (`to` must name exactly one feature and have no override there yet), or reset it (delete it). A locked layer or frame refuses.",
+      "summary": "Resolve one feature override a refresh held back, in the layer-wide scope or one map frame, as one undo step: keep it (left inactive, the decision recorded; unchanged when already kept), relink it to key `to` in the same scope, where it draws again (`to` must name exactly one feature and have no override there yet), or reset it (delete it). A held path requires feature.override_geometry.set against current source nodes. A locked layer or frame refuses.",
       "arguments": [
         {
           "name": "layer_id",
@@ -12850,6 +12850,261 @@
           "feature override resolve"
         ],
         "native": []
+      }
+    },
+    {
+      "id": "feature.override_geometry.get",
+      "version": 1,
+      "domain": "feature",
+      "kind": "inspect",
+      "summary": "Inspect original source nodes, effective edited path and held geometry, with their CRS, key, source hash and revision.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The feature's key: the value, as text, of the layer's feature key column (feature.override.get reports it as key_column), or its rowid when the layer has none."
+        },
+        {
+          "name": "frame_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "A map frame's artwork id (a UUID): the override applies in that frame only, over the layer-wide one. Layer-wide when omitted."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "representation.schema.json#/$defs/FeatureGeometryInspection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#902",
+      "tests": [
+        "controlled_geometry_inspect_edit_reset_and_stale_guard",
+        "representation_geometry_is_source_linked_reversible_and_scoped",
+        "native_geometry_transport_refuses_retired_admission_and_reopens_source_nodes",
+        "cli_moves_road_representation_without_writing_the_source_geometry",
+        "changed_source_geometry_is_held_and_reedited_atomically"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_geometry_get",
+          "Session.feature_geometry_inspect_row"
+        ],
+        "ffi": [
+          "Engine.feature_geometry_get",
+          "Engine.feature_geometry_inspect_row"
+        ],
+        "cli": [
+          "feature override geometry get"
+        ],
+        "native": [
+          "RepresentationGeometrySheet"
+        ]
+      }
+    },
+    {
+      "id": "feature.override_geometry.remove",
+      "version": 1,
+      "domain": "feature",
+      "kind": "action",
+      "summary": "Reset only the representation nodes in this scope, preserving any appearance overrides. Inspect first.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The feature's key: the value, as text, of the layer's feature key column (feature.override.get reports it as key_column), or its rowid when the layer has none."
+        },
+        {
+          "name": "frame_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "A map frame's artwork id (a UUID): the override applies in that frame only, over the layer-wide one. Layer-wide when omitted."
+        },
+        {
+          "name": "base_hash",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "SHA-256 of the source WKB returned by geometry.get."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision at inspection."
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable ID of the inspected document."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "representation.schema.json#/$defs/FeatureOverrideEdit"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "vector_layer",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#902",
+      "tests": [
+        "controlled_geometry_inspect_edit_reset_and_stale_guard",
+        "representation_geometry_is_source_linked_reversible_and_scoped",
+        "native_geometry_transport_refuses_retired_admission_and_reopens_source_nodes",
+        "cli_moves_road_representation_without_writing_the_source_geometry",
+        "changed_source_geometry_is_held_and_reedited_atomically"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_geometry_edit"
+        ],
+        "ffi": [
+          "Engine.feature_geometry_edit"
+        ],
+        "cli": [
+          "feature override geometry reset"
+        ],
+        "native": [
+          "RepresentationGeometrySheet"
+        ]
+      }
+    },
+    {
+      "id": "feature.override_geometry.set",
+      "version": 1,
+      "domain": "feature",
+      "kind": "action",
+      "summary": "Replace the representation nodes of one feature in source coordinates. An accepted re-edit reconciles a changed-source conflict. Preserves the source row. Inspect first.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The feature's key: the value, as text, of the layer's feature key column (feature.override.get reports it as key_column), or its rowid when the layer has none."
+        },
+        {
+          "name": "frame_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "A map frame's artwork id (a UUID): the override applies in that frame only, over the layer-wide one. Layer-wide when omitted."
+        },
+        {
+          "name": "base_hash",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "SHA-256 of the source WKB returned by geometry.get."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision at inspection."
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable ID of the inspected document."
+        },
+        {
+          "name": "path",
+          "type": "json",
+          "schema": "representation.schema.json#/$defs/SourcePath",
+          "unit": "none",
+          "required": true,
+          "doc": "Planar, source-CRS GeoJSON geometry matching the source type."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "representation.schema.json#/$defs/FeatureOverrideEdit"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "vector_layer",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#902",
+      "tests": [
+        "controlled_geometry_inspect_edit_reset_and_stale_guard",
+        "representation_geometry_is_source_linked_reversible_and_scoped",
+        "native_geometry_transport_refuses_retired_admission_and_reopens_source_nodes",
+        "cli_moves_road_representation_without_writing_the_source_geometry",
+        "changed_source_geometry_is_held_and_reedited_atomically"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_geometry_edit"
+        ],
+        "ffi": [
+          "Engine.feature_geometry_edit"
+        ],
+        "cli": [
+          "feature override geometry set"
+        ],
+        "native": [
+          "RepresentationGeometrySheet"
+        ]
       }
     },
     {

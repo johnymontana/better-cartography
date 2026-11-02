@@ -119,6 +119,9 @@ impl Command for ResolveFeatureOverrideConflict {
         match &self.resolution {
             ConflictResolution::Keep => overrides.conflicts[index].kept = true,
             ConflictResolution::Relink { to } => {
+                if conflict.feature_override.geometry.is_some() {
+                    return Err(CommandError::Other("inspect the new source geometry and explicitly re-edit its vertices before linking a path".into()));
+                }
                 if overrides.get(self.scope, to).is_some() {
                     return Err(CommandError::Other(format!(
                         "feature “{to}” already has an override in scope {}",

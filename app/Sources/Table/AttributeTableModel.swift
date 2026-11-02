@@ -7,6 +7,7 @@ import Observation
 /// testable without starting an engine or opening a document.
 struct AttributeTableReader: Sendable {
     var page: @Sendable (String, TableQuery) throws -> TablePage
+    var readScope: (@Sendable () -> AttributeReadScope)?
     var schema: @Sendable (String) throws -> LayerSchema
     var checkFilter: @Sendable (String, String) throws -> String?
     /// A vector tile layer's cached attributes (#273); its table is a shared,
@@ -14,6 +15,7 @@ struct AttributeTableReader: Sendable {
     var tiles: TileTableReader?
 
     init(engine: Engine) {
+        readScope = { AttributeReadScope(history: engine.documentLifecycleControl(), revision: engine.revision()) }
         page = { try engine.queryTable(layerId: $0, query: $1) }
         schema = { try engine.describeLayer(layerId: $0) }
         checkFilter = { try engine.checkTableFilter(layerId: $0, filter: $1) }
@@ -157,6 +159,7 @@ final class AttributeTableModel {
         let offset = rows.count
         let generation = generation
         let reader = reader
+        let readScope = reader.readScope?()
         let query = TableQuery(offset: UInt64(offset), limit: Self.pageSize,
                                sort: sortOrder.first?.spec, filter: appliedFilter)
         loading = true
@@ -196,7 +199,7 @@ final class AttributeTableModel {
                 if sort == nil && !sortOrder.isEmpty { sortOrder = [] }
                 columns = page.columns
                 total = page.total
-                rows.append(contentsOf: page.rows.map(AttributeRow.init))
+                rows.append(contentsOf: page.rows.map { AttributeRow($0, readScope: readScope) })
             case let .failure(failure):
                 error = tableErrorMessage(failure)
             }

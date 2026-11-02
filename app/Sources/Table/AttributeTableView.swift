@@ -12,6 +12,7 @@ struct AttributeTableView: View {
     @State private var calculator: CalculatorRequest?
     @State private var deletingColumn: String?
     @State private var joining: JoinRequest?
+    @State private var representation: RepresentationSelection?
 
     init(document: MapDocument) {
         self.document = document
@@ -64,6 +65,9 @@ struct AttributeTableView: View {
         }
         .sheet(item: $calculator) { request in
             FieldCalculatorSheet(document: document, layerID: request.layerID, column: request.column)
+        }
+        .sheet(item: $representation) { target in
+            RepresentationGeometrySheet(document: document, selection: target)
         }
         .sheet(item: $joining) { request in
             JoinTableSheet(document: document, layerID: request.layerID, file: request.file)
@@ -119,6 +123,14 @@ struct AttributeTableView: View {
             }
             .disabled(editsDisabled || model.columns.isEmpty)
             .help(editHelp("Recalculate or delete a column"))
+            Button("Edit Representation…") {
+                guard model.layerID == layer.id, let row = model.hostSelection.first,
+                      let scope = model.rows.first(where: { $0.id == row })?.readScope else { return }
+                representation = RepresentationSelection(layerID: layer.id, layerName: layer.name, rowid: row,
+                    revision: scope.revision, history: scope.history)
+            }
+            .disabled(model.isTileLayer || model.hostSelection.count != 1)
+            .help("Inspect and edit the source-linked nodes of one selected row")
             Button("Zoom to Selection", systemImage: "arrow.up.left.and.arrow.down.right") {
                 zoomToSelection(layerID: layer.id)
             }

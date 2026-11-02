@@ -17,7 +17,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::project::{BASE_SCHEMA_VERSION, Project, SCHEMA_VERSION, supported_schema_version};
+use crate::project::{
+    BASE_SCHEMA_VERSION, Project, SUPPORTED_SCHEMA_VERSIONS, supported_schema_version,
+};
 
 pub const PROJECT_FILE: &str = "project.json";
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -79,7 +81,9 @@ pub enum PackageError {
         #[source]
         source: serde_json::Error,
     },
-    #[error("unsupported project schema version {0}; supported versions are 1–{SCHEMA_VERSION}")]
+    #[error(
+        "unsupported project schema version {0}; supported versions are {SUPPORTED_SCHEMA_VERSIONS}"
+    )]
     UnsupportedSchema(u32),
 }
 

@@ -75,6 +75,20 @@ struct CatalogRefreshLabelOverrides: Codable, Equatable, Sendable {
     var lost: [String]
 }
 
+struct CatalogRefreshRepresentations: Codable, Equatable, Sendable {
+    struct Edit: Codable, Equatable, Sendable {
+        var key: String
+        var scope: String
+        var scopeTitle: String {
+            scope.hasPrefix("frame:") ? "Map frame " + scope.dropFirst(6) : "Layer"
+        }
+    }
+    // Earlier engine previews listed other override changes but omitted this array.
+    var geometryChanged: [Edit]?
+    var orphaned: [Edit]?
+    var ambiguous: [Edit]?
+}
+
 struct CatalogRefreshBlocker: Codable, Equatable, Sendable {
     var code: String
     var reason: String
@@ -107,6 +121,7 @@ struct CatalogRefreshPreview: Codable, Equatable, Sendable {
     var schema: CatalogRefreshSchema
     var references: [CatalogRefreshReference]
     var labelOverrides: CatalogRefreshLabelOverrides
+    var overrides: CatalogRefreshRepresentations?
     var blockers: [CatalogRefreshBlocker]
     var applicable: Bool
 }

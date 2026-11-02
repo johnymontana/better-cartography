@@ -46,7 +46,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Feature,
         kind: Kind::Action,
-        summary: "Resolve one feature override a refresh held back, in the layer-wide scope or one map frame, as one undo step: keep it (left inactive, the decision recorded; unchanged when already kept), relink it to key `to` in the same scope, where it draws again (`to` must name exactly one feature and have no override there yet), or reset it (delete it). A locked layer or frame refuses.",
+        summary: "Resolve one feature override a refresh held back, in the layer-wide scope or one map frame, as one undo step: keep it (left inactive, the decision recorded; unchanged when already kept), relink it to key `to` in the same scope, where it draws again (`to` must name exactly one feature and have no override there yet), or reset it (delete it). A held path requires feature.override_geometry.set against current source nodes. A locked layer or frame refuses.",
         arguments: &[
             LAYER,
             arg(

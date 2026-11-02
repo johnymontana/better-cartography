@@ -30,7 +30,7 @@
 mod export_assets;
 mod export_geometry;
 mod feature_overrides;
-pub use feature_overrides::{RuleSymbol, rule_symbol};
+pub use feature_overrides::{RuleSymbol, rule_symbol, rule_symbol_with_geometry};
 // Legend samples drawn by this module's symbol drawer (#856).
 pub(crate) mod legend_sample;
 
@@ -1084,8 +1084,13 @@ fn build_fragment_turned(
         window: carto_data::layer_window(query_rect(&vp.extent), &source_crs, &target_crs),
     };
     // Per-feature overrides (#876), by rowid; none read for a layer without.
-    let overrides =
+    let mut overrides =
         feature_overrides::by_rowid(db, layer, table, tile_filter.is_some(), &mut warnings)?;
+    let edit_paths = carto_data::style_query::RepresentationQuery::for_table(
+        db,
+        &source,
+        overrides.paths.iter().copied(),
+    )?;
     // One query per rule in its scale range, in rule order, so later rules
     // draw on top; none for the others. Every rule's features are read
     // before any is drawn, so that the vertex budget goes to those in view
@@ -1096,7 +1101,15 @@ fn build_fragment_turned(
     let in_range = |rule: &&Rule| rule.applies_at(params.scale_denominator);
     for rule in style.rules.iter().filter(in_range) {
         db.validate_export_symbol_count(rule.symbol.layers.len())?;
-        let (rows, slots) = query_rule(db, &layer.name, rule, &source, &params, &mut warnings)?;
+        let (rows, slots) = query_rule(
+            db,
+            &layer.name,
+            rule,
+            &source,
+            &params,
+            edit_paths.as_ref(),
+            &mut warnings,
+        )?;
         let row_count = rows.len();
         let converted = rows.into_iter().filter_map(|row| {
             // An invalid geometry GEOS could not clip as it is was
@@ -1148,6 +1161,14 @@ fn build_fragment_turned(
         });
     }
     let over_budget = apply_vertex_budget(&mut rules, budget, &vp.extent);
+    overrides.resolve_visible_duplicates(
+        db,
+        table,
+        layer.feature_overrides.key_column.as_deref(),
+        rules
+            .iter()
+            .flat_map(|r| r.features.iter().filter(|f| f.drawn).map(|f| f.id)),
+    )?;
 
     // With symbol levels, level `i` collects the `i`-th symbol layer
     // of every rule and feature, and the levels go into the layer's
@@ -1209,7 +1230,7 @@ fn build_fragment_turned(
             // A hidden feature draws neither its symbol nor its label; a
             // recoloured one its rule's symbol in the override's colours,
             // moved by its offset (#876).
-            let over = overrides.get(&feature.id).copied();
+            let over = overrides.appearance.get(&feature.id).copied();
             if over.is_some_and(|o| o.hidden) {
                 continue;
             }
@@ -1549,11 +1570,31 @@ fn query_rule(
     rule: &Rule,
     source: &TableSource,
     params: &RenderParams,
+    edits: Option<&carto_data::style_query::RepresentationQuery>,
     warnings: &mut Vec<String>,
 ) -> Result<(Vec<StyledRow>, Vec<Slot>), RenderError> {
-    let compiled = style_query::compile(rule, source, params);
-    let mut error = match db.query_styled(&compiled) {
-        Ok(rows) => return Ok((rows, compiled.slots)),
+    let query = |rule: &Rule| {
+        let compiled = style_query::compile(rule, source, params);
+        let mut rows = db.query_styled(&compiled)?;
+        if let Some(edits) = edits {
+            // Edited paths use their own source-CRS window and projection
+            // before style evaluation. Other rows keep their R-tree plan.
+            let edited_source = TableSource {
+                generalized: None,
+                ..*source
+            };
+            let edited =
+                style_query::compile_representation(rule, &edited_source, params, Some(edits));
+            rows.retain(|r| !edits.replaces(r.feature_id));
+            let replacements = db.query_styled(&edited)?;
+            db.reserve_export_row_storage(&mut rows, replacements.len())?;
+            rows.extend(replacements);
+            rows.sort_unstable_by_key(|r| r.feature_id);
+        }
+        Ok::<_, DataError>((rows, compiled.slots))
+    };
+    let mut error = match query(rule) {
+        Ok(result) => return Ok(result),
         Err(DataError::Db(e)) => e,
         Err(e) => return Err(e.into()),
     };
@@ -1561,11 +1602,12 @@ fn query_rule(
         symbol: Symbol::default(),
         ..rule.clone()
     };
-    if !compiled.slots.is_empty() {
-        match db.query_styled(&style_query::compile(&constant, source, params)) {
-            Ok(rows) => {
+    let slots = style_query::compile(rule, source, params).slots;
+    if !slots.is_empty() {
+        match query(&constant) {
+            Ok((rows, _)) => {
                 let mut properties: Vec<String> = Vec::new();
-                for slot in &compiled.slots {
+                for slot in &slots {
                     if !properties.contains(&slot.property.label()) {
                         properties.push(slot.property.label());
                     }
@@ -1590,7 +1632,7 @@ fn query_rule(
         filter: None,
         ..constant
     };
-    db.query_styled(&style_query::compile(&bare, source, params))?;
+    query(&bare)?;
     warnings.push(format!(
         "layer “{layer_name}”: the filter of rule “{}” failed, so the rule draws nothing: {}",
         rule.name,

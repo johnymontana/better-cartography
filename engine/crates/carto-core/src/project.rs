@@ -17,15 +17,17 @@ use crate::style::{RasterStyle, VectorStyle};
 use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument, TerrainPreset};
 use crate::visibility::VisibilitySettings;
 
-/// Minimum reader for a plain map, a visibility declaration (#990), or
-/// persisted terrain surface lineage (#760), respectively.
+/// Minimum readers for pages, visibility settings, terrain lineage and editable geometry.
 pub const BASE_SCHEMA_VERSION: u32 = 6;
 const VISIBILITY_SCHEMA_VERSION: u32 = 7;
 const TERRAIN_SURFACE_SCHEMA_VERSION: u32 = 8;
-pub const SCHEMA_VERSION: u32 = TERRAIN_SURFACE_SCHEMA_VERSION;
+const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = REPRESENTATION_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–8 and 12";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
-    (1..=u64::from(SCHEMA_VERSION)).contains(&version)
+    (1..=u64::from(TERRAIN_SURFACE_SCHEMA_VERSION)).contains(&version)
+        || version == u64::from(REPRESENTATION_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -137,17 +139,25 @@ impl FromStr for DocumentId {
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(extend("oneOf" = [
-    {"properties":{"schema_version":{"const":6},"layers":{"not":{"contains":{"$ref":"#surfaceLayer"}}}},
+    {"properties":{"schema_version":{"const":6},"layers":{"not":{"contains":{"anyOf":[{"$ref":"#surfaceLayer"},{"$ref":"#representationLayer"}]}}}},
      "not":{"required":["visibility"]}},
-    {"properties":{"schema_version":{"const":7},"visibility":{"type":"object"},"layers":{"not":{"contains":{"$ref":"#surfaceLayer"}}}},
+    {"properties":{"schema_version":{"const":7},"visibility":{"type":"object"},"layers":{"not":{"contains":{"anyOf":[{"$ref":"#surfaceLayer"},{"$ref":"#representationLayer"}]}}}},
      "required":["visibility"]},
     {"properties":{"schema_version":{"const":8},"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"surfaceLayer","anyOf":[
         {"required":["provenance"],"properties":{"provenance":{"type":"object","required":["kind"],"properties":{"kind":{"const":"terrain_surface_v1"}}}}},
         {"required":["children"],"properties":{"children":{"type":"array","contains":{"$ref":"#surfaceLayer"}}}}
-    ]}}}}
+   ]},"not":{"contains":{"$ref":"#representationLayer"}}}}},
+    {"properties":{"schema_version":{"const":12},"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"representationLayer","anyOf":[
+        {"required":["children"],"properties":{"children":{"contains":{"$ref":"#representationLayer"}}}},
+        {"required":["feature_overrides"],"properties":{"feature_overrides":{"anyOf":[
+            {"required":["layer"],"properties":{"layer":{"$anchor":"representationMap","not":{"additionalProperties":{"not":{"required":["geometry"],"properties":{"geometry":{"type":"object"}}}}}}}},
+            {"required":["frames"],"properties":{"frames":{"not":{"additionalProperties":{"not":{"$ref":"#representationMap"}}}}}},
+            {"required":["conflicts"],"properties":{"conflicts":{"contains":{"required":["override"],"properties":{"override":{"required":["geometry"],"properties":{"geometry":{"type":"object"}}}}}}}}
+        ]}}}
+    ]}}},"required":["layers"]}
 ]))]
 pub struct Project {
-    #[schemars(range(min = 6, max = 8))]
+    #[schemars(range(min = 6, max = 12))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -226,7 +236,7 @@ impl<'de> Deserialize<'de> for Project {
             .ok_or_else(|| serde::de::Error::custom("missing/invalid project schema_version"))?;
         if !supported_schema_version(version) {
             return Err(serde::de::Error::custom(format!(
-                "unsupported project schema version {version}; supported versions are 1–{SCHEMA_VERSION}"
+                "unsupported project schema version {version}; supported versions are {SUPPORTED_SCHEMA_VERSIONS}"
             )));
         }
         fn migrate_layers(value: &mut serde_json::Value, depth: usize) -> Result<(), String> {
@@ -423,17 +433,21 @@ impl Serialize for Project {
 }
 
 impl Project {
-    fn required_schema_version(&self) -> u32 {
-        if self.layers.iter().any(Layer::contains_surface) {
-            TERRAIN_SURFACE_SCHEMA_VERSION
-        } else if self.visibility.is_some() {
+    pub(crate) fn required_schema_version(&self) -> u32 {
+        let layer_minimum = self
+            .layers
+            .iter()
+            .map(Layer::minimum_schema_version)
+            .max()
+            .unwrap_or(BASE_SCHEMA_VERSION);
+        layer_minimum.max(if self.visibility.is_some() {
             VISIBILITY_SCHEMA_VERSION
         } else {
             BASE_SCHEMA_VERSION
-        }
+        })
     }
 
-    pub(crate) fn refresh_schema_version(&mut self) {
+    pub fn refresh_schema_version(&mut self) {
         self.schema_version = self.required_schema_version();
     }
 
@@ -449,7 +463,7 @@ impl Project {
         let required = self.required_schema_version();
         if self.schema_version != required {
             return Err(format!(
-                "project schema version {} does not match its declarations and layer lineage (expected {required})",
+                "project schema version {} does not match its visibility settings, terrain lineage and representation geometry (expected {required})",
                 self.schema_version
             ));
         }
@@ -597,7 +611,9 @@ impl Project {
     pub fn detach(&mut self, id: LayerId) -> Option<Layer> {
         let (parent, index) = self.locate(id)?;
         let removed = self.children_of_mut(parent)?.remove(index);
-        if self.schema_version >= TERRAIN_SURFACE_SCHEMA_VERSION && removed.contains_surface() {
+        if self.schema_version > VISIBILITY_SCHEMA_VERSION
+            && removed.minimum_schema_version() >= self.schema_version
+        {
             self.refresh_schema_version();
         }
         Some(removed)
@@ -612,13 +628,11 @@ impl Project {
         index: usize,
         layer: Layer,
     ) -> Result<(), Box<Layer>> {
-        let needs_surface_reader = layer.contains_surface();
+        let minimum = layer.minimum_schema_version();
         match self.children_of_mut(parent) {
             Some(children) => {
                 children.insert(index.min(children.len()), layer);
-                if needs_surface_reader {
-                    self.schema_version = self.schema_version.max(TERRAIN_SURFACE_SCHEMA_VERSION);
-                }
+                self.schema_version = self.schema_version.max(minimum);
                 Ok(())
             }
             None => Err(Box::new(layer)),
@@ -796,13 +810,23 @@ impl Layer {
         Self::new(name, LayerKind::Group { children })
     }
 
-    fn contains_surface(&self) -> bool {
-        matches!(
+    fn minimum_schema_version(&self) -> u32 {
+        if self.feature_overrides.geometries().next().is_some() {
+            return REPRESENTATION_SCHEMA_VERSION;
+        }
+        let own = if matches!(
             self.source,
             Some(crate::LayerSource::TerrainSurfaceV1 { .. })
-        ) || self
-            .children()
-            .is_some_and(|layers| layers.iter().any(Layer::contains_surface))
+        ) {
+            TERRAIN_SURFACE_SCHEMA_VERSION
+        } else {
+            BASE_SCHEMA_VERSION
+        };
+        self.children()
+            .into_iter()
+            .flatten()
+            .map(Layer::minimum_schema_version)
+            .fold(own, u32::max)
     }
 
     pub fn validate_terrain_storage(&self) -> Result<(), String> {

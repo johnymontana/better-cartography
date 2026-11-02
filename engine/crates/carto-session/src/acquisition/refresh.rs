@@ -253,6 +253,13 @@ pub struct RefreshFeatureOverrides {
     pub kept: Vec<RefreshFeatureOverride>,
     pub orphaned: Vec<RefreshFeatureOverride>,
     pub ambiguous: Vec<RefreshFeatureOverride>,
+    /// Stable key, but different authoritative geometry or CRS. Only nodes are held back.
+    #[serde(default)]
+    pub geometry_changed: Vec<RefreshFeatureOverride>,
+    /// Previously inactive edits. A changed-path conflict with a still
+    /// identifiable feature follows that feature if a refresh reorders rowids.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previously_held: Vec<FeatureOverrideConflict>,
 }
 
 /// Why a preview cannot be applied as proposed.
@@ -789,7 +796,13 @@ impl Session {
             edits,
         )?;
         let (overrides, label_overrides) = remap_overrides(db, &live, &candidate_table)?;
-        let feature_overrides = carry_overrides(db, &live, &candidate_table)?;
+        let feature_overrides = carry_overrides(
+            db,
+            &live,
+            &candidate_table,
+            &live.geometry_column,
+            &live.crs,
+        )?;
         let kept = match edits {
             EditPolicy::KeepMine => changed_keys,
             EditPolicy::TakeTheirs => Vec::new(),
@@ -821,7 +834,7 @@ impl Session {
             Some(source),
             overrides,
         );
-        if let Some(next) = next_overrides(&live, &feature_overrides) {
+        if let Some(next) = next_overrides(&live, &feature_overrides)? {
             command = command.with_feature_overrides(next);
         }
         let label = format!("Refresh “{}”", live.name);
@@ -1386,7 +1399,7 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
     }
     let references = references(&live.style, &schema.mapping);
     let label_overrides = lost_overrides(db, live, &unique_both)?;
-    let overrides = carry_overrides(db, live, c)?;
+    let overrides = carry_overrides(db, live, c, &candidate_geometry, &candidate_crs)?;
     added.truncate(LISTED);
     removed.truncate(LISTED);
     ambiguous.truncate(LISTED);
@@ -2017,13 +2030,27 @@ fn carry_overrides(
     db: &Database,
     live: &Live,
     table: &str,
+    geometry_column: &str,
+    crs: &Crs,
 ) -> Result<RefreshFeatureOverrides, SessionError> {
     let o = &live.feature_overrides;
-    let mut report = RefreshFeatureOverrides::default();
-    if o.active().next().is_none() {
+    let mut report = RefreshFeatureOverrides {
+        previously_held: o.conflicts.clone(),
+        ..Default::default()
+    };
+    let keys: BTreeSet<&String> = o
+        .active()
+        .map(|(_, k, _)| k)
+        .chain(
+            o.conflicts
+                .iter()
+                .filter(|c| c.reason == FeatureOverrideConflictReason::GeometryChanged)
+                .map(|c| &c.key),
+        )
+        .collect();
+    if keys.is_empty() {
         return Ok(report);
     }
-    let keys: BTreeSet<&String> = o.active().map(|(_, k, _)| k).collect();
     let named = override_feature_keys(db, live, &keys)?;
     let feature_keys: BTreeSet<&String> = named
         .values()
@@ -2039,20 +2066,68 @@ fn carry_overrides(
         .filter(|fk| counts.get(*fk) == Some(&(1, 1)))
         .collect();
     let next = new_keys(db, live, table, &kept_keys)?;
-    for (scope, key, feature_override) in o.active() {
-        let class = match named.get(key) {
-            Some(Named::Key(fk)) => match counts.get(fk) {
-                Some((1, 1)) => match next.get(fk) {
-                    Some(Ok(new)) => Ok(new.clone()),
-                    Some(Err(reason)) => Err(*reason),
-                    None => Err(FeatureOverrideConflictReason::Orphaned),
-                },
-                Some((l, c)) if *l > 1 || *c > 1 => Err(FeatureOverrideConflictReason::Ambiguous),
-                _ => Err(FeatureOverrideConflictReason::Orphaned),
+    // Hash only uniquely matched features that have manual paths. The table
+    // can be the candidate or the result of the selected merge policy.
+    let path_keys: BTreeSet<&String> = o
+        .active()
+        .filter(|(_, _, v)| v.geometry.is_some())
+        .filter_map(|(_, k, _)| match named.get(k) {
+            Some(Named::Key(fk)) if kept_keys.contains(fk) => Some(fk),
+            _ => None,
+        })
+        .collect();
+    let mut source_hashes = BTreeMap::new();
+    if !path_keys.is_empty() {
+        let k = format!("CAST({} AS VARCHAR)", quote_ident(&live.key.column));
+        let sql = format!(
+            "SELECT {k} AS k, {} AS digest FROM {} WHERE {k} IN ({})",
+            carto_data::style_query::editable_geometry_hash(&quote_ident(geometry_column)),
+            quote_ident(table),
+            literals(path_keys.iter().copied())
+        );
+        for row in rows(db, &sql)? {
+            if let (Some(k), Some(d)) = (row["k"].as_str(), row["digest"].as_str()) {
+                source_hashes.insert(k.to_owned(), d.to_owned());
+            }
+        }
+    }
+    let classify = |key: &String| match named.get(key) {
+        Some(Named::Key(fk)) => match counts.get(fk) {
+            Some((1, 1)) => match next.get(fk) {
+                Some(Ok(new)) => Ok(new.clone()),
+                Some(Err(reason)) => Err(*reason),
+                None => Err(FeatureOverrideConflictReason::Orphaned),
             },
-            Some(Named::Several) => Err(FeatureOverrideConflictReason::Ambiguous),
+            Some((l, c)) if *l > 1 || *c > 1 => Err(FeatureOverrideConflictReason::Ambiguous),
             _ => Err(FeatureOverrideConflictReason::Orphaned),
-        };
+        },
+        Some(Named::Several) => Err(FeatureOverrideConflictReason::Ambiguous),
+        _ => Err(FeatureOverrideConflictReason::Orphaned),
+    };
+    for held in &mut report.previously_held {
+        if held.reason == FeatureOverrideConflictReason::GeometryChanged {
+            match classify(&held.key) {
+                Ok(key) => held.key = key,
+                Err(reason) => held.reason = reason,
+            }
+        }
+    }
+    let mut held_targets = std::collections::HashSet::new();
+    for held in &report.previously_held {
+        if !held_targets.insert((held.scope, &held.key)) {
+            return Err(problem(
+                "/layer_id",
+                "conflict",
+                format!(
+                    "Two held edits would share {} key {} after refresh. Resolve a held edit before refreshing.",
+                    held.scope.name(),
+                    held.key
+                ),
+            ));
+        }
+    }
+    for (scope, key, feature_override) in o.active() {
+        let class = classify(key);
         let mut entry = RefreshFeatureOverride {
             layer_id: live.layer_id.to_string(),
             scope: scope.name(),
@@ -2067,10 +2142,29 @@ fn carry_overrides(
         match class {
             Ok(new) => {
                 entry.new_key = (new != *key).then_some(new);
-                report.kept.push(entry);
+                if let Some(path) = &feature_override.geometry {
+                    let observed = match named.get(key) {
+                        Some(Named::Key(fk)) => source_hashes.get(fk),
+                        _ => None,
+                    };
+                    if crs != &path.crs || observed != Some(&path.base_hash) {
+                        let mut held = entry.clone();
+                        held.feature_override = FeatureOverride {
+                            geometry: entry.feature_override.geometry.take(),
+                            ..Default::default()
+                        };
+                        report.geometry_changed.push(held);
+                    }
+                }
+                if !entry.feature_override.is_empty() {
+                    report.kept.push(entry);
+                }
             }
             Err(FeatureOverrideConflictReason::Orphaned) => report.orphaned.push(entry),
             Err(FeatureOverrideConflictReason::Ambiguous) => report.ambiguous.push(entry),
+            Err(FeatureOverrideConflictReason::GeometryChanged) => {
+                report.geometry_changed.push(entry)
+            }
         }
     }
     Ok(report)
@@ -2079,12 +2173,17 @@ fn carry_overrides(
 /// The layer's feature overrides after the refresh: the kept ones under
 /// their new keys, the others held back as conflicts after those already
 /// held; `None` when the layer has none.
-fn next_overrides(live: &Live, report: &RefreshFeatureOverrides) -> Option<FeatureOverrides> {
+fn next_overrides(
+    live: &Live,
+    report: &RefreshFeatureOverrides,
+) -> Result<Option<FeatureOverrides>, SessionError> {
     let o = &live.feature_overrides;
-    o.active().next()?;
+    if o.is_empty() {
+        return Ok(None);
+    }
     let mut next = FeatureOverrides {
         key_column: o.key_column.clone(),
-        conflicts: o.conflicts.clone(),
+        conflicts: report.previously_held.clone(),
         ..FeatureOverrides::default()
     };
     let scope_of = |e: &RefreshFeatureOverride| e.scope.parse::<FeatureScope>().ok();
@@ -2097,20 +2196,55 @@ fn next_overrides(live: &Live, report: &RefreshFeatureOverrides) -> Option<Featu
     let held = [
         (&report.orphaned, FeatureOverrideConflictReason::Orphaned),
         (&report.ambiguous, FeatureOverrideConflictReason::Ambiguous),
+        (
+            &report.geometry_changed,
+            FeatureOverrideConflictReason::GeometryChanged,
+        ),
     ];
     for (entries, reason) in held {
         for e in entries {
             if let Some(scope) = scope_of(e) {
-                next.push_conflict(FeatureOverrideConflict {
+                let key = e.new_key.as_ref().unwrap_or(&e.key);
+                let mut held = FeatureOverrideConflict {
                     scope,
-                    key: e.key.clone(),
+                    key: key.clone(),
                     reason,
                     from_release: live.snapshot.release.id.clone(),
                     feature_override: e.feature_override.clone(),
                     kept: false,
-                });
+                };
+                if let Some(previous) = next.conflict(scope, key)
+                    && let Some(path) = &previous.feature_override.geometry
+                {
+                    // A second refresh can hold the remaining appearance after
+                    // the path was already held. Never discard its accepted
+                    // nodes or silently overwrite a distinct held path.
+                    let same_feature = o.conflict(scope, &e.key).is_some_and(|old| {
+                        old.reason == FeatureOverrideConflictReason::GeometryChanged
+                            && old.feature_override.geometry.as_ref() == Some(path)
+                    });
+                    if !same_feature
+                        || held
+                            .feature_override
+                            .geometry
+                            .as_ref()
+                            .is_some_and(|g| g != path)
+                    {
+                        return Err(problem(
+                            "/layer_id",
+                            "conflict",
+                            format!(
+                                "Resolve the previously held path at {} key {key} before refreshing.",
+                                scope.name()
+                            ),
+                        ));
+                    }
+                    held.feature_override.geometry = Some(path.clone());
+                    held.from_release = previous.from_release.clone();
+                }
+                next.push_conflict(held);
             }
         }
     }
-    Some(next)
+    Ok(Some(next))
 }

@@ -26,6 +26,25 @@ const TESTS: &[&str] = &[
     "feature_override_rows_report_missing_targets_locks_and_bad_keys",
 ];
 
+const BASE_HASH: Parameter = arg(
+    "base_hash",
+    ValueType::String,
+    Unit::None,
+    "SHA-256 of the source WKB returned by geometry.get.",
+);
+const REVISION: Parameter = arg(
+    "expected_revision",
+    ValueType::Integer,
+    Unit::Revision,
+    "Document revision at inspection.",
+);
+const DOCUMENT_ID: Parameter = arg(
+    "document_id",
+    ValueType::String,
+    Unit::None,
+    "Stable ID of the inspected document.",
+);
+
 pub(super) const ROWS: &[Capability] = &[
     Capability {
         id: "feature.override.get",
@@ -175,6 +194,131 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &["Engine.feature_override_remove"],
             cli: &["feature override remove"],
             native: &[],
+        },
+    },
+    Capability {
+        id: "feature.override_geometry.get",
+        version: 1,
+        domain: Domain::Feature,
+        kind: Kind::Inspect,
+        summary: "Inspect original source nodes, effective edited path and held geometry, with their CRS, key, source hash and revision.",
+        arguments: &[LAYER, KEY, FRAME],
+        result: ValueType::Json {
+            schema: "representation.schema.json#/$defs/FeatureGeometryInspection",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::Database,
+            Prerequisite::VectorLayer,
+        ],
+        cancellable: false,
+        undoable: false,
+        owner: "#902",
+        tests: &[
+            "controlled_geometry_inspect_edit_reset_and_stale_guard",
+            "representation_geometry_is_source_linked_reversible_and_scoped",
+            "native_geometry_transport_refuses_retired_admission_and_reopens_source_nodes",
+            "cli_moves_road_representation_without_writing_the_source_geometry",
+            "changed_source_geometry_is_held_and_reedited_atomically",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.feature_geometry_get",
+                "Session.feature_geometry_inspect_row",
+            ],
+            ffi: &[
+                "Engine.feature_geometry_get",
+                "Engine.feature_geometry_inspect_row",
+            ],
+            cli: &["feature override geometry get"],
+            native: &["RepresentationGeometrySheet"],
+        },
+    },
+    Capability {
+        id: "feature.override_geometry.set",
+        version: 1,
+        domain: Domain::Feature,
+        kind: Kind::Action,
+        summary: "Replace the representation nodes of one feature in source coordinates. An accepted re-edit reconciles a changed-source conflict. Preserves the source row. Inspect first.",
+        arguments: &[
+            LAYER,
+            KEY,
+            FRAME,
+            BASE_HASH,
+            REVISION,
+            DOCUMENT_ID,
+            arg(
+                "path",
+                ValueType::Json {
+                    schema: "representation.schema.json#/$defs/SourcePath",
+                },
+                Unit::None,
+                "Planar, source-CRS GeoJSON geometry matching the source type.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "representation.schema.json#/$defs/FeatureOverrideEdit",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::Database,
+            Prerequisite::VectorLayer,
+            Prerequisite::Unlocked,
+        ],
+        cancellable: false,
+        undoable: true,
+        owner: "#902",
+        tests: &[
+            "controlled_geometry_inspect_edit_reset_and_stale_guard",
+            "representation_geometry_is_source_linked_reversible_and_scoped",
+            "native_geometry_transport_refuses_retired_admission_and_reopens_source_nodes",
+            "cli_moves_road_representation_without_writing_the_source_geometry",
+            "changed_source_geometry_is_held_and_reedited_atomically",
+        ],
+        bindings: Bindings {
+            session: &["Session.feature_geometry_edit"],
+            ffi: &["Engine.feature_geometry_edit"],
+            cli: &["feature override geometry set"],
+            native: &["RepresentationGeometrySheet"],
+        },
+    },
+    Capability {
+        id: "feature.override_geometry.remove",
+        version: 1,
+        domain: Domain::Feature,
+        kind: Kind::Action,
+        summary: "Reset only the representation nodes in this scope, preserving any appearance overrides. Inspect first.",
+        arguments: &[LAYER, KEY, FRAME, BASE_HASH, REVISION, DOCUMENT_ID],
+        result: ValueType::Json {
+            schema: "representation.schema.json#/$defs/FeatureOverrideEdit",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::Database,
+            Prerequisite::VectorLayer,
+            Prerequisite::Unlocked,
+        ],
+        cancellable: false,
+        undoable: true,
+        owner: "#902",
+        tests: &[
+            "controlled_geometry_inspect_edit_reset_and_stale_guard",
+            "representation_geometry_is_source_linked_reversible_and_scoped",
+            "native_geometry_transport_refuses_retired_admission_and_reopens_source_nodes",
+            "cli_moves_road_representation_without_writing_the_source_geometry",
+            "changed_source_geometry_is_held_and_reedited_atomically",
+        ],
+        bindings: Bindings {
+            session: &["Session.feature_geometry_edit"],
+            ffi: &["Engine.feature_geometry_edit"],
+            cli: &["feature override geometry reset"],
+            native: &["RepresentationGeometrySheet"],
         },
     },
 ];

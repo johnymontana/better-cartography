@@ -108,7 +108,8 @@ pub fn quote_ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
-pub(crate) fn quote_literal(s: &str) -> String {
+/// Quote a SQL string literal as data in a trusted engine-generated query.
+pub fn quote_literal(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 

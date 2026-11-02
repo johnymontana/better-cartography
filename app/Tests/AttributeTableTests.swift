@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import AppKit
 import CartoEngine
 import Foundation
 import os
@@ -19,6 +20,83 @@ struct AttributeTableTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         Issue.record("The table operation did not settle")
+    }
+
+    @Test func representationUsesTheRevisionOfTheDisplayedRowUntilTheTableReloads() async throws {
+        let engine = Engine()
+        var reader = AttributeTableReader(engine: engine)
+        reader.schema = Self.schema
+        reader.page = { _, _ in
+            TablePage(columns: Self.columns, rows: [.init(featureId: 7, cells: [.integer(12)])], total: 1)
+        }
+        let model = AttributeTableModel(reader: reader)
+        let initial = engine.revision()
+        model.show(layerID: "roads")
+        try await settle { !model.loading }
+        let scope = try #require(model.rows.first?.readScope)
+        _ = try engine.setCrs(crs: "EPSG:32612")
+        #expect(engine.revision() > initial)
+        #expect(model.rows.first?.readScope?.revision == initial)
+        #expect(scope.history.sharesHistoryWith(other: engine.documentLifecycleControl()))
+        model.reload()
+        try await settle { !model.loading }
+        #expect(model.rows.first?.readScope?.revision == engine.revision())
+    }
+
+    @Test func nativeRepresentationUndoAndRedoPreserveTheSourceThroughPackageReopen() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("road.geojson")
+        try Data(#"{"type":"Feature","properties":{"name":"Access road"},"geometry":{"type":"LineString","coordinates":[[1,1],[8,1],[15,1]]}}"#.utf8).write(to: file)
+        let document = MapDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        var importedLayerID: String?
+        manager.beginUndoGrouping()
+        let imported = document.performEngineEdit("Import Access Road", changesSchema: true) { engine in
+            importedLayerID = try engine.importVector(path: file.path, name: "Access road").id
+            return true
+        }
+        manager.endUndoGrouping()
+        let layerID = try #require(imported ? importedLayerID : nil)
+        func inspect(_ engine: Engine) throws -> RepresentationInspection {
+            try RepresentationInspection.decode(engine.featureGeometryInspectRow(layerId: layerID, rowid: 0, frameId: nil))
+        }
+        let initial = try inspect(engine)
+        let key = initial.key
+        let owner = engine.documentLifecycleControl()
+        let edited = try #require(initial.sourcePath.moving(.init(part: 0, ring: 0, node: 1), to: .init(x: 8, y: 5)))
+        let request = try initial.editJSON(path: edited)
+        var refusal: Error?
+        func apply() -> Bool {
+            document.performScopedEngineEdit("Edit Representation Geometry", expectedHistory: owner, onError: { refusal = $0 }) { engine, admission in
+                try engine.featureGeometryEdit(admission: admission, layerId: layerID, key: key, frameId: nil, editJson: request)
+            }
+        }
+        manager.beginUndoGrouping()
+        let applied = apply()
+        manager.endUndoGrouping()
+        #expect(applied && refusal == nil)
+        #expect(manager.undoActionName == "Edit Representation Geometry")
+        let replayed = apply()
+        #expect(!replayed && refusal != nil)
+        #expect(manager.undoActionName == "Edit Representation Geometry")
+        manager.undo()
+        let undone = try inspect(engine)
+        #expect(undone.origin == "source" && undone.representation == nil)
+        manager.redo()
+        let package = directory.appendingPathComponent("edited.bcarto")
+        let type = "com.bettercartography.bcarto.project"
+        try document.write(to: package, ofType: type, for: .saveOperation, originalContentsURL: nil)
+        let reopened = MapDocument()
+        defer { reopened.close() }
+        try reopened.read(from: package, ofType: type)
+        let saved = try inspect(reopened.engine)
+        #expect(saved.origin == "layer" && saved.representation?.path == edited)
+        #expect(saved.baseHash == initial.baseHash && saved.sourcePath == initial.sourcePath)
     }
 
     @Test func pagingUsesServerOffsetsAndSortAcrossAllRows() async throws {

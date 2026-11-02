@@ -66,7 +66,52 @@ fn remove(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&edit)?, summary))
 }
 
+fn geometry_get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let layer = a.layer_id("layer_id")?;
+    let key = a.str("key")?;
+    let frame = a.opt_str("frame_id")?;
+    let report = s.feature_geometry_get(&layer, &key, frame.as_deref())?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!("Source nodes of {key} in {}", report.scope),
+    ))
+}
+
+fn geometry_set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let path = a.get("path")?;
+    geometry_edit(s, a, Some(path))
+}
+
+fn geometry_remove(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    geometry_edit(s, a, None)
+}
+
+fn geometry_edit(
+    s: &mut Session,
+    a: &mut Arguments,
+    path: Option<carto_core::feature_override::SourcePath>,
+) -> Result<Reply, SessionError> {
+    let layer = a.layer_id("layer_id")?;
+    let key = a.str("key")?;
+    let frame = a.opt_str("frame_id")?;
+    let edit = crate::FeatureGeometryEdit {
+        document_id: a.str("document_id")?,
+        revision: a.get("expected_revision")?,
+        base_hash: a.str("base_hash")?,
+        path,
+    };
+    let result =
+        s.feature_geometry_edit_for(&layer, &key, frame.as_deref(), edit, EditIntent::Capability)?;
+    Ok(Reply::value(
+        result_json(&result)?,
+        format!("Representation geometry of {key} in {}", result.scope),
+    ))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("feature.override_geometry.get", geometry_get),
+    ("feature.override_geometry.set", geometry_set),
+    ("feature.override_geometry.remove", geometry_remove),
     ("feature.override.get", get),
     ("feature.override.list", list),
     ("feature.override.set", set),

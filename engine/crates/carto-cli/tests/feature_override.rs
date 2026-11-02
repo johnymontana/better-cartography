@@ -214,3 +214,122 @@ fn a_frame_override_shows_in_the_page_export_only() {
     ]);
     assert_ne!(pixel(&map, 130, 50), RED, "the map export does not");
 }
+
+#[test]
+fn cli_moves_road_representation_without_writing_the_source_geometry() {
+    if let Err(e) = carto_data::Database::open_in_memory() {
+        eprintln!("skipped: spatial unavailable ({e})");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("roads.geojson");
+    std::fs::write(&source,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Access road"},"geometry":{"type":"LineString","coordinates":[[1,1],[8,1],[15,1]]}}]}"#).unwrap();
+    let pkg = dir.path().join("roads.bcarto");
+    let p = path(&pkg);
+    carto(&["new", p, "--crs", "EPSG:4326"]);
+    carto(&["add", p, path(&source)]);
+    let layer = carto(&["layers", p])[0]
+        .split_whitespace()
+        .last()
+        .unwrap()
+        .to_owned();
+    carto(&[
+        "feature", "override", "set", p, &layer, "--key", "0", "--stroke", "#cc0000",
+    ]);
+    let red_at_crest = |file: &str| {
+        let out = dir.path().join(file);
+        carto(&[
+            "export",
+            p,
+            "-o",
+            path(&out),
+            "--width",
+            "160",
+            "--height",
+            "80",
+            "--extent=0,-1,16,7",
+        ]);
+        // The new road crest is (8,5). Check the antialiased stroke at its
+        // nominal pixel position instead of accepting a changed file hash.
+        (77..84).any(|x| {
+            (18..24).any(|y| {
+                let [r, g, b] = pixel(&out, x, y);
+                r.saturating_sub(g) > 24 && r.saturating_sub(b) > 24
+            })
+        })
+    };
+    assert!(!red_at_crest("original.png"));
+    let db = pkg.join("data.duckdb");
+    let sql = [
+        "sql",
+        "--db",
+        path(&db),
+        "SELECT rowid, name, ST_AsText(geom) AS wkt, sha256(ST_AsWKB(geom)) AS digest FROM roads",
+    ];
+    let original = carto(&sql);
+    let inspect = || -> Value {
+        serde_json::from_str(
+            &carto(&[
+                "feature", "override", "geometry", "get", p, &layer, "--key", "0",
+            ])
+            .join("\n"),
+        )
+        .unwrap()
+    };
+    let before = inspect();
+    let geometry = r#"{"type":"LineString","coordinates":[[1,1],[8,5],[15,1]]}"#;
+    let set = [
+        "feature",
+        "override",
+        "geometry",
+        "set",
+        p,
+        &layer,
+        "--key",
+        "0",
+        "--document-id",
+        before["document_id"].as_str().unwrap(),
+        "--base-hash",
+        before["base_hash"].as_str().unwrap(),
+        "--revision",
+        &before["revision"].to_string(),
+        "--path",
+        geometry,
+    ];
+    carto(&set);
+    assert!(
+        !run(&set).status.success(),
+        "the stale write did not replace newer art"
+    );
+    assert!(
+        red_at_crest("edited.png"),
+        "the exported road reaches its displaced crest"
+    );
+    let after = inspect();
+    assert_eq!(after["source_path"], before["source_path"]);
+    assert_eq!(
+        serde_json::from_value::<carto_core::feature_override::SourcePath>(
+            after["representation"]["path"].clone()
+        )
+        .unwrap(),
+        serde_json::from_str::<carto_core::feature_override::SourcePath>(geometry).unwrap()
+    );
+    assert_eq!(carto(&sql), original);
+    carto(&[
+        "feature",
+        "override",
+        "geometry",
+        "reset",
+        p,
+        &layer,
+        "--key",
+        "0",
+        "--document-id",
+        before["document_id"].as_str().unwrap(),
+        "--base-hash",
+        before["base_hash"].as_str().unwrap(),
+        "--revision",
+        &after["revision"].to_string(),
+    ]);
+    assert_eq!(inspect()["origin"], "source");
+}

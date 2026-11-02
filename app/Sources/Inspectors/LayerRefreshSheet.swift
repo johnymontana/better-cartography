@@ -96,6 +96,21 @@ struct LayerRefreshSheet: View {
                         LabeledContent(row.0, value: row.1)
                     }
                 }
+                if let edits = preview.overrides?.geometryChanged, !edits.isEmpty {
+                    Section {
+                        ForEach(Array(edits.enumerated()), id: \.offset) { _, edit in
+                            LabeledContent(edit.key, value: edit.scopeTitle)
+                        }
+                    } header: {
+                        Text("Edited geometry with a changed source")
+                    } footer: {
+                        Text(keepEdits
+                             ? "Keeping the original source geometry keeps the nodes drawn against it."
+                             : "Taking changed source geometry holds the edited nodes for review. Select the feature in the attribute table and choose Edit Representation to review the held path.")
+                    }
+                }
+                heldRows(preview.overrides?.orphaned, title: "Held edits · source key missing")
+                heldRows(preview.overrides?.ambiguous, title: "Held edits · source key no longer unique")
                 Section {
                     let rows = LayerRefreshText.editRows(preview)
                     if rows.isEmpty {
@@ -162,6 +177,16 @@ struct LayerRefreshSheet: View {
                 .buttonStyle(.glassProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canApply)
+        }
+    }
+
+    @ViewBuilder private func heldRows(_ edits: [CatalogRefreshRepresentations.Edit]?, title: String) -> some View {
+        if let edits, !edits.isEmpty {
+            Section(title) {
+                ForEach(Array(edits.enumerated()), id: \.offset) { _, edit in
+                    LabeledContent(edit.key, value: edit.scopeTitle)
+                }
+            }
         }
     }
 

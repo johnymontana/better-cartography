@@ -11939,9 +11939,9 @@ mod feature_override;
 pub use carto_core::feature_override::FeatureScope;
 pub use carto_core::{FeatureOverride, FeatureOverrides};
 pub use feature_override::{
-    FeatureOverrideEdit, FeatureOverrideEntry, FeatureOverrideField, FeatureOverrideFields,
-    FeatureOverrideList, FeatureOverrideOrigin, FeatureOverridePatch, FeatureOverrideReport,
-    FeatureOverrideValue,
+    FeatureGeometryEdit, FeatureGeometryInspection, FeatureOverrideEdit, FeatureOverrideEntry,
+    FeatureOverrideField, FeatureOverrideFields, FeatureOverrideList, FeatureOverrideOrigin,
+    FeatureOverridePatch, FeatureOverrideReport, FeatureOverrideValue,
 };
 // Feature overrides a refresh held back: list, keep, relink, reset (#883).
 mod feature_override_conflict;

@@ -2,10 +2,22 @@
 import CartoEngine
 import Foundation
 
+/// Capture the source table incarnation before reading any of its row IDs.
+struct AttributeReadScope: Sendable {
+    let history: DocumentLifecycleControl
+    let revision: UInt64
+}
+
 struct AttributeRow: Identifiable, Sendable {
     let id: Int64
     let cells: [CellValue]
-    init(_ row: TablePageRow) { id = row.featureId; cells = row.cells }
+    private(set) var readScope: AttributeReadScope?
+
+    init(_ row: TablePageRow, readScope: AttributeReadScope? = nil) {
+        id = row.featureId
+        cells = row.cells
+        self.readScope = readScope
+    }
 }
 
 /// SwiftUI tracks the header's column and direction here; DuckDB orders the

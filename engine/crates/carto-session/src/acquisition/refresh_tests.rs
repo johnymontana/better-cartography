@@ -1180,3 +1180,218 @@ fn refresh_carries_rowid_keyed_overrides_to_the_new_rows() {
     f.s.undo().unwrap();
     assert_eq!(feature_overrides(&f.s, &layer), stored);
 }
+
+#[test]
+fn changed_source_geometry_is_held_and_reedited_atomically() {
+    use crate::FeatureGeometryEdit;
+    use carto_core::feature_override::SourcePath;
+    let server = FaultServer::start();
+    let mut o = override_fixture(&server);
+    let f = &mut o.f;
+    let layer = f.layer.clone();
+    // Move only B on the provider, keeping the same feature ID, column
+    // schema and all other source geometries as in the shared v2 fixture.
+    let mut next_release: Value = serde_json::from_slice(&revised()).unwrap();
+    let b = next_release["features"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f["id"] == "B")
+        .unwrap();
+    b["geometry"]["coordinates"] = json!([10.022, 50.052]);
+    serve(
+        &server,
+        serde_json::to_vec(&next_release).unwrap(),
+        "\"v2-moved\"",
+    );
+    let draft = |s: &Session, key: &str, x: f64| {
+        let inspected = s.feature_geometry_get(&layer, key, None).unwrap();
+        FeatureGeometryEdit {
+            document_id: inspected.document_id,
+            revision: inspected.revision,
+            base_hash: inspected.base_hash,
+            path: Some(SourcePath::Point([x, 1.])),
+        }
+    };
+    for (k, x) in [("A", 2.), ("B", 3.)] {
+        let edit = draft(&f.s, k, x);
+        f.s.feature_geometry_edit(&layer, k, None, edit).unwrap();
+    }
+    let old = feature_overrides(&f.s, &layer);
+    let p = preview(f);
+    assert_eq!(
+        p.overrides
+            .geometry_changed
+            .iter()
+            .map(|e| e.key.as_str())
+            .collect::<Vec<_>>(),
+        ["B"]
+    );
+    // Keeping the previous actual row also keeps its path. The preview
+    // still discloses the provider difference before a policy is selected.
+    let keep = apply(f, &p);
+    assert!(keep.overrides.geometry_changed.is_empty());
+    assert!(
+        f.s.feature_geometry_get(&layer, "B", None)
+            .unwrap()
+            .representation
+            .is_some()
+    );
+    f.s.undo().unwrap();
+    assert_eq!(feature_overrides(&f.s, &layer), old);
+    let p = preview(f);
+    let outcome =
+        f.s.apply_refresh(RefreshApplyRequest {
+            refresh_id: p.refresh_id,
+            edits: EditPolicy::TakeTheirs,
+            mapping: None,
+        })
+        .unwrap();
+    assert_eq!(outcome.overrides.geometry_changed.len(), 1);
+    let before = f.s.feature_geometry_get(&layer, "B", None).unwrap();
+    assert!(before.held.is_some() && before.representation.is_none());
+    assert!(
+        f.s.feature_geometry_get(&layer, "A", None)
+            .unwrap()
+            .representation
+            .is_some()
+    );
+    let held = feature_overrides(&f.s, &layer);
+    // Native QA can retain the exact engine-produced fixture in a fresh
+    // directory. The ordinary test leaves it under its own TempDir.
+    let retained = std::env::var_os("CARTO_REPRESENTATION_FIXTURE_DIR").map(|dir| {
+        tempfile::Builder::new()
+            .prefix("synthetic-refresh-")
+            .tempdir_in(dir)
+            .unwrap()
+            .keep()
+    });
+    let held_package = retained
+        .as_deref()
+        .unwrap_or_else(|| f._dir.path())
+        .join("Held representation.bcarto");
+    f.s.save_package(&held_package).unwrap();
+    let reopened = Session::open_package(&held_package).unwrap();
+    assert_eq!(feature_overrides(&reopened, &layer), held);
+    let saved = reopened.feature_geometry_get(&layer, "B", None).unwrap();
+    assert_eq!(saved.held, before.held);
+    assert!(saved.representation.is_none());
+    if retained.is_some() {
+        eprintln!(
+            "Retained synthetic refresh fixture at {}",
+            held_package.display()
+        );
+    }
+    assert!(
+        held.get(crate::FeatureScope::Layer, "B").is_some(),
+        "appearance survives the changed geometry"
+    );
+    f.s.undo().unwrap();
+    assert_eq!(feature_overrides(&f.s, &layer), old);
+    f.s.redo().unwrap();
+    assert_eq!(feature_overrides(&f.s, &layer), held);
+    let replacement = draft(&f.s, "B", 5.);
+    f.s.feature_geometry_edit(&layer, "B", None, replacement)
+        .unwrap();
+    let after = f.s.feature_geometry_get(&layer, "B", None).unwrap();
+    assert!(after.held.is_none());
+    assert_eq!(
+        after.representation.unwrap().path,
+        SourcePath::Point([5., 1.])
+    );
+    f.s.undo().unwrap();
+    assert_eq!(feature_overrides(&f.s, &layer), held);
+    for action in [
+        FeatureOverrideResolution::Keep,
+        FeatureOverrideResolution::Reset,
+    ] {
+        f.s.feature_override_resolve(&layer, "B", None, action.clone())
+            .unwrap();
+        let list = f.s.feature_override_conflicts(&layer).unwrap();
+        let entry = list
+            .conflicts
+            .iter()
+            .find(|c| c.scope == "layer" && c.key == "B");
+        if action == FeatureOverrideResolution::Keep {
+            assert!(entry.is_some_and(|c| c.kept));
+        } else {
+            assert!(entry.is_none());
+        }
+        f.s.undo().unwrap();
+        assert_eq!(feature_overrides(&f.s, &layer), held);
+    }
+    // Another refresh now removes B completely. Holding its remaining
+    // appearance must not replace or lose its previously accepted nodes.
+    next_release["features"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|f| f["id"] != "B");
+    serve(
+        &server,
+        serde_json::to_vec(&next_release).unwrap(),
+        "\"v3\"",
+    );
+    let third_preview = preview(f);
+    let outcome =
+        f.s.apply_refresh(RefreshApplyRequest {
+            refresh_id: third_preview.refresh_id,
+            edits: EditPolicy::TakeTheirs,
+            mapping: None,
+        })
+        .unwrap();
+    assert!(outcome.overrides.orphaned.iter().any(|e| e.key == "B"));
+    let missing = feature_overrides(&f.s, &layer);
+    let b = missing.conflict(crate::FeatureScope::Layer, "B").unwrap();
+    assert_eq!(b.reason, FeatureOverrideConflictReason::Orphaned);
+    assert_eq!(
+        b.feature_override.geometry,
+        held.conflict(crate::FeatureScope::Layer, "B")
+            .unwrap()
+            .feature_override
+            .geometry
+    );
+    f.s.undo().unwrap();
+    assert_eq!(feature_overrides(&f.s, &layer), held);
+    f.s.redo().unwrap();
+    serve(&server, revised(), "\"v4-returned\"");
+    let returned_preview = preview(f);
+    f.s.apply_refresh(RefreshApplyRequest {
+        refresh_id: returned_preview.refresh_id,
+        edits: EditPolicy::TakeTheirs,
+        mapping: None,
+    })
+    .unwrap();
+    let returned_package = f._dir.path().join("returned.bcarto");
+    f.s.save_package(&returned_package).unwrap();
+    let mut reopened = Session::open_package(&returned_package).unwrap();
+    let returned = reopened.feature_geometry_get(&layer, "B", None).unwrap();
+    assert_eq!(
+        returned.held_reason,
+        Some(FeatureOverrideConflictReason::Orphaned)
+    );
+    assert!(returned.held.is_some());
+    let prior = feature_overrides(&reopened, &layer);
+    for path in [returned.held.as_ref().map(|g| g.path.clone()), None] {
+        let edit = FeatureGeometryEdit {
+            path: path.clone(),
+            revision: reopened.revision(),
+            document_id: returned.document_id.clone(),
+            base_hash: returned.base_hash.clone(),
+        };
+        reopened
+            .feature_geometry_edit(&layer, "B", None, edit)
+            .unwrap();
+        let inspected = reopened.feature_geometry_get(&layer, "B", None).unwrap();
+        assert!(inspected.held.is_none() && inspected.held_reason.is_none());
+        assert_eq!(inspected.representation.map(|g| g.path), path);
+        let current = feature_overrides(&reopened, &layer);
+        let kept_appearance = current.conflict(crate::FeatureScope::Layer, "B").unwrap();
+        assert!(kept_appearance.feature_override.geometry.is_none());
+        assert_eq!(
+            kept_appearance.feature_override.fill,
+            b.feature_override.fill
+        );
+        reopened.undo().unwrap();
+        assert_eq!(feature_overrides(&reopened, &layer), prior);
+    }
+}

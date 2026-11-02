@@ -1,0 +1,471 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RepresentationSchemas",
+  "type": "object",
+  "properties": {
+    "inspection": {
+      "$ref": "#/$defs/FeatureGeometryInspection"
+    },
+    "result": {
+      "$ref": "#/$defs/FeatureOverrideEdit"
+    }
+  },
+  "required": [
+    "inspection",
+    "result"
+  ],
+  "$defs": {
+    "FeatureGeometryInspection": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "layer_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "key_column": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": "string"
+        },
+        "base_hash": {
+          "type": "string"
+        },
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "source_path": {
+          "$ref": "#/$defs/SourcePath"
+        },
+        "representation": {
+          "description": "The effective edited path, if its hash and CRS match the source.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeometryOverride"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origin": {
+          "description": "\"layer\", \"frame:<id>\" or \"source\".",
+          "type": "string"
+        },
+        "held": {
+          "description": "The saved edit held by refresh, for inspection before a re-edit.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeometryOverride"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "held_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeatureOverrideConflictReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "layer_id",
+        "key",
+        "scope",
+        "base_hash",
+        "crs",
+        "source_path",
+        "origin",
+        "warnings"
+      ]
+    },
+    "Crs": {
+      "description": "Coordinate reference system: an EPSG code, or a PROJ string / WKT definition.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "epsg"
+            }
+          },
+          "required": [
+            "kind",
+            "code"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "definition": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "proj"
+            }
+          },
+          "required": [
+            "kind",
+            "definition"
+          ]
+        }
+      ]
+    },
+    "SourcePath": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "Point"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MultiPoint"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "LineString"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MultiLineString"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "Polygon"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MultiPolygon"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "GeometryOverride": {
+      "type": "object",
+      "properties": {
+        "base_hash": {
+          "description": "SHA-256 of the authoritative source geometry's WKB. A CRS comparison\nis also mandatory before reusing those coordinates.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "path": {
+          "$ref": "#/$defs/SourcePath"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "base_hash",
+        "crs",
+        "path"
+      ]
+    },
+    "FeatureOverrideConflictReason": {
+      "description": "Why a refresh could not carry an override to exactly one feature.",
+      "oneOf": [
+        {
+          "description": "Its feature is gone: no feature of the new release has its key\n(or the key named no feature before the refresh).",
+          "type": "string",
+          "const": "orphaned"
+        },
+        {
+          "description": "Its key names several features, before or after the refresh.",
+          "type": "string",
+          "const": "ambiguous"
+        },
+        {
+          "description": "The key still matches but its source path differs from the accepted base.",
+          "type": "string",
+          "const": "geometry_changed"
+        }
+      ]
+    },
+    "FeatureOverrideEdit": {
+      "description": "What a set or remove did: whether it changed the document, the\nfeature's override now (`None` when it has none in the scope) and what\nto know about its key.",
+      "type": "object",
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "layer_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "key_column": {
+          "description": "The column the key is a value of; `None` for `rowid`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "description": "`layer`, or `frame:<id>`.",
+          "type": "string"
+        },
+        "override": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeatureOverride"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "changed",
+        "layer_id",
+        "key",
+        "scope",
+        "warnings"
+      ]
+    },
+    "FeatureOverride": {
+      "description": "One feature's override. Every field is optional; one that is its\ndefault leaves the rule's value.",
+      "type": "object",
+      "properties": {
+        "fill": {
+          "description": "Replaces the colour of the feature's fills, hatches and marker fills.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Replaces the colour of its strokes and marker outlines.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hidden": {
+          "description": "Draws neither its symbol nor its label.",
+          "type": "boolean"
+        },
+        "offset_pt": {
+          "description": "Moves its symbol (not its label) by `[dx, dy]` points, x right and\ny down, each at most [`MAX_OFFSET_PT`] in magnitude.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "geometry": {
+          "description": "A source-linked edited path, scoped like the other fields.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeometryOverride"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Color": {
+      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+      "type": "string",
+      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
+    }
+  }
+}

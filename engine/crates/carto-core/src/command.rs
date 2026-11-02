@@ -264,6 +264,7 @@ struct WriteCommit {
 }
 
 struct PreparedCommit {
+    schema_version: u32,
     record: Committed,
     layer_revisions: BTreeMap<LayerId, u64>,
     native: Arc<native::PreparedNativeReceipt>,
@@ -398,7 +399,8 @@ impl History {
             .as_ref()
             .map(|t| t.writes.clone())
             .unwrap_or_default();
-        let prepared = record.map(|record| self.prepare_record_with_writes(record, writes));
+        let prepared =
+            record.map(|record| self.prepare_record_with_writes(project, record, writes));
         let control = self.commit_control.clone();
         let native_control = self.native_history.clone();
         let mut native = native_control.admit(self.native_ordering_origin())?;
@@ -433,7 +435,7 @@ impl History {
         // This helper is used only for actual integrity revisions. A failing
         // traverse has already removed its step; a failing Apply adds none.
         let record = self.commit_record(project, kind, t, true);
-        let prepared = self.prepare_record_with_writes(record, t.writes.clone());
+        let prepared = self.prepare_record_with_writes(project, record, t.writes.clone());
         let native_control = self.native_history.clone();
         let mut native = native_control.integrity_publication();
         let displaced = self.publish_record(project, prepared, &mut native);
@@ -479,13 +481,14 @@ impl History {
         }
     }
 
-    fn prepare_record(&mut self, record: Committed) -> PreparedCommit {
+    fn prepare_record(&mut self, project: &Project, record: Committed) -> PreparedCommit {
         let writes = WriteTarget::from_changes(&record.changes);
-        self.prepare_record_with_writes(record, writes)
+        self.prepare_record_with_writes(project, record, writes)
     }
 
     fn prepare_record_with_writes(
         &mut self,
+        project: &Project,
         record: Committed,
         writes: Vec<WriteTarget>,
     ) -> PreparedCommit {
@@ -506,7 +509,22 @@ impl History {
         self.undo.reserve(1);
         self.redo.reserve(1);
         let native = self.native_history.prepare_receipt(&record, self.origin);
+        // Work proportional to document size belongs outside the native publication gate.
+        let affects_representation =
+            |facet: &ChangeFacet| matches!(facet, ChangeFacet::Style | ChangeFacet::Tree);
+        let rescan = record.changes.document.iter().any(affects_representation)
+            || record
+                .changes
+                .layers
+                .values()
+                .any(|facets| facets.iter().any(affects_representation));
+        let schema_version = if rescan {
+            project.required_schema_version()
+        } else {
+            project.schema_version
+        };
         PreparedCommit {
+            schema_version,
             record,
             layer_revisions,
             native,
@@ -520,6 +538,7 @@ impl History {
         prepared: PreparedCommit,
         native: &mut native::NativePublication<'_>,
     ) -> RetiredHistoryMetadata {
+        project.schema_version = prepared.schema_version;
         project.revision = prepared.record.revision;
         let displaced = RetiredHistoryMetadata {
             _layer_revisions: std::mem::replace(
@@ -702,7 +721,7 @@ impl History {
             let mut t = Transaction::new(cmd.label(), None);
             t.push(cmd);
             let record = self.commit_record(project, CommitKind::Apply, &t, false);
-            let prepared = self.prepare_record_with_writes(record, t.writes.clone());
+            let prepared = self.prepare_record_with_writes(project, record, t.writes.clone());
             let control = self.commit_control.clone();
             let native_control = self.native_history.clone();
             let admission = (|| {
@@ -803,7 +822,7 @@ impl History {
             return result.map(|_| None);
         }
         let record = self.commit_record(project, kind, &t, false);
-        let prepared = self.prepare_record_with_writes(record, t.writes.clone());
+        let prepared = self.prepare_record_with_writes(project, record, t.writes.clone());
         let label = t.label.clone();
         let control = self.commit_control.clone();
         let native_control = self.native_history.clone();
@@ -870,20 +889,23 @@ impl History {
         changes: ChangeSet,
     ) -> PreparedExternalChange {
         debug_assert!(!self.is_open());
-        PreparedExternalChange(self.prepare_record(Committed {
-            kind: CommitKind::Apply,
-            label: label.to_string(),
-            revision: project.revision + 1,
-            changes,
-            operation_id: None,
-            history: HistoryStackEffect {
-                change: HistoryStackChange::Unchanged,
-                step_id: None,
-                undo_depth: self.undo.len(),
-                redo_depth: self.redo.len(),
-                integrity_failure: false,
+        PreparedExternalChange(self.prepare_record(
+            project,
+            Committed {
+                kind: CommitKind::Apply,
+                label: label.to_string(),
+                revision: project.revision + 1,
+                changes,
+                operation_id: None,
+                history: HistoryStackEffect {
+                    change: HistoryStackChange::Unchanged,
+                    step_id: None,
+                    undo_depth: self.undo.len(),
+                    redo_depth: self.redo.len(),
+                    integrity_failure: false,
+                },
             },
-        }))
+        ))
     }
 
     /// Only prepared metadata moves; retain returned owners until the caller's
@@ -2080,7 +2102,7 @@ mod tests {
             operation_id: Some("large operation".repeat(256 * 1024)),
             history: HistoryStackEffect::default(),
         };
-        let prepared = history.prepare_record(record);
+        let prepared = history.prepare_record(&project, record);
         let label = prepared.record.label.as_ptr();
         let operation = prepared.record.operation_id.as_ref().unwrap().as_ptr();
         let changed_layer =
