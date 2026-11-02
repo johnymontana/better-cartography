@@ -43,7 +43,7 @@ pub struct RasterPreview {
 }
 pub enum BeginRaster {
     New(Box<RasterWork>),
-    Existing(JobRecord),
+    Existing(Box<JobRecord>),
     Applied(ResultReceipt),
 }
 pub struct RasterWork {
@@ -183,7 +183,7 @@ impl Session {
             preview_only,
             inline,
         )? {
-            JobTicket::Existing(r) => return Ok(BeginRaster::Existing(r)),
+            JobTicket::Existing(r) => return Ok(BeginRaster::Existing(Box::new(r))),
             JobTicket::New(job) => job,
         };
         Ok(BeginRaster::New(Box::new(RasterWork {
