@@ -1,0 +1,1 @@
+Add a Knockout to a vector symbol stack to erase earlier marks and lower-layer labels. Set a band width in points or with a style SQL expression, choose a feather, or use zero width to clear a polygon interior. Transparent output keeps erased pixels clear and opaque output reveals the map matte. PNG, the canvas and SVG preserve drawing order and isolation.

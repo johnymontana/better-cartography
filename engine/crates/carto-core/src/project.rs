@@ -902,6 +902,17 @@ impl Layer {
         self.feature_overrides
             .validate_for(&self.kind)
             .map_err(|e| format!("layer {}: {e}", self.id))?;
+        if let LayerKind::Vector { style, .. } = &self.kind {
+            for rule in &style.rules {
+                for symbol in &rule.symbol.layers {
+                    if let crate::style::SymbolLayer::Knockout(eraser) = symbol {
+                        eraser
+                            .validate(&rule.name)
+                            .map_err(|e| format!("layer {}: {e}", self.id))?;
+                    }
+                }
+            }
+        }
         match &self.kind {
             LayerKind::Terrain { document } => {
                 document

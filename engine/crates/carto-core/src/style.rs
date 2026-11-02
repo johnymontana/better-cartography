@@ -387,6 +387,7 @@ impl VectorStyle {
                             None => Ok(()),
                         }),
                     SymbolLayer::Hatch(h) => h.validate(name),
+                    SymbolLayer::Knockout(k) => k.validate(name),
                     SymbolLayer::Pattern(p) => p.validate(name),
                     SymbolLayer::Stroke(s) => {
                         check_stroke(name, s).and_then(|()| match &s.gradient {
@@ -744,6 +745,8 @@ pub struct Symbol {
 pub enum SymbolLayer {
     Fill(FillSymbol),
     Hatch(HatchSymbol),
+    /// Erase earlier marks in the current compositing group.
+    Knockout(KnockoutSymbol),
     Pattern(PatternSymbol),
     Stroke(StrokeSymbol),
     Marker(MarkerSymbol),
@@ -753,6 +756,48 @@ pub enum SymbolLayer {
     /// all layers after their symbols are drawn, wherever this layer sits
     /// in the stack.
     Label(LabelSymbol),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KnockoutSymbol {
+    /// Width across the outline in physical points. Zero erases a polygon's interior.
+    pub width_pt: Expr<f64>,
+    /// Gaussian feather in physical points (sigma = feather_pt / 2).
+    #[serde(default)]
+    pub feather_pt: f64,
+}
+
+impl KnockoutSymbol {
+    /// Zero selects the polygon interior. A positive band must remain
+    /// positive and finite at the precision of the display list.
+    pub fn drawing_width(width: f64) -> Option<f32> {
+        let drawn = width as f32;
+        (width == 0.0 || (drawn > 0.0 && drawn.is_finite())).then_some(drawn)
+    }
+
+    pub(crate) fn validate(&self, rule: &str) -> Result<(), StyleValidationProblem> {
+        check_length(rule, "knockout width", &self.width_pt, "/width_pt")?;
+        if self
+            .width_pt
+            .constant()
+            .is_some_and(|width| Self::drawing_width(*width).is_none())
+        {
+            return Err(StyleValidationProblem::invalid(
+                rule,
+                "/width_pt",
+                "knockout width is outside the supported drawing range",
+            ));
+        }
+        if !self.feather_pt.is_finite() || !(0.0..=144.).contains(&self.feather_pt) {
+            return Err(StyleValidationProblem::invalid(
+                rule,
+                "/feather_pt",
+                "knockout feather must be 0–144 points",
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

@@ -364,6 +364,7 @@ fn label_column(columns: &[&str]) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolLayerKind {
     Fill,
+    Knockout,
     Hatch,
     Pattern,
     Stroke,
@@ -398,6 +399,10 @@ pub fn new_symbol_layer(kind: SymbolLayerKind, columns: &[&str]) -> SymbolLayer 
             asset: "pattern.png".into(),
             scale: 1.0,
             opacity: 1.0,
+        }),
+        SymbolLayerKind::Knockout => SymbolLayer::Knockout(crate::style::KnockoutSymbol {
+            width_pt: Expr::Constant(4.0),
+            feather_pt: 0.0,
         }),
         SymbolLayerKind::Stroke => SymbolLayer::Stroke(StrokeSymbol::default()),
         SymbolLayerKind::Marker => SymbolLayer::Marker(MarkerSymbol {

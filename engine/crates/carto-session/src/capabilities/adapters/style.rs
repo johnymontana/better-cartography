@@ -100,6 +100,7 @@ fn symbol_default(s: &mut Session, args: &mut Arguments) -> Result<Reply, Sessio
         "fill" => SymbolLayerKind::Fill,
         "hatch" => SymbolLayerKind::Hatch,
         "pattern" => SymbolLayerKind::Pattern,
+        "knockout" => SymbolLayerKind::Knockout,
         "stroke" => SymbolLayerKind::Stroke,
         "marker" => SymbolLayerKind::Marker,
         // The schema's enum leaves only label.

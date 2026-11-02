@@ -149,6 +149,10 @@ pub struct StyleRule {
 /// One symbol layer of a rule.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum SymbolLayerSpec {
+    Knockout {
+        width_pt: NumberValue,
+        feather_pt: f64,
+    },
     Fill {
         /// The colour, or with a gradient the colour of stops whose SQL
         /// gives nothing usable.
@@ -498,6 +502,10 @@ impl From<SymbolLayer> for SymbolLayerSpec {
                 scale,
                 opacity,
             },
+            SymbolLayer::Knockout(k) => SymbolLayerSpec::Knockout {
+                width_pt: k.width_pt.into(),
+                feather_pt: k.feather_pt,
+            },
             SymbolLayer::Stroke(s) => SymbolLayerSpec::Stroke { stroke: s.into() },
             SymbolLayer::Marker(MarkerSymbol {
                 shape,
@@ -574,6 +582,13 @@ impl From<SymbolLayerSpec> for SymbolLayer {
                 asset,
                 scale,
                 opacity,
+            }),
+            SymbolLayerSpec::Knockout {
+                width_pt,
+                feather_pt,
+            } => SymbolLayer::Knockout(carto_core::style::KnockoutSymbol {
+                width_pt: width_pt.into(),
+                feather_pt,
             }),
             SymbolLayerSpec::Stroke { stroke } => SymbolLayer::Stroke(stroke.into()),
             SymbolLayerSpec::Marker {
@@ -1014,6 +1029,18 @@ impl Engine {
         self.with(|s| s.set_style(&layer_id, rules.into()))
     }
 
+    pub fn set_style_rules_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        layer_id: String,
+        expected: StyleRules,
+        rules: StyleRules,
+    ) -> Result<bool, EngineError> {
+        self.with_native_edit(&admission, |s| {
+            s.set_style_if_current(&layer_id, &expected.into(), rules.into())
+        })
+    }
+
     /// The columns of the vector layer's table with their DuckDB types, its
     /// geometry column, type and CRS, and its row count.
     pub fn describe_layer(&self, layer_id: String) -> Result<LayerSchema, EngineError> {
@@ -1099,6 +1126,7 @@ impl Engine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum SymbolLayerKind {
     Fill,
+    Knockout,
     Hatch,
     Pattern,
     Stroke,
@@ -1112,6 +1140,7 @@ impl From<SymbolLayerKind> for carto_session::SymbolLayerKind {
             SymbolLayerKind::Fill => carto_session::SymbolLayerKind::Fill,
             SymbolLayerKind::Hatch => carto_session::SymbolLayerKind::Hatch,
             SymbolLayerKind::Pattern => carto_session::SymbolLayerKind::Pattern,
+            SymbolLayerKind::Knockout => carto_session::SymbolLayerKind::Knockout,
             SymbolLayerKind::Stroke => carto_session::SymbolLayerKind::Stroke,
             SymbolLayerKind::Marker => carto_session::SymbolLayerKind::Marker,
             SymbolLayerKind::Label => carto_session::SymbolLayerKind::Label,
@@ -1481,6 +1510,50 @@ mod tests {
         );
         engine.load_project_json(project).unwrap();
         engine
+    }
+
+    #[test]
+    fn pending_native_style_cannot_overwrite_a_new_edit_or_closed_document() {
+        let style = VectorStyle::default_line();
+        let engine = engine_with(&style.to_json().unwrap());
+        let original = engine.style_rules(LAYER.into()).unwrap();
+        let mut draft = original.clone();
+        draft.rules[0].name = "My road".into();
+        let mut competing = original.clone();
+        competing.rules[0].name = "Updated road".into();
+        let owner = engine.document_lifecycle_control();
+        let admission = owner.begin_native_edit().unwrap();
+        engine
+            .set_style_rules(LAYER.into(), competing.clone())
+            .unwrap();
+        let revision = engine.revision();
+        assert!(
+            engine
+                .set_style_rules_native(admission.clone(), LAYER.into(), original, draft.clone())
+                .is_err()
+        );
+        assert_eq!(engine.style_rules(LAYER.into()).unwrap(), competing);
+        assert_eq!(engine.revision(), revision);
+        engine.set_terrain_writable(false).unwrap();
+        assert!(
+            engine
+                .set_style_rules_native(
+                    admission.clone(),
+                    LAYER.into(),
+                    competing.clone(),
+                    draft.clone()
+                )
+                .is_err()
+        );
+        engine.set_terrain_writable(true).unwrap();
+        owner.invalidate();
+        assert!(
+            engine
+                .set_style_rules_native(admission, LAYER.into(), competing.clone(), draft)
+                .is_err()
+        );
+        assert_eq!(engine.style_rules(LAYER.into()).unwrap(), competing);
+        assert_eq!(engine.revision(), revision);
     }
 
     /// The inspector's path: read the places label, write it back

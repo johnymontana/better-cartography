@@ -272,7 +272,9 @@ pub(super) const ROWS: &[Capability] = &[
             arg(
                 "kind",
                 ValueType::Enum {
-                    values: &["fill", "hatch", "pattern", "stroke", "marker", "label"],
+                    values: &[
+                        "fill", "hatch", "pattern", "knockout", "stroke", "marker", "label",
+                    ],
                 },
                 Unit::None,
                 "The symbol layer kind.",

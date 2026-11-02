@@ -132,7 +132,7 @@ struct SchemaReferenceSiblingTests {
         #expect(bridged.fallbacks.first?.reason.contains("required sibling fields without property schemas") == true)
     }
 
-    @Test func allSevenRealSymbolLayerBranchesCarryTheirTagsAndFields() throws {
+    @Test func allRealSymbolLayerBranchesCarryTheirTagsAndFields() throws {
         let (catalog, _) = try BridgeFixtures.catalog(invoker: Engine())
         let tool = try #require(catalog.tool(named: "layer_style_set"))
         #expect(tool.bridged.fallbacks.isEmpty)
@@ -141,7 +141,7 @@ struct SchemaReferenceSiblingTests {
         let key = try #require(sourceDefs.keys.first { $0.hasSuffix(".SymbolLayer") })
         let source = try #require(sourceDefs[key]?["oneOf"]?.arrayValue)
         let generated = try #require(schema["$defs"]?[SchemaBridge.schemaName(key)]?["anyOf"]?.arrayValue)
-        #expect(generated.count == 7 && source.count == 7)
+        #expect(generated.count == source.count)
         var tags: Set<String> = []
         var marker: JSONValue?
         for choice in generated {
@@ -151,15 +151,19 @@ struct SchemaReferenceSiblingTests {
             #expect(tagSchema["enum"]?.arrayValue?.count == 1)
             tags.insert(tag)
             let original = try #require(source.first { $0["properties"]?["type"]?["const"] == .string(tag) })
-            let ref = try #require(original["$ref"]?.stringValue)
-            let target = try #require(sourceDefs[String(ref.dropFirst("#/$defs/".count))])
+            let target: JSONValue
+            if let ref = original["$ref"]?.stringValue {
+                target = try #require(sourceDefs[String(ref.dropFirst("#/$defs/".count))])
+            } else {
+                target = original
+            }
             let expectedProperties = Set(target["properties"]?.objectValue?.keys.map { $0 } ?? []).union(["type"])
             #expect(Set(branch["properties"]?.objectValue?.keys.map { $0 } ?? []) == expectedProperties)
             let expectedRequired = Set(target["required"]?.arrayValue ?? []).union([.string("type")])
             #expect(Set(branch["required"]?.arrayValue ?? []) == expectedRequired)
             if tag == "marker" { marker = branch }
         }
-        #expect(tags == ["fill", "hatch", "pattern", "stroke", "marker", "svg_marker", "label"])
+        #expect(tags == ["fill", "hatch", "pattern", "stroke", "marker", "svg_marker", "label", "knockout"])
         let stroke = try Self.resolved(#require(marker?["properties"]?["stroke"]), in: schema)
         #expect(stroke["properties"]?["type"] == nil, "the marker's nested stroke remains an untagged StrokeSymbol")
     }

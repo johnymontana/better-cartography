@@ -29,6 +29,8 @@ pub struct Group {
     /// Stable id (layer id, feature id…) carried into SVG/PDF output.
     pub id: Option<String>,
     pub name: Option<String>,
+    /// The resulting alpha erases preceding marks in the nearest isolation boundary.
+    pub knockout: bool,
     pub opacity: f32,
     pub blend: BlendMode,
     /// Only what falls inside this path is drawn; its fill rule decides
@@ -141,6 +143,7 @@ impl Default for Group {
         Group {
             id: None,
             name: None,
+            knockout: false,
             opacity: 1.0,
             blend: BlendMode::Normal,
             clip: None,
@@ -171,6 +174,37 @@ impl Group {
     /// Whether [`transform`](Self::transform) is not the identity.
     pub fn is_transformed(&self) -> bool {
         self.transform != IDENTITY_TRANSFORM
+    }
+
+    pub fn isolates(&self) -> bool {
+        self.opacity < 1.0
+            || self.blend != BlendMode::Normal
+            || self.clip.is_some()
+            || !self.effects.is_empty()
+            || self.mask.is_some()
+    }
+
+    /// Whether rendering this subtree erases its parent's existing marks.
+    pub fn erases_backdrop(&self) -> bool {
+        self.knockout
+            || (!self.isolates()
+                && self
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, Item::Group(child) if child.erases_backdrop())))
+    }
+
+    pub fn contains_knockout(&self) -> bool {
+        self.knockout
+            || self
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Group(child) if child.contains_knockout()))
+            || self.mask.as_ref().is_some_and(|mask| {
+                mask.items
+                    .iter()
+                    .any(|item| matches!(item, Item::Group(child) if child.contains_knockout()))
+            })
     }
 
     /// Total number of leaf items, recursively.
