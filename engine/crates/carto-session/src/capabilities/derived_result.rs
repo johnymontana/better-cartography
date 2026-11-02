@@ -97,7 +97,12 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &["geographic_capabilities_publish_only_the_reviewed_local_change"],
         bindings: Bindings {
             session: &["Session.begin_geographic_edit"],
-            ffi: &["Engine.prepare_geographic_edit"],
+            ffi: &[
+                "Engine.prepare_geographic_edit",
+                "PreparedGeographicEdit.preview_json",
+                "PreparedGeographicEdit.applied_layer",
+                "PreparedGeographicEdit.discard",
+            ],
             cli: &["capability invoke"],
             native: &["GeographicEditorForm"],
         },

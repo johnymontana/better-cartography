@@ -667,6 +667,65 @@ fn lookout_evidence_requires_explicit_source_reconciliation_and_retains_both_ori
 }
 
 #[test]
+fn geographic_numeric_attributes_refuse_silent_rounding() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("tower-heights.geojson");
+    std::fs::write(&src,r#"{"type":"Feature","properties":{"key":"0007","height":10},"geometry":{"type":"Point","coordinates":[-113,48]}}"#).unwrap();
+    let mut s = Session::new("Tower heights");
+    let source = s.import_vector(&src, None).unwrap().id.parse().unwrap();
+    let fork = apply(
+        &mut s,
+        GeographicAction::Fork {
+            source,
+            source_key: "key".into(),
+            name: "Local heights".into(),
+        },
+    )
+    .fork;
+    let feature: String = s
+        .database()
+        .unwrap()
+        .conn()
+        .query_row(
+            &format!("SELECT {LOCAL_ID} FROM {}", fork.current_table()),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let edit = |text: &str| GeographicAction::Edit {
+        layer: fork.layer_id,
+        edit: FeatureEdit::Attributes {
+            feature: feature.clone(),
+            values: Attributes::from([("height".into(), Some(text.into()))]),
+        },
+    };
+    let before = s.revision();
+    let BeginGeographicEdit::New(work) =
+        s.begin_geographic_edit(request(&s, edit("1.75"))).unwrap()
+    else {
+        panic!()
+    };
+    let error = work
+        .prepare()
+        .err()
+        .expect("lossy integer conversion must refuse preview");
+    assert!(error.to_string().contains("would be stored as 2"));
+    assert_eq!(s.revision(), before);
+    let accepted = apply(&mut s, edit("12.00"));
+    let height: i32 = s
+        .database()
+        .unwrap()
+        .conn()
+        .query_row(
+            &format!("SELECT height FROM {}", accepted.fork.current_table()),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(height, 12);
+}
+
+#[test]
 fn saved_scenario_retains_checked_reasons_and_tracks_evidence_edits() {
     use crate::observer_cohorts::ScenarioRequest;
     use carto_core::lookout_evidence::LookoutRecord;

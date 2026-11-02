@@ -17,6 +17,7 @@ use crate::style_query::{
 use crate::{DataError, check_user_identifier, quote_ident, quote_literal};
 
 mod bounded_query;
+pub(crate) use bounded_query::same_decimal_value;
 mod export_rows;
 mod import_diagnostics;
 pub use bounded_query::{
