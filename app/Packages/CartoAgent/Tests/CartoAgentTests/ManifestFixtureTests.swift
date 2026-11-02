@@ -66,7 +66,9 @@ struct ManifestFixtureTests {
     ///   another row's (`agent.changeset.begin steps`, #44, and `agent.proposal.begin steps`, #501);
     /// - arrays of free-form objects: a terrain import's local sources
     ///   (`terrain.layer.import sources`, #328) and a catalog refresh's column
-    ///   mapping overrides (`catalog.refresh.apply mapping`, #360).
+    ///   mapping overrides (`catalog.refresh.apply mapping`, #360);
+    /// - a keyed map: in `page.tree.remove disposition`, only the retarget action's
+    ///   `targets` dictionary (assignment ID to replacement artwork UUID) is JSON text.
     ///
     /// Typed surrounding fields remain available when one nested field falls back.
     /// Every other `$defs` tree, the terrain pipeline, node and input unions, the vector
@@ -83,6 +85,7 @@ struct ManifestFixtureTests {
         "catalog.refresh.apply mapping",
         "host.context.set context",
         "layer.style.set_patch patch",
+        "page.tree.remove disposition",
         "style.raster.set style",
         "terrain.layer.import sources",
         "terrain.source.set sources",
@@ -109,6 +112,21 @@ struct ManifestFixtureTests {
         }
         // Everything else is pinned.
         #expect(actual.filter { !objects.contains($0) } == Self.pinnedRefusals)
+        // The SDK can still type the disposition and its action. Only the dictionary
+        // with keys from this particular page's dependency report needs decoding.
+        let removal = try #require(catalog.tool(named: "page_tree_remove"))
+        #expect(!removal.bridged.jsonTextProperties.contains("disposition"))
+        func arguments(_ disposition: JSONValue) -> String {
+            JSONValue.object(["page_id": .string("00000000-0000-4000-8000-000000000001"),
+                              "disposition": disposition]).jsonText
+        }
+        let remove = arguments(.object(["action": .string("remove")]))
+        #expect(ArgumentNormalizer.normalize(remove, bridged: removal.bridged) == .arguments(remove))
+        let targets = JSONValue.object(["00000000-0000-4000-8000-000000000002":
+                                        .string("00000000-0000-4000-8000-000000000003")])
+        let retarget = arguments(.object(["action": .string("retarget"), "targets": .string(targets.jsonText)]))
+        let resolved = arguments(.object(["action": .string("retarget"), "targets": targets]))
+        #expect(ArgumentNormalizer.normalize(retarget, bridged: removal.bridged) == .arguments(resolved))
         for fallback in catalog.fallbacks {
             let tool = try #require(catalog.tool(named: CapabilityManifest.toolName(for: fallback.operationID)))
             #expect(tool.bridged.jsonTextProperties.contains(fallback.argument)
