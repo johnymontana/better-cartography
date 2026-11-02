@@ -1,5 +1,10 @@
 # M2 Terrain v1 — execution and evidence
 
+**2026-11-01 checkpoint:** M2 is done. The milestone is closed with 27 issues and none open,
+including the exit issue [#40](https://github.com/johnymontana/better-cartography/issues/40),
+#476 and #320; the internal preview is `v0.2.0-m2` ([release notes](releases/m2-preview.md)).
+The text below is the execution record as it stood.
+
 **Scope reconciled 2026-10-12; acceptance remains open.** The owner-approved
 [revised #40](https://github.com/johnymontana/better-cartography/issues/40) is the
 Terrain v1 execution/acceptance index. Required order is **M2 v1 → M3 v1 → M3.5 v2

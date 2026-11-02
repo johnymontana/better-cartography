@@ -2,13 +2,20 @@
 
 | Script | Purpose |
 |---|---|
-| `m3-round.js` | Runs one round of the implementation loop: plan, implement, review and fix a batch of issues. |
+| `m3-round.js` | Runs one round of the implementation loop: plan, implement, review and fix a batch of issues. Used for M3 and M3.1. |
+| `m4-round.js` | The M4 successor of `m3-round.js`: implements each issue in a persistent worktree it keeps for the fix rounds, reviews on disk, and with `mergeGate: "hosted"` (the default) labels approved pull requests itself. The M5 scheduler runs it once per slice. |
+| `m5-scheduler.js` | Pipelined M5 driver: keeps several slices in flight and repairs refused pull requests (below). |
+| `m5-schedule.json` | The M5 slice table the scheduler reads (number, round, lane, dependencies, parents, pointers). |
 | `generate_issues.py` | Created the labels, milestones and issues from `PLAN.md` (October 2026). Idempotent (it matches by title and skips existing items); not part of normal work. `python3 scripts/roadmap/generate_issues.py [--repo owner/name] [--dry-run]` |
 
 Process rules, the milestone sequence and the design references are in `AGENTS.md`; this file
 covers only how to run the loop.
 
 ## Running a round
+
+This section describes `m3-round.js`; `m4-round.js` takes the same arguments (its `milestone`
+defaults to `M4 Data acquisition`) plus `mergeGate` (`"hosted"` or `"local"`), `fablePlan`
+(issue numbers whose planner runs on Fable), `planModel` and `maxReviewRounds` (default 2).
 
 `m3-round.js` is a script for the Claude Code `Workflow` tool, not a Node program. From a
 Claude Code session in an up-to-date `main` checkout, with `gh` authenticated:
@@ -67,8 +74,13 @@ explicitly to choose the batch yourself.
   repaired; tooling and documentation pull requests neither wait nor hold.
   Pull requests that change only `docs/`, `changelog.d/`, `website/` or root Markdown files
   merge without a run.
-- A failed run adds `ci-failed` with the reason. Fix it, push, and remove the label.
-  `scripts/local-ci.sh <pr> [<pr>...]` is the fallback only when hosted runs cannot start.
+- A failed run adds `ci-failed` with the reason. If the pull request still merges cleanly the
+  failure is probably a load flake: re-run the failed jobs once (`gh run rerun <run> --failed`)
+  and remove the label. Otherwise fix it, push (merge main in; never rebase a pushed branch),
+  and remove the label. Adding any label while a run is in progress cancels that run
+  (AGENTS.md, *Build and test*); removing one does not.
+- `scripts/local-ci.sh <pr> [<pr>...]` as a train is the preferred way to land a batch of
+  approved pull requests, and the fallback when hosted runs cannot start.
 - Out-of-scope findings go as one line on the triage issue. Nobody files issues from a
   branch, and there are no per-issue evidence documents.
 - UI pull requests name the native concept board (`design/native-v0.2/boards/`) and carry an
@@ -77,17 +89,18 @@ explicitly to choose the batch yourself.
 
 ## Moving to the next milestone
 
-Pass `milestone` explicitly once M3.1 closes. The sequence and exact titles are:
+The execution sequence and exact milestone titles are:
 
-1. `M3.1 - Full Agent`
-2. `M4 Data acquisition`
-3. `M5 Illustration and layout`
-4. `M3.5 - Terrain v2`
-5. `M5.5 - Cartographic production and spatial data workflows`
+1. `M3.1 - Full Agent` (implemented; acceptance #50 open)
+2. `M4 Data acquisition` (implemented; acceptance #58 open)
+3. `M5 Illustration and layout` (active, driven by `m5-scheduler.js`)
+4. `M5.1 - Studio production`
+5. `M3.5 - Terrain v2`
+6. `M5.5 - Cartographic production and spatial data workflows`
 
-The prompts were written for M3. They call the work "the M3 Agent v1 implementation loop"
-and send agents to `docs/m3-readiness-review.md` for architecture decisions. Review and
-update them before the first M4 round.
+`m5-scheduler.js` hard-codes the M5 milestone and the slicing plan, and the `m4-round.js`
+prompts name M4 and the catalog design review. Review and update both before the first
+round of the next milestone.
 
 ## Without the Workflow tool
 
