@@ -82,7 +82,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#433",
         tests: &["controlled_local_intake_inspects_and_publishes_reviewed_originals"],
         bindings: Bindings {
-            session: &["LocalIntakeCapture.inspect"],
+            session: &["Session.capture_local_intake"],
             ffi: &["LocalIntakeOperation.inspect"],
             cli: &["capability invoke"],
             native: &["MapDocument.showLocalIntake", "LocalIntakeSheet"],
@@ -133,7 +133,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#433",
         tests: &["controlled_local_intake_inspects_and_publishes_reviewed_originals"],
         bindings: Bindings {
-            session: &["InspectedIntake.prepare"],
+            session: &["Session.capture_local_intake"],
             ffi: &["InspectedLocalData.prepare"],
             cli: &["capability invoke"],
             native: &["LocalIntakeSheet"],

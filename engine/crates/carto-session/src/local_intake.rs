@@ -141,7 +141,7 @@ impl Session {
             job: Some(job),
         })
     }
-    pub fn local_intake_applied(
+    pub(crate) fn local_intake_applied(
         &self,
         id: Uuid,
         choices: &LocalSelection,
