@@ -19,6 +19,9 @@ pub use carto_core::art::PageSize;
 
 use crate::{Session, SessionError};
 
+mod snap;
+pub use snap::{GuideEdit, SnapRequest, SnapResult, SnapSettings, SnapSource, SnapTarget};
+
 // Bézier paths (#842).
 mod path;
 pub use path::{PageNode, PathNodes, PathRecord, PathSpec};

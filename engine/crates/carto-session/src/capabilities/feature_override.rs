@@ -47,6 +47,87 @@ const DOCUMENT_ID: Parameter = arg(
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "feature.anchor.get",
+        version: 1,
+        domain: Domain::Feature,
+        kind: Kind::Inspect,
+        summary: "Locate a drawn feature and inspect its source and representation anchors.",
+        arguments: &[arg(
+            "request",
+            ValueType::Json {
+                schema: "representation.schema.json#/$defs/AnchorQuery",
+            },
+            Unit::None,
+            "Surface and target in map view points or frame trim-page points. See the typed request for the coordinate and revision guards.",
+        )],
+        result: ValueType::Json {
+            schema: "representation.schema.json#/$defs/AnchorSelection",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Database],
+        cancellable: false,
+        undoable: false,
+        owner: "#904",
+        tests: &["anchors_pick_and_move_the_drawn_road_without_changing_source"],
+        bindings: Bindings {
+            session: &["Session.feature_anchor_inspect"],
+            ffi: &["Engine.feature_anchor_inspect"],
+            cli: &["feature anchor inspect"],
+            native: &["RepresentationAnchorEditor"],
+        },
+    },
+    Capability {
+        id: "feature.anchor.set",
+        version: 1,
+        domain: Domain::Feature,
+        kind: Kind::Action,
+        summary: "Move a representation anchor or restore its source path.",
+        arguments: &[
+            LAYER,
+            KEY,
+            DOCUMENT_ID,
+            REVISION,
+            BASE_HASH,
+            arg(
+                "surface",
+                ValueType::Json {
+                    schema: "representation.schema.json#/$defs/AnchorSurface",
+                },
+                Unit::None,
+                "Map viewport in view points or layout frame in trim-page points.",
+            ),
+            arg(
+                "action",
+                ValueType::Json {
+                    schema: "representation.schema.json#/$defs/AnchorAction",
+                },
+                Unit::None,
+                "Move one displayed anchor with optional snapping, or reset this representation to its source.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "representation.schema.json#/$defs/FeatureOverrideEdit",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::Database,
+            Prerequisite::Unlocked,
+        ],
+        cancellable: false,
+        undoable: true,
+        owner: "#904",
+        tests: &["anchors_pick_and_move_the_drawn_road_without_changing_source"],
+        bindings: Bindings {
+            session: &["Session.feature_anchor_edit"],
+            ffi: &["Engine.feature_anchor_edit"],
+            cli: &["feature anchor edit"],
+            native: &["RepresentationAnchorEditor"],
+        },
+    },
+    Capability {
         id: "feature.override.get",
         version: 1,
         domain: Domain::Feature,

@@ -55,6 +55,7 @@ struct LayoutPageGeometry: Equatable {
 struct LayoutPageCanvas: View {
     @Bindable var model: LayoutWorkspaceModel
     @State private var addingCustom = false
+    @State private var showingGuides = false
 
     var body: some View {
         ZStack {
@@ -73,9 +74,14 @@ struct LayoutPageCanvas: View {
                             Self.drawGuides(&context, page: page, geometry: geometry)
                         }
                         .allowsHitTesting(false)
+                        if let geometry = pasteboard.geometry(page, in: proxy.size) {
+                            LayoutRulers(geometry: geometry, unit: model.unit, feedback: model.snapFeedback,
+                                         gridSpacingPt: model.gridEnabled ? model.gridSpacingPt : nil, drag: model.guideDrag)
+                        }
                         // The selection's bounds, handles and live outline (#849).
-                        LayoutSelectionOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
-                            .map(model.overlayDrawing) ?? LayoutSelectionDrawing())
+                        LayoutSelectionOverlay(drawing: model.activeFrameAnchorEditor == nil
+                            ? (pasteboard.geometry(page, in: proxy.size).map(model.overlayDrawing) ?? LayoutSelectionDrawing())
+                            : LayoutSelectionDrawing())
                             .allowsHitTesting(false)
                         // The pen's draft path (#858).
                         LayoutPenOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
@@ -83,7 +89,9 @@ struct LayoutPageCanvas: View {
                             .allowsHitTesting(false)
                         // The anchor tool's nodes and handles (#861).
                         LayoutNodeOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
-                            .map(model.nodeDrawing) ?? LayoutNodeDrawing())
+                            .map { geometry in
+                                model.activeFrameAnchorEditor?.drawing(transform: geometry.viewPoint) ?? model.nodeDrawing(geometry)
+                            } ?? LayoutNodeDrawing())
                             .allowsHitTesting(false)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
@@ -94,10 +102,11 @@ struct LayoutPageCanvas: View {
                         + (model.selectedScene.map { ", \($0.spokenItems)" } ?? "")
                         + (model.selection.isEmpty ? "" : "; " + model.selection.spokenSummary(unit: model.unit))
                         + (model.activeCrop == nil ? "" : "; cropping, drag a crop handle or press Escape to finish")
-                        + (model.activeFrameContents.map { LayoutWorkspaceModel.frameContentsSpoken($0.name) } ?? ""))
+                        + (model.activeFrameAnchorEditor != nil ? "; editing feature anchors in this map frame" :
+                            (model.activeFrameContents.map { LayoutWorkspaceModel.frameContentsSpoken($0.name) } ?? "")))
                     .accessibilityAddTraits(.isImage)
-                    .accessibilityAction(named: "Select All Items") { model.selectAll() }
-                    .accessibilityAction(named: "Delete Selected Items") { model.deleteSelection() }
+                    .accessibilityAction(named: "Select All Items") { if model.frameAnchorEditor == nil { model.selectAll() } }
+                    .accessibilityAction(named: "Delete Selected Items") { if model.frameAnchorEditor == nil { _ = model.deleteSelection() } }
                     .accessibilityAction(named: "Place Image") { PlaceImage.choose(into: model) }
                     // #852: the selected frame's map contents, or back to the frame.
                     .accessibilityAction(named: "Edit Map Contents") { model.toggleFrameContents() }
@@ -114,6 +123,12 @@ struct LayoutPageCanvas: View {
                     .onChange(of: model.document.state.pageGeneration) { _, _ in
                         model.pruneSelection(); model.refreshCrop(); model.refreshFrameContents()
                     }
+                    .onChange(of: model.document.state.refreshGeneration) { _, _ in
+                        model.refreshFrameAnchorEditing()
+                    }
+                    .onChange(of: model.document.state.selectedArtIDs) { _, _ in
+                        if model.activeFrameContents == nil { model.exitFrameContents() }
+                    }
                     .onChange(of: page.id) { _, _ in
                         model.cancelDrag(); model.exitCrop(); model.exitFrameContents(); model.pruneSelection()
                     }
@@ -123,8 +138,37 @@ struct LayoutPageCanvas: View {
                         }
                     }
                     .overlay(alignment: .top) {
-                        if let contents = model.activeFrameContents {
-                            LayoutFrameContentsBadge(contents: contents).padding(.top, 16)
+                        if let review = model.penReview, let draft = model.penDraft {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("Path retained · \(draft.nodes.count) anchors").font(.headline)
+                                if let error = model.errorMessage { Text(error).foregroundStyle(.red) }
+                                if review.origin != nil, model.ownsPenPage {
+                                    Text("Review the anchors against the current page and guides.")
+                                }
+                                HStack {
+                                    if review.origin != nil, model.ownsPenPage {
+                                        Button("Add Reviewed Path") { model.addReviewedPenPath() }
+                                    }
+                                    Button("Discard Path") { model.discardPen(); model.clearError() }
+                                }
+                            }
+                            .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                            .padding(.top, 28)
+                        } else if let contents = model.activeFrameContents {
+                            FrameContentsControls(model: model, contents: contents).padding(.top, 16)
+                        }
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if let feedback = model.snapFeedback {
+                            let status = feedback.status(unit: model.unit)
+                            if !status.isEmpty {
+                                Text(status).font(.caption.monospacedDigit())
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(.regularMaterial, in: Capsule())
+                                    .padding(.leading, 30).padding(.bottom, 16)
+                                    .accessibilityLabel("Snap target, " + status)
+                                    .allowsHitTesting(false)
+                            }
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
@@ -135,19 +179,28 @@ struct LayoutPageCanvas: View {
                         .padding(16)
                     }
                     .overlay(alignment: .topLeading) {
-                        HStack(spacing: 8) {
-                            LayoutToolPalette(model: model)
-                            Button { model.addRectangle() } label: {
-                                Label("Add Rectangle", systemImage: "rectangle")
+                        if model.activeFrameContents == nil {
+                            HStack(spacing: 8) {
+                                LayoutToolPalette(model: model)
+                                Toggle(isOn: $model.snapping) { Image(systemName: "dot.scope") }
+                                    .toggleStyle(.button)
+                                    .accessibilityLabel("Snap to artwork and guides")
+                                    .help("Snap to artwork and guides (⌘;). Hold Control to suppress snapping.")
+                                Button { showingGuides = true } label: { Image(systemName: "ruler") }
+                                    .accessibilityLabel("Rulers and Guides").help("Rulers, guides and grid spacing")
+                                    .popover(isPresented: $showingGuides) { LayoutGuideControls(model: model) }
+                                Button { model.addRectangle() } label: {
+                                    Label("Add Rectangle", systemImage: "rectangle")
+                                }
+                                .help("Add a 50 × 30 mm rectangle at the centre of the page")
+                                .buttonStyle(.bordered)
                             }
-                            .help("Add a 50 × 30 mm rectangle at the centre of the page")
-                            .buttonStyle(.bordered)
+                            .padding(.leading, 30).padding(.top, 30)
                         }
-                        .padding(16)
                     }
                     // The anchor tool's path bar (#861, board 07).
                     .overlay(alignment: .top) {
-                        if model.tool == .anchor { LayoutPathBar(model: model).padding(.top, 16) }
+                        if model.tool == .anchor, model.activeFrameContents == nil { LayoutPathBar(model: model).padding(.top, 16) }
                     }
                 }
             } else if let message = model.pageListError {
@@ -279,6 +332,33 @@ struct LayoutZoomControl: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 8).padding(.vertical, 4)
         .cartoFloatingSurface(in: Capsule())
+    }
+}
+
+@MainActor
+private struct FrameContentsControls: View {
+    @Bindable var model: LayoutWorkspaceModel
+    let contents: LayoutFrameContents
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Picker("Frame contents tool", selection: Binding(
+                get: { model.activeFrameAnchorEditor != nil },
+                set: { active in
+                    if active { model.beginFrameAnchorEditing() } else { model.endFrameAnchorEditing() }
+                }
+            )) {
+                Text("Pan Map").tag(false)
+                Text("Edit Feature Anchors").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .fixedSize()
+            if let editor = model.activeFrameAnchorEditor {
+                RepresentationAnchorBar(editor: editor)
+            } else {
+                LayoutFrameContentsBadge(contents: contents)
+            }
+        }
     }
 }
 

@@ -13,6 +13,9 @@ class DraftAwareDocument: BCSnapshotAwareDocument {
     nonisolated private let modelChanges = DocumentModelCheckpoints()
     nonisolated private let pendingState = DocumentPendingState()
 
+    /// All windows share the same pending text, inspector and terrain edits.
+    nonisolated var hasRegisteredDrafts: Bool { pendingState.hasPendingEdits }
+
     // NSDocument invokes init on its concurrent opening queue. Keep the same
     // audited SDK annotation boundary as MapDocument, without touching lazy UI.
     nonisolated override init() { super.init() }

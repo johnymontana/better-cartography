@@ -168,6 +168,8 @@ enum MainMenu {
         m.addItem(withTitle: "Group", action: #selector(MapWindowController.groupLayoutItems(_:)), keyEquivalent: "g")
         m.addItem(withTitle: "Ungroup", action: #selector(MapWindowController.ungroupLayoutItems(_:)), keyEquivalent: "G")
         m.addItem(.separator()); m.addItem(withTitle: "Export…", action: #selector(MapWindowController.exportPages(_:)), keyEquivalent: "e")
+        m.addItem(.separator())
+        m.addItem(withTitle: "Snap to Guides and Artwork", action: #selector(MapWindowController.toggleLayoutSnapping(_:)), keyEquivalent: ";")
         return item("Layout", m)
     }
 

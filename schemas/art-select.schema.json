@@ -4,6 +4,15 @@
   "description": "The `$defs` of `schemas/art-select.schema.json`.",
   "type": "object",
   "properties": {
+    "snap_request": {
+      "$ref": "#/$defs/SnapRequest"
+    },
+    "snap_result": {
+      "$ref": "#/$defs/SnapResult"
+    },
+    "guide_edit": {
+      "$ref": "#/$defs/GuideEdit"
+    },
     "art_hits": {
       "$ref": "#/$defs/ArtHits"
     },
@@ -18,12 +27,348 @@
     }
   },
   "required": [
+    "snap_request",
+    "snap_result",
+    "guide_edit",
     "art_hits",
     "transform_request",
     "align_request",
     "art_order"
   ],
   "$defs": {
+    "SnapRequest": {
+      "type": "object",
+      "properties": {
+        "point_pt": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "moving_bounds_pt": {
+          "description": "The bounds at the proposed translation, before snapping. When absent\nthe pen anchor, pointer or resize handle in point_pt is the probe.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "default": null
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtId"
+          },
+          "default": []
+        },
+        "settings": {
+          "$ref": "#/$defs/SnapSettings",
+          "default": {
+            "zoom": 1.0,
+            "tolerance_px": 6.0,
+            "guides": true,
+            "items": true,
+            "nodes": true,
+            "grid_spacing_pt": null
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "point_pt"
+      ]
+    },
+    "ArtId": {
+      "description": "An artwork node's stable identity, unique across every page.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "SnapSettings": {
+      "description": "Distances are in logical screen points, independent of Retina backing scale.\nA grid is opt-in; its origin is the trim's top-left.",
+      "type": "object",
+      "properties": {
+        "zoom": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "tolerance_px": {
+          "type": "number",
+          "format": "double",
+          "default": 6.0
+        },
+        "guides": {
+          "type": "boolean",
+          "default": true
+        },
+        "items": {
+          "type": "boolean",
+          "default": true
+        },
+        "nodes": {
+          "type": "boolean",
+          "default": true
+        },
+        "grid_spacing_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "SnapResult": {
+      "type": "object",
+      "properties": {
+        "point_pt": {
+          "description": "Corrected translation pointer, resize handle or pen anchor.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "x": {
+          "description": "One smart line per matched axis, through the target in page points.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SnapTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SnapTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "point_pt"
+      ]
+    },
+    "SnapTarget": {
+      "type": "object",
+      "properties": {
+        "position_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "source": {
+          "$ref": "#/$defs/SnapSource"
+        }
+      },
+      "required": [
+        "position_pt",
+        "source"
+      ]
+    },
+    "SnapSource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "guide"
+            }
+          },
+          "required": [
+            "type",
+            "index"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "art_id": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "node_id": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "node"
+            }
+          },
+          "required": [
+            "type",
+            "art_id",
+            "node_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "art_id": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "type": {
+              "type": "string",
+              "const": "edge"
+            }
+          },
+          "required": [
+            "type",
+            "art_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "art_id": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "type": {
+              "type": "string",
+              "const": "center"
+            }
+          },
+          "required": [
+            "type",
+            "art_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "grid"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "GuideEdit": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "guide": {
+              "$ref": "#/$defs/Guide"
+            },
+            "type": {
+              "type": "string",
+              "const": "add"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "guide"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "position_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "move"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "index",
+            "position_pt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "index"
+          ]
+        }
+      ]
+    },
+    "Guide": {
+      "description": "A ruler guide of a page: a line in page points that artwork can snap to.\nIt is not drawn in output.",
+      "type": "object",
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/GuideAxis"
+        },
+        "position_pt": {
+          "description": "Distance from the trim box's left edge (vertical) or top edge\n(horizontal), in points.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "axis",
+        "position_pt"
+      ]
+    },
+    "GuideAxis": {
+      "description": "Which way a guide runs.",
+      "oneOf": [
+        {
+          "description": "A horizontal line at `y = position_pt`.",
+          "type": "string",
+          "const": "horizontal"
+        },
+        {
+          "description": "A vertical line at `x = position_pt`.",
+          "type": "string",
+          "const": "vertical"
+        }
+      ]
+    },
     "ArtHits": {
       "description": "The nodes a page point hits, topmost first.",
       "type": "object",
@@ -54,11 +399,6 @@
         "art_id",
         "part"
       ]
-    },
-    "ArtId": {
-      "description": "An artwork node's stable identity, unique across every page.",
-      "type": "string",
-      "format": "uuid"
     },
     "HitPart": {
       "description": "Which part of a node a point hit.",

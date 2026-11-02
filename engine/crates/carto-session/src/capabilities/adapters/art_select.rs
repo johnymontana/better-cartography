@@ -9,6 +9,31 @@ use crate::{
     AlignEdge, AlignRequest, AlignTo, Session, SessionError, TransformOp, TransformRequest,
 };
 
+fn snap(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let result = s.snap(&a.str("page_id")?, a.get("request")?)?;
+    Ok(Reply::value(
+        result_json(&result)?,
+        "Inspected snap targets",
+    ))
+}
+
+fn edit_guide(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let changed = s.edit_page_guide(
+        &a.str("page_id")?,
+        a.opt::<u64>("expected_revision")?
+            .unwrap_or_else(|| s.revision()),
+        a.get("edit")?,
+    )?;
+    Ok(Reply::value(
+        changed,
+        if changed {
+            "Edited page guide"
+        } else {
+            "Guide unchanged"
+        },
+    ))
+}
+
 fn hit(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let page = a.str("page_id")?;
     let point = a.get::<[f64; 2]>("point_pt")?;
@@ -57,6 +82,8 @@ fn order(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("art.align.apply", align),
+    ("art.snap.query", snap),
+    ("page.guide.set", edit_guide),
     ("art.hit.query", hit),
     ("art.order.set", order),
     ("art.transform.apply", transform),

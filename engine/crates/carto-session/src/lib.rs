@@ -11948,6 +11948,7 @@ mod feature_override;
 pub use carto_core::feature_override::FeatureScope;
 pub use carto_core::{FeatureOverride, FeatureOverrides};
 pub use feature_override::{
+    AnchorAction, AnchorEdit, AnchorInspection, AnchorQuery, AnchorSelector, AnchorSurface,
     FeatureGeometryEdit, FeatureGeometryInspection, FeatureOverrideEdit, FeatureOverrideEntry,
     FeatureOverrideField, FeatureOverrideFields, FeatureOverrideList, FeatureOverrideOrigin,
     FeatureOverridePatch, FeatureOverrideReport, FeatureOverrideValue,
@@ -11981,6 +11982,7 @@ mod art_boolean;
 // Node editing of page paths (#861).
 mod art_path_edit;
 pub use art::PageNode;
+pub use art::{GuideEdit, SnapRequest, SnapResult, SnapSettings, SnapSource, SnapTarget};
 // Offset path and outline stroke (#889).
 mod art_offset;
 pub use art_offset::{ArtPathPreview, MAX_PATH_PREVIEWS, PathEditDone, PathEditKind, PathEditWork};

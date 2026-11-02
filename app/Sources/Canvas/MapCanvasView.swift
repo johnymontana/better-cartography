@@ -18,6 +18,14 @@ final class MapCanvasView: MTKView {
     var labelsMode = false {
         didSet { mousePanPoint = nil; window?.invalidateCursorRects(for: self) }
     }
+    var anchorsMode = false {
+        didSet { mousePanPoint = nil; window?.invalidateCursorRects(for:self) }
+    }
+    var onAnchorDown: ((CGPoint) -> Void)?
+    var onAnchorDrag: ((CGPoint) -> Void)?
+    var onAnchorUp: ((CGPoint) -> Void)?
+    var onAnchorEscape: (() -> Bool)?
+    var onChooseAnchors: (() -> Void)?
     var onLabelMouseDown: ((CGPoint, Int) -> Void)?
     var onLabelMouseDragged: ((CGPoint, Bool) -> Void)?
     var onLabelMouseUp: ((CGPoint, Bool) -> Void)?
@@ -58,6 +66,7 @@ final class MapCanvasView: MTKView {
     /// (and the controller's actions) go to the canvas.
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if anchorsMode { onAnchorDown?(canvasPoint(event)); return }
         if labelsMode {
             if event.modifierFlags.contains(.control) { rightMouseDown(with: event); return }
             onLabelMouseDown?(canvasPoint(event), event.clickCount)
@@ -68,6 +77,7 @@ final class MapCanvasView: MTKView {
 
     override func mouseDragged(with event: NSEvent) {
         let point = canvasPoint(event)
+        if anchorsMode { onAnchorDrag?(point); return }
         if labelsMode {
             onLabelMouseDragged?(point, event.modifierFlags.contains(.shift))
         } else if let previous = mousePanPoint {
@@ -77,6 +87,7 @@ final class MapCanvasView: MTKView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if anchorsMode { onAnchorUp?(canvasPoint(event)); return }
         if labelsMode {
             onLabelMouseUp?(canvasPoint(event), event.modifierFlags.contains(.shift))
         } else if mousePanPoint != nil {
@@ -97,6 +108,9 @@ final class MapCanvasView: MTKView {
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53, onCancelLabelGesture?() == true { return }
         if event.keyCode == 53, onProposalEscape?() == true { return }
+        if event.keyCode == 53, anchorsMode, onAnchorEscape?() == true { return }
+        if event.modifierFlags.intersection([.command,.control,.option]).isEmpty,
+           event.charactersIgnoringModifiers?.lowercased() == "a" { onChooseAnchors?(); return }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
            event.charactersIgnoringModifiers?.lowercased() == "l" {
             onToggleLabels?()
@@ -106,7 +120,7 @@ final class MapCanvasView: MTKView {
     }
 
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: labelsMode ? .crosshair : .openHand)
+        addCursorRect(bounds, cursor: labelsMode || anchorsMode ? .crosshair : .openHand)
     }
 
     private func canvasPoint(_ event: NSEvent) -> CGPoint {

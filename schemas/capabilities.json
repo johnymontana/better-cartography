@@ -4659,7 +4659,8 @@
           "Session.add_path"
         ],
         "ffi": [
-          "Engine.art_add_path"
+          "Engine.art_add_path",
+          "Engine.art_add_path_native"
         ],
         "cli": [
           "art add path"
@@ -5223,6 +5224,63 @@
         ],
         "native": [
           "LayoutWorkspaceModel.addRectangle"
+        ]
+      }
+    },
+    {
+      "id": "art.snap.query",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "Inspect guide, node, edge, centre and grid targets at a point or moving bounds. Converts screen tolerance by zoom and excludes the moving items.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page UUID."
+        },
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "art-select.schema.json#/$defs/SnapRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Point, optional moving bounds, excluded artwork and snap settings."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-select.schema.json#/$defs/SnapResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#869",
+      "tests": [
+        "snap_and_guide_adapters_share_the_page_and_one_undo",
+        "art_snap_reports_the_page_guide_at_three_zoom_levels"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snap"
+        ],
+        "ffi": [
+          "Engine.art_snap"
+        ],
+        "cli": [
+          "art snap"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.snapPoint",
+          "MapWindowController.toggleLayoutSnapping"
         ]
       }
     },
@@ -6783,7 +6841,8 @@
           "Session.art_transform"
         ],
         "ffi": [
-          "Engine.art_transform"
+          "Engine.art_transform",
+          "Engine.art_transform_native"
         ],
         "cli": [
           "art move",
@@ -12605,6 +12664,148 @@
       }
     },
     {
+      "id": "feature.anchor.get",
+      "version": 1,
+      "domain": "feature",
+      "kind": "inspect",
+      "summary": "Locate a drawn feature and inspect its source and representation anchors.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "representation.schema.json#/$defs/AnchorQuery",
+          "unit": "none",
+          "required": true,
+          "doc": "Surface and target in map view points or frame trim-page points. See the typed request for the coordinate and revision guards."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "representation.schema.json#/$defs/AnchorSelection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#904",
+      "tests": [
+        "anchors_pick_and_move_the_drawn_road_without_changing_source"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_anchor_inspect"
+        ],
+        "ffi": [
+          "Engine.feature_anchor_inspect"
+        ],
+        "cli": [
+          "feature anchor inspect"
+        ],
+        "native": [
+          "RepresentationAnchorEditor"
+        ]
+      }
+    },
+    {
+      "id": "feature.anchor.set",
+      "version": 1,
+      "domain": "feature",
+      "kind": "action",
+      "summary": "Move a representation anchor or restore its source path.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The feature's key: the value, as text, of the layer's feature key column (feature.override.get reports it as key_column), or its rowid when the layer has none."
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable ID of the inspected document."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision at inspection."
+        },
+        {
+          "name": "base_hash",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "SHA-256 of the source WKB returned by geometry.get."
+        },
+        {
+          "name": "surface",
+          "type": "json",
+          "schema": "representation.schema.json#/$defs/AnchorSurface",
+          "unit": "none",
+          "required": true,
+          "doc": "Map viewport in view points or layout frame in trim-page points."
+        },
+        {
+          "name": "action",
+          "type": "json",
+          "schema": "representation.schema.json#/$defs/AnchorAction",
+          "unit": "none",
+          "required": true,
+          "doc": "Move one displayed anchor with optional snapping, or reset this representation to its source."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "representation.schema.json#/$defs/FeatureOverrideEdit"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#904",
+      "tests": [
+        "anchors_pick_and_move_the_drawn_road_without_changing_source"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_anchor_edit"
+        ],
+        "ffi": [
+          "Engine.feature_anchor_edit"
+        ],
+        "cli": [
+          "feature anchor edit"
+        ],
+        "native": [
+          "RepresentationAnchorEditor"
+        ]
+      }
+    },
+    {
       "id": "feature.override.get",
       "version": 1,
       "domain": "feature",
@@ -16749,6 +16950,68 @@
       }
     },
     {
+      "id": "page.guide.set",
+      "version": 1,
+      "domain": "page",
+      "kind": "action",
+      "summary": "Add, move or remove one page guide in trim-relative points as a single undoable edit. Indices are zero-based in page guide order.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page UUID."
+        },
+        {
+          "name": "edit",
+          "type": "json",
+          "schema": "art-select.schema.json#/$defs/GuideEdit",
+          "unit": "none",
+          "required": true,
+          "doc": "Add a guide, move its existing index, or remove its existing index."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Refuse if the document changed since the guide was inspected."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#869",
+      "tests": [
+        "snap_and_guide_adapters_share_the_page_and_one_undo",
+        "art_snap_reports_the_page_guide_at_three_zoom_levels"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_page_guide"
+        ],
+        "ffi": [
+          "Engine.edit_page_guide"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.editGuide"
+        ]
+      }
+    },
+    {
       "id": "page.legend.add",
       "version": 1,
       "domain": "page",
@@ -17534,16 +17797,22 @@
       "bindings": {
         "session": [
           "Session.preflight_run",
-          "Session.preflight_snapshot"
+          "Session.preflight_snapshot",
+          "Session.apply_preflight_remedy"
         ],
         "ffi": [
           "Engine.preflight_run",
-          "Engine.preflight_accept_warning"
+          "Engine.preflight_accept_warning",
+          "Engine.preflight_refresh",
+          "Engine.preflight_prepare_remedy",
+          "Engine.preflight_apply_remedy"
         ],
         "cli": [
           "preflight"
         ],
-        "native": []
+        "native": [
+          "LayoutPreflightInspector"
+        ]
       }
     },
     {

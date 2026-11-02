@@ -14,6 +14,11 @@ extension MapWindowController {
         if isLayoutVisible { showMap() } else { showLayout() }
     }
 
+    @IBAction func toggleLayoutSnapping(_ sender: Any?) {
+        guard isLayoutVisible, let model = layoutWorkspace?.model else { return }
+        model.snapping.toggle()
+    }
+
     func showLayout() {
         guard let layoutWorkspace, isLayoutAvailable, !isLayoutVisible else { return }
         // The layout hides the layer list and the inspector tabs (or the

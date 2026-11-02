@@ -361,3 +361,61 @@ fn a_rotated_title_is_hit_and_aligned_by_its_shaped_box() {
         tolerance::length(left, b[0], Geometry::Analytic).assert("min_x");
     }
 }
+
+#[test]
+fn art_snap_reports_the_page_guide_at_three_zoom_levels() {
+    let (_dir, package, [moving, _]) = package();
+    let pages = json_of(&["page", "list", &package, "--json"]);
+    let y = 30.0 * (72.0 / 25.4);
+    let args = serde_json::json!({"page_id":pages[0]["id"],
+        "edit":{"type":"add","guide":{"axis":"horizontal","position_pt":y}}})
+    .to_string();
+    let decision = json_of(&[
+        "capability",
+        "check",
+        &package,
+        "page.guide.set",
+        "--args",
+        &args,
+    ]);
+    let mut command = vec![
+        "capability",
+        "invoke",
+        &package,
+        "page.guide.set",
+        "--args",
+        &args,
+    ];
+    if let Some(approval) = decision["approval_id"].as_str() {
+        command.extend(["--approval", approval]);
+    }
+    carto(&command);
+    let before = project_json(&package);
+    for zoom in [0.25, 1., 4.] {
+        let near = y + 5. / zoom;
+        let at = format!("30pt,{}pt", near + 20.);
+        let bounds = format!("10pt,{near}pt,50pt,{}pt", near + 40.);
+        let result = json_of(&[
+            "art",
+            "snap",
+            &package,
+            "--page",
+            "1",
+            "--at",
+            &at,
+            "--moving-bounds",
+            &bounds,
+            "--exclude",
+            &moving,
+            "--zoom",
+            &zoom.to_string(),
+            "--json",
+        ]);
+        assert_eq!(
+            result["y"]["source"],
+            serde_json::json!({"type":"guide","index":0})
+        );
+        assert!((result["point_pt"][1].as_f64().unwrap() - (y + 20.)).abs() < 1e-10);
+        assert_eq!(project_json(&package), before);
+    }
+}

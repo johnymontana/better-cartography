@@ -332,6 +332,14 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
 type Template = fn(&Ids) -> Value;
 
 const TABLE: &[(&str, Template)] = &[
+    (
+        "art.snap.query",
+        |i| json!({"page_id":i.page,"request":{"point_pt":[100.0,115.0],"exclude":[i.title]}}),
+    ),
+    (
+        "page.guide.set",
+        |i| json!({"page_id":i.page,"edit":{"type":"add","guide":{"axis":"horizontal","position_pt":85.0}}}),
+    ),
     ("page.tree.list", |_| json!({})),
     (
         "page.preflight.run",

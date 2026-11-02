@@ -172,6 +172,7 @@ fn nodes_of(
 impl Session {
     /// Put a path on a page as one undo step and return its record.
     pub fn add_path(&mut self, page_id: &str, spec: PathSpec) -> Result<ArtRecord, SessionError> {
+        self.terrain_writable()?;
         let command = self.prepare_add_path(page_id, spec)?;
         let id = command.node.id;
         self.execute_art_command(Box::new(command))?;

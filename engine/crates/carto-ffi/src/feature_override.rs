@@ -13,6 +13,21 @@ fn failed(e: serde_json::Error) -> EngineError {
 
 #[uniffi::export]
 impl Engine {
+    /// Inspect a semantic hit or a previously selected stable key in canvas coordinates.
+    pub fn feature_anchor_inspect(&self, request_json: String) -> Result<String, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(failed)?;
+        self.with(|s| Ok(serde_json::to_string(&s.feature_anchor_inspect(request)?)?))
+    }
+    /// Commit one completed drag or reset under the document's native History gate.
+    pub fn feature_anchor_edit(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        request_json: String,
+    ) -> Result<bool, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| Ok(s.feature_anchor_edit(request)?.changed))
+    }
+
     pub fn feature_geometry_inspect_row(
         &self,
         layer_id: String,
@@ -116,6 +131,55 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::Engine;
+
+    #[test]
+    fn native_anchor_transport_refuses_retired_admission_without_an_edit() {
+        if carto_data::Database::open_in_memory().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let road = dir.path().join("road.geojson");
+        std::fs::write(&road, r#"{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[1,1],[2,1]]}}"#).unwrap();
+        let engine = Engine::new();
+        let layer = engine
+            .import_vector(road.display().to_string(), None)
+            .unwrap()
+            .id;
+        let surface = json!({"type":"map","width":200,"height":150});
+        let q = json!({"surface":surface,"selector":{"type":"feature","layer_id":layer,"key":"0"}})
+            .to_string();
+        let inspect = || {
+            serde_json::from_str::<Value>(&engine.feature_anchor_inspect(q.clone()).unwrap())
+                .unwrap()
+        };
+        let selected = inspect();
+        let [x, y] =
+            serde_json::from_value::<[f64; 2]>(selected["drawn_display"]["coordinates"][0].clone())
+                .unwrap();
+        let g = &selected["geometry"];
+        let edit = json!({
+            "surface":surface, "layer_id":layer, "key":"0",
+            "document_id":g["document_id"], "revision":g["revision"], "base_hash":g["base_hash"],
+            "action":{"type":"move", "vertex":0, "point":[x,y-5.], "snap_radius":0}
+        })
+        .to_string();
+        let history = engine.document_lifecycle_control();
+        let retired = history.begin_native_edit().unwrap();
+        retired.finish();
+        assert!(engine.feature_anchor_edit(retired, edit.clone()).is_err());
+        assert_eq!(selected, inspect());
+        let admit = history.begin_native_edit().unwrap();
+        assert!(
+            engine
+                .feature_anchor_edit(admit.clone(), edit.clone())
+                .unwrap()
+        );
+        assert!(engine.feature_anchor_edit(admit.clone(), edit).is_err());
+        admit.finish();
+        let saved = inspect();
+        assert_eq!(saved["geometry"]["source_path"], g["source_path"]);
+        assert_ne!(saved["drawn_display"], selected["drawn_display"]);
+    }
 
     #[test]
     fn native_geometry_transport_refuses_retired_admission_and_reopens_source_nodes() {

@@ -1,5 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
-import Foundation
+import AppKit
 import Testing
 
 /// `SQLCompletion`, compiled into this hostless bundle on its own (see
@@ -129,5 +129,29 @@ struct SQLCompletionTests {
         let (token, names) = try #require(complete(text))
         #expect(token.range == NSRange(location: 9, length: 2))
         #expect(names == ["NAME"])
+    }
+}
+
+
+@MainActor
+struct SQLFieldMeasurementTests {
+    @Test func resizingDuringTextStorageReplacementLeavesLiveLayoutAlone() throws {
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 160, height: 40))
+        view.font = SQLTextView.font
+        let storage = try #require(view.textStorage)
+        let container = try #require(view.textContainer)
+        let original = container.containerSize
+        let one = SQLTextView.fieldSize(width: 160, view: view, singleLine: true)
+
+        // Match an inspector changing width during an in-flight text edit.
+        storage.beginEditing()
+        defer { storage.endEditing() }
+        storage.replaceCharacters(in: NSRange(location: 0, length: storage.length),
+                                  with: String(repeating: "Montana boundary ", count: 40))
+        #expect(SQLTextView.fieldSize(width: 160, view: view, singleLine: true) == one)
+        let wrapped = SQLTextView.fieldSize(width: 120, view: view, singleLine: false)
+        #expect(wrapped.height > one.height)
+        #expect(wrapped.height <= (one.height - 2 * SQLTextView.inset.height) * 6 + 2 * SQLTextView.inset.height)
+        #expect(container.containerSize == original)
     }
 }

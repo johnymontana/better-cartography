@@ -5,25 +5,28 @@ import Foundation
 
 /// The Layout canvas's side of the workspace model (#843): what the canvas
 /// draws, the pasteboard's zoom and pan, and adding a rectangle. The page
-/// scene is read from the engine (`Engine.page_scene`) once per page change
-/// (`DocumentState.pageGeneration`); zoom and pan are presentation only and
-/// never reach the document.
+/// scene is read from the engine when its artwork or live map inputs change.
+/// Zoom and pan are presentation only and never reach the document.
 extension LayoutWorkspaceModel {
     /// The draw request of the selected page: the canvas draws a frame when
     /// it changes, and only then.
     var drawRequest: LayoutPageDrawRequest? {
         guard let page = selectedPage else { return nil }
-        return LayoutPageDrawRequest(page: page, pasteboard: pasteboard, generation: document.state.pageGeneration)
+        // artList includes children of every group. A locked frame still
+        // draws map layers, and a legend resolves the current layer styles.
+        let usesMap = pageItems.contains { $0.kind == .frame || $0.kind == .legend }
+        return LayoutPageDrawRequest(page: page, pasteboard: pasteboard, generation: document.state.pageGeneration,
+                                     mapGeneration: usesMap ? document.state.refreshGeneration : nil)
     }
 
-    /// What the canvas draws of the selected page, read again whenever a
-    /// committed change names the page facet; `nil` without a page or when
-    /// the engine cannot compile it.
+    /// What the canvas draws of the selected page. The accessibility summary
+    /// and the Metal draw use the same inputs; moving the pasteboard can
+    /// reuse the summary.
     var selectedScene: LayoutPageScene? {
-        guard let page = selectedPage else { return nil }
-        let key = "\(page.id)#\(document.state.pageGeneration)"
+        guard let request = drawRequest else { return nil }
+        let key = request.sceneKey
         if let cached = cachedScene, cached.key == key { return cached.scene }
-        let scene = (try? document.engine.pageScene(pageId: page.id)).flatMap(LayoutPageScene.decode)
+        let scene = (try? document.engine.pageScene(pageId: request.page.id)).flatMap(LayoutPageScene.decode)
         cachedScene = (key, scene)
         return scene
     }

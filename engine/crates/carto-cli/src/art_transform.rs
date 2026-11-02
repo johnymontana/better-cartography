@@ -24,6 +24,32 @@ use crate::{open_cli_session, save_cli_session};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum TransformAction {
+    /// Inspect the same smart-guide targets used by the layout gestures.
+    Snap {
+        package: PathBuf,
+        #[arg(long)]
+        page: String,
+        #[arg(long, value_parser = parse_length_pair, allow_hyphen_values = true)]
+        at: [f64; 2],
+        /// Proposed moving selection bounds: left,top,right,bottom (page lengths).
+        /// Omit when targeting a single pointer, node or resize handle.
+        #[arg(long, value_parser = parse_snap_bounds, allow_hyphen_values = true)]
+        moving_bounds: Option<[f64; 4]>,
+        /// Screen points per page point.
+        #[arg(long, default_value_t = 1.0)]
+        zoom: f64,
+        /// Screen-space tolerance in logical pixels (independent of display density).
+        #[arg(long, default_value_t = 6.0)]
+        tolerance_px: f64,
+        /// Regular grid spacing in page units. Omit to disable grid targets.
+        #[arg(long,value_parser = parse_length)]
+        grid: Option<f64>,
+        /// Exclude a moving artwork UUID and its descendants. Repeat for a selection.
+        #[arg(long)]
+        exclude: Vec<carto_core::art::ArtId>,
+        #[arg(long)]
+        json: bool,
+    },
     /// The visible, unlocked artwork at a page point, topmost first, one
     /// line each: `<id> fill|stroke <kind> “<name>”`. Hidden and locked
     /// nodes are skipped.
@@ -282,8 +308,60 @@ fn transform(
     edit(package, events, json, verb, |s| s.art_transform(request))
 }
 
+fn parse_snap_bounds(text: &str) -> std::result::Result<[f64; 4], String> {
+    text.split(',')
+        .map(parse_length)
+        .collect::<std::result::Result<Vec<_>, _>>()?
+        .try_into()
+        .map_err(|_| "moving bounds need four page lengths: left,top,right,bottom".to_string())
+}
+
 pub(crate) fn run(action: TransformAction, events: bool) -> Result<()> {
     match action {
+        TransformAction::Snap {
+            package,
+            page,
+            at,
+            zoom,
+            tolerance_px,
+            moving_bounds,
+            grid,
+            exclude,
+            json,
+        } => {
+            let s = open_cli_session(&package)?;
+            let page = resolve_page(&s, &page)?;
+            let result = s
+                .snap(
+                    &page,
+                    carto_session::SnapRequest {
+                        point_pt: at,
+                        moving_bounds_pt: moving_bounds,
+                        exclude,
+                        settings: carto_session::SnapSettings {
+                            zoom,
+                            tolerance_px,
+                            grid_spacing_pt: grid,
+                            ..Default::default()
+                        },
+                    },
+                )
+                .context("inspecting page snap targets")?;
+            if json {
+                println!("{}", serde_json::to_string(&result)?);
+            } else {
+                println!("Point ({}, {}) pt", result.point_pt[0], result.point_pt[1]);
+                for (axis, target) in [("x", result.x), ("y", result.y)] {
+                    if let Some(t) = target {
+                        println!(
+                            "{axis} at {} pt, {}",
+                            t.position_pt,
+                            serde_json::to_string(&t.source)?
+                        );
+                    }
+                }
+            }
+        }
         TransformAction::Hit {
             package,
             page,

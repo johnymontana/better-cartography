@@ -22,6 +22,11 @@
 //! at the scale of the default 1600 × 1000 export of the map view, or at a
 //! frame's own scale.
 
+mod anchors;
+pub use anchors::{
+    AnchorAction, AnchorEdit, AnchorInspection, AnchorQuery, AnchorSelection, AnchorSelector,
+    AnchorSurface,
+};
 mod geometry;
 pub(crate) use geometry::schema_file_contents;
 pub use geometry::{FeatureGeometryEdit, FeatureGeometryInspection};
