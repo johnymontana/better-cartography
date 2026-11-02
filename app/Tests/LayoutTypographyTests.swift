@@ -49,6 +49,13 @@ struct LayoutTypographyTests {
         #expect(styled.value("size_pt")?.doubleValue == 60)
         #expect(styled.value("weight")?.doubleValue == 600)
         #expect(styled.target.record.text.selection.overrides.contains("size_pt"))
+        let editor = LayoutTitleTextView(frame: CGRect(x: 0, y: 0, width: 300, height: 80))
+        editor.string = content
+        editor.setSelectedRange(selected)
+        editor.displayTypography(styled.target.record, scale: 0.5)
+        #expect(editor.selectedRange() == selected)
+        #expect((editor.textStorage?.attribute(.font, at: selected.location, effectiveRange: nil) as? NSFont)?.pointSize == 30)
+        #expect((editor.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 16)
         #expect(step { styled.send(["action": .string("reset"), "property":.string("size_pt"), "range":styled.target.bytes], label: "Reset Size") })
         #expect(try current().value("size_pt")?.doubleValue == 52)
         let projection = try JSONValue.parse(document.engine.typographyInspect(artId: id, rangeJson: "[0,7]"))

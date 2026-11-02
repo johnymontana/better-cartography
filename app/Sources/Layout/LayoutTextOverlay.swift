@@ -199,7 +199,23 @@ extension LayoutTitleTextView {
         storage.beginEditing()
         defer { storage.endEditing() }
         let all = NSRange(location: 0, length: storage.length)
-        storage.addAttributes([.font: font(family,size,weight,italic), .kern: tracking * scale], range: all)
+        let paragraph = NSMutableParagraphStyle()
+        let kind = record.text.node.kind
+        switch kind["align"]?.stringValue {
+        case "center": paragraph.alignment = .center
+        case "right": paragraph.alignment = .right
+        default: paragraph.alignment = .left
+        }
+        paragraph.paragraphSpacingBefore = (kind["space_before_pt"]?.doubleValue ?? 0) * scale
+        paragraph.paragraphSpacing = (kind["space_after_pt"]?.doubleValue ?? 0) * scale
+        paragraph.headIndent = (kind["indent_pt"]?.doubleValue ?? 0) * scale
+        paragraph.firstLineHeadIndent = paragraph.headIndent
+        if let leading = kind["leading_pt"]?.doubleValue {
+            paragraph.minimumLineHeight = leading * scale
+            paragraph.maximumLineHeight = leading * scale
+        }
+        storage.addAttributes([.font: font(family,size,weight,italic), .kern: tracking * scale,
+                               .paragraphStyle: paragraph], range: all)
         for run in record.text.node.kind["runs"]?.arrayValue ?? [] {
             guard let r = run.objectValue, let offsets = r["range"]?.arrayValue, offsets.count == 2,
                   let start = offsets[0].doubleValue, let end = offsets[1].doubleValue,
