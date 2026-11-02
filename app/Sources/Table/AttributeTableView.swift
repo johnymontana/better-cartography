@@ -109,10 +109,11 @@ struct AttributeTableView: View {
             if locked { Image(systemName: "lock.fill").help("The layer is locked") }
             Spacer()
             Button("Record Details…") {
-                guard model.selection.count == 1, let rowid = model.selection.first else { return }
+                guard model.layerID == layer.id, let rowid = model.hostSelection.first,
+                      let scope = model.rows.first(where: { $0.id == rowid })?.readScope else { return }
                 lookout = RepresentationSelection(layerID: layer.id, layerName: layer.name, rowid: rowid,
-                    revision: document.engine.revision(), history: document.engine.documentLifecycleControl())
-            }.disabled(model.selection.count != 1)
+                    revision: scope.revision, history: scope.history)
+            }.disabled(model.isTileLayer || model.hostSelection.count != 1)
                 .help("Inspect source-attributed lookout evidence for the selected point on an editable geographic layer")
             Button("Join Table…") { chooseJoinFile(layerID: layer.id) }.disabled(editsDisabled)
                 .help(editHelp("Copy columns from a table file by a key"))
