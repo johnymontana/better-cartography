@@ -1,0 +1,520 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MeasurementSchema",
+  "description": "Schema roots for controlled numerical inspections and their provenance.",
+  "type": "object",
+  "properties": {
+    "request": {
+      "$ref": "#/$defs/MeasurementRequest"
+    },
+    "result": {
+      "$ref": "#/$defs/MeasurementRecord"
+    },
+    "policy": {
+      "$ref": "#/$defs/PolicyInspection"
+    },
+    "processing": {
+      "$ref": "#/$defs/ProcessingCrsInspection"
+    }
+  },
+  "required": [
+    "request",
+    "result",
+    "policy",
+    "processing"
+  ],
+  "$defs": {
+    "MeasurementRequest": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/MeasurementSource"
+        },
+        "policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeasurementPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ]
+    },
+    "MeasurementSource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "layer_id": {
+              "type": "string"
+            },
+            "feature_id": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "type": {
+              "type": "string",
+              "const": "feature"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "layer_id",
+            "feature_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "wkt": {
+              "type": "string"
+            },
+            "source_crs": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "wkt"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "wkt",
+            "source_crs"
+          ]
+        }
+      ]
+    },
+    "MeasurementPolicy": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/MeasurementMethod"
+        },
+        "processing_crs": {
+          "description": "For planar measurement and future operations that construct geometry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tolerance_m": {
+          "description": "Physical comparison tolerance. Inspections retain full precision.",
+          "type": "number",
+          "format": "double"
+        },
+        "max_accuracy_m": {
+          "description": "Optional maximum published operation accuracy, in metres.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "vertical_unit": {
+          "$ref": "#/$defs/VerticalUnit"
+        },
+        "vertical_datum": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "tolerance_m",
+        "vertical_unit"
+      ]
+    },
+    "MeasurementMethod": {
+      "type": "string",
+      "enum": [
+        "ellipsoidal",
+        "planar"
+      ]
+    },
+    "VerticalUnit": {
+      "type": "string",
+      "enum": [
+        "unknown",
+        "metres",
+        "international_feet",
+        "us_survey_feet"
+      ]
+    },
+    "MeasurementRecord": {
+      "type": "object",
+      "properties": {
+        "policy": {
+          "$ref": "#/$defs/MeasurementPolicy"
+        },
+        "source_crs": {
+          "type": "string"
+        },
+        "axis_order": {
+          "type": "string"
+        },
+        "ellipsoid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_horizontal_unit": {
+          "type": "string"
+        },
+        "metres_per_source_unit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "radians_per_source_unit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "dimensions": {
+          "$ref": "#/$defs/MeasurementDimensions"
+        },
+        "length_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "area_m2": {
+          "type": "number",
+          "format": "double"
+        },
+        "operation": {
+          "$ref": "#/$defs/CoordinateOperation"
+        },
+        "planar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcessingCrsInspection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recipe": {
+          "$ref": "#/$defs/MeasurementRecipe"
+        }
+      },
+      "required": [
+        "policy",
+        "source_crs",
+        "axis_order",
+        "source_horizontal_unit",
+        "dimensions",
+        "length_m",
+        "area_m2",
+        "operation",
+        "recipe"
+      ]
+    },
+    "MeasurementDimensions": {
+      "type": "object",
+      "properties": {
+        "has_z": {
+          "type": "boolean"
+        },
+        "has_m": {
+          "type": "boolean"
+        },
+        "measured_axes": {
+          "type": "string"
+        },
+        "vertical_metres_per_unit": {
+          "description": "User declaration in the saved or per-inspection policy.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "source_vertical_unit": {
+          "description": "Independently reported by the declared source CRS, when it includes a vertical component.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_vertical_metres_per_unit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "source_vertical_datum": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "has_z",
+        "has_m",
+        "measured_axes"
+      ]
+    },
+    "CoordinateOperation": {
+      "type": "object",
+      "properties": {
+        "source_crs": {
+          "type": "string"
+        },
+        "target_crs": {
+          "type": "string"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "accuracy_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "area_of_interest_wgs84": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "area_of_use_wgs84": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bbox"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "proj_version": {
+          "type": "string"
+        },
+        "proj_db_sha256": {
+          "type": "string"
+        },
+        "grids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainProjectionResource"
+          }
+        }
+      },
+      "required": [
+        "source_crs",
+        "target_crs",
+        "pipeline",
+        "area_of_interest_wgs84",
+        "proj_version",
+        "proj_db_sha256",
+        "grids"
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "TerrainProjectionResource": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "managed_file": {
+          "description": "None means a pinned bundled resource; Some is a package-managed resource.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManagedTerrainFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256"
+      ]
+    },
+    "ManagedTerrainFile": {
+      "description": "Large durable data stays in managed files. A snapshot retains those files\nuntil all current/history/export references are released; caches do not own them.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Relative to the project package, beneath `assets/terrain/`.",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "bytes"
+      ]
+    },
+    "ProcessingCrsInspection": {
+      "type": "object",
+      "properties": {
+        "source_crs": {
+          "type": "string"
+        },
+        "target_crs": {
+          "type": "string"
+        },
+        "suggested": {
+          "type": "boolean"
+        },
+        "extent_wgs84": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "area_of_use_wgs84": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "metres_per_unit": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_sampled_scale_error": {
+          "type": "number",
+          "format": "double"
+        },
+        "scale_error_limit": {
+          "type": "number",
+          "format": "double"
+        },
+        "operation": {
+          "$ref": "#/$defs/CoordinateOperation"
+        }
+      },
+      "required": [
+        "source_crs",
+        "target_crs",
+        "suggested",
+        "extent_wgs84",
+        "area_of_use_wgs84",
+        "metres_per_unit",
+        "max_sampled_scale_error",
+        "scale_error_limit",
+        "operation"
+      ]
+    },
+    "MeasurementRecipe": {
+      "description": "The read-only record can be saved verbatim. A feature recipe identifies a\nrow in this exact document revision; later source edits require reinspection.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "document_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_geometry_sha256": {
+          "description": "SHA-256 of the selected row’s original WKB, or of the supplied UTF-8 WKT.",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/MeasurementSource"
+        },
+        "policy": {
+          "$ref": "#/$defs/MeasurementPolicy"
+        }
+      },
+      "required": [
+        "version",
+        "document_id",
+        "document_revision",
+        "source_geometry_sha256",
+        "source",
+        "policy"
+      ]
+    },
+    "DocumentId": {
+      "description": "A document's stable identity. Assigned when a project is created (or\nwhen a package from before schema 5 is first opened) and kept across\nsaves; Save As forks it, recording the old id as the parent, so\nconversation history keyed by it is never silently shared (#496, #324).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "PolicyInspection": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "stored": {
+          "type": "boolean"
+        },
+        "policy": {
+          "$ref": "#/$defs/MeasurementPolicy"
+        }
+      },
+      "required": [
+        "revision",
+        "stored",
+        "policy"
+      ]
+    }
+  }
+}

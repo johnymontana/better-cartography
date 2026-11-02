@@ -17,12 +17,12 @@ use crate::style::{RasterStyle, VectorStyle};
 use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument, TerrainPreset};
 use crate::visibility::VisibilitySettings;
 
-/// Minimum reader for a plain map, a visibility declaration (#990), or
-/// persisted terrain surface lineage (#760), respectively.
+/// Minimum reader for a plain map. Persisted features raise this minimum individually.
 pub const BASE_SCHEMA_VERSION: u32 = 6;
 const VISIBILITY_SCHEMA_VERSION: u32 = 7;
 const TERRAIN_SURFACE_SCHEMA_VERSION: u32 = 8;
-pub const SCHEMA_VERSION: u32 = TERRAIN_SURFACE_SCHEMA_VERSION;
+const MEASUREMENT_SCHEMA_VERSION: u32 = 9;
+pub const SCHEMA_VERSION: u32 = MEASUREMENT_SCHEMA_VERSION;
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(SCHEMA_VERSION)).contains(&version)
@@ -137,17 +137,19 @@ impl FromStr for DocumentId {
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(extend("oneOf" = [
-    {"properties":{"schema_version":{"const":6},"layers":{"not":{"contains":{"$ref":"#surfaceLayer"}}}},
+    {"properties":{"schema_version":{"const":6},"measurement_policy":false,"layers":{"not":{"contains":{"$ref":"#surfaceLayer"}}}},
      "not":{"required":["visibility"]}},
-    {"properties":{"schema_version":{"const":7},"visibility":{"type":"object"},"layers":{"not":{"contains":{"$ref":"#surfaceLayer"}}}},
+    {"properties":{"schema_version":{"const":7},"measurement_policy":false,"visibility":{"type":"object"},"layers":{"not":{"contains":{"$ref":"#surfaceLayer"}}}},
      "required":["visibility"]},
-    {"properties":{"schema_version":{"const":8},"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"surfaceLayer","anyOf":[
+    {"properties":{"schema_version":{"const":8},"measurement_policy":false,"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"surfaceLayer","anyOf":[
         {"required":["provenance"],"properties":{"provenance":{"type":"object","required":["kind"],"properties":{"kind":{"const":"terrain_surface_v1"}}}}},
         {"required":["children"],"properties":{"children":{"type":"array","contains":{"$ref":"#surfaceLayer"}}}}
-    ]}}}}
+    ]}}}},
+    {"properties":{"schema_version":{"const":9},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},
+     "required":["measurement_policy"]}
 ]))]
 pub struct Project {
-    #[schemars(range(min = 6, max = 8))]
+    #[schemars(range(min = 6, max = 9))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -186,6 +188,9 @@ pub struct Project {
     /// Declared terrain visibility assumptions. Older documents have no declaration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<VisibilitySettings>,
+    /// The declared horizontal measurement method and ground-unit settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measurement_policy: Option<crate::measurement::MeasurementPolicy>,
 }
 
 // A single version gate covers package loading, native document JSON, session
@@ -216,6 +221,8 @@ struct ProjectWire {
     text_styles: Vec<TextStyle>,
     #[serde(default)]
     visibility: Option<VisibilitySettings>,
+    #[serde(default)]
+    measurement_policy: Option<crate::measurement::MeasurementPolicy>,
 }
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -315,6 +322,18 @@ impl<'de> Deserialize<'de> for Project {
                 "project schema before 6 cannot contain pages",
             ));
         }
+        if let Some(policy) = value.get("measurement_policy") {
+            if version < u64::from(MEASUREMENT_SCHEMA_VERSION) {
+                return Err(serde::de::Error::custom(
+                    "a stored measurement policy requires schema 9",
+                ));
+            }
+            if !policy.is_object() {
+                return Err(serde::de::Error::custom(
+                    "measurement_policy must be a policy object",
+                ));
+            }
+        }
         if value.get("visibility").is_some_and(|v| !v.is_object()) {
             return Err(serde::de::Error::custom(
                 "visibility must be a declaration object",
@@ -369,6 +388,7 @@ impl<'de> Deserialize<'de> for Project {
             color: wire.color,
             text_styles: wire.text_styles,
             visibility: wire.visibility,
+            measurement_policy: wire.measurement_policy,
         };
         project
             .validate_terrain_storage()
@@ -401,6 +421,8 @@ impl Serialize for Project {
             text_styles: &'a [TextStyle],
             #[serde(skip_serializing_if = "Option::is_none")]
             visibility: Option<&'a VisibilitySettings>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            measurement_policy: Option<&'a crate::measurement::MeasurementPolicy>,
         }
         Wire {
             schema_version: self.schema_version,
@@ -417,6 +439,7 @@ impl Serialize for Project {
             color: &self.color,
             text_styles: &self.text_styles,
             visibility: self.visibility.as_ref(),
+            measurement_policy: self.measurement_policy.as_ref(),
         }
         .serialize(serializer)
     }
@@ -424,7 +447,9 @@ impl Serialize for Project {
 
 impl Project {
     fn required_schema_version(&self) -> u32 {
-        if self.layers.iter().any(Layer::contains_surface) {
+        if self.measurement_policy.is_some() {
+            MEASUREMENT_SCHEMA_VERSION
+        } else if self.layers.iter().any(Layer::contains_surface) {
             TERRAIN_SURFACE_SCHEMA_VERSION
         } else if self.visibility.is_some() {
             VISIBILITY_SCHEMA_VERSION
@@ -480,6 +505,9 @@ impl Project {
                     .join("; ")
             })?;
         }
+        if let Some(policy) = &self.measurement_policy {
+            policy.validate()?;
+        }
         if let Some(visibility) = &self.visibility {
             visibility.validate().map_err(|e| e.to_string())?;
         }
@@ -499,6 +527,14 @@ impl Project {
         self.refresh_schema_version();
     }
 
+    pub(crate) fn set_measurement_policy(
+        &mut self,
+        policy: Option<crate::measurement::MeasurementPolicy>,
+    ) {
+        self.measurement_policy = policy;
+        self.refresh_schema_version();
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         Project {
             schema_version: BASE_SCHEMA_VERSION,
@@ -515,6 +551,7 @@ impl Project {
             color: DocumentColor::default(),
             text_styles: Vec::new(),
             visibility: None,
+            measurement_policy: None,
         }
     }
 

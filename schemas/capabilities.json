@@ -17691,6 +17691,211 @@
       }
     },
     {
+      "id": "projection.measurement.get",
+      "version": 1,
+      "domain": "projection",
+      "kind": "inspect",
+      "summary": "Measure horizontal length and area from a feature or supplied WKT using one pinned operation.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "measurement.schema.json#/$defs/MeasurementRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Feature or WKT and source CRS, with an optional per-call policy."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "measurement.schema.json#/$defs/MeasurementRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#431",
+      "tests": [
+        "measurement_adapters_share_policy_and_refuse_stale_edits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.inspect_measurement"
+        ],
+        "ffi": [
+          "Engine.inspect_measurement"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MeasurementInspector"
+        ]
+      }
+    },
+    {
+      "id": "projection.measurement_policy.get",
+      "version": 1,
+      "domain": "projection",
+      "kind": "inspect",
+      "summary": "Read the saved horizontal measurement policy and document revision.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "measurement.schema.json#/$defs/PolicyInspection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#431",
+      "tests": [
+        "measurement_adapters_share_policy_and_refuse_stale_edits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.measurement_policy"
+        ],
+        "ffi": [
+          "Engine.measurement_policy"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MeasurementInspector",
+          "MapDocument.showMeasurementInspector"
+        ]
+      }
+    },
+    {
+      "id": "projection.measurement_policy.set",
+      "version": 1,
+      "domain": "projection",
+      "kind": "action",
+      "summary": "Save a revision-checked measurement policy as one undo step.",
+      "arguments": [
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Project revision observed before editing."
+        },
+        {
+          "name": "policy",
+          "type": "json",
+          "schema": "measurement.schema.json#/$defs/MeasurementPolicy",
+          "unit": "none",
+          "required": true,
+          "doc": "Complete policy with ground tolerance in metres."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#431",
+      "tests": [
+        "measurement_adapters_share_policy_and_refuse_stale_edits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_measurement_policy"
+        ],
+        "ffi": [
+          "Engine.set_measurement_policy"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MeasurementInspector"
+        ]
+      }
+    },
+    {
+      "id": "projection.processing_crs.check",
+      "version": 1,
+      "domain": "projection",
+      "kind": "inspect",
+      "summary": "Validate a selected projected CRS or suggest a local UTM CRS for a WGS84 extent.",
+      "arguments": [
+        {
+          "name": "source_crs",
+          "type": "crs",
+          "unit": "none",
+          "required": true,
+          "doc": "Declared source CRS."
+        },
+        {
+          "name": "extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "none",
+          "required": true,
+          "doc": "WGS84 decimal degrees in longitude/latitude order."
+        },
+        {
+          "name": "target_crs",
+          "type": "crs",
+          "unit": "none",
+          "required": false,
+          "doc": "Explicit choice; omit for a local UTM suggestion."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "measurement.schema.json#/$defs/ProcessingCrsInspection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#431",
+      "tests": [
+        "measurement_adapters_share_policy_and_refuse_stale_edits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.inspect_processing_crs"
+        ],
+        "ffi": [
+          "Engine.inspect_processing_crs"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MeasurementInspector"
+        ]
+      }
+    },
+    {
       "id": "projection.suggestion.list",
       "version": 1,
       "domain": "projection",

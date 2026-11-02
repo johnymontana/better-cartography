@@ -94,6 +94,7 @@ mod page_attribution;
 mod page_export;
 mod page_furniture;
 // Graticules and projected grids of a map frame (#872).
+mod measurement;
 mod page_frame_grid;
 mod page_legend;
 mod proposal;
@@ -618,6 +619,7 @@ pub fn manifest() -> &'static [Capability] {
             art_effect::ROWS,
             art_mask::ROWS,
             page_legend::ROWS,
+            measurement::ROWS,
             page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
             art_svg::ROWS,

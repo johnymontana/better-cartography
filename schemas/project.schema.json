@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 8
+      "maximum": 9
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -88,6 +88,17 @@
           "type": "null"
         }
       ]
+    },
+    "measurement_policy": {
+      "description": "The declared horizontal measurement method and ground-unit settings.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MeasurementPolicy"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -107,6 +118,7 @@
         "schema_version": {
           "const": 6
         },
+        "measurement_policy": false,
         "layers": {
           "not": {
             "contains": {
@@ -126,6 +138,7 @@
         "schema_version": {
           "const": 7
         },
+        "measurement_policy": false,
         "visibility": {
           "type": "object"
         },
@@ -146,6 +159,7 @@
         "schema_version": {
           "const": 8
         },
+        "measurement_policy": false,
         "visibility": {
           "type": "object"
         },
@@ -188,6 +202,22 @@
           }
         }
       }
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 9
+        },
+        "visibility": {
+          "type": "object"
+        },
+        "measurement_policy": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "measurement_policy"
+      ]
     }
   ],
   "$defs": {
@@ -7063,6 +7093,65 @@
         "max_working_bytes",
         "max_staging_bytes",
         "preview_resolution_factor"
+      ]
+    },
+    "MeasurementPolicy": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/MeasurementMethod"
+        },
+        "processing_crs": {
+          "description": "For planar measurement and future operations that construct geometry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tolerance_m": {
+          "description": "Physical comparison tolerance. Inspections retain full precision.",
+          "type": "number",
+          "format": "double"
+        },
+        "max_accuracy_m": {
+          "description": "Optional maximum published operation accuracy, in metres.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "vertical_unit": {
+          "$ref": "#/$defs/VerticalUnit2"
+        },
+        "vertical_datum": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "tolerance_m",
+        "vertical_unit"
+      ]
+    },
+    "MeasurementMethod": {
+      "type": "string",
+      "enum": [
+        "ellipsoidal",
+        "planar"
+      ]
+    },
+    "VerticalUnit2": {
+      "type": "string",
+      "enum": [
+        "unknown",
+        "metres",
+        "international_feet",
+        "us_survey_feet"
       ]
     }
   }
