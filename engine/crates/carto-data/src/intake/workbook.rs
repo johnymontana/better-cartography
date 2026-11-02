@@ -1,5 +1,6 @@
 //! Bounded, read-only SpreadsheetML intake. Read stored values from the ZIP.
 //! Neither external links nor workbook formula expressions are executed.
+mod archive;
 use super::problem;
 use crate::DataError;
 use roxmltree::{Document, Node, ParsingOptions};
@@ -8,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    io::{Read, Seek, SeekFrom},
+    io::Read,
     path::Path,
 };
 use zip::ZipArchive;
@@ -162,22 +163,10 @@ impl Workbook {
                 "Encrypted Office documents and legacy XLS workbooks cannot be imported. Save an unencrypted .xlsx copy.",
             ));
         }
-        file.seek(SeekFrom::Start(0)).map_err(problem)?;
+        let entries = archive::validate(&mut file, stop)?;
         let mut archive = ZipArchive::new(file).map_err(problem)?;
-        if archive.len() > 2048 || archive.decompressed_size().is_none_or(|n| n > 128 << 20) {
-            return Err(problem(
-                "Workbook archive exceeds 2,048 parts or 128 MiB decompressed",
-            ));
-        }
-        let mut names = BTreeSet::new();
-        for i in 0..archive.len() {
-            let f = archive.by_index_raw(i).map_err(problem)?;
-            if f.encrypted() {
-                return Err(problem("Password-protected workbook cannot be opened"));
-            }
-            if !names.insert(f.name().to_owned()) {
-                return Err(problem("Duplicate part name in workbook archive"));
-            }
+        if archive.len() != entries {
+            return Err(problem("Duplicate or ambiguous workbook part names"));
         }
         let workbook = part(&mut archive, "xl/workbook.xml", stop)?;
         let relationships = part(&mut archive, "xl/_rels/workbook.xml.rels", stop)?;
@@ -479,6 +468,51 @@ fn check_size(a: Address, b: Address) -> Result<()> {
     }
     Ok(())
 }
+/// Excel date/time tokens can be a single character. Ignore quoted/escaped literals,
+/// width/fill characters and color/locale/condition tags. Bracketed elapsed-time
+/// units are temporal even without a calendar date.
+fn temporal_format(format: &str) -> Result<bool> {
+    let mut chars = format.chars();
+    let mut date = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                if !chars.by_ref().any(|c| c == '"') {
+                    return Err(problem("Unclosed workbook number format literal"));
+                }
+            }
+            '\\' | '_' | '*' => {
+                chars
+                    .next()
+                    .ok_or_else(|| problem("Incomplete workbook number format escape"))?;
+            }
+            '[' => {
+                let mut tag = String::new();
+                loop {
+                    match chars.next() {
+                        Some(']') => break,
+                        Some(c) => tag.push(c.to_ascii_lowercase()),
+                        None => return Err(problem("Unclosed workbook number format tag")),
+                    }
+                }
+                date |= matches!(
+                    tag.as_str(),
+                    "h" | "hh"
+                        | "m"
+                        | "mm"
+                        | "s"
+                        | "ss"
+                        | "$-f800"
+                        | "$-f400"
+                        | "$-sysdate"
+                        | "$-systime"
+                );
+            }
+            c => date |= matches!(c.to_ascii_lowercase(), 'y' | 'm' | 'd' | 'h' | 's'),
+        }
+    }
+    Ok(date)
+}
 fn parse_styles(s: &str) -> Result<Vec<Style>> {
     let doc = xml(s)?;
     let root = doc.root_element();
@@ -502,29 +536,7 @@ fn parse_styles(s: &str) -> Result<Vec<Style>> {
         let zero_width =
             (!format.is_empty() && format.len() <= 64 && format.bytes().all(|c| c == b'0'))
                 .then_some(format.len());
-        // Identify date/time format tokens outside quoted literals or escaped
-        // characters. Never infer a timezone from Excel's serial date system.
-        let mut literal = false;
-        let mut escaped = false;
-        let mut tokens = String::new();
-        for ch in format.chars() {
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            match ch {
-                '"' => literal = !literal,
-                '\\' | '_' | '*' if !literal => escaped = true,
-                c if !literal => tokens.push(c.to_ascii_lowercase()),
-                _ => {}
-            }
-        }
-        let date = matches!(id,14..=22|27..=36|45..=47|50..=58)
-            || tokens.contains("yy")
-            || tokens.contains("dd")
-            || tokens.contains("hh")
-            || tokens.contains("mm:")
-            || tokens.contains("[h]");
+        let date = matches!(id,14..=22|27..=36|45..=47|50..=58) || temporal_format(format)?;
         out.push(Style { date, zero_width });
     }
     if out.is_empty() {

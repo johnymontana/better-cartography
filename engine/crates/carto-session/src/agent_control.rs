@@ -57,6 +57,12 @@ impl AgentDocumentControl {
     }
     /// Host-only native Close admission; never model arguments or Engine.session.
     pub fn native_commit_control(&self) -> Result<Arc<CommitControl>, SessionError> {
+        self.native_commit_control_for(None)
+    }
+    pub(crate) fn native_commit_control_for(
+        &self,
+        cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
+    ) -> Result<Arc<CommitControl>, SessionError> {
         let mut controls = self
             .epoch
             .native_commits
@@ -73,7 +79,7 @@ impl AgentDocumentControl {
                 "Too many active native edit admissions".into(),
             ));
         }
-        let control = Arc::new(CommitControl::native_edit());
+        let control = Arc::new(CommitControl::native_edit_with_cancellation(cancellation));
         controls.push(Arc::downgrade(&control));
         Ok(control)
     }

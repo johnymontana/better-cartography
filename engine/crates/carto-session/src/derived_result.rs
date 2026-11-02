@@ -37,6 +37,10 @@ pub struct ResultLease {
     sources: Vec<LayerId>,
 }
 impl ResultLease {
+    pub(crate) fn publication_gate(&self) -> &CommitControl {
+        &self.gate
+    }
+
     pub(crate) fn cancel(&self) {
         self.capture.control.cancel();
         self.gate.stop();
@@ -164,8 +168,10 @@ impl Session {
             self.check_unlocked(*id)?;
         }
         Ok(ResultLease {
+            gate: self
+                .agent_document_control()
+                .native_commit_control_for(Some(control.cancellation_token().clone()))?,
             capture: self.terrain_job_for_inspection(control)?,
-            gate: self.agent_document_control().native_commit_control()?,
             revision: self.revision(),
             version: self.vector_import_version(),
             sources,

@@ -662,6 +662,7 @@ fn geojson_text_and_xy_keep_missing_null_empty_zero_distinct() {
     let frozen =
         FrozenIntake::open(&path, dir.path(), IntakeLimits::default(), &mut || true).unwrap();
     let selection = TableSelection {
+        read_policy: Default::default(),
         member: "sites.geojson".into(),
         layer: "sites".into(),
         fields: Some(
@@ -728,6 +729,7 @@ fn geojson_numbers_are_checked_before_schema_inference_or_text_conversion() {
             FrozenIntake::open(&path, dir.path(), IntakeLimits::default(), &mut || true).unwrap();
         let report = frozen.inspect(&mut || true).unwrap();
         let selection = TableSelection {
+            read_policy: Default::default(),
             member: "sites.geojson".into(),
             layer: "sites".into(),
             fields: Some(vec![SelectedField {

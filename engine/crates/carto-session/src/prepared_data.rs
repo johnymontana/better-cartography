@@ -99,6 +99,16 @@ impl Session {
         operation_id: Option<String>,
         commands: Vec<Box<dyn Command>>,
     ) -> Result<(), SessionError> {
+        self.commit_prepared_data_with_gate(prepared, label, operation_id, commands, None)
+    }
+    pub(crate) fn commit_prepared_data_with_gate(
+        &mut self,
+        prepared: PreparedDataPublication,
+        label: String,
+        operation_id: Option<String>,
+        commands: Vec<Box<dyn Command>>,
+        job: Option<&carto_core::command::CommitControl>,
+    ) -> Result<(), SessionError> {
         let PreparedDataPublication {
             database,
             link,
@@ -112,10 +122,11 @@ impl Session {
         let mut main = self.data.publication_slot();
         let slot = &mut self.db;
         let revision = &mut self.data_revision;
-        let result = self.history.transaction_for_with_publication(
+        let result = self.history.transaction_for_with_job_publication(
             &mut self.project,
             label,
             operation_id,
+            job,
             |history, project| {
                 for command in commands {
                     history.execute(project, command)?;
@@ -316,6 +327,56 @@ mod tests {
         );
         assert_eq!(session.revision(), revision);
         assert_eq!(join_count(&session), 1);
+    }
+    /// Deterministically cancel after the real join SQL executed on the private candidate.
+    /// History must compensate it instead of adopting the database or creating an Undo entry.
+    #[test]
+    fn reviewed_join_honors_worker_stop_at_final_history_publication() {
+        #[derive(Debug)]
+        struct Stop(carto_terrain::TerrainReadControl);
+        impl Command for Stop {
+            fn label(&self) -> String {
+                "Stop after applying the private join".into()
+            }
+            fn apply(&mut self, _: &mut carto_core::Project) -> Result<(), CommandError> {
+                self.0.cancel();
+                Ok(())
+            }
+            fn revert(&mut self, _: &mut carto_core::Project) -> Result<(), CommandError> {
+                Ok(())
+            }
+        }
+        let (mut session, _dir, layer, path) = fixture();
+        let before = session.project_json().unwrap();
+        let revision = session.revision();
+        let db = session.database().unwrap().id();
+        let columns = session.describe_layer(&layer).unwrap().columns;
+        let control = carto_terrain::TerrainReadControl::new(64 << 20).unwrap();
+        let lease = session
+            .capture_result_lease(vec![layer.parse().unwrap()], control.clone())
+            .unwrap();
+        let stage = session.prepare_data_publication().unwrap();
+        let join = session
+            .with_preparing_data(stage.link.clone(), |s| {
+                s.prepare_join_table(&layer, &path, "key", "key", None, None)
+            })
+            .unwrap()
+            .unwrap();
+        assert!(
+            session
+                .commit_prepared_data_with_gate(
+                    stage,
+                    "Join and stop".into(),
+                    None,
+                    vec![join, Box::new(Stop(control))],
+                    Some(lease.publication_gate())
+                )
+                .is_err()
+        );
+        assert_eq!(session.revision(), revision);
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.database().unwrap().id(), db);
+        assert_eq!(session.describe_layer(&layer).unwrap().columns, columns);
     }
     #[derive(Debug)]
     struct BrokenRevert;

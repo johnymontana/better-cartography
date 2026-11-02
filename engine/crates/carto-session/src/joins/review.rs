@@ -255,7 +255,13 @@ impl Session {
             ));
         }
         let audit = review.audit;
-        self.commit_prepared_data(stage, command.label(), None, vec![Box::new(command)])?;
+        self.commit_prepared_data_with_gate(
+            stage,
+            command.label(),
+            None,
+            vec![Box::new(command)],
+            Some(lease.publication_gate()),
+        )?;
         Ok(JoinSummary {
             matched: audit.matched_layer_rows,
             unmatched_layer_rows: audit.unmatched_layer_rows,

@@ -110,3 +110,65 @@ fn refused_rows_headers_encryption_and_stop_never_discard_values_silently() {
             .contains("Encrypted")
     );
 }
+
+#[test]
+fn date_formats_cover_time_only_single_tokens_and_elapsed_time_without_currency_literals() {
+    for format in ["h:mm", "d-mmm", "[h]:mm:ss", "m/d", "h AM/PM", "[$-F800]"] {
+        assert!(temporal_format(format).unwrap(), "{format}");
+    }
+    for format in [
+        "00000",
+        "[Red]#,##0.00",
+        "0.00E+00",
+        r#"0.00 "days""#,
+        r"0.00\h",
+        "[$USD-409]0",
+        "General",
+    ] {
+        assert!(!temporal_format(format).unwrap(), "{format}");
+    }
+    let parsed = parse_styles(&format!(r#"<styleSheet xmlns="{XML_NS}"><numFmts><numFmt numFmtId="170" formatCode="h:mm"/><numFmt numFmtId="171" formatCode="d-mmm"/></numFmts><cellXfs><xf numFmtId="170"/><xf numFmtId="171"/></cellXfs></styleSheet>"#)).unwrap();
+    assert!(parsed.iter().all(|style| style.date));
+}
+
+#[test]
+fn identical_central_directory_names_and_false_entry_counts_are_refused_before_indexing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ambiguous.xlsx");
+    let mut writer = ZipWriter::new(File::create(&path).unwrap());
+    for name in ["xl/sheet-a.xml", "xl/sheet-b.xml"] {
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(name.as_bytes()).unwrap();
+    }
+    writer.finish().unwrap();
+    let raw = std::fs::read(&path).unwrap();
+    let central = raw.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    let start = raw[central..]
+        .windows(14)
+        .position(|w| w == b"xl/sheet-b.xml")
+        .unwrap()
+        + central;
+    let mut duplicate = raw.clone();
+    duplicate[start..start + 14].copy_from_slice(b"xl/sheet-a.xml");
+    std::fs::write(&path, duplicate).unwrap();
+    assert!(
+        Workbook::open(&path, &mut || true)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("Duplicate part")
+    );
+    let mut forged = raw;
+    let footer = forged.windows(4).rposition(|w| w == b"PK\x05\x06").unwrap();
+    forged[footer + 8..footer + 12].copy_from_slice(&[1, 0, 1, 0]);
+    std::fs::write(&path, forged).unwrap();
+    assert!(
+        Workbook::open(&path, &mut || true)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("entry count")
+    );
+}

@@ -15,6 +15,7 @@ pub struct CommitControl(Arc<Mutex<State>>, bool);
 #[derive(Debug, Default)]
 struct State {
     stopped: bool,
+    cancellation: Option<Arc<AtomicBool>>,
     published: u64,
 }
 
@@ -87,7 +88,18 @@ impl CommitControl {
     /// or built from model arguments. Native ordering and actor attribution are
     /// independent: an explicitly accepted Assistant edit is still Agent history.
     pub fn native_edit() -> Self {
-        Self(Arc::new(Mutex::new(State::default())), true)
+        Self::native_edit_with_cancellation(None)
+    }
+    /// Bind an independently stoppable worker to the exact History publication permit.
+    /// A cancellation observed when acquiring that permit precedes publication.
+    pub fn native_edit_with_cancellation(cancellation: Option<Arc<AtomicBool>>) -> Self {
+        Self(
+            Arc::new(Mutex::new(State {
+                cancellation,
+                ..State::default()
+            })),
+            true,
+        )
     }
     pub(super) fn ordering_origin(&self, origin: super::HistoryOrigin) -> super::HistoryOrigin {
         if self.1 {
@@ -152,7 +164,12 @@ impl CommitControl {
     /// rollback, observer, schema, SQL or I/O belongs inside this section.
     pub fn admit(&self) -> Result<CommitPermit<'_>, CommandError> {
         let stopped = self.0.lock().map_err(|_| CommandError::Cancelled)?;
-        if stopped.stopped {
+        if stopped.stopped
+            || stopped
+                .cancellation
+                .as_ref()
+                .is_some_and(|token| token.load(Ordering::Acquire))
+        {
             Err(CommandError::Cancelled)
         } else {
             Ok(CommitPermit(stopped))
