@@ -1,0 +1,393 @@
+{
+  "pack": "m5.5-map-production",
+  "version": 1,
+  "sources": {
+    "analytic": {
+      "rights": "CC0-1.0",
+      "origin": "Authored as synthetic text inputs in testdata/m5.5. CSV identifiers are strings and measurements in editorial.csv are fictional."
+    },
+    "catalog-pack": {
+      "rights": "CC0-1.0",
+      "origin": "Synthetic raster and image bytes from the existing offline catalog fixture pack.",
+      "generator": "scripts/catalog-fixtures.py",
+      "metadata": "testdata/catalog-fixtures/manifest.json"
+    },
+    "tetons-pack": {
+      "rights": "USGS public domain in the United States; credit USGS GNIS (towns) and USGS NHD (hydrography).",
+      "origin": "Pinned geographic subsets from the Tetons fixture pack.",
+      "generator": "testdata/tetons/fetch.py",
+      "metadata": "testdata/tetons/sources.json",
+      "derivation": "testdata/tetons/derived.json"
+    },
+    "gnis-montana-2021": {
+      "rights": "USGS-produced GNIS domestic data, public domain in the United States. Credit U.S. Geological Survey, Geographic Names Information System, Montana legacy data, 25 August 2021.",
+      "rights_url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+      "product_url": "https://www.usgs.gov/us-board-on-geographic-names/download-gnis-data",
+      "source_url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/GeographicNames/Archive/MainDomestic/MT_Features_20210825.txt",
+      "sha256": "1f059ffa84eb7598f189d9ab7f6b85a7da1b382a1a7581b6961357f439ceba5e",
+      "bytes": 10908498,
+      "retrieved": "2026-11-01",
+      "derivation": "Decode UTF-8 BOM, split the pipe-delimited original with csv.DictReader, select FEATURE_ID 769127, 770268 and 772004 in source order, write the seven columns of glacier-trail-names.csv as UTF-8 CSV with LF endings. GNIS primary lat/lon in NAD83 (EPSG:4269) are named-feature locations, not surveyed trail geometry or a route.",
+      "generator_check": "python3 testdata/m5.5/check.py --gnis-source PATH"
+    }
+  },
+  "inputs": {
+    "testdata/m5.5/editorial.csv": {
+      "source": "analytic",
+      "sha256": "870daa9ad448ad0a0133f1db44e480818a6a0a69d1cb17dc4c3c9224ac10cec6",
+      "bytes": 133
+    },
+    "testdata/m5.5/export.pgw": {
+      "source": "analytic",
+      "sha256": "86896b445616da7c31a7a44c71d0fe047a4a9cf29b83fde0440ebc9b550d1e0e",
+      "bytes": 18
+    },
+    "testdata/m5.5/export.prj": {
+      "source": "analytic",
+      "sha256": "e5bb3007cb8be53854ca69db619255122fd733923103daa1ddf74b17ef4b7b04",
+      "bytes": 354
+    },
+    "testdata/m5.5/glacier-trail-names.csv": {
+      "source": "gnis-montana-2021",
+      "sha256": "b99431f1bb539f60088a9b04983737c3d7e4072fb80e00858d756630130a9d9b",
+      "bytes": 294
+    },
+    "testdata/m5.5/refresh-after.csv": {
+      "source": "analytic",
+      "sha256": "19a1e852a00366f33386eea5483c21c83d72676aa91956ff9c6033907d7f5cc8",
+      "bytes": 48
+    },
+    "testdata/m5.5/refresh-before.csv": {
+      "source": "analytic",
+      "sha256": "c9a29dadc2077deff3da5f3bf532b68807d999c23259a91dae4a26fcb6b98906",
+      "bytes": 40
+    },
+    "testdata/m5.5/shared-seam.csv": {
+      "source": "analytic",
+      "sha256": "da75e327f47e1c48d32498ee51a7449b6898bce31a834854a9a04d277f7b0de8",
+      "bytes": 137
+    },
+    "testdata/m5.5/study-areas.csv": {
+      "source": "analytic",
+      "sha256": "866d1032a0f59bfb26b91af0ec0cf4174062a799a4dcc4114105604f19e8aa5c",
+      "bytes": 92
+    },
+    "testdata/m5.5/study-points.csv": {
+      "source": "analytic",
+      "sha256": "a565ad5a5c1f0ccdf2ca4eff334fb5338d0503f1cb648e83ced0bd6ed2704f01",
+      "bytes": 72
+    },
+    "testdata/m5.5/truncated.geojson": {
+      "source": "analytic",
+      "sha256": "a3a66dbe5e19f94acf54f0ca7274dfa5f22b50d211c17587825edcefc0f19822",
+      "bytes": 103
+    },
+    "testdata/m5.5/visitor.gpx": {
+      "source": "analytic",
+      "sha256": "66e58b9227d47b20f847d2dee68531df369890ec265a25bbdcb2e30180aaa37a",
+      "bytes": 707
+    },
+    "testdata/tetons/towns.geojson": {
+      "source": "tetons-pack",
+      "sha256": "c6b6a739cafef86e1994296ae57b5eebc22055dd89b5ee67b80bbea2d00f2917",
+      "bytes": 2000
+    },
+    "testdata/tetons/lakes.geojson": {
+      "source": "tetons-pack",
+      "sha256": "b71dab49941ed337a56b6193d7139ef2ff3a482c3e4cc63dfabdc2a4f0580cde",
+      "bytes": 41341
+    },
+    "testdata/tetons/rivers.geojson": {
+      "source": "tetons-pack",
+      "sha256": "f2351e8c608cd7de12bbd1eae7e675c2b4b8009c77d21c4b9641c40011940ab0",
+      "bytes": 75839
+    },
+    "testdata/catalog-fixtures/raster/dem-nodata.tif": {
+      "source": "catalog-pack",
+      "sha256": "30c9f630720aeab1ff1891dc7b42c0d27bb51cf4e24eaf1ac8f000cb58feea04",
+      "bytes": 668
+    },
+    "testdata/catalog-fixtures/raster/dem-3857-ft.tif": {
+      "source": "catalog-pack",
+      "sha256": "2aec49c6936979d649f8811949a25bbe57ac725810922ead74d5bf445e8e14aa",
+      "bytes": 650
+    },
+    "testdata/catalog-fixtures/tiles/terrarium/1/0/0.png": {
+      "source": "catalog-pack",
+      "sha256": "50a4fe629a73e9539c2a2d10d6682bdb5f8b1003e7d658912114b2c8326d9579",
+      "bytes": 852
+    }
+  },
+  "tolerances": {
+    "discrete": "Exact feature IDs, cardinalities, categories, UTF-8 string keys, nulls, preservation of source/output bytes and segment order.",
+    "planar_m_abs": 1e-06,
+    "planar_m2_abs": 1e-06,
+    "ellipsoidal_length_m_abs": 0.001,
+    "height_m_abs": 1e-06,
+    "page_registration_pt_abs": 0.1,
+    "raster_registration_px_abs": 1,
+    "visual_protocol": "Measure control locations at the declared physical size and 300 dpi. Compare categorical fills away from edges by class, count missing/extra objects exactly. Independent readers and human legibility assessment remain required."
+  },
+  "cases": {
+    "editorial": {
+      "inputs": [
+        "testdata/m5.5/editorial.csv",
+        "testdata/tetons/towns.geojson",
+        "testdata/tetons/lakes.geojson"
+      ],
+      "procedure": "Join from all 11 GNIS towns to the synthetic worksheet on exact string gnis_id. Report duplicate right keys before publication. A strict one-to-one join refuses the whole join. For a diagnostic preview leave ambiguous or missing matches unclassified. Use numerator / denominator in floating point and keep missing values and division by zero unknown.",
+      "expected": {
+        "left_features": 11,
+        "right_rows": 8,
+        "duplicate_right_keys": [
+          "1604404"
+        ],
+        "right_only_keys": [
+          "unmatched"
+        ],
+        "left_without_match": 5,
+        "null_numerator": [
+          "1597217"
+        ],
+        "zero_denominator": [
+          "1603585"
+        ],
+        "classified_rates": {
+          "1586909": 0,
+          "1591745": 0.2,
+          "1597064": 0.4
+        },
+        "breaks": [
+          0.2,
+          0.4
+        ],
+        "closure": "Each break value goes in the higher class.",
+        "class_counts": [
+          1,
+          1,
+          1
+        ],
+        "proportional_radius_pt_for_values_0_2_4": [
+          0,
+          4.242640687119286,
+          6
+        ],
+        "size_rule": "circle area proportional to numerator, radius = 6 * sqrt(value / 4) points.",
+        "lake_count": 6,
+        "lake_ids_over_4_km2": [
+          "01590084",
+          "01604412",
+          "01609177"
+        ]
+      }
+    },
+    "trail-visitor": {
+      "inputs": [
+        "testdata/m5.5/visitor.gpx",
+        "testdata/m5.5/glacier-trail-names.csv",
+        "testdata/tetons/towns.geojson",
+        "testdata/tetons/rivers.geojson"
+      ],
+      "procedure": "Read GPX 1.1 in WGS84. Measure only successive points of the same track segment, along the ellipsoid; ignore Z for length. Keep missing heights unknown. Sum positive and negative elevation differences only across adjacent measured points in each segment. Inspect independent GNIS visitor names as NAD83 points.",
+      "expected": {
+        "segments": [
+          3,
+          2
+        ],
+        "waypoints": 1,
+        "horizontal_length_m": 333.9584723798207,
+        "known_ascent_m": 10,
+        "known_descent_m": 5,
+        "unknown_height_indices": [
+          [
+            0,
+            2
+          ]
+        ],
+        "complete_vertical_profile": false,
+        "trail_name_ids": [
+          "769127",
+          "770268",
+          "772004"
+        ],
+        "river_features": 24
+      }
+    },
+    "study-area": {
+      "inputs": [
+        "testdata/m5.5/study-areas.csv",
+        "testdata/m5.5/study-points.csv",
+        "testdata/catalog-fixtures/raster/dem-nodata.tif",
+        "testdata/catalog-fixtures/raster/dem-3857-ft.tif",
+        "testdata/tetons/lakes.geojson"
+      ],
+      "procedure": "Assign EPSG:3857 explicitly to the synthetic WKT/XY tables. Work in planar metres on these small Cartesian rectangles. Use covers (boundary inclusive) and contains (strict interior). For a nearest-centroid tie inspect all ties then resolve by ascending area_id. Sample the independent raster controls at the declared point and transform units explicitly.",
+      "expected": {
+        "area_m2": {
+          "A": 100,
+          "B": 100
+        },
+        "intersection_m2": 50,
+        "difference_A_minus_B_m2": 50,
+        "union_m2": 150,
+        "covers_A": [
+          "inside",
+          "edge",
+          "corner",
+          "tie"
+        ],
+        "contains_A": [
+          "inside",
+          "tie"
+        ],
+        "nearest_centroid_to_tie": [
+          "A",
+          "B"
+        ],
+        "tie_distance_m": 2.5,
+        "chosen_tie": "A",
+        "raster_samples": [
+          {
+            "path": "testdata/catalog-fixtures/raster/dem-nodata.tif",
+            "pixel_col_row": [
+              2,
+              5
+            ],
+            "xy": [
+              10.025,
+              50.025
+            ],
+            "crs": "EPSG:4326",
+            "source_nodata": -9999,
+            "height_m": null
+          },
+          {
+            "path": "testdata/catalog-fixtures/raster/dem-3857-ft.tif",
+            "pixel_col_row": [
+              3,
+              2
+            ],
+            "xy": [
+              1113875,
+              6449375
+            ],
+            "crs": "EPSG:3857",
+            "source_ft": 1023,
+            "height_m": 311.8104
+          }
+        ]
+      }
+    },
+    "multiscale": {
+      "inputs": [
+        "testdata/m5.5/shared-seam.csv",
+        "testdata/tetons/rivers.geojson",
+        "testdata/tetons/lakes.geojson"
+      ],
+      "procedure": "Load two adjacent rectangles with a shared sawtooth boundary as EPSG:3857. The named 1:100 representation must retain the six seam vertices. The specified 1:10000 generalized representation replaces this shared chain with its endpoint chord x=10; both polygons must use that same edge in reverse order. Do not rewrite either source.",
+      "expected": {
+        "detail_scale_denominator": 100,
+        "overview_scale_denominator": 10000,
+        "shared_edge_detailed": [
+          [
+            10,
+            0
+          ],
+          [
+            11,
+            2
+          ],
+          [
+            9,
+            4
+          ],
+          [
+            11,
+            6
+          ],
+          [
+            9,
+            8
+          ],
+          [
+            10,
+            10
+          ]
+        ],
+        "shared_edge_overview": [
+          [
+            10,
+            0
+          ],
+          [
+            10,
+            10
+          ]
+        ],
+        "max_chord_offset_m": 1,
+        "areas_each_scale_m2": {
+          "west": 100,
+          "east": 100
+        },
+        "overlap_m2": 0,
+        "union_m2": 200,
+        "source_sha256_unchanged": true,
+        "real_control": "Keep rows for Snake River in HU8 17040101 and 17040103 distinct before deliberate dissolve. A feature name is not a feature key."
+      }
+    },
+    "faults": {
+      "inputs": [
+        "testdata/m5.5/truncated.geojson",
+        "testdata/m5.5/study-areas.csv",
+        "testdata/m5.5/refresh-before.csv",
+        "testdata/m5.5/refresh-after.csv",
+        "testdata/catalog-fixtures/tiles/terrarium/1/0/0.png",
+        "testdata/m5.5/export.pgw",
+        "testdata/m5.5/export.prj"
+      ],
+      "procedure": "Offer truncated GeoJSON as a complete file; offer bare WKT without its declared CRS. Refuse damaged input and require a CRS decision before metric work. Refresh a keyed working copy after manually changing the label of 001. For export copy the three original destination files into a new temporary directory, simulate the reported failure point, and compare every original byte.",
+      "expected": {
+        "truncated": "parse refusal, no partial layer",
+        "missing_crs": "unresolved, no assignment or metric result without explicit confirmation",
+        "refresh": {
+          "key_type": "string",
+          "manual_edit": {
+            "key": "001",
+            "label": "My local label"
+          },
+          "conflicting_fields": [
+            [
+              "001",
+              "label"
+            ]
+          ],
+          "added": [
+            "004"
+          ],
+          "removed": [
+            "003"
+          ],
+          "updated_count": {
+            "002": 5
+          },
+          "resolution": "retain local label pending explicit conflict decision"
+        },
+        "seed_destination": {
+          "map.png": "testdata/catalog-fixtures/tiles/terrarium/1/0/0.png",
+          "map.pgw": "testdata/m5.5/export.pgw",
+          "map.prj": "testdata/m5.5/export.prj"
+        },
+        "export_injections": [
+          "cancel after raster staging before publication",
+          "ENOSPC staging a sidecar before publication",
+          "rename failure after first destination replacement"
+        ],
+        "on_export_failure": "previous three hashes match the input manifest; no new layer/history step, no mixed artifact set, cleanup or explicit recoverable staging path"
+      }
+    }
+  },
+  "unqualified": [
+    "These are engine-independent foundation cases. Actual intake/export, native UI, agent behavior, output reader, resource budgets and human map qualification need separate recorded runs.",
+    "Production-format variants including customer GPX, XLSX, KMZ, FileGDB, GeoParquet, shapefile sidecar loss, independent geographic PDF reader and round-trip matrices require additional pinned fixtures; this pack does not qualify them."
+  ]
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="Better Cartography fixture">
+  <wpt lat="0" lon="0"><name>Start</name></wpt>
+  <trk><name>Two walks</name>
+    <trkseg>
+      <trkpt lat="0" lon="0"><ele>100</ele><time>2020-01-01T10:00:00Z</time></trkpt>
+      <trkpt lat="0" lon="0.001"><ele>110</ele><time>2020-01-01T10:01:00Z</time></trkpt>
+      <trkpt lat="0" lon="0.002"><time>2020-01-01T10:02:00Z</time></trkpt>
+    </trkseg>
+    <trkseg>
+      <trkpt lat="0" lon="1"><ele>80</ele><time>2020-01-01T11:00:00Z</time></trkpt>
+      <trkpt lat="0" lon="1.001"><ele>75</ele><time>2020-01-01T11:01:00Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>

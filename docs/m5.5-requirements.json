@@ -1,0 +1,910 @@
+{
+  "version": 1,
+  "baseline_commit": "80f0e9f6",
+  "fixture_manifest": "testdata/m5.5/manifest.json",
+  "issue_repository": "https://github.com/johnymontana/better-cartography/issues/",
+  "requirements": [
+    {
+      "id": "m55-430",
+      "owner": 430,
+      "requirement": "Foundation and test corpus",
+      "depends_on": [],
+      "parameters": [
+        "Owner graph and format directions",
+        "Permission, pinned source digest and independent oracle per case",
+        "Separate native, numerical, model, performance and customer evidence"
+      ],
+      "fixture_ids": [
+        "editorial",
+        "trail-visitor",
+        "study-area",
+        "multiscale",
+        "faults"
+      ],
+      "stage": "implemented",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "PLAN.md",
+          "docs/m1-status.md",
+          "docs/m2-status.md",
+          "docs/m4-status.md",
+          "docs/m5-status.md"
+        ],
+        "outstanding": "Corpus validation and source inventory establish test inputs only. Real customer trials and target hardware stay with qualification owners."
+      }
+    },
+    {
+      "id": "m55-431",
+      "owner": 431,
+      "requirement": "Coordinate operations and measurement",
+      "depends_on": [
+        430,
+        26,
+        29
+      ],
+      "parameters": [
+        "Assign, transform and view CRS independently",
+        "Ellipsoidal length and area, explicit planar alternative",
+        "Axis order, feet/metres, angular units, vertical reference and dimensions",
+        "Area of use, distortion, grids, antimeridian and accuracy refusal"
+      ],
+      "fixture_ids": [
+        "trail-visitor",
+        "study-area",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/projection.rs",
+          "engine/crates/carto-data/src/terrain/projection.rs"
+        ],
+        "outstanding": "Cross-interface comparisons against independent geodesics, unsuitable planar extent and missing-grid refusal."
+      }
+    },
+    {
+      "id": "m55-432",
+      "owner": 432,
+      "requirement": "Derived data lifecycle",
+      "depends_on": [
+        430,
+        431,
+        44,
+        336,
+        359,
+        360,
+        62
+      ],
+      "parameters": [
+        "Immutable sources and selection, recipe and algorithm version",
+        "One-to-one, split and aggregate lineage",
+        "Prepare, estimate, stage, preview and commit",
+        "Cancel, retry, crash recovery, stale refresh and retained prior result"
+      ],
+      "fixture_ids": [
+        "study-area",
+        "multiscale",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/derived_terrain/publication.rs",
+          "engine/crates/carto-session/src/acquisition/refresh.rs"
+        ],
+        "outstanding": "General derived data with ambiguous identity review, atomic rerun and retained manual edits."
+      }
+    },
+    {
+      "id": "m55-433",
+      "owner": 433,
+      "requirement": "Inspect and import local data",
+      "depends_on": [
+        430,
+        431,
+        432,
+        326,
+        359
+      ],
+      "parameters": [
+        "Layer, table, band and field selection",
+        "Declared CRS, type/encoding, nulls, Z/M and explicit loss",
+        "Shapefile sidecars, bounded ZIP paths, sizes and resource access",
+        "Vector, raster and plain table families, managed versus linked"
+      ],
+      "fixture_ids": [
+        "editorial",
+        "trail-visitor",
+        "study-area",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/vector_import.rs",
+          "engine/crates/carto-data/src/import_diagnostics.rs"
+        ],
+        "outstanding": "Native inspection of each required format in the variant table with saved source mapping and independent decode."
+      }
+    },
+    {
+      "id": "m55-434",
+      "owner": 434,
+      "requirement": "Tables, coordinate columns and keyed joins",
+      "depends_on": [
+        433,
+        205
+      ],
+      "parameters": [
+        "XLSX sheet/range/header selection and cached-formula policy",
+        "CSV/TSV dialect, encoding, null, date and type overrides",
+        "Point creation with explicit CRS",
+        "Stable text IDs, duplicate/null/unmatched keys, prefix and cardinality"
+      ],
+      "fixture_ids": [
+        "editorial",
+        "study-area",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/joins.rs",
+          "engine/crates/carto-data/src/join.rs"
+        ],
+        "outstanding": "Workbook dates, leading zeros, uncached formulas and protected files; preview and refresh using saved join keys."
+      }
+    },
+    {
+      "id": "m55-435",
+      "owner": 435,
+      "requirement": "GPX tracks, routes and waypoints",
+      "depends_on": [
+        433,
+        326
+      ],
+      "parameters": [
+        "Select and preserve ordered segments, time and optional elevations",
+        "WGS84 output, explicit route/track and field mappings",
+        "Report extensions, Z/vertical reference and dimension loss",
+        "Staged writes, XML bounds and offline reads"
+      ],
+      "fixture_ids": [
+        "trail-visitor",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/vector_import.rs"
+        ],
+        "outstanding": "Independent GPX round-trip order, gap, coordinate and metadata checks."
+      }
+    },
+    {
+      "id": "m55-436",
+      "owner": 436,
+      "requirement": "KML/KMZ local intake",
+      "depends_on": [
+        433,
+        338,
+        359
+      ],
+      "parameters": [
+        "Select folder and placemark geometries including multipart",
+        "ExtendedData, IDs, altitude modes and reviewed style subset",
+        "Bounded archive, embedded resources, no implicit NetworkLinks"
+      ],
+      "fixture_ids": [
+        "trail-visitor",
+        "study-area",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-data/src/vector.rs",
+          "engine/crates/carto-session/src/acquisition/credential_tests.rs"
+        ],
+        "outstanding": "Permissioned mixed folder/archive and malformed resource examples; explicit omission reports and network-denied behavior."
+      }
+    },
+    {
+      "id": "m55-437",
+      "owner": 437,
+      "requirement": "Read-only FileGDB",
+      "depends_on": [
+        433,
+        359
+      ],
+      "parameters": [
+        "OpenFileGDB classes/tables/layers from directory or bounded archive",
+        "Domains, aliases, Z/M, curve tolerance and relationships",
+        "Read-only source, selected local materialization, unchanged bytes"
+      ],
+      "fixture_ids": [
+        "study-area",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-data/src/vector.rs"
+        ],
+        "outstanding": "Multi-class real geodatabase, independent reader, production driver matrix; report unsupported variants."
+      }
+    },
+    {
+      "id": "m55-438",
+      "owner": 438,
+      "requirement": "Standalone GeoParquet",
+      "depends_on": [
+        433,
+        340
+      ],
+      "parameters": [
+        "Version, encoding, explicit geometry column and CRS metadata",
+        "Large IDs, nulls, nested fields, Z/M and stable keys",
+        "Bounded reads and filter, refuse unqualified partitions"
+      ],
+      "fixture_ids": [
+        "study-area",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/acquisition/overture.rs",
+          "engine/crates/carto-data/src/join.rs"
+        ],
+        "outstanding": "Independent local files beyond Overture and ordinary Parquet joins, checked geometry and metadata."
+      }
+    },
+    {
+      "id": "m55-439",
+      "owner": 439,
+      "requirement": "Thematic classification",
+      "depends_on": [
+        430,
+        431,
+        8,
+        9,
+        27,
+        60
+      ],
+      "parameters": [
+        "Category, manual, equal interval, quantile and deterministic natural breaks",
+        "Normalization, units, null/invalid/zero denominator, tie and empty classes",
+        "Stable class IDs, fixed breaks and reviewed recalculation"
+      ],
+      "fixture_ids": [
+        "editorial",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-data/src/style_query.rs",
+          "engine/crates/carto-core/src/style.rs"
+        ],
+        "outstanding": "Exact class IDs, breaks, excluded counts and membership across source refresh."
+      }
+    },
+    {
+      "id": "m55-440",
+      "owner": 440,
+      "requirement": "Proportional symbols and linked legends",
+      "depends_on": [
+        439,
+        60,
+        368
+      ],
+      "parameters": [
+        "Continuous area-proportional circles and graduated sizes",
+        "Diameter/radius units, clipping, zero, negative and missing policy",
+        "Representative values, preserve manual legend labels/order"
+      ],
+      "fixture_ids": [
+        "editorial",
+        "multiscale"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-core/src/art/legend.rs",
+          "engine/crates/carto-session/src/art/legend.rs"
+        ],
+        "outstanding": "Independent geometry checks on shared map and legend samples across DPI and exports."
+      }
+    },
+    {
+      "id": "m55-441",
+      "owner": 441,
+      "requirement": "Thematic workbench",
+      "depends_on": [
+        439,
+        440,
+        14,
+        327
+      ],
+      "parameters": [
+        "Field or SQL expression, histogram, ramp, units and class count",
+        "Accessible preview, presets with field binding, coalesced undo",
+        "Fixed atlas domain, missing styles and compatible manual edits"
+      ],
+      "fixture_ids": [
+        "editorial",
+        "multiscale",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-core/src/library.rs",
+          "engine/crates/carto-session/src/art/legend.rs"
+        ],
+        "outstanding": "Run joined spreadsheet through native, keyboard and local-agent styling to production legend."
+      }
+    },
+    {
+      "id": "m55-442",
+      "owner": 442,
+      "requirement": "Geometry and coverage diagnostics",
+      "depends_on": [
+        432,
+        360
+      ],
+      "parameters": [
+        "Stable per-feature reasons and location, overlaps/gaps independently",
+        "Explicit repair to derived output",
+        "Report pieces, type, collapse and changed area with parent lineage"
+      ],
+      "fixture_ids": [
+        "study-area",
+        "multiscale",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-data/src/derived_vector.rs"
+        ],
+        "outstanding": "Bow ties, degenerate parts and coverage defects require validated independent counts and area deltas."
+      }
+    },
+    {
+      "id": "m55-443",
+      "owner": 443,
+      "requirement": "Finite vector preparation",
+      "depends_on": [
+        432,
+        442,
+        326
+      ],
+      "parameters": [
+        "Selection/filter extract, compatible merge, clip, intersect, difference",
+        "Dissolve by fields with explicit aggregation",
+        "Projected CRS, precision, multipart, null and empty policy",
+        "Schema collisions and both parent IDs"
+      ],
+      "fixture_ids": [
+        "study-area",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/derived_terrain/lineage.rs"
+        ],
+        "outstanding": "Numeric overlay oracle and retained source/attribute lineage for staged or canceled output."
+      }
+    },
+    {
+      "id": "m55-444",
+      "owner": 444,
+      "requirement": "Buffers and geographic measures",
+      "depends_on": [
+        432,
+        442,
+        326
+      ],
+      "parameters": [
+        "Fixed distance or guarded SQL, units, cap/join and segments",
+        "Dissolve, erosion and collapse",
+        "Length/area and nearest distance from source coordinates",
+        "Explicit suitable planar CRS, no global geodesic approximation"
+      ],
+      "fixture_ids": [
+        "trail-visitor",
+        "study-area",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/projection.rs",
+          "engine/crates/carto-data/src/domain.rs"
+        ],
+        "outstanding": "Known lengths, polygon holes, zero/negative inputs and bounded curve error at actual tolerance."
+      }
+    },
+    {
+      "id": "m55-445",
+      "owner": 445,
+      "requirement": "Location summaries and nearest joins",
+      "depends_on": [
+        432,
+        442,
+        205,
+        326
+      ],
+      "parameters": [
+        "Select/extract by named spatial predicate",
+        "Within versus covers, one-to-many/aggregate",
+        "Count/sum/min/max/mean, nulls, unmatched, prefix and multiple matches",
+        "Nearest method, tie-breaking and maximum distance"
+      ],
+      "fixture_ids": [
+        "study-area",
+        "editorial",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/joins.rs",
+          "engine/crates/carto-data/src/join.rs"
+        ],
+        "outstanding": "Independent boundary-point, empty match and tied-distance results with stable order."
+      }
+    },
+    {
+      "id": "m55-446",
+      "owner": 446,
+      "requirement": "Editable geographic layers",
+      "depends_on": [
+        432,
+        442,
+        203,
+        360,
+        62,
+        366
+      ],
+      "parameters": [
+        "Local editable fork and base snapshot",
+        "Create/delete, attributes, vertex/ring/part edits, split/merge",
+        "Z/M policies, stable IDs, inherited fields",
+        "Base/local/incoming conflict and atomic undo"
+      ],
+      "fixture_ids": [
+        "trail-visitor",
+        "study-area",
+        "multiscale",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/feature_override_conflict.rs",
+          "engine/crates/carto-core/src/command.rs"
+        ],
+        "outstanding": "Source geometry fork and refresh preservation verified beyond existing display overrides."
+      }
+    },
+    {
+      "id": "m55-447",
+      "owner": 447,
+      "requirement": "Native geographic editing",
+      "depends_on": [
+        446,
+        367
+      ],
+      "parameters": [
+        "Visible target/mode, coordinate entry, editable attribute form",
+        "Vertex/segment snapping, screen versus ground tolerances",
+        "Bounded shared-edge moves, hidden/locked and nonmanifold refusal",
+        "Keyboard, continuous gesture batching and conflict choice"
+      ],
+      "fixture_ids": [
+        "trail-visitor",
+        "study-area",
+        "multiscale",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/page_canvas.rs",
+          "engine/crates/carto-session/src/feature_override.rs"
+        ],
+        "outstanding": "Real native editing of adjacent features and atomic failure when one neighbor is protected."
+      }
+    },
+    {
+      "id": "m55-448",
+      "owner": 448,
+      "requirement": "Scale representations and shared-edge generalization",
+      "depends_on": [
+        432,
+        442,
+        11,
+        62
+      ],
+      "parameters": [
+        "Validate coverage before and after simplification",
+        "Named scale ranges, ground/paper tolerance and protected features",
+        "Holes, islands, corridors, collapse policy and refreshed lineage",
+        "Source geometry retained for ordinary export"
+      ],
+      "fixture_ids": [
+        "multiscale",
+        "study-area",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-data/src/generalization.rs",
+          "engine/crates/carto-session/src/feature_override.rs"
+        ],
+        "outstanding": "Independent topology and coverage checks at both scales and in reimported data."
+      }
+    },
+    {
+      "id": "m55-449",
+      "owner": 449,
+      "requirement": "Publication label diagnostics",
+      "depends_on": [
+        430,
+        20,
+        106,
+        163,
+        200,
+        327,
+        382
+      ],
+      "parameters": [
+        "Placed, unplaced, clipped and deliberately hidden with stable reason/ID",
+        "Scale rules and SQL name/abbreviation/language fallback",
+        "Text-in-symbol shields, padding, duplicate suppression and collision envelopes",
+        "Manual text/position and locks persist"
+      ],
+      "fixture_ids": [
+        "trail-visitor",
+        "editorial",
+        "multiscale"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-labels/src/lib.rs",
+          "engine/crates/carto-session/src/label_visual.rs"
+        ],
+        "outstanding": "Crowded multilingual real layout, every rejected placement explained, shared geometry across writers."
+      }
+    },
+    {
+      "id": "m55-450",
+      "owner": 450,
+      "requirement": "Materialized raster preparation",
+      "depends_on": [
+        432,
+        212,
+        29,
+        30
+      ],
+      "parameters": [
+        "Crop rectangle, polygon mask, warp to explicit aligned grid",
+        "CRS, band/type, units, scale/offset, origin, resolution and extent",
+        "Choose resampling, nodata versus alpha, preserve zero and negatives",
+        "Bounded windows, budgets, staging and GeoTIFF"
+      ],
+      "fixture_ids": [
+        "trail-visitor",
+        "study-area",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-data/src/raster_crop.rs",
+          "engine/crates/carto-data/src/raster.rs"
+        ],
+        "outstanding": "Independent grid, masks and pixel probes with missing grids and interrupted output."
+      }
+    },
+    {
+      "id": "m55-451",
+      "owner": 451,
+      "requirement": "Sample raster at points",
+      "depends_on": [
+        450,
+        29
+      ],
+      "parameters": [
+        "Authoritative points, chosen band and transformation",
+        "Nearest or bilinear, scale/offset/unit and vertical datum",
+        "Outside/nodata/missing tile/transform failure reasons",
+        "Stable key linkage and field collision policy"
+      ],
+      "fixture_ids": [
+        "trail-visitor",
+        "study-area",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-data/src/terrain/native.rs"
+        ],
+        "outstanding": "Corner, centre, edge and void probes with known physical heights and retained lineage."
+      }
+    },
+    {
+      "id": "m55-452",
+      "owner": 452,
+      "requirement": "Geographic data delivery",
+      "depends_on": [
+        433,
+        432,
+        326,
+        383
+      ],
+      "parameters": [
+        "Select source or explicitly selected derived geometry, features and fields",
+        "GPKG complete staged replacement, GeoJSON coordinate policy, CSV point/WKT",
+        "CRS, schema, null, Z/M and precision loss preview",
+        "Overwrite approval and output manifest"
+      ],
+      "fixture_ids": [
+        "study-area",
+        "editorial",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/map_export/mod.rs",
+          "engine/crates/carto-data/src/db/export_rows.rs"
+        ],
+        "outstanding": "Independent GIS reimport and schema equivalence, old destination intact after failures."
+      }
+    },
+    {
+      "id": "m55-453",
+      "owner": 453,
+      "requirement": "Editable route profiles",
+      "depends_on": [
+        451,
+        435,
+        59,
+        65,
+        366,
+        368,
+        383
+      ],
+      "parameters": [
+        "Ordered segmented source, distance method and sample interval",
+        "DEM band/interpolation, unit/datum, gap and smoothing policy",
+        "Linked editable M5 artwork, axes/units, optional ascent/descent",
+        "Recompute vs detached styling"
+      ],
+      "fixture_ids": [
+        "trail-visitor",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/art/path.rs",
+          "engine/crates/carto-session/src/art/text.rs"
+        ],
+        "outstanding": "Known 1D profile with true gaps and DPI-invariant metrics; native edit, refresh and SVG/PDF review."
+      }
+    },
+    {
+      "id": "m55-454",
+      "owner": 454,
+      "requirement": "Publication index",
+      "depends_on": [
+        430,
+        59,
+        65,
+        373,
+        378,
+        382,
+        386
+      ],
+      "parameters": [
+        "Names/language/filter, locale/collation, duplicate handling",
+        "Stable frame/page IDs, grid edges, cross-page and multi-cell policy",
+        "Editable text frames, grouping, columns, pagination and overset",
+        "Override retention on page reorder"
+      ],
+      "fixture_ids": [
+        "trail-visitor",
+        "editorial",
+        "multiscale"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/art/text.rs",
+          "engine/crates/carto-session/src/art/frame_grid.rs"
+        ],
+        "outstanding": "Independent page and grid references for accented names, boundaries and reordered pages."
+      }
+    },
+    {
+      "id": "m55-455",
+      "owner": 455,
+      "requirement": "Bounded geospatial PDF",
+      "depends_on": [
+        430,
+        431,
+        59,
+        171,
+        66,
+        379,
+        382,
+        383
+      ],
+      "parameters": [
+        "One selected registered frame per exported page",
+        "CRS, neatline, page boxes, rotation/clipping and nonlinear limits",
+        "Insets remain visual, private attributes omitted",
+        "Separate geographic registration, fidelity and PDF/X findings"
+      ],
+      "fixture_ids": [
+        "trail-visitor",
+        "multiscale",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "engine/crates/carto-session/src/page_export/pdf.rs",
+          "engine/crates/carto-session/src/art/frame.rs"
+        ],
+        "outstanding": "Pin reader versions and independent controls, verify Avenza Maps coordinates and physical PDF fidelity."
+      }
+    },
+    {
+      "id": "m55-456",
+      "owner": 456,
+      "requirement": "Full local-agent parity",
+      "depends_on": [
+        441,
+        434,
+        435,
+        436,
+        437,
+        438,
+        443,
+        444,
+        445,
+        447,
+        448,
+        449,
+        450,
+        451,
+        452,
+        453,
+        454,
+        455,
+        321,
+        43,
+        44,
+        48,
+        330
+      ],
+      "parameters": [
+        "Typed inspect/action parameters, native handoffs and effects",
+        "Equivalent manual, session, CLI and local-agent outcomes",
+        "Locks, stale edits, interruption/recovery, injected data and offline inference",
+        "At least 100 real-model tasks and 95% correct completion"
+      ],
+      "fixture_ids": [
+        "editorial",
+        "trail-visitor",
+        "study-area",
+        "multiscale",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "schemas/capabilities.json",
+          "evals/README.md"
+        ],
+        "outstanding": "Trace each supported parameter deterministically and measure per-domain actual-model completion."
+      }
+    },
+    {
+      "id": "m55-457",
+      "owner": 457,
+      "requirement": "Integrated qualification",
+      "depends_on": [
+        456,
+        391
+      ],
+      "parameters": [
+        "Six journeys: editorial, GPX visitor, FileGDB study area, multiscale, interrupted offline job, local collaboration",
+        "Hardware, perf, numerical and independent export gates",
+        "Ten real customer projects and printer signoff inherited from #391"
+      ],
+      "fixture_ids": [
+        "editorial",
+        "trail-visitor",
+        "study-area",
+        "multiscale",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "docs/qa/terrain-qualification.md",
+          "docs/m5-status.md"
+        ],
+        "outstanding": "Real customer/print reviews, target Macs, actual local model, independent GIS and mobile readers."
+      }
+    },
+    {
+      "id": "m55-458",
+      "owner": 458,
+      "requirement": "Pre-beta acceptance",
+      "depends_on": [
+        457
+      ],
+      "parameters": [
+        "Consume all mandatory rows and publish precise supported variants and residuals",
+        "Handoff to M6 dependency/offline/performance/model/packaging checks",
+        "Separate signed artifact and commercial release gates"
+      ],
+      "fixture_ids": [
+        "editorial",
+        "trail-visitor",
+        "study-area",
+        "multiscale",
+        "faults"
+      ],
+      "stage": "planned",
+      "qualification": "unqualified",
+      "evidence": {
+        "source_paths": [
+          "PLAN.md",
+          "docs/adr/0011-approved-release-baseline.md"
+        ],
+        "outstanding": "All required rows qualified and observed #457 outcomes delivered to M6."
+      }
+    }
+  ]
+}
