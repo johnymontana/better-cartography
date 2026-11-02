@@ -725,6 +725,8 @@ impl Converter<'_> {
             self.flag_stroke("stroke_dash_offset", "a dash offset is drawn as 0");
         }
         let kind = SlotKind::Stroke {
+            width_profile: Vec::new(),
+            markers: Default::default(),
             width_pt,
             cap,
             join,

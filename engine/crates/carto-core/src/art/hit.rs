@@ -160,7 +160,7 @@ fn hit_through(
         .iter()
         .any(|s| s.enabled && s.kind.is_fill());
     // Nothing hit lies further than the bounds plus the widest reach.
-    let reach = band.as_ref().map_or(0.0, |b| b.reach);
+    let reach = band.as_ref().map_or(tolerance_pt, |b| b.reach);
     let [x0, y0, x1, y1] = match &node.kind {
         // A text's model bounds are only its anchor; its glyphs take the box.
         ArtKind::Text { .. } | ArtKind::Attribution { .. } | ArtKind::Legend { .. } => {
@@ -170,6 +170,24 @@ fn hit_through(
     };
     if p[0] < x0 - reach || p[0] > x1 + reach || p[1] < y0 - reach || p[1] > y1 + reach {
         return None;
+    }
+    for slot in node
+        .appearance
+        .slots()
+        .iter()
+        .filter(|s| s.enabled && s.kind.uses_stroke_detail())
+    {
+        let (paths, rule) = super::stroke_detail::shape_paths(&node.kind)?;
+        let ink = super::stroke_detail::outline(&paths, rule, slot).ok()?;
+        if path_contains(&ink, FillRule::Evenodd, t, p)
+            || StrokeBand::new(t, 0., tolerance_pt).hits(
+                t,
+                p,
+                ink.iter().flat_map(Subpath::segments),
+            )
+        {
+            return Some(HitPart::Stroke);
+        }
     }
     match &node.kind {
         ArtKind::Rect { w, h, corner } => {

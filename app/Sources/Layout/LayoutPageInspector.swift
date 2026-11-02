@@ -39,6 +39,10 @@ struct LayoutPageInspector: View {
                     LayoutImageInspector(model: model, image: image)
                 }
                 if let item = model.selectedShape { LayoutShapeInspector(model: model, item: item).id(item.id) }
+                if model.selection.items.count == 1, let item = model.selection.items.first,
+                   item.kind == .path || item.kind == .rect {
+                    LayoutStrokeInspector(model: model, item: item).id(item.id)
+                }
                 if let item = model.selectedLegend { LayoutLegendInspector(model: model, legend: item).id(item.id) }
                 if let message = model.errorMessage {
                     Section {

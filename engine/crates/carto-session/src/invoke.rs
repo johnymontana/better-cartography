@@ -133,9 +133,7 @@ pub struct ValidationProblem {
     /// `unknown_field`, `missing_required`, `type`, `range`, `enum`,
     /// `format`, `nonfinite`, `invalid_json`, `unknown_operation`,
     /// `missing_target`, `not_dispatchable`, `engine`, or `unavailable` for
-    /// a well-formed value that asks for what is not implemented yet (a
-    /// stroke aligned inside or outside, #894), its message naming the
-    /// owning issue.
+    /// a recognized operation awaiting implementation. Its message names the owning issue.
     pub code: String,
     pub message: String,
 }
