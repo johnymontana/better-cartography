@@ -307,6 +307,11 @@ pub(crate) fn drawn(node: &ArtNode, color: Color) -> Option<Drawn> {
         },
         line_count: lines.len(),
         visible_line_count: visible,
+        required_box_height_pt: area.and_then(|(_, _, inset, _)| {
+            lines
+                .last()
+                .map(|l| ascent + l.baseline + l.descent + 2.0 * inset)
+        }),
         glyph_count,
         visible_glyph_count,
         area: area_box,

@@ -11885,6 +11885,7 @@ pub use tile_table::{
 
 // Pages and their artwork (#837).
 mod art;
+mod preflight;
 pub use art::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
 pub use art::{
     ArtRecord, AttributionCode, AttributionDiagnostic, AttributionPatch, AttributionRecord,
@@ -11900,6 +11901,10 @@ pub use art::{EffectKindName, EffectPatch, EffectRecord, EffectSpec};
 pub use art::{LayoutFrame, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 pub use art::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
+pub use preflight::{
+    FindingCode, FindingSeverity, FindingTarget, PreflightFinding, PreflightProfile,
+    PreflightReport, PreflightRequest, PreflightScope, PreflightSnapshot, WarningAcceptance,
+};
 // Paragraph and character styles (#867).
 pub use art::{
     ResolvedStyle, TextRunRecord, TextStyleLink, TextStyleProps, TextStyleRecord, TextStyleSpec,

@@ -228,10 +228,10 @@ pub struct AttributionRegeneration {
 
 /// The credits a scope gives, with their sources and diagnostics.
 #[derive(Debug, Default)]
-struct Collected {
-    credits: Vec<String>,
+pub(crate) struct Collected {
+    pub(crate) credits: Vec<String>,
     sources: Vec<AttributionSource>,
-    diagnostics: Vec<AttributionDiagnostic>,
+    pub(crate) diagnostics: Vec<AttributionDiagnostic>,
 }
 
 impl Collected {
@@ -400,7 +400,7 @@ impl Session {
     /// The credits `scope` gives on `page`: every frame's drawn layers'
     /// credits, deduplicated in drawing order, with their sources and
     /// diagnostics.
-    fn collect_credits(&self, page: &Page, scope: AttributionScope) -> Collected {
+    pub(crate) fn collect_credits(&self, page: &Page, scope: AttributionScope) -> Collected {
         let mut out = Collected::default();
         let (frames, gap) = framed_projects(&self.project, page, scope);
         if let (Some(gap), AttributionScope::Frame { id }) = (gap, scope) {

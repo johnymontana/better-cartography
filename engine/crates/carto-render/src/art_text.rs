@@ -128,6 +128,9 @@ pub struct TextLayout {
     /// How many of them are drawn: all for point text, those in the box for
     /// area text, those with a glyph on the path for path text.
     pub visible_line_count: usize,
+    /// Height that fits all wrapped lines with the current width, style and insets.
+    #[serde(skip)]
+    pub required_box_height_pt: Option<f64>,
     /// How many glyphs the content is shaped into, and how many are drawn.
     pub glyph_count: usize,
     pub visible_glyph_count: usize,
@@ -161,6 +164,7 @@ pub(crate) struct Drawn {
     pub(crate) frame: LayoutFrame,
     pub(crate) line_count: usize,
     pub(crate) visible_line_count: usize,
+    pub(crate) required_box_height_pt: Option<f64>,
     pub(crate) glyph_count: usize,
     pub(crate) visible_glyph_count: usize,
     /// The box of area text.
@@ -254,6 +258,7 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
                 frame: LayoutFrame::Point,
                 line_count: lines,
                 visible_line_count: lines,
+                required_box_height_pt: None,
                 glyph_count: count,
                 visible_glyph_count: count,
                 area: None,
@@ -315,6 +320,7 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
                 frame: LayoutFrame::Area,
                 line_count: wrapped.len(),
                 visible_line_count: visible,
+                required_box_height_pt: wrapped.last().map(|l| bottom(l) + 2.0 * inset),
                 glyph_count: glyphs(&full),
                 visible_glyph_count: visible_glyphs,
                 item: drawn,
@@ -342,6 +348,7 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
                     frame: LayoutFrame::OnPath,
                     line_count: text::lines(&straight).len(),
                     visible_line_count: 0,
+                    required_box_height_pt: None,
                     glyph_count: glyphs(&straight),
                     visible_glyph_count: 0,
                     item: None,
@@ -362,6 +369,7 @@ fn drawn_item(node: &ArtNode, items: &[ArtNode], color: Color) -> Option<Drawn> 
                 frame: LayoutFrame::OnPath,
                 line_count: text::lines(&on_path).len(),
                 visible_line_count: fit.lines_drawn,
+                required_box_height_pt: None,
                 glyph_count: fit.glyphs,
                 visible_glyph_count: fit.placed,
                 item: (fit.placed > 0).then_some(on_path),
@@ -510,6 +518,7 @@ pub fn layout(node: &ArtNode, items: &[ArtNode]) -> Option<TextLayout> {
         lines,
         line_count: drawn.line_count,
         visible_line_count: drawn.visible_line_count,
+        required_box_height_pt: drawn.required_box_height_pt,
         glyph_count: drawn.glyph_count,
         visible_glyph_count: drawn.visible_glyph_count,
         glyph_runs,

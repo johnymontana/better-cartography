@@ -1,0 +1,19 @@
+use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
+use crate::{PreflightRequest, Session, SessionError};
+
+fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let report = s.preflight_run(&PreflightRequest {
+        profile: a.get("profile")?,
+        scope: a.opt("scope")?.unwrap_or_default(),
+        output_intent: a.opt_str("output_intent")?,
+    })?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!(
+            "{} preflight finding(s) at revision {}",
+            report.findings.len(),
+            report.revision
+        ),
+    ))
+}
+pub(super) const HANDLERS: &[(&str, Handler)] = &[("page.preflight.run", run)];

@@ -113,6 +113,7 @@ mod pdfx;
 mod shading;
 mod text;
 
+pub(crate) use color::drawn_spot_inks;
 pub use color::{
     IccProfiles, SpotReason, SpotRefusal, has_tagged, overprint_warnings, spot_alternate_warnings,
     spot_refusal,

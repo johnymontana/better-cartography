@@ -355,6 +355,8 @@ impl schemars::JsonSchema for DashOrNone {
 #[derive(schemars::JsonSchema)]
 #[allow(dead_code)]
 struct ArtSchemas {
+    preflight_request: crate::PreflightRequest,
+    preflight_report: crate::PreflightReport,
     page_spec: PageSpec,
     page_summary: PageSummary,
     page_patch: PagePatch,
