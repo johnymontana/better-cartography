@@ -172,6 +172,9 @@ impl PointRaster {
         let (x, y) = (x as usize, y as usize);
         let (bx, by) = (x / TILE * TILE, y / TILE * TILE);
         if self.window.as_ref().is_none_or(|b| b.x != bx || b.y != by) {
+            // The working reservation covers one tile of samples, dataset mask
+            // and optional alpha. Release the previous tile before reading.
+            self.window = None;
             let band = self.ds.rasterband(self.evidence.sampling.band as usize)?;
             let size = (TILE.min(w - bx), TILE.min(h - by));
             let origin = (bx as isize, by as isize);
@@ -489,6 +492,70 @@ mod tests {
                 raster.sample(Some([x, 0.5])).unwrap(),
                 SampleMissing::Nodata.into()
             );
+        }
+    }
+    #[test]
+    fn point_sampling_replaces_masked_alpha_windows_across_block_edges() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mask-and-alpha.tif");
+        let size = (2 * TILE, TILE);
+        let mut ds = DriverManager::get_driver_by_name("GTiff")
+            .unwrap()
+            .create_with_band_type::<u8, _>(&path, size.0, size.1, 2)
+            .unwrap();
+        ds.set_spatial_ref(&SpatialRef::from_epsg(3857).unwrap())
+            .unwrap();
+        ds.set_geo_transform(&[0., 1., 0., TILE as f64, 0., -1.])
+            .unwrap();
+        let mut height = ds.rasterband(1).unwrap();
+        height.fill(42., None).unwrap();
+        height.create_mask_band(true).unwrap();
+        let mut mask = height.open_mask_band().unwrap();
+        mask.fill(255., None).unwrap();
+        mask.write(
+            (TILE as isize - 1, 0),
+            (1, 1),
+            &mut Buffer::new((1, 1), vec![0u8]),
+        )
+        .unwrap();
+        let mut alpha = ds.rasterband(2).unwrap();
+        alpha
+            .set_color_interpretation(ColorInterpretation::AlphaBand)
+            .unwrap();
+        alpha.fill(255., None).unwrap();
+        alpha
+            .write(
+                (TILE as isize, 0),
+                (1, 1),
+                &mut Buffer::new((1, 1), vec![0u8]),
+            )
+            .unwrap();
+        ds.close().unwrap();
+        let mut r = sampler(
+            &path,
+            &Crs::WEB_MERCATOR,
+            RasterInterpolation::Nearest,
+            false,
+            true,
+        );
+        for (column, expected) in [
+            (TILE - 2, Some(42.)),
+            (TILE, None),
+            (TILE - 1, None),
+            (TILE + 1, Some(42.)),
+        ] {
+            let v = r
+                .sample(Some([column as f64 + 0.5, TILE as f64 - 0.5]))
+                .unwrap();
+            assert_eq!(
+                v,
+                expected.map_or(SampleMissing::Nodata.into(), |value| PointValue::Valid {
+                    value
+                })
+            );
+            let block = r.window.as_ref().unwrap();
+            assert!(block.valid.is_some() && block.alpha.is_some());
+            assert_eq!(block.x, column / TILE * TILE);
         }
     }
     #[test]

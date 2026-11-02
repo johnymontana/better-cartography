@@ -268,6 +268,47 @@ mod tests {
         }
     }
     #[test]
+    fn point_sampling_agent_stages_off_lock_and_discards_stale_selection() {
+        use crate::{InvokeRequest, Outcome, PreparedInvocation};
+        let (_dir, mut s, request) = fixture();
+        let preview = controlled(&mut s, "data.samples.preview", json!({"request":request}));
+        let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+        let apply = InvokeRequest::new(
+            "data.samples.apply",
+            json!({"request":request,"preview_digest":preview["preview"]["preview_digest"]}),
+        );
+        let first = s.prepare_agent_invocation(&run, apply.clone());
+        let call = match first {
+            PreparedInvocation::Complete(report) => {
+                let outcome = report.into_outcome();
+                let Outcome::NeedsApproval { approval_id, .. } = outcome else {
+                    panic!("{outcome:?}")
+                };
+                s.grant_agent_approval(&run, &approval_id).unwrap();
+                s.prepare_agent_invocation(
+                    &run,
+                    InvokeRequest {
+                        approval_id: Some(approval_id),
+                        ..apply
+                    },
+                )
+            }
+            candidate => candidate,
+        };
+        let PreparedInvocation::Analysis(work) = call else {
+            panic!("Expected detached point sampler");
+        };
+        let prepared = work.run().unwrap_or_else(|e| panic!("{}", e.to_json()));
+        s.rename_layer(&request.source.to_string(), "Reviewed trail")
+            .unwrap();
+        assert!(matches!(
+            prepared.finish(&mut s).outcome(),
+            Outcome::StaleRevision { .. }
+        ));
+        assert!(s.project.derived_results.is_empty());
+    }
+
+    #[test]
     fn point_sampling_stop_discard_revocation_and_external_replacement_preserve_inputs() {
         for refusal in ["Stop", "Discard", "read only", "replaced"] {
             let (dir, mut session, request) = fixture();

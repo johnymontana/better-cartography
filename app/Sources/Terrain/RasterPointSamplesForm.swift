@@ -115,7 +115,10 @@ struct PointSamplesReview: View {
         Text("Scale \(e.band.scale.formatted()) · offset \(e.band.offset.formatted())")
         Text("Vertical reference · " + (e.vertical_reference.name ?? "Unknown"))
         Text("Point CRS \(e.points_crs.text) · raster CRS \(e.raster_crs.text)")
+            .lineLimit(2)
         DisclosureGroup("Coordinate operation and source") {
+            Text(e.points_crs.text).textSelection(.enabled)
+            Text(e.raster_crs.text).textSelection(.enabled)
             Text(e.operation.pipeline).textSelection(.enabled)
             Text(e.source_sha256).font(.caption.monospaced()).textSelection(.enabled)
         }
