@@ -337,6 +337,12 @@ fn snap_and_guide_adapters_share_the_page_and_one_undo() {
         )),
         json!(true)
     );
+    let pages = successful(invoke_approved(
+        &mut s,
+        InvokeRequest::new("page.tree.list", json!({})),
+    ));
+    assert_eq!(pages[0]["id"], page);
+    assert_eq!(pages[0]["guides"], json!([guide["guide"]]));
     let with_guide = state(&s);
     for zoom in [0.25, 1., 4.] {
         let query = json!({"point_pt":[100.,85.03937+5./zoom],
