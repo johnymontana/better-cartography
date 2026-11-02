@@ -1032,6 +1032,7 @@ const SAFE_JOBS: &[&str] = &[
     "terrain.layer.import",
     "terrain.layer_url.import",
     "terrain.contours.run",
+    "terrain.surface.run",
     "terrain.classes.run",
     // #336 registers through read cancellation, checks Stop at every stage and
     // byte report, stages off-document and publishes through History's commit

@@ -366,6 +366,7 @@ fn schema_file(file: &str) -> Option<Value> {
     use carto_core::schema;
     let generated = match file {
         "project.schema.json" => schema::project(),
+        "measurement.schema.json" => schema::measurement(),
         "style.schema.json" => schema::style(),
         "preset.schema.json" => schema::preset(),
         "terrain.schema.json" => schema::terrain(),

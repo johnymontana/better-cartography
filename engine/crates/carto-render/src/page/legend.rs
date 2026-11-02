@@ -402,27 +402,18 @@ fn heading_font(font: &FontSpec, g: &LegendGeometry) -> FontSpec {
 
 /// Lay a legend out (see the module documentation): `None` for another
 /// kind, an error when its frame is not a map frame on its page.
-fn plan<'a>(
+fn source_candidates(
     project: &Project,
-    node: &'a ArtNode,
+    node: &ArtNode,
     items: &[ArtNode],
-) -> Option<Result<Plan<'a>, LegendError>> {
-    let ArtKind::Legend {
-        frame: frame_id,
-        entries_policy,
-        columns,
-        max_height_pt,
-        heading,
-        text_style,
-    } = &node.kind
-    else {
-        return None;
-    };
+    frame_id: &carto_core::ArtId,
+    policy: LegendPolicy,
+) -> Result<(Vec<Candidate>, Vec<String>), LegendError> {
     let refuse = |why: String| {
-        Some(Err(LegendError(format!(
+        Err(LegendError(format!(
             "legend “{}” ({}) {why}; nothing is drawn",
             node.name, node.id
-        ))))
+        )))
     };
     let Some((linked, _)) = carto_core::art::group::find_placed(items, *frame_id) else {
         return refuse(format!(
@@ -453,12 +444,144 @@ fn plan<'a>(
     candidates(
         &node.name,
         &framed.layers,
-        *entries_policy,
+        policy,
         scale,
         &drawn,
         &mut all,
         &mut diagnostics,
     );
+    Ok((all, diagnostics))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+pub struct LegendSourceRow {
+    pub entry_id: LegendEntryId,
+    pub source_label: String,
+    pub label: String,
+    pub layer_name: String,
+    pub sample_kind: SampleKind,
+    pub hidden: bool,
+    pub override_id: Option<model::LegendOverrideId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+pub struct LegendOverrideList {
+    pub entries: Vec<LegendSourceRow>,
+    pub orphans: model::LegendOverrides,
+}
+
+fn apply_overrides(
+    all: Vec<Candidate>,
+    overrides: &model::LegendOverrides,
+    include_hidden: bool,
+) -> Vec<(Candidate, Option<model::LegendOverrideId>, bool)> {
+    let active: std::collections::BTreeMap<_, _> = overrides
+        .iter()
+        .filter(|(_, edit)| !edit.detached)
+        .map(|(id, edit)| (&edit.entry, (id, edit)))
+        .collect();
+    let mut sorted: Vec<_> = all
+        .into_iter()
+        .filter_map(|mut candidate| {
+            let linked = active.get(&candidate.id).copied().or_else(|| {
+                // A single-band raster has exactly one entry regardless of its display name.
+                if matches!(candidate.sample, Sample::Bar(_)) {
+                    active
+                        .values()
+                        .find(|(_, e)| e.entry.layer_id == candidate.id.layer_id)
+                        .copied()
+                } else {
+                    None
+                }
+            });
+            let edit = linked.map(|(_, edit)| edit);
+            let hidden = edit.is_some_and(|e| e.hidden);
+            if hidden && !include_hidden {
+                return None;
+            }
+            if let Some(label) = edit.and_then(|e| e.label.as_ref()) {
+                candidate.label.clone_from(label);
+            }
+            Some((
+                edit.and_then(|e| e.order).unwrap_or(u32::MAX),
+                candidate,
+                linked.map(|(id, _)| *id),
+                hidden,
+            ))
+        })
+        .collect();
+    sorted.sort_by_key(|(order, ..)| *order);
+    sorted.into_iter().map(|(_, c, id, h)| (c, id, h)).collect()
+}
+
+/// All configured samples, including hidden, scale-filtered and overflow rows.
+/// A visibility policy must not turn a temporarily filtered rule into an orphan.
+pub fn override_list(
+    project: &Project,
+    node: &ArtNode,
+    items: &[ArtNode],
+) -> Result<LegendOverrideList, LegendError> {
+    let ArtKind::Legend {
+        frame, overrides, ..
+    } = &node.kind
+    else {
+        return Err(LegendError("expected a legend".into()));
+    };
+    let (candidates, _) = source_candidates(project, node, items, frame, LegendPolicy::AllRules)?;
+    let mut orphans = overrides.clone();
+    let entries = apply_overrides(candidates, overrides, true)
+        .into_iter()
+        .map(|(c, id, hidden)| {
+            if let Some(key) = id {
+                orphans.remove(&key);
+            }
+            let source_label = if c.id.rule_name.trim().is_empty() {
+                c.layer_name.clone()
+            } else {
+                c.id.rule_name.clone()
+            };
+            LegendSourceRow {
+                entry_id: c.id,
+                source_label,
+                label: c.label,
+                layer_name: c.layer_name,
+                sample_kind: c.kind,
+                hidden,
+                override_id: id,
+            }
+        })
+        .collect();
+    Ok(LegendOverrideList { entries, orphans })
+}
+
+fn plan<'a>(
+    project: &Project,
+    node: &'a ArtNode,
+    items: &[ArtNode],
+) -> Option<Result<Plan<'a>, LegendError>> {
+    let ArtKind::Legend {
+        frame,
+        entries_policy,
+        overrides,
+        columns,
+        max_height_pt,
+        heading,
+        text_style,
+    } = &node.kind
+    else {
+        return None;
+    };
+    let (mut all, diagnostics) =
+        match source_candidates(project, node, items, frame, *entries_policy) {
+            Ok(result) => result,
+            Err(error) => return Some(Err(error)),
+        };
+    if !overrides.is_empty() {
+        all = apply_overrides(all, overrides, false)
+            .into_iter()
+            .map(|(c, _, _)| c)
+            .collect();
+    }
     Some(Ok(lay_out(
         node,
         all,

@@ -25,6 +25,9 @@
     "snapshot": {
       "$ref": "#/$defs/SourceSnapshot"
     },
+    "lookout_inventory": {
+      "$ref": "#/$defs/LookoutInventory"
+    },
     "search_request": {
       "$ref": "#/$defs/SearchRequest"
     },
@@ -121,6 +124,7 @@
     "plan_request",
     "plan",
     "snapshot",
+    "lookout_inventory",
     "search_request",
     "search_page",
     "estimates",
@@ -3267,6 +3271,17 @@
               "type": "null"
             }
           ]
+        },
+        "lookout": {
+          "description": "Source-exact selected GNIS lines, their archive positions, release hashes and acquisition time.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LookoutDelivery"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -3512,6 +3527,303 @@
         "width",
         "height",
         "missing_tiles"
+      ]
+    },
+    "LookoutDelivery": {
+      "description": "Persisted with the vector layer in its ordinary immutable catalog source snapshot.",
+      "type": "object",
+      "properties": {
+        "parser_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "source_sha256": {
+          "type": "string"
+        },
+        "extract_sha256": {
+          "type": "string"
+        },
+        "retrieved_at_unix_s": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "extract": {
+          "$ref": "#/$defs/LookoutExtract"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "parser_version",
+        "source_sha256",
+        "extract_sha256",
+        "retrieved_at_unix_s",
+        "extract"
+      ]
+    },
+    "LookoutExtract": {
+      "description": "Original complete lines, including their line endings, and their physical\nline numbers in the pinned full archive. The first data line is number 2.",
+      "type": "object",
+      "properties": {
+        "source_rows": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "header": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LookoutLine"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_rows",
+        "header",
+        "rows"
+      ]
+    },
+    "LookoutLine": {
+      "type": "object",
+      "properties": {
+        "source_row": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_row",
+        "text"
+      ]
+    },
+    "LookoutInventory": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "release": {
+          "type": "string"
+        },
+        "source_url": {
+          "type": "string"
+        },
+        "retrieved_on": {
+          "type": "string"
+        },
+        "retrieved_at_utc": {
+          "description": "UTC receipt time of the archived upstream file used to freeze this catalog extract.",
+          "type": "string"
+        },
+        "acquired_at_unix_s": {
+          "description": "Verification time of this acquired layer's source. Absent for the catalog preview.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "parser_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "source_sha256": {
+          "type": "string"
+        },
+        "extract_sha256": {
+          "type": "string"
+        },
+        "source_rows": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "selected_rows": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "accepted_rows": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "rejected_rows": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "selection": {
+          "type": "string"
+        },
+        "attribution": {
+          "type": "string"
+        },
+        "rights_url": {
+          "type": "string"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LookoutRecord"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LookoutDiagnostic"
+          }
+        }
+      },
+      "required": [
+        "dataset_id",
+        "release",
+        "source_url",
+        "retrieved_on",
+        "retrieved_at_utc",
+        "parser_version",
+        "source_sha256",
+        "extract_sha256",
+        "source_rows",
+        "selected_rows",
+        "accepted_rows",
+        "rejected_rows",
+        "selection",
+        "attribution",
+        "rights_url",
+        "crs",
+        "limitations",
+        "records",
+        "diagnostics"
+      ]
+    },
+    "LookoutRecord": {
+      "type": "object",
+      "properties": {
+        "site_id": {
+          "type": "string"
+        },
+        "source_key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "county": {
+          "type": "string"
+        },
+        "feature_class": {
+          "type": "string"
+        },
+        "latitude": {
+          "type": "number",
+          "format": "double"
+        },
+        "longitude": {
+          "type": "number",
+          "format": "double"
+        },
+        "source_row": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "record_url": {
+          "type": "string"
+        },
+        "historical_name": {
+          "type": "boolean"
+        },
+        "structure_status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operational_status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "observer_height_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "raw": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "site_id",
+        "source_key",
+        "name",
+        "county",
+        "feature_class",
+        "latitude",
+        "longitude",
+        "source_row",
+        "record_url",
+        "historical_name",
+        "raw"
+      ]
+    },
+    "LookoutDiagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "source_rows": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "source_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "source_rows",
+        "source_keys"
       ]
     },
     "SearchRequest": {

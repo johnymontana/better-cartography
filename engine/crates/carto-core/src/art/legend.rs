@@ -8,15 +8,16 @@
 //! (`frame`, an [`ArtId`] on the same page), which entries it lists
 //! (`entries_policy`), how many columns it flows into (`columns`), the
 //! tallest a column may be (`max_height_pt`), an optional `heading` (lines
-//! separated by `\n`) and its typography (`text_style`). Its entries are
+//! separated by `\n`), typography (`text_style`) and manual entry edits
+//! (`overrides`, keyed by the immutable ID of each edit). Its source entries are
 //! never stored: they are derived from the linked frame's layers and their
 //! styles each time the legend is drawn or read
 //! (`carto_render::page::legend`), so a rule added with `carto style set`
 //! is listed by the next export and a rule removed is gone.
 //!
 //! Each entry is identified by [`LegendEntryId`]: the layer's id, the rule's
-//! index in its style and the rule's name. Manual overrides (#886) key on
-//! it, so it is part of what `page.legend.get` reports.
+//! index in its style and the rule's name. An override retains this source
+//! locator as it follows a rule, or detaches for explicit reconciliation.
 //!
 //! [`LegendPolicy::AllRules`] lists every rule of every vector layer the
 //! frame shows (groups flattened, in drawing order) whatever its visibility
@@ -144,6 +145,105 @@ pub struct LegendEntryId {
     pub layer_id: LayerId,
     pub rule_index: usize,
     pub rule_name: String,
+}
+
+/// Stable identities of manual edits, including retained edits whose rule was removed.
+/// The source locator follows a provable style rename or move independently of this key.
+pub type LegendOverrideId = uuid::Uuid;
+pub type LegendOverrides = std::collections::BTreeMap<LegendOverrideId, LegendEntryOverride>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LegendEntryOverride {
+    pub entry: LegendEntryId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detached: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+}
+
+pub(super) fn validate_overrides(overrides: &LegendOverrides) -> Result<(), ArtError> {
+    let fail = |reason| ArtError::new(ArtField::LegendOverrides, reason);
+    let mut active = std::collections::BTreeSet::new();
+    for edit in overrides.values() {
+        if !edit.detached && !active.insert(&edit.entry) {
+            return Err(fail("two edits target the same legend entry"));
+        }
+        if let Some(label) = &edit.label
+            && (label.trim().is_empty()
+                || label.len() > MAX_HEADING_BYTES
+                || label.chars().any(char::is_control))
+        {
+            return Err(fail(
+                "a legend label must be one nonblank line of at most 1024 bytes",
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl LegendEntryOverride {
+    /// Preserve a same-name rule across moves, or a rename in place when
+    /// both complete lists establish that no rule shifted into its slot.
+    /// Ambiguous replacements require an explicit reconciliation.
+    pub(crate) fn follow_style(
+        &mut self,
+        before: &[crate::style::Rule],
+        after: &[crate::style::Rule],
+    ) {
+        if self.detached {
+            return;
+        }
+        let index = self.entry.rule_index;
+        let name = self.entry.rule_name.as_str();
+        let Some(old) = before.get(index).filter(|r| r.name == name) else {
+            self.detached = true;
+            return;
+        };
+        let mut same = after.iter().enumerate().filter(|(_, r)| r.name == name);
+        let first = same.next();
+        let next = if let Some((position, _)) = first {
+            if same.next().is_none() && before.iter().filter(|r| r.name == name).count() == 1 {
+                Some(position)
+            } else {
+                // Duplicate names have no identity of their own. An unchanged
+                // unique rule still identifies its row when another duplicate
+                // is removed or the rules move.
+                let mut exact = after.iter().enumerate().filter(|(_, rule)| *rule == old);
+                let position = exact.next().map(|(i, _)| i);
+                if before.iter().filter(|rule| *rule == old).count() == 1 && exact.next().is_none()
+                {
+                    position
+                } else if before == after {
+                    Some(index)
+                } else {
+                    None
+                }
+            }
+        } else if before.len() == after.len() {
+            let candidate = &after[index];
+            (candidate.filter == old.filter
+                && candidate.symbol == old.symbol
+                && candidate.min_scale == old.min_scale
+                && candidate.max_scale == old.max_scale
+                && !before.iter().any(|r| r.name == candidate.name)
+                && after.iter().filter(|r| r.name == candidate.name).count() == 1)
+                .then_some(index)
+        } else {
+            None
+        };
+        match next {
+            Some(position) => {
+                self.entry.rule_index = position;
+                self.entry.rule_name.clone_from(&after[position].name);
+            }
+            None => self.detached = true,
+        }
+    }
 }
 
 /// Where a legend's parts are in its own space, from its font size `f`
@@ -316,6 +416,8 @@ where
 #[serde(default, deny_unknown_fields)]
 pub struct LegendChange {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub overrides: Option<LegendOverrides>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub entries_policy: Option<LegendPolicy>,
     /// 1 to 6.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -351,6 +453,7 @@ impl LegendChange {
     /// Apply the change to legend `kind`; nothing for another kind.
     pub(crate) fn apply(&self, kind: &mut ArtKind) {
         let ArtKind::Legend {
+            overrides,
             entries_policy,
             columns,
             max_height_pt,
@@ -361,6 +464,9 @@ impl LegendChange {
         else {
             return;
         };
+        if let Some(new) = &self.overrides {
+            overrides.clone_from(new);
+        }
         if let Some(new) = self.entries_policy {
             *entries_policy = new;
         }
@@ -401,6 +507,7 @@ mod tests {
 
     fn legend(frame: ArtId) -> ArtKind {
         ArtKind::Legend {
+            overrides: Default::default(),
             frame,
             entries_policy: LegendPolicy::AllRules,
             columns: 1,

@@ -28,11 +28,15 @@ struct TerrainImportSheet: View {
     @State private var managed = true
     @State private var request = MetadataRequest()
     @State private var control: TerrainOperationControl?
+    @State private var importJobID: String?
     @State private var info: TerrainSourceInfoSpec?
     @State private var prepared: PreparedTerrainImport?
     @State private var preparedConfiguration: [String]?
     @State private var error: String?
     @State private var operationName = ""
+    @State private var documentLocked = false
+    @State private var preparedRevision: UInt64?
+    @State private var preparedIncarnation: String?
 
     private var address: String { source.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var sourceSpec: TerrainSourceSpec? {
@@ -156,7 +160,7 @@ struct TerrainImportSheet: View {
                 TextField("Processing CRS", text: configured($processingCRS), prompt: Text("Projected metric CRS, e.g. EPSG:2056"))
                 TextField("Cell size (metres)", text: configured($resolution))
                 TextField("Map scale 1 :", text: configured($mapScale))
-            }.disabled(request.isLoading)
+            }.disabled(request.isLoading || documentLocked)
             Text("The processing grid covers the source extent. Choose a projected CRS appropriate to this area. Unknown height units need an explicit choice.")
                 .font(.caption).foregroundStyle(.secondary)
             if let info {
@@ -177,15 +181,33 @@ struct TerrainImportSheet: View {
             HStack {
                 if request.isLoading { ProgressView().controlSize(.small); Text(operationName) }
                 Spacer()
-                Button("Cancel") { invalidate(); close() }.keyboardShortcut(.cancelAction)
+                if request.isLoading {
+                    Button("Stop") { invalidate(); error = "Import stopped." }
+                } else if prepared != nil {
+                    Button("Discard", action: invalidate)
+                }
                 Button("Inspect", action: inspect).disabled(sourceSpec == nil || request.isLoading)
-                Button("Prepare", action: prepare).disabled(!canPrepare || request.isLoading)
-                Button("Add", action: add).keyboardShortcut(.defaultAction)
-                    .disabled(prepared == nil || request.isLoading || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Run", action: prepare).disabled(documentLocked || !canPrepare || request.isLoading || prepared != nil)
+                Button("Add to Map", action: add).keyboardShortcut(.defaultAction)
+                    .disabled(documentLocked || prepared == nil || request.isLoading || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(24).frame(width: 590)
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: document.state.refreshGeneration) { invalidateChangedMap() }
+        .onReceive(document.publisher(for: \.isLocked, options: [.initial, .new])) { locked in
+            documentLocked = locked
+            invalidateChangedMap()
+        }
         .onDisappear { invalidate() }
+    }
+
+    private func invalidateChangedMap() {
+        guard let preparedRevision else { return }
+        if preparedRevision != document.engine.revision() || document.isLocked ||
+            preparedIncarnation != document.engine.documentLifecycleControl().incarnationId() {
+            invalidate()
+            error = "The map changed. Run again to review the current result."
+        }
     }
 
     private func configured<T: Equatable>(_ binding: Binding<T>) -> Binding<T> {
@@ -223,9 +245,12 @@ struct TerrainImportSheet: View {
         if replacing != nil { checkConflicts() }
     }
     private func invalidate() {
+        if let importJobID { _ = try? document.engine.cancelJob(jobId: importJobID) }
+        importJobID = nil
         control?.cancel(); control = nil
         request.cancel(); prepared = nil; preparedConfiguration = nil; info = nil; error = nil
         preparedSource = nil
+        preparedRevision = nil; preparedIncarnation = nil
     }
     private func checkConflicts() {
         guard let replacing, let sourceSpec else { return }
@@ -319,22 +344,32 @@ struct TerrainImportSheet: View {
             guard document.terrainRequests.register(request) else { return }
             let admission = try document.beginNativeEngineEdit()
             try document.engine.setTerrainWritable(writable: !document.isLocked)
+            preparedRevision = document.engine.revision()
+            preparedIncarnation = document.engine.documentLifecycleControl().incarnationId()
             let operation = try document.engine.beginTerrainImport(options: TerrainImportOptions(
                 sources: [sourceSpec], copyIntoMap: !remote && managed,
                 processingCrs: processingCRS, resolutionM: resolution,
                 mapScaleDenominator: scale, parentId: nil), control: control)
             let capturedConfiguration = configuration
             operationName = "Preparing elevation…"
-            request.start(nativeAdmission: admission, cancelPreparation: { control.cancel() }, prepare: {
+            let jobID = operation.jobId()
+            importJobID = jobID
+            let engine = document.engine
+            request.start(nativeAdmission: admission, cancelPreparation: {
+                _ = try? engine.cancelJob(jobId: jobID)
+                control.cancel()
+            }, prepare: {
                 try operation.prepare()
             }, apply: { result in
-                guard configuration == capturedConfiguration else { return }
+                invalidateChangedMap()
+                guard preparedRevision != nil, configuration == capturedConfiguration else { return }
                 prepared = result
                 preparedConfiguration = capturedConfiguration
             }, failure: { error = $0.localizedDescription })
         } catch { self.error = error.localizedDescription }
     }
     private func add() {
+        invalidateChangedMap()
         guard let prepared, !document.terrainRequests.isClosed else { return }
         guard preparedConfiguration == configuration else {
             invalidate()
@@ -346,6 +381,7 @@ struct TerrainImportSheet: View {
             defer { admission.finish() }
             try document.engine.setTerrainWritable(writable: !document.isLocked)
             let layer = try document.engine.commitPreparedTerrain(prepared: prepared, name: name)
+            importJobID = nil
             document.registerEngineUndo(actionName: "Import “\(layer.name)”")
             document.changed()
             document.state.selectedLayerIDs = [layer.id]
@@ -364,11 +400,6 @@ struct TerrainImportSheet: View {
 
 extension MapDocument {
     @IBAction func importTerrain(_ sender: Any?) {
-        guard !isLocked, let presenter = windowForSheet?.contentViewController else { return }
-        weak var controller: NSViewController?
-        let sheet = NSHostingController(rootView: TerrainImportSheet(document: self) { controller?.dismiss(nil) })
-        controller = sheet
-        sheet.sizingOptions = .preferredContentSize
-        presenter.presentAsSheet(sheet)
+        (windowForSheet?.windowController as? MapWindowController)?.showProcessing(.importDEM)
     }
 }

@@ -17,6 +17,7 @@ pub mod feature_override;
 pub mod geo;
 pub mod layer_source;
 pub mod library;
+pub mod measurement;
 pub mod package;
 pub mod project;
 pub mod raster_source;
@@ -30,7 +31,7 @@ pub use art::{Appearance, ArtId, ArtKind, ArtNode, Guide, GuideAxis, Page, PageI
 pub use assets::{Asset, AssetError, Assets};
 pub use feature_override::{FeatureOverride, FeatureOverrides};
 pub use geo::{Bbox, Crs};
-pub use layer_source::LayerSource;
+pub use layer_source::{LayerSource, TerrainSurfaceRecipe};
 pub use project::{
     BASE_SCHEMA_VERSION, DocumentId, LabelOverride, Layer, LayerId, LayerKind, OgcServiceLink,
     Project, RasterSource, SCHEMA_VERSION, TileUrl, VectorSource, View,

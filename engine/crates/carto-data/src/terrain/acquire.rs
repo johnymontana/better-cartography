@@ -25,7 +25,7 @@ pub(crate) struct FileStamp {
     length: u64,
     modified: Option<SystemTime>,
     #[cfg(unix)]
-    inode: u64,
+    file_id: (u64, u64),
     #[cfg(unix)]
     ctime: (i64, i64),
 }
@@ -51,7 +51,7 @@ impl FileStamp {
             length: metadata.len(),
             modified: metadata.modified().ok(),
             #[cfg(unix)]
-            inode: metadata.ino(),
+            file_id: (metadata.dev(), metadata.ino()),
             #[cfg(unix)]
             ctime: (metadata.ctime(), metadata.ctime_nsec()),
         })
@@ -61,7 +61,7 @@ impl FileStamp {
         let now = Self::read(&self.path)?;
         let equal = now.length == self.length && now.modified == self.modified;
         #[cfg(unix)]
-        let equal = equal && now.inode == self.inode && now.ctime == self.ctime;
+        let equal = equal && now.file_id == self.file_id && now.ctime == self.ctime;
         if equal {
             Ok(())
         } else {
@@ -375,7 +375,19 @@ fn acquire_one(
                         "managed elevation hash/length mismatch".into(),
                     ));
                 }
-                Ok((path, revision, Vec::new(), vec![stamp]))
+                // GDAL reads the resolved path. A VRT can name its child via a
+                // symlink, which must still resolve to those same verified bytes
+                // when the prepared result is published.
+                let mut locals = vec![stamp];
+                if let TerrainLocation::LinkedFile { path: linked } = &request.location
+                    && Path::new(linked) != path
+                {
+                    let mut link = locals[0].clone();
+                    link.path = linked.into();
+                    link.check()?;
+                    locals.push(link);
+                }
+                Ok((path, revision, Vec::new(), locals))
             })()
             .map_err(|error| {
                 if matches!(

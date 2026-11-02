@@ -1,0 +1,334 @@
+{
+  "source_rows": 78144,
+  "header": "﻿FEATURE_ID|FEATURE_NAME|FEATURE_CLASS|STATE_ALPHA|STATE_NUMERIC|COUNTY_NAME|COUNTY_NUMERIC|PRIMARY_LAT_DMS|PRIM_LONG_DMS|PRIM_LAT_DEC|PRIM_LONG_DEC|SOURCE_LAT_DMS|SOURCE_LONG_DMS|SOURCE_LAT_DEC|SOURCE_LONG_DEC|ELEV_IN_M|ELEV_IN_FT|MAP_NAME|DATE_CREATED|DATE_EDITED\r\n",
+  "rows": [
+    {
+      "source_row": 1204,
+      "text": "768985|Black Spring Lookout|Locale|MT|30|Big Horn|003|453842N|1064724W|45.6449894|-106.7900373|||||1125|3691|Black Spring|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 1591,
+      "text": "769374|Bull Creek Lookout|Locale|MT|30|Big Horn|003|452450N|1065124W|45.4138714|-106.8567197|||||1420|4659|Bull Creek Lookout|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 5011,
+      "text": "772830|Jocko Lookout|Locale|MT|30|Lake|047|471223N|1135109W|47.20632|-113.8525976|||||1772|5814|Belmore Sloughs|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 6585,
+      "text": "774420|Mount Brown Lookout|Locale|MT|30|Flathead|029|483746N|1134957W|48.6294157|-113.8326173|||||2266|7434|Mount Cannon|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 7536,
+      "text": "775375|Porcupine Lookout|Locale|MT|30|Rosebud|087|462423N|1063838W|46.4063849|-106.6439248|||||859|2818|Black Coulee|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 7537,
+      "text": "775376|Porcupine Lookout|Locale|MT|30|Glacier|035|485458N|1135556W|48.9160887|-113.9323454|||||2149|7050|Porcupine Ridge|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 10723,
+      "text": "778591|Windy Point Lookout|Locale|MT|30|Big Horn|003|450108N|1075503W|45.0188489|-107.917605|||||2785|9137|Bear Hole|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 11219,
+      "text": "779091|Antrim Lookout|Locale|MT|30|Ravalli|081|463704N|1140149W|46.6177007|-114.0303834|||||1075|3527|Stevensville|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 11228,
+      "text": "779100|Apgar Lookout|Locale|MT|30|Flathead|029|483105N|1140114W|48.5180225|-114.0206754|||||1592|5223|McGee Meadow|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 11281,
+      "text": "779154|Arvilla Lookout Station|Locale|MT|30|Sanders|089|472631N|1150117W|47.4418797|-115.0215265|||||1564|5131|Sunset Peak|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 11457,
+      "text": "779337|Baptiste Lookout|Locale|MT|30|Flathead|029|480731N|1133932W|48.1252336|-113.6589869|||||2043|6703|Felix Peak|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 11693,
+      "text": "779576|Beartop Lookout|Locale|MT|30|Teton|099|474727N|1125124W|47.790779|-112.8567159|||||2462|8077|Our Lake|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 12925,
+      "text": "780819|Camels Hump Lookout Station|Locale|MT|30|Mineral|061|472201N|1150944W|47.3668761|-115.1620862|||||1792|5879|Boyd Mountain|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 13020,
+      "text": "780914|Canyon Lookout|Locale|MT|30|Flathead|029|481351N|1134429W|48.2307946|-113.7414939|||||1867|6125|Felix Peak|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 14596,
+      "text": "782497|Double Arrow Lookout|Locale|MT|30|Missoula|063|470953N|1133152W|47.1646568|-113.5311927|||||1508|4947|Seeley Lake West|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 15081,
+      "text": "782987|Edith Peak Lookout|Locale|MT|30|Missoula|063|470622N|1141500W|47.1060353|-114.2501168|||||2033|6670|Frenchtown|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 15293,
+      "text": "783202|End Lookout|Locale|MT|30|Park|067|451714N|1102830W|45.2871599|-110.4749235|||||2551|8369|The Pyramid|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 15594,
+      "text": "783505|Flat Rock Lookout Station|Locale|MT|30|Mineral|061|472427N|1151407W|47.4074325|-115.2351451|||||1558|5111|Penrose Peak|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 17203,
+      "text": "785128|Hubbard Lookout|Locale|MT|30|Flathead|029|475601N|1144218W|47.9335567|-114.7051297|||||1320|4331|Hubbart Reservoir|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 17687,
+      "text": "785618|Kah Lookout|Locale|MT|30|Flathead|029|475932N|1133938W|47.9921718|-113.6606474|||||1944|6378|Connor Creek|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 18376,
+      "text": "786314|Little Joe Lookout Station|Locale|MT|30|Mineral|061|471646N|1151026W|47.2793731|-115.1737521|||||1645|5397|Boyd Mountain|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 19554,
+      "text": "787500|Mission Lookout|Locale|MT|30|Lake|047|475339N|1135226W|47.8941133|-113.8739893|||||1150|3773|Swan Lake|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 19750,
+      "text": "787699|Morrell Lookout|Locale|MT|30|Powell|077|471124N|1132130W|47.1899375|-113.3584034|||||2363|7753|Morrell Mountain|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 23361,
+      "text": "791346|Spruce Lookout|Locale|MT|30|Flathead|029|480934N|1133336W|48.1594013|-113.5600975|||||1877|6158|Nimrod|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 24081,
+      "text": "792075|Thoma Lookout|Locale|MT|30|Flathead|029|485742N|1143255W|48.9616383|-114.5484842|||||2157|7077|Mount Hefty|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 25910,
+      "text": "793928|Pot Mountain Lookout|Tower|MT|30|Flathead|029|475552N|1131045W|47.9310578|-113.1792368|||||2343|7687|Trilobite Peak|11/01/1991|\r\n"
+    },
+    {
+      "source_row": 25912,
+      "text": "793930|Spotted Bear Mountain Lookout|Tower|MT|30|Flathead|029|475414N|1132626W|47.9038345|-113.4406393|||||2201|7221|Spotted Bear Mountain|11/01/1991|\r\n"
+    },
+    {
+      "source_row": 25913,
+      "text": "793931|Little Napa Lookout|Tower|MT|30|Lake|047|474611N|1134405W|47.7696645|-113.7348162|||||1211|3973|Thunderbolt Mountain|11/01/1991|\r\n"
+    },
+    {
+      "source_row": 25976,
+      "text": "793998|Porphyry Peak Lookout|Locale|MT|30|Cascade|013|465017N|1104305W|46.8380173|-110.7179903|||||2498|8195|Kings Hill|11/01/1991|\r\n"
+    },
+    {
+      "source_row": 26147,
+      "text": "794172|Highland Lookout|Locale|MT|30|Silver Bow|093|454608N|1122906W|45.7688153|-112.4850155|||||2945|9662|Pipestone Pass|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26206,
+      "text": "794231|Pagoda Mountain Lookout|Tower|MT|30|Flathead|029|474112N|1131530W|47.6866073|-113.2584003|||||2444|8018|Pagoda Mountain|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26218,
+      "text": "794243|Ashley Mountain Lookout Tower|Tower|MT|30|Flathead|029|481652N|1144243W|48.2810732|-114.7118079|||||1918|6293|Ashley Mountain|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26222,
+      "text": "794247|Blacktail Mountain Lookout Tower|Tower|MT|30|Flathead|029|480041N|1142151W|48.0113385|-114.3642935|||||2058|6752|Lion Mountain|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26227,
+      "text": "794252|Cyclone Peak Lookout|Tower|MT|30|Flathead|029|484328N|1141852W|48.724414|-114.3145818|||||1838|6030|Cyclone Lake|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26264,
+      "text": "794296|Blue Mountain Lookout|Locale|MT|30|Missoula|063|464902N|1141111W|46.8171453|-114.1865025|||||1925|6316|Blue Mountain|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26276,
+      "text": "794309|Skookum Butte Lookout|Locale|MT|30|Missoula|063|463953N|1142342W|46.6646442|-114.3951128|||||2193|7195|West Fork Butte|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26284,
+      "text": "794317|West Fork Butte Lookout|Locale|MT|30|Missoula|063|464406N|1142454W|46.7349218|-114.4151154|||||1868|6129|West Fork Butte|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26302,
+      "text": "794338|Priscilla Peak Lookout|Locale|MT|30|Sanders|089|474119N|1150938W|47.6885484|-115.160426|||||2117|6945|Priscilla Peak|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26315,
+      "text": "794354|Sex Peak Lookout Station|Locale|MT|30|Sanders|089|474323N|1153840W|47.7229863|-115.6443331|||||1761|5777|Black Peak|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26320,
+      "text": "794359|Stark Mountain Lookout|Locale|MT|30|Mineral|061|470520N|1143420W|47.088812|-114.5723456|||||2237|7339|Stark South|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26328,
+      "text": "794367|Star Peak Lookout Station|Locale|MT|30|Sanders|089|480536N|1155541W|48.0932652|-115.9279476|||||1868|6129|Heron|12/01/1991|03/21/2007\r\n"
+    },
+    {
+      "source_row": 26340,
+      "text": "794379|Keeler Mountain Lookout Station|Locale|MT|30|Lincoln|053|481913N|1155340W|48.3202197|-115.8943319|||||1509|4951|Spar Lake|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26347,
+      "text": "794386|Big Creek Baldy Mountain Lookout Station|Locale|MT|30|Lincoln|053|483806N|1153246W|48.6349531|-115.5460073|||||1755|5758|Pink Mountain|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26348,
+      "text": "794387|Scenery Mountain Lookout Station (historical)|Locale|MT|30|Lincoln|053|482458N|1154303W|48.4160586|-115.7173885|||||2101|6893|Scenery Mountain|12/01/1991|05/15/2018\r\n"
+    },
+    {
+      "source_row": 26351,
+      "text": "794390|Mount Marston Lookout|Locale|MT|30|Lincoln|053|484552N|1144725W|48.7644105|-114.7901551|||||2240|7349|Mount Marston|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26353,
+      "text": "794392|Gem Peak Lookout|Locale|MT|30|Sanders|089|475450N|1155425W|47.9138154|-115.9068397|||||1853|6079|Gem Peak|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26354,
+      "text": "794393|Minton Peak Lookout Station|Locale|MT|30|Sanders|089|474943N|1154616W|47.8285399|-115.7710033|||||1626|5335|Bloom Peak|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26358,
+      "text": "794397|Blue Mountain Lookout Station|Locale|MT|30|Lincoln|053|482955N|1152712W|48.4985646|-115.4532235|||||1834|6017|Vermiculite Mountain|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26360,
+      "text": "794400|Barren Peak Lookout Station|Locale|MT|30|Lincoln|053|480131N|1152450W|48.0252212|-115.4137842|||||1637|5371|Barren Peak|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26361,
+      "text": "794401|Big Swede Lookout|Locale|MT|30|Lincoln|053|482205N|1152738W|48.368011|-115.4604422|||||1306|4285|Swede Mountain|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26365,
+      "text": "794405|Tony Peak Lookout (historical)|Locale|MT|30|Lincoln|053|482051N|1152118W|48.3474565|-115.3548852|||||1460|4790|Tony Peak|12/01/1991|05/15/2018\r\n"
+    },
+    {
+      "source_row": 26366,
+      "text": "794406|Warland Peak Lookout|Locale|MT|30|Lincoln|053|482902N|1150624W|48.4838484|-115.1065477|||||1810|5938|Warland Peak|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26374,
+      "text": "794414|Garver Mountain Lookout Tower|Tower|MT|30|Lincoln|053|485545N|1154743W|48.9291213|-115.7951885|||||1790|5873|Garver Mountain|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26381,
+      "text": "794422|Warex Lookout Tower|Tower|MT|30|Lincoln|053|483931N|1151628W|48.6585706|-115.2743357|||||1902|6240|Inch Mountain|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 26753,
+      "text": "794806|Patrol Mountain Lookout|Locale|MT|30|Lewis and Clark|049|472701N|1125333W|47.4502208|-112.8925465|||||2439|8002|Benchmark|09/01/1992|\r\n"
+    },
+    {
+      "source_row": 30695,
+      "text": "798997|Locke Lookout|Locale|MT|30|Lincoln|053|484835N|1144357W|48.8096896|-114.7323765|||||2198|7211|Mount Thompson-Seton|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 30975,
+      "text": "799284|Andesite Lookout Tower|Tower|MT|30|Madison|057|451623N|1112323W|45.2729841|-111.3896818|||||2591|8501|Lone Mountain|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 30980,
+      "text": "799289|Black Pine Lookout Tower|Tower|MT|30|Granite|039|462517N|1132653W|46.4213138|-113.448131|||||2418|7933|Black Pine Ridge|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 30986,
+      "text": "799295|Cable Lookout Tower|Tower|MT|30|Deer Lodge|023|461304N|1131317W|46.2177032|-113.2214455|||||2469|8100|Silver Lake|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 30988,
+      "text": "799297|Center Ridge Lookout Tower|Tower|MT|30|Powell|077|471155N|1131042W|47.198551|-113.1783928|||||2135|7005|Dunham Point|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 30989,
+      "text": "799298|Coal Ridge Lookout Tower|Tower|MT|30|Flathead|029|484257N|1142500W|48.7158021|-114.4165302|||||2163|7096|Moose Peak|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 30990,
+      "text": "799299|Condon Lookout Tower|Tower|MT|30|Missoula|063|473505N|1134408W|47.5846602|-113.735648|||||1101|3612|Condon|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 30991,
+      "text": "799300|Cooney Lookout Tower|Tower|MT|30|Missoula|063|473124N|1133841W|47.5232705|-113.6448094|||||1390|4560|Condon|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31000,
+      "text": "799310|Elbow Lookout Tower|Tower|MT|30|Missoula|063|472350N|1134439W|47.3971571|-113.7442584|||||1607|5272|Cygnet Lake|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31004,
+      "text": "799314|Firefighter Lookout Tower|Tower|MT|30|Flathead|029|481958N|1135240W|48.3327417|-113.8778897|||||1728|5669|Nyack SW|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31009,
+      "text": "799319|Garry Lookout Tower|Tower|MT|30|Flathead|029|482433N|1134402W|48.4091324|-113.7339984|||||1371|4498|Stanton Lake|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31012,
+      "text": "799322|Hog Heaven Lookout Tower|Tower|MT|30|Lake|047|475109N|1142559W|47.852443|-114.4331829|||||1602|5256|Irvine Lookout Tower|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31014,
+      "text": "799324|Hunter Point Lookout Tower|Tower|MT|30|Missoula|063|465626N|1132516W|46.9404886|-113.4211901|||||1224|4016|Greenough|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31016,
+      "text": "799326|Jim Creek Lookout Tower|Tower|MT|30|Lake|047|473644N|1135006W|47.6121602|-113.8350978|||||1360|4462|Peck Lake|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31024,
+      "text": "799334|Irvine Lookout Tower|Tower|MT|30|Lake|047|474518N|1142729W|47.754939|-114.4581829|||||1661|5449|Irvine Lookout Tower|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31028,
+      "text": "799338|McCaffery Lookout Tower|Tower|MT|30|Flathead|029|480639N|1140402W|48.1107889|-114.0673365|||||1003|3291|Bigfork|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31032,
+      "text": "799342|Ninemile Lookout Tower|Tower|MT|30|Flathead|029|482942N|1140918W|48.4949663|-114.1551259|||||1283|4209|Columbia Falls North|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31036,
+      "text": "799346|Roberts Lookout Tower|Tower|MT|30|Lincoln|053|484429N|1145608W|48.7413529|-114.9354379|||||1155|3789|Edna Mountain|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31040,
+      "text": "799350|Smoky Lookout Tower|Tower|MT|30|Flathead|029|483122N|1141525W|48.5227444|-114.2570757|||||2038|6686|Skookoleel Creek|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31054,
+      "text": "799368|Whitefish Lookout Tower|Tower|MT|30|Flathead|029|482737N|1142014W|48.4602431|-114.3373557|||||1314|4311|Whitefish|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31055,
+      "text": "799369|Wolf Mountain Lookout Tower|Tower|MT|30|Big Horn|003|451845N|1071019W|45.312471|-107.1720246|||||1595|5233|Wolf Mountain Lookout|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 31066,
+      "text": "799380|White Mountain Lookout Tower|Tower|MT|30|Mineral|061|464700N|1143842W|46.783253|-114.6451194|||||1970|6463|White Mountain|12/01/1991|\r\n"
+    },
+    {
+      "source_row": 32547,
+      "text": "800874|Granite Butte Lookout Tower|Tower|MT|30|Lewis and Clark|049|465147N|1122754W|46.8629951|-112.4650266|||||2312|7585|Granite Butte|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 32985,
+      "text": "801317|Prairie Reef Lookout|Locale|MT|30|Lewis and Clark|049|473540N|1130055W|47.5943869|-113.0153313|||||2698|8852|Prairie Reef|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 33202,
+      "text": "801534|Steamboat Mountain Lookout (historical)|Locale|MT|30|Lewis and Clark|049|471824N|1123848W|47.3066105|-112.6467023|||||2612|8569|Jakie Creek|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 33420,
+      "text": "801756|Pioneer Lookout Tower|Tower|MT|30|Flathead|029|481000N|1135006W|48.1666251|-113.8351053|||||1971|6466|Pioneer Ridge|04/04/1980|\r\n"
+    },
+    {
+      "source_row": 33592,
+      "text": "801935|Williams Peak Lookout|Locale|MT|30|Mineral|061|465725N|1144158W|46.9568648|-114.6995683|||||1663|5456|Williams Peak|12/01/1991|\r\n"
+    }
+  ]
+}

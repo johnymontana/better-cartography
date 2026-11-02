@@ -505,3 +505,41 @@ fn linked_verify_cli_refuses_same_path_changed_bytes_and_keeps_the_package_exact
     assert!(success(&package, &["show", &id, "--verify"]).contains("\"ready\": true"));
     assert_eq!(files(&package), before);
 }
+
+#[test]
+fn terrain_surface_cli_preview_keeps_package_bytes_until_explicit_add() {
+    let (_dir, package, _raster, id) = fixture();
+    let before = files(&package);
+    let surface = |publish: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_carto"));
+        cmd.env("CARTO_JOB_JOURNAL_DIR", "")
+            .args(["terrain", "surface"])
+            .arg(&package)
+            .arg(&id)
+            .args(["--azimuth-deg", "305", "--contour-interval-m", "20"]);
+        if publish {
+            cmd.arg("--add-to-map");
+        }
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let preview = surface(false);
+    assert_eq!(preview["published"], false);
+    assert_eq!(files(&package), before);
+    let added = surface(true);
+    assert_eq!(added["published"], true);
+    assert_eq!(added["contour_count"], preview["contour_count"]);
+    let saved = Session::open_package(&package).unwrap();
+    let recipe = saved
+        .terrain_surface_recipe(added["layer_id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(recipe.azimuth_deg, 305.);
+    assert_eq!(recipe.source_layer.to_string(), id);
+    assert_eq!(saved.list_layers().len(), 4);
+}

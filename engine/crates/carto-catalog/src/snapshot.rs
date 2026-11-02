@@ -122,6 +122,9 @@ pub struct SourceSnapshot {
     /// The WMS/WMTS request identity and what it delivered (#348).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ogc_imagery: Option<crate::ogc_imagery::OgcImageryDelivery>,
+    /// Source-exact selected GNIS lines, their archive positions, release hashes and acquisition time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lookout: Option<crate::lookout::LookoutDelivery>,
 }
 
 /// The transformation an acquisition records when it keeps only the
@@ -137,11 +140,85 @@ pub const KEPT_INTERSECTING_AREA: &str = "kept features intersecting the area";
 pub const CUT_TO_AREA: &str = "cut features to the area";
 
 impl SourceSnapshot {
+    /// A malformed receipt for this recognized immutable release prevents opening
+    /// the document. Other providers keep their usual forward-compatible opaque
+    /// source records. The raw extract and original also identify a renamed dataset.
+    pub fn claims_frozen_lookout(value: &serde_json::Value) -> bool {
+        use crate::lookout::{DATASET, SOURCE_HASH, URL};
+        value["dataset_id"] == DATASET
+            || !value["lookout"].is_null()
+            || value["resolved_assets"].as_array().is_some_and(|assets| {
+                assets
+                    .iter()
+                    .any(|asset| asset["location"] == URL || asset["sha256"] == SOURCE_HASH)
+            })
+    }
+
+    /// Decode a retained source before using its rights, file references or raw evidence.
+    pub fn from_stored(value: &serde_json::Value) -> Result<Self, serde_json::Error> {
+        let snapshot = Self::deserialize(value)?;
+        snapshot
+            .validate_lookout_receipt()
+            .map_err(serde::de::Error::custom)?;
+        Ok(snapshot)
+    }
+
+    /// Validate the rights and identity accompanying the v1 Montana archive and
+    /// its selected source lines as one receipt, including after Prepare Offline.
+    pub fn validate_lookout_receipt(&self) -> Result<(), String> {
+        use crate::lookout::{DATASET, SOURCE_BYTES, SOURCE_HASH, URL};
+        if self.dataset_id != DATASET
+            && self.lookout.is_none()
+            && !self
+                .resolved_assets
+                .iter()
+                .any(|a| a.location == URL || a.sha256.as_deref() == Some(SOURCE_HASH))
+        {
+            return Ok(());
+        }
+        let descriptor = crate::Catalog::bundled()
+            .describe(DATASET)
+            .expect("bundled GNIS release");
+        if self.dataset_id != DATASET
+            || self.provider_id != descriptor.provider_id
+            || self.feature_key != descriptor.feature_key
+            || self.release != descriptor.release
+        {
+            return Err("The GNIS source identity, feature key or pinned release contradicts its frozen receipt".into());
+        }
+        if self.licence != descriptor.licence || self.attribution != descriptor.licence.attribution
+        {
+            return Err(
+                "The GNIS licence or attribution contradicts the reviewed rights for this release"
+                    .into(),
+            );
+        }
+        let [source] = self.resolved_assets.as_slice() else {
+            return Err("The GNIS acquisition must retain one original archive identity".into());
+        };
+        if source.location != URL
+            || source.bytes != Some(SOURCE_BYTES as u64)
+            || source.sha256.as_deref() != Some(SOURCE_HASH)
+            || source.pinned.as_ref().is_some_and(|pin| {
+                pin.sha256 != SOURCE_HASH
+                    || pin.bytes != SOURCE_BYTES as u64
+                    || pin.path != format!("assets/sources/{SOURCE_HASH}.txt")
+            })
+        {
+            return Err("The GNIS original archive location, size or fingerprint contradicts its frozen receipt".into());
+        }
+        self.lookout
+            .as_ref()
+            .ok_or("The retained GNIS source extract is missing")?
+            .validate()
+    }
+
     /// The credit to show for this source (#57): the snapshot's attribution,
     /// else the licence's required credit, trimmed; `None` when neither
     /// gives one. The one string Copy Attribution copies and the CLI, the
     /// inspector and the project's credits show.
     pub fn attribution_text(&self) -> Option<String> {
+        self.validate_lookout_receipt().ok()?;
         [
             self.attribution.as_deref(),
             self.licence.attribution.as_deref(),

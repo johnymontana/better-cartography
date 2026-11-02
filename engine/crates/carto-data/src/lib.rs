@@ -40,6 +40,7 @@ pub mod table;
 pub mod terrain;
 pub mod tiles;
 // Read-only, snapshot-scoped attribute reads of a tile cache (#273).
+pub mod measurement;
 pub mod tile_table;
 pub mod vector;
 pub mod window;

@@ -27,6 +27,16 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
 
 #[uniffi::export]
 impl Engine {
+    pub fn catalog_lookout_inventory(&self) -> Result<String, EngineError> {
+        let rows = self.with(|s| s.catalog_lookout_inventory(None))?;
+        encoded(serde_json::to_string(&rows))
+    }
+
+    pub fn catalog_layer_lookout_inventory(&self, layer_id: String) -> Result<String, EngineError> {
+        let rows = self.with(|s| s.catalog_lookout_inventory(Some(&layer_id)))?;
+        encoded(serde_json::to_string(&rows))
+    }
+
     /// A catalog search: `request_json` is a `CatalogSearchRequest`
     /// (`{"text": …, "area": {"kind": "map_extent"} | null, "limit": 20,
     /// "offset": 0}`), the reply a `SearchPage`.
@@ -339,6 +349,21 @@ mod tests {
     use serde_json::json;
 
     use crate::Engine;
+
+    #[test]
+    fn catalog_lookout_receipt_uses_the_same_typed_engine_inspection() {
+        let engine = Engine::new();
+        let report: serde_json::Value =
+            serde_json::from_str(&engine.catalog_lookout_inventory().unwrap()).unwrap();
+        assert_eq!(report["accepted_rows"], 82);
+        assert_eq!(report["rejected_rows"], 0);
+        assert_eq!(report["diagnostics"][0]["code"], "duplicate_name");
+        assert!(
+            engine
+                .catalog_layer_lookout_inventory("missing".into())
+                .is_err()
+        );
+    }
 
     #[test]
     fn catalog_ffi_round_trips_engine_json() {

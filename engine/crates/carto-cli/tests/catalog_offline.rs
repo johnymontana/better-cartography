@@ -27,3 +27,27 @@ fn catalog_cli_offline_search_finds_sentinel_2() {
     );
     assert!(lines.last().unwrap().starts_with("descriptors cached "));
 }
+
+#[test]
+fn catalog_cli_lookouts_preserves_the_pinned_source_evidence() {
+    let output = Command::new(env!("CARGO_BIN_EXE_carto"))
+        .args(["catalog", "lookouts"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["accepted_rows"], 82);
+    assert_eq!(result["crs"], "EPSG:4269");
+    let black_spring = result["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["site_id"] == "gnis:768985")
+        .unwrap();
+    assert_eq!(black_spring["raw"]["PRIM_LAT_DEC"], "45.6449894");
+    assert!(black_spring["observer_height_m"].is_null());
+}

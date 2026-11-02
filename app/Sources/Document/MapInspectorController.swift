@@ -186,6 +186,11 @@ private struct InspectorDataView: View {
                             LabeledContent(column.name, value: column.dataType).font(.caption)
                         }
                     }
+                    TerrainRecipeLineageView(document: document, layer: layer).id(layer.id)
+                    if layer.source?.datasetId == CatalogLookoutInventory.datasetID {
+                        CatalogLookoutInventorySection(engine: document.engine, layerID: layer.id)
+                            .id(layer.id)
+                    }
                     TerrainSummaryView(state: document.state, document: document)
                 } else { Text("Select a layer to inspect its data.").foregroundStyle(.secondary) }
             }.padding(12).frame(maxWidth: .infinity, alignment: .leading)

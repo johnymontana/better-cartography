@@ -52,6 +52,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private(set) var layersContext: InspectorPresentationContext?
     private(set) var inspector: MapInspectorController?
     var catalogWorkspace: CatalogWorkspaceController?
+    var processingWorkspace: TerrainWorkspaceController?
     /// The Layout workspace (#841); offered while LayoutWorkspacePreference allows.
     var layoutWorkspace: LayoutWorkspaceController?
     private var preferencesStore = MapShellPreferencesStore(defaults: .standard)
@@ -84,12 +85,17 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         self.layersContext = layersContext
         let catalogWorkspace = CatalogWorkspaceController(document: document); self.catalogWorkspace = catalogWorkspace
         let layoutWorkspace = LayoutWorkspaceController(document: document, defaults: preferences); self.layoutWorkspace = layoutWorkspace
+        let processing = TerrainWorkspaceController(document: document)
+        processingWorkspace = processing
+        processing.onChoose = { [weak self] recipe, id in self?.showProcessing(recipe, sourceID: id) }
+        processing.onClose = { [weak self] in self?.showMap() }
         let layers = MapSidebarController(layerList: NSHostingController(rootView: LayerListView(state: document.state, document: document, initialRenameID: initialRenameID)
             .environment(\.inspectorPresentationContext, layersContext)), catalog: catalogWorkspace.collections,
-            layout: layoutWorkspace.pages, layoutAvailable: LayoutWorkspacePreference.isEnabled(preferences))
+            layout: layoutWorkspace.pages, layoutAvailable: LayoutWorkspacePreference.isEnabled(preferences), processing: processing.sidebar)
         layers.onChoose = { [weak self] workspace in
             switch workspace {
             case .catalog: self?.showCatalog()
+            case .processing: self?.showProcessing()
             case .layout: self?.showLayout()
             case .map: self?.showMap()
             }
@@ -112,7 +118,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document)))
         table.minimumThickness = 160; table.canCollapse = true; table.isCollapsed = true
         center.addSplitViewItem(table); attributeTable = table
-        let mapCenter = MapCenterController(map: center, catalog: catalogWorkspace.center, layout: layoutWorkspace.center)
+        let mapCenter = MapCenterController(map: center, catalog: catalogWorkspace.center, layout: layoutWorkspace.center, processing: processing.center)
         catalogWorkspace.mapCenter = mapCenter
         let content = NSSplitViewItem(viewController: mapCenter); content.minimumThickness = 160
         shell.split.addSplitViewItem(content)
@@ -147,6 +153,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         #if DEBUG
         NotificationCenter.default.addObserver(self, selector: #selector(measurementWindowBecameMain(_:)), name: NSWindow.didBecomeMainNotification, object: window)
         #endif
+        NotificationCenter.default.addObserver(self, selector: #selector(stopProcessingOnClose(_:)), name: NSWindow.willCloseNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(windowResized(_:)), name: NSWindow.didResizeNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(layoutPreferenceDidChange(_:)), name: LayoutWorkspacePreference.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(dividerMoved(_:)), name: NSSplitView.didResizeSubviewsNotification, object: shell.split.splitView)
@@ -233,7 +240,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         mount(layersHost.view, in: layersContainer)
         mount(inspector.view, in: inspectorContainer)
         // The catalog hides the layer list in place: hidden, it is not presented.
-        layersContext?.isPresented = (state.sidebarDocked || overlay == .layers) && !isCatalogVisible && !isLayoutVisible
+        layersContext?.isPresented = (state.sidebarDocked || overlay == .layers) && !isCatalogVisible && !isLayoutVisible && !isProcessingVisible
         inspector.setPresented(state.inspectorDocked || overlay == .inspector)
         shell.showOverlay(overlay, width: overlay == .layers ? shellPreferences.sidebarWidth : shellPreferences.inspectorWidth)
         if reposition {
@@ -274,7 +281,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // catalog first so the choice is visible.
         showMap()
         // Leaving the layout is refused while a page field is unfinished.
-        guard !isLayoutVisible else { return }
+        guard !isLayoutVisible, !isProcessingVisible else { return }
         clearRefusal(); shellPreferences.tab = tab; shellPreferences.inspectorRequested = true
         inspector?.select(tab)
         if window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
@@ -283,7 +290,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
     @IBAction func showAssistant(_ sender: Any?) { showInspector(tab: .assistant) }
     /// While the catalog is shown, the inspector request it overrides.
-    var catalogInspectorRequest: Bool? { isCatalogVisible ? catalogWorkspace?.inspectorRequest : nil }
+    var catalogInspectorRequest: Bool? { (isCatalogVisible || isProcessingVisible) ? catalogWorkspace?.inspectorRequest : nil }
     /// The catalog's acquisition plan is the inspector, so showing the
     /// catalog reveals it: docked when the window is wide enough, otherwise
     /// as the compact overlay. Nothing is saved in MapShellPreferences.
@@ -392,7 +399,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     var acceptsAssistantProposalShortcut: Bool {
         // The catalog hides the Assistant tab and its proposal card: ⌘↩ there
         // must never commit a proposal the user cannot see (#52).
-        guard let window, window.attachedSheet == nil, !isCatalogVisible, !isLayoutVisible,
+        guard let window, window.attachedSheet == nil, !isCatalogVisible, !isLayoutVisible, !isProcessingVisible,
               inspector?.hasPendingEdits != true, layersContext?.hasPendingFields != true,
               canvas?.hasActiveLabelGesture != true else { return false }
         if window.firstResponder is NSText { return false }
@@ -531,22 +538,23 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     /// (#56): find a place through Apple Maps and frame it, one Undo step.
     /// Only the typed name is sent; composer text never is.
     @IBAction func goToPlace(_ sender: Any?) {
-        if isCatalogVisible || isLayoutVisible { showMap() }
+        if isCatalogVisible || isLayoutVisible || isProcessingVisible { showMap() }
         // showMap refuses while a panel holds an unfinished field.
-        guard !isCatalogVisible, !isLayoutVisible else { return }
+        guard !isCatalogVisible, !isLayoutVisible, !isProcessingVisible else { return }
         canvas?.presentPlaceSearch()
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(exportPages(_:)) { return canExportPages }
         if item.action == #selector(exportMap(_:)) { return canExportMapOrPages }
-        if item.action == #selector(askAssistant(_:)) { return !isCatalogVisible && !isLayoutVisible && window?.attachedSheet == nil && inspector?.document.engine.documentLifecycleControl().isClosed() == false }
+        if item.action == #selector(askAssistant(_:)) { return !isCatalogVisible && !isLayoutVisible && !isProcessingVisible && window?.attachedSheet == nil && inspector?.document.engine.documentLifecycleControl().isClosed() == false }
         if item.action == #selector(stopAssistant(_:)) { return inspector?.document.chatModel.canStop == true }
         if item.action == #selector(applyAssistantProposal(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.canApply == true }
         if item.action == #selector(toggleAssistantComparison(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.hasComparison == true && inspector?.document.proposalModel.isBusy == false }
+        if item.action == #selector(addLegend(_:)) { return canAddLegend }
         if item.action == #selector(addMapFrame(_:)) { return canAddMapFrame }
         if item.action == #selector(groupLayoutItems(_:)) { return isLayoutVisible && layoutWorkspace?.model.canGroup == true }
         if item.action == #selector(ungroupLayoutItems(_:)) { return isLayoutVisible && layoutWorkspace?.model.canUngroup == true }
-        if item.action == #selector(goToPlace(_:)) { return !isLayoutVisible }
+        if item.action == #selector(goToPlace(_:)) { return !isLayoutVisible && !isProcessingVisible }
         if item.action == #selector(addLocatorFrame(_:)) { return canAddLocatorFrame }
         if item.action == #selector(editMapContents(_:)) { return canEditMapContents }
         if item.action == #selector(placeImage(_:)) { return canPlaceImage }
@@ -556,6 +564,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         else if item.action == #selector(toggleInspector(_:)) { item.state = layoutState.inspectorDocked || overlay == .inspector ? .on : .off }
         else if item.action == #selector(toggleLayersSidebar(_:)) { item.state = isLayersVisible ? .on : .off }
         else if item.action == #selector(toggleAttributeTable(_:)) { item.state = attributeTable?.isCollapsed == false ? .on : .off }
+        else if item.action == #selector(toggleProcessing(_:)) { item.state = isProcessingVisible ? .on : .off }
         else if item.action == #selector(toggleCatalog(_:)) { item.state = isCatalogVisible ? .on : .off }
         else if item.action == #selector(toggleLayout(_:)) {
             item.state = isLayoutVisible ? .on : .off

@@ -20,6 +20,7 @@ extension MapWindowController {
         // catalog's plan): it never hides an unfinished field.
         if layersContext?.hasPendingFields == true { refuse("Layers"); return }
         if inspector?.hasPendingEdits == true { refuse("inspector"); return }
+        if isProcessingVisible, !leaveProcessing() { return }
         if isCatalogVisible { showMap() }
         guard !isCatalogVisible else { return }
         clearRefusal()
@@ -36,6 +37,7 @@ extension MapWindowController {
     /// while a page field holds an unfinished value.
     @discardableResult func leaveLayout() -> Bool {
         guard isLayoutVisible else { return true }
+        guard layoutWorkspace?.model.finishTextEditing() != false else { return false }
         // The inspector's pending edits include the document's (the page
         // fields register there).
         if inspector?.hasPendingEdits == true { refuse("Layout"); return false }
@@ -100,6 +102,13 @@ extension MapWindowController {
 extension MapWindowController {
     /// Enabled while the Layout workspace shows a page.
     var canAddMapFrame: Bool { isLayoutVisible && layoutWorkspace?.model.selectedPage != nil }
+
+    var canAddLegend: Bool { canAddMapFrame && layoutWorkspace?.model.pageItems.contains { $0.kind == .frame } == true }
+
+    @IBAction func addLegend(_ sender: Any?) {
+        guard canAddLegend else { NSSound.beep(); return }
+        layoutWorkspace?.model.addLegend()
+    }
 
     @IBAction func addMapFrame(_ sender: Any?) {
         guard canAddMapFrame else { NSSound.beep(); return }

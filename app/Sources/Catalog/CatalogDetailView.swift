@@ -25,6 +25,9 @@ struct CatalogDetailView: View {
                     } else if CatalogStac.isStac(d.id) {
                         CatalogStacScenePicker(model: model)
                     }
+                    if d.id == CatalogLookoutInventory.datasetID {
+                        CatalogLookoutInventorySection(engine: model.document.engine)
+                    }
                     // #354: USGS 3DEP finds its files in The National Map.
                     if d.providerId == "usgs", d.pinnedAssets.isEmpty {
                         CatalogElevationProductsSection(model: model, descriptor: d, client: model.document.engine)
@@ -36,7 +39,7 @@ struct CatalogDetailView: View {
                 VStack(alignment: .trailing, spacing: 0) {
                     // Board 05: the running (or last) acquisition's stages
                     // above the Area/Clip/Add bar; empty until a job exists.
-                    if let plan = model.plan {
+                    if d.unavailable == nil, let plan = model.plan {
                         CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages.map(\.rawValue))
                             .background(.regularMaterial, in: .rect(cornerRadius: 10))
                             .padding(.horizontal, 20).padding(.bottom, 8)
@@ -78,7 +81,8 @@ struct CatalogDescriptorFacts: View {
                 }
                 Spacer()
             }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("\(d.title), \(d.providerName), \(d.id)"))
             .accessibilityAddTraits(.isHeader)
 
             if let preview {
@@ -101,7 +105,6 @@ struct CatalogDescriptorFacts: View {
                         Text("Licence").font(.caption).foregroundStyle(.secondary)
                         CatalogLicenceBadge(d.licence)
                     }
-                    .accessibilityElement(children: .combine)
                     fact("Checked", cachedOn.map { "Descriptor cached \(CatalogText.date($0))" } ?? "Descriptor cached · date unknown")
                 }
             }
@@ -146,8 +149,8 @@ struct CatalogDescriptorFacts: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(d.licence.attribution ?? "No attribution text in the descriptor")
                         .font(.callout).textSelection(.enabled)
-                    Text(d.sourceLocation).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                        .accessibilityLabel("Source location \(d.sourceLocation)")
+                    Text("Source location · \(d.sourceLocation)")
+                        .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                     HStack {
                         Button(copied ? "Copied" : "Copy Attribution") {
                             NSPasteboard.general.clearContents()
@@ -173,7 +176,9 @@ struct CatalogDescriptorFacts: View {
             Text(value).font(.callout).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(value))
     }
 
     /// The fact grid, in reading order (board 04 callout 6, board 14).
@@ -245,55 +250,66 @@ struct CatalogActionBar: View {
     @Bindable var model: CatalogSearchModel
 
     var body: some View {
-        HStack(spacing: 12) {
-            Picker("Area", selection: Binding(get: { model.areaKind.name }, set: { name in
-                if CatalogAreaPicker.choose(name, model: model, choosing: $choosingArea) { return }
-                switch name {
-                case "current_view": model.chooseCurrentView()
-                case CatalogAreaPicker.findPlace: findingPlace = true
-                case "place": break
-                default: model.chooseArea(.mapExtent)
-                }
-            })) {
-                CatalogAreaPicker.items(model.areaKind, polygonHelp: model.areaFeatureHelp(polygon: true))
-            }
-            .fixedSize()
-            .help("Map extent follows the document; Current view is a snapshot of what the map shows now; Place… finds a place by name through Apple Maps.")
-            .popover(isPresented: $findingPlace, arrowEdge: .top) {
-                PlaceSearchPopover { candidate in model.choosePlace(candidate); findingPlace = false }
-            }
-            .catalogAreaChoicePopovers(model: model, choosing: $choosingArea)
-            Toggle("Clip to area", isOn: $model.clip)
-            CatalogAreaRulePicker(model: model)
-            Spacer()
+        VStack(alignment: .leading, spacing: 8) {
             if let reason = model.addError ?? model.addDisabledReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(4).multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 320, alignment: .trailing)
-                    .help(reason)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            if let profile = connectProfile {
-                // #338: a dataset needing a key no profile provides gets
-                // Connect… in place of Add to Map (board 15).
-                Button { connecting = true } label: { Label("Connect…", systemImage: "key.fill") }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .accessibilityHint("Saves an API key for \(profile) in your Keychain, then plans again")
-                    .sheet(isPresented: $connecting) {
-                        CatalogConnectSheet(providerProfile: profile,
-                                            destinationHost: model.plan?.destination.destinationHost ?? "the provider",
-                                            datasetTitle: model.plan?.title, engine: model.document.engine,
-                                            onConnected: { model.replan() })
-                    }
-            } else {
-                Button { model.add() } label: { Label("Add to Map", systemImage: "plus") }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(!model.canAdd)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .accessibilityHint(model.addDisabledReason ?? "Adds a clipped, editable working copy")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { areaControls; Spacer(); addButton }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 12) { areaControls }
+                    addButton
+                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)
+    }
+
+    @ViewBuilder private var areaControls: some View {
+        Picker("Area", selection: Binding(get: { model.areaKind.name }, set: { name in
+            if CatalogAreaPicker.choose(name, model: model, choosing: $choosingArea) { return }
+            switch name {
+            case "current_view": model.chooseCurrentView()
+            case CatalogAreaPicker.findPlace: findingPlace = true
+            case "place": break
+            default: model.chooseArea(.mapExtent)
+            }
+        })) {
+            CatalogAreaPicker.items(model.areaKind, polygonHelp: model.areaFeatureHelp(polygon: true))
+        }
+        .fixedSize()
+        .help("Map extent follows the document; Current view is a snapshot of what the map shows now; Place… finds a place by name through Apple Maps.")
+        .popover(isPresented: $findingPlace, arrowEdge: .top) {
+            PlaceSearchPopover { candidate in model.choosePlace(candidate); findingPlace = false }
+        }
+        .catalogAreaChoicePopovers(model: model, choosing: $choosingArea)
+        Toggle("Clip to area", isOn: $model.clip)
+        CatalogAreaRulePicker(model: model)
+    }
+
+    @ViewBuilder private var addButton: some View {
+        if let profile = connectProfile {
+            // #338: a dataset needing a key no profile provides gets
+            // Connect… in place of Add to Map (board 15).
+            Button { connecting = true } label: { Label("Connect…", systemImage: "key.fill") }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .accessibilityHint("Saves an API key for \(profile) in your Keychain, then plans again")
+                .sheet(isPresented: $connecting) {
+                    CatalogConnectSheet(providerProfile: profile,
+                                        destinationHost: model.plan?.destination.destinationHost ?? "the provider",
+                                        datasetTitle: model.plan?.title, engine: model.document.engine,
+                                        onConnected: { model.replan() })
+                }
+        } else {
+            Button { model.add() } label: { Label("Add to Map", systemImage: "plus") }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .disabled(!model.canAdd)
+                .keyboardShortcut(.return, modifiers: .command)
+                .accessibilityHint(model.addDisabledReason ?? "Adds a clipped, editable working copy")
+        }
     }
 
     @State private var connecting = false

@@ -39,6 +39,7 @@ pub(crate) trait AcquisitionRunner: Send + Sync {
 /// What a runner delivered: one staged file the working copy is written
 /// from, and what identifies it.
 pub(crate) struct Delivered {
+    pub lookout: Option<carto_catalog::lookout::LookoutDelivery>,
     pub file: PathBuf,
     pub assets: Vec<ResolvedAsset>,
     /// `None` unless the runner measured it (a vector source has none).

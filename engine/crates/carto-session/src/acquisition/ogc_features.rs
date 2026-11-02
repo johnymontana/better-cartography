@@ -599,6 +599,7 @@ impl AcquisitionRunner for OgcFeaturesRunner {
             item: None,
         }));
         Ok(Delivered {
+            lookout: None,
             file: merged.path,
             assets,
             delivered_detail: None,

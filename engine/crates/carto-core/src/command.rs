@@ -330,6 +330,14 @@ pub struct History {
     origin: HistoryOrigin,
 }
 
+/// Data publication must be described by at least one model command. A job
+/// may additionally own a cancellation gate independent of the Agent run.
+#[derive(Clone, Copy)]
+enum PublicationMode<'a> {
+    Model,
+    Data { job: Option<&'a CommitControl> },
+}
+
 impl History {
     /// Retain only native caller-group exclusion across a host document
     /// replacement. Receipt queues and Undo identities remain this History's.
@@ -386,6 +394,7 @@ impl History {
     fn end_with_publication<R>(
         &mut self,
         project: &mut Project,
+        job: Option<&CommitControl>,
         publish: impl FnOnce() -> R,
     ) -> Result<R, CommandError> {
         let record = self
@@ -402,7 +411,7 @@ impl History {
         let control = self.commit_control.clone();
         let native_control = self.native_history.clone();
         let mut native = native_control.admit(self.native_ordering_origin())?;
-        let mut admission = control.as_ref().map(CommitControl::admit).transpose()?;
+        let mut permits = CommitControl::admit_publication(control.as_ref(), job)?;
         let published = publish();
         let transaction = self.open.take();
         let mut empty = None;
@@ -411,8 +420,8 @@ impl History {
         if let Some(t) = transaction {
             if let Some(prepared) = prepared {
                 displaced_revisions = Some(self.publish_record(project, prepared, &mut native));
-                if let Some(admission) = &mut admission {
-                    admission.published();
+                for permit in permits.iter_mut().flatten() {
+                    permit.published();
                 }
                 self.undo.push(t);
                 discarded = Some(std::mem::take(&mut self.redo));
@@ -420,7 +429,7 @@ impl History {
                 empty = Some(t);
             }
         }
-        drop(admission);
+        drop(permits);
         drop(native);
         // Even an empty transaction can own caller-sized labels. Data redo
         // commands may delete backup tables in Drop. Neither drops under a permit.
@@ -605,8 +614,15 @@ impl History {
         operation_id: Option<String>,
         f: impl FnOnce(&mut History, &mut Project) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.transaction_with_publication(project, label, operation_id, false, f, || ())
-            .map(|(value, ())| value)
+        self.transaction_with_publication(
+            project,
+            label,
+            operation_id,
+            PublicationMode::Model,
+            f,
+            || (),
+        )
+        .map(|(value, ())| value)
     }
 
     /// Publish prepared database/DataLink pointer moves in the exact final
@@ -624,7 +640,36 @@ impl History {
         apply: impl FnOnce(&mut History, &mut Project) -> Result<T, E>,
         publish: impl FnOnce() -> R,
     ) -> Result<(T, R), E> {
-        self.transaction_with_publication(project, label, operation_id, true, apply, publish)
+        self.transaction_for_with_job_publication(
+            project,
+            label,
+            operation_id,
+            None,
+            apply,
+            publish,
+        )
+    }
+
+    /// As [`Self::transaction_for_with_publication`], with an independent
+    /// per-job cancellation gate. The normal document/Agent permit remains
+    /// authoritative for ordering and is acquired alongside this gate.
+    pub fn transaction_for_with_job_publication<T, E: From<CommandError> + std::fmt::Display, R>(
+        &mut self,
+        project: &mut Project,
+        label: impl Into<String>,
+        operation_id: Option<String>,
+        job: Option<&CommitControl>,
+        apply: impl FnOnce(&mut History, &mut Project) -> Result<T, E>,
+        publish: impl FnOnce() -> R,
+    ) -> Result<(T, R), E> {
+        self.transaction_with_publication(
+            project,
+            label,
+            operation_id,
+            PublicationMode::Data { job },
+            apply,
+            publish,
+        )
     }
 
     fn transaction_with_publication<T, E: From<CommandError> + std::fmt::Display, R>(
@@ -632,7 +677,7 @@ impl History {
         project: &mut Project,
         label: impl Into<String>,
         operation_id: Option<String>,
-        require_commands: bool,
+        mode: PublicationMode<'_>,
         f: impl FnOnce(&mut History, &mut Project) -> Result<T, E>,
         publish: impl FnOnce() -> R,
     ) -> Result<(T, R), E> {
@@ -641,7 +686,7 @@ impl History {
         self.begin(label, operation_id);
         match f(self, project) {
             Ok(value) => {
-                let publication = if require_commands
+                let publication = if matches!(mode, PublicationMode::Data { .. })
                     && self
                         .open
                         .as_ref()
@@ -654,7 +699,11 @@ impl History {
                         "prepared publication needs at least one actual history command".into(),
                     ))
                 } else {
-                    self.end_with_publication(project, publish)
+                    let job = match mode {
+                        PublicationMode::Model => None,
+                        PublicationMode::Data { job } => job,
+                    };
+                    self.end_with_publication(project, job, publish)
                 };
                 match publication {
                     Ok(published) => Ok((value, published)),
@@ -1045,7 +1094,7 @@ impl Command for AddLayer {
             .index
             .unwrap_or(project.layers.len())
             .min(project.layers.len());
-        project.layers.insert(index, self.layer.clone());
+        attach(project, None, index, self.layer.clone())?;
         self.index = Some(index);
         Ok(())
     }
@@ -1346,6 +1395,8 @@ pub struct SetStyle {
     pub id: LayerId,
     pub style: VectorStyle,
     previous: Option<VectorStyle>,
+    redraw_legends: bool,
+    previous_overrides: Vec<(crate::PageId, crate::ArtId, crate::art::LegendOverrides)>,
 }
 
 impl SetStyle {
@@ -1354,6 +1405,8 @@ impl SetStyle {
             id,
             style,
             previous: None,
+            redraw_legends: false,
+            previous_overrides: Vec::new(),
         }
     }
 
@@ -1379,7 +1432,11 @@ impl Command for SetStyle {
         }]
     }
     fn changes(&self) -> ChangeSet {
-        ChangeSet::layer(self.id, ChangeFacet::Style)
+        let mut changed = ChangeSet::layer(self.id, ChangeFacet::Style);
+        if self.redraw_legends {
+            changed.document.insert(ChangeFacet::Page);
+        }
+        changed
     }
 
     fn label(&self) -> String {
@@ -1388,7 +1445,44 @@ impl Command for SetStyle {
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         let style = Self::style_mut(project, self.id)?;
-        self.previous = Some(std::mem::replace(style, self.style.clone()));
+        let before = std::mem::replace(style, self.style.clone());
+        self.previous_overrides.clear();
+        self.redraw_legends = false;
+        for page in &mut project.pages {
+            let legends: Vec<_> = crate::art::group::all_nodes(&page.items)
+                .into_iter()
+                .filter_map(|n| {
+                    let crate::ArtKind::Legend { overrides, .. } = &n.kind else {
+                        return None;
+                    };
+                    self.redraw_legends = true;
+                    overrides
+                        .values()
+                        .any(|e| !e.detached && e.entry.layer_id == self.id)
+                        .then_some(n.id)
+                })
+                .collect();
+            for id in legends {
+                let Some(crate::ArtNode {
+                    kind: crate::ArtKind::Legend { overrides, .. },
+                    ..
+                }) = page.art_mut(id)
+                else {
+                    continue;
+                };
+                let previous = overrides.clone();
+                for edit in overrides
+                    .values_mut()
+                    .filter(|e| e.entry.layer_id == self.id)
+                {
+                    edit.follow_style(&before.rules, &self.style.rules);
+                }
+                if previous != *overrides {
+                    self.previous_overrides.push((page.id, id, previous));
+                }
+            }
+        }
+        self.previous = Some(before);
         Ok(())
     }
 
@@ -1396,6 +1490,19 @@ impl Command for SetStyle {
         let style = Self::style_mut(project, self.id)?;
         if let Some(prev) = self.previous.take() {
             *style = prev;
+        }
+        for (page, id, saved) in self.previous_overrides.drain(..) {
+            if let Some(crate::ArtNode {
+                kind: crate::ArtKind::Legend { overrides, .. },
+                ..
+            }) = project
+                .pages
+                .iter_mut()
+                .find(|p| p.id == page)
+                .and_then(|p| p.art_mut(id))
+            {
+                *overrides = saved;
+            }
         }
         Ok(())
     }
@@ -2004,6 +2111,7 @@ impl Command for SetLayerProvenance {
             ));
         }
         layer.source = self.new.clone();
+        project.refresh_schema_version();
         Ok(())
     }
 
@@ -2012,6 +2120,7 @@ impl Command for SetLayerProvenance {
             .layer_mut(self.layer)
             .ok_or(CommandError::LayerNotFound(self.layer))?;
         layer.source = self.old.clone();
+        project.refresh_schema_version();
         Ok(())
     }
 }

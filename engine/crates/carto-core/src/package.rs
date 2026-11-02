@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::project::{BASE_SCHEMA_VERSION, Project, SCHEMA_VERSION};
+use crate::project::{BASE_SCHEMA_VERSION, Project, SCHEMA_VERSION, supported_schema_version};
 
 pub const PROJECT_FILE: &str = "project.json";
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -79,7 +79,7 @@ pub enum PackageError {
         #[source]
         source: serde_json::Error,
     },
-    #[error("project schema version {0} is newer than this engine supports ({SCHEMA_VERSION})")]
+    #[error("unsupported project schema version {0}; supported versions are 1–{SCHEMA_VERSION}")]
     UnsupportedSchema(u32),
 }
 
@@ -155,7 +155,7 @@ fn load_json(text: &str) -> Result<Project, LoadError> {
         schema_version: u32,
     }
     let v: Version = serde_json::from_str(text).map_err(LoadError::Json)?;
-    if v.schema_version > SCHEMA_VERSION {
+    if !supported_schema_version(u64::from(v.schema_version)) {
         return Err(LoadError::Unsupported(v.schema_version));
     }
     // Project Deserialize owns migration/version checks for every loading path.

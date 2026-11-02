@@ -273,6 +273,7 @@ impl Session {
         let mut node = ArtNode::new(
             name,
             ArtKind::Legend {
+                overrides: Default::default(),
                 frame,
                 entries_policy: spec.entries_policy.unwrap_or_default(),
                 columns: spec.columns.unwrap_or(DEFAULT_LEGEND_COLUMNS),
@@ -351,6 +352,7 @@ impl Session {
             .map(|f| self.legend_frame_on(page, f, "/frame"))
             .transpose()?;
         let change = LegendChange {
+            overrides: None,
             entries_policy: patch.entries_policy,
             columns: patch.columns,
             max_height_pt: patch.max_height_pt,
@@ -375,6 +377,9 @@ impl Session {
         Ok(true)
     }
 }
+
+mod overrides;
+pub use overrides::{LegendOverrideAction, LegendOverridesRecord};
 
 #[cfg(test)]
 mod tests;

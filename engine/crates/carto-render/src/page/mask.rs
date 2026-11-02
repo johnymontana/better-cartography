@@ -47,5 +47,52 @@ pub fn group_mask<E>(
     }))
 }
 
+/// Whether an artwork ink box in page points is wholly inside every
+/// enclosing vector clip. Test against the same transformed, rounded or
+/// compound outline the page compiler draws, including holes. A soft mask
+/// can hide ink within its geometric bounds and requires visual review.
+pub fn ink_box_unclipped(
+    project: &carto_core::Project,
+    id: carto_core::art::ArtId,
+    bounds: [f64; 4],
+) -> bool {
+    use carto_core::art::{ArtKind, IDENTITY, transform::compose};
+    use skia_safe::{Path as SkPath, PathOp, Rect};
+    let Some(chain) = project.art_chain(id) else {
+        return false;
+    };
+    let mut world = IDENTITY;
+    let [l, t, r, b] = bounds.map(|v| v as f32);
+    let ink = SkPath::rect(Rect::new(l, t, r, b), None);
+    for ancestor in chain {
+        world = compose(&world, &ancestor.transform);
+        let ArtKind::Group {
+            children,
+            clip,
+            mask,
+        } = &ancestor.kind
+        else {
+            continue;
+        };
+        if mask.is_some() {
+            return false;
+        }
+        if let Some(by) = carto_core::art::mask::clip_child(children, *clip) {
+            let Some(path) = carto_core::art::mask::clip_outline(by) else {
+                return false;
+            };
+            let clip = crate::raster::sk_path(&path)
+                .with_transform(&crate::raster::sk_matrix(&world.map(|v| v as f32)));
+            if !ink
+                .op(&clip, PathOp::Difference)
+                .is_some_and(|outside| outside.is_empty())
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests;

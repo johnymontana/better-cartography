@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 7
+      "maximum": 9
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -88,6 +88,17 @@
           "type": "null"
         }
       ]
+    },
+    "measurement_policy": {
+      "description": "The declared horizontal measurement method and ground-unit settings.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MeasurementPolicy"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -106,6 +117,14 @@
       "properties": {
         "schema_version": {
           "const": 6
+        },
+        "measurement_policy": false,
+        "layers": {
+          "not": {
+            "contains": {
+              "$ref": "#surfaceLayer"
+            }
+          }
         }
       },
       "not": {
@@ -119,12 +138,85 @@
         "schema_version": {
           "const": 7
         },
+        "measurement_policy": false,
         "visibility": {
           "type": "object"
+        },
+        "layers": {
+          "not": {
+            "contains": {
+              "$ref": "#surfaceLayer"
+            }
+          }
         }
       },
       "required": [
         "visibility"
+      ]
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 8
+        },
+        "measurement_policy": false,
+        "visibility": {
+          "type": "object"
+        },
+        "layers": {
+          "contains": {
+            "$anchor": "surfaceLayer",
+            "anyOf": [
+              {
+                "properties": {
+                  "provenance": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "terrain_surface_v1"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                },
+                "required": [
+                  "provenance"
+                ]
+              },
+              {
+                "properties": {
+                  "children": {
+                    "type": "array",
+                    "contains": {
+                      "$ref": "#surfaceLayer"
+                    }
+                  }
+                },
+                "required": [
+                  "children"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 9
+        },
+        "visibility": {
+          "type": "object"
+        },
+        "measurement_policy": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "measurement_policy"
       ]
     }
   ],
@@ -400,6 +492,23 @@
       "description": "A layer's source record. Layers without one (a local file, a tile\nsource, a group) have no `source` field at all.",
       "oneOf": [
         {
+          "description": "A group built in Geoprocessing (#760); versioned independently of\nthe editable child layers and their current visual styles.",
+          "type": "object",
+          "properties": {
+            "recipe": {
+              "$ref": "#/$defs/TerrainSurfaceRecipe"
+            },
+            "kind": {
+              "type": "string",
+              "const": "terrain_surface_v1"
+            }
+          },
+          "required": [
+            "kind",
+            "recipe"
+          ]
+        },
+        {
           "description": "Added from the data catalog: what the acquisition delivered.",
           "type": "object",
           "properties": {
@@ -416,6 +525,44 @@
             "snapshot"
           ]
         }
+      ]
+    },
+    "TerrainSurfaceRecipe": {
+      "description": "Declared parameters of a Build Terrain Surface run. The produced terrain\nchild retains the exact source/grid/pipeline; its contour sibling retains\nthe original-support generation descriptor and feature hash.",
+      "type": "object",
+      "properties": {
+        "source_layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "azimuth_deg": {
+          "type": "number",
+          "format": "double"
+        },
+        "altitude_deg": {
+          "type": "number",
+          "format": "double"
+        },
+        "z_factor": {
+          "type": "number",
+          "format": "double"
+        },
+        "fill_small_voids": {
+          "type": "boolean"
+        },
+        "contour_interval_m": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_layer",
+        "azimuth_deg",
+        "altitude_deg",
+        "z_factor",
+        "fill_small_voids",
+        "contour_interval_m"
       ]
     },
     "FeatureOverrides": {
@@ -5624,6 +5771,12 @@
             "frame": {
               "$ref": "#/$defs/ArtId"
             },
+            "overrides": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/LegendEntryOverride"
+              }
+            },
             "entries_policy": {
               "$ref": "#/$defs/LegendPolicy",
               "default": "all_rules"
@@ -6129,6 +6282,16 @@
         "kind": {
           "$ref": "#/$defs/GridKind"
         },
+        "labels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GridLabels"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "interval": {
           "description": "`\"auto\"` when absent.",
           "$ref": "#/$defs/GridInterval",
@@ -6195,6 +6358,69 @@
             "type"
           ]
         }
+      ]
+    },
+    "GridLabels": {
+      "description": "Tick and text offsets are physical page points. Precision counts fractional\nmetres, degrees or seconds, according to the selected format.",
+      "type": "object",
+      "properties": {
+        "sides": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/GridSide"
+          }
+        },
+        "format": {
+          "$ref": "#/$defs/GridLabelFormat"
+        },
+        "precision": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "inside": {
+          "type": "boolean"
+        },
+        "offset_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "font": {
+          "$ref": "#/$defs/FontSpec"
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sides",
+        "format",
+        "precision",
+        "inside",
+        "offset_pt",
+        "font",
+        "color"
+      ]
+    },
+    "GridSide": {
+      "description": "Requested labelled edges, in the frame's local coordinates.",
+      "type": "string",
+      "enum": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ]
+    },
+    "GridLabelFormat": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "decimal_degrees",
+        "dms"
       ]
     },
     "GridInterval": {
@@ -6418,6 +6644,62 @@
       "enum": [
         "arrow",
         "split"
+      ]
+    },
+    "LegendEntryOverride": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/LegendEntryId"
+        },
+        "detached": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entry"
+      ]
+    },
+    "LegendEntryId": {
+      "description": "One legend entry's stable identity: the layer, the rule's index in the\nlayer's style and the rule's name (a raster ramp's is index 0 and the\nlayer's name). What manual overrides (#886) key on.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "rule_index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "rule_name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "rule_index",
+        "rule_name"
       ]
     },
     "LegendPolicy": {
@@ -6898,6 +7180,65 @@
         "max_working_bytes",
         "max_staging_bytes",
         "preview_resolution_factor"
+      ]
+    },
+    "MeasurementPolicy": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/MeasurementMethod"
+        },
+        "processing_crs": {
+          "description": "For planar measurement and future operations that construct geometry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tolerance_m": {
+          "description": "Physical comparison tolerance. Inspections retain full precision.",
+          "type": "number",
+          "format": "double"
+        },
+        "max_accuracy_m": {
+          "description": "Optional maximum published operation accuracy, in metres.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "vertical_unit": {
+          "$ref": "#/$defs/VerticalUnit2"
+        },
+        "vertical_datum": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "tolerance_m",
+        "vertical_unit"
+      ]
+    },
+    "MeasurementMethod": {
+      "type": "string",
+      "enum": [
+        "ellipsoidal",
+        "planar"
+      ]
+    },
+    "VerticalUnit2": {
+      "type": "string",
+      "enum": [
+        "unknown",
+        "metres",
+        "international_feet",
+        "us_survey_feet"
       ]
     }
   }

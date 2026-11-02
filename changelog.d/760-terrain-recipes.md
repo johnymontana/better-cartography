@@ -1,0 +1,1 @@
+- Open Geoprocessing to prepare a terrain surface, contours or slope and aspect classes. Inspect the result before adding it to the map and reopen the saved recipe from its layer.

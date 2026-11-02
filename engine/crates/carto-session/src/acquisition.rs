@@ -80,6 +80,7 @@ mod ogc_features;
 #[cfg(test)]
 mod ogc_features_tests;
 // WMS/WMTS imagery (#348).
+mod lookout;
 mod ogc_imagery;
 #[cfg(test)]
 mod ogc_imagery_tests;
@@ -124,6 +125,7 @@ pub const ACQUISITION_OPERATION: &str = "catalog.acquisition.run";
 pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "fixture",
     "natural-earth",
+    "gnis",
     "copernicus",
     "aws",
     "overture",
@@ -299,6 +301,7 @@ struct Basis {
 /// A registered acquisition, ready to run off the lock.
 pub struct AcquisitionSnapshot {
     job: JobHandle,
+    publication: Option<Arc<carto_core::command::CommitControl>>,
     capture: RoleCapture,
     options: AcquisitionOptions,
 }
@@ -370,6 +373,7 @@ impl std::fmt::Debug for AcquisitionSnapshot {
 /// (cancelled when a cancel was requested, else failed).
 pub struct PreparedAcquisition {
     job: JobHandle,
+    publication: Option<Arc<carto_core::command::CommitControl>>,
     cancel: Arc<AtomicBool>,
     plan: AcquisitionPlan,
     working: PreparedWorking,
@@ -403,6 +407,7 @@ fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
 fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
     match provider_id {
         "natural-earth" => "#339",
+        "gnis" | "ffla" => "#991",
         "overture" => "#340",
         "copernicus" => "#353",
         "aws" => "#352",
@@ -766,9 +771,22 @@ impl Session {
         }
         let capture = self.capture_role(&plan)?;
         let flag = capture.cancel.clone();
+        // A job Cancel and the document lifecycle share this gate. Controlled
+        // Agent dispatch keeps its own, independent Stop and ordering permit.
+        let publication = if plan.dataset_id == carto_catalog::lookout::DATASET {
+            Some(self.agent_document_control().native_commit_control()?)
+        } else {
+            None
+        };
+        let stop = publication.clone();
         let mut spec = JobSpec::import(ACQUISITION_OPERATION, request)
             .labelled(format!("Adding {}", plan.layer_name))
-            .on_cancel(move || flag.store(true, Ordering::Release));
+            .on_cancel(move || {
+                if let Some(gate) = &stop {
+                    gate.stop();
+                }
+                flag.store(true, Ordering::Release);
+            });
         if inline {
             spec = spec.run_inline();
         }
@@ -778,6 +796,7 @@ impl Session {
         };
         Ok(Started::New(AcquisitionSnapshot {
             job,
+            publication,
             capture,
             options,
         }))
@@ -1074,6 +1093,7 @@ impl Session {
     ) -> Result<AcquisitionOutcome, SessionError> {
         let PreparedAcquisition {
             job,
+            publication,
             cancel,
             plan,
             working,
@@ -1116,7 +1136,7 @@ impl Session {
                 Ok(value) => {
                     vector.set_layer_source(carto_core::LayerSource::Catalog { snapshot: value });
                     let label = format!("Add “{}”", plan.layer_name);
-                    self.commit_vector_import_as(vector, label)
+                    self.commit_vector_import_with_job(vector, label, publication.as_deref())
                 }
                 Err(error) => Err(error.into()),
             },
@@ -1183,6 +1203,7 @@ impl AcquisitionSnapshot {
     pub fn prepare(self) -> Result<PreparedAcquisition, SessionError> {
         let AcquisitionSnapshot {
             job,
+            publication,
             capture,
             options,
         } = self;
@@ -1201,6 +1222,7 @@ impl AcquisitionSnapshot {
                 staging,
             }) => Ok(PreparedAcquisition {
                 job,
+                publication,
                 cancel,
                 plan,
                 working,
@@ -1373,6 +1395,9 @@ fn write_working_copy(
     if cx.cancelled() {
         return Err(SessionError::Cancelled);
     }
+    if delivered.lookout.is_some() {
+        lookout::type_observer_height(&prepared)?;
+    }
     let mut transformations = delivered.transformations;
     let mut count = delivered.delivered_count;
     if plan.clip {
@@ -1413,6 +1438,7 @@ fn write_working_copy(
         .into());
     }
     let snapshot = SourceSnapshot {
+        lookout: delivered.lookout,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
         release: plan.release.clone(),
@@ -1433,6 +1459,9 @@ fn write_working_copy(
         imagery: None,
         ogc_imagery: None,
     };
+    snapshot
+        .validate_lookout_receipt()
+        .map_err(|reason| AcquisitionFailure::Verify { reason })?;
     Ok((prepared, snapshot, duplicate_ids))
 }
 

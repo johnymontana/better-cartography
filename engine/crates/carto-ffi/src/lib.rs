@@ -30,9 +30,11 @@ mod context;
 mod contours;
 mod raster;
 mod terrain;
+mod terrain_surface;
 pub use classes::*;
 pub use contours::*;
 pub use terrain::*;
+pub use terrain_surface::*;
 mod package;
 pub use package::*;
 mod tile_status;
@@ -3606,6 +3608,7 @@ mod catalog_proposal;
 
 // Pages and their artwork, as JSON text (#837).
 mod art;
+mod preflight;
 // Map frames on pages, as JSON text (#844).
 mod art_frame;
 // Area and path text (#851).
@@ -3670,4 +3673,5 @@ mod art_text_style;
 mod page_north_arrow;
 
 // Dynamic legends on pages, as JSON text (#856).
+mod measurement;
 mod page_legend;

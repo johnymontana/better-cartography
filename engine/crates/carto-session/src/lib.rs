@@ -49,6 +49,7 @@ pub use database_read::QueryTestConfiguration;
 pub use database_read::{CompletedDatabaseQuery, DatabaseQueryInvocation};
 pub mod derived_terrain;
 pub mod map_export;
+pub mod measurement;
 mod pmtiles;
 pub mod policy;
 pub mod terrain;
@@ -2045,6 +2046,7 @@ impl Session {
     /// undo history is cleared.
     pub fn load_project_json(&mut self, json: &str) -> Result<(), SessionError> {
         let mut project = Project::from_json(json)?;
+        layer_source::validate_frozen_sources(&project.layers)?;
         let migrated = package_io::source_schema_version(json)?;
         let epoch = self.agent_epoch.clone();
         if epoch.is_invalidated() {
@@ -11966,6 +11968,7 @@ pub use tile_table::{
 
 // Pages and their artwork (#837).
 mod art;
+mod preflight;
 pub use art::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
 pub use art::{
     ArtRecord, AttributionCode, AttributionDiagnostic, AttributionPatch, AttributionRecord,
@@ -11981,6 +11984,10 @@ pub use art::{EffectKindName, EffectPatch, EffectRecord, EffectSpec};
 pub use art::{LayoutFrame, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 pub use art::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
+pub use preflight::{
+    FindingCode, FindingSeverity, FindingTarget, PreflightFinding, PreflightProfile,
+    PreflightReport, PreflightRequest, PreflightScope, PreflightSnapshot, WarningAcceptance,
+};
 // Paragraph and character styles (#867).
 pub use art::{
     ResolvedStyle, TextRunRecord, TextStyleLink, TextStyleProps, TextStyleRecord, TextStyleSpec,
@@ -11990,7 +11997,7 @@ pub use carto_core::art::TextFrame;
 pub use carto_render::page::north_arrow::{NorthArrowLayout, NorthMeasure};
 pub use carto_render::page::scale_bar::{FrameMeasure, MeasureMethod, ScaleBarLayout};
 // Dynamic legends (#856).
-pub use art::{LegendPatch, LegendRecord, LegendSpec};
+pub use art::{LegendOverrideAction, LegendOverridesRecord, LegendPatch, LegendRecord, LegendSpec};
 pub use carto_render::page::legend::{LegendEntry, LegendLayout, SampleKind};
 mod page_export;
 pub use carto_core::command::{ArtPatch, FontPatch, PagePatch};

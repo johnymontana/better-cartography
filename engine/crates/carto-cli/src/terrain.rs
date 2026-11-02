@@ -11,11 +11,14 @@ mod authoring;
 mod classes;
 mod contours;
 mod source;
+mod surface;
 
 #[derive(Subcommand)]
 pub enum TerrainAction {
     /// Read elevation metadata and sampled heights; full statistics are opt-in.
     Info(InfoArgs),
+    /// Preview or publish shaded relief and original-support contours as one group.
+    Surface(surface::SurfaceArgs),
     /// Generate ordinary contour vectors from a prepared terrain layer.
     Contours(contours::ContourArgs),
     /// Generate physical slope/aspect class polygons with exact cell boundaries.
@@ -166,6 +169,7 @@ impl InfoArgs {
 pub fn run(action: TerrainAction, events: bool) -> Result<()> {
     let args = match action {
         TerrainAction::Info(args) => args,
+        TerrainAction::Surface(args) => return surface::run(args, events),
         TerrainAction::Contours(args) => return contours::run(args, events),
         TerrainAction::Classes(args) => return classes::run(args, events),
         TerrainAction::Run(args) => return run_classic(args),

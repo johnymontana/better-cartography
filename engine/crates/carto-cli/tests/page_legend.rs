@@ -216,6 +216,49 @@ fn a_legend_is_added_read_and_follows_a_new_rule_from_the_cli() {
     );
     let got = carto(&["art", "get", p, &legend]);
     assert_eq!(got[1], "legend 4 of 4 entries in 2 columns");
+    // Edit a row through the controlled CLI and re-open it through an export.
+    let ids = serde_json::json!({"art_id":legend}).to_string();
+    let list = carto(&[
+        "capability",
+        "invoke",
+        p,
+        "page.legend_override.list",
+        "--args",
+        &ids,
+    ]);
+    let list: serde_json::Value = serde_json::from_str(&list[0]).unwrap();
+    let list = &list["result"];
+    let edit = serde_json::json!({"art_id":legend,"expected_revision":list["revision"],
+        "action":{"op":"set","entry_id":list["entries"][0]["entry_id"],"label":"Manual legend title"}}).to_string();
+    let decision = carto(&[
+        "capability",
+        "check",
+        p,
+        "page.legend_override.apply",
+        "--args",
+        &edit,
+    ]);
+    let decision: serde_json::Value = serde_json::from_str(&decision[0]).unwrap();
+    let mut args = vec![
+        "capability",
+        "invoke",
+        p,
+        "page.legend_override.apply",
+        "--args",
+        &edit,
+    ];
+    if let Some(token) = decision["approval_id"].as_str() {
+        args.extend(["--approval", token]);
+    }
+    carto(&args);
+    let renamed = dir.path().join("renamed.svg");
+    carto(&["page", "export", p, "--page", "1", "--out", path(&renamed)]);
+    assert!(
+        svg_legend(&renamed)
+            .0
+            .iter()
+            .any(|t| t == "Manual legend title")
+    );
     // A too-short column leaves entries over, named, never dropped.
     carto(&["art", "set", p, &legend, "--max-height", "5mm"]);
     let got = carto(&["art", "get", p, &legend]);

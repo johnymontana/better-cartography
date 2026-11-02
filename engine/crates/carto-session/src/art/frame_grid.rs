@@ -32,6 +32,8 @@ pub struct FrameGridRow {
     pub kind: GridKind,
     pub interval: GridInterval,
     pub style: Appearance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<frame_grid::GridLabels>,
     /// The interval drawn (an automatic one resolved), in `unit`s; absent
     /// when the grid draws nothing (`warnings` says why).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -41,6 +43,11 @@ pub struct FrameGridRow {
     pub unit: String,
     /// How many of its lines cross the frame's box.
     pub line_count: usize,
+    /// Edge labels placed or suppressed by the page renderer.
+    #[serde(default)]
+    pub placed_labels: usize,
+    #[serde(default)]
+    pub suppressed_labels: usize,
     /// The portions of its lines that do not project into the frame CRS,
     /// which are not drawn.
     pub untransformable: Vec<Untransformable>,
@@ -118,26 +125,62 @@ impl Session {
         }
     }
 
+    /// Replace only the configuration the native sheet originally inspected.
+    pub fn set_frame_grids_if_current(
+        &mut self,
+        incarnation: &str,
+        art_id: &str,
+        expected: &[FrameGrid],
+        grids: Vec<FrameGrid>,
+    ) -> Result<bool, SessionError> {
+        if self.agent_document_control().incarnation_id().to_string() != incarnation {
+            return Err(problem(
+                "/art_id",
+                "stale",
+                "The document was replaced. Reopen the grid editor.",
+            ));
+        }
+        if self.grid_frame(art_id)?.4.grids != expected {
+            return Err(problem(
+                "/grids",
+                "stale",
+                "The frame’s grids changed. Reopen the grid editor to use the current settings.",
+            ));
+        }
+        self.set_frame_grids(art_id, grids)
+    }
+
     /// The map frame `art_id`'s grids and what each draws ([`FrameGrids`]).
     /// A node of another kind is refused at `/art_id`.
     pub fn frame_grids(&self, art_id: &str) -> Result<FrameGrids, SessionError> {
         let (id, name, w, h, view) = self.grid_frame(art_id)?;
         let drawn = frame_grid_lines(view, w, h, &self.project.crs);
+        let counts = if view.grids.iter().any(|grid| grid.labels.is_some()) {
+            carto_render::page::grid::frame_grid_label_counts(&self.project, id, &drawn)
+        } else {
+            vec![(0, 0); view.grids.len()]
+        };
         let grids = view
             .grids
             .iter()
             .zip(drawn.grids)
-            .map(|(grid, d)| FrameGridRow {
-                index: d.index,
-                kind: grid.kind.clone(),
-                interval: grid.interval,
-                style: grid.style.clone(),
-                resolved_interval: d.interval,
-                unit: d.unit,
-                line_count: d.line_count,
-                untransformable: d.untransformable,
-                warnings: d.warnings,
-            })
+            .zip(counts)
+            .map(
+                |((grid, d), (placed_labels, suppressed_labels))| FrameGridRow {
+                    index: d.index,
+                    kind: grid.kind.clone(),
+                    interval: grid.interval,
+                    style: grid.style.clone(),
+                    labels: grid.labels.clone(),
+                    resolved_interval: d.interval,
+                    unit: d.unit,
+                    line_count: d.line_count,
+                    placed_labels,
+                    suppressed_labels,
+                    untransformable: d.untransformable,
+                    warnings: d.warnings,
+                },
+            )
             .collect();
         Ok(FrameGrids {
             art_id: id,

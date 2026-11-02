@@ -112,9 +112,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.add_text"],
-            ffi: &["Engine.art_add_text"],
+            ffi: &["Engine.art_add_text", "Engine.art_add_text_native"],
             cli: &["art add text"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.commitText", "LayoutTextEditor"],
         },
     },
     Capability {
@@ -143,7 +143,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.text_get"],
             ffi: &["Engine.art_text_get"],
             cli: &["art get"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.editText", "LayoutTextEditor"],
         },
     },
     Capability {
@@ -185,10 +185,10 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#845",
         tests: TESTS,
         bindings: Bindings {
-            session: &["Session.set_text"],
-            ffi: &["Engine.art_text_set"],
+            session: &["Session.set_text", "Session.set_text_content_if_current"],
+            ffi: &["Engine.art_text_set", "Engine.art_text_set_content_native"],
             cli: &["art set"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.commitText", "LayoutTextEditor"],
         },
     },
     Capability {

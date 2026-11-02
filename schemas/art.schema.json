@@ -4,6 +4,12 @@
   "description": "The `$defs` of `schemas/art.schema.json`.",
   "type": "object",
   "properties": {
+    "preflight_request": {
+      "$ref": "#/$defs/PreflightRequest"
+    },
+    "preflight_report": {
+      "$ref": "#/$defs/PreflightReport"
+    },
     "page_spec": {
       "$ref": "#/$defs/PageSpec"
     },
@@ -223,6 +229,12 @@
     "legend_record": {
       "$ref": "#/$defs/LegendRecord"
     },
+    "legend_override_action": {
+      "$ref": "#/$defs/LegendOverrideAction"
+    },
+    "legend_overrides_record": {
+      "$ref": "#/$defs/LegendOverridesRecord"
+    },
     "length_or_none": {
       "$ref": "#/$defs/LengthOrNone"
     },
@@ -234,6 +246,8 @@
     }
   },
   "required": [
+    "preflight_request",
+    "preflight_report",
     "page_spec",
     "page_summary",
     "page_patch",
@@ -307,11 +321,312 @@
     "legend_spec",
     "legend_patch",
     "legend_record",
+    "legend_override_action",
+    "legend_overrides_record",
     "length_or_none",
     "heading_or_none",
     "art_path_preview"
   ],
   "$defs": {
+    "PreflightRequest": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "$ref": "#/$defs/PreflightProfile"
+        },
+        "scope": {
+          "$ref": "#/$defs/PreflightScope",
+          "default": {
+            "type": "document"
+          }
+        },
+        "output_intent": {
+          "description": "A PDF/X profile reference. When absent PDF/X uses the document press profile.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "profile"
+      ]
+    },
+    "PreflightProfile": {
+      "type": "string",
+      "enum": [
+        "pdfx4",
+        "proof"
+      ]
+    },
+    "PreflightScope": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "document"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "$ref": "#/$defs/PageId"
+            },
+            "type": {
+              "type": "string",
+              "const": "page"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "page_id"
+          ]
+        }
+      ]
+    },
+    "PageId": {
+      "description": "A page's stable identity.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "PreflightReport": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "request": {
+          "$ref": "#/$defs/PreflightRequest"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PreflightFinding"
+          }
+        },
+        "accepted_warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WarningAcceptance"
+          }
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "request",
+        "findings",
+        "accepted_warnings"
+      ]
+    },
+    "DocumentId": {
+      "description": "A document's stable identity. Assigned when a project is created (or\nwhen a package from before schema 5 is first opened) and kept across\nsaves; Save As forks it, recording the old id as the parent, so\nconversation history keyed by it is never silently shared (#496, #324).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "PreflightFinding": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/FindingCode"
+        },
+        "severity": {
+          "$ref": "#/$defs/FindingSeverity"
+        },
+        "target": {
+          "$ref": "#/$defs/FindingTarget"
+        },
+        "evidence": true,
+        "remedies": {
+          "description": "Operations for a user to review and run separately at this revision.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InvokeRequest"
+          }
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "target",
+        "evidence",
+        "remedies"
+      ]
+    },
+    "FindingCode": {
+      "type": "string",
+      "enum": [
+        "BLEED-01",
+        "FONT-01",
+        "TXT-01",
+        "IMG-02",
+        "CLR-01",
+        "ASSET-01",
+        "ATTR-01"
+      ]
+    },
+    "FindingSeverity": {
+      "type": "string",
+      "enum": [
+        "error",
+        "warning",
+        "note"
+      ]
+    },
+    "FindingTarget": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "document_id": {
+              "$ref": "#/$defs/DocumentId"
+            },
+            "type": {
+              "type": "string",
+              "const": "document"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "document_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "$ref": "#/$defs/PageId"
+            },
+            "type": {
+              "type": "string",
+              "const": "page"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "page_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "$ref": "#/$defs/PageId"
+            },
+            "art_id": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "type": {
+              "type": "string",
+              "const": "artwork"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "page_id",
+            "art_id"
+          ]
+        }
+      ]
+    },
+    "ArtId": {
+      "description": "An artwork node's stable identity, unique across every page.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "InvokeRequest": {
+      "description": "One call of an operation.",
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "description": "A manifest row id, e.g. `layer.opacity.set`.",
+          "type": "string"
+        },
+        "arguments": {
+          "description": "The row's arguments as a JSON object; `{}` when it takes none."
+        },
+        "expected_revision": {
+          "description": "The project revision the arguments were built against; refused as\n`stale_revision` before dispatch when the project is elsewhere.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "idempotency_key": {
+          "description": "Passed to #497's job registry as the retry key; ignored by rows\nthat start no job.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approval_id": {
+          "description": "The id of an approval the user granted for exactly this call\n(#322, `policy`): a call that needs approval runs only with it, and\nany call carrying one runs only when it matches a grant.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "operation_id",
+        "arguments"
+      ]
+    },
+    "WarningAcceptance": {
+      "description": "Receipt returned to the caller when a person accepts a report warning.\nA later report checks all fields before treating that warning as accepted.",
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "request": {
+          "$ref": "#/$defs/PreflightRequest"
+        },
+        "code": {
+          "$ref": "#/$defs/FindingCode"
+        },
+        "target": {
+          "$ref": "#/$defs/FindingTarget"
+        },
+        "evidence_sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "request",
+        "code",
+        "target",
+        "evidence_sha256"
+      ]
+    },
     "PageSpec": {
       "description": "A new page: its trim size and, optionally, its name, margins, bleed and\nposition among the pages.",
       "type": "object",
@@ -432,11 +747,6 @@
         "guides",
         "item_count"
       ]
-    },
-    "PageId": {
-      "description": "A page's stable identity.",
-      "type": "string",
-      "format": "uuid"
     },
     "Guide": {
       "description": "A ruler guide of a page: a line in page points that artwork can snap to.\nIt is not drawn in output.",
@@ -1559,11 +1869,6 @@
         "bottom"
       ]
     },
-    "ArtId": {
-      "description": "An artwork node's stable identity, unique across every page.",
-      "type": "string",
-      "format": "uuid"
-    },
     "AttributionScope": {
       "description": "Whose sources an attribution block credits.",
       "oneOf": [
@@ -2004,6 +2309,15 @@
       "description": "A change to a legend's own fields; absent fields are left as they are.\nIts link is [`ArtPatch::linked_frame`](crate::command::ArtPatch), as a\nscale bar's.",
       "type": "object",
       "properties": {
+        "overrides": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/LegendEntryOverride"
+          }
+        },
         "entries_policy": {
           "anyOf": [
             {
@@ -2071,6 +2385,62 @@
         }
       },
       "additionalProperties": false
+    },
+    "LegendEntryOverride": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/LegendEntryId"
+        },
+        "detached": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entry"
+      ]
+    },
+    "LegendEntryId": {
+      "description": "One legend entry's stable identity: the layer, the rule's index in the\nlayer's style and the rule's name (a raster ramp's is index 0 and the\nlayer's name). What manual overrides (#886) key on.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "rule_index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "rule_name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "rule_index",
+        "rule_name"
+      ]
     },
     "LegendPolicy": {
       "description": "Which entries a legend lists.",
@@ -2989,6 +3359,12 @@
             "frame": {
               "$ref": "#/$defs/ArtId"
             },
+            "overrides": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/LegendEntryOverride"
+              }
+            },
             "entries_policy": {
               "$ref": "#/$defs/LegendPolicy",
               "default": "all_rules"
@@ -3160,6 +3536,16 @@
         "kind": {
           "$ref": "#/$defs/GridKind"
         },
+        "labels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GridLabels"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "interval": {
           "description": "`\"auto\"` when absent.",
           "$ref": "#/$defs/GridInterval",
@@ -3227,6 +3613,74 @@
           ]
         }
       ]
+    },
+    "GridLabels": {
+      "description": "Tick and text offsets are physical page points. Precision counts fractional\nmetres, degrees or seconds, according to the selected format.",
+      "type": "object",
+      "properties": {
+        "sides": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/GridSide"
+          }
+        },
+        "format": {
+          "$ref": "#/$defs/GridLabelFormat"
+        },
+        "precision": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "inside": {
+          "type": "boolean"
+        },
+        "offset_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "font": {
+          "$ref": "#/$defs/FontSpec"
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sides",
+        "format",
+        "precision",
+        "inside",
+        "offset_pt",
+        "font",
+        "color"
+      ]
+    },
+    "GridSide": {
+      "description": "Requested labelled edges, in the frame's local coordinates.",
+      "type": "string",
+      "enum": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ]
+    },
+    "GridLabelFormat": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "decimal_degrees",
+        "dms"
+      ]
+    },
+    "Color": {
+      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+      "type": "string",
+      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
     },
     "GridInterval": {
       "description": "How far apart a grid's lines are: chosen from what the frame shows\n(`\"auto\"`, 3 to 12 lines an axis where the frame's aspect allows), or a\nfixed value (`{\"value\": 30}`): degrees for a graticule, grid-CRS units\nfor a projected grid.",
@@ -7239,6 +7693,16 @@
         "style": {
           "$ref": "#/$defs/Appearance"
         },
+        "labels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GridLabels"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "resolved_interval": {
           "description": "The interval drawn (an automatic one resolved), in `unit`s; absent\nwhen the grid draws nothing (`warnings` says why).",
           "type": [
@@ -7256,6 +7720,19 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0
+        },
+        "placed_labels": {
+          "description": "Edge labels placed or suppressed by the page renderer.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 0
+        },
+        "suppressed_labels": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 0
         },
         "untransformable": {
           "description": "The portions of its lines that do not project into the frame CRS,\nwhich are not drawn.",
@@ -8645,30 +9122,6 @@
         "sample_box_pt"
       ]
     },
-    "LegendEntryId": {
-      "description": "One legend entry's stable identity: the layer, the rule's index in the\nlayer's style and the rule's name (a raster ramp's is index 0 and the\nlayer's name). What manual overrides (#886) key on.",
-      "type": "object",
-      "properties": {
-        "layer_id": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "rule_index": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "rule_name": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "layer_id",
-        "rule_index",
-        "rule_name"
-      ]
-    },
     "SampleKind": {
       "description": "What an entry's sample shows.",
       "oneOf": [
@@ -8692,6 +9145,153 @@
           "type": "string",
           "const": "ramp"
         }
+      ]
+    },
+    "LegendOverrideAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "entry_id": {
+              "$ref": "#/$defs/LegendEntryId"
+            },
+            "label": {
+              "description": "Omitted leaves the label alone, null restores the rule's name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hidden": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "op": {
+              "type": "string",
+              "const": "set"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "entry_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "entry_ids": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LegendEntryId"
+              }
+            },
+            "op": {
+              "type": "string",
+              "const": "reorder"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "entry_ids"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "override_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "entry_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LegendEntryId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "op": {
+              "type": "string",
+              "const": "reconcile"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "override_id"
+          ]
+        }
+      ]
+    },
+    "LegendOverridesRecord": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LegendSourceRow"
+          }
+        },
+        "orphans": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/LegendEntryOverride"
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "entries",
+        "orphans"
+      ]
+    },
+    "LegendSourceRow": {
+      "type": "object",
+      "properties": {
+        "entry_id": {
+          "$ref": "#/$defs/LegendEntryId"
+        },
+        "source_label": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "layer_name": {
+          "type": "string"
+        },
+        "sample_kind": {
+          "$ref": "#/$defs/SampleKind"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "override_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "entry_id",
+        "source_label",
+        "label",
+        "layer_name",
+        "sample_kind",
+        "hidden"
       ]
     },
     "LengthOrNone": {
