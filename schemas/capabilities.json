@@ -10271,7 +10271,8 @@
       },
       "effect": "inspect",
       "prerequisites": [
-        "open_document"
+        "open_document",
+        "file_read"
       ],
       "cancellable": true,
       "undoable": false,
@@ -10388,7 +10389,8 @@
       "prerequisites": [
         "open_document",
         "unlocked",
-        "terrain_writable"
+        "terrain_writable",
+        "file_read"
       ],
       "cancellable": true,
       "undoable": true,
@@ -10499,7 +10501,8 @@
       },
       "effect": "inspect",
       "prerequisites": [
-        "open_document"
+        "open_document",
+        "file_read"
       ],
       "cancellable": true,
       "undoable": false,
@@ -10942,7 +10945,8 @@
           "Session.publish_staged_command"
         ],
         "ffi": [
-          "Engine.commit_extract_result_native"
+          "Engine.commit_extract_result_native",
+          "ExtractResultOperation.applied_receipt"
         ],
         "cli": [
           "capability invoke"
@@ -11186,7 +11190,11 @@
           "Session.capture_result_lease"
         ],
         "ffi": [
-          "Engine.begin_extract_result"
+          "Engine.begin_extract_result",
+          "ExtractResultOperation.job_id",
+          "ExtractResultOperation.prepare",
+          "PreparedExtractResult.preview_json",
+          "PreparedExtractResult.discard"
         ],
         "cli": [
           "capability invoke"
