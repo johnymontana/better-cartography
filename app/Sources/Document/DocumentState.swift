@@ -70,8 +70,7 @@ final class DocumentState {
     /// another workspace is shown. Pushed as host context (`active_page_id`).
     var activePageID: String?
     /// The characters selected in a text node (#911), pushed as
-    /// `selected_text_range`. Stays `nil` until the Layout text tool (#864)
-    /// sets it.
+    /// `selected_text_range`. Draft-only and marked text have no stored range.
     var selectedTextRange: HostContextPayload.TextRange?
 
     /// The one selected layer, which the inspectors edit; `nil` when none or

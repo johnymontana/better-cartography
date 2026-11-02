@@ -114,6 +114,8 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     /// gesture's phase (#852: a pinch in contents mode is one step when it
     /// ends).
     var onMagnify: ((CGFloat, CGPoint, NSEvent.Phase) -> Void)?
+    /// The active text editor retains focus when it cannot commit.
+    var admitPointer: (() -> Bool)?
     /// A press, a drag and a release; the flag is Shift.
     var onMouseDown: ((CGPoint, Bool) -> Void)?
     /// A double-click; `true` when it isolated a group (#855) or entered
@@ -214,6 +216,7 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard admitPointer?() != false else { return }
         window?.makeFirstResponder(self)
         // A double-click isolates a group (#855) or crops an image (#874);
         // on anything else it is a press like any other.
@@ -309,12 +312,17 @@ struct LayoutPageArtworkView: NSViewRepresentable {
         let renderer = context.coordinator
         view.delegate = renderer
         renderer.requestDisplay = { [weak view] in view?.needsDisplay = true }
+        model.focusPageCanvas = { [weak view] in
+            guard let view else { return }
+            view.window?.makeFirstResponder(view)
+        }
         view.onPan = { [weak model] dx, dy in model?.pan(dx: Double(dx), dy: Double(dy)) }
         // #852: over a frame in contents mode a pinch zooms its map.
         view.onMagnify = { [weak model] delta, point, phase in
             model?.canvasMagnify(by: Double(delta), at: point, phase: phase)
         }
         // The chosen tool's gesture: the pen's (#858) or a selection's (#849).
+        view.admitPointer = { [weak model] in model?.finishTextEditing() != false }
         view.onMouseDown = { [weak model] point, shift in model?.canvasMouseDown(at: point, shift: shift) }
         view.onDoubleClick = { [weak model] point in model?.canvasDoubleClick(at: point) ?? false }
         view.onMouseDragged = { [weak model] point, shift in model?.canvasMouseDragged(to: point, shift: shift) }

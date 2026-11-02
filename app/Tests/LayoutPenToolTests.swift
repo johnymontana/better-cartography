@@ -248,9 +248,8 @@ struct LayoutPenToolTests {
         #expect(f.model.chooseTool(.select))
         #expect(f.model.penDraft == nil)
         #expect(f.document.engine.revision() == revision)
-        // Text is not available yet.
-        #expect(!f.model.chooseTool(.text))
-        #expect(f.model.tool == .select)
+        #expect(f.model.chooseTool(.text))
+        #expect(f.model.tool == .text)
     }
 
     @Test func pAndVChooseTheToolFromTheFocusedCanvas() throws {
@@ -271,7 +270,7 @@ struct LayoutPenToolTests {
         // ⌘P is Print, never the pen.
         view.keyDown(with: try key("p", 35, .command))
         #expect(f.model.tool == .select)
-        #expect(LayoutTool.forKey("t") == nil, "Text has no key until #864")
+        #expect(LayoutTool.forKey("t") == .text)
     }
 
     @Test func aPressOnTheLastNodeAddsNoNodeAndTheSelectToolStillSelects() throws {
