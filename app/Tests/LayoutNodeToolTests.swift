@@ -81,6 +81,30 @@ struct LayoutNodeToolTests {
         f.manager.undo(); f.document.consumeNativeHistory()
     }
 
+    @Test func aDetailedStrokeAppliesOnceAndRefusesAStaleSheet() throws {
+        let f = try fixture("detailed-stroke")
+        defer { f.document.close() }
+        let engine = f.document.engine
+        let before = try engine.artAppearanceGet(artId: f.pathID)
+        let owner = engine.documentLifecycleControl()
+        let revision = engine.revision()
+        let spec = ##"{"kind":"stroke","paint":"#263641","width_profile":[[0,0],[0.5,6],[1,0]],"markers":{"end":{"shape":"triangle","size_pt":8}}}"##
+        func apply() throws {
+            f.manager.beginUndoGrouping()
+            defer { f.manager.endUndoGrouping() }
+            try f.model.applyStrokeDetails(to: f.pathID, slotID: nil, json: spec, owner: owner, revision: revision)
+        }
+        try apply()
+        let changed = try engine.artAppearanceGet(artId: f.pathID)
+        #expect(changed.contains("triangle") && changed.contains("width_profile"))
+        #expect(throws: (any Error).self) { try apply() }
+        #expect(engine.revision() == revision + 1)
+        f.manager.undo()
+        #expect(try engine.artAppearanceGet(artId: f.pathID) == before)
+        f.manager.redo()
+        #expect(try engine.artAppearanceGet(artId: f.pathID) == changed)
+    }
+
     @Test func aDragOfAnAnchorOrAHandleIsOneUndoStep() throws {
         let f = try fixture("drag")
         defer { f.document.close() }

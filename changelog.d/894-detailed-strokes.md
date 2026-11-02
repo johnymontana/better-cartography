@@ -1,0 +1,1 @@
+Page paths can taper through custom widths and carry a symbol at either open endpoint. A closed path or rectangle can place its stroke inside or outside its boundary. The Layout inspector, Outline Stroke, and page exports use the same contours.
