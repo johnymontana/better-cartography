@@ -624,6 +624,7 @@ dependencies = [
  "flate2",
  "gdal",
  "gdal-sys",
+ "geographiclib-rs",
  "geozero",
  "libc",
  "pkg-config",

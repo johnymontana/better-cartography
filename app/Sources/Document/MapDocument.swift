@@ -477,8 +477,14 @@ class MapDocument: DraftAwareDocument {
         if let expectedHistory, !current.sharesHistoryWith(other: expectedHistory) {
             throw EngineError.Failed(message: "This native Undo step belongs to a replaced map")
         }
-        let admission = try current.beginNativeEdit()
-        nativeHistory.adopt(admission.takePriorReceipts(), from: current)
+        return try beginNativeEngineEdit(in: current)
+    }
+
+    /// A draft bound to an incarnation gets its commit permit from that exact
+    /// owner, even if the engine is replaced while the draft is on screen.
+    func beginNativeEngineEdit(in owner: DocumentLifecycleControl) throws -> NativeEditAdmission {
+        let admission = try owner.beginNativeEdit()
+        nativeHistory.adopt(admission.takePriorReceipts(), from: owner)
         nativeHistory.consume()
         return admission
     }

@@ -815,6 +815,27 @@ impl Database {
         self.row_count(table)
     }
 
+    /// Native coordinates including Z and M, without a display transformation.
+    pub fn measurement_feature(
+        &self,
+        table: &str,
+        geometry_column: &str,
+        rowid: i64,
+    ) -> Result<Option<Vec<u8>>, DataError> {
+        let (t, g) = (quote_ident(table), quote_ident(geometry_column));
+        let sql = format!(
+            "SELECT CASE WHEN octet_length(wkb)>4194304 THEN error('measurement geometry exceeds 4 MiB') ELSE wkb END FROM (SELECT ST_AsWKB({g}::GEOMETRY) AS wkb FROM {t} WHERE rowid=? AND {g} IS NOT NULL)"
+        );
+        self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query(duckdb::params![rowid])?;
+            Ok(match rows.next()? {
+                Some(r) => Some(r.get(0)?),
+                None => None,
+            })
+        })
+    }
+
     /// The geometry of the row `rowid` of `table` in lon/lat (#778): its
     /// `ST_GeometryType` (`LINESTRING`, `MULTIPOLYGON`, …) and its
     /// well-known text in EPSG:4326, longitude first, transformed from the

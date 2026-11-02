@@ -144,6 +144,7 @@ enum MainMenu {
         m.addItem(item("Projection", projection))
         m.addItem(withTitle: "Projection…", action: #selector(MapDocument.chooseProjection(_:)), keyEquivalent: "P")
         m.addItem(withTitle: "Visibility Analysis Settings…", action: #selector(MapDocument.showVisibilitySettings(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Measurement Inspector…", action: #selector(MapDocument.showMeasurementInspector(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Ask Assistant", action: #selector(MapWindowController.askAssistant(_:)), keyEquivalent: "k")
         m.addItem(withTitle: "Apply Assistant Proposal", action: #selector(MapWindowController.applyAssistantProposal(_:)), keyEquivalent: "\r")
