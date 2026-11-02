@@ -139,7 +139,7 @@ impl ColorSamplerV1 {
             self.control.check_cancelled()?;
             return Ok([0.0; 4]);
         }
-        let expected_coverage = if bounds.is_some() {
+        let (supported_polygon, expected_coverage) = if bounds.is_some() {
             let clipped = polygon
                 .clip(0, (first[0] - anchor[0]) as f64, true)?
                 .clip(0, (end[0] - anchor[0]) as f64, false)?
@@ -153,10 +153,25 @@ impl ColorSamplerV1 {
             {
                 return Err(unsupported("clipped source coverage is not representable"));
             }
-            ratio
+            (clipped, ratio)
         } else {
-            1.0
+            (polygon, 1.0)
         };
+        // Along a raster edge, the supported part can be a tiny triangle. Split
+        // that same polygon about a nearby vertex: interpolating its cell cuts
+        // at the original pixel origin can round away a significant fraction
+        // of its height. The denominator still includes the entire footprint.
+        let local_origin = if expected_coverage < 1.0 {
+            supported_polygon.points[0]
+        } else {
+            [0.0; 2]
+        };
+        let mut supported_polygon = supported_polygon;
+        if local_origin != [0.0; 2] {
+            for point in &mut supported_polygon.points[..supported_polygon.length] {
+                *point = subtract(*point, local_origin);
+            }
+        }
         let count = ((end[0] - first[0]) as u64)
             .checked_mul((end[1] - first[1]) as u64)
             .ok_or_else(|| unsupported("color footprint bounding-box work overflows"))?;
@@ -169,11 +184,11 @@ impl ColorSamplerV1 {
                 self.control.check_cancelled()?;
                 let x = (column - anchor[0]) as f64;
                 let y = (row - anchor[1]) as f64;
-                let clipped = polygon
-                    .clip(0, x, true)?
-                    .clip(0, x + 1.0, false)?
-                    .clip(1, y, true)?
-                    .clip(1, y + 1.0, false)?;
+                let clipped = supported_polygon
+                    .clip(0, x - local_origin[0], true)?
+                    .clip(0, (x + 1.0) - local_origin[0], false)?
+                    .clip(1, y - local_origin[1], true)?
+                    .clip(1, (y + 1.0) - local_origin[1], false)?;
                 let area = clipped.area();
                 if area == 0.0 {
                     continue;
