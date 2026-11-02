@@ -19,8 +19,8 @@ first.
 
 ## Download an internal Mac preview
 
-Each completed milestone has an internal prerelease for repository readers using Apple
-silicon and macOS 27 or later. They are ad-hoc signed and not notarized. The latest is the
+M1 to M4 each have an internal prerelease for repository readers using Apple silicon and
+macOS 27 or later. They are ad-hoc signed and not notarized. The latest is the
 [M4 Data acquisition preview, 0.5.0](https://github.com/johnymontana/better-cartography/releases/tag/v0.5.0-m4);
 its [download and installation instructions](docs/releases/m4-preview.md) cover
 authenticated GitHub downloads, checksums, manual macOS approval and known limitations.

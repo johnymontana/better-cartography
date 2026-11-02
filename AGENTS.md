@@ -20,8 +20,7 @@ for every milestone. They override anything below that conflicts:
 - Hosted CI is the merge gate. It runs when a reviewed pull request gets the `approved`
   label; `scripts/merge-queue.sh` (#732) merges approved pull requests whose checks are green.
   Pull requests that change only `docs/`, `changelog.d/`, `website/` or root Markdown files
-  get no run and merge without one. `scripts/local-ci.sh` is not a requirement:
-  it is the fallback, and a train of it is the preferred way to land a batch (see *Build and test*).
+  get no run and merge without one. `scripts/local-ci.sh` is the fallback, not a requirement.
 - Local-only inference and truthful reporting stay mandatory.
 
 ## Beta 0.5: tester feedback
@@ -49,6 +48,8 @@ policy of its time. Read `docs/m1-status.md` and the active milestone's record,
 M3.5 Terrain v2 → M5.5 → M6 → M7**. M5 was re-sliced on 2026-10-25 into 79 "A tester can …"
 issues (#837–#915, label `m5-slice`); the original M5 issues are their parents, labelled `type:epic`,
 and the loop picks slices only. The plan and the owner's decisions D-1 to D-8 are recorded on #68.
+Milestone 18, "Map 1 - Fire tower viewshed reference map" (27 open issues on 2026-11-01),
+exists; the owner has not placed it in the sequence.
 M5 is being implemented now: on 2026-11-01, 47 of the 79 slices were merged
 (`docs/m5-status.md`). M2 Terrain v1
 ([#40](https://github.com/johnymontana/better-cartography/issues/40)) and the M3 Interactive
@@ -74,8 +75,9 @@ every implemented v1 capability,
 report unavailable v2 operations honestly, and add their coverage through #477 when they
 ship. The exact mapping and proposed M3 issue wording are in `docs/m2-status.md`.
 The exact current preview and deferral mapping is in `docs/m3/671-interactive-preview-scope.md`
-and `docs/m3.1-status.md`. The missing actual 16 GB qualification is unmet; it is now an
-M6 release-qualification gate (#509, #511), not an M3.1 one (#50 was rewritten on 2026-10-16).
+and `docs/m3.1-status.md`. The missing actual 16 GB qualification is unmet; it is now part
+of M6 release qualification #511 (with named-hardware resource and latency qualification
+#509), not an M3.1 gate (#50 was rewritten on 2026-10-16).
 Explicit issue dependencies, current review/CI/native rules and owner authorization still
 apply; a scope move or this documentation handoff does not authorize code or release work.
 
@@ -147,18 +149,20 @@ renders and a CLI smoke export on Natural Earth, then builds the app. `xcodebuil
 harmless CoreSimulator noise on this toolchain; ignore it. The app links MLX, whose Metal
 shaders need Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per
 Xcode install.
-Hosted CI runs once per pull request, when the `approved` label is added, and on every push
-to main; a Linux guard job (deployment targets, local-only guard, `cargo fmt`) runs first and
+Hosted CI runs on every push to main and on a pull request's `labeled` and `synchronize`
+events: adding the `approved` label starts the real run, and a push to an approved pull
+request runs it again (other labels start a run whose jobs skip; see below). A Linux guard job (deployment targets, local-only guard, `cargo fmt`) runs first and
 the App job is skipped when no app-affecting path changed. The two macOS jobs run side by
-side on self-hosted runners on the owner's Mac, two pairs since 2026-10-31 (labels
-`carto-engine` and `carto-app`; either runner of a pair takes a job):
+side on self-hosted runners on the owner's Mac, two of each since 2026-10-31. Jobs go by
+label: either `carto-engine` runner takes an engine (or guard) job, either `carto-app` runner
+an app job.
 
 | Runners | Directory | Started by |
 |---|---|---|
 | `m3max-engine`, `m3max-app` (since 2026-10-24) | `~/actions-runner/{engine,app}` | launchd services |
 | `m3max-engine2`, `m3max-app2` (since 2026-10-31) | `~/actions-runner/{engine2,app2}`, `_work` on `/Volumes/Samsung2T` | a terminal: `cd ~/actions-runner/<r> && nohup ./run.sh >> run.log 2>&1 &` |
 
-launchd jobs cannot reach the removable volume, so the second pair runs from a terminal and
+launchd jobs cannot reach the removable volume, so the second two run from a terminal and
 does not survive a reboot or logout; restart it by hand. Each runner keeps its build
 directories under its tool cache, so runs are incremental and cost nothing; at job start CI
 prunes stale workspace artifact sets, incremental directories and test, binary and example
@@ -173,22 +177,24 @@ refuses even the Linux guard job. A self-hosted runner is one build slot on the 
 sets `concurrency: ci-${{ github.ref }}` with `cancel-in-progress: true`. Adding any label
 to a pull request (`ci-failed`, `in-progress`, …) therefore starts a new run, whose jobs skip
 unless the label is `approved`, and that run cancels the pull request's run in progress; the
-merge queue then labels the cancelled run `ci-failed`. Add labels only when no run is in
+merge queue then labels the pull request `ci-failed`. Add labels only when no run is in
 progress on that pull request. Removing a label and commenting start no run.
 
 Under load the hosted jobs flake a few times a day: a SIGSEGV in the `carto_session` test
-binary, temp-dir fixtures vanishing (`Could not open GDAL dataset …/T/.tmp…`), timing
-budgets, and 10–20 s `eventually` deadlines in the app tests (`NativeAgentChatTests` now
-allows 40 s, #968). Re-run the failed jobs once (`gh run rerun <run> --failed`) before any
-repair; the M5 scheduler does this itself when the pull request still merges cleanly.
+binary (runs 41313095471 on #984 and 41357060162 attempt 3 on #988, 2026-11-01), temp-dir
+fixtures vanishing (`Could not open GDAL dataset …/T/.tmp…`, main run 41355179831 attempt
+2), timing budgets, and 10–20 s `eventually` deadlines in the app tests
+(`NativeAgentChatTests` now allows 40 s, #968). All of those passed on re-run. Before any
+repair, re-run the failed jobs once (`gh run rerun <run> --failed`) and remove the
+`ci-failed` label, since the merge queue skips a labelled pull request; the M5 scheduler
+does both itself when the pull request still merges cleanly.
 
 `scripts/local-ci.sh <pr> [<pr>...]` builds the merge commit GitHub would test and runs every
 `run:` step of `ci.yml` from it in a persistent worktree (`.claude/worktrees/localci`). It is
-the fallback when the hosted runners cannot be used, and a train of it is the preferred way to
-land a batch of approved pull requests: each head is merged in turn and the steps run once
-(on 2026-11-01 one train gated a batch of slice pull requests, which then merged in order
-within two minutes). Merge the train in the receipt's order and check that main's tree
-equals its `LOCAL CI tree`. It runs the engine
+the fallback when the hosted runners cannot be used, or the way to test a batch of approved
+pull requests together before they merge: several form a train, each head is merged in turn
+and the steps run once. Merge the train by hand in the receipt's order and check that main's
+tree equals its `LOCAL CI tree`. It runs the engine
 and app jobs concurrently unless the train changes `engine/` or `vendor/`: those runs are serial
 because the scene A/B gate temporarily checks out the base in the shared worktree (#697).
 `CARTO_LOCAL_CI_SERIAL=1` forces serial execution for any change. It skips the app job when no
@@ -227,10 +233,12 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   done.
 - Start from current `origin/main` (`git fetch origin` and rebase onto it). If `git rev-parse
   --is-shallow-repository` prints `true`, run `git fetch --unshallow origin` before rebasing.
-  Once a branch is pushed, bring it up to date by merging `origin/main` into it, never by
-  rebasing: the permission classifier refuses force-pushes. Repairs of a `ci-failed` pull
-  request work the same way; the M5 scheduler's repair also merges the heads of older approved
-  slice pull requests (the train, `scripts/roadmap/README.md`).
+  A loop's own fix round on its not-yet-approved branch still rebases onto `origin/main` and
+  pushes with `--force-with-lease` (`scripts/roadmap/m4-round.js`); nobody else has merged
+  that head. A repair of an approved pull request, by the M5 scheduler's repair child or by
+  hand, merges `origin/main` (and, in the scheduler, the heads of older approved slice pull
+  requests: the train, `scripts/roadmap/README.md`) into the branch and pushes plainly; it
+  never rebases or force-pushes, and the permission classifier refuses force-pushes there.
 - A reviewed pull request gets the `approved` label from whoever ran the review loop: since
   2026-10-25 the orchestrating agent adds it itself once the correctness review has no
   must-fix finding, so the owner is not needed for routine merges. That label starts hosted CI on it
@@ -241,13 +249,13 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   without one. The queue merges oldest first and holds newer slice pull requests (`issue-*`
   branches) while the oldest approved slice's CI is pending or it is being repaired
   (`scripts/roadmap/README.md`). A failed run labels the pull request `ci-failed` with the
-  reason; re-run the failed jobs once if it looks like a load flake (see Build and test),
-  otherwise fix, push, and remove the label. Adding a label while a run is in progress
+  reason; if it looks like a load flake, re-run the failed jobs once and remove the label
+  (see Build and test), otherwise fix, push, and remove the label. Adding a label while a run is in progress
   cancels that run (see Build and test). Hosted CI tests each pull request against main as it was
   when the run started; the run on main after the merge, which also carries the scene
   regression gate, catches what two merges in a row break together. `scripts/local-ci.sh
-  <pr> [<pr>...]` as a train is the preferred way to land a batch of approved pull requests,
-  and the fallback when the hosted runners cannot be used: merge the train in order, then
+  <pr> [<pr>...]` is the fallback when the hosted runners cannot be used, or when a batch
+  should be tested together as a train before it merges: merge the train in order, then
   check that `main`'s tree equals the `LOCAL CI tree` the receipt printed. Run it again if
   `main` moved after the run. `docs/m1-status.md` lists the files that usually conflict and
   how to resolve them.

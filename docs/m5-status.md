@@ -12,7 +12,8 @@ is [ADR 0015](adr/0015-page-and-artwork-coordinates.md).
 
 M3.1 and M4 are implemented and wait only for their owner acceptance epics #50 and #58
 ([M3.1](m3.1-status.md), [M4](m4-status.md)). After M5 come M5.1 Studio production,
-M3.5 Terrain v2, M5.5, M6 and M7.
+M3.5 Terrain v2, M5.5, M6 and M7. Milestone 18, "Map 1 - Fire tower viewshed reference
+map" (27 open issues on 2026-11-01), exists; the owner has not placed it in the sequence.
 
 ## Owner decisions (2026-10-25, on #68)
 
@@ -136,12 +137,15 @@ the M5 scheduler. In short:
   (implement, one correctness review, fix) and adds the `approved` label when no must-fix
   finding remains. Its control file `.claude/plans/m5-control.json` sets slots, pause and the
   load ceiling without a restart.
-- `approved` starts hosted CI on the two self-hosted runner pairs. `scripts/merge-queue.sh`
+- `approved` starts hosted CI on the self-hosted runners. `scripts/merge-queue.sh`
   merges green pull requests oldest first; newer slices wait while the oldest approved slice's
   CI is pending, or for up to 90 minutes while it is `ci-failed` and being repaired. Tooling
   and documentation pull requests neither wait nor hold.
-- A red run on a pull request that merges cleanly is re-run once before any repair. Repairs
-  merge main and the heads of older approved slice pull requests (the train) into the branch;
-  they never rebase or force-push.
-- A `scripts/local-ci.sh` train is the preferred way to land a batch of approved slices: merge
-  them in the receipt's order and check main's tree against its `LOCAL CI tree`.
+- A red run on a pull request that merges cleanly has its failed jobs re-run once and its
+  `ci-failed` label removed before any repair. Repairs of approved pull requests merge main
+  and the heads of older approved slice pull requests (the train) into the branch; they never
+  rebase or force-push.
+- `scripts/local-ci.sh` is the fallback, or the way to test a batch together before it merges.
+  On 2026-11-01 nine approved slice pull requests (#973, #974, #977, #980, #982, #983, #985,
+  #986, #987) were tested in one local-CI train and merged by hand in the receipt's order,
+  with main's tree checked against its `LOCAL CI tree`.

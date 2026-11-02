@@ -59,6 +59,6 @@ the fetched Tetons download, so CI skips it.
 ## Merge policy
 
 Unchanged from AGENTS.md: a reviewed pull request gets the `approved` label, hosted CI runs on
-the self-hosted runners, and `scripts/merge-queue.sh` merges it when green; a
-`scripts/local-ci.sh` train lands a batch. M4 issues were implemented with
+the self-hosted runners, and `scripts/merge-queue.sh` merges it when green;
+`scripts/local-ci.sh` is the fallback, or the way to test a batch together as a train. M4 issues were implemented with
 `scripts/roadmap/m4-round.js` ([roadmap scripts](../scripts/roadmap/README.md)).
