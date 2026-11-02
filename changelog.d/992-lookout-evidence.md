@@ -1,0 +1,1 @@
+Curate lookout sites in Record Details with cited structures, operating episodes, reported heights and coordinate corrections. Recheck changed source records against the retained originals before applying local edits.
