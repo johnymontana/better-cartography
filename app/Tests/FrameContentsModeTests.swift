@@ -438,6 +438,26 @@ struct FrameContentsModeTests {
         #expect(extent(f.document.engine.viewExtent()) == f.view)
     }
 
+    @Test func enteringFrameContentsRetiresThePageShapeTool() throws {
+        let f = try fixture("from-ellipse")
+        defer { f.document.close() }
+        f.model.selectItems([f.frame])
+        #expect(f.model.chooseTool(.ellipse))
+        let inside = f.geometry.viewPoint(CGPoint(x: 190, y: 170))
+        f.model.canvasMouseDown(at: inside, shift: false)
+        #expect(f.model.shapeDraft != nil)
+        let revision = f.document.engine.revision()
+        #expect(f.model.toggleFrameContents())
+        #expect(f.model.tool == .select && f.model.shapeDraft == nil)
+        #expect(!f.model.canvasReturn())
+        f.model.canvasMouseDown(at: inside, shift: false)
+        #expect(f.model.activeFrameContents?.gesture != nil && f.model.shapeDraft == nil)
+        f.model.canvasMouseUp(at: inside)
+        f.model.beginFrameAnchorEditing()
+        #expect(!f.model.canvasReturn())
+        #expect(f.document.engine.revision() == revision)
+    }
+
     @Test func anotherToolPageOrSelectionLeavesContentsMode() throws {
         let f = try fixture("leave")
         defer { f.document.close() }

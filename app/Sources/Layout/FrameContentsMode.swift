@@ -54,6 +54,9 @@ extension LayoutWorkspaceModel {
             refuse("The map of “\(frame.name)” cannot be panned here; type its centre and scale in the inspector.")
             return false
         }
+        // The frame owns the next drag and Return. Retire any page-tool draft
+        // through the same transition as choosing Select in the palette.
+        guard chooseTool(.select) else { return false }
         selectItems([artID])
         frameContents = session
         clearError()
