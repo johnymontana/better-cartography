@@ -22,6 +22,32 @@ pub struct LookoutUpdate {
     pub reconcile_source: Option<EvidenceReason>,
 }
 
+fn validate_observer_xy(crs: &carto_core::Crs, xy: [f64; 2]) -> Result<(), DataError> {
+    let sr = crate::vector::quiet_spatial_ref(&crs.to_auth_string())
+        .ok_or_else(|| invalid("Choose a recognized geographic or projected source CRS."))?;
+    if !xy.iter().all(|v| v.is_finite()) || !(sr.is_geographic() || sr.is_projected()) {
+        return Err(invalid(
+            "Enter finite coordinates in a geographic or projected source CRS.",
+        ));
+    }
+    if sr.is_geographic() {
+        // OGR point data use traditional X/Y order. Geographic CRSs can use degrees,
+        // radians or grads; compare in radians before writing the source point.
+        let unit = sr.angular_units();
+        let [lon, lat] = xy.map(|v| v.abs() * unit);
+        if !unit.is_finite()
+            || unit <= 0.0
+            || lon > std::f64::consts::PI + 4.0 * f64::EPSILON
+            || lat > std::f64::consts::FRAC_PI_2 + 4.0 * f64::EPSILON
+        {
+            return Err(invalid(
+                "The longitude or latitude is outside the source CRS angular domain.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn prepare_lookout_update(
     db: Database,
     fork: &GeographicFork,
@@ -39,6 +65,7 @@ pub fn prepare_lookout_update(
     let feature = &update.feature_id;
     let mut stage = if let Some(c) = &update.correction {
         c.evidence.validate(&update.record).map_err(invalid)?;
+        validate_observer_xy(&fork.crs, c.source_xy)?;
         prepare_edit(
             db,
             fork,
@@ -240,14 +267,11 @@ pub(super) fn evidence_flags(evidence: Option<&CuratedLookout>) -> Vec<LookoutFi
         flags.push(LookoutFilter::DuplicateCandidate);
     }
     if record.episodes.values().enumerate().any(|(i, a)| {
-        record.episodes.values().skip(i + 1).any(|b| {
-            a.status != OperationalStatus::Unknown
-                && b.status != OperationalStatus::Unknown
-                && a.status != b.status
-                && a.observed_on.is_some()
-                && a.observed_on == b.observed_on
-                && a.structure_id == b.structure_id
-        })
+        record
+            .episodes
+            .values()
+            .skip(i + 1)
+            .any(|b| a.possibly_contradicts(b))
     }) || record.heights.values().enumerate().any(|(i, a)| {
         record.heights.values().skip(i + 1).any(|b| {
             if a.reference == HeightReference::Unknown
@@ -316,4 +340,45 @@ pub(super) fn lookout_queue(
         }
     }
     Ok(GeographicPage::Ids { ids, next })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use carto_core::{Crs, lookout_evidence::OperatingEpisode};
+    use serde_json::json;
+
+    #[test]
+    fn geographic_domains_use_the_source_angular_unit_and_preserve_projected_coordinates() {
+        assert!(validate_observer_xy(&Crs::Epsg { code: 4326 }, [-113.0, 999.0]).is_err());
+        assert!(validate_observer_xy(&Crs::Epsg { code: 4269 }, [181.0, 60.0]).is_err());
+        assert!(validate_observer_xy(&Crs::Epsg { code: 4326 }, [-180.0, 90.0]).is_ok());
+        // NTF (Paris) uses grads. Its northern limit is 100 grads.
+        assert!(validate_observer_xy(&Crs::Epsg { code: 4807 }, [0.0, 99.0]).is_ok());
+        assert!(validate_observer_xy(&Crs::Epsg { code: 4807 }, [0.0, 101.0]).is_err());
+        assert!(validate_observer_xy(&Crs::Epsg { code: 32100 }, [242005.0, 492995.0]).is_ok());
+    }
+
+    #[test]
+    fn queue_compares_observations_and_explicit_intervals_without_inventing_continuity() {
+        let year = |v| json!({"year":v,"qualifier":"reported"});
+        let mut a: OperatingEpisode = serde_json::from_value(
+            json!({"structure_id":"cab","status":"staffed","continuous":true,
+            "first_operated":year(1960), "last_operated":year(1970), "citation_id":"a"}),
+        )
+        .unwrap();
+        let b: OperatingEpisode = serde_json::from_value(
+            json!({"structure_id":"cab","status":"closed","continuous":true,
+            "first_operated":year(1966), "last_operated":year(1966), "citation_id":"b"}),
+        )
+        .unwrap();
+        let mut observed:OperatingEpisode=serde_json::from_value(json!({"structure_id":"cab","status":"unstaffed","continuous":false,
+            "observed_on":{"year":1966,"month":7,"day":1,"qualifier":"reported"},"citation_id":"log"})).unwrap();
+        assert!(a.possibly_contradicts(&b));
+        assert!(a.possibly_contradicts(&observed));
+        observed.structure_id = Some("replacement".into());
+        assert!(!a.possibly_contradicts(&observed));
+        a.continuous = false;
+        assert!(!a.possibly_contradicts(&b));
+    }
 }

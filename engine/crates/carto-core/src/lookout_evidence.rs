@@ -117,6 +117,61 @@ pub struct OperatingEpisode {
     pub continuous: bool,
     pub citation_id: String,
 }
+pub type CalendarWindow = ([u16; 3], [u16; 3]);
+
+impl OperatingEpisode {
+    fn continuous_bounds(&self) -> Option<(CalendarWindow, CalendarWindow)> {
+        if !self.continuous {
+            return None;
+        }
+        let (first, last) = (self.first_operated?, self.last_operated?);
+        if first.qualifier != DateQualifier::Reported || last.qualifier != DateQualifier::Reported {
+            return None;
+        }
+        Some((first.calendar_bounds().ok()?, last.calendar_bounds().ok()?))
+    }
+
+    /// Only the inner interval is guaranteed for every possible pair of boundary dates.
+    pub fn documented_interval(&self) -> Option<CalendarWindow> {
+        let (first, last) = self.continuous_bounds()?;
+        (first.1 <= last.0).then_some((first.1, last.0))
+    }
+
+    pub fn reported_observations(&self) -> impl Iterator<Item = CalendarWindow> {
+        [
+            self.observed_on,
+            self.first_operated
+                .filter(|_| self.status == OperationalStatus::Staffed),
+            self.last_operated
+                .filter(|_| self.status == OperationalStatus::Staffed),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|d| d.qualifier == DateQualifier::Reported)
+        .filter_map(|d| d.calendar_bounds().ok())
+    }
+
+    /// The review queue includes possible overlaps at the source's precision. Endpoints
+    /// without an explicit continuous status do not supply observations between them.
+    fn possible_windows(&self) -> impl Iterator<Item = CalendarWindow> {
+        let interval = self
+            .continuous_bounds()
+            .map(|(first, last)| (first.0, last.1));
+        interval.into_iter().chain(self.reported_observations())
+    }
+    pub fn possibly_contradicts(&self, other: &Self) -> bool {
+        self.status != OperationalStatus::Unknown
+            && other.status != OperationalStatus::Unknown
+            && self.status != other.status
+            && (self.structure_id.is_none()
+                || other.structure_id.is_none()
+                || self.structure_id == other.structure_id)
+            && self
+                .possible_windows()
+                .any(|(a, b)| other.possible_windows().any(|(c, d)| a <= d && c <= b))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HeightReference {
