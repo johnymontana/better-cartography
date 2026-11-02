@@ -26,13 +26,13 @@ pub(super) fn comparison_sql(
       incoming_records AS (SELECT {key}::VARCHAR k,{sig} sig FROM {incoming}),
       local_records AS (SELECT {LOCAL_ID} fid,{sig} sig,unnest({SOURCE_KEYS}::JSON::VARCHAR[]) k FROM {current}),
       relatives AS (SELECT k,count(*) n,min(fid) fid,min(sig) sig FROM local_records GROUP BY k),
-      source_diff AS (SELECT coalesce(b.k,i.k) k,b.sig before,i.sig after FROM base_records b FULL JOIN incoming_records i ON b.k=i.k)
-      SELECT d.k,d.before,d.after,coalesce(r.n,0) relatives,r.fid,
-        CASE WHEN d.before IS NOT DISTINCT FROM d.after THEN 'unchanged'
-             WHEN d.before IS NULL AND r.k IS NULL THEN 'use_incoming'
-             WHEN d.after IS NULL AND r.k IS NULL THEN 'converged'
-             WHEN r.n=1 AND r.fid='site-'||system.main.sha256('{id}:'||d.k) AND r.sig=d.after THEN 'converged'
-             WHEN r.n=1 AND r.fid='site-'||system.main.sha256('{id}:'||d.k) AND r.sig=d.before THEN 'use_incoming'
+      source_diff AS (SELECT coalesce(b.k,i.k) k,b.sig base_sig,i.sig incoming_sig FROM base_records b FULL JOIN incoming_records i ON b.k=i.k)
+      SELECT d.k,d.base_sig,d.incoming_sig,coalesce(r.n,0) relatives,r.fid,
+        CASE WHEN d.base_sig IS NOT DISTINCT FROM d.incoming_sig THEN 'unchanged'
+             WHEN d.base_sig IS NULL AND r.k IS NULL THEN 'use_incoming'
+             WHEN d.incoming_sig IS NULL AND r.k IS NULL THEN 'converged'
+             WHEN r.n=1 AND r.fid='site-'||system.main.sha256('{id}:'||d.k) AND r.sig=d.incoming_sig THEN 'converged'
+             WHEN r.n=1 AND r.fid='site-'||system.main.sha256('{id}:'||d.k) AND r.sig=d.base_sig THEN 'use_incoming'
              ELSE 'conflict' END resolution,
         coalesce(r.n=1 AND r.fid='site-'||system.main.sha256('{id}:'||d.k),false) ordinary
         FROM source_diff d LEFT JOIN relatives r ON r.k=d.k")
@@ -120,7 +120,7 @@ pub fn prepare_source_comparison(
     ))?;
     let digest = copy_digest(db, &incoming, fields, fork, control)?;
     compare(db, fork, &original.qualified, &current, &incoming, fields)?;
-    let (source_added,source_removed,source_changed,conflicts)=db.conn().query_row("SELECT count(*) FILTER(WHERE before IS NULL),count(*) FILTER(WHERE after IS NULL),count(*) FILTER(WHERE before IS NOT NULL AND after IS NOT NULL AND before<>after),count(*) FILTER(WHERE resolution='conflict') FROM temp.main.__carto_geo_compare",[],
+    let (source_added,source_removed,source_changed,conflicts)=db.conn().query_row("SELECT count(*) FILTER(WHERE base_sig IS NULL),count(*) FILTER(WHERE incoming_sig IS NULL),count(*) FILTER(WHERE base_sig IS NOT NULL AND incoming_sig IS NOT NULL AND base_sig<>incoming_sig),count(*) FILTER(WHERE resolution='conflict') FROM temp.main.__carto_geo_compare",[],
         |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
     stage.changed_features=db.conn().prepare("SELECT k FROM temp.main.__carto_geo_compare WHERE resolution<>'unchanged' ORDER BY (resolution='conflict') DESC,k LIMIT 64")?.query_map([],|r|r.get(0))?.collect::<Result<_,_>>()?;
     stage.fork.incoming = Some(IncomingGeography {
