@@ -1024,6 +1024,8 @@ const SAFE_JOBS: &[&str] = &[
     // Apply resolves its output protection and enters the History publication gate.
     "data.result.preview",
     "data.result.apply",
+    "data.geographic.preview",
+    "data.geographic.apply",
     "data.geometry.preview_repair",
     "data.geometry.apply_repair",
     // #506 attaches the exact run/registry owner through immutable preparation,

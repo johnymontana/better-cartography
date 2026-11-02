@@ -695,6 +695,9 @@ pub enum ResultRunOutcome {
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct ResultSchemas {
+    geographic_request: crate::geographic_fork::GeographicRequest,
+    geographic_query: carto_data::derived_result::geographic::GeographicQuery,
+    geographic_outcome: crate::geographic_fork::invocation::GeographicOutcome,
     request: ExtractResultRequest,
     repair_request: RepairGeometryRequest,
     inspection: GeometryInspection,

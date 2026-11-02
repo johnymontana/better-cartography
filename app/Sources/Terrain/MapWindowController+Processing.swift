@@ -43,6 +43,7 @@ extension MapWindowController {
     }
 
     @objc func stopProcessingOnClose(_ notification: Notification) {
+        processingWorkspace?.geographic.invalidate()
         processingWorkspace?.geometry.retire()
         processingWorkspace?.extract.retire()
         processingWorkspace?.surface.stop()

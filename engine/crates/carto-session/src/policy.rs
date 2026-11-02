@@ -338,6 +338,15 @@ fn implicit_layer_ids(
             }
         }
     }
+    if row.id == "data.geographic.apply" {
+        if let Some(layer) = arguments
+            .pointer("/request/action/layer")
+            .and_then(Value::as_str)
+        {
+            out.push(layer.to_owned());
+        }
+        return;
+    }
     // Extraction reads its input. Only refreshing a result writes existing
     // layers, whose identities come from the saved descriptor, never the caller.
     if matches!(row.id, "data.result.apply" | "data.geometry.apply_repair") {

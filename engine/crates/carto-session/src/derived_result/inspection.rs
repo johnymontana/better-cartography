@@ -145,18 +145,19 @@ impl Session {
     }
 }
 
-struct ReadOwner {
+#[derive(Clone)]
+pub(crate) struct ReadOwner {
     guard: crate::terrain::TerrainReadGuard,
     agent: Option<crate::AgentRunControl>,
 }
 impl ReadOwner {
-    fn capture(session: &Session) -> Result<Self, SessionError> {
+    pub(crate) fn capture(session: &Session) -> Result<Self, SessionError> {
         Ok(Self {
             guard: session.terrain_read_guard()?,
             agent: session.active_agent_run(),
         })
     }
-    fn read<T>(
+    pub(crate) fn read<T>(
         &self,
         control: &TerrainReadControl,
         work: impl FnOnce() -> Result<T, SessionError>,

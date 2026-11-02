@@ -25,14 +25,16 @@ const MEASUREMENT_SCHEMA_VERSION: u32 = 9;
 const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
 const DERIVED_RESULT_SCHEMA_VERSION: u32 = 18;
 const GEOMETRY_REPAIR_SCHEMA_VERSION: u32 = 22;
-pub const SCHEMA_VERSION: u32 = GEOMETRY_REPAIR_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12 and 18";
+const GEOGRAPHIC_FORK_SCHEMA_VERSION: u32 = 28;
+pub const SCHEMA_VERSION: u32 = GEOGRAPHIC_FORK_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12, 18, 22 and 28";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(MEASUREMENT_SCHEMA_VERSION)).contains(&version)
         || version == u64::from(REPRESENTATION_SCHEMA_VERSION)
         || version == u64::from(DERIVED_RESULT_SCHEMA_VERSION)
         || version == u64::from(GEOMETRY_REPAIR_SCHEMA_VERSION)
+        || version == u64::from(GEOGRAPHIC_FORK_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -144,16 +146,16 @@ impl FromStr for DocumentId {
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(extend("oneOf" = [
-    {"properties":{"schema_version":{"const":6},"derived_results":false,"measurement_policy":false,"layers":{"not":{"contains":{"anyOf":[{"$ref":"#surfaceLayer"},{"$ref":"#representationLayer"}]}}}},
+    {"properties":{"geographic_forks":false,"schema_version":{"const":6},"derived_results":false,"measurement_policy":false,"layers":{"not":{"contains":{"anyOf":[{"$ref":"#surfaceLayer"},{"$ref":"#representationLayer"}]}}}},
      "not":{"required":["visibility"]}},
-    {"properties":{"schema_version":{"const":7},"derived_results":false,"measurement_policy":false,"visibility":{"type":"object"},"layers":{"not":{"contains":{"anyOf":[{"$ref":"#surfaceLayer"},{"$ref":"#representationLayer"}]}}}},
+    {"properties":{"geographic_forks":false,"schema_version":{"const":7},"derived_results":false,"measurement_policy":false,"visibility":{"type":"object"},"layers":{"not":{"contains":{"anyOf":[{"$ref":"#surfaceLayer"},{"$ref":"#representationLayer"}]}}}},
      "required":["visibility"]},
-    {"properties":{"schema_version":{"const":8},"derived_results":false,"measurement_policy":false,"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"surfaceLayer","anyOf":[
+    {"properties":{"geographic_forks":false,"schema_version":{"const":8},"derived_results":false,"measurement_policy":false,"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"surfaceLayer","anyOf":[
         {"required":["provenance"],"properties":{"provenance":{"type":"object","required":["kind"],"properties":{"kind":{"const":"terrain_surface_v1"}}}}},
         {"required":["children"],"properties":{"children":{"type":"array","contains":{"$ref":"#surfaceLayer"}}}}
    ]},"not":{"contains":{"$ref":"#representationLayer"}}}}},
-    {"properties":{"schema_version":{"const":9},"derived_results":false,"visibility":{"type":"object"},"measurement_policy":{"type":"object"},"layers":{"not":{"contains":{"$ref":"#representationLayer"}}}},"required":["measurement_policy"]},
-    {"properties":{"schema_version":{"const":12},"derived_results":false,"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"representationLayer","anyOf":[
+    {"properties":{"geographic_forks":false,"schema_version":{"const":9},"derived_results":false,"visibility":{"type":"object"},"measurement_policy":{"type":"object"},"layers":{"not":{"contains":{"$ref":"#representationLayer"}}}},"required":["measurement_policy"]},
+    {"properties":{"geographic_forks":false,"schema_version":{"const":12},"derived_results":false,"visibility":{"type":"object"},"layers":{"contains":{"$anchor":"representationLayer","anyOf":[
         {"required":["children"],"properties":{"children":{"contains":{"$ref":"#representationLayer"}}}},
         {"required":["feature_overrides"],"properties":{"feature_overrides":{"anyOf":[
             {"required":["layer"],"properties":{"layer":{"$anchor":"representationMap","not":{"additionalProperties":{"not":{"required":["geometry"],"properties":{"geometry":{"type":"object"}}}}}}}},
@@ -161,11 +163,12 @@ impl FromStr for DocumentId {
             {"required":["conflicts"],"properties":{"conflicts":{"contains":{"required":["override"],"properties":{"override":{"required":["geometry"],"properties":{"geometry":{"type":"object"}}}}}}}}
         ]}}}
     ]}}},"required":["layers"]},
-    {"properties":{"schema_version":{"const":18},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096,"additionalProperties":{"not":{"properties":{"recipe":{"properties":{"parameters":{"properties":{"operation":{"const":"repair_linework_v1"}}}}}}}}},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]},
-    {"properties":{"schema_version":{"const":22},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096,"not":{"additionalProperties":{"not":{"properties":{"recipe":{"properties":{"parameters":{"properties":{"operation":{"const":"repair_linework_v1"}}}}}}}}}},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]}
+    {"properties":{"geographic_forks":false,"schema_version":{"const":18},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096,"additionalProperties":{"not":{"properties":{"recipe":{"properties":{"parameters":{"properties":{"operation":{"const":"repair_linework_v1"}}}}}}}}},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]},
+    {"properties":{"geographic_forks":false,"schema_version":{"const":22},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096,"not":{"additionalProperties":{"not":{"properties":{"recipe":{"properties":{"parameters":{"properties":{"operation":{"const":"repair_linework_v1"}}}}}}}}}},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]},
+    {"properties":{"schema_version":{"const":28},"geographic_forks":{"type":"object","minProperties":1,"maxProperties":4096}},"required":["geographic_forks"]}
 ]))]
 pub struct Project {
-    #[schemars(range(min = 6, max = 22))]
+    #[schemars(range(min = 6, max = 28))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -209,6 +212,8 @@ pub struct Project {
     pub measurement_policy: Option<crate::measurement::MeasurementPolicy>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub derived_results: BTreeMap<crate::derived::ResultId, crate::derived::DerivedResult>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub geographic_forks: BTreeMap<LayerId, crate::geographic_fork::GeographicFork>,
 }
 
 // A single version gate covers package loading, native document JSON, session
@@ -243,6 +248,8 @@ struct ProjectWire {
     measurement_policy: Option<crate::measurement::MeasurementPolicy>,
     #[serde(default)]
     derived_results: BTreeMap<crate::derived::ResultId, crate::derived::DerivedResult>,
+    #[serde(default)]
+    geographic_forks: BTreeMap<LayerId, crate::geographic_fork::GeographicFork>,
 }
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -342,6 +349,13 @@ impl<'de> Deserialize<'de> for Project {
                 "project schema before 6 cannot contain pages",
             ));
         }
+        if value.get("geographic_forks").is_some()
+            && version < u64::from(GEOGRAPHIC_FORK_SCHEMA_VERSION)
+        {
+            return Err(serde::de::Error::custom(
+                "editable geographic layers require schema 28",
+            ));
+        }
         if value.get("derived_results").is_some()
             && version < u64::from(DERIVED_RESULT_SCHEMA_VERSION)
         {
@@ -417,6 +431,7 @@ impl<'de> Deserialize<'de> for Project {
             visibility: wire.visibility,
             measurement_policy: wire.measurement_policy,
             derived_results: wire.derived_results,
+            geographic_forks: wire.geographic_forks,
         };
         if version < u64::from(GEOMETRY_REPAIR_SCHEMA_VERSION) && project.has_geometry_repair() {
             return Err(serde::de::Error::custom(
@@ -458,6 +473,8 @@ impl Serialize for Project {
             measurement_policy: Option<&'a crate::measurement::MeasurementPolicy>,
             #[serde(skip_serializing_if = "BTreeMap::is_empty")]
             derived_results: &'a BTreeMap<crate::derived::ResultId, crate::derived::DerivedResult>,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            geographic_forks: &'a BTreeMap<LayerId, crate::geographic_fork::GeographicFork>,
         }
         Wire {
             schema_version: self.schema_version,
@@ -476,6 +493,7 @@ impl Serialize for Project {
             visibility: self.visibility.as_ref(),
             measurement_policy: self.measurement_policy.as_ref(),
             derived_results: &self.derived_results,
+            geographic_forks: &self.geographic_forks,
         }
         .serialize(serializer)
     }
@@ -491,6 +509,9 @@ impl Project {
         })
     }
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if !self.geographic_forks.is_empty() {
+            return GEOGRAPHIC_FORK_SCHEMA_VERSION;
+        }
         if self.has_geometry_repair() {
             return GEOMETRY_REPAIR_SCHEMA_VERSION;
         }
@@ -559,6 +580,12 @@ impl Project {
                     .join("; ")
             })?;
         }
+        if self.geographic_forks.len() > 4096 {
+            return Err("Too many editable geographic layers.".into());
+        }
+        for (key, fork) in &self.geographic_forks {
+            fork.validate(*key, self)?;
+        }
         crate::derived::validate_index(&self.derived_results)?;
         for output in self.derived_results.values().flat_map(|r| &r.outputs) {
             if let Some(layer) = output.layer_id.and_then(|id| self.layer(id)) {
@@ -613,6 +640,7 @@ impl Project {
             visibility: None,
             measurement_policy: None,
             derived_results: BTreeMap::new(),
+            geographic_forks: BTreeMap::new(),
         }
     }
 

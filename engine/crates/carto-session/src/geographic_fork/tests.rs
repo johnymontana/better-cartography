@@ -1,0 +1,491 @@
+use super::*;
+use carto_core::geographic_fork::{LOCAL_ID, PARENTS, SOURCE_KEYS};
+use carto_data::{
+    derived_result::geographic::Attributes,
+    geographic_edit::{GeographicEdit, VertexPath},
+};
+
+fn request(s: &Session, action: GeographicAction) -> GeographicRequest {
+    GeographicRequest {
+        operation_id: Uuid::new_v4(),
+        expected_revision: s.revision(),
+        action,
+    }
+}
+fn stage(s: &Session, r: GeographicRequest) -> ReviewedGeographicEdit {
+    let BeginGeographicEdit::New(work) = s.begin_geographic_edit(r).unwrap() else {
+        panic!("new edit expected")
+    };
+    work.prepare().unwrap()
+}
+fn apply(s: &mut Session, action: GeographicAction) -> ForkReview {
+    let staged = stage(s, request(s, action));
+    let review = staged.review.clone();
+    s.commit_geographic_edit(staged, &review.digest).unwrap();
+    review
+}
+#[test]
+fn local_geographic_children_keep_lineage_and_original_through_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("routes.geojson");
+    let bytes = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"key":"0007","name":"Supply route","height":null},"geometry":{"type":"LineString","coordinates":[[-114,48],[-113.9,48.1],[-113.7,48.15]]}}]}"#;
+    std::fs::write(&original, bytes).unwrap();
+    let mut s = Session::new("Supply routes");
+    let source = s
+        .import_vector(&original, Some("Acquired routes"))
+        .unwrap()
+        .id
+        .parse()
+        .unwrap();
+    let initial = apply(
+        &mut s,
+        GeographicAction::Fork {
+            source,
+            source_key: "key".into(),
+            name: "Edited routes".into(),
+        },
+    );
+    let layer = initial.fork.layer_id;
+    let feature: String = s
+        .database()
+        .unwrap()
+        .conn()
+        .query_row(
+            &format!("SELECT {LOCAL_ID} FROM {}", initial.fork.current_table()),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let edit = |action| GeographicAction::Edit {
+        layer,
+        edit: action,
+    };
+    let moved = apply(
+        &mut s,
+        edit(FeatureEdit::Geometry {
+            feature: feature.clone(),
+            edit: GeographicEdit::MoveVertex {
+                path: VertexPath::default(),
+                vertex: 1,
+                xy: [-113.8, 48.2],
+            },
+        }),
+    );
+    let split = apply(
+        &mut s,
+        edit(FeatureEdit::Geometry {
+            feature: feature.clone(),
+            edit: GeographicEdit::SplitLine { vertex: 1 },
+        }),
+    );
+    assert_eq!(split.affected.len(), 2);
+    assert_ne!(split.affected[0], split.affected[1]);
+    assert_eq!(moved.fork.base_sha256, split.fork.base_sha256);
+    assert_ne!(moved.fork.local_sha256, split.fork.local_sha256);
+    let inspect = |s: &Session, f: &GeographicFork| {
+        let conn = s.database().unwrap().conn();
+        let sql = format!(
+            "SELECT {LOCAL_ID},{PARENTS},{SOURCE_KEYS},name,system.main.ST_AsText({}) FROM {} ORDER BY {LOCAL_ID}",
+            carto_data::quote_ident(&f.geometry_column),
+            f.current_table()
+        );
+        conn.prepare(&sql)
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let before_save = inspect(&s, &split.fork);
+    for (i, row) in before_save.iter().enumerate() {
+        assert_eq!(row.0, split.affected[i]);
+        assert_eq!(
+            serde_json::from_str::<Vec<String>>(&row.1).unwrap(),
+            [feature.as_str()]
+        );
+        assert_eq!(row.2, r#"["0007"]"#);
+        assert_eq!(row.3, "Supply route");
+        assert!(row.4.contains("-113.8 48.2"));
+    }
+    s.undo().unwrap();
+    assert_eq!(s.project.geographic_forks[&layer], moved.fork);
+    s.redo().unwrap();
+    assert_eq!(s.project.geographic_forks[&layer], split.fork);
+    let change = edit(FeatureEdit::Attributes {
+        feature: split.affected[0].clone(),
+        values: Attributes::from([("name".into(), Some("West approach".into()))]),
+    });
+    let staged = stage(&s, request(&s, change.clone()));
+    let digest = staged.review.digest.clone();
+    s.set_layer_locked(&layer.to_string(), true).unwrap();
+    assert!(s.commit_geographic_edit(staged, &digest).is_err());
+    assert!(s.begin_geographic_edit(request(&s, change)).is_err());
+    s.set_layer_locked(&layer.to_string(), false).unwrap();
+    assert!(
+        s.set_column(&layer.to_string(), "name", "'wrong layer'")
+            .is_err()
+    );
+    let row_count: i64 = s
+        .database()
+        .unwrap()
+        .conn()
+        .query_row(
+            &format!("SELECT count(*) FROM {}", split.fork.base_table()),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(row_count, 1);
+    let path = dir.path().join("Regional routes.bcarto");
+    s.save_package(&path).unwrap();
+    assert_eq!(std::fs::read_to_string(&original).unwrap(), bytes);
+    let reopened = Session::open_package(&path).unwrap();
+    assert_eq!(reopened.project.schema_version, 28);
+    assert_eq!(
+        inspect(&reopened, &reopened.project.geographic_forks[&layer]),
+        before_save
+    );
+}
+
+#[test]
+fn conflicting_refresh_retains_all_three_versions_and_applies_only_explicit_choices() {
+    use carto_data::derived_result::geographic::{
+        GeographicPage, GeographicQuery, GeographicVersion,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let source_file = dir.path().join("lookouts.geojson");
+    let original = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"site_id":"0007","name":"Original lookout"},"geometry":{"type":"Point","coordinates":[-114,48]}}]}"#;
+    std::fs::write(&source_file, original).unwrap();
+    let mut s = Session::new("Lookout refresh");
+    let source = s
+        .import_vector(&source_file, None)
+        .unwrap()
+        .id
+        .parse()
+        .unwrap();
+    let fork = apply(
+        &mut s,
+        GeographicAction::Fork {
+            source,
+            source_key: "site_id".into(),
+            name: "Field corrections".into(),
+        },
+    )
+    .fork;
+    let layer = fork.layer_id;
+    let inspect = |s: &Session, query| {
+        s.snapshot_geographic_inspection(layer)
+            .unwrap()
+            .read(query, &TerrainReadControl::new(128 << 20).unwrap())
+            .unwrap()
+            .1
+    };
+    let GeographicPage::Ids { ids, .. } = inspect(
+        &s,
+        GeographicQuery::Features {
+            version: GeographicVersion::Local,
+            after: None,
+            source_key: Some("0007".into()),
+        },
+    ) else {
+        panic!()
+    };
+    assert_eq!(ids.len(), 1);
+    let id = &ids[0];
+    apply(
+        &mut s,
+        GeographicAction::Edit {
+            layer,
+            edit: FeatureEdit::Attributes {
+                feature: id.clone(),
+                values: Attributes::from([("name".into(), Some("Local name".into()))]),
+            },
+        },
+    );
+    s.set_column(&source.to_string(), "name", "'Incoming name'")
+        .unwrap();
+    let captured = apply(&mut s, GeographicAction::CompareSource { layer });
+    let pending = captured.fork.incoming.as_ref().unwrap();
+    assert_eq!(
+        (
+            pending.source_added,
+            pending.source_removed,
+            pending.source_changed,
+            pending.conflicts
+        ),
+        (0, 0, 1, 1)
+    );
+    let path = dir.path().join("Disputed lookout.bcarto");
+    s.save_package(&path).unwrap();
+    let mut s = Session::open_package(&path).unwrap();
+    let field = |s: &Session, v, k: &str| {
+        let GeographicPage::Record { feature: Some(row) } = inspect(
+            s,
+            GeographicQuery::Feature {
+                version: v,
+                id: k.into(),
+            },
+        ) else {
+            panic!()
+        };
+        assert_eq!(row.source_keys, ["0007"]);
+        assert!(row.geometry_wkt.unwrap().contains("-114"));
+        row.attributes["name"].clone().unwrap()
+    };
+    let GeographicPage::Ids {
+        ids: conflicts,
+        next,
+    } = inspect(&s, GeographicQuery::Conflicts { after: None })
+    else {
+        panic!()
+    };
+    assert_eq!(conflicts, ["0007"]);
+    assert!(next.is_none());
+    assert_eq!(
+        field(&s, GeographicVersion::Base, "0007"),
+        "Original lookout"
+    );
+    assert_eq!(
+        field(&s, GeographicVersion::Incoming, "0007"),
+        "Incoming name"
+    );
+    assert_eq!(field(&s, GeographicVersion::Local, id), "Local name");
+    let resolve = |choices| GeographicAction::ResolveSource { layer, choices };
+    let BeginGeographicEdit::New(work) = s
+        .begin_geographic_edit(request(&s, resolve(BTreeMap::new())))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(work.prepare().is_err());
+    apply(
+        &mut s,
+        resolve(BTreeMap::from([(
+            "0007".into(),
+            ResolveGeography::KeepLocal,
+        )])),
+    );
+    assert_eq!(field(&s, GeographicVersion::Base, "0007"), "Incoming name");
+    assert_eq!(field(&s, GeographicVersion::Local, id), "Local name");
+    s.undo().unwrap();
+    assert_eq!(
+        field(&s, GeographicVersion::Incoming, "0007"),
+        "Incoming name"
+    );
+    apply(
+        &mut s,
+        resolve(BTreeMap::from([(
+            "0007".into(),
+            ResolveGeography::UseIncoming,
+        )])),
+    );
+    assert_eq!(field(&s, GeographicVersion::Local, id), "Incoming name");
+    assert_eq!(std::fs::read_to_string(source_file).unwrap(), original);
+}
+
+#[test]
+fn geographic_capabilities_publish_only_the_reviewed_local_change() {
+    use crate::{InvokeRequest, Outcome};
+    use serde_json::{Value, json};
+    fn call(s: &mut Session, id: &str, arguments: Value) -> Outcome {
+        let request = InvokeRequest::new(id, arguments);
+        let result = s.invoke(request.clone());
+        if let Outcome::NeedsApproval { approval_id, .. } = result {
+            s.grant_approval(&approval_id).unwrap();
+            s.invoke(InvokeRequest {
+                approval_id: Some(approval_id),
+                ..request
+            })
+        } else {
+            result
+        }
+    }
+    fn success(out: Outcome) -> Value {
+        match out {
+            Outcome::Success { result, .. } => result,
+            other => panic!("{}", other.to_json()),
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join("poipoints.geojson");
+    std::fs::write(&src,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"site_id":"0007","status":"unknown"},"geometry":{"type":"Point","coordinates":[-114,48]}}]}"#).unwrap();
+    let mut s = Session::new("Survey points");
+    let source = s.import_vector(&src, None).unwrap().id.parse().unwrap();
+    let r = request(
+        &s,
+        GeographicAction::Fork {
+            source,
+            source_key: "site_id".into(),
+            name: "Field work".into(),
+        },
+    );
+    let before = s.revision();
+    let preview = success(call(
+        &mut s,
+        "data.geographic.preview",
+        json!({"request":r}),
+    ));
+    assert_eq!(before, s.revision());
+    assert!(s.project.geographic_forks.is_empty());
+    let args = json!({"request":r,"preview_digest":preview["review"]["digest"]});
+    assert!(!matches!(
+        call(
+            &mut s,
+            "data.geographic.apply",
+            json!({"request":r,"preview_digest":"wrong"})
+        ),
+        Outcome::Success { .. }
+    ));
+    let saved = success(call(&mut s, "data.geographic.apply", args.clone()));
+    assert_eq!(saved["layer"], json!(r.operation_id));
+    let revision = s.revision();
+    assert_eq!(success(call(&mut s, "data.geographic.apply", args)), saved);
+    assert_eq!(revision, s.revision());
+    assert_eq!(
+        success(call(&mut s, "data.geographic.list", json!({})))[0]["source_id"],
+        json!(source)
+    );
+    let page = success(call(
+        &mut s,
+        "data.geographic.get",
+        json!({"layer":r.operation_id, "query":{"kind":"features","version":"local","source_key":"0007"}}),
+    ));
+    assert_eq!(page["page"]["ids"].as_array().unwrap().len(), 1);
+    let layer = LayerId(r.operation_id);
+    let created = apply(
+        &mut s,
+        GeographicAction::Edit {
+            layer,
+            edit: FeatureEdit::Create {
+                wkt: "POINT (-113.7 48.1)".into(),
+                attributes: Attributes::from([
+                    ("site_id".into(), Some("0012".into())),
+                    ("status".into(), None),
+                ]),
+            },
+        },
+    );
+    let row = success(call(
+        &mut s,
+        "data.geographic.get",
+        json!({"layer":layer,"query":{"kind":"feature","version":"local","id":created.affected[0]}}),
+    ));
+    assert_eq!(row["page"]["feature"]["attributes"]["site_id"], "0012");
+    assert_eq!(row["page"]["feature"]["source_keys"], json!([]));
+    assert!(row["page"]["feature"]["attributes"]["status"].is_null());
+    s.undo().unwrap();
+    let missing = success(call(
+        &mut s,
+        "data.geographic.get",
+        json!({"layer":layer,"query":{"kind":"feature","version":"local","id":created.affected[0]}}),
+    ));
+    assert!(missing["page"]["feature"].is_null());
+}
+
+#[test]
+fn merged_polygons_require_attribute_decisions_and_retain_hole_and_parent_ids_offline() {
+    use carto_data::derived_result::geographic::{
+        GeographicPage, GeographicQuery, GeographicVersion,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join("districts.geojson");
+    let original = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"key":"west","staff":3},"geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]]}},{"type":"Feature","properties":{"key":"east","staff":4},"geometry":{"type":"Polygon","coordinates":[[[2,0],[4,0],[4,2],[2,2],[2,0]]]}}]}"#;
+    std::fs::write(&src, original).unwrap();
+    let mut s = Session::new("Districts");
+    let source = s.import_vector(&src, None).unwrap().id.parse().unwrap();
+    let f = apply(
+        &mut s,
+        GeographicAction::Fork {
+            source,
+            source_key: "key".into(),
+            name: "Survey districts".into(),
+        },
+    )
+    .fork;
+    let layer = f.layer_id;
+    let read = |s: &Session, q| {
+        s.snapshot_geographic_inspection(layer)
+            .unwrap()
+            .read(q, &TerrainReadControl::new(128 << 20).unwrap())
+            .unwrap()
+            .1
+    };
+    let id = |name: &str| {
+        let GeographicPage::Ids { ids, .. } = read(
+            &s,
+            GeographicQuery::Features {
+                version: GeographicVersion::Local,
+                after: None,
+                source_key: Some(name.into()),
+            },
+        ) else {
+            panic!()
+        };
+        ids[0].clone()
+    };
+    let (a, b) = (id("west"), id("east"));
+    let merge = |resolutions| GeographicAction::Edit {
+        layer,
+        edit: FeatureEdit::MergePolygons {
+            first: a.clone(),
+            second: b.clone(),
+            resolutions,
+        },
+    };
+    let BeginGeographicEdit::New(work) = s
+        .begin_geographic_edit(request(&s, merge(Attributes::new())))
+        .unwrap()
+    else {
+        panic!()
+    };
+    let unchanged = s.revision();
+    assert!(work.prepare().is_err());
+    assert_eq!(unchanged, s.revision());
+    let merged = apply(
+        &mut s,
+        merge(Attributes::from([
+            ("key".into(), Some("central".into())),
+            ("staff".into(), Some("7".into())),
+        ])),
+    );
+    let merged_id = merged.affected[0].clone();
+    let last = apply(
+        &mut s,
+        GeographicAction::Edit {
+            layer,
+            edit: FeatureEdit::Geometry {
+                feature: merged_id.clone(),
+                edit: GeographicEdit::AddRing {
+                    part: None,
+                    line_wkt: "LINESTRING (0.5 0.5, 0.5 1, 1 1, 1 0.5, 0.5 0.5)".into(),
+                },
+            },
+        },
+    );
+    assert_eq!(last.affected, [merged_id.as_str()]);
+    let saved = temp.path().join("Local districts.bcarto");
+    s.save_package(&saved).unwrap();
+    let s = Session::open_package(&saved).unwrap();
+    let GeographicPage::Record { feature: Some(row) } = read(
+        &s,
+        GeographicQuery::Feature {
+            version: GeographicVersion::Local,
+            id: merged_id,
+        },
+    ) else {
+        panic!()
+    };
+    assert_eq!(row.parents, [a, b]);
+    assert_eq!(row.source_keys, ["east", "west"]);
+    assert_eq!(row.attributes["staff"].as_deref(), Some("7"));
+    assert!(row.geometry_wkt.unwrap().contains("0.5"));
+    assert_eq!(std::fs::read_to_string(src).unwrap(), original);
+}

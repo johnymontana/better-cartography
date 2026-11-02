@@ -77,7 +77,32 @@ fn run(s: &mut Session, args: &mut Arguments, operation: &str) -> Result<Reply, 
     let (result, label) = call.prepare()?.finish(s)?;
     Ok(Reply::value(result, label))
 }
+fn geographic_list(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        result_json(&s.geographic_forks())?,
+        "Editable geographic layers",
+    ))
+}
+fn geographic(s: &mut Session, a: &mut Arguments, row: &str) -> Result<Reply, SessionError> {
+    let (value, label) = crate::geographic_fork::invocation::Call::capture(s, a, row)?
+        .prepare()?
+        .finish(s)?;
+    Ok(Reply::value(value, label))
+}
+fn geographic_inspect(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    geographic(s, a, "data.geographic.get")
+}
+fn geographic_preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    geographic(s, a, "data.geographic.preview")
+}
+fn geographic_apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    geographic(s, a, "data.geographic.apply")
+}
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("data.geographic.list", geographic_list),
+    ("data.geographic.get", geographic_inspect),
+    ("data.geographic.preview", geographic_preview),
+    ("data.geographic.apply", geographic_apply),
     ("data.geometry.check", geometry_inspect),
     ("data.geometry.set_view", locate),
     ("data.geometry.preview_repair", repair_preview),

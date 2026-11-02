@@ -1,0 +1,1 @@
+Create an editable local copy of geographic features. Inspect source coordinates and stable feature IDs, review geometry and attribute edits, and compare an incoming source with both the frozen source and the local copy.

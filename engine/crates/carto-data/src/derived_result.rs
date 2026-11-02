@@ -1,6 +1,8 @@
 //! Private source, output and lineage tables for the first finite spatial
 //! result operation. No source identifier is evaluated until it is verified
 //! to be a physical table in this document's original catalog.
+pub mod geographic;
+
 use crate::{DataError, Database, interrupt_guard::InterruptGuard, quote_ident};
 use carto_core::derived::{
     DerivedField, DerivedOperation, DerivedSelection, ResultId, result_table,
@@ -139,7 +141,8 @@ fn inspect(
     for (name, data_type, _) in fields {
         let column = quote_ident(&name);
         if name.eq_ignore_ascii_case("rowid") {
-            if carto_core::derived::is_result_table(table)
+            if (carto_core::derived::is_result_table(table)
+                || carto_core::geographic_fork::is_features_table(table))
                 && name == "rowid"
                 && data_type == "BIGINT"
             {

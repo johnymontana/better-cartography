@@ -16,6 +16,7 @@ pub mod display_list;
 pub mod eval;
 pub mod feature_override;
 pub mod geo;
+pub mod geographic_fork;
 pub mod layer_source;
 pub mod library;
 pub mod measurement;

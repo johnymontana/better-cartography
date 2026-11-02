@@ -5,6 +5,7 @@ import CartoEngine
 import SwiftUI
 
 enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
+    case geographic = "Edit Geographic Features"
     case geometry = "Inspect and Repair Geometry"
     case extract = "Extract Features by Identifier"
     case surface = "Build Terrain Surface"
@@ -17,6 +18,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
 
     var tools: [String] {
         switch self {
+        case .geographic: ["data.geographic.list", "data.geographic.get", "data.geographic.preview", "data.geographic.apply"]
         case .geometry: ["data.geometry.check", "data.geometry.preview_repair", "data.geometry.apply_repair"]
         case .extract: ["data.result.preview", "data.result.apply"]
         case .surface: ["terrain.surface.run"]
@@ -29,6 +31,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .geographic: "point.topleft.down.to.point.bottomright.curvepath"
         case .geometry: "checkmark.magnifyingglass"
         case .extract: "point.3.connected.trianglepath.dotted"
         case .surface: "mountain.2"
@@ -43,6 +46,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
 @MainActor @Observable
 final class TerrainWorkspaceController {
     let document: MapDocument
+    let geographic: GeographicEditorModel
     let geometry: SpatialResultModel
     let extract: SpatialResultModel
     let surface: TerrainSurfaceRecipeModel
@@ -65,6 +69,7 @@ final class TerrainWorkspaceController {
 
     init(document: MapDocument) {
         self.document = document
+        geographic = GeographicEditorModel(document: document)
         geometry = SpatialResultModel(document: document, isRepair: true)
         extract = SpatialResultModel(document: document)
         surface = TerrainSurfaceRecipeModel(document: document)
@@ -104,6 +109,7 @@ final class TerrainWorkspaceController {
 
     func select(_ choice: TerrainWorkspaceRecipe, sourceID requested: String?) {
         let previous = recipe
+        if previous == .geographic && choice != .geographic { geographic.invalidate() }
         if previous == .geometry && choice != .geometry { geometry.retire() }
         if previous == .extract && choice != .extract { extract.retire() }
         recipe = choice
@@ -120,6 +126,7 @@ final class TerrainWorkspaceController {
         classInfo = nil
         contourInfo = nil
         issue = nil
+        if choice == .geographic { geographic.reload(); return }
         if choice == .geometry { geometry.onLocate = onClose; geometry.reload(); return }
         if choice == .extract { extract.reload(); return }
         if choice == .surface {
@@ -139,6 +146,7 @@ final class TerrainWorkspaceController {
 
     func retire() {
         active = false
+        geographic.invalidate()
         geometry.retire()
         extract.retire()
         editor?.shutdown()
@@ -182,7 +190,7 @@ private struct TerrainRecipeEditor: View {
             ScrollView([.horizontal, .vertical]) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(workspace.recipe.rawValue).font(.title2.bold())
-                    if workspace.recipe != .extract && workspace.recipe != .surface && workspace.recipe != .importDEM {
+                    if [.settings, .classes, .contours].contains(workspace.recipe) {
                         Picker("Elevation input", selection: Binding(get: { workspace.sourceID ?? "" }, set: {
                             workspace.onChoose?(workspace.recipe, $0)
                         })) {
@@ -192,6 +200,7 @@ private struct TerrainRecipeEditor: View {
                     }
                     if let problem = workspace.issue { Text(problem).foregroundStyle(.red) }
                     switch workspace.recipe {
+                    case .geographic: GeographicEditorForm(model: workspace.geographic)
                     case .geometry: SpatialResultForm(model: workspace.geometry)
                     case .extract: SpatialResultForm(model: workspace.extract)
                     case .surface: TerrainSurfaceRecipeForm(model: workspace.surface)
@@ -234,6 +243,8 @@ private struct TerrainRecipeReview: View {
                     Text("Recipe results").font(.headline)
                     if workspace.recipe == .surface {
                         TerrainSurfaceRecipeResults(model: workspace.surface)
+                    } else if workspace.recipe == .geographic {
+                        Text("Inspect an original record, its editable descendants and any incoming changes in the source coordinate system.")
                     } else if workspace.recipe == .extract {
                         Text("Choose a stable identifier such as a GNIS feature ID. Review the changes before adding or refreshing the result.")
                     } else if workspace.recipe == .settings {

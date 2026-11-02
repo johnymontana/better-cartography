@@ -11,6 +11,7 @@ pub mod derived_vector;
 mod domain;
 mod feature_keys;
 pub mod generalization;
+pub mod geographic_edit;
 pub mod geometry_validation;
 // GML pages of a WFS GetFeature, read through DuckDB spatial's GDAL (#349).
 pub mod gml;

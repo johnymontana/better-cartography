@@ -296,6 +296,16 @@ impl Session {
             .project
             .layer(Self::parse_id(id)?)
             .ok_or_else(|| error("layer does not exist"))?;
+        if let LayerKind::Vector {
+            source: VectorSource::Table { table, .. },
+            ..
+        } = &layer.kind
+            && carto_core::geographic_fork::is_features_table(table)
+        {
+            return Err(error(
+                "Use the geographic editor to make an undoable change to the editable copy.",
+            ));
+        }
         if matches!(
             &layer.kind,
             LayerKind::Vector {
@@ -905,6 +915,17 @@ pub(crate) fn referenced_generation_tables(project: &Project) -> BTreeSet<String
     let mut tables = BTreeSet::new();
     visit(&project.layers, &mut tables);
     use carto_core::derived::{DerivedLineage, DerivedStorage};
+    for fork in project.geographic_forks.values() {
+        tables.insert(fork.base_table());
+        tables.insert(fork.current_table());
+        if let Some(pending) = &fork.incoming {
+            tables.insert(carto_core::geographic_fork::table(
+                fork.layer_id,
+                pending.generation,
+                true,
+            ));
+        }
+    }
     for r in project.derived_results.values() {
         for store in r.storages() {
             if let DerivedStorage::Table { table } = store {
