@@ -1200,7 +1200,8 @@ mod tests {
             r#"{"fill":null,"slots":[]}"#,
             r#"{"stack":[]}"#,
             r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"fill"},"paint":{"type":"solid","color":"#000000"},"glow":1}]}"##,
-            r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"stroke","width_pt":1,"align":"inside"},"paint":{"type":"solid","color":"#000000"}}]}"##,
+            r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"stroke","width_pt":1,"alignment":"inside"},"paint":{"type":"solid","color":"#000000"}}]}"##,
+            r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"stroke","width_pt":1,"align":"diagonal"},"paint":{"type":"solid","color":"#000000"}}]}"##,
             r##"{"slots":[{"id":"00000000-0000-4000-8000-000000000001","kind":{"type":"hatch"},"paint":{"type":"solid","color":"#000000"}}]}"##,
         ] {
             assert!(serde_json::from_str::<Appearance>(bad).is_err(), "{bad}");
