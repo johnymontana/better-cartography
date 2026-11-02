@@ -19,12 +19,26 @@ struct LookoutDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var edit: GeographicEditorModel
     @State private var read = MetadataRequest()
-    @State private var feature = "", queue = "all", message = "", sourceText = ""
-    @State private var ids: [String] = [], next: String?, flags: [String] = []
-    @State private var saved: SavedLookoutBinding?, point: GeographicRecord?, revision: UInt64?
-    @State private var draft = LookoutEvidenceDraft(site_id: ""), baseline = LookoutEvidenceDraft(site_id: "")
-    @State private var correctLocation = false, x = "", y = "", correctionNote = "", correctionCitation = ""
-    @State private var reconcile = false, decision = "", decisionCitation = ""
+    @State private var feature = ""
+    @State private var queue = "all"
+    @State private var message = ""
+    @State private var sourceText = ""
+    @State private var ids: [String] = []
+    @State private var next: String?
+    @State private var flags: [String] = []
+    @State private var saved: SavedLookoutBinding?
+    @State private var point: GeographicRecord?
+    @State private var revision: UInt64?
+    @State private var draft = LookoutEvidenceDraft(site_id: "")
+    @State private var baseline = LookoutEvidenceDraft(site_id: "")
+    @State private var correctLocation = false
+    @State private var x = ""
+    @State private var y = ""
+    @State private var correctionNote = ""
+    @State private var correctionCitation = ""
+    @State private var reconcile = false
+    @State private var decision = ""
+    @State private var decisionCitation = ""
     @State private var invalidDates = Set<String>()
 
     init(document: MapDocument, selection: RepresentationSelection) {
