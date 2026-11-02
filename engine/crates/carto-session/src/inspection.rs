@@ -220,6 +220,7 @@ impl Session {
         if matches!(
             row.id,
             "terrain.visibility.scenario.get"
+                | "terrain.visibility.scenario.audit"
                 | "terrain.visibility.scenario.preview"
                 | "terrain.visibility.scenario.apply"
         ) {

@@ -131,6 +131,10 @@ private final class ScenarioEditor {
             }, failure: { [weak self] in self?.note = tableErrorMessage($0) })
         } catch { note = tableErrorMessage(error) }
     }
+    func auditSelection() -> SourceAuditSelection? {
+        guard let owner, let r = inspection, owns(owner,r.revision) else { note = "Reload the saved scenario before auditing it."; return nil }
+        return SourceAuditSelection(id: draft.id, scope: AttributeReadScope(history:owner,revision:r.revision))
+    }
     func prepare() {
         invalidate()
         guard let owner, let options, options.saved, owns(owner,options.revision), !document.isLocked,
@@ -162,6 +166,8 @@ private final class ScenarioEditor {
 struct ObserverScenarioSheet: View {
     let document: MapDocument
     @Environment(\.dismiss) private var dismiss
+    @State private var referenceSources = false
+    @State private var auditSelection: SourceAuditSelection?
     @State private var editor: ScenarioEditor
     init(document: MapDocument) { self.document = document; _editor = State(initialValue: ScenarioEditor(document)) }
     private func field<T>(_ key: WritableKeyPath<ScenarioDraft,T>) -> Binding<T> {
@@ -172,6 +178,7 @@ struct ObserverScenarioSheet: View {
             Text("Observer scenarios").font(.title2)
             ScrollView {
                 VStack(alignment:.leading,spacing:10) {
+                    Button("Montana Season Sources…") { referenceSources = true }
                     Menu("Load scenario") {
                         ForEach(editor.options?.scenarios ?? []) { s in Button(s.id) { editor.choose(s.id) } }
                         Button("New scenario") { editor.choose("") }
@@ -211,6 +218,7 @@ struct ObserverScenarioSheet: View {
                         }
                         if !review.removed_ids.isEmpty { Text("Removed local IDs · " + review.removed_ids.joined(separator:", ")).textSelection(.enabled) }
                     } else if let inspection = editor.inspection {
+                        Button("Audit Sources…") { auditSelection = editor.auditSelection() }
                         members(inspection.page.rows)
                         if let next = inspection.page.next { Button("Next 50 saved records") { editor.inspect(after:next) } }
                     }
@@ -225,6 +233,8 @@ struct ObserverScenarioSheet: View {
                 else { Button("Review Membership") { editor.prepare() }.disabled(document.isLocked || editor.options?.saved != true || editor.draft.fork.isEmpty) }
             }
         }.padding().frame(minWidth:540,minHeight:460,idealHeight:650)
+        .sheet(isPresented:$referenceSources) { LookoutSeasonSourcesSheet(document:document) }
+        .sheet(item: $auditSelection) { ObserverSourceAuditSheet(document:document, selection:$0) }
         .onAppear { editor.load() }.onDisappear { editor.invalidate() }
     }
     @ViewBuilder private func members(_ rows:[CohortMemberView])->some View {

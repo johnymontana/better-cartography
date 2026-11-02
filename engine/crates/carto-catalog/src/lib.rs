@@ -30,6 +30,7 @@ mod connection;
 mod copernicus;
 mod descriptor;
 pub mod lookout;
+pub mod lookout_seasons;
 mod natural_earth;
 mod ogc_imagery;
 mod overture;

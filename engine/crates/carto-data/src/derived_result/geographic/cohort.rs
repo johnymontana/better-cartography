@@ -1,5 +1,6 @@
 //! Prepare the membership ledger in the same transaction that reads the local point
 //! geometry. Stable identifiers and arity are checked before any reviewer sees a count.
+pub mod audit;
 use super::*;
 use carto_core::lookout_evidence::{Confidence, CuratedLookout, LookoutHeight};
 use carto_core::visibility::{VisibilitySnapshot, cohorts::*};
@@ -365,21 +366,7 @@ pub fn read_saved(
     after: Option<String>,
     ctl: &TerrainReadControl,
 ) -> Result<CohortPage, DataError> {
-    db.conn().execute_batch("BEGIN TRANSACTION READ ONLY")?;
-    let (_, sha) = inspect_extract_input_on(
-        &db,
-        &receipt.table(),
-        "geom",
-        &receipt.source_crs.to_auth_string(),
-        "membership_id",
-        true,
-        ctl,
-    )?;
-    if sha.as_ref() != Some(&receipt.snapshot.sha256) {
-        return Err(invalid(
-            "The saved cohort no longer matches its checked membership and point geometry.",
-        ));
-    }
+    verify_saved(&db, receipt, ctl)?;
     let mut stmt=db.conn().prepare(&format!("SELECT local_feature_id,site_id,decision_json FROM {} WHERE ?1::VARCHAR IS NULL OR local_feature_id>?1 ORDER BY local_feature_id LIMIT 51",quote_ident(&receipt.table())))?;
     let mut data = stmt.query([after])?;
     let mut rows = Vec::new();
@@ -400,4 +387,27 @@ pub fn read_saved(
         });
     }
     Ok(CohortPage { rows, next })
+}
+
+fn verify_saved(
+    db: &Database,
+    receipt: &CohortReceipt,
+    ctl: &TerrainReadControl,
+) -> Result<(), DataError> {
+    db.conn().execute_batch("BEGIN TRANSACTION READ ONLY")?;
+    let (_, sha) = inspect_extract_input_on(
+        db,
+        &receipt.table(),
+        "geom",
+        &receipt.source_crs.to_auth_string(),
+        "membership_id",
+        true,
+        ctl,
+    )?;
+    if sha.as_ref() != Some(&receipt.snapshot.sha256) {
+        return Err(invalid(
+            "The saved cohort no longer matches its checked membership and point geometry.",
+        ));
+    }
+    Ok(())
 }

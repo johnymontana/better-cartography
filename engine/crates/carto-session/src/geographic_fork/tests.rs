@@ -875,3 +875,5 @@ fn saved_scenario_retains_checked_reasons_and_tracks_evidence_edits() {
     assert_eq!(restored.page.rows.len(), 2);
     assert!(restored.current);
 }
+
+mod season_audit;

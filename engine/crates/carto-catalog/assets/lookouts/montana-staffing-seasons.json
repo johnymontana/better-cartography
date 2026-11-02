@@ -1,0 +1,496 @@
+{
+  "version": 1,
+  "title": "Documented Montana lookout seasons, 1966 and 2024",
+  "scope": "Partial inventories. Compare documented use on common reporting footprints. A name match requires a separate physical-site review. Coordinates and staffing have independent sources.",
+  "gaps": [
+    "The 1966 Flathead source lists 21 occupied stations. It gives no dates of individual shifts or statewide denominator.",
+    "The 2024 Bitterroot report dates nine staffed lookouts and identifies one season-long closure. Its jurisdiction includes Idaho. Check reporting-boundary membership separately from whether an off-state observer can see into Montana.",
+    "The 2024 Flathead report identifies two of seven staffed stations by name. Five reported stations remain unnamed in this source.",
+    "The records do not establish complete statewide operating networks or calibrated observer eye heights for either season."
+  ],
+  "sources": {
+    "flathead1966": {
+      "title": "Trails of the Past: Historical Overview of the Flathead National Forest, Montana, 1800–1960",
+      "url": "https://www.fs.usda.gov/sites/nfs/files/r01/flathead/publication/trails-past.pdf#page=169",
+      "locator": "Fire Detection, PDF page 169. Names attributed to a 2 February 1967 letter.",
+      "sha256": "9fbc6f3915228920f2aec906a9abc71f0148124b50b95df555685384a883f643",
+      "retrieved": "2026-11-02",
+      "limits": "The retrospective names occupied sites in one season. It gives no dates of individual shifts. The archival letter has not been examined."
+    },
+    "bnf24": {
+      "title": "Bitterroot Fire Management, 2024 Fire Year in Review",
+      "url": "https://www.fs.usda.gov/media/224853",
+      "locator": "PDF pages 3",
+      "sha256": "9157f7ba7fc2d105206e0b1741efb1e22d5a52019f59b199002d226cbb75965b",
+      "retrieved": "2026-11-02",
+      "limits": "Named, dated staffed periods for the Bitterroot National Forest in 2024. Includes Idaho."
+    },
+    "stmary": {
+      "title": "St. Mary Peak Lookout registration form. Janene Caywood, January 31, 2018. NPS NRIS 100002299",
+      "url": "https://npgallery.nps.gov/GetAsset/b5295dad-514a-4700-8762-6f54608a66ab",
+      "locator": "PDF pages 4, 5, 8, 9, 11",
+      "sha256": "3f79f1b977e626e37facdc980883835b7650d9cd324acd3e5aa38a9edc0ac05c",
+      "retrieved": "2026-11-02",
+      "limits": "A structure-specific history, physical description and listed-property location. Measurements of the base and previous tower do not establish an eye-height."
+    },
+    "flathead2024": {
+      "title": "The history hidden in the new lives of fire lookouts",
+      "url": "https://montanafreepress.org/2024/09/26/the-history-hidden-in-the-new-lives-of-fire-lookouts/",
+      "locator": "Zeke Lloyd, Montana Free Press, 26 September 2024. Interviews at Baptiste and report of Thoma staffing.",
+      "sha256": "4c0711d51b46f19e7930d1950f0d77adf3198f0a1315bbdf88b58d010d5473f7",
+      "retrieved": "2026-11-02",
+      "limits": "Does not identify all seven, provide a duty-period table, or bind GNIS identifiers and structural heights."
+    },
+    "ngs-tn0834": {
+      "title": "National Geodetic Survey station TN0834",
+      "url": "https://www.ngs.noaa.gov/cgi-bin/ds_mark.prl?PidBox=TN0834",
+      "locator": "ASHLEY MOUNTAIN LOT, station description and recovery notes",
+      "sha256": "553fb8b76dc3717951a63f52f8a91119e6206f42fdf8450bc99016e6e2611df1",
+      "retrieved": "2026-11-02",
+      "limits": "The 1959 observation identifies the center and gives 60 ft overall height. The 1963 recovery note describes a disk, not a new eye height."
+    },
+    "ngs-tm0926": {
+      "title": "National Geodetic Survey station TM0926",
+      "url": "https://www.ngs.noaa.gov/cgi-bin/ds_mark.prl?PidBox=TM0926",
+      "locator": "BAPTISTE L O, station description and recovery notes",
+      "sha256": "46b8f7809a306314bf2748aa591418829082e575f437ab2e15f5747368488ea0",
+      "retrieved": "2026-11-02",
+      "limits": "USGS intersected the center of the 1956 house horizontally and its eaves vertically. Neither the eaves nor the mapped orthometric height is eye height above ground."
+    },
+    "ngs-tn0808": {
+      "title": "National Geodetic Survey station TN0808",
+      "url": "https://www.ngs.noaa.gov/cgi-bin/ds_mark.prl?PidBox=TN0808",
+      "locator": "MCCAFFERY LO, station description and recovery notes",
+      "sha256": "b00a67a27ce895aa0a2ae5e3ad4fdbf6c865a2c6f9cd750413de41fb9ff677ae",
+      "retrieved": "2026-11-02",
+      "limits": "Coast and Geodetic Survey (1960) identifies the mark as the center of the lookout. The record does not establish continuous occupancy through 1966."
+    },
+    "ngs-tm0928": {
+      "title": "National Geodetic Survey station TM0928",
+      "url": "https://www.ngs.noaa.gov/cgi-bin/ds_mark.prl?PidBox=TM0928",
+      "locator": "PIONEER LOT, station description and recovery notes",
+      "sha256": "80424a699ebfaa197a2075c7bf6a67409a6f6e22a5271182cfe0eec46c103438",
+      "retrieved": "2026-11-02",
+      "limits": "USGS (1956) warns its checked intersection differs by about 20 ft from an unchecked NGS value, and the house may have changed after 1939. Do not automatically overwrite coordinates."
+    },
+    "ngs-st0571": {
+      "title": "National Geodetic Survey station ST0571",
+      "url": "https://www.ngs.noaa.gov/cgi-bin/ds_mark.prl?PidBox=ST0571",
+      "locator": "SPOTTED BEAR LOOKOUT, station description and recovery notes",
+      "sha256": "67fab829d009691dbd20f4d3abf62302e7e88360cfb81f9a1359b8cd6155e975",
+      "retrieved": "2026-11-02",
+      "limits": "The station designation says lookout but the 1940 narrative describes a point southeast of the lookout. Other Spotted Bear marks are also nearby. Check the original survey before selecting a coordinate."
+    },
+    "ngs-tn0825": {
+      "title": "National Geodetic Survey station TN0825",
+      "url": "https://www.ngs.noaa.gov/cgi-bin/ds_mark.prl?PidBox=TN0825",
+      "locator": "WHITEFISH LOOKOUT TOWER, station description and recovery notes",
+      "sha256": "9a831ce6155fe03dcec8e22724b436cc505b639857649862c8ae5451d5b4a4b8",
+      "retrieved": "2026-11-02",
+      "limits": "The 1959 observation identifies the apex, with 40 ft overall structure height. That is neither observer eye height nor evidence of shifts in 1966."
+    }
+  },
+  "observations": [
+    {
+      "id": "flathead-1966-ashley",
+      "name": "Ashley",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:794243"
+      ],
+      "position": {
+        "source": "ngs-tn0834",
+        "longitude": -114.7121235222,
+        "latitude": 48.2811207306,
+        "datum": "NAD 83(1992)"
+      }
+    },
+    {
+      "id": "flathead-1966-baptiste",
+      "name": "Baptiste",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:779337"
+      ],
+      "position": {
+        "source": "ngs-tm0926",
+        "longitude": -113.6589808333,
+        "latitude": 48.1253151389,
+        "datum": "NAD 83(1992)"
+      }
+    },
+    {
+      "id": "flathead-1966-bungalow",
+      "name": "Bungalow",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": []
+    },
+    {
+      "id": "flathead-1966-cooney",
+      "name": "Cooney",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:799300"
+      ]
+    },
+    {
+      "id": "flathead-1966-cyclone",
+      "name": "Cyclone",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:794252"
+      ]
+    },
+    {
+      "id": "flathead-1966-desert",
+      "name": "Desert",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": []
+    },
+    {
+      "id": "flathead-1966-elbow",
+      "name": "Elbow",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:799310"
+      ]
+    },
+    {
+      "id": "flathead-1966-firefighter",
+      "name": "Firefighter",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:799314"
+      ]
+    },
+    {
+      "id": "flathead-1966-jim-creek",
+      "name": "Jim Creek",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:799326"
+      ]
+    },
+    {
+      "id": "flathead-1966-johnson",
+      "name": "Johnson",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": []
+    },
+    {
+      "id": "flathead-1966-jumbo",
+      "name": "Jumbo",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": []
+    },
+    {
+      "id": "flathead-1966-kah-mountain",
+      "name": "Kah Mountain",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": []
+    },
+    {
+      "id": "flathead-1966-mccaffery",
+      "name": "McCaffery",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:799338"
+      ],
+      "position": {
+        "source": "ngs-tn0808",
+        "longitude": -114.0670278972,
+        "latitude": 48.1107889722,
+        "datum": "NAD 83(1992)"
+      }
+    },
+    {
+      "id": "flathead-1966-mission",
+      "name": "Mission",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:787500"
+      ]
+    },
+    {
+      "id": "flathead-1966-mud-lake",
+      "name": "Mud Lake",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": []
+    },
+    {
+      "id": "flathead-1966-nine-mile",
+      "name": "Nine Mile",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:799342"
+      ]
+    },
+    {
+      "id": "flathead-1966-pioneer",
+      "name": "Pioneer",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:801756"
+      ],
+      "position": {
+        "source": "ngs-tm0928",
+        "longitude": -113.83525835,
+        "latitude": 48.1665396278,
+        "datum": "NAD 83(1992)"
+      }
+    },
+    {
+      "id": "flathead-1966-red-plume",
+      "name": "Red Plume",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": []
+    },
+    {
+      "id": "flathead-1966-spotted-bear",
+      "name": "Spotted Bear",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:793930"
+      ],
+      "position": {
+        "source": "ngs-st0571",
+        "longitude": -113.4406161556,
+        "latitude": 47.9039316,
+        "datum": "NAD 83(1992)"
+      }
+    },
+    {
+      "id": "flathead-1966-thoma",
+      "name": "Thoma",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:792075"
+      ]
+    },
+    {
+      "id": "flathead-1966-whitefish",
+      "name": "Whitefish",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead1966",
+      "year": 1966,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:799368"
+      ],
+      "position": {
+        "source": "ngs-tn0825",
+        "longitude": -114.3386390528,
+        "latitude": 48.4600881361,
+        "datum": "NAD 83(1992)"
+      }
+    },
+    {
+      "id": "bitterroot-2024-hells-half",
+      "name": "Hells Half",
+      "jurisdiction": "Bitterroot National Forest",
+      "source": "bnf24",
+      "year": 2024,
+      "status": "staffed",
+      "start": "2024-07-19",
+      "end": "2024-09-03",
+      "candidate_ids": [],
+      "state_lead": "ID"
+    },
+    {
+      "id": "bitterroot-2024-lookout-mountain",
+      "name": "Lookout Mountain",
+      "jurisdiction": "Bitterroot National Forest",
+      "source": "bnf24",
+      "year": 2024,
+      "status": "staffed",
+      "start": "2024-06-10",
+      "end": "2024-09-30",
+      "candidate_ids": [],
+      "state_lead": "MT"
+    },
+    {
+      "id": "bitterroot-2024-barecone",
+      "name": "Barecone",
+      "jurisdiction": "Bitterroot National Forest",
+      "source": "bnf24",
+      "year": 2024,
+      "status": "staffed",
+      "start": "2024-06-24",
+      "end": "2024-09-16",
+      "candidate_ids": [],
+      "state_lead": "MT"
+    },
+    {
+      "id": "bitterroot-2024-spot-mountain",
+      "name": "Spot Mountain",
+      "jurisdiction": "Bitterroot National Forest",
+      "source": "bnf24",
+      "year": 2024,
+      "status": "staffed",
+      "start": "2024-06-24",
+      "end": "2024-09-30",
+      "candidate_ids": [],
+      "state_lead": "ID"
+    },
+    {
+      "id": "bitterroot-2024-teepee-point",
+      "name": "Teepee Point",
+      "jurisdiction": "Bitterroot National Forest",
+      "source": "bnf24",
+      "year": 2024,
+      "status": "staffed",
+      "start": "2024-06-03",
+      "end": "2024-09-23",
+      "candidate_ids": [],
+      "state_lead": "MT"
+    },
+    {
+      "id": "bitterroot-2024-sula-peak",
+      "name": "Sula Peak",
+      "jurisdiction": "Bitterroot National Forest",
+      "source": "bnf24",
+      "year": 2024,
+      "status": "staffed",
+      "start": "2024-07-02",
+      "end": "2024-08-31",
+      "candidate_ids": [],
+      "state_lead": "MT"
+    },
+    {
+      "id": "bitterroot-2024-willow-mountain",
+      "name": "Willow Mountain",
+      "jurisdiction": "Bitterroot National Forest",
+      "source": "bnf24",
+      "year": 2024,
+      "status": "staffed",
+      "start": "2024-07-01",
+      "end": "2024-09-20",
+      "candidate_ids": [],
+      "state_lead": "MT"
+    },
+    {
+      "id": "bitterroot-2024-deer-mountain",
+      "name": "Deer Mountain",
+      "jurisdiction": "Bitterroot National Forest",
+      "source": "bnf24",
+      "year": 2024,
+      "status": "staffed",
+      "start": "2024-06-02",
+      "end": "2024-09-23",
+      "candidate_ids": [],
+      "state_lead": "MT"
+    },
+    {
+      "id": "bitterroot-2024-saint-marys-peak",
+      "name": "Saint. Mary’s Peak",
+      "jurisdiction": "Bitterroot National Forest",
+      "source": "bnf24",
+      "year": 2024,
+      "status": "staffed",
+      "start": "2024-07-18",
+      "end": "2024-08-26",
+      "candidate_ids": [],
+      "state_lead": "MT",
+      "position": {
+        "source": "stmary",
+        "longitude": -114.24393,
+        "latitude": 46.51175,
+        "datum": "WGS 84 (nomination form default); listed-property coordinate"
+      },
+      "note": "The 1953 L-4 replacement has an 8 ft stone base. The 40 ft pole tower was destroyed in 1951. Neither measurement establishes an eye height. Fixed detection through 1971 also documents the historical use of this site."
+    },
+    {
+      "id": "bitterroot-2024-salmon",
+      "name": "Salmon Mountain",
+      "jurisdiction": "Bitterroot National Forest",
+      "source": "bnf24",
+      "year": 2024,
+      "status": "unstaffed",
+      "candidate_ids": [],
+      "state_lead": "ID",
+      "note": "Maintenance closure for the season. The source gives no permanent closure date."
+    },
+    {
+      "id": "flathead-2024-792075",
+      "name": "Thoma Lookout",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead2024",
+      "year": 2024,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:792075"
+      ]
+    },
+    {
+      "id": "flathead-2024-779337",
+      "name": "Baptiste Lookout",
+      "jurisdiction": "Flathead National Forest",
+      "source": "flathead2024",
+      "year": 2024,
+      "status": "staffed",
+      "candidate_ids": [
+        "gnis:779337"
+      ]
+    }
+  ]
+}

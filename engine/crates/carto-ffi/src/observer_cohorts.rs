@@ -24,6 +24,17 @@ impl PreparedObserverScenario {
 }
 #[uniffi::export]
 impl Engine {
+    pub fn preview_lookout_season_link(&self, draft_json: String) -> Result<String, EngineError> {
+        let draft = serde_json::from_str(&draft_json).map_err(error)?;
+        self.with(|s| {
+            Ok(serde_json::to_string(
+                &s.preview_lookout_season_link(draft)?,
+            )?)
+        })
+    }
+    pub fn documented_lookout_seasons(&self) -> Result<String, EngineError> {
+        self.with(|s| Ok(serde_json::to_string(s.documented_lookout_seasons()?)?))
+    }
     pub fn observer_scenario_options(&self) -> Result<String, EngineError> {
         self.with(|s| {
             Ok(serde_json::to_string(&serde_json::json!({
@@ -33,6 +44,30 @@ impl Engine {
                     .map(|l|serde_json::json!({"id":l.id,"name":l.name}))).collect::<Vec<_>>()
             }))?)
         })
+    }
+    pub fn audit_observer_scenario(
+        &self,
+        id: String,
+        after: Option<String>,
+        membership: Option<String>,
+        history: Arc<DocumentLifecycleControl>,
+        control: Arc<TerrainOperationControl>,
+    ) -> Result<String, EngineError> {
+        let filter = membership
+            .map(|value| serde_json::from_value(serde_json::Value::String(value)))
+            .transpose()
+            .map_err(error)?;
+        let work = self.with(|s| {
+            if history.control.is_closed()
+                || history.control.incarnation_id() != s.agent_document_control().incarnation_id()
+            {
+                return Err(carto_session::SessionError::Other(
+                    "Reopen the source audit in the current document.".into(),
+                ));
+            }
+            s.capture_observer_scenario(id)
+        })?;
+        serde_json::to_string(&work.audit(after, filter, &control.control)?).map_err(error)
     }
     pub fn inspect_observer_scenario(
         &self,

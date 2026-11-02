@@ -18,6 +18,7 @@ struct LookoutDetailSheet: View {
     let selection: RepresentationSelection
     @Environment(\.dismiss) private var dismiss
     @State private var edit: GeographicEditorModel
+    @State private var showSeasonSources = false
     @State private var read = MetadataRequest()
     @State private var feature = "", queue = "all", message = "", sourceText = ""
     @State private var ids: [String] = [], next: String?, flags: [String] = []
@@ -128,6 +129,7 @@ struct LookoutDetailSheet: View {
                         Text("Source IDs · " + point.source_keys.joined(separator: ", ")).textSelection(.enabled)
                         if !flags.isEmpty { Text(flags.map { $0.replacingOccurrences(of: "_", with: " ") }.joined(separator: " · ")) }
                         Group {
+                            Button("Cited Montana Season Observations…") { showSeasonSources = true }
                             LookoutEvidenceFields(draft: $draft, invalidDates: $invalidDates)
                             Toggle("Correct this geographic point", isOn: $correctLocation)
                             if correctLocation {
@@ -182,6 +184,23 @@ struct LookoutDetailSheet: View {
             }
         }
         .padding().frame(minWidth: 540, minHeight: 440, idealHeight: 640)
+        .sheet(isPresented:$showSeasonSources) {
+            LookoutSeasonSourcesSheet(document:document, sourceKeys:point?.source_keys ?? []) { observation, _, reason in
+                guard owner, !locked, !read.isLoading, revision == document.engine.revision() else {
+                    return "The document changed. Reload the lookout before attaching this source."
+                }
+                struct LinkDraft: Encodable {
+                    let observation_id, identity_reason: String
+                    let record: LookoutEvidenceDraft
+                }
+                do {
+                    let data = try JSONEncoder().encode(LinkDraft(observation_id:observation.id,identity_reason:reason,record:draft))
+                    let proposed = try document.engine.previewLookoutSeasonLink(draftJson:String(decoding:data,as:UTF8.self))
+                    draft = try JSONDecoder().decode(LookoutEvidenceDraft.self,from:Data(proposed.utf8))
+                    return nil
+                } catch { return tableErrorMessage(error) }
+            }
+        }
         .interactiveDismissDisabled(dirty)
         .onAppear { edit.layer = selection.layerID; detail() }
         .onDisappear { read.cancel(); edit.invalidate() }

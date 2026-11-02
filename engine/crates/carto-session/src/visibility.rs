@@ -96,6 +96,9 @@ impl Session {
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct VisibilitySchemas {
+    season_link_draft: carto_catalog::lookout_seasons::SeasonLinkDraft,
+    source_manifest: carto_catalog::lookout_seasons::SeasonManifest,
+    source_audit: crate::observer_cohorts::ScenarioSourceAudit,
     scenario_applied: crate::observer_cohorts::ScenarioApplied,
     scenario_request: crate::observer_cohorts::ScenarioRequest,
     scenario_review: crate::observer_cohorts::ScenarioReview,

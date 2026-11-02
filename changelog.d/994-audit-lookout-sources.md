@@ -1,0 +1,1 @@
+Inspect saved lookout scenarios by source, staffing dates, heights and unresolved evidence. Browse the cited 1966 and 2024 partial rosters, then attach an observation to a local record after reviewing its physical identity.

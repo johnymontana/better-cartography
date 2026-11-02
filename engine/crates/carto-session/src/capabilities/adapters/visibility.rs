@@ -31,6 +31,21 @@ fn scenario(s: &mut Session, a: &mut Arguments, row: &str) -> Result<Reply, Sess
         .finish(s)?;
     Ok(Reply::value(value, msg))
 }
+fn season_link(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        result_json(&s.preview_lookout_season_link(a.get("draft")?)?)?,
+        "Attached the source observation to the proposed draft",
+    ))
+}
+fn season_sources(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        result_json(s.documented_lookout_seasons()?)?,
+        "Inspected the reference-season sources and coverage gaps",
+    ))
+}
+fn scenario_audit(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    scenario(s, a, "terrain.visibility.scenario.audit")
+}
 fn scenario_get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     scenario(s, a, "terrain.visibility.scenario.get")
 }
@@ -42,6 +57,9 @@ fn scenario_apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionEr
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("terrain.visibility.reference.link", season_link),
+    ("terrain.visibility.reference.sources", season_sources),
+    ("terrain.visibility.scenario.audit", scenario_audit),
     ("terrain.visibility.scenario.get", scenario_get),
     ("terrain.visibility.scenario.preview", scenario_preview),
     ("terrain.visibility.scenario.apply", scenario_apply),

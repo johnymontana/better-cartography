@@ -63,6 +63,20 @@ pub struct ReviewedScenario {
     output: Layer,
 }
 impl Session {
+    pub fn preview_lookout_season_link(
+        &self,
+        draft: carto_catalog::lookout_seasons::SeasonLinkDraft,
+    ) -> Result<carto_core::lookout_evidence::LookoutRecord, SessionError> {
+        self.documented_lookout_seasons()?
+            .propose(draft)
+            .map_err(error)
+    }
+    pub fn documented_lookout_seasons(
+        &self,
+    ) -> Result<&'static carto_catalog::lookout_seasons::SeasonManifest, SessionError> {
+        carto_catalog::lookout_seasons::documented_seasons().map_err(error)
+    }
+
     pub fn begin_observer_scenario(
         &self,
         request: ScenarioRequest,
@@ -364,7 +378,19 @@ pub struct ScenarioInspection {
     pub receipt: CohortReceipt,
     pub page: cohort::CohortPage,
 }
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ScenarioSourceAudit {
+    pub revision: u64,
+    pub scenario_id: String,
+    pub current: bool,
+    pub receipt: CohortReceipt,
+    /// The currently declared total eye height fallback, distinct from measured heights in a saved cohort.
+    pub declared_fallback_m: Option<f64>,
+    pub page: cohort::audit::SourceAuditPage,
+}
+
 pub struct ScenarioRead {
+    fallback_m: Option<f64>,
     db: Database,
     revision: u64,
     id: String,
@@ -397,6 +423,11 @@ impl Session {
                 .as_ref()
                 == Some(&receipt.source_sha256);
         Ok(ScenarioRead {
+            fallback_m: self
+                .project
+                .visibility
+                .as_ref()
+                .and_then(|v| v.observer_height_m),
             db: self
                 .database()
                 .ok_or(SessionError::NoDatabase)?
@@ -410,6 +441,25 @@ impl Session {
     }
 }
 impl ScenarioRead {
+    pub fn audit(
+        self,
+        after: Option<String>,
+        filter: Option<Membership>,
+        ctl: &TerrainReadControl,
+    ) -> Result<ScenarioSourceAudit, SessionError> {
+        self.owner.clone().read(ctl, || {
+            let page =
+                cohort::audit::read_audit(self.db, &self.receipt, after.as_deref(), filter, ctl)?;
+            Ok(ScenarioSourceAudit {
+                revision: self.revision,
+                scenario_id: self.id,
+                current: self.current,
+                receipt: self.receipt,
+                declared_fallback_m: self.fallback_m,
+                page,
+            })
+        })
+    }
     pub fn read(
         self,
         after: Option<String>,
@@ -431,6 +481,7 @@ impl ScenarioRead {
 
 pub(crate) enum ScenarioCall {
     Read(ScenarioRead, Option<String>),
+    Audit(ScenarioRead, Option<String>, Option<Membership>),
     Change(Box<ScenarioWork>, Option<String>),
 }
 pub(crate) enum ScenarioDone {
@@ -443,6 +494,13 @@ impl ScenarioCall {
         a: &mut crate::capabilities::registry::Arguments,
         id: &str,
     ) -> Result<Self, SessionError> {
+        if id == "terrain.visibility.scenario.audit" {
+            return Ok(Self::Audit(
+                s.capture_observer_scenario(a.str("scenario_id")?)?,
+                a.opt("after")?,
+                a.opt("membership")?,
+            ));
+        }
         if id == "terrain.visibility.scenario.get" {
             return Ok(Self::Read(
                 s.capture_observer_scenario(a.str("scenario_id")?)?,
@@ -477,6 +535,11 @@ impl ScenarioCall {
     pub(crate) fn prepare(self) -> Result<ScenarioDone, SessionError> {
         use crate::capabilities::registry::result_json;
         Ok(match self {
+            Self::Audit(work, after, filter) => ScenarioDone::Report(result_json(&work.audit(
+                after,
+                filter,
+                &TerrainReadControl::new(128 << 20)?,
+            )?)?),
             Self::Read(work, after) => ScenarioDone::Report(result_json(
                 &work.read(after, &TerrainReadControl::new(128 << 20)?)?,
             )?),
