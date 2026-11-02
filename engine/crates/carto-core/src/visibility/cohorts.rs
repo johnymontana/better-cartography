@@ -131,6 +131,11 @@ impl EvidenceHits {
             citation_ids: self.citations,
         }
     }
+    fn extend(&mut self, other: Self) {
+        self.episodes.extend(other.episodes);
+        self.structures.extend(other.structures);
+        self.citations.extend(other.citations);
+    }
     fn add_episode(&mut self, id: &str, e: &OperatingEpisode) {
         self.episodes.insert(id.into());
         self.structures.extend(e.structure_id.iter().cloned());
@@ -154,14 +159,57 @@ fn staffing_witnesses(e: &OperatingEpisode, window: Window) -> impl Iterator<Ite
     )
 }
 
-/// A single non-staffing observation can rule out a single reported day.
-/// Ruling out a span of days requires an explicitly continuous record.
-fn rules_out(e: &OperatingEpisode, (start, end): Window) -> bool {
-    e.documented_interval()
-        .is_some_and(|(a, b)| a <= start && b >= end)
-        || (start == end
-            && e.reported_observations()
-                .any(|(a, b)| a == start && b == end))
+/// Calendar ordinals make adjacent civil days consecutive across months and leap years.
+/// Every date here came from calendar_bounds.
+fn ordinal([year, month, day]: Day) -> u32 {
+    let y = u32::from(year - 1);
+    let before_month =
+        [0u32, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334][usize::from(month - 1)];
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    365 * y + y / 4 - y / 100
+        + y / 400
+        + before_month
+        + u32::from(day)
+        + u32::from(month > 2 && leap)
+}
+
+struct Closure<'a> {
+    start: u32,
+    end: u32,
+    id: &'a str,
+    episode: &'a OperatingEpisode,
+}
+
+/// A series of dated closures may jointly account for every day. A gap of even
+/// one day leaves a continuous staffing witness possible. Never combine closures
+/// belonging solely to different structures.
+fn closure_evidence(
+    closures: &[Closure<'_>],
+    window: Window,
+    structure: Option<&str>,
+) -> Option<EvidenceHits> {
+    let (start, end) = (ordinal(window.0), ordinal(window.1));
+    let mut next = start;
+    let mut hits = EvidenceHits::default();
+    for c in closures {
+        if c.episode
+            .structure_id
+            .as_deref()
+            .is_some_and(|id| Some(id) != structure)
+            || c.end < start
+        {
+            continue;
+        }
+        if c.start > end {
+            break;
+        }
+        if c.start > next {
+            return None;
+        }
+        hits.add_episode(c.id, c.episode);
+        next = next.max(c.end + 1);
+    }
+    (next > end).then_some(hits)
 }
 
 impl CohortDefinition {
@@ -240,19 +288,30 @@ impl CohortDefinition {
         // Closing an old cab does not close its replacement. A site-wide report
         // can apply to any structure, and an unspecified positive may conflict
         // with a report about a named structure.
-        let nonstaffed: Vec<_> = r
-            .episodes
-            .iter()
-            .filter(|(_, e)| {
-                confirmed(&e.citation_id)
-                    && matches!(
-                        e.status,
-                        OperationalStatus::Closed
-                            | OperationalStatus::Standby
-                            | OperationalStatus::Unstaffed
-                    )
-            })
-            .collect();
+        let mut closures = Vec::new();
+        for (id, episode) in &r.episodes {
+            if !confirmed(&episode.citation_id)
+                || !matches!(
+                    episode.status,
+                    OperationalStatus::Closed
+                        | OperationalStatus::Standby
+                        | OperationalStatus::Unstaffed
+                )
+            {
+                continue;
+            }
+            let closed_days = episode
+                .documented_interval()
+                .into_iter()
+                .chain(episode.reported_observations().filter(|(a, b)| a == b));
+            closures.extend(closed_days.map(|(start, end)| Closure {
+                start: ordinal(start),
+                end: ordinal(end),
+                id,
+                episode,
+            }));
+        }
+        closures.sort_by_key(|c| c.start);
         let mut positive = empty();
         let mut conflicts = empty();
         for (id, e) in &r.episodes {
@@ -260,31 +319,33 @@ impl CohortDefinition {
                 continue;
             }
             for witness in staffing_witnesses(e, window) {
-                let mut disputed = false;
-                for &(other_id, other) in &nonstaffed {
-                    let same_structure = other.structure_id.is_none()
-                        || e.structure_id.is_none()
-                        || other.structure_id == e.structure_id;
-                    if same_structure && rules_out(other, witness) {
-                        disputed = true;
-                        conflicts.add_episode(other_id, other);
+                let mut evidence = closure_evidence(&closures, witness, e.structure_id.as_deref());
+                if e.structure_id.is_none() {
+                    for structure in r.structures.keys() {
+                        if let Some(hits) = closure_evidence(&closures, witness, Some(structure)) {
+                            evidence
+                                .get_or_insert_with(EvidenceHits::default)
+                                .extend(hits);
+                        }
                     }
                 }
-                if disputed {
+                if let Some(hits) = evidence {
+                    conflicts.extend(hits);
                     conflicts.add_episode(id, e);
                 } else {
                     positive.add_episode(id, e);
                 }
             }
         }
-        let mut negative = empty();
-        let mut site_wide = false;
-        for (id, e) in nonstaffed {
-            if rules_out(e, window) {
-                negative.add_episode(id, e);
-                site_wide |= e.structure_id.is_none();
+        let negative = closure_evidence(&closures, window, None).or_else(|| {
+            if r.structures.is_empty() {
+                return None;
             }
-        }
+            r.structures.keys().try_fold(empty(), |mut all, structure| {
+                all.extend(closure_evidence(&closures, window, Some(structure))?);
+                Some(all)
+            })
+        });
         if !positive.episodes.is_empty() {
             Ok(positive.decision(
                 Included,
@@ -300,12 +361,7 @@ impl CohortDefinition {
                 conflicts,
                 "The documented staffing observation conflicts with a non-staffing report for the same site or structure.",
             ))
-        } else if site_wide
-            || (!r.structures.is_empty()
-                && r.structures
-                    .keys()
-                    .all(|id| negative.structures.contains(id)))
-        {
+        } else if let Some(negative) = negative {
             Ok(negative.decision(
                 Excluded,
                 "A source records non-staffing throughout the requested window for the site or every identified structure.",

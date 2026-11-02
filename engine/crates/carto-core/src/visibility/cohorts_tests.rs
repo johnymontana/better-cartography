@@ -157,3 +157,43 @@ fn replacement_structure_and_independent_days_in_a_season_are_separate_evidence(
         ["new-shift"]
     );
 }
+
+#[test]
+fn consecutive_closures_across_leap_day_jointly_cover_a_staffing_witness() {
+    let span = |status: &str, m: u8, d: u8, last_m: u8, last_d: u8| {
+        json!({"status":status,"continuous":true,"citation_id":"log",
+        "first_operated":{"year":2024,"month":m,"day":d,"qualifier":"reported"},
+        "last_operated":{"year":2024,"month":last_m,"day":last_d,"qualifier":"reported"}})
+    };
+    let q = declared(CohortQuestion::OperatingDuring {
+        start: day(2024, 2, 26),
+        end: day(2024, 3, 4),
+    });
+    let mut r = record(
+        json!({"on":span("staffed",2,26,3,4),"feb":span("closed",2,26,2,29),"mar":span("unstaffed",3,1,3,4)}),
+    );
+    let result = q.decide("local", Some(&r), false).unwrap();
+    assert_eq!(result.membership, Membership::Uncertain);
+    assert_eq!(result.episode_ids.len(), 3);
+    let on = r.episodes.remove("on").unwrap();
+    assert_eq!(
+        q.decide("local", Some(&r), false).unwrap().membership,
+        Membership::Excluded
+    );
+    r.episodes
+        .get_mut("feb")
+        .unwrap()
+        .last_operated
+        .as_mut()
+        .unwrap()
+        .day = Some(28);
+    assert_eq!(
+        q.decide("local", Some(&r), false).unwrap().membership,
+        Membership::Uncertain
+    );
+    r.episodes.insert("on".into(), on);
+    assert_eq!(
+        q.decide("local", Some(&r), false).unwrap().membership,
+        Membership::Included
+    );
+}
