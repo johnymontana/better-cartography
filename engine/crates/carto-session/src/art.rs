@@ -373,6 +373,8 @@ struct ArtSchemas {
     path_nodes: PathNodes,
     path_record: PathRecord,
     page_export: crate::PageExport,
+    frame_raster_options: crate::FrameRasterOptions,
+    frame_raster_export: crate::FrameRasterExport,
     page_scene: crate::PageScene,
     text_spec: TextSpec,
     text_patch: TextPatch,

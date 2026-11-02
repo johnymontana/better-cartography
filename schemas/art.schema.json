@@ -43,6 +43,12 @@
     "page_export": {
       "$ref": "#/$defs/PageExport"
     },
+    "frame_raster_options": {
+      "$ref": "#/$defs/FrameRasterOptions"
+    },
+    "frame_raster_export": {
+      "$ref": "#/$defs/FrameRasterExport"
+    },
     "page_scene": {
       "$ref": "#/$defs/PageScene"
     },
@@ -259,6 +265,8 @@
     "path_nodes",
     "path_record",
     "page_export",
+    "frame_raster_options",
+    "frame_raster_export",
     "page_scene",
     "text_spec",
     "text_patch",
@@ -4333,6 +4341,181 @@
           "type": "string",
           "const": "x4"
         }
+      ]
+    },
+    "FrameRasterOptions": {
+      "type": "object",
+      "properties": {
+        "basis": {
+          "description": "A native picker can bind its choices to one document instance/revision.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrameRasterBasis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "page_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "frame_id": {
+          "description": "With a frame ID, export just that frame in its own axes. Otherwise\nexport the complete page and invert its only frame's placement.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "format": {
+          "$ref": "#/$defs/FrameRasterFormat"
+        },
+        "dpi": {
+          "type": "number",
+          "format": "double"
+        },
+        "world_file": {
+          "type": "boolean",
+          "default": false
+        },
+        "include_bleed": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "dpi"
+      ]
+    },
+    "FrameRasterBasis": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "instance": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "document_id",
+        "revision",
+        "instance"
+      ]
+    },
+    "FrameRasterFormat": {
+      "type": "string",
+      "enum": [
+        "png",
+        "tiff"
+      ]
+    },
+    "FrameRasterExport": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "frame_id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "frame_only": {
+          "type": "boolean"
+        },
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "geo_transform": {
+          "description": "GDAL pixel-corner coefficients in the frame CRS.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "footprint": {
+          "description": "Outer pixel corners in clockwise raster order, top left first.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "page_id",
+        "frame_id",
+        "frame_only",
+        "crs",
+        "geo_transform",
+        "footprint",
+        "width",
+        "height",
+        "files",
+        "warnings"
       ]
     },
     "PageScene": {

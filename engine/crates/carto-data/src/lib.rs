@@ -58,7 +58,7 @@ pub use db::{
 };
 pub use raster::{
     GeoTiffLayout, GeoTiffWriter, RasterInfo, RasterReader, RasterWindow, TiffCompression,
-    crs_esri_wkt, crs_wkt, gdal_path, raster_info, write_float32_geotiff,
+    crs_esri_wkt, crs_wkt, gdal_path, raster_info, write_float32_geotiff, write_png_georeference,
 };
 pub use style_query::{
     ClipRepair, CompiledQuery, Property, RenderParams, Slot, SlotValue, StyledRow, TableSource,

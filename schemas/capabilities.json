@@ -11484,6 +11484,67 @@
       }
     },
     {
+      "id": "export.frame_raster.run",
+      "version": 1,
+      "domain": "export",
+      "kind": "job",
+      "summary": "Export a rotated map frame or a single-frame page as PNG or GeoTIFF with its frame CRS and affine transform.",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Absolute image destination. Optional world and projection sidecars share the stem."
+        },
+        {
+          "name": "options",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/FrameRasterOptions",
+          "unit": "none",
+          "required": true,
+          "doc": "Choose a frame alone (excluding parent placement, other artwork and page bleed), or a complete page containing exactly one visible frame and no other frames. Set format, DPI and whether to write pixel-centre world and projection sidecars. Georeferenced PNG includes GDAL .png.aux.xml metadata. The result reports all four outer pixel corners."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/FrameRasterExport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_write"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#898",
+      "tests": [
+        "rotated_frame_samples_and_scoped_page_georeferencing",
+        "frame_raster_registry_reads_every_argument"
+      ],
+      "bindings": {
+        "session": [
+          "Session.prepare_frame_raster",
+          "Session.frame_raster_targets"
+        ],
+        "ffi": [
+          "Engine.prepare_frame_raster",
+          "Engine.frame_raster_targets",
+          "FrameRasterJob.run"
+        ],
+        "cli": [
+          "page export"
+        ],
+        "native": [
+          "PageExportSheet",
+          "PageExportRunner"
+        ]
+      }
+    },
+    {
       "id": "export.job.cancel",
       "version": 2,
       "domain": "export",
